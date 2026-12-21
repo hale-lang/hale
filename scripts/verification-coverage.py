@@ -68,7 +68,11 @@ def summarize(results, backend):
     sites = [(r["fixture"], s) for r in rows for s in r["call_sites"]]
     missing = [{"fixture": fixture, **site} for fixture, site in sites
                if site["enclosing_theorem"] is None]
+    methods = [m for r in rows for m in r.get("receivers", [])]
     return dict(totals, fixtures=len(rows), call_sites=len(sites),
+                receiver_methods=len(methods),
+                storage_proofs=sum(bool(m["storage"]) for m in methods),
+                exchange_proofs=sum(bool(m["exchange"]) for m in methods),
                 enclosing_proofs=len(sites) - len(missing),
                 command_proofs=sum(r.get("command") is not None for r in rows),
                 whole_program_proofs=sum(r["whole_program"] for r in rows),

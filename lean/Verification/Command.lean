@@ -63,16 +63,21 @@ def World.receiver (s : World) (width i : Nat) : Option Nat := do
   guard (load c.address width s.memory == some (handle (i+1)))
   return c.address
 
-def World.observe (s : World) (width value : Nat) (layout : List (List Nat)) : Option World := do
+/-- Pairs of byte offset and storage width. Keep the source projection
+    order independent of the back end's physical field permutation. -/
+abbrev Layout := List (List (Nat × Nat))
+
+def World.observe (s : World) (width value : Nat) (layout : Layout) : Option World := do
   guard (s.phase == .ready)
   guard (value < queue && s.observed.isNone && !s.active && s.arenas == layout.length+1)
   let mut fields := []
   for offsets in layout, i in [0:layout.length] do
     let p ← s.receiver width i
     let mut row := []
-    for off in offsets do
-      let v ← load (p+off) 8 s.memory
-      guard (off ≥ width && off%8 == 0 && v < queue)
+    for (off,n) in offsets do
+      guard (n ∈ [1,2,4,8] && off ≥ width && off%n == 0)
+      let v ← load (p+off) n s.memory
+      guard (v < 2^(8*n))
       row := v :: row
     fields := row.reverse :: fields
   return {s with phase := .printed, observed := some ⟨value,fields.reverse,s.commits,0⟩}

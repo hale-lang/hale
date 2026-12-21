@@ -1983,6 +1983,12 @@ may be guarded by an `if`. The false path either leaves the receiver
 unchanged or assigns the same field in a single `else` assignment.
 Each write represents a transition with arbitrary method inputs.
 
+Adjacent read-only machine integers, Booleans and floats can occupy
+other slots. Their initializers must be scalar literals. A direct
+zero-argument accessor returning a single field has no state transition.
+The signed relation cannot use these neighboring fields as inputs or
+write them. The command projection retains their default bit patterns.
+
 For each projected state machine, saturation starts with the signed
 bounds between fields, zero and closed initial values that hold in every
 initial vector. Each pass substitutes each write into each remaining
@@ -2226,7 +2232,7 @@ and assumptions. `command_checked` equates two observations for one
 invocation on a fresh process or instance with no external inputs.
 
 * The source computation produces the word passed to signed decimal
-  printing, the private field values in layout order at that point, the
+  printing, the private field values in projection order at that point, the
   number of completed method calls and the normal exit code.
 * The linked computation must produce exactly one matching print
   argument and format string, recover each field at its physical byte
@@ -2234,6 +2240,12 @@ invocation on a fresh process or instance with no external inputs.
   return the same exit code. The count alone says nothing about the
   sequence of intermediate values. The separate update and history
   theorems cover individual transitions.
+
+Each row of `artifact.command.storage` gives byte offset and width pairs
+for one receiver. Signed slots come first in declaration order, then
+adjacent scalars in name order. The observation includes every field in
+the row, even if the signed arithmetic ignores it. Loads must recover
+the entire scalar. A partial pointer read fails replay.
 
 For Linux x86-64 and macOS ARM64, the object reader maps `main`, local
 definitions, immutable literals, TLS slots and PLT or Mach-O imports.
@@ -2316,10 +2328,19 @@ sequence needs a checked interpretation before it can pass.
 * `update_lL_mM` equates the resulting vector with the composed source
   assignments for all input words. `commit_lL_mM` applies it to a live,
   aligned receiver of adequate capacity in the target address space.
-  The frame lemma preserves the rest of the modeled storage. A retired
-  receiver cannot be invoked. The representation of the receiver,
-  exclusive access, disjoint runtime storage and absence of foreign
-  writes are premises.
+  The representation of the receiver, exclusive access during an update,
+  disjoint runtime storage and absence of foreign writes are premises.
+* `storage_lL_mM` reads the arena header and input words from the same
+  little-endian byte heap. A retired receiver, mismatched handle or short
+  allocation fails the readiness check. The target pointer width,
+  alignment and intervening scalar widths determine the offsets. After
+  the commit the header remains valid, reading back each updated field
+  yields the expected word, and every disjoint span retains its contents.
+* `exchange_lL_mM` allows a second decoded invocation on the same heap.
+  Each call must leave the other's input fields and header untouched.
+  The two serial orders then have equal outcomes, including rejection.
+  Different object names alone establish no separation. This theorem
+  concerns commits and gives no atomicity guarantee for racing stores.
 * `dispatch_lL_mM` composes the method with the decoded
   `lotus_set_caller_arena` setter. The native check uses the resolved
   thread-local operand. The Wasm check requires an aligned, in-bounds
@@ -2336,8 +2357,11 @@ sequence needs a checked interpretation before it can pass.
   Its compiled object has a distinct runtime cache key.
 * For a supported `linearizable` claim, the linked theorem connects
   the decoded one-field commit to the reference function and applies
-  the history theorem for arbitrary serialized commits. Exclusive access
-  and the serial runtime contract remain assumptions.
+  the history theorem for arbitrary serialized commits. `HaleHistory.realizes`
+  executes those calls on the actual projected bytes, reading each prior
+  commit's heap. For every ready starting state the trace agrees with the
+  reference, respects real time and leaves disjoint bytes unchanged.
+  Exclusive access and the serial runtime contract remain assumptions.
 * A private value entry with a counted loop can lower to arithmetic
   around a subregion. The recognized templates check the calls to
   `lotus_arena_create_subregion` and `lotus_arena_destroy`, their
@@ -2477,6 +2501,8 @@ The package report counts unique claim ordinals. It lists unproved claims
 in `open_ordinals` and model theorems without target bindings in
 `model_only_ordinals`. It records the call sites exposed by the target
 profile separately. A missing enclosing theorem leaves that caller open.
+The `receivers` array records signed field offsets and the storage and
+exchange theorems imported for each receiver method.
 The folded graph keeps each root distinct. The dumper reads dependencies
 from shared kernel expressions directly and uses `body_present` when it
 omits a printed body size. The graph audit neither establishes source

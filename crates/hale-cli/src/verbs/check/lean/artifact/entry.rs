@@ -22,6 +22,7 @@ mod heap;
 mod imports;
 mod session;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
+const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
 const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
@@ -448,7 +449,7 @@ pub(super) fn emit(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let mut text = format!("import Proofs\n\n{WORD}\n{MEMORY}\n{HEAP}\n");
+    let mut text = format!("import Proofs\n\n{WORD}\n{MEMORY}\n{STORAGE}\n{HEAP}\n");
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());

@@ -17,7 +17,7 @@ fn imported(name: &str) -> Option<&'static str> {
 
 pub(super) fn encode(
     c: &Command,
-    offsets: &[Vec<usize>],
+    layout: &str,
     target: TargetSpec,
     bytes: &[u8],
     text: &mut String,
@@ -137,7 +137,7 @@ pub(super) fn encode(
         json!(constants),
         tls_slot(target, bytes, "lotus_wait_frame")?,
         tls_slot(target, bytes, "lotus_domain_now")?,
-        json!(offsets)
+        layout
     )
     .unwrap();
     Ok(format!(

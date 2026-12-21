@@ -97,6 +97,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     }
     let a = &m["artifact"];
     let mut sites = &[][..];
+    let mut receivers = Vec::new();
     if !a.is_null() {
         if !m["files"]["Artifact.lean"].is_string() {
             return Err("missing linked proof module".into());
@@ -132,7 +133,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
         for entry in rows(a, "entries")? {
-            for key in ["invocation", "update", "dispatch", "refinement"] {
+            if entry["abi"] == "hale-receiver" {
+                receivers.push(json!({"symbol":entry["symbol"],"offsets":entry["offsets"],
+                    "storage":entry["storage"],"exchange":entry["exchange"]}));
+            }
+            for key in [
+                "invocation",
+                "update",
+                "storage",
+                "exchange",
+                "dispatch",
+                "refinement",
+            ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
                 }
@@ -172,7 +184,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "allocator":a["allocator"],"command":a["command"],
+        "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
     Ok((roots, summary))

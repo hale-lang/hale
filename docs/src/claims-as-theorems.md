@@ -285,6 +285,20 @@ each field and quantifies over all possible contents of those bytes.
 Even an object used only at construction has a representation.
 A private field read is retained for that check.
 
+Try `tests/lean/verification/ledger.hl` with the same commands. Its
+`linearizable(all accounts, credit)` claim covers deposits into an
+account with a balance, revision, flag and category. The balance is at
+byte 16 on native targets and byte 8 on Wasm32. Follow `storage` in the
+method entry to see why an update preserves the arena header and the
+other fields. The history proof reads each new balance from the heap
+returned by the preceding call. The command checks all four values,
+so changing the category alone invalidates the proof even though both
+versions print `22`.
+
+The `exchange` theorem states when you can swap two calls. Each call
+must leave the other's input fields and header alone. The theorem
+compares serial orders. It assumes exclusive access during a commit.
+
 Run `tests/lean/verification/retry.hl` to exercise keyed dispatch.
 The caller and runtime use a 64-bit payload size on both targets.
 The two requests produce a single printed reply of `7`. Use the same
@@ -349,7 +363,8 @@ unprovable fixture. A missing target profile falls back to model
 coverage. A failed package audit makes the command fail.
 
 The companion `results/summary.json` separates claim counts, call
-sites, enclosing proofs, closed commands and whole-program proofs by
+sites, enclosing proofs, receiver methods with storage and exchange
+proofs, closed commands and whole-program proofs by
 backend. Look in
 `unchecked_calls` for the fixture, caller, callee and source site
 behind each gap. Repeated calls count separately.

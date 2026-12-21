@@ -25,6 +25,60 @@ pub(super) struct ReadField {
 
 /// Independently reconstruct the physical prefix from scalar field
 /// widths. LLVM derives the load from the full receiver struct.
+pub(super) fn field_offset(
+    model: &ApplicationModel,
+    name: &str,
+    bits: u32,
+    field: &str,
+    width: u32,
+) -> Result<usize, String> {
+    let layout = model
+        .analyses
+        .proof_bodies
+        .layouts
+        .get(name)
+        .ok_or("missing receiver layout")?;
+    let mut cursor = bits / 8;
+    for (key, size) in layout {
+        let n = size.ok_or_else(|| format!("unsupported storage before {name}.{field}"))?;
+        cursor = cursor
+            .checked_next_multiple_of(n)
+            .ok_or("oversized receiver")?;
+        if key == field {
+            if n * 8 != width {
+                return Err("inconsistent field width".into());
+            }
+            return Ok(cursor as usize);
+        }
+        cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
+    }
+    Err(format!("missing receiver field {name}.{field}"))
+}
+
+pub(super) fn offsets(
+    model: &ApplicationModel,
+    name: &str,
+    target: TargetSpec,
+) -> Result<Vec<usize>, String> {
+    let machine = model
+        .analyses
+        .proof_bodies
+        .states
+        .get(name)
+        .and_then(|r| r.as_ref().ok())
+        .ok_or("missing signed projection")?;
+    let bits = if target.arch == TargetArch::Wasm32 {
+        32
+    } else {
+        64
+    };
+    machine
+        .fields
+        .iter()
+        .map(|field| field_offset(model, name, bits, field, 64))
+        .collect()
+}
+
 pub(super) fn emit_reads(
     reads: &[ReadField],
     model: &ApplicationModel,
@@ -45,27 +99,7 @@ pub(super) fn emit_reads(
     } in reads
     {
         let name = &model.entities.loci[*locus].name;
-        let layout = model
-            .analyses
-            .proof_bodies
-            .layouts
-            .get(name)
-            .ok_or("missing receiver layout")?;
-        let mut cursor = bits / 8;
-        let mut offset = None;
-        for (key, size) in layout {
-            let n = size.ok_or_else(|| format!("unsupported storage before {name}.{field}"))?;
-            cursor = cursor.next_multiple_of(n);
-            if key == field {
-                if n * 8 != u32::from(*width) {
-                    return Err("inconsistent field width".into());
-                }
-                offset = Some(cursor);
-                break;
-            }
-            cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
-        }
-        let off = offset.ok_or("missing unsigned field")?;
+        let off = field_offset(model, name, bits, field, u32::from(*width))?;
         let size = width / 8;
         let symbol = hale_types::proof::read_symbol(name, field);
         let label = format!("c_{ordinal}_l{locus}");
@@ -217,7 +251,9 @@ fn key(l: usize, i: usize) -> String {
     format!("l{l}_m{i}")
 }
 
-fn method(text: &mut String, k: &str, bits: usize, d: usize, u: &Update, decoder: &str) {
+fn method(text: &mut String, k: &str, bits: usize, fields: &[usize], u: &Update, decoder: &str) {
+    let d = fields.len();
+    let offs = lean_list(fields);
     let arity = u.parameters;
     let args = arguments(d + arity);
     let vars = args.join(" ");
@@ -236,23 +272,37 @@ theorem update_{k} ({vars} : W) : step code_{k} {list} = some {expected} := by
     (repeat' split) <;> (try simp_all) <;> first | (apply BitVec.eq_of_toInt_eq; omega) | grind
 
 theorem commit_{k} (s : Receiver) ({vars} : W)
-    (ok : s.ready {bits} {d}) (snapshot : s.words = {before}) :
-    s.call {bits} {d} {arity} code_{k} {params} = some {{s with words := {expected}}} := by
-  apply Receiver.commit ok rfl
+    (ok : s.ready {bits} {offs}) (snapshot : s.words {offs} = {before}) :
+    s.call {bits} {offs} {arity} code_{k} {params} = some (s.put {offs} {expected}) := by
+  refine Receiver.commit ok rfl ?_ rfl
   rw [snapshot]
   exact update_{k} {vars}
 
+theorem storage_{k} (s : Receiver) ({vars} : W)
+    (ok : s.ready {bits} {offs}) (snapshot : s.words {offs} = {before}) :
+    ∃ t, s.call {bits} {offs} {arity} code_{k} {params} = some t ∧
+      s.preserves t {bits} {offs} {expected} :=
+  ⟨_,commit_{k} s {vars} ok snapshot,Receiver.frame ok (by decide +kernel) rfl⟩
+
+def invoke_{k} (s : Receiver) (args : List W) : Invocation :=
+  ⟨s,{bits},{offs},{arity},code_{k},args⟩
+
+theorem exchange_{k} (s : Receiver) (args : List W) (b : Invocation)
+    (h : (invoke_{k} s args).independent b) (m : HaleMemory.Bytes) :
+    ((invoke_{k} s args).run m).bind b.run = (b.run m).bind (invoke_{k} s args).run :=
+  Invocation.exchange h m
+
 theorem dispatch_{k} (s : Receiver) ({vars} : W)
-    (ok : s.ready {bits} {d}) (snapshot : s.words = {before})
+    (ok : s.ready {bits} {offs}) (snapshot : s.words {offs} = {before})
     (old : Slots {bits}) (caller : BitVec {bits}) :
-    ∃ off, arenaSlot = some off ∧ setup arenaSlot old caller s {d} {arity} code_{k} {params} =
-      some ((fun a => if a = off then caller else old a), {{s with words := {expected}}}) :=
+    ∃ off, arenaSlot = some off ∧ setup arenaSlot old caller s {offs} {arity} code_{k} {params} =
+      some ((fun a => if a = off then caller else old a), s.put {offs} {expected}) :=
   setup_correct arenaSlot_checked (commit_{k} s {vars} ok snapshot) old caller"
     )
     .unwrap();
 }
 
-fn claim(law: &Law<'_>, text: &mut String) -> Result<(), String> {
+fn claim(law: &Law<'_>, text: &mut String, bits: usize, offsets: &[usize]) -> Result<(), String> {
     let s = law.machine;
     let d = s.fields.len();
     let xs = arguments(d).join(" ");
@@ -269,6 +319,7 @@ fn claim(law: &Law<'_>, text: &mut String) -> Result<(), String> {
             return Err("expected a unary update on one field".into());
         }
         let k = key(law.locus, 0);
+        let off = offsets[0];
         let value = replay::expr(&update.after[0], None);
         let reference = replay::expr(spec, None);
         writeln!(
@@ -276,8 +327,11 @@ fn claim(law: &Law<'_>, text: &mut String) -> Result<(), String> {
             "
 theorem {label} : ∃ change : W → W → W,
     (∀ x0 x1 : W, step code_{k} [x0, x1] = some [change x0 x1]) ∧
-    HaleHistory.linearizable change (fun x0 x1 => {reference}) :=
-  ⟨(fun x0 x1 => {value}), update_{k}, HaleHistory.byCommit (by grind)⟩"
+    HaleHistory.linearizable change (fun x0 x1 => {reference}) ∧
+    HaleHistory.realizes {bits} {off} code_{k} (fun x0 x1 => {reference}) := by
+  have law : HaleHistory.linearizable (fun x0 x1 => {value}) (fun x0 x1 => {reference}) :=
+    HaleHistory.byCommit (by grind)
+  exact ⟨_, update_{k}, law, HaleHistory.byStorage update_{k} law⟩"
         )
         .unwrap();
         return Ok(());
@@ -394,16 +448,24 @@ def arenaSlot : Option Nat := {decoder}
 theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
     )
     .unwrap();
+    if laws.iter().any(|l| l.linear.is_some()) {
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/ReceiverHistory.lean"
+        ));
+    }
+    let wasm = target.arch == TargetArch::Wasm32;
+    let bits = if wasm { 32 } else { 64 };
     let mut emitted = BTreeSet::new();
     for law in laws {
         let l = law.locus;
         let name = &model.entities.loci[l].name;
         let s = law.machine;
+        let locations = offsets(model, name, target)?;
         if emitted.insert(l) {
             for (i, u) in s.updates.iter().enumerate() {
                 let symbol = format!("{name}.{}", u.method);
                 let arity = u.parameters;
-                let offsets = lean_list(&s.offsets);
+                let offsets = lean_list(&locations);
                 let k = key(l, i);
                 let method_name = format!("{name}::{}", u.method);
                 let id = model
@@ -412,8 +474,7 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     .iter()
                     .position(|f| f.name == method_name)
                     .ok_or_else(|| format!("missing model method `{method_name}`"))?;
-                let mut info = json!({"function":id,"abi":"hale-receiver","locus":l,"symbol":symbol,"arity":arity,"fields":s.fields,"offsets":s.offsets,"update":format!("update_{k}"),"invocation":format!("commit_{k}"),"dispatch":format!("dispatch_{k}"),"runtime":runtime});
-                let wasm = target.arch == TargetArch::Wasm32;
+                let mut info = json!({"function":id,"abi":"hale-receiver","locus":l,"symbol":symbol,"arity":arity,"fields":s.fields,"offsets":locations,"storage":format!("storage_{k}"),"exchange":format!("exchange_{k}"),"update":format!("update_{k}"),"invocation":format!("commit_{k}"),"dispatch":format!("dispatch_{k}"),"runtime":runtime});
                 let decoder = if wasm {
                     format!(
                         "HaleWasm.update artifactBytes {} {offsets} {arity}",
@@ -431,18 +492,11 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     };
                     format!("HaleWord.{dec} {offsets} {arity} {}", lean_list(w.bytes))
                 };
-                method(
-                    text,
-                    &k,
-                    if wasm { 32 } else { 64 },
-                    s.fields.len(),
-                    u,
-                    &decoder,
-                );
+                method(text, &k, bits, &locations, u, &decoder);
                 entries.push(info);
             }
         }
-        claim(law, text)?;
+        claim(law, text, bits, &locations)?;
         bindings.push(json!({"ordinal":law.ordinal,"locus":l,"observation":"method-commit","theorem":format!("c_{}_l{l}_bytes",law.ordinal)}));
     }
     Ok(())

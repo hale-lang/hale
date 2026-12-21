@@ -14,7 +14,7 @@ structure Image where
   headers : List Nat
   waitSlot : Nat
   domainSlot : Nat
-  layout : List (List Nat)
+  layout : Layout
 
 def Image.fetch (im : Image) (pc n : Nat) : Option Nat := do
   guard (im.start ≤ pc && pc+n ≤ im.start+im.size)

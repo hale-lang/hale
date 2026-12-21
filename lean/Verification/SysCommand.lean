@@ -90,12 +90,21 @@ def localExec (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
   guard (!a.direct && a.rm == queue-2^32+im.domainSlot)
   return ({s with pc := a.next} : CPU).put a.reg 0
 
+def storeImm (im : Image) (s : CPU) (pc rex n : Nat) : Option CPU := do
+  let a ← operand im s pc rex n
+  guard (!a.direct && a.reg == 0)
+  let v ← im.fetch a.next n
+  let s ← s.store im (← s.get 4) a.rm n v
+  return {s with pc := a.next+n}
+
 def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
   let wide := rex ≥ 0x48
   let n := if wide then 8 else 4
   if op ≥ 0xb8 && op ≤ 0xbf then
     let imm ← im.fetch pc n
     return ({s with pc := pc+n} : CPU).put (op-0xb8+8*(rex%2)) imm
+  if op == 0xc6 then return ← storeImm im s pc rex 1
+  if op == 0xc7 && !wide then return ← storeImm im s pc rex 4
   let bytes := if op == 0x83 then 1 else if op == 0x81 || op == 0xc7 then 4 else 0
   let a ← operand im s pc rex bytes
   let next := a.next+bytes
@@ -138,6 +147,9 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
     let target := offset (pc+5) (signed (← im.fetch (pc+1) 4) 32)
     return ← CPU.call {s with pc := pc+5} im target sp 7 false (4 :: preserved)
   if first == 0xc5 || first == 0x62 then return ← vector im s pc
+  if first == 0x66 then
+    guard ((← im.fetch (pc+1) 1) == 0xc7)
+    return ← storeImm im s (pc+2) 0 2
   if first == 0x64 then return ← localExec im s pc
   if first == 0xeb || first == 0xe9 then
     return ← jump im s (pc+1) (if first == 0xeb then 1 else 4) 16

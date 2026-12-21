@@ -9,7 +9,7 @@ private structure Driver where
   module : Module
   top : Nat
   limit : Nat
-  layout : List (List Nat)
+  layout : HaleCommand.Layout
   calls : List (Nat × Service × Nat)
 
 private structure Frame where
@@ -76,9 +76,10 @@ private def integer (b : Bytes) (p bits : Nat) : Option (Nat × Nat) := do
 private def decodeArg (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   if op == 0x41 then integer b p 32
   else if op == 0x42 then integer b p 64
-  else if [0x28,0x29,0x36,0x37].contains op then
+  else if [0x28,0x29,0x36,0x37,0x3a,0x3b].contains op then
     let (a,q) ← read b p
-    guard (a ≤ 3)
+    let align := if op ≥ 0x3a then op-0x3a else 2+op%2
+    guard (a ≤ align)
     read b q
   else if [2,12,13,16,32,33,34,35,36].contains op then read b p
   else if [11,26,69,80,81,82,106,107,132].contains op then return (0,p)
@@ -124,6 +125,10 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
     let val ← HaleCommand.load (v+a) n s.world.memory
     return {s with stack := val::rest}
   let u::tail := rest | none
+  if op == 0x3a || op == 0x3b then
+    let n := op-0x39
+    guard (d.limit ≤ u+a && u+a+n ≤ d.top && v < 2^32)
+    return {s with world := s.world.write (u+a) n (v%2^(8*n)), stack := tail}
   if op == 54 || op == 55 then
     let n := if op == 54 then 4 else 8
     guard (d.limit ≤ u+a && u+a+n ≤ d.top && (v < queue || n == 4))
@@ -170,7 +175,7 @@ private def staticLimit (b : Bytes) : Option Nat := do
   guard (cursor == data.hi)
   return bound
 
-def command (b : Bytes) (layout : List (List Nat)) (names : List (List Nat × Service)) :
+def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service)) :
     Option HaleCommand.Result := do
   let m ← openModule b
   let i ← findSection b 2 8 64

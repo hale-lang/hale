@@ -92,15 +92,10 @@ pub(super) fn project(
                     return None;
                 }
                 let mut receiver = vec![];
-                for ((field, offset), value) in machine
-                    .fields
-                    .iter()
-                    .zip(&machine.offsets)
-                    .zip(machine.initial.first()?)
-                {
+                for (field, value) in machine.fields.iter().zip(machine.initial.first()?) {
                     let slot = push(&mut c, value.clone(), &mut budget)?;
                     scope.insert(format!("{}.{}", name.name, field), Term::Arg(slot));
-                    receiver.push((*offset, slot));
+                    receiver.push(slot);
                 }
                 locs.insert(name.name.clone(), (machine, c.receivers.len()));
                 c.owners.push(ty.name.clone());
@@ -131,7 +126,7 @@ pub(super) fn project(
                 if update.parameters != args.len() {
                     return None;
                 }
-                let mut inputs = c.receivers[index].iter().map(|p| p.1).collect::<Vec<_>>();
+                let mut inputs = c.receivers[index].clone();
                 for arg in args {
                     inputs.push(push(
                         &mut c,
@@ -145,7 +140,7 @@ pub(super) fn project(
                         .bind(&mut |x| inputs.get(*x).copied().map(Term::Arg).ok_or(()))
                         .ok()?;
                     let slot = push(&mut c, term, &mut budget)?;
-                    c.receivers[index][i].1 = slot;
+                    c.receivers[index][i] = slot;
                     scope.insert(
                         format!("{}.{}", id.name, machine.fields[i]),
                         Term::Arg(slot),

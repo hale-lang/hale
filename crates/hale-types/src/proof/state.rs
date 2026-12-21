@@ -77,16 +77,15 @@ impl<'a> Sites<'a> {
             return Err("needs a closed monomorphic locus");
         }
         let mut fields = vec![];
+        let mut framed = BTreeMap::new();
         let mut default = vec![];
         let mut methods = vec![];
         for member in &l.members {
             match member {
                 LocusMember::Params(b) => {
                     for p in &b.params {
-                        if !matches!(p.ty, Some(TypeExpr::Primitive(PrimType::Int, _)))
-                            || p.serve.is_some()
-                        {
-                            return Err("needs primitive signed Int fields");
+                        if p.serve.is_some() {
+                            return Err("needs local scalar fields");
                         }
                         if self.external.contains(p.name.name.as_str()) {
                             return Err("possible external field write");
@@ -94,6 +93,30 @@ impl<'a> Sites<'a> {
                         let ParamInit::Value(e) = &p.init else {
                             return Err("missing initial value");
                         };
+                        // Values in other primitive slots cannot appear
+                        // in the signed relation. Refuse an effectful
+                        // initializer and keep these names out of both
+                        // the input scope and the writable field set.
+                        if !matches!(p.ty, Some(TypeExpr::Primitive(PrimType::Int, _))) {
+                            let Some(TypeExpr::Primitive(ty, _)) = p.ty else {
+                                return Err("needs scalar storage");
+                            };
+                            let Expr::Literal(lit, _) = e else {
+                                return Err("unsupported adjacent field initializer");
+                            };
+                            let value = match (ty, lit) {
+                                (PrimType::Bool, Literal::Bool(b)) => (1, u64::from(*b)),
+                                (PrimType::Float, Literal::Float(x)) => (8, x.to_bits()),
+                                (PrimType::U64, Literal::U64(x)) => (8, *x),
+                                (t, Literal::Int(x)) if t.machine_int().is_some() => {
+                                    let (bits, _) = t.machine_int().unwrap();
+                                    (bits / 8, *x as u64 & (u64::MAX >> (64 - bits)))
+                                }
+                                _ => return Err("unsupported adjacent field storage"),
+                            };
+                            framed.insert(p.name.name.clone(), value);
+                            continue;
+                        }
                         fields.push(p.name.name.clone());
                         default.push(eval.expression(e, &BTreeMap::new())?);
                     }
@@ -129,6 +152,11 @@ impl<'a> Sites<'a> {
             }
             let mut values = default.clone();
             for init in *inits {
+                if framed.contains_key(init.name.name.as_str())
+                    && matches!(init.value, Expr::Literal(..))
+                {
+                    continue;
+                }
                 let pos = fields
                     .iter()
                     .position(|s| s == &init.name.name)
@@ -145,6 +173,17 @@ impl<'a> Sites<'a> {
         let mut writes = vec![];
         let mut updates = vec![];
         for f in methods {
+            // An ordinary accessor has no state transition. Never drop
+            // a statement, a call, or a computed return in this case.
+            if f.params.is_empty()
+                && f.ret.is_some()
+                && f.body.tail.is_none()
+                && matches!(&f.body.stmts[..], [Stmt::Return(Some(Expr::Field{receiver,name,..}),_)]
+                    if matches!(receiver.as_ref(),Expr::KwSelf(_)) &&
+                        (framed.contains_key(name.name.as_str()) || fields.contains(&name.name)))
+            {
+                continue;
+            }
             let mut scope: BTreeMap<_, _> = fields
                 .iter()
                 .enumerate()
@@ -193,6 +232,9 @@ impl<'a> Sites<'a> {
                 };
                 if target.head.name != "self" {
                     return Err("expected a self write");
+                }
+                if framed.contains_key(&field.name) {
+                    return Err("a method writes a field outside the signed projection");
                 }
                 let i = fields
                     .iter()
@@ -252,19 +294,10 @@ impl<'a> Sites<'a> {
                 after: snapshot,
             });
         }
-        // Slot zero is the runtime arena pointer, padded to the
-        // alignment of the first i64 on both native and Wasm32.
-        let mut offsets = vec![0; fields.len()];
-        for (slot, i) in crate::locus_layout::physical_order(l, &fields)
-            .into_iter()
-            .enumerate()
-        {
-            offsets[i] = (slot + 1) * 8;
-        }
         Ok(StateMachine {
             saturation: super::saturate::infer(&initial, &writes),
-            offsets,
             fields,
+            framed,
             initial,
             updates,
             writes,

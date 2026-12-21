@@ -53,6 +53,11 @@ def memory (im : Image) (s : CPU) (w sp rn rd : Nat) : Option CPU := do
   let off := w >>> 10 % 4096
   let unscaled := offset base (signed (w >>> 12 % 512) 9)
   if op == 0xf9000000 then s.store im sp (base+8*off) 8 (← scalar s rd)
+  else if op ∈ [0x39000000,0x79000000,0xb9000000] then
+    let n := 2^(w >>> 30)
+    let v ← scalar s rd
+    guard (v < queue)
+    s.store im sp (base+n*off) n (v%2^(8*n))
   else if op == 0x3d800000 || w &&& 0xffe00c00 == 0x3c800000 then
     guard (rd == 0)
     let p := if op == 0x3d800000 then base+16*off else unscaled
@@ -106,7 +111,7 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     return if (x != 0) == (w >>> 24 % 2 == 1) then {s with pc := near} else s
   if w == 0x6f00e400 then return {s with vector := some (0,0)}
   if w >>> 24 ∈ [0xa8,0xa9,0xad] then return ← pair im s w sp rn rd
-  if w >>> 24 ∈ [0xf9,0xf8,0xb9,0xd9,0x3c,0x3d] then return ← memory im s w sp rn rd
+  if w >>> 24 ∈ [0x39,0x79,0xf9,0xf8,0xb9,0xd9,0x3c,0x3d] then return ← memory im s w sp rn rd
   if op == 0x91000000 || op == 0xd1000000 then
     let d := (w >>> 10 % 4096 : Nat)
     let v ← plus (← s.get rn) (if op == 0x91000000 then (d:Int) else -(d:Int))

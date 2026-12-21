@@ -74,21 +74,42 @@ pub(super) fn emit(
     }
     text.push_str(CORE);
     let offsets = c
-        .receivers
+        .owners
         .iter()
-        .map(|r| r.iter().map(|f| f.0).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    let fields = c
-        .receivers
-        .iter()
-        .map(|r| {
-            lean_list(
-                &r.iter()
-                    .map(|f| format!("x{}.toNat", f.1))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
+        .map(|name| heap::offsets(model, name, target))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut fields = Vec::new();
+    let mut rows = Vec::new();
+    let mut storage = Vec::new();
+    let bits = if target.arch == TargetArch::Wasm32 {
+        32
+    } else {
+        64
+    };
+    for ((name, slots), words) in c.owners.iter().zip(&c.receivers).zip(&offsets) {
+        let machine = model.analyses.proof_bodies.states[name]
+            .as_ref()
+            .map_err(|s| s.to_string())?;
+        let mut values = slots
+            .iter()
+            .map(|f| format!("x{f}.toNat"))
+            .collect::<Vec<_>>();
+        let mut positions = words.iter().map(|o| (*o, 8)).collect::<Vec<_>>();
+        for (field, &(n, default)) in &machine.framed {
+            let offset = heap::field_offset(model, name, bits, field, n * 8)?;
+            positions.push((offset, n));
+            values.push(default.to_string());
+        }
+        fields.push(lean_list(&values));
+        rows.push(lean_list(
+            &positions
+                .iter()
+                .map(|(off, n)| format!("({off},{n})"))
+                .collect::<Vec<_>>(),
+        ));
+        storage.push(positions);
+    }
+    let layout = lean_list(&rows);
     let code = if target.arch == TargetArch::Wasm32 {
         text.push_str(WASM);
         let names = symbols(c)
@@ -97,11 +118,11 @@ pub(super) fn emit(
             .collect::<Vec<_>>();
         format!(
             "HaleWasm.command artifactBytes {} {}",
-            json!(offsets),
+            layout,
             lean_list(&names)
         )
     } else {
-        native::encode(c, &offsets, target, bytes, text)?
+        native::encode(c, &layout, target, bytes, text)?
     };
     writeln!(
         text,
@@ -136,6 +157,6 @@ theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
         json!({"function": index,"symbol":"main","theorem":"command_checked",
         "observation":"signed print, private receiver fields, method commits and exit code",
         "requires":"quiescent runtime, valid stack, successful runtime contracts and host calls",
-        "receivers":c.owners, "offsets":offsets,"commits":c.commits}),
+        "receivers":c.owners, "offsets":offsets,"storage":storage,"commits":c.commits}),
     ))
 }

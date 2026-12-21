@@ -1527,6 +1527,47 @@ fn scoreboard_refuses_false_and_unmodeled_transitions() {
     }
 }
 
+fn check_examples(dir: &Path, name: &str) {
+    fs::copy(
+        repo().join(format!("tests/lean/verification/{name}.lean")),
+        dir.join("Examples.lean"),
+    )
+    .unwrap();
+    let replay = std::process::Command::new(lake().unwrap())
+        .args(["env", "lean", "../Examples.lean"])
+        .current_dir(dir.join("pkg"))
+        .output()
+        .unwrap();
+    assert!(
+        replay.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&replay.stdout),
+        String::from_utf8_lossy(&replay.stderr)
+    );
+}
+
+#[test]
+fn signed_projection_refuses_writes_to_framed_fields() {
+    let dir = fixture("ledger.hl", "framed-write");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source.replace("self.balance +=", "self.revision = 2; self.balance +="),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("writes a field outside the signed projection"),
+        "{out} {err}"
+    );
+    assert_eq!(manifest(&dir)["theorems"].as_array().unwrap().len(), 2);
+}
+
 fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) {
     let dir = fixture(source, &format!("fixed-{wasm}-{source}"));
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
@@ -1613,22 +1654,7 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         if source == "session.hl" && !check.is_empty() {
             // Exercise both gate models against the generated module,
             // including an actual blocked contender and budget boundaries.
-            fs::copy(
-                repo().join("tests/lean/verification/arena.lean"),
-                dir.join("ArenaCheck.lean"),
-            )
-            .unwrap();
-            let replay = std::process::Command::new(lake().unwrap())
-                .args(["env", "lean", "../ArenaCheck.lean"])
-                .current_dir(dir.join("pkg"))
-                .output()
-                .unwrap();
-            assert!(
-                replay.status.success(),
-                "{}\n{}",
-                String::from_utf8_lossy(&replay.stdout),
-                String::from_utf8_lossy(&replay.stderr)
-            );
+            check_examples(&dir, "arena");
             // Preserve the existing-chunk path and redirect only the
             // publication of a newly acquired head.
             let path = dir.join(module);
@@ -1733,6 +1759,61 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
                 format!("{out}{err}").contains("Artifact.lean"),
                 "{out} {err}"
             );
+        }
+        return;
+    }
+    if source == "ledger.hl" {
+        let entry = &a["entries"][0];
+        let off = if wasm { 8 } else { 16 };
+        let version = if wasm { 4 } else { 8 };
+        assert_eq!(entry["symbol"], "Account.deposit");
+        assert_eq!(entry["offsets"], serde_json::json!([off]));
+        assert_eq!(entry["storage"], "storage_l0_m0");
+        assert_eq!(entry["exchange"], "exchange_l0_m0");
+        assert_eq!(
+            a["command"]["storage"],
+            serde_json::json!([[[off, 8], [off + 8, 1], [off + 10, 2], [version, 4]]])
+        );
+        for (field, offset) in [("revision", version), ("category", off + 10)] {
+            assert!(bindings
+                .iter()
+                .any(|b| b["field"] == field && b["byte_offset"] == offset));
+        }
+        if !check.is_empty() {
+            check_examples(&dir, "storage");
+            // Same methods, print, exit and signed final state. Only
+            // the read-only initializer differs from the linked image.
+            let path = dir.join("main.hl");
+            let source = fs::read_to_string(&path).unwrap();
+            let changed = source.replace("category: U16 = 11", "category: U16 = 12");
+            assert_ne!(source, changed);
+            fs::write(&path, changed).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
+            fs::write(&path, source).unwrap();
+
+            // The inlined caller still returns 22. Redirect only the
+            // separately callable method's store to a neighboring field.
+            let mut bytes = fs::read(dir.join(module)).unwrap();
+            if wasm {
+                let pat = [0x29, 3, 8, 0x20, 1, 0x7c, 0x37, 3, 8, 0x0b];
+                let at = bytes.windows(pat.len()).position(|b| b == pat).unwrap();
+                bytes[at + 8] = 16;
+            } else {
+                let at = entry["offset"].as_u64().unwrap() as usize;
+                if cfg!(target_arch = "aarch64") {
+                    assert_eq!(&bytes[at + 8..at + 12], &[8, 8, 0, 0xf9]);
+                    bytes[at + 9] = 12;
+                } else {
+                    assert_eq!(&bytes[at..at + 4], &[0x48, 1, 0x77, 16]);
+                    bytes[at + 3] = 24;
+                }
+            }
+            fs::write(dir.join(module), bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
         }
         return;
     }
@@ -1880,6 +1961,13 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .any(|s| s["caller"] == "main" && s["enclosing_theorem"] == "command_checked"));
     let roots = fs::read_to_string(dir.join("audit/roots.txt")).unwrap();
     assert_eq!(summary["command"]["commits"], 5);
+    let methods = summary["receivers"].as_array().unwrap();
+    assert!(!methods.is_empty());
+    for method in methods {
+        for key in ["storage", "exchange"] {
+            assert!(roots.lines().any(|r| r == method[key].as_str().unwrap()));
+        }
+    }
     assert_eq!(summary["whole_program"], false);
     for t in [
         scope,
@@ -2045,6 +2133,7 @@ fn recurrence_package_keeps_missing_and_model_only_claims() {
 }
 
 fn exercise_control_and_layout(wasm: bool) {
+    check_saturation(wasm, "ledger.hl", 3, Some("22"));
     check_saturation(wasm, "progress.hl", 2, None);
     check_saturation(wasm, "values.hl", 8, None);
     check_saturation(wasm, "packed.hl", 4, Some("9\n7\n18446744073709551615"));

@@ -122,10 +122,12 @@ pub struct Saturation {
 #[derive(Clone, Debug)]
 pub struct StateMachine {
     pub saturation: Saturation,
-    /// Byte offset of each declaration-order Int field from the live receiver.
-    pub offsets: Vec<usize>,
-    /// Field names in declaration order.
+    /// Signed fields in declaration order. Resolve the corresponding
+    /// byte offsets from Facts.layouts at the actual pointer width.
     pub fields: Vec<String>,
+    /// Neighboring scalar defaults (byte width, low bits). Only closed
+    /// commands observe these values. Method proofs quantify over them.
+    pub framed: std::collections::BTreeMap<String, (u32, u64)>,
     /// Defaults followed by all distinct constructor vectors.
     pub initial: Vec<Vec<Term>>,
     /// Complete sequential effect of each serialized method, including no-ops.
@@ -154,8 +156,8 @@ pub struct Command {
     pub root: String,
     pub owners: Vec<String>,
     pub slots: Vec<Term>,
-    /// Field offsets and final slots in receiver creation order.
-    pub receivers: Vec<Vec<(usize, usize)>>,
+    /// Final slots in receiver creation order, then field declaration order.
+    pub receivers: Vec<Vec<usize>>,
     pub commits: usize,
     pub output: usize,
 }
