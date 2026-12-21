@@ -1046,31 +1046,16 @@ locus __StdApiExposure {
             return;
         }
         let slot = self.rows.receiver(m);
-        if self.slot_state[slot] == 2 {
-            // The receiver was unavailable when last asked. It may be back
-            // (a restart lowers a failure's drain request and announces
-            // nothing): ask again, and the bus says at once whether anyone
-            // is there to answer.
-            self.probe_ok = true;
-            __ApiRpcHelloT <- __StdApiRpcHello {
-                key: self.key_of(slot),
-                exposure: self.id,
-                slot: slot,
-            } or self.probe_failed();
-            if !self.probe_ok {
-                self.refuse(
-                    i.correlation,
-                    rid,
-                    who,
-                    "unavailable",
-                    "the receiver of " + self.rows.name_of(m)
-                        + " is unavailable; the call did not run",
-                    "",
-                );
-                return;
-            }
-            self.slot_state[slot] = 0;
-            self.hello_sent[slot] = 1;
+        if !self.ready_slot(slot) {
+            self.refuse(
+                i.correlation,
+                rid,
+                who,
+                "unavailable",
+                "the receiver of " + self.rows.name_of(m) + " is unavailable; the call did not run",
+                "",
+            );
+            return;
         }
         self.inflight = self.inflight + 1;
         self.admit(
@@ -1184,7 +1169,7 @@ locus __StdApiExposure {
                     "the exposure is stopping; the call did not run",
                     "",
                 );
-            } else if self.slot_state[e.slot] == 2 {
+            } else if !self.ready_slot(e.slot) {
                 self.refuse(
                     e.correlation,
                     e.rid,
@@ -1224,6 +1209,28 @@ locus __StdApiExposure {
             }
             self.waiting_at = 0;
         }
+    }
+    /// Whether a call can go to the receiver in `slot`. One that was
+    /// unavailable when last asked may be back (a restart lowers a
+    /// failure's drain request and announces nothing): ask again, and the
+    /// bus says at once whether anyone is there to answer. A call let in
+    /// from the waiting room asks as one arriving does.
+    fn ready_slot(slot: Int) -> Bool {
+        if self.slot_state[slot] != 2 {
+            return true;
+        }
+        self.probe_ok = true;
+        __ApiRpcHelloT <- __StdApiRpcHello {
+            key: self.key_of(slot),
+            exposure: self.id,
+            slot: slot,
+        } or self.probe_failed();
+        if !self.probe_ok {
+            return false;
+        }
+        self.slot_state[slot] = 0;
+        self.hello_sent[slot] = 1;
+        return true;
     }
     fn unavailable(k: Int) {
         let e = self.entries.get(k) or __StdApiRpcEntry { };
