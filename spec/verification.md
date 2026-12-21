@@ -2828,6 +2828,12 @@ native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
 proof are unaffected. Wasm32 decodes both kinds of entry.
 
+An integer subject outside the target's argument limit also leaves
+its entire claim unbound, including both sides of an equivalence.
+A caller outside the limit remains a tracked site of a checked callee
+with a null `enclosing_theorem`. A refused proof over a selected image
+still fails replay.
+
 The receiver proofs follow the runtime's caller-arena setter one
 instruction at a time as well, on every target. No linked proof in this
 section compares a function with a fixed byte sequence.

@@ -20,7 +20,11 @@ mod command;
 mod heap;
 mod imports;
 mod text;
-const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
+const MEMORY: &str = concat!(
+    include_str!("../../../../../../../lean/Verification/Spans.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/Memory.lean"),
+);
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
@@ -32,11 +36,9 @@ const WASM_ENTRY: &str = include_str!("../../../../../../../lean/Verification/Wa
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
 
-struct Window<'a> {
-    address: u64,
-    offset: u64,
-    bytes: &'a [u8],
-}
+#[path = "../native_window.rs"]
+mod native_window;
+use native_window::{window_size, Window};
 
 fn window<'a>(
     target: TargetSpec,
@@ -45,130 +47,6 @@ fn window<'a>(
     public: bool,
 ) -> Result<Window<'a>, String> {
     window_size(target, bytes, name, public, WINDOW)
-}
-
-fn window_size<'a>(
-    target: TargetSpec,
-    bytes: &'a [u8],
-    name: &str,
-    public: bool,
-    limit: u64,
-) -> Result<Window<'a>, String> {
-    let file =
-        object::File::parse(bytes).map_err(|e| format!("cannot read native artifact: {e}"))?;
-    let arch = match target.arch {
-        TargetArch::Aarch64 => object::Architecture::Aarch64,
-        TargetArch::X86_64 => object::Architecture::X86_64,
-        _ => return Err("unknown native entry ABI".into()),
-    };
-    let (format, symbol) = match target.os {
-        TargetOs::MacOs => (object::BinaryFormat::MachO, format!("_{name}")),
-        TargetOs::Linux => (object::BinaryFormat::Elf, name.to_owned()),
-        _ => return Err("unsupported native object format".into()),
-    };
-    if file.format() != format
-        || file.architecture() != arch
-        || !file.is_little_endian()
-        || !file.is_64()
-        || !matches!(
-            file.kind(),
-            object::ObjectKind::Executable | object::ObjectKind::Dynamic
-        )
-    {
-        return Err(format!(
-            "artifact does not match the effective target {}",
-            target.triple
-        ));
-    }
-    let mut matches = file.symbols().filter(|s| {
-        s.name().ok() == Some(&symbol)
-            && s.is_definition()
-            && s.kind() == object::SymbolKind::Text
-            && (if public { s.is_global() } else { s.is_local() })
-    });
-    let entry = matches
-        .next()
-        .ok_or_else(|| format!("missing function `{symbol}` (need an unstripped linked file)"))?;
-    if matches.next().is_some() {
-        return Err(format!("ambiguous function `{symbol}`"));
-    }
-    let address = entry.address();
-    if target.arch == TargetArch::Aarch64 && address % 4 != 0 {
-        return Err("unaligned ARM64 entry".into());
-    }
-    let section = file
-        .section_by_index(entry.section_index().ok_or("no text section")?)
-        .map_err(|e| e.to_string())?;
-    if section.kind() != object::SectionKind::Text {
-        return Err("symbol outside text".into());
-    }
-    let offset_in_section = address
-        .checked_sub(section.address())
-        .ok_or("entry before text")?;
-    let remaining = section
-        .size()
-        .checked_sub(offset_in_section)
-        .ok_or("entry outside text")?;
-    // Mach-O has no symbol size. Never run through a second named entry.
-    let next = file
-        .symbols()
-        .filter(|s| s.section_index() == entry.section_index() && s.address() > address)
-        .map(|s| s.address() - address)
-        .min()
-        .unwrap_or(remaining);
-    let size = if entry.size() == 0 {
-        remaining
-    } else {
-        entry.size()
-    }
-    .min(remaining)
-    .min(next)
-    .min(limit);
-    if size == 0 {
-        return Err("empty entry".into());
-    }
-    let (start, filesize) = section.file_range().ok_or("text has no file range")?;
-    if offset_in_section
-        .checked_add(size)
-        .is_none_or(|n| n > filesize)
-    {
-        return Err("non-file-backed entry".into());
-    }
-    let offset = start
-        .checked_add(offset_in_section)
-        .ok_or("invalid entry offset")?;
-    let data = section
-        .data_range(address, size)
-        .map_err(|e| e.to_string())?
-        .ok_or("truncated entry")?;
-    let mut mappings = 0;
-    for segment in file.segments() {
-        if let Some(mapped) = segment
-            .data_range(address, size)
-            .map_err(|e| e.to_string())?
-        {
-            let exec = match segment.flags() {
-                object::SegmentFlags::Elf { p_flags } => p_flags & 3 == 1,
-                object::SegmentFlags::MachO { initprot, .. } => initprot & 6 == 4,
-                _ => false,
-            };
-            let mapped_offset = address
-                .checked_sub(segment.address())
-                .and_then(|d| segment.file_range().0.checked_add(d));
-            if !exec || mapped_offset != Some(offset) || mapped != data {
-                return Err("entry does not match the executable, non-writable mapping".into());
-            }
-            mappings += 1;
-        }
-    }
-    if mappings != 1 {
-        return Err("expected one executable mapping for the entry".into());
-    }
-    Ok(Window {
-        address,
-        offset,
-        bytes: data,
-    })
 }
 
 // Match the operand in the runtime's TLS load to the linked arena
@@ -336,15 +214,23 @@ struct Binding {
     property: Property,
 }
 
-/// A native `@export` callback frame and a native scratch subregion have
-/// no interpreted linked proof. Wasm decodes both.
-fn unbound_on_native(model: &ApplicationModel, f: usize) -> bool {
-    model
+/// Decide support before emitting any member of a claim. The hidden
+/// arena consumes the first native argument register. A caller beyond
+/// that limit still counts as a call site, without an enclosing proof.
+fn supported_entry(model: &ApplicationModel, f: usize, arch: TargetArch) -> bool {
+    let Some(body) = model
         .analyses
         .proof_bodies
         .functions
         .get(&model.entities.functions[f].name)
-        .is_some_and(|b| b.export || b.scratch)
+    else {
+        return false;
+    };
+    match arch {
+        TargetArch::Wasm32 => body.inputs.len() <= 32 && !(body.scratch && body.export),
+        TargetArch::Aarch64 => !body.export && !body.scratch && body.inputs.len() <= 7,
+        TargetArch::X86_64 => !body.export && !body.scratch && body.inputs.len() <= 5,
+    }
 }
 
 fn select(
@@ -352,7 +238,7 @@ fn select(
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
-    wasm: bool,
+    arch: TargetArch,
 ) -> Result<Vec<Binding>, String> {
     let mut out = Vec::new();
     for t in theorems {
@@ -462,7 +348,7 @@ fn select(
             Property::Pair(g) => Some(g),
             _ => None,
         };
-        if !wasm && order.iter().copied().chain(pair).any(|f| unbound_on_native(model, f)) {
+        if !order.iter().copied().chain(pair).all(|f| supported_entry(model, f, arch)) {
             continue;
         }
         for (i, f) in order.into_iter().enumerate() {
@@ -527,7 +413,7 @@ pub(super) fn emit(
     model_of: &BTreeMap<u32, String>,
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
-    let selected = select(model, table, p, theorems, wasm)?;
+    let selected = select(model, table, p, theorems, target.arch)?;
     let (states, reads) = heap::select(model, table, theorems)?;
     let strings = text::select(model, p, theorems)?;
     if selected.is_empty()
@@ -619,7 +505,7 @@ pub(super) fn emit(
         else {
             continue;
         };
-        if !wasm && unbound_on_native(model, f) {
+        if !supported_entry(model, f, target.arch) {
             continue;
         }
         functions.insert(f);
@@ -641,17 +527,6 @@ pub(super) fn emit(
         let entry = &model.entities.functions[f];
         let b = &model.analyses.proof_bodies.functions[&entry.name];
         let arity = b.inputs.len();
-        let max = match target.arch {
-            TargetArch::Wasm32 => 32,
-            TargetArch::Aarch64 => 7 + usize::from(b.export),
-            TargetArch::X86_64 => 5 + usize::from(b.export),
-        };
-        if arity > max {
-            return Err(format!(
-                "`{}` exceeds the {max} Int argument limit for linked replay on {}",
-                entry.name, target.triple
-            ));
-        }
         let abi = match (wasm, b.export) {
             (_, false) => "hale-arena",
             (true, true) => "wasm-export",

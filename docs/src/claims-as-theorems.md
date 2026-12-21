@@ -188,6 +188,12 @@ stays with its model theorem, and the manifest lists it under
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
 
+In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
+both native limits. Its own claim and a group claim covering both
+functions keep only their model proofs. The callee still gets its own
+linked proof, and the manifest records the unchecked call. Wasm can
+bind all three claims.
+
 Native entries need an unstripped
 linked file. Hale trusts the object reader for symbol resolution and
 assumes the loader preserves the executable bytes. Lean checks the decoded
