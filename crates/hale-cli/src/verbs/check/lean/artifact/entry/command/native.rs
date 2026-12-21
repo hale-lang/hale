@@ -142,6 +142,11 @@ pub(super) fn encode(
     }
     let wait = tls_slot(target, bytes, "lotus_wait_frame")?;
     let domain = tls_slot(target, bytes, "lotus_domain_now")?;
+    // ARM uses TLV descriptor addresses. Linux uses 32-bit displacements.
+    // A store to the wait frame must never change the assumed quiet domain.
+    if wait.abs_diff(domain) < 8 || (arm && wait.min(domain) < 1 << 32) {
+        return Err("unsupported command TLS slots".into());
+    }
     writeln!(
         text,
         ",\n  {},{}, {}, {}, {}, {}, {}, {}⟩",

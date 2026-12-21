@@ -69,3 +69,15 @@ example : replayTLS 0x1105030000000025048b4864 15 0 = none := by decide +kernel
 example : replayTLS 0x3f8b4d64000000213d8b4c 11 15 = some 0 := by decide +kernel
 example : replayTLS 0x3f8b4d64000000193d8b4c 11 15 = none := by decide +kernel
 example : replayTLS 0x3f8b4d64000000223d8b4c 11 15 = none := by decide +kernel
+
+-- Here the wait frame is at -16 and the domain at -32. The wait
+-- frame must retain a write even at the ARM resolver's domain address.
+-- mov rax,fs:[0]; add rax,[rip+16]; mov qword [rax],-1; mov rax,[rax]
+private def reloadWaitFrame : Option Nat := do
+  let code := 0x008b48ffffffff00c748000000100503480000000025048b4864
+  let im : Image := ⟨0,26,code,[],[],[],[],[],2^32-16,2^32-32,[]⟩
+  let s : CPU :=
+    { pc := 0, regs := [(4,stack-32)], tlsOffsets := [(32,queue-16),(40,queue-32)] }
+  (← stepsTo im 5 s).get 0
+
+example : reloadWaitFrame = some (queue-1) := by decide +kernel

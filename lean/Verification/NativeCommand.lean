@@ -67,8 +67,11 @@ def CPU.read (s : CPU) (im : Image) (p n : Nat) : Option Nat := do
     if n == 8 then
       if let some word := s.tlsOffsets.lookup a then return word
     if im.guards.contains (a,n) then return 0
-    if n == 8 && (a == im.waitSlot || a == im.domainSlot) then return resolver a
-  if p == thread-16 && n == 8 then return 0
+    if n == 8 && a ≥ 2^32 && (a == im.waitSlot || a == im.domainSlot) then return resolver a
+  -- Only the ARM TLV resolver assigns the domain to thread-16. ELF
+  -- slots are 32-bit displacements. Sys checks the domain on FS loads,
+  -- and an ordinary load at -16 may read a stored Linux wait frame.
+  if im.domainSlot ≥ 2^32 && p == thread-16 && n == 8 then return 0
   load p n s.world.memory
 
 def CPU.store (s : CPU) (im : Image) (sp p n v : Nat) : Option CPU := do
