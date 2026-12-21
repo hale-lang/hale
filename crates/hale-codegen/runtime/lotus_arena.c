@@ -33152,6 +33152,18 @@ typedef struct {
     size_t stdin_len;
 } lotus_spawn_opts;
 
+/* A pause in the stop: on an async_io pool a timer park, so the worker
+ * serves its pool meanwhile and the stop needs no helper thread (GH #2532);
+ * anywhere else a sleep. Once the process drains, a sleep there too: a
+ * park begun during the drain may be freed with the stop half done (its
+ * KILL never sent), so the stop finishes before the pool goes. */
+static void lotus_process_nap(long ns) {
+    if (!lotus_process_draining() && !lotus_drain_stopping()
+        && lotus_time_sleep_park_try((int64_t)ns)) return;
+    struct timespec ts = { 0, ns };
+    nanosleep(&ts, NULL);
+}
+
 #ifndef __wasm__
 extern char **environ;
 
@@ -33353,14 +33365,6 @@ static int lotus_process_group_alive(pid_t pgid) {
  * goes to the group whenever one is. A group that is already gone
  * falls back to the pid. *status is the leader's reaped status (0 if
  * something else reaped it). */
-/* A pause in the stop: on an async_io pool a timer park, so the worker
- * serves its pool meanwhile and the stop needs no helper thread (GH #2532);
- * anywhere else a sleep. */
-static void lotus_process_nap(long ns) {
-    if (lotus_time_sleep_park_try((int64_t)ns)) return;
-    struct timespec ts = { 0, ns };
-    nanosleep(&ts, NULL);
-}
 
 static void lotus_process_stop_group(pid_t pid, int *status) {
     *status = 0;
@@ -34340,23 +34344,21 @@ int lotus_process_kill_escalate(int32_t pid) {
             if (errno == ECHILD) return 0;
             return errno;
         }
-        struct timespec ts;
-        ts.tv_sec = 0;
-        ts.tv_nsec = (long)poll_interval_us * 1000L;
-        if (!lotus_time_sleep_park_try((int64_t)ts.tv_nsec)) nanosleep(&ts, NULL);
+        lotus_process_nap((long)poll_interval_us * 1000L);
         elapsed += poll_interval_us;
     }
     if (kill((pid_t)pid, SIGKILL) < 0) {
         if (errno != ESRCH) return errno;
     }
     for (;;) {
-        pid_t w = waitpid((pid_t)pid, &status, 0);
+        pid_t w = waitpid((pid_t)pid, &status, WNOHANG);
         if (w == (pid_t)pid) return 0;
         if (w < 0) {
             if (errno == EINTR) continue;
             if (errno == ECHILD) return 0;
             return errno;
         }
+        lotus_process_nap(1000L * 1000L);
     }
 }
 

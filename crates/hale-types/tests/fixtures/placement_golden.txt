@@ -1816,6 +1816,12 @@ row	App@literal1.b	OneByte	pool:edge	entry	off owner
 row	App@literal1.l	Lines	pool:edge	entry	off owner
 row	App@literal1.t	Ticker	pool:edge	entry	off owner
 
+== crates/hale-codegen/tests/async_io_offload_park.rs#c111c0e7
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.w	Waiter	pool:edge	entry	off owner
+
 == crates/hale-codegen/tests/async_io_park_resume.rs#60381adf
 root	App
 domain	pool:io	async_io

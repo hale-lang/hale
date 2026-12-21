@@ -857,3 +857,40 @@ fn a_line_reader_and_a_byte_reader_share_stdin_without_holding_the_pool() {
     drop(w);
     run.ends_well();
 }
+
+/// #2540 review: the process ends while a handler's deadline stop is in
+/// its grace. The child's leader ends on TERM; a descendant ignores it and
+/// would write `alive` a second later. The stop finishes before the pool
+/// goes (its KILL reaches the group), so nothing is left to write it.
+#[test]
+fn a_stop_in_its_grace_finishes_when_the_process_ends() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus Waiter {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                let cmd = "sh\n-c\n(trap '' TERM; sleep 1; echo alive > " + std::env::var("DIR") + "/alive) & sleep 30";
+                let c = std::process::spawn_with(cmd, std::process::SpawnOptions { timeout: 50ms }) or { println("spawn failed"); return; };
+                let code = std::process::wait(c) or -9;
+                println("stopped ", code);
+            }
+        }
+        main locus App {
+            params { w: Waiter = Waiter { }; }
+            placement { w: cooperative(pool = edge) where async_io; }
+            bus { publish Start; }
+            run() {
+                Start <- Go { n: 0 };
+                // ends while the stop (from 50 ms, a 100 ms grace) is in its grace
+                std::time::sleep(90ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_stop_at_exit", false);
+    let run = prog.run(&[("DIR", prog.dir.clone())]);
+    run.ends_well();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!prog.dir.join("alive").exists(), "the TERM-ignoring descendant outlived the program");
+}
