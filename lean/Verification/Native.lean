@@ -1,0 +1,163 @@
+/- Pure integer entry profiles. The code window starts at the linked
+   symbol, checked against the effective target in the object reader.
+   Registers initially carry only the declared arguments. A missing register,
+   stack/memory access, call or unsupported operation rejects the entry.
+   Only the ABI return instruction may finish the trace. -/
+namespace HaleWord
+
+abbrev Regs := List (Nat × Expr)
+private def reg (r : Regs) (i : Nat) : Option Expr := r.lookup i
+private def scale (e : Expr) (n : Nat) := Expr.mul e (.lit (BitVec.ofNat 64 (2 ^ n)))
+private def zr (r : Regs) (i : Nat) : Option Expr :=
+  if i == 31 then some (.lit 0) else reg r i
+
+private def armCond : Nat → Option Cmp
+  | 0 => some .eq | 1 => some .ne | 10 => some .ge
+  | 11 => some .lt | 12 => some .gt | 13 => some .le
+  | _ => none
+
+private def sysCond : Nat → Option Cmp
+  | 0x44 => some .eq | 0x45 => some .ne | 0x4c => some .lt
+  | 0x4d => some .ge | 0x4e => some .le | 0x4f => some .gt
+  | _ => none
+
+/-- ARM64 AAPCS64. Widened, flag-setting, SP and non-LSL forms are
+    excluded by the masks. Writes stay in the caller-saved register bank. -/
+def a64 (r : Regs) : List Nat → Option Entry
+  | a :: b :: c :: d :: tail => do
+    let w := a + 256*b + 65536*c + 16777216*d
+    if w == 0xd65f03c0 then return ⟨← reg r 0, [tail.length + 3], 0⟩
+    let rd := w % 32
+    let rn := (w >>> 5) % 32
+    let rm := (w >>> 16) % 32
+    let s := (w >>> 10) % 64
+    let k := w &&& 0xffc00000
+    if w &&& 0xffe0fc1f == 0xeb00001f || w &&& 0xfffffc1f == 0xf100001f then
+      let a'::b'::c'::d'::rest := tail | none
+      let v := a' + 256*b' + 65536*c' + 16777216*d'
+      guard (v &&& 0xffe00c00 == 0x9a800000 && v%32 < 18)
+      let op ← armCond ((v >>> 12)%16)
+      -- CMP Xn, #0 uses SP for register 31, unlike register CMP.
+      let imm := w &&& 0xfffffc1f == 0xf100001f
+      guard (!imm || rn != 31)
+      let rhs ← if imm then pure (Expr.lit 0) else zr r rm
+      let val := Expr.pick op (← zr r rn) rhs (← zr r ((v >>> 5)%32)) (← zr r ((v >>> 16)%32))
+      return (← a64 ((v%32,val)::r) rest).atPC (rest.length+3) |>.atPC (tail.length+3)
+    guard (rd < 18)
+    let result ←
+      if k == 0xd3400000 then do
+        -- UBFM Xd,Xn,#immr,#imms in the LSL alias.
+        guard ((w >>> 16) % 64 == (s+1) % 64)
+        pure (scale (← zr r rn) (63-s))
+      else if k == 0x91000000 || k == 0xd1000000 then do
+        guard (rn != 31)
+        let x ← reg r rn
+        let n := Expr.lit (BitVec.ofNat 64 ((w >>> 10) % 4096))
+        pure (if k == 0x91000000 then Expr.add x n else Expr.sub x n)
+      else if w &&& 0xffe00000 == 0x8b000000 || w &&& 0xffe00000 == 0xcb000000 then do
+        let x ← zr r rn
+        let y := scale (← zr r rm) s
+        pure (if k == 0x8b000000 then Expr.add x y else Expr.sub x y)
+      else if w &&& 0xffe00000 == 0x9b000000 then do
+        -- MADD / MSUB, including MUL with XZR as accumulator.
+        let prod := Expr.mul (← zr r rn) (← zr r rm)
+        let acc ← zr r ((w >>> 10) % 32)
+        pure (if w &&& 0x8000 == 0 then Expr.add prod acc else Expr.sub acc prod)
+      else if w &&& 0xffe0ffe0 == 0xaa0003e0 then zr r rm
+      -- MOVZ Wd clears the upper word. For this encoding the high
+      -- shift bit must be clear (only shifts 0 and 16 are defined).
+      else if w &&& 0xff800000 == 0xd2800000 || k == 0x52800000 then
+        pure (Expr.lit (BitVec.ofNat 64 (((w >>> 5) % 65536) <<< (16 * ((w >>> 21) % 4)))))
+      else none
+    (a64 ((rd,result) :: r) tail).map (·.atPC (tail.length + 3))
+  | _ => none
+
+private def signed8 (b : Nat) : Expr :=
+  .lit (if b < 128 then BitVec.ofNat 64 b else -BitVec.ofNat 64 (256 - b))
+
+/-- SysV x86-64. Only the register form of ALU instructions and the
+    address computation of LEA are admitted. LEA does not dereference. -/
+def x64With (saved : List Nat) (r : Regs) : List Nat → Option Entry
+  | 0xc3 :: rest => do return ⟨← reg r 0, [rest.length], 0⟩
+  | 0xb8 :: a :: b :: c :: d :: tail => do
+    -- MOV EAX, imm32 zero-extends the result.
+    let e := Expr.lit (BitVec.ofNat 64 (a + 256*b + 65536*c + 16777216*d))
+    (x64With saved ((0,e) :: r) tail).map (·.atPC (tail.length + 4))
+  | 0x48 :: 0x85 :: m :: 0x48 :: 0x0f :: cc :: k :: tail => do
+    -- TEST x,x clears OF and sets SF/ZF from x. Only the signed and
+    -- equality conditions in sysCond can consume these flags.
+    guard (m >= 192 && k >= 192 && m%8 == (m >>> 3)%8)
+    let dst := (k >>> 3)%8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let val := Expr.pick (← sysCond cc) (← reg r (m%8)) (.lit 0)
+      (← reg r (k%8)) (← reg r dst)
+    return (← x64With saved ((dst,val)::r) tail).atPC (tail.length+3) |>.atPC (tail.length+6)
+  | 0x48 :: 0x39 :: m :: 0x48 :: 0x0f :: cc :: k :: tail => do
+    guard (m >= 192 && k >= 192)
+    let dst := (k >>> 3)%8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let val := Expr.pick (← sysCond cc) (← reg r (m%8)) (← reg r ((m >>> 3)%8))
+      (← reg r (k%8)) (← reg r dst)
+    return (← x64With saved ((dst,val)::r) tail).atPC (tail.length+3) |>.atPC (tail.length+6)
+  | rex :: 0x8d :: m :: sib :: tail => do
+    -- REX.W is required. REX.R must be clear (destination RAX).
+    guard (rex >= 0x48 && rex < 0x4c && (m == 4 || m == 68))
+    let base := sib % 8 + 8 * (rex % 2)
+    let idx := (sib >>> 3) % 8 + 8 * ((rex >>> 1) % 2)
+    guard (idx != 4 && (sib % 8 != 5 || m == 68))
+    let e := Expr.add (← reg r base) (scale (← reg r idx) (sib >>> 6))
+    if m == 4 then (x64With saved ((0,e) :: r) tail).map (·.atPC (tail.length + 3))
+    else
+      match tail with
+      | imm :: rest => (x64With saved ((0,.add e (signed8 imm)) :: r) rest).map (·.atPC (rest.length + 4))
+      | _ => none
+  | 0x48 :: 0x6b :: m :: imm :: tail => do
+    guard (m >= 0xc0 && m < 0xc8)
+    let e ← reg r (m % 8)
+    (x64With saved ((0,.mul e (signed8 imm)) :: r) tail).map (·.atPC (tail.length + 3))
+  | 0x48 :: 0xc1 :: 0xe0 :: n :: tail => do
+    let x ← reg r 0
+    (x64With saved ((0,scale x (n % 64)) :: r) tail).map (·.atPC (tail.length + 3))
+  | 0x48 :: 0xd1 :: 0xe0 :: tail => do
+    let x ← reg r 0
+    (x64With saved ((0,scale x 1) :: r) tail).map (·.atPC (tail.length + 2))
+  | rex :: 0x0f :: 0xaf :: m :: tail => do
+    guard (rex >= 0x48 && rex < 0x50 && m >= 0xc0)
+    let dst := (m >>> 3) % 8 + 8 * ((rex >>> 2) % 2)
+    let src := m % 8 + 8 * (rex % 2)
+    guard ([0,1,2,6,7,8,9,10,11].contains dst || saved.contains dst)
+    let prod := Expr.mul (← reg r dst) (← reg r src)
+    (x64With saved ((dst,prod) :: r) tail).map (·.atPC (tail.length + 3))
+  | 0x48 :: 0xf7 :: 0xd8 :: tail => do
+    -- NEG RAX wraps, including at the signed minimum.
+    let neg := Expr.sub (.lit 0) (← reg r 0)
+    (x64With saved ((0,neg) :: r) tail).map (·.atPC (tail.length+2))
+  | 0x31 :: 0xc0 :: tail => (x64With saved ((0,.lit 0) :: r) tail).map (·.atPC (tail.length + 1))
+  | rex :: op :: m :: tail => do
+    guard (rex >= 0x48 && rex < 0x50 && m >= 0xc0)
+    let field := (m >>> 3) % 8 + 8 * ((rex >>> 2) % 2)
+    let rm := m % 8 + 8 * (rex % 2)
+    let (dst,src) := if op &&& 2 == 0 then (rm,field) else (field,rm)
+    guard ([0,1,2,6,7,8,9,10,11].contains dst || saved.contains dst)
+    let y ← reg r src
+    let v ← match op with
+      | 0x89 | 0x8b => some y
+      | 0x01 | 0x03 => do pure (Expr.add (← reg r dst) y)
+      | 0x29 | 0x2b => do pure (Expr.sub (← reg r dst) y)
+      | _ => none
+    (x64With saved ((dst,v) :: r) tail).map (·.atPC (tail.length + 2))
+  | _ => none
+
+def x64 := x64With []
+
+/-- A Hale call reserves the first argument register for __caller_arena.
+    Deliberately omit it from the word environment. A read from that
+    register before a write cannot supply a user value or prove purity. -/
+def haleARM (arity : Nat) (bytes : List Nat) : Option Entry := do
+  guard (arity ≤ 7)
+  a64 ((List.range arity).map fun i => (i+1,Expr.input i)) bytes
+
+def haleSysV (arity : Nat) (bytes : List Nat) : Option Entry := do
+  guard (arity ≤ 5)
+  x64 ([(6,.input 0),(2,.input 1),(1,.input 2),(8,.input 3),(9,.input 4)].take arity) bytes
+end HaleWord

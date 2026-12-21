@@ -111,6 +111,9 @@ pub(crate) fn options_fingerprint(o: &BuildOptions) -> String {
     // stamped before this (no `--link` / `--csrc`, which is every
     // recording `hale run` could make) keeps the identity it
     // carries.
+    if !o.proof_roots.is_empty() {
+        fp.push_str(&format!(";proof_roots={:?}", o.proof_roots));
+    }
     if !o.link_libs.is_empty() {
         fp.push_str(&format!(";link={}", o.link_libs.join(",")));
     }

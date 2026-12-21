@@ -15,6 +15,7 @@ pub(crate) fn usage() {
     eprintln!("        [--dump-effects-manifest] [--json] [--workspace]");
     eprintln!("        (`hale check --help` for all)");
     eprintln!("    hale verify <file.hl | dir>   check + FAIL on any advisory (discipline gate)");
+    eprintln!("    hale ingest-lean <dump.jsonl | --module NAME> THEOREM -o DIR");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");
     eprintln!("    hale model dump <file.hl | dir> derive + print the canonical ApplicationModel (internal; experimental)");
     eprintln!("    hale model diff <a> <b>       semantic diff of two --dump-topology artifacts (--json|--text)");
@@ -110,6 +111,7 @@ pub(crate) fn subcommand_help(cmd: &str) -> bool {
             print!("{}", model_usage());
             return true;
         }
+        "ingest-lean" => crate::verbs::ingest_lean::USAGE,
         "topology" => {
             print!("{}", topology_graph::usage_text());
             return true;
@@ -505,6 +507,8 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 the kernel (default 4096); over it the");
     println!("                                 derivation is not stated and the");
     println!("                                 manifest says so.");
+    println!("  --lean-artifact <file>          check linked Wasm or direct native");
+    println!("                                  ARM64/x86-64 export claims with Lean");
     println!("  --lean-runs-budget <n>          with --lean-derive: the most edges");
     println!("                                 times closure a forbid-reaches");
     println!("                                 theorem's reading over the executions");

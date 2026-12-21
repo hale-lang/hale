@@ -698,6 +698,15 @@ Bytes;` (Hale reads them and parses with `std::json` / `std::bytes`).
   loader `run(glue)`, the inbox, the `@export locus` game loop).
 
 
+## Verification of ordinary calls
+
+A claim does not change a function's calling convention. Private Hale
+functions receive the implicit caller arena as their first parameter.
+The compiler can keep an internal entry for a claimed function even
+after inlining. It remains private. Public `@export` entries still
+follow the native re-entry and Wasm lifecycle rules below. See
+`spec/verification.md` for linked verification and its runtime premises.
+
 ## C→Hale re-entry: `@export fn` on native (Crumb batch 2, 2026-07-27)
 
 The inverse direction of `@ffi`: an `@export fn` free fn is

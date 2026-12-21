@@ -188,6 +188,7 @@ fn t_pred_render(p: &[TAtomL]) -> String {
 
 /// The closed law vocabulary — every variant retains its operands.
 pub enum Law {
+    Proof(hale_model::proof::Goal<Ref, Ref>),
     ForbidReaches {
         src: SetRef,
         dst: SetRef,
@@ -1921,6 +1922,7 @@ pub fn has_unresolved(law: &Law) -> bool {
         Law::RequireListens { group, .. } => r(group),
         Law::ForbidBuilds { group, .. } => r(group),
         Law::ForbidFlows { sinks, .. } => r(sinks),
+        Law::Proof(q) => q.groups.iter().chain(&q.topics).any(r),
         Law::Temporal { pred, events, group, lin: l, invariant, .. } => {
             let count = |c: &TCountL| c.topic.as_ref().is_some_and(&r) || c.group.as_ref().is_some_and(&r);
             let lin = |l: &(Vec<(i64, TCountL)>, i64)| l.0.iter().any(|(_, c)| count(c));
@@ -2197,6 +2199,39 @@ pub fn decode_law(
                 }
             };
             Ok(Law::ForbidFlows { ty: ty.to_string(), field, sinks: cx.group(&law["sinks"], "sinks")? })
+        }
+        Some("proof") => {
+            only_keys(law, "proof", &["kind", "predicate", "groups", "topics", "operand", "number"], &[])?;
+            let word = law["predicate"].as_str().ok_or("missing proof predicate")?;
+            let is_formula = matches!(word,"ensures" | "invariant" | "preserves") && law["number"].is_null()
+                || word == "deadline" && !law["operand"].is_null();
+            let operand = match &law["operand"] {
+                Value::String(s) if is_formula => Some(s.as_str()),
+                Value::Null => None,
+                Value::String(s) if !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit())
+                    && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => Some(s.as_str()),
+                _ => return Err("invalid proof operand".into()),
+            };
+            let number = if law["number"].is_null() { None }
+                else { Some(law["number"].as_i64().ok_or("invalid proof number")?) };
+            let predicate = if is_formula {
+                let text = operand.ok_or("missing formula")?;
+                let expr = hale_syntax::parser::proof_expression(text).ok_or("invalid formula")?;
+                let p = hale_types::proof::formula::lower(word, &expr, number);
+                if p.operand_expression().as_deref() != Some(text) {
+                    return Err("invalid or noncanonical formula".into());
+                }
+                p
+            } else {
+                hale_model::proof::Predicate::decode(word, operand, number)
+                    .ok_or("invalid proof predicate or operands")?
+            };
+            let groups = law["groups"].as_array().ok_or("expected proof groups")?.iter()
+                .map(|g| cx.group(g, "proof group")).collect::<Result<Vec<_>,_>>()?;
+            let topics = law["topics"].as_array().ok_or("expected proof topics")?.iter()
+                .map(|t| cx.topic(t, "proof topic")).collect::<Result<Vec<_>,_>>()?;
+            if predicate.arity() != (groups.len(), topics.len()) { return Err("wrong proof arity".into()); }
+            Ok(Law::Proof(hale_model::proof::Goal { predicate, groups, topics }))
         }
         Some("temporal") => {
             let word = law["form"].as_str().ok_or("temporal form missing")?.to_string();
@@ -2568,6 +2603,7 @@ pub fn family_of(law: &Law) -> JudgmentFamily {
         | Law::RequireListens { .. }
         | Law::ForbidBuilds { .. }
         | Law::ForbidFlows { .. }
+        | Law::Proof(_)
         | Law::Temporal { .. }
         | Law::RequireNoSilentLossTopic { .. }
         | Law::RequireNoSilentLossGroup { .. }
@@ -2633,6 +2669,10 @@ pub fn render_claims_form(law: &Law) -> Option<String> {
         Law::RequireListens { group, class } => form::require_listens(&group.display, class),
         Law::ForbidBuilds { group, ty, fields } => form::forbid_builds(&group.display, ty, fields),
         Law::ForbidFlows { ty, field, sinks } => form::forbid_flows(ty, field.as_deref(), &sinks.display),
+        Law::Proof(q) => q.predicate.render(
+            &q.groups.iter().map(|g| g.display.as_str()).collect::<Vec<_>>(),
+            &q.topics.iter().map(|t| t.display.as_str()).collect::<Vec<_>>(),
+        )?,
         Law::Temporal { form: word, pred, events, group, lin, invariant } => {
             let (operands, tail) = match word.as_str() {
                 "always" => (t_pred_render(pred), String::new()),

@@ -1,0 +1,279 @@
+//! A bounded case split with exact wrapping affine normalization. A sample
+//! can only refute a universal statement. Exhaustion is always unknown.
+use super::{affine, value, Evidence, Refusal};
+use hale_model::proof::{Body, Compare, Condition, Formula, Reference, Term};
+use Refusal::{Invalid, Missing, Violated};
+type Goal = Condition<usize>;
+
+pub(super) fn contract<'a>(
+    name: &str,
+    b: &'a Body,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
+    let term = value(name, b)?;
+    if b.inputs
+        .iter()
+        .any(|x| x == "result" || spec.binders.contains(x))
+    {
+        return Err(Invalid(format!(
+            "`{name}` has a parameter shadowed by a contract binder"
+        )));
+    }
+    let inputs = b.inputs.len() + spec.binders.len();
+    let mut fuel = 16384usize;
+    let goal = spec.body.bind(&mut |v| match v {
+        Reference::Result => {
+            fuel = fuel
+                .checked_sub(term.nodes())
+                .ok_or_else(|| Missing("expanded formula is too large".into()))?;
+            Ok(term.clone())
+        }
+        Reference::Current(x) => b
+            .inputs
+            .iter()
+            .chain(&spec.binders)
+            .position(|n| n == x)
+            .map(Term::Arg)
+            .ok_or_else(|| Invalid(format!("`{name}` has no parameter `{x}`"))),
+        Reference::Old(x) => super::argument(name, b, x).map(Term::Arg),
+    })?;
+    check(name, inputs, goal)
+}
+
+pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidence<'a>, Refusal> {
+    if inputs > 128 || goal.nodes() > 16384 {
+        return Err(Missing(
+            "verification condition exceeds the projection budget".into(),
+        ));
+    }
+    if proves(&goal, true, &mut vec![], inputs, &mut 1024) {
+        return Ok(Evidence::Universal { inputs, goal });
+    }
+    let mut xs = vec![0; inputs];
+    for k in [0, 1, -1, i64::MAX, i64::MIN, 2, -2] {
+        for i in 0..=inputs {
+            if i == inputs {
+                xs.fill(k)
+            } else {
+                xs[i] = k
+            }
+            if !goal.eval(&|i| xs[*i]) {
+                return Err(Violated(format!(
+                    "`{name}` on {xs:?} falsifies the contract"
+                )));
+            }
+            if i == inputs {
+                xs.fill(0)
+            } else {
+                xs[i] = 0
+            }
+        }
+    }
+    Err(Missing(format!(
+        "`{name}` could not be established within the arithmetic and case-split budgets"
+    )))
+}
+
+fn same(a: &Term, b: &Term, n: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    matches!((affine(a,n),affine(b,n)),(Ok(a),Ok(b)) if a==b)
+}
+
+// Each bit denotes one possible ordering (less, equal, greater).
+pub(super) fn mask(op: Compare) -> u8 {
+    match op {
+        Compare::Lt => 1,
+        Compare::Eq => 2,
+        Compare::Gt => 4,
+        Compare::Le => 3,
+        Compare::Ne => 5,
+        Compare::Ge => 6,
+    }
+}
+
+fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> bool {
+    if same(a, b, n) {
+        return op.holds(0, 0);
+    }
+    if let (Term::Lit(x), Term::Lit(y)) = (a, b) {
+        return op.holds(*x, *y);
+    }
+    let mut allowed = 7;
+    for (fact, positive) in facts {
+        let Goal::Compare(c, x, y) = fact else {
+            continue;
+        };
+        let c = if *positive { *c } else { c.negate() };
+        if c == Compare::Eq && op == Compare::Eq {
+            // Equality is preserved by adding the same offset in Z/2^64.
+            let diff = |l: &Term, r: &Term| Term::Sub(Box::new(l.clone()), Box::new(r.clone()));
+            if same(&diff(a, b), &diff(x, y), n) || same(&diff(a, b), &diff(y, x), n) {
+                return true;
+            }
+        }
+        if same(a, x, n) && same(b, y, n) {
+            allowed &= mask(c)
+        }
+        if same(a, y, n) && same(b, x, n) {
+            allowed &= mask(c.reverse())
+        }
+    }
+    if allowed & !mask(op) == 0 {
+        return true;
+    }
+    if super::algebra::entails(op, a, b, facts) {
+        return true;
+    }
+    // Continue to support sparse chains exceeding the saturation matrix.
+    // Transitive signed order on whole words. Never transfer an
+    // inequality across wrapping arithmetic. Track whether a path
+    // contains a strict edge, e.g. score > high >= 0.
+    if facts.len() > 64 || !matches!(op, Compare::Le | Compare::Lt | Compare::Ge | Compare::Gt) {
+        return false;
+    }
+    let (start, end) = if matches!(op, Compare::Ge | Compare::Gt) {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    let mut seen = vec![(start, false)];
+    let mut pos = 0;
+    while pos < seen.len() {
+        let (at, strict) = seen[pos];
+        pos += 1;
+        for (p, yes) in facts {
+            let Goal::Compare(c, x, y) = p else { continue };
+            let c = if *yes { *c } else { c.negate() };
+            for (from, to, cmp) in [(x, y, c), (y, x, c.reverse())] {
+                if from != at || !matches!(cmp, Compare::Lt | Compare::Le | Compare::Eq) {
+                    continue;
+                }
+                let lt = strict || cmp == Compare::Lt;
+                if to == end && (lt || matches!(op, Compare::Le | Compare::Ge)) {
+                    return true;
+                }
+                if !seen.contains(&(to, lt)) {
+                    seen.push((to, lt));
+                }
+            }
+        }
+    }
+    false
+}
+
+fn split(t: &Term) -> Option<Goal> {
+    match t {
+        Term::If(p, ..) => Some(*p.clone()),
+        Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
+        Term::Neg(x) => split(x),
+        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => split(x).or_else(|| split(y)),
+        _ => None,
+    }
+}
+
+fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
+    let sub = |x| Box::new(select(x, guard, yes));
+    match t {
+        Term::If(p, x, y) if p.as_ref() == guard => select(if yes { x } else { y }, guard, yes),
+        Term::Repeat(n, x, start) if matches!(guard,Goal::Compare(Compare::Gt,a,Term::Lit(0)) if a==n.as_ref()) => {
+            if yes {
+                Term::Add(start.clone(), Term::Mul(n.clone(), x.clone()).into())
+            } else {
+                *start.clone()
+            }
+        }
+        Term::Repeat(n, x, start) => Term::Repeat(sub(n), sub(x), sub(start)),
+        Term::Neg(x) => Term::Neg(sub(x)),
+        Term::Add(x, y) => Term::Add(sub(x), sub(y)),
+        Term::Sub(x, y) => Term::Sub(sub(x), sub(y)),
+        Term::Mul(x, y) => Term::Mul(sub(x), sub(y)),
+        _ => t.clone(),
+    }
+}
+
+fn assume(facts: &mut Vec<(Goal, bool)>, p: &Goal, yes: bool) {
+    facts.push((p.clone(), yes));
+    match p {
+        Goal::And(a, b) if yes => {
+            assume(facts, a, true);
+            assume(facts, b, true);
+        }
+        Goal::Or(a, b) if !yes => {
+            assume(facts, a, false);
+            assume(facts, b, false);
+        }
+        Goal::Not(a) => assume(facts, a, !yes),
+        _ => {}
+    }
+}
+
+pub(super) fn follows(goal: &Goal, facts: &[Goal], inputs: usize) -> bool {
+    if inputs > 128 || goal.nodes() > 16384 {
+        return false;
+    }
+    let mut known = facts.iter().cloned().map(|p| (p, true)).collect();
+    proves(goal, true, &mut known, inputs, &mut 1024)
+}
+
+fn proves(
+    goal: &Goal,
+    positive: bool,
+    facts: &mut Vec<(Goal, bool)>,
+    n: usize,
+    fuel: &mut usize,
+) -> bool {
+    if *fuel == 0 {
+        return false;
+    }
+    *fuel -= 1;
+    if facts.iter().any(|(p, b)| p == goal && *b == positive) {
+        return true;
+    }
+    match goal {
+        Goal::Bool(b) => *b == positive,
+        Goal::Not(p) => proves(p, !positive, facts, n, fuel),
+        Goal::And(a, b) | Goal::Or(a, b) => {
+            if positive == matches!(goal, Goal::And(..)) {
+                proves(a, positive, facts, n, fuel) && proves(b, positive, facts, n, fuel)
+            } else {
+                proves(a, positive, facts, n, fuel) || proves(b, positive, facts, n, fuel)
+            }
+        }
+        Goal::Implies(a, b) if !positive => {
+            proves(a, true, facts, n, fuel) && proves(b, false, facts, n, fuel)
+        }
+        Goal::Implies(a, b) => {
+            if proves(a, false, facts, n, fuel) {
+                return true;
+            }
+            let size = facts.len();
+            assume(facts, a, true);
+            let ok = proves(b, true, facts, n, fuel);
+            facts.truncate(size);
+            ok
+        }
+        Goal::Compare(op, a, b) => {
+            let op = if positive { *op } else { op.negate() };
+            if simple(op, a, b, facts, n) {
+                return true;
+            }
+            let Some(guard) = split(a).or_else(|| split(b)) else {
+                return false;
+            };
+            let guard = &guard;
+            [true, false].into_iter().all(|yes| {
+                if proves(guard, !yes, facts, n, fuel) {
+                    return true;
+                }
+                let sub = Goal::Compare(op, select(a, guard, yes), select(b, guard, yes));
+                let size = facts.len();
+                assume(facts, guard, yes);
+                let ok = proves(&sub, true, facts, n, fuel);
+                facts.truncate(size);
+                ok
+            })
+        }
+    }
+}

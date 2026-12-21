@@ -25,6 +25,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--check-lean",
     "--lean-derive-budget",
     "--lean-runs-budget",
+    "--lean-artifact",
 ];
 
 /// GH #904: the flags `hale build` takes that describe the BUILD
@@ -64,6 +65,7 @@ pub(crate) const PER_SEED_FLAGS: &[&str] = &[
     "--lean-derive",
     "--lean-derive-budget",
     "--lean-runs-budget",
+    "--lean-artifact",
 ];
 
 pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
@@ -82,6 +84,7 @@ pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
     ("--lean-derive", false),
     ("--lean-derive-budget", true),
     ("--lean-runs-budget", true),
+    ("--lean-artifact", true),
     ("--dump-alloc-summary", false),
     ("--dump-effects-manifest", false),
     ("--dump-resource-budget", false),
@@ -715,6 +718,17 @@ pub(crate) fn identity_options(
     o.csrc_files.retain(|p| !manifest_csrc.contains(&canon(p)));
     o.link_libs.extend(toml_opts.link_libs);
     o.csrc_files.extend(toml_opts.csrc_files);
+    if let Ok(model) = snap.demand_model() {
+        let facts = &model.analyses.proof_bodies;
+        if facts.functions.values().any(|b| !b.export && b.term.is_ok())
+            || facts.states.values().any(Result::is_ok)
+        {
+            if let Ok(laws) = snap.demand_law_selection() {
+                let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);
+                o.proof_roots = hale_types::proof::entry_roots(model, &table);
+            }
+        }
+    }
     o
 }
 

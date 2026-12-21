@@ -1,0 +1,10 @@
+fn units(count: Int, rate: Int, total: Int) -> Int {
+    if count <= 0 { return total; }
+    return units(count - 1, rate, total + rate);
+}
+group recs = { units };
+main locus Recurrence { claims {
+    total_value: require ensures(all recs, result == total + choose(count > 0, count * rate, 0));
+    finite: require terminates(all recs);
+} }
+fn main() { Recurrence { }; println(units(5, 3, 2)); }

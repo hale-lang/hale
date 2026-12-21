@@ -930,6 +930,8 @@ pub(crate) fn enumerate_clauses<'a>(
                 }
                 // F.69 (LN4): its first group operand, else its first
                 // topic.
+                ClaimForm::Proof { groups, topics, .. } => groups.first().map(|g| &g.name)
+                    .or_else(|| topics.first()?.segments.first().map(|t| &t.name)),
                 ClaimForm::Temporal { .. } => {
                     let counts = e.form.temporal_counts();
                     e.form
@@ -1125,6 +1127,18 @@ fn render_form(f: &ClaimForm) -> String {
             *range,
             &g(group),
         ),
+        ClaimForm::Proof { predicate, groups, topics, operand, number, formula } => {
+            let p = match formula {
+                Some(e) => crate::proof::formula::lower(&predicate.name, e, *number),
+                None => hale_model::proof::Predicate::decode(
+                    &predicate.name, operand.as_ref().map(|x| x.name.as_str()), *number,
+                ).expect("parsed proof predicate"),
+            };
+            let gs: Vec<_> = groups.iter().map(&g).collect();
+            let ts: Vec<_> = topics.iter().map(|t| t.display()).collect();
+            p.render(&gs.iter().map(|x| x.as_str()).collect::<Vec<_>>(),
+                     &ts.iter().map(|x| x.as_str()).collect::<Vec<_>>()).expect("parsed proof operands")
+        }
         ClaimForm::Temporal { .. } => unreachable!("a temporal claim is rendered above"),
         ClaimForm::Count {
             publishers,

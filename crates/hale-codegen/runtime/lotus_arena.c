@@ -32264,6 +32264,10 @@ static lotus_arena_t *lotus_bus_payload_arena_create_capped(void) {
  * leaky one. */
 __thread lotus_arena_t *lotus_current_caller_arena = NULL;
 
+#if defined(__wasm__) && defined(HALE_RETAIN_RECEIVER_SETUP)
+/* Private root alongside retained methods, including uncalled methods. */
+__attribute__((used))
+#endif
 void lotus_set_caller_arena(lotus_arena_t *a) {
     lotus_current_caller_arena = a;
 }

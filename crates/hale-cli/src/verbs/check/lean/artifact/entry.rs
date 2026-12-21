@@ -1,0 +1,824 @@
+//! Link an existing law to a concrete target entry. Object file parsing
+//! is trusted on native: bind the entire file, address and exact executable
+//! window. Instruction decoding, normalization and equality are in Lean.
+use super::super::{lean_list, replay, Destination, Projection, Theorem};
+use hale_model::{
+    proof::{Formula, Predicate, Reference, Term},
+    ApplicationModel, ClaimIr, ClaimIrTable, FunctionKind,
+};
+use hale_types::target::{TargetArch, TargetOs, TargetSpec};
+use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
+use serde_json::json;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    io::Read,
+    path::Path,
+};
+
+mod heap;
+const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
+const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
+const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
+const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
+const CALLBACK: &str = include_str!("../../../../../../../lean/Verification/Callback.lean");
+const WASM_ENTRY: &str = include_str!("../../../../../../../lean/Verification/WasmEntry.lean");
+const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
+const WINDOW: u64 = 128;
+
+struct Window<'a> {
+    address: u64,
+    offset: u64,
+    bytes: &'a [u8],
+}
+
+fn window<'a>(
+    target: TargetSpec,
+    bytes: &'a [u8],
+    name: &str,
+    public: bool,
+) -> Result<Window<'a>, String> {
+    let file =
+        object::File::parse(bytes).map_err(|e| format!("cannot read native artifact: {e}"))?;
+    let arch = match target.arch {
+        TargetArch::Aarch64 => object::Architecture::Aarch64,
+        TargetArch::X86_64 => object::Architecture::X86_64,
+        _ => return Err("unknown native entry ABI".into()),
+    };
+    let (format, symbol) = match target.os {
+        TargetOs::MacOs => (object::BinaryFormat::MachO, format!("_{name}")),
+        TargetOs::Linux => (object::BinaryFormat::Elf, name.to_owned()),
+        _ => return Err("unsupported native object format".into()),
+    };
+    if file.format() != format
+        || file.architecture() != arch
+        || !file.is_little_endian()
+        || !file.is_64()
+        || !matches!(
+            file.kind(),
+            object::ObjectKind::Executable | object::ObjectKind::Dynamic
+        )
+    {
+        return Err(format!(
+            "artifact does not match the effective target {}",
+            target.triple
+        ));
+    }
+    let mut matches = file.symbols().filter(|s| {
+        s.name().ok() == Some(&symbol)
+            && s.is_definition()
+            && s.kind() == object::SymbolKind::Text
+            && (if public { s.is_global() } else { s.is_local() })
+    });
+    let entry = matches
+        .next()
+        .ok_or_else(|| format!("missing function `{symbol}` (need an unstripped linked file)"))?;
+    if matches.next().is_some() {
+        return Err(format!("ambiguous function `{symbol}`"));
+    }
+    let address = entry.address();
+    if target.arch == TargetArch::Aarch64 && address % 4 != 0 {
+        return Err("unaligned ARM64 entry".into());
+    }
+    let section = file
+        .section_by_index(entry.section_index().ok_or("no text section")?)
+        .map_err(|e| e.to_string())?;
+    if section.kind() != object::SectionKind::Text {
+        return Err("symbol outside text".into());
+    }
+    let offset_in_section = address
+        .checked_sub(section.address())
+        .ok_or("entry before text")?;
+    let remaining = section
+        .size()
+        .checked_sub(offset_in_section)
+        .ok_or("entry outside text")?;
+    // Mach-O has no symbol size. Never run through a second named entry.
+    let next = file
+        .symbols()
+        .filter(|s| s.section_index() == entry.section_index() && s.address() > address)
+        .map(|s| s.address() - address)
+        .min()
+        .unwrap_or(remaining);
+    let size = if entry.size() == 0 {
+        remaining
+    } else {
+        entry.size()
+    }
+    .min(remaining)
+    .min(next)
+    .min(WINDOW);
+    if size == 0 {
+        return Err("empty entry".into());
+    }
+    let (start, filesize) = section.file_range().ok_or("text has no file range")?;
+    if offset_in_section
+        .checked_add(size)
+        .is_none_or(|n| n > filesize)
+    {
+        return Err("non-file-backed entry".into());
+    }
+    let offset = start
+        .checked_add(offset_in_section)
+        .ok_or("invalid entry offset")?;
+    let data = section
+        .data_range(address, size)
+        .map_err(|e| e.to_string())?
+        .ok_or("truncated entry")?;
+    let mut mappings = 0;
+    for segment in file.segments() {
+        if let Some(mapped) = segment
+            .data_range(address, size)
+            .map_err(|e| e.to_string())?
+        {
+            let exec = match segment.flags() {
+                object::SegmentFlags::Elf { p_flags } => p_flags & 3 == 1,
+                object::SegmentFlags::MachO { initprot, .. } => initprot & 6 == 4,
+                _ => false,
+            };
+            let mapped_offset = address
+                .checked_sub(segment.address())
+                .and_then(|d| segment.file_range().0.checked_add(d));
+            if !exec || mapped_offset != Some(offset) || mapped != data {
+                return Err("entry does not match the executable, non-writable mapping".into());
+            }
+            mappings += 1;
+        }
+    }
+    if mappings != 1 {
+        return Err("expected one executable mapping for the entry".into());
+    }
+    Ok(Window {
+        address,
+        offset,
+        bytes: data,
+    })
+}
+
+// Match the operand in the runtime's TLS load to the linked arena
+// variable. Mach-O uses a TLV descriptor. Linux x86-64 uses a negative
+// local-exec offset from the thread pointer (ELF TLS variant II).
+fn arena_slot(target: TargetSpec, bytes: &[u8]) -> Result<u64, String> {
+    let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+    let mac = target.os == TargetOs::MacOs;
+    let name = if mac {
+        "_lotus_current_caller_arena"
+    } else {
+        "lotus_current_caller_arena"
+    };
+    let mut symbols = file
+        .symbols()
+        .filter(|s| s.name().ok() == Some(name) && s.section_index().is_some() && s.is_global());
+    let sym = symbols.next().ok_or("missing caller arena TLS symbol")?;
+    if symbols.next().is_some() {
+        return Err("ambiguous caller arena TLS symbol".into());
+    }
+    if mac && target.arch == TargetArch::Aarch64 {
+        let section = file
+            .section_by_index(sym.section_index().ok_or("missing TLV section")?)
+            .map_err(|e| e.to_string())?;
+        if section.name().ok() != Some("__thread_vars") {
+            return Err("invalid caller arena descriptor".into());
+        }
+        return Ok(sym.address());
+    }
+    if target.arch == TargetArch::X86_64 && target.os == TargetOs::Linux {
+        use object::read::elf::ProgramHeader;
+        let object::File::Elf64(elf) = &file else {
+            return Err("expected ELF64".into());
+        };
+        let endian = elf.endian();
+        let mut segments = elf
+            .elf_program_headers()
+            .iter()
+            .filter(|p| p.p_type(endian) == object::elf::PT_TLS);
+        let seg = segments.next().ok_or("missing PT_TLS")?;
+        let align = seg.p_align(endian);
+        if segments.next().is_some()
+            || !align.is_power_of_two()
+            || seg.p_vaddr(endian) % align != 0
+            || sym.kind() != object::SymbolKind::Tls
+            || sym.size() != 8
+            || sym
+                .address()
+                .checked_add(8)
+                .is_none_or(|v| v > seg.p_memsz(endian))
+        {
+            return Err("unsupported caller arena TLS layout".into());
+        }
+        let size = seg
+            .p_memsz(endian)
+            .checked_next_multiple_of(align)
+            .ok_or("invalid PT_TLS")?;
+        let displacement = i32::try_from((sym.address() as i128) - (size as i128))
+            .map_err(|_| "invalid TLS offset")?;
+        return Ok(displacement as u32 as u64);
+    }
+    Err("unsupported native callback TLS model".into())
+}
+
+#[derive(Clone)]
+enum Property {
+    Result(String, i64),
+    Contract(Formula),
+    Named(String),
+    Independent(String),
+    Pair(usize),
+    Isolation,
+    Secure,
+    Steps(i64),
+    Budget(i64, i64, i64),
+    Termination,
+    NoWait,
+}
+
+struct Binding {
+    ordinal: u32,
+    member: Option<(usize, usize)>,
+    function: usize,
+    property: Property,
+}
+
+fn select(
+    model: &ApplicationModel,
+    table: &ClaimIrTable,
+    p: &Projection,
+    theorems: &[Theorem],
+) -> Result<Vec<Binding>, String> {
+    let mut out = Vec::new();
+    for t in theorems {
+        let ir = table
+            .rows
+            .iter()
+            .find(|r| r.ordinal == t.ordinal)
+            .ok_or("missing claim")?;
+        let (group, property) = match &ir.law {
+            ClaimIr::Proof(q) => {
+                let property = match q.predicate {
+                    Predicate::Ensures(ref arg, k) => Property::Result(arg.clone(), k),
+                    Predicate::Theorem(ref name) => Property::Named(name.clone()),
+                    Predicate::Contract(ref spec) => Property::Contract(spec.clone()),
+                    Predicate::Noninterference(ref arg) => Property::Independent(arg.clone()),
+                    Predicate::Equivalent => {
+                        let other = q.groups[1]
+                            .group
+                            .ok_or("unresolved reference group")?
+                            .index();
+                        let [g] = p.group_fns(other) else {
+                            return Err("expected a singleton reference function".into());
+                        };
+                        Property::Pair(*g)
+                    }
+                    Predicate::ConstantTime(_) => Property::Secure,
+                    Predicate::StepBound(limit) => Property::Steps(limit),
+                    Predicate::Budget { ns, step, delay } => Property::Budget(ns, step, delay),
+                    Predicate::Terminates => Property::Termination,
+                    Predicate::DeadlockFree => Property::NoWait,
+                    _ => continue,
+                };
+                (
+                    q.groups[0].group.ok_or("unresolved group")?.index(),
+                    property,
+                )
+            }
+            _ => {
+                let Some(ro) = &t.runs else { continue };
+                let Destination::Effects { class, .. } = &ro.d else {
+                    continue;
+                };
+                if class != "syscall" {
+                    continue;
+                }
+                if ro.via != (true, true) || !ro.avoid.is_empty() || ro.during.is_some() {
+                    return Err(format!(
+                        "`{}` needs an unrestricted reachability claim",
+                        t.name
+                    ));
+                }
+                (ro.s, Property::Isolation)
+            }
+        };
+        let roots = p.group_fns(group);
+        let eligible = |f: usize| {
+            let entity = &model.entities.functions[f];
+            entity.kind == FunctionKind::Free
+                && model
+                    .analyses
+                    .proof_bodies
+                    .functions
+                    .get(&entity.name)
+                    .is_some_and(|b| b.term.is_ok())
+        };
+        if let Property::Pair(g) = property {
+            if roots.iter().any(|f| eligible(*f)) != eligible(g) {
+                return Err(format!(
+                    "`{}` requires two integer entries with supported bodies",
+                    t.name
+                ));
+            }
+        }
+        if !roots.iter().any(|f| eligible(*f)) {
+            continue;
+        }
+        if !p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)) {
+            return Err(format!(
+                "`{}` includes members outside the integer ABI",
+                t.name
+            ));
+        }
+        // replay::statement folds source evidence into a right-associated
+        // conjunction in model order. Project that same member,
+        // independently of the graph projection's sorted function ids.
+        let order: Vec<_> = model
+            .relations
+            .group_members
+            .iter()
+            .filter(|m| m.group.index() == group)
+            .filter_map(|m| match m.member {
+                hale_model::EntityRef::Function(f) => Some(f.index()),
+                _ => None,
+            })
+            .collect();
+        if order.len() != roots.len() || order.iter().any(|f| !roots.contains(f)) {
+            return Err(format!("`{}` has inconsistent entry membership", t.name));
+        }
+        for (i, f) in order.into_iter().enumerate() {
+            out.push(Binding {
+                ordinal: t.ordinal,
+                function: f,
+                member: (roots.len() > 1).then_some((i, roots.len())),
+                property: property.clone(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+// Keep the machine arguments separate from any ghost variables
+// quantified by a contract. Nullary functions have no Lean binders.
+fn arguments(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("x{i}")).collect()
+}
+
+fn binders(args: &[String]) -> (String, String) {
+    if args.is_empty() {
+        return (String::new(), String::new());
+    }
+    let vars = args.join(" ");
+    (format!("∀ {vars} : W, "), format!("fun {vars} => "))
+}
+
+pub(super) fn emit(
+    target: TargetSpec,
+    path: &Path,
+    model: &ApplicationModel,
+    table: &ClaimIrTable,
+    p: &Projection,
+    theorems: &[Theorem],
+    model_of: &BTreeMap<u32, String>,
+) -> Result<Option<(String, String)>, String> {
+    let selected = select(model, table, p, theorems)?;
+    let states = heap::select(model, table, theorems)?;
+    if selected.is_empty() && states.is_empty() {
+        return Ok(None);
+    }
+    let wasm = target.arch == TargetArch::Wasm32;
+    let limit = if wasm { super::LIMIT } else { NATIVE_LIMIT };
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("artifact exceeds the {limit} byte profile limit"));
+    }
+    let digest = openssl::sha::sha256(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut text = format!("import Proofs\n\n{WORD}\n{HEAP}\n");
+    if wasm {
+        if !bytes.starts_with(b"\0asm\x01\0\0\0") {
+            return Err("expected a Wasm v1 module".into());
+        }
+        write!(
+            text,
+            "{}\n{WASM_ENTRY}\ndef artifactBytes : HaleWasm.Bytes := ⟨{}, 0x01",
+            super::WASM,
+            bytes.len()
+        )
+        .unwrap();
+        for b in bytes.iter().rev() {
+            write!(text, "{b:02x}").unwrap();
+        }
+        text.push_str("⟩\n");
+    } else {
+        text.push_str(NATIVE);
+        text.push_str(NATIVE_HEAP);
+        text.push_str(CALLBACK);
+    }
+    writeln!(text,"\n-- SHA-256 of the linked input: {digest}\nopen HaleWord\nset_option maxHeartbeats 6000000\nset_option maxRecDepth 8192").unwrap();
+    let mut entries = Vec::new();
+    let mut bindings = Vec::new();
+    let mut functions = BTreeSet::new();
+    let mut refined = BTreeSet::new();
+    for Binding {
+        function, property, ..
+    } in &selected
+    {
+        functions.insert(*function);
+        match property {
+            Property::Pair(other) => {
+                functions.insert(*other);
+                refined.extend([*function, *other]);
+            }
+            Property::Termination | Property::NoWait
+                if model.analyses.proof_bodies.functions
+                    [&model.entities.functions[*function].name]
+                    .scratch =>
+            {
+                refined.insert(*function);
+            }
+            Property::Result(..)
+            | Property::Contract(_)
+            | Property::Named(_)
+            | Property::Independent(_) => {
+                refined.insert(*function);
+            }
+            _ => {}
+        }
+    }
+    // Check optimized enclosing entries, including call sites where LLVM
+    // eliminated the original call entirely. The claim remains attached to
+    // its own subject. The caller gets a full source-to-entry refinement.
+    let roots = functions
+        .iter()
+        .map(|f| model.entities.functions[*f].name.clone())
+        .collect();
+    let callers = hale_types::proof::inline_callers(model, &roots);
+    let mut enclosing = BTreeSet::new();
+    for name in callers {
+        let Some(f) = model
+            .entities
+            .functions
+            .iter()
+            .position(|x| x.kind == FunctionKind::Free && x.name == name)
+        else {
+            continue;
+        };
+        functions.insert(f);
+        refined.insert(f);
+        enclosing.insert(f);
+    }
+    for f in functions {
+        let entry = &model.entities.functions[f];
+        let b = &model.analyses.proof_bodies.functions[&entry.name];
+        let arity = b.inputs.len();
+        let max = match target.arch {
+            TargetArch::Wasm32 => 32,
+            TargetArch::Aarch64 => 7 + usize::from(b.export),
+            TargetArch::X86_64 => 5 + usize::from(b.export),
+        };
+        if arity > max {
+            return Err(format!(
+                "`{}` exceeds the {max} Int argument limit for linked replay on {}",
+                entry.name, target.triple
+            ));
+        }
+        let abi = match (wasm, b.export) {
+            (_, false) => "hale-arena",
+            (true, true) => "wasm-export",
+            (false, true) => "native-callback",
+        };
+        let convention = match (wasm, b.export) {
+            (false, false) => "hale64",
+            (true, false) => "hale32",
+            (true, true) => "wasm",
+            (false, true) => "callback",
+        };
+        let mut info = json!({"function":f,"arity":arity,"symbol":entry.name,"abi":abi,"invocation":format!("invoke_{f}")});
+        if enclosing.contains(&f) {
+            info["enclosing"] = json!(model
+                .relations
+                .calls
+                .iter()
+                .filter(|e| e.from.index() == f)
+                .map(|e| &model.entities.functions[e.to.index()].name)
+                .collect::<BTreeSet<_>>());
+            info["refinement"] = json!(format!("refine_{f}"));
+        }
+        if wasm && b.export {
+            info["requires"] = json!("successful _hale_start");
+        }
+        if b.export {
+            info["export"] = json!(entry.name);
+        }
+        const CREATE: &str = "lotus_arena_create_subregion";
+        const RELEASE: &str = "lotus_arena_destroy";
+        if b.scratch {
+            if b.export
+                || (!wasm && !matches!(arity, 1 | 2))
+                || selected.iter().any(|s| {
+                    s.function == f
+                        && !matches!(
+                            s.property,
+                            Property::Result(..)
+                                | Property::Named(_)
+                                | Property::Contract(_)
+                                | Property::Independent(_)
+                                | Property::Pair(_)
+                                | Property::Termination
+                                | Property::NoWait
+                        )
+                })
+            {
+                return Err(format!("`{}` uses a scratch subregion. Linked replay supports value and progress claims on private functions with one or two native Int arguments or Wasm arguments",entry.name));
+            }
+            info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
+        }
+        let code = if wasm {
+            let name = lean_list(entry.name.as_bytes());
+            if b.scratch {
+                format!(
+                    "HaleWasm.region artifactBytes {} {} {name} {arity}",
+                    lean_list(CREATE.as_bytes()),
+                    lean_list(RELEASE.as_bytes())
+                )
+            } else {
+                let decoder = if b.export { "exported" } else { "internal" };
+                format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
+            }
+        } else {
+            let w = window(target, &bytes, &entry.name, b.export)?;
+            info["address"] = json!(w.address);
+            info["offset"] = json!(w.offset);
+            info["window"] = json!(w.bytes.len());
+            let arm = target.arch == TargetArch::Aarch64;
+            if b.export {
+                let runtime = window(target, &bytes, "lotus_reentry_arena", true)?;
+                let tls = arena_slot(target, &bytes)?;
+                info["runtime"] = json!({"symbol":"lotus_reentry_arena","address":runtime.address,"offset":runtime.offset,"window":runtime.bytes.len(),"tls_operand":tls,"requires":"live same-thread FFI arena"});
+                let decoder = if arm { "callbackARM" } else { "callbackSysV" };
+                format!(
+                    "HaleWord.{decoder} {arity} {} {} {tls} {} {}",
+                    w.address,
+                    runtime.address,
+                    lean_list(w.bytes),
+                    lean_list(runtime.bytes)
+                )
+            } else if b.scratch {
+                let create = window(target, &bytes, CREATE, true)?;
+                let release = window(target, &bytes, RELEASE, true)?;
+                info["regions"]["create_address"] = json!(create.address);
+                info["regions"]["release_address"] = json!(release.address);
+                let decoder = if arm { "regionARM" } else { "regionSysV" };
+                format!(
+                    "HaleWord.{decoder} {arity} {} {} {} {}",
+                    w.address,
+                    create.address,
+                    release.address,
+                    lean_list(w.bytes)
+                )
+            } else {
+                let decoder = if arm { "haleARM" } else { "haleSysV" };
+                format!("HaleWord.{decoder} {arity} {}", lean_list(w.bytes))
+            }
+        };
+        entries.push(info);
+        writeln!(text, "\ndef entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value").unwrap();
+        if refined.contains(&f) {
+            let source = replay::expr(b.term.as_ref().map_err(|s| s.to_string())?, None);
+            let tactic = if source.contains("HaleControl.repeatAdd") {
+                "  simp only [HaleControl.repeatAdd_eq]\n  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]\n  apply congrArg some\n  simp [BitVec.mul_comm, BitVec.add_comm] <;> grind"
+            } else if source.contains("(if ") {
+                "  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
+  all_goals
+    apply congrArg some
+    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind"
+            } else {
+                "  simp [run, Expr.eval, Cmp.select, List.getD] <;> grind"
+            };
+            let args = arguments(arity);
+            let (forall, _) = binders(&args);
+            let list = args.join(", ");
+            let intro = if arity == 0 {
+                String::new()
+            } else {
+                format!("\n  intro {}", args.join(" "))
+            };
+            // Reduce only the closed decoder. The equality still quantifies
+            // over every word in the ABI, including nonlinear products.
+            writeln!(
+                text,
+                "
+theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
+  refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
+  conv => lhs; arg 1; cbv
+{tactic}
+
+theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
+    {forall}invoke .{convention} {arity} linked_{f} rt (ABI.pack .{convention} rt [{list}]) = some {source} := by{intro}
+  exact (invoke_live (abi := .{convention}) (arity := {arity}) linked_{f} rt [{list}] h rfl).trans (refine_{f}.2 {})",
+                args.join(" ")
+            )
+            .unwrap();
+            if b.scratch {
+                let vars = args.join(" ");
+                writeln!(
+                    text,
+                    "
+theorem scope_{f} (r : Regions) (child : W) (ok : (r.create child).isSome = true) :
+    {forall}r.withChild child linked_{f} [{list}] = some ({source}, r) := by{intro}
+  exact Regions.balanced r child linked_{f} [{list}] _ ok (refine_{f}.2 {vars})"
+                )
+                .unwrap();
+            }
+        } else {
+            writeln!(
+                text,
+                "
+theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt)
+    (xs : List W) (n : xs.length = {arity}) :
+    invoke .{convention} {arity} linked_{f} rt (ABI.pack .{convention} rt xs) = run linked_{f} xs :=
+  invoke_live linked_{f} rt xs h n"
+            )
+            .unwrap();
+        }
+    }
+    for Binding {
+        ordinal: n,
+        function: f,
+        property,
+        member,
+    } in selected
+    {
+        let entry = &model.entities.functions[f];
+        let b = &model.analyses.proof_bodies.functions[&entry.name];
+        let mut source_proof = format!("c_{n}");
+        let mut label = source_proof.clone();
+        if let Some((i, len)) = member {
+            label.push_str(&format!("_f{f}"));
+            if !matches!(property, Property::Isolation) {
+                source_proof.push_str(&".2".repeat(i));
+                if i + 1 < len {
+                    source_proof.push_str(".1");
+                }
+            }
+        }
+        let mut record = json!({"ordinal":n,"function":f,"symbol":entry.name,"theorem":format!("{label}_bytes")});
+        if b.export {
+            record["export"] = json!(entry.name);
+        }
+        if let Property::Pair(g) = property {
+            record["other_function"] = json!(g);
+            record["other_symbol"] = json!(model.entities.functions[g].name);
+        }
+        let arity = b.inputs.len();
+        let inputs = arguments(arity);
+        let list = inputs.join(", ");
+        let vars = inputs.join(" ");
+        let (forall, lambda) = binders(&inputs);
+        let slot = |name: &str| {
+            b.inputs
+                .iter()
+                .position(|s| s == name)
+                .ok_or("missing input in linked claim")
+        };
+        match property {
+            Property::Independent(arg) => {
+                let mut changed = inputs.clone();
+                changed[slot(&arg)?] = "other".into();
+                let other_list = changed.join(", ");
+                let other_vars = changed.join(" ");
+                writeln!(text,"
+theorem {label}_bytes : ∀ {vars} other : W, run linked_{f} [{list}] = run linked_{f} [{other_list}] :=
+  fun {vars} other => (refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars} other)).trans (refine_{f}.2 {other_vars}).symm)")
+            }
+            Property::Pair(g)=>writeln!(text,"
+theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}] :=
+  {lambda}(refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars})).trans (refine_{g}.2 {vars}).symm)"),
+            Property::Result(arg,mul) => {
+                let i = slot(&arg)?;
+                writeln!(text,"
+theorem {label}_bytes : {forall}run linked_{f} [{list}] = some (x{i} * ({mul} : W)) :=
+  {lambda}(refine_{f}.2 {vars}).trans (congrArg some ({source_proof} {vars}))")
+            }
+            Property::Named(name)=>{
+                let (_,goal)=model.analyses.proof_bodies.predicates.get(&name).ok_or("missing named specification")?;
+                let body=replay::condition(goal,None);
+                writeln!(text,"
+theorem {label}_bytes : {forall}∃ x{arity} : W, run linked_{f} [{list}] = some x{arity} ∧ {body} :=
+  {lambda}⟨_, refine_{f}.2 {vars}, {source_proof} {vars}⟩")
+            }
+            Property::Contract(spec) => {
+                let mut names = b.inputs.clone();
+                names.extend_from_slice(&spec.binders);
+                let r = names.len();
+                let names_lean = arguments(r);
+                let (all, proof) = binders(&names_lean);
+                let args = names_lean.join(" ");
+                let goal = spec.body.bind(&mut |v| match v {
+                    Reference::Result => Ok(Term::Arg(r)),
+                    Reference::Current(x) | Reference::Old(x) => names
+                        .iter()
+                        .position(|n| n == x)
+                        .map(Term::Arg)
+                        .ok_or("unknown contract variable"),
+                })?;
+                let body = replay::condition(&goal, None);
+                writeln!(
+                    text,
+                    "
+theorem {label}_bytes : {all}∃ x{r} : W, run linked_{f} [{list}] = some x{r} ∧ {body} :=
+  {proof}⟨_, refine_{f}.2 {vars}, {source_proof} {args}⟩"
+                )
+            }
+            Property::Isolation => {
+                let md = &model_of[&n];
+                writeln!(
+                    text,
+                    "
+theorem {label}_bytes : claim_{n}.holds {md} ∧ noHost linked_{f} :=
+  ⟨c_{n}, by unfold noHost; decide +kernel⟩"
+                )
+            }
+            Property::Secure=>writeln!(text,"
+theorem {label}_bytes : secure entry_{f} :=
+  secure_of_quiet entry_{f} (by unfold noHost; decide +kernel)"),
+            Property::Steps(limit) => {
+                record["cost_theorem"] = json!(format!("{label}_cost"));
+                writeln!(text,"
+theorem {label}_bytes : boundedSteps entry_{f} {limit} :=
+  within_of_cost entry_{f} {limit} 1 0 (by unfold noHost; decide +kernel) (by decide +kernel)
+
+theorem {label}_cost (step delay : Nat) : within entry_{f} (delay + step * {limit}) step delay :=
+  within_of_steps {label}_bytes step delay")
+            }
+            Property::Budget(ns,step,delay)=>writeln!(text,"
+theorem {label}_bytes : within entry_{f} {ns} {step} {delay} :=
+  within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; decide +kernel) (by decide +kernel)"),
+            Property::Termination | Property::NoWait if b.scratch => {
+                record["requires"]=json!("fresh child, successful nonblocking runtime calls");
+                writeln!(text,"
+theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = true) :
+    {forall}∃ y, r.withChild child linked_{f} [{list}] = some (y,r) :=
+  {lambda}⟨_, scope_{f} r child ok {vars}⟩")
+            }
+            Property::Termination | Property::NoWait => writeln!(
+                text,
+                "
+theorem {label}_bytes : ∀ x : List W, ∃ y, run linked_{f} x = some y :=
+  HaleWord.total linked_{f} (by unfold noHost; decide +kernel)"
+            ),
+        }
+        .unwrap();
+        bindings.push(record);
+    }
+    heap::emit(
+        &states,
+        model,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
+    let profile = if states.is_empty() {
+        "hale-int64-v3"
+    } else {
+        "hale-receiver-v1"
+    };
+    // State the scope of each proof explicitly. These are resolved source
+    // call sites, not a guess at LLVM's inline decisions. A site is covered
+    // by checking the enclosing entry after all optimizations.
+    let mut checked = BTreeMap::new();
+    let mut subjects = BTreeSet::new();
+    for entry in &entries {
+        let f = entry["function"].as_u64().ok_or("missing entry id")? as usize;
+        subjects.insert(f);
+        if let Some(t) = entry["update"].as_str() {
+            checked.insert(f, t.to_owned());
+        } else if refined.contains(&f) {
+            checked.insert(f, format!("refine_{f}"));
+        }
+    }
+    let sites = model
+        .relations
+        .calls
+        .iter()
+        .filter(|e| subjects.contains(&e.to.index()))
+        .map(|e| {
+            json!({"caller":model.entities.functions[e.from.index()].name,"site":e.site,
+                       "callee":model.entities.functions[e.to.index()].name,
+                       "enclosing_theorem":checked.get(&e.from.index())})
+        })
+        .collect::<Vec<_>>();
+    let model_only = theorems
+        .iter()
+        .filter(|t| !bindings.iter().any(|b| b["ordinal"] == t.ordinal))
+        .map(|t| t.ordinal)
+        .collect::<Vec<_>>();
+    let coverage =
+        json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
+    let meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
+}

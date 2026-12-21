@@ -1,0 +1,34 @@
+fn plus(x: Int, y: Int) -> Int { return x + y; }
+fn cancel(x: Int, y: Int) -> Int {
+    let sum = plus(x, y);
+    return sum - x;
+}
+fn larger(x: Int, y: Int) -> Int {
+    if x >= y { return x; }
+    return y;
+}
+fn mirror(x: Int, y: Int) -> Int {
+    if y > x { return y; }
+    return x;
+}
+fn hide(x: Int, secret: Int) -> Int {
+    if secret > 0 { return plus(x, 0); }
+    return x;
+}
+group reversible = { cancel };
+group maximum = { larger };
+group other_max = { mirror };
+group public_values = { hide };
+
+main locus Demo {
+    claims {
+        cancel_law: require ensures(all reversible, result == old(y));
+        universal: require ensures(all reversible, forall(k, implies(y == k, result == k)));
+        bounds: require ensures(all maximum, result >= x && result >= y);
+        exact: require ensures(all maximum, result == choose(x >= y, x, y));
+        total: require terminates(all maximum);
+        independent: require noninterference(all public_values, secret);
+        same: require equivalent(maximum, other_max);
+    }
+}
+fn main() { Demo { }; }

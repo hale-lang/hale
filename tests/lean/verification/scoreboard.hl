@@ -1,0 +1,52 @@
+fn larger(x: Int, y: Int) -> Int {
+    if x >= y { return x; }
+    return y;
+}
+
+fn best(x: Int, y: Int, bonus: Int) -> Int {
+    return larger(x, y) + bonus;
+}
+
+fn triple(points: Int) -> Int {
+    let mut total = 0;
+    for i in 0..3 { total += points; }
+    return total;
+}
+
+locus Scores {
+    params { high: Int = 0; last: Int = 0; }
+    fn submit(score: Int) { self.high = larger(self.high, score); }
+    fn promote(score: Int) {
+        if score > self.high { self.high = score; }
+    }
+    fn remember(score: Int) { self.last = score; }
+    fn clear() { self.last = 0; }
+    fn record(score: Int) { self.high = larger(self.high, score); self.last = self.high; }
+    fn add(n: Int) { self.last += n; }
+    fn copy() { self.last = self.high; }
+}
+
+group boards = { Scores };
+group maxima = { larger };
+group rounds = { triple };
+
+main locus Scoreboard {
+    claims {
+        safe: require invariant(all boards, high >= 0);
+        monotone: require preserves(all boards, high >= old(high));
+        points: require ensures(all rounds, result == points * 3);
+        maximum: require ensures(all maxima, result == choose(x >= y, x, y));
+    }
+}
+
+fn main() {
+    Scoreboard { };
+    let board = Scores { };
+    board.submit(best(1, 2, 1));
+    board.promote(7);
+    board.record(-2);
+    board.remember(3);
+    board.copy();
+    board.add(triple(2));
+    println(board.last);
+}

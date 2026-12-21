@@ -1,0 +1,233 @@
+//! Inventory an emitted package, build its pinned Lean project and
+//! extract the union of the dependency cones in one environment.
+//! Never infer target coverage from the existence of a model theorem.
+use super::{project, sha, DUMP, USAGE};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Component, Path},
+    process::Command,
+};
+
+fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
+    let files = manifest["files"]
+        .as_object()
+        .ok_or("missing package files")?;
+    for required in [
+        "Main.lean",
+        "Proofs.lean",
+        "lakefile.toml",
+        "lean-toolchain",
+    ] {
+        if !files.contains_key(required) {
+            return Err(format!("missing {required} digest"));
+        }
+    }
+    for (name, digest) in files {
+        if !Path::new(name)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err("invalid package path".into());
+        }
+        let bytes = fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+        if digest != &sha(&bytes) {
+            return Err(format!("stale package file {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn theorem<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
+    row[key]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .ok_or_else(|| format!("missing or invalid {key}"))
+}
+
+fn rows<'a>(obj: &'a Value, key: &str) -> Result<&'a [Value], String> {
+    obj[key]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| format!("missing {key} array"))
+}
+
+fn ordinal(row: &Value) -> Result<u64, String> {
+    row["ordinal"]
+        .as_u64()
+        .ok_or_else(|| "missing claim ordinal".into())
+}
+
+fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
+    let mut roots = BTreeSet::new();
+    let mut claims = BTreeMap::new();
+    let mut linked = BTreeSet::new();
+    for (key, emitted) in [("theorems", true), ("not_emitted", false)] {
+        for row in rows(m, key)? {
+            let id = ordinal(row)?;
+            let proof = if emitted {
+                let name = theorem(row, "theorem")?;
+                if name != format!("c_{id}") {
+                    return Err(format!("unexpected theorem for claim {id}"));
+                }
+                roots.insert(name);
+                Some(name)
+            } else {
+                None
+            };
+            if claims
+                .insert(
+                    id,
+                    json!({"ordinal":id,"name":row["name"],"model":proof,
+                "bindings":[], "reason":row["reason"]}),
+                )
+                .is_some()
+            {
+                return Err(format!("duplicate claim ordinal {id}"));
+            }
+        }
+    }
+    let d = &m["derivation"];
+    if !d.is_null() && d["theorem"].is_string() {
+        roots.insert(theorem(d, "theorem")?);
+        for run in rows(d, "runs")? {
+            roots.insert(theorem(run, "theorem")?);
+        }
+    }
+    let a = &m["artifact"];
+    let mut sites = &[][..];
+    if !a.is_null() {
+        if !m["files"]["Artifact.lean"].is_string() {
+            return Err("missing linked proof module".into());
+        }
+        for binding in rows(a, "bindings")? {
+            let id = ordinal(binding)?;
+            let row = claims
+                .get_mut(&id)
+                .filter(|r| r["model"].is_string())
+                .ok_or_else(|| format!("artifact binding without a model theorem for {id}"))?;
+            let t = theorem(binding, "theorem")?;
+            if !roots.insert(t) {
+                return Err(format!("duplicate binding {t}"));
+            }
+            if binding.get("cost_theorem").is_some() {
+                roots.insert(theorem(binding, "cost_theorem")?);
+            }
+            linked.insert(id);
+            row["bindings"]
+                .as_array_mut()
+                .unwrap()
+                .push(binding.clone());
+        }
+        for entry in rows(a, "entries")? {
+            for key in ["invocation", "update", "dispatch", "refinement"] {
+                if entry.get(key).is_some() {
+                    roots.insert(theorem(entry, key)?);
+                }
+            }
+            for key in ["runtime", "regions"] {
+                if entry[key].get("theorem").is_some() {
+                    roots.insert(theorem(&entry[key], "theorem")?);
+                }
+            }
+        }
+        if let Some(v) = a["coverage"]["call_sites"].as_array() {
+            sites = v;
+        }
+    }
+    let mut enclosed = 0;
+    for site in sites {
+        if !site["enclosing_theorem"].is_null() {
+            roots.insert(theorem(site, "enclosing_theorem")?);
+            enclosed += 1;
+        }
+    }
+    if roots.is_empty() {
+        return Err("no emitted theorem to ingest".into());
+    }
+    let mut open = vec![];
+    let mut model_only = vec![];
+    for (&id, row) in &claims {
+        if row["model"].is_null() {
+            open.push(id)
+        } else if !linked.contains(&id) {
+            model_only.push(id)
+        }
+    }
+    let summary = json!({
+        "claims":claims.len(),"model_theorems":claims.len()-open.len(),
+        "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
+        "claim_rows":claims.into_values().collect::<Vec<_>>(),
+        "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
+        "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
+        "skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
+    });
+    Ok((roots, summary))
+}
+
+pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
+    let (dir, artifact, out) = match args {
+        [dir, flag, out] if flag == "-o" => (dir, None, out),
+        [dir, a, path, flag, out] if flag == "-o" && a == "--artifact" => (dir, Some(path), out),
+        _ => return Err(USAGE.into()),
+    };
+    let io = |e: std::io::Error| e.to_string();
+    let dir = Path::new(dir);
+    let bytes = fs::read(dir.join("MANIFEST.json")).map_err(io)?;
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    check_files(dir, &manifest)?;
+    let (roots, mut summary) = inventory(&manifest)?;
+    if let Some(file) = artifact {
+        let data = fs::read(file).map_err(io)?;
+        if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
+            return Err("linked file does not match the manifest".into());
+        }
+    }
+    summary["manifest_sha256"] = json!(sha(&bytes));
+    summary["artifact_digest_checked"] = json!(artifact.is_some());
+    let roots: Vec<_> = roots.into_iter().collect();
+    fs::create_dir(out).map_err(io)?;
+    let path = Path::new(out).canonicalize().map_err(io)?;
+    let helper = path.join("Dump.lean");
+    let list = path.join("roots.txt");
+    let dump = path.join("declarations.jsonl");
+    fs::write(&list, roots.join("\n")).map_err(io)?;
+    fs::write(&helper, DUMP).map_err(io)?;
+    if !Command::new("lake")
+        .current_dir(dir)
+        .args(["build", "Main"])
+        .status()
+        .map_err(io)?
+        .success()
+    {
+        return Err("Lean did not build the package".into());
+    }
+    check_files(dir, &manifest)?;
+    if !Command::new("lake")
+        .current_dir(dir)
+        .args(["env", "lean", "--run"])
+        .arg(&helper)
+        .arg("Main")
+        .arg(format!("@{}", list.display()))
+        .arg(&dump)
+        .status()
+        .map_err(io)?
+        .success()
+    {
+        return Err("could not extract all manifest theorem roots".into());
+    }
+    let (src, mut coverage) = project(
+        &fs::read_to_string(dump).map_err(io)?,
+        &roots,
+        "package",
+        fold,
+    )?;
+    println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
+        summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
+        coverage["reachable_symbols"],coverage["flagged"].as_array().unwrap().len());
+    coverage["package"] = summary;
+    fs::write(path.join("main.hl"), src).map_err(io)?;
+    fs::write(path.join("coverage.json"), format!("{coverage:#}\n")).map_err(io)?;
+    Ok(())
+}

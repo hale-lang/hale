@@ -1,0 +1,19 @@
+target wasm { }
+@ffi("js") fn notify(value: Float);
+
+fn double(x: Float) -> Float { return x * 2.0; }
+@export fn quote(x: Float) -> Float { return double(x); }
+@export fn report(x: Float) -> Float {
+    notify(x);
+    return x;
+}
+
+group quotes = { quote };
+
+main locus Pricing {
+    claims {
+        offline: forbid reaches(quotes, effects(syscall));
+    }
+}
+
+fn main() { Pricing { }; }

@@ -1,0 +1,389 @@
+//! Signed field invariants and two-state laws. Constructors are roots.
+//! One assignment is one transition. A write is evaluated from arbitrary
+//! pre-state and arguments, without assuming a particular caller.
+use super::{decide, execute::Evaluator, Evidence, Refusal};
+use crate::listener_window::{for_each_expression_root, visit_block, visit_expr, Root, Visited};
+use hale_model::{
+    proof::{Condition, Formula, Reference, StateMachine, Term, Write},
+    ApplicationModel, EntityRef,
+};
+use hale_syntax::ast::*;
+use std::collections::{BTreeMap, BTreeSet};
+use Refusal::{Invalid, Missing, Violated};
+
+#[derive(Default)]
+pub(super) struct Sites<'a> {
+    sends: Vec<(hale_syntax::Span, &'a Expr)>,
+    pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,
+    pub(super) external: BTreeSet<&'a str>,
+}
+
+impl<'a> Sites<'a> {
+    pub fn collect(programs: &[&'a Program]) -> Self {
+        let mut sites = Self::default();
+        for p in programs {
+            let mut collect = |v: Visited<'a>| match v {
+                Visited::Stmt(Stmt::Send { value, span, .. }) => sites.sends.push((*span, value)),
+                Visited::Expr(Expr::Struct { path, inits, .. }) => {
+                    if let Some(id) = path.segments.last() {
+                        sites.literals.entry(&id.name).or_default().push(inits);
+                    }
+                }
+                Visited::Stmt(Stmt::Assign { target, .. })
+                    if target.head.name != "self" || target.tail.len() != 1 =>
+                {
+                    if let Some(LValueSeg::Field(id)) = target.tail.last() {
+                        sites.external.insert(&id.name);
+                    }
+                }
+                _ => {}
+            };
+            for_each_expression_root(&p.items, &mut |root| match root {
+                Root::Expr(e) => visit_expr(e, &mut collect),
+                Root::Block(b) => visit_block(b, &mut collect),
+            });
+        }
+        sites
+    }
+
+    pub fn sent_fields(&self, site: hale_syntax::Span) -> Option<BTreeMap<String, i64>> {
+        let mut hits = self
+            .sends
+            .iter()
+            .filter(|(s, _)| s.start <= site.start && s.end >= site.end);
+        let (_, Expr::Struct { inits, .. }) = hits.next()? else {
+            return None;
+        };
+        if hits.next().is_some() {
+            return None;
+        }
+        Some(
+            inits
+                .iter()
+                .filter_map(|i| match &i.value {
+                    Expr::Literal(Literal::Int(n), _) => Some((i.name.name.clone(), *n)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn project(
+        &self,
+        l: &LocusDecl,
+        eval: &mut Evaluator<'_>,
+    ) -> Result<StateMachine, &'static str> {
+        if !l.generics.is_empty() || l.export || !l.annotations.is_empty() {
+            return Err("needs a closed monomorphic locus");
+        }
+        let mut fields = vec![];
+        let mut default = vec![];
+        let mut methods = vec![];
+        for member in &l.members {
+            match member {
+                LocusMember::Params(b) => {
+                    for p in &b.params {
+                        if !matches!(p.ty, Some(TypeExpr::Primitive(PrimType::Int, _)))
+                            || p.serve.is_some()
+                        {
+                            return Err("needs primitive signed Int fields");
+                        }
+                        if self.external.contains(p.name.name.as_str()) {
+                            return Err("possible external field write");
+                        }
+                        let ParamInit::Value(e) = &p.init else {
+                            return Err("missing initial value");
+                        };
+                        fields.push(p.name.name.clone());
+                        default.push(eval.expression(e, &BTreeMap::new())?);
+                    }
+                }
+                LocusMember::Fn(f)
+                    if f.decorators.is_empty()
+                        && f.rpc.is_none()
+                        && f.generics.is_empty()
+                        && f.ffi.is_none()
+                        && f.fallible.is_none()
+                        && !f.export =>
+                {
+                    methods.push(f)
+                }
+                LocusMember::Lifecycle(lc)
+                    if lc.synthesized && lc.body.stmts.is_empty() && lc.body.tail.is_none() => {}
+                LocusMember::Claims(_) | LocusMember::Const(_) | LocusMember::Type(_) => {}
+                _ => return Err("needs transitions for every lifecycle, handler and method"),
+            }
+        }
+        if fields.is_empty() || fields.len() > 64 {
+            return Err("expected one to 64 signed fields");
+        }
+        let mut initial = vec![default.clone()];
+        for inits in self
+            .literals
+            .get(l.name.name.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if inits.is_empty() {
+                continue;
+            }
+            let mut values = default.clone();
+            for init in *inits {
+                let pos = fields
+                    .iter()
+                    .position(|s| s == &init.name.name)
+                    .ok_or("unknown constructor field")?;
+                values[pos] = eval.expression(&init.value, &BTreeMap::new())?;
+            }
+            if !initial.contains(&values) {
+                initial.push(values)
+            }
+            if initial.len() > 128 {
+                return Err("too many initial states");
+            }
+        }
+        let mut writes = vec![];
+        let mut updates = vec![];
+        for f in methods {
+            let mut scope: BTreeMap<_, _> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, x)| (format!("self.{x}"), Term::Arg(i)))
+                .collect();
+            for (i, p) in f.params.iter().enumerate() {
+                if !matches!(p.ty, TypeExpr::Primitive(PrimType::Int, _)) || p.default.is_some() {
+                    return Err("expected explicit Int arguments");
+                }
+                scope.insert(p.name.name.clone(), Term::Arg(fields.len() + i));
+            }
+            if f.body.tail.is_some() || f.ret.is_some() {
+                return Err("needs a unit update method");
+            }
+            let mut snapshot: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
+            let mut budget = 16384usize;
+            for stmt in &f.body.stmts {
+                // A skipped write is the identity step. This keeps both
+                // paths in the relation even if LLVM selects a value.
+                let (guard, stmt, other) = if let Stmt::If(branch) = stmt {
+                    let [write] = &branch.then_block.stmts[..] else {
+                        return Err("expected one guarded field assignment");
+                    };
+                    if branch.then_block.tail.is_some() {
+                        return Err("unsupported state continuation");
+                    }
+                    let other = match branch.else_block.as_deref() {
+                        None => None,
+                        Some(ElseBranch::Else(b)) if b.tail.is_none() && b.stmts.len() == 1 => {
+                            Some(&b.stmts[0])
+                        }
+                        _ => return Err("expected one alternative field assignment"),
+                    };
+                    (Some(eval.condition(&branch.cond, &scope)?), write, other)
+                } else {
+                    (None, stmt, None)
+                };
+                let Stmt::Assign {
+                    target, op, value, ..
+                } = stmt
+                else {
+                    return Err("unmodeled state transition");
+                };
+                let [LValueSeg::Field(field)] = &target.tail[..] else {
+                    return Err("expected a single field write");
+                };
+                if target.head.name != "self" {
+                    return Err("expected a self write");
+                }
+                let i = fields
+                    .iter()
+                    .position(|s| s == &field.name)
+                    .ok_or("unknown field")?;
+                let mut assign = |op: &AssignOp, value: &Expr| {
+                    let rhs = eval.expression(value, &scope)?;
+                    let prior = Box::new(Term::Arg(i));
+                    Ok(match op {
+                        AssignOp::Eq => rhs,
+                        AssignOp::PlusEq => Term::Add(prior, rhs.into()),
+                        AssignOp::MinusEq => Term::Sub(prior, rhs.into()),
+                        AssignOp::StarEq => Term::Mul(prior, rhs.into()),
+                        _ => return Err("unsupported update operator"),
+                    })
+                };
+                let yes = assign(op, value)?;
+                let mut after: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
+                after[i] = if let Some(p) = guard {
+                    let no = match other {
+                        None => Term::Arg(i),
+                        Some(Stmt::Assign {
+                            target, op, value, ..
+                        }) if target.head.name == "self"
+                            && matches!(&target.tail[..],[LValueSeg::Field(g)] if g.name==field.name) =>
+                        {
+                            assign(op, value)?
+                        }
+                        _ => return Err("both branches must assign the same receiver field"),
+                    };
+                    Term::If(p.into(), yes.into(), no.into())
+                } else {
+                    yes
+                };
+                // Local assignments compose in source order. Keep the per-write
+                // rows too, since state claims must hold at each visible write.
+                let next = after[i].bind(&mut |x| {
+                    let value = snapshot.get(*x);
+                    budget = budget
+                        .checked_sub(value.map_or(1, Term::nodes))
+                        .ok_or("sequential update exceeds projection budget")?;
+                    Ok::<_, &'static str>(value.cloned().unwrap_or(Term::Arg(*x)))
+                })?;
+                snapshot[i] = next;
+                writes.push(Write {
+                    method: f.name.name.clone(),
+                    parameters: f.params.len(),
+                    after,
+                });
+                if writes.len() > 256 {
+                    return Err("too many writes");
+                }
+            }
+            updates.push(Write {
+                method: f.name.name.clone(),
+                parameters: f.params.len(),
+                after: snapshot,
+            });
+        }
+        // Slot zero is the runtime arena pointer, padded to the
+        // alignment of the first i64 on both native and Wasm32.
+        let mut offsets = vec![0; fields.len()];
+        for (slot, i) in crate::locus_layout::physical_order(l, &fields)
+            .into_iter()
+            .enumerate()
+        {
+            offsets[i] = (slot + 1) * 8;
+        }
+        Ok(StateMachine {
+            saturation: super::saturate::infer(&initial, &writes),
+            offsets,
+            fields,
+            initial,
+            updates,
+            writes,
+        })
+    }
+}
+
+pub(super) fn machine(
+    m: &ApplicationModel,
+    member: EntityRef,
+) -> Result<(&str, &StateMachine), Refusal> {
+    let EntityRef::LocusDecl(id) = member else {
+        return Err(Invalid("a state law requires loci".into()));
+    };
+    let l = &m.entities.loci[id.index()];
+    let state = m
+        .analyses
+        .proof_bodies
+        .states
+        .get(&l.name)
+        .ok_or_else(|| Missing("no checked state machine".into()))?
+        .as_ref()
+        .map_err(|why| Missing(format!("induction over `{}`: {why}", l.display)))?;
+    Ok((&l.display, state))
+}
+
+pub(super) fn obligations<'a>(
+    m: &'a ApplicationModel,
+    member: EntityRef,
+    spec: &Formula,
+    two_state: bool,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let (name, state) = machine(m, member)?;
+    let fields = &state.fields;
+    if fields
+        .iter()
+        .any(|x| x == "result" || spec.binders.contains(x))
+    {
+        return Err(Invalid("shadowed field in invariant".into()));
+    }
+    let n = fields.len() + spec.binders.len();
+    let bind = |values: &[Term], extra: usize| {
+        let mut fuel = 16384usize;
+        spec.body.bind(&mut |v| match v {
+            Reference::Current(x) => {
+                if let Some(i) = fields.iter().position(|s| s == x) {
+                    fuel = fuel.checked_sub(values[i].nodes()).ok_or_else(|| {
+                        Missing("state condition exceeds projection budget".into())
+                    })?;
+                    Ok(values[i].clone())
+                } else {
+                    spec.binders
+                        .iter()
+                        .position(|s| s == x)
+                        .map(|i| Term::Arg(fields.len() + extra + i))
+                        .ok_or_else(|| Invalid(format!("`{name}` has no field `{x}`")))
+                }
+            }
+            Reference::Old(x) if two_state => fields
+                .iter()
+                .position(|s| s == x)
+                .map(Term::Arg)
+                .ok_or_else(|| Invalid(format!("unknown old field `{x}`"))),
+            _ => Err(Invalid(
+                "old(field) requires preserves and result requires ensures".into(),
+            )),
+        })
+    };
+    let mut rows = vec![];
+    if !two_state {
+        for init in &state.initial {
+            let goal = bind(init, 0)?;
+            rows.push(decide::check(&format!("{name} initialization"), n, goal)?);
+        }
+    }
+    let before: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
+    let mut strengthened = false;
+    for w in &state.writes {
+        let after = bind(&w.after, w.parameters)?;
+        let goal = if two_state {
+            after
+        } else {
+            Condition::Implies(bind(&before, w.parameters)?.into(), after.into())
+        };
+        let checked = decide::check(
+            &format!("{name}.{}", w.method),
+            n + w.parameters,
+            goal.clone(),
+        );
+        if !two_state
+            && checked.is_err()
+            && !state.saturation.basis.is_empty()
+            && decide::follows(&goal, &state.saturation.basis, n + w.parameters)
+        {
+            strengthened = true;
+            continue;
+        }
+        match checked {
+            Err(Violated(reason)) if !two_state => {
+                return Err(Missing(format!(
+                    "induction step failed (reachability unknown): {reason}"
+                )))
+            }
+            row => rows.push(row?),
+        }
+    }
+    if rows.is_empty() {
+        return Err(Missing("preserves needs at least one checked write".into()));
+    }
+    if two_state {
+        Ok(rows)
+    } else {
+        // The constructor and preservation checks above establish
+        // inductiveness. State the resulting theorem on reachable states.
+        Ok(vec![Evidence::Inductive {
+            state,
+            inputs: n,
+            property: bind(&before, 0)?,
+            strengthened,
+        }])
+    }
+}

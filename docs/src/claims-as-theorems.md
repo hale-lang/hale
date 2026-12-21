@@ -8,10 +8,10 @@ from a certificate the compiler emits and a verified checker re-checks.
 A Lean kernel then confirms what `hale verify` reported, independently of
 the compiler that reported it.
 
-Nothing new is written by hand. **The Hale source is the only input**:
-what is proved is exactly the claims and constitutions in the program,
-and the Lean directory is an output, regenerated every time and refused
-if edited.
+Write the program and its claims in Hale. The compiler generates the
+Lean package and proof terms. You can supply a linked Wasm module or
+a native ARM64 or x86-64 executable to check a particular function.
+Regenerate the directory whenever you change the inputs.
 
 ## Three verbs
 
@@ -68,21 +68,292 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Value and control proofs
+
+Try the [proof requirements](./claims.md#proof-requirements) from the
+repository root with Lean installed.
+
+```sh
+hale verify tests/lean/verification/values.hl --lean values.lean --lean-derive --check-lean values.lean
+```
+
+The example mixes seven term proofs and one effect claim. Look for
+`c_0` in `Proofs.lean`. Its statement compares `x + x` with `x * 2` over
+every 64-bit input. Lean receives both expressions before Hale normalizes
+them. The package also checks the unsigned range and the abstract control
+flow of the selected expressions. With `--lean-derive` the effect claim
+adds `c_7_full` over the complete model and `c_7_runs` over running frames.
+The latter includes the root itself and calls and deliveries in scope.
+
+`MANIFEST.json` lists the typed requirements in `obligations`, the
+emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
+A theorem about the projected return value leaves timing and machine
+behavior open. The execution theorem applies to the stated model.
+
+## Checking the result and effects of the same function
+
+`tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.
+They cover arithmetic, an effect restriction, a named predicate,
+control and address traces, and an explicit cost bound.
+
+```text
+fn quote(x: Int) -> Int { return x + x; }
+fn doubled_law(x: Int, y: Int) -> Bool { return y - x == x; }
+group quotes = { quote };
+main locus Pricing {
+    claims {
+        doubled: require ensures(all quotes, result == x * 2);
+        relational: require ensures(all quotes, forall(k, implies(x == k, result == old(x) + k)));
+        offline: forbid reaches(quotes, effects(syscall));
+        named: require theorem(all quotes, doubled_law);
+        uniform: require constant_time(all quotes, x);
+        quick: require deadline(all quotes, 500 ns, cost(2, 10));
+    }
+}
+fn main() { Pricing { }; }
+```
+
+Use the same source on a native ARM64 or x86-64 host and on Wasm.
+
+```sh
+src=tests/lean/verification/ordinary.hl
+hale build "$src" -o pricing
+hale verify "$src" --lean native.lean --lean-artifact pricing --check-lean native.lean
+hale build "$src" --target wasm32 -o pricing.wasm
+hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact pricing.wasm --check-lean wasm.lean
+```
+
+For each target, `c_0_bytes` in `Artifact.lean` states that all 64-bit
+inputs return twice their value with wrapping arithmetic. `c_1_bytes`
+exhibits the decoded return and proves the quantified contract. `c_2_bytes`
+checks isolation on that same entry. The verifier rejects an identity
+function substituted for `quote` even though it makes no host calls.
+`--lean-derive` additionally proves the graph claim over executions.
+
+`c_3_bytes` applies the Boolean Hale specification to the decoded result.
+`c_4_bytes` compares instruction paths and data addresses for every
+pair of inputs with the same public state. This observation excludes
+hardware timing variation. `c_5_bytes` checks the linked instruction
+count, assuming each instruction takes at most 2 ns and the scheduler
+adds at most 10 ns overall. These numbers illustrate how to specify
+a model. You need independent evidence for them on your target.
+
+`tests/lean/verification/paired.hl` checks two private functions in one file.
+`erase` subtracts the secret from itself and `zero` returns a constant.
+The first law compares two calls to the linked `erase` with independent
+inputs. The second compares linked `erase` with linked `zero` for the
+same input. Both decodes must agree with their source functions.
+
+`tests/lean/verification/invoice.hl` checks `quantity * rate + fee` for
+all triples of wrapping integers. Its `main` function prints the result.
+The resulting host call is outside the function under the isolation
+claim. The separate `redact` function uses a local binding and a helper.
+It shows how
+`noninterference` varies one argument while keeping the others fixed.
+Lean checks that the actual machine arguments appear in the right order.
+The example also uses `require step_bound(all invoices, 64)`.
+`c_5_bytes` proves this bound including startup. `c_5_cost` derives the
+corresponding cost formula for any per-step and scheduling bounds.
+Neither requires the example's separate `deadline` claim.
+
+Hale retains the claimed functions at their normal calling convention.
+On a private call the caller arena comes first. The register fragment
+supports five `Int` arguments on x86-64 and seven on ARM64. Wasm uses
+an `i32` arena followed by up to 32 `i64` arguments. `invoke_F` checks
+the physical call under a live arena premise. An optimized helper can
+be inlined into the checked instructions. The resulting entry still
+has to decode in full.
+
+Use ordinary `@export` for a public callback. On macOS ARM64 and Linux
+x86-64, the checker follows the call to `lotus_reentry_arena` and checks
+the live TLS path. On Wasm it checks the export and any constructor
+wrapper. These proofs assume same-thread native re-entry or successful
+Wasm `_hale_start`. Allocation success remains a premise. Each eligible
+private enclosing caller receives its own refinement theorem.
+
+Native entries need an unstripped
+linked file. Hale trusts the object reader for symbol resolution and
+assumes the loader preserves the executable bytes. Lean checks the decoded
+instruction fragment and arithmetic. The manifest names the target, file
+digest and the exact ordinals bound to the entry. See the specification
+for supported instructions and the assumptions on Wasm initialization.
+
+## Checking state changes in an application
+
+The scoreboard example keeps a high score and adds points for three
+rounds. Its claims cover the initial high score, monotonic updates,
+the loop result and the maximum function. No proof file is needed.
+
+```sh
+src=tests/lean/verification/scoreboard.hl
+hale build "$src" -o scores
+hale verify "$src" --lean native.lean --lean-derive --lean-artifact scores --check-lean native.lean
+hale build "$src" --target wasm32 -o scores.wasm
+hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact scores.wasm --check-lean wasm.lean
+```
+
+Open `MANIFEST.json`. The `record` method writes the high score and then
+copies it into another field. The decoder checks the final values even
+when the backend combines the stores. The invariant ranges over all
+sequences of completed calls from the modeled initial states. The
+receiver must be live, adequately sized and exclusively held. The
+runtime checks cover the caller arena setter and the matching creation
+and release calls around the unrolled loop. They assume successful
+allocation and the declared runtime contracts.
+
+Read `artifact.coverage.call_sites` to see which callers were checked.
+For `larger`, look for the refinements of `best` and the methods that
+use it. A null `enclosing_theorem` leaves the caller open. In this
+example `main` prints the answer and stays outside the proof. Check
+`model_only_ordinals` for claims without target evidence and
+`not_emitted` for claims without a model theorem.
+
+## Inferring supporting invariants
+
+In `tests/lean/verification/delivery.hl`, the programmer writes just one
+state invariant.
+
+```hale
+safe: require invariant(all pipelines, delivered >= 0);
+```
+
+The commit method copies `staged` to `delivered`. The requested property
+alone would allow a negative value in `staged`. Hale follows the updates
+back to `accepted`, where the admission method clamps negative values to
+zero. The compiler starts with twelve facts true at initialization. Five
+rounds remove nine of them. A final round changes nothing. Lean checks
+the three remaining lower bounds together and extracts the requested
+one. See `saturation.states` and `saturation.strengthened` in the manifest.
+
+The same example checks an input-sized loop, a branch that writes a
+local, a serialized counter, two arithmetic laws, syscall isolation and
+termination. `tests/lean/verification/recurrence.hl` exercises the same
+inductive sum with a nonzero starting value and a tail call. These work
+with ordinary Hale functions and compiler-generated proofs.
+
+## Auditing an entire proof package
+
+Run the following in the repository with a trusted compiler and Lake
+project. Use a fresh directory for each import.
+
+```sh
+src=tests/lean/verification/delivery.hl
+hale build "$src" -o delivery
+hale verify "$src" --lean native.lean --lean-derive --lean-artifact delivery --check-lean native.lean
+hale ingest-lean --fold-imports --package native.lean --artifact delivery -o audit-native
+hale verify audit-native/main.hl --lean graph.lean --lean-derive --check-lean graph.lean
+
+hale build "$src" --target wasm32 -o delivery.wasm
+hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact delivery.wasm --check-lean wasm.lean
+hale ingest-lean --fold-imports --package wasm.lean --artifact delivery.wasm -o audit-wasm
+hale verify audit-wasm/main.hl --lean graph-wasm.lean --lean-derive --check-lean graph-wasm.lean
+```
+
+The package import writes `declarations.jsonl`, `roots.txt`, the Hale
+dependency graph and `coverage.json`. Inside `package`, compare `claims`,
+`model_theorems` and `linked_claims`. These count distinct claims even
+when a group requires multiple bindings. Check `open_ordinals`,
+`model_only_ordinals` and `call_sites` separately. Supplying `--artifact`
+checks the hash of the linked file. Inspect `holes` and `flagged` and
+verify the generated application to check the five dependency policies.
+
+To measure the whole verification fixture directory from the repository
+root, run `python3 scripts/verification-coverage.py --hale hale results`.
+Use an empty destination path that does not yet exist. The script builds
+each program on the host and Wasm32, limiting the JavaScript import
+example to Wasm32. It checks the generated graph with Lean and retains
+open claims in `results/report.json`, including the deliberately
+unprovable fixture. A missing target profile falls back to model
+coverage. A failed package audit makes the command fail.
+
+The delivery example can have eight linked claims while `main` remains
+open. The inlined price calculation in `charge` has a checked refinement.
+The calls from `main` and the allocator implementation still need their
+own evidence. All counts are relative to the claims in the manifest.
+The import cannot discover a requirement that was never stated.
+
+## Importing a Lean theorem as a Hale application
+
+Run this in a trusted, built Lake project. Substitute the module and
+fully qualified theorem names. To try the example, build
+`tests/lean/verification/mathematics.lean` as the module `Example`.
+
+```sh
+hale ingest-lean --module Example Example.headline -o graph
+hale verify graph/main.hl --lean graph.lean --lean-derive --check-lean graph.lean
+hale ingest-lean --module Example Example.unsound -o suspect
+hale verify suspect/main.hl
+```
+
+The second example deliberately fails `no_custom_axiom`. Its statement
+is just `True`. Follow the proof edge to `Example.onlyInProof` in
+`suspect/coverage.json` to see why. The five checks also cover missing
+dependencies, `sorry`, unsafe code and native reduction. They audit
+what the theorem depends on. Lean remains responsible for type-checking
+the theorem itself.
+
+For an existing declaration dump use
+`hale ingest-lean graph/declarations.jsonl Example.headline -o replay`.
+This mode trusts the supplied rows. Missing bodies in older dumps can
+leave holes. For a large library, place `--fold-imports` immediately
+after `ingest-lean` to combine imported declarations by top-level module.
+The report still records every original statement and proof dependency.
+The counts are relative to the named theorem, so unrelated library
+declarations do not count toward coverage.
+
+## Checking restart behavior
+
+Use `tests/lean/verification/session.hl` for the keyed worker. Its
+session theorem also proves that recovery safety in this model requires
+both a marker that survives restarts and atomic publication with that
+marker. Keeping the marker in a private Boolean fails the first condition.
+
+Remove `, session` and run `hale verify main.hl --lean pkg` on the
+edited copy. Expect a failing exit status. The manifest records the
+violation. `cd pkg && lake build` checks `counterexample_0`, which
+shows the two replies. It cannot certify the failed claim.
+
+## Checking a linked Wasm export
+
+The supplied example has two exports. Only `quote` is in the source
+group protected by `forbid reaches(quotes, effects(syscall))`. The other
+export calls the host. From the repository root, with the Wasm toolchain
+installed, run the following commands.
+
+```sh
+hale build tests/lean/verification/quote.hl --target wasm32 -o quote.wasm
+hale verify tests/lean/verification/quote.hl --target wasm32 --lean quote.lean --lean-derive --lean-artifact quote.wasm --check-lean quote.lean
+```
+
+`--lean` writes the candidate proof. `--check-lean` runs Lean. Repeat the
+same target, artifact and derivation flags for a later freshness or kernel
+check. `Artifact.lean` embeds the entire module, so treat a shared proof
+package as a copy of that binary.
+
+The experimental `wasm32-env-notify-v1` profile expects a validated Wasm
+module of at most 32 KiB with one `env.notify` function import at type
+index 1. It supports unrestricted reachability from a single exported free
+function. `c_0_bytes` proves that every path of decoded direct calls from
+that export avoids the host and unknown code. Unsupported instructions
+or an incomplete reachable region prevent the proof from checking.
+The result concerns those bytes and that export. It says nothing about
+who built the module or whether it calculates the right price.
+
 ## Who is trusted
 
-The design is the de Bruijn one: the compiler is **not** trusted. It
-emits the model, the claims and the certificates; HaleCore's `check`
+The compiler supplies the model, the selected members and the projection
+from checked bodies. Lean checks the proofs about those inputs. For
+graph claims, HaleCore's `check`
 decides whether a certificate establishes a claim, and `check_sound` —
 proved once, in `lean/HaleCore`, and rebuilt by CI — says a certificate
 it accepts implies the claim's denotation. A generated `Proofs.lean`
 proves `check c m k = true` by `decide`, so the kernel evaluates the
 checker on the stated rows and nothing else.
 
-Lean never computes a verdict the compiler did not. A theorem exists
-only for a row the judgment certified, and a certificate Lean refuses
-is reported as what it is: **a soundness bug in the compiler**, at the
-claim's line, failing the build. It is never an override, and never a
-reason to edit the package.
+Only a certified source claim can receive a theorem. Refusal of its
+graph certificate signals a compiler soundness problem. A rejected
+artifact binding can also mean the supplied bytes fall outside the
+supported profile. Both refusals fail the gate.
 
 ## The pilot
 

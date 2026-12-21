@@ -1,0 +1,417 @@
+//! Symbolic evaluation of checked functions. Every path must return a
+//! word. No unsupported statement or argument can disappear by inlining.
+use hale_model::proof::{Condition, Term};
+use hale_syntax::ast::{
+    AssignOp, BinOp, Block, ElseBranch, Expr, FnDecl, IfStmt, Literal, PrimType, Stmt, TypeExpr,
+    UnaryOp,
+};
+use std::collections::BTreeMap;
+
+type Scope = BTreeMap<String, Term>;
+type Guard = Condition<usize>;
+type Result<T> = std::result::Result<T, &'static str>;
+
+pub(super) struct Evaluator<'a> {
+    pub functions: BTreeMap<&'a str, &'a FnDecl>,
+    stack: Vec<String>,
+    remaining: usize,
+    pub scratch: bool,
+}
+
+impl<'a> Evaluator<'a> {
+    pub fn new(functions: BTreeMap<&'a str, &'a FnDecl>) -> Self {
+        Self {
+            functions,
+            stack: Vec::new(),
+            remaining: 0,
+            scratch: false,
+        }
+    }
+
+    pub fn expression(&mut self, x: &Expr, scope: &Scope) -> Result<Term> {
+        self.remaining = 4096;
+        self.word(x, scope, 128)
+    }
+
+    pub(super) fn condition(&mut self, expr: &Expr, scope: &Scope) -> Result<Guard> {
+        self.remaining = 4096;
+        self.guard(expr, scope, 128)
+    }
+
+    pub fn predicate(&mut self, f: &FnDecl) -> Result<Guard> {
+        if !matches!(f.ret, Some(TypeExpr::Primitive(PrimType::Bool, _)))
+            || f.ffi.is_some()
+            || f.fallible.is_some()
+            || f.rpc.is_some()
+            || !f.decorators.is_empty()
+            || !f.generics.is_empty()
+            || f.params.iter().any(|p| {
+                p.default.is_some() || !matches!(p.ty, TypeExpr::Primitive(PrimType::Int, _))
+            })
+        {
+            return Err("expected a pure Int predicate");
+        }
+        let body = match (&f.body.stmts[..], &f.body.tail) {
+            ([Stmt::Return(Some(x), _)], None) => x,
+            ([], Some(x)) => x.as_ref(),
+            _ => return Err("expected a Boolean expression"),
+        };
+        let scope = f
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.name.name.clone(), Term::Arg(i)))
+            .collect();
+        self.remaining = 4096;
+        self.guard(body, &scope, 128)
+    }
+
+    pub fn function(&mut self, f: &FnDecl) -> Result<Term> {
+        self.remaining = 4096;
+        self.scratch = false;
+        self.call(f, (0..f.params.len()).map(Term::Arg).collect(), 128)
+    }
+
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(n)
+            .ok_or("symbolic execution exceeds the node budget")?;
+        Ok(())
+    }
+
+    fn call(&mut self, f: &FnDecl, args: Vec<Term>, depth: u8) -> Result<Term> {
+        super::signature(f)?;
+        if f.params.len() != args.len() || !f.decorators.is_empty() || f.rpc.is_some() {
+            return Err("requires a resolved pure call with explicit arguments");
+        }
+        if self.stack.contains(&f.name.name) {
+            return Err("recursive call needs a decreasing ranking");
+        }
+        self.stack.push(f.name.name.clone());
+        let scope = f
+            .params
+            .iter()
+            .map(|p| p.name.name.clone())
+            .zip(args)
+            .collect();
+        let answer = if let Some((count, acc, step)) = super::progress::recurrence(f) {
+            self.recurrence(scope, count, acc, step, depth)
+        } else {
+            self.block(&f.body, scope, None, depth)
+        };
+        self.stack.pop();
+        answer
+    }
+
+    fn recurrence(
+        &mut self,
+        mut scope: Scope,
+        count: &str,
+        acc: &str,
+        step: &Expr,
+        depth: u8,
+    ) -> Result<Term> {
+        let count = scope.remove(count).ok_or("missing countdown input")?;
+        let start = scope.remove(acc).ok_or("missing fold input")?;
+        let rate = self.word(step, &scope, depth)?;
+        let term = Term::Repeat(count.into(), rate.into(), start.into());
+        self.charge(term.nodes())?;
+        Ok(term)
+    }
+
+    fn assignment(&mut self, stmt: &Stmt, scope: &mut Scope, depth: u8) -> Result<()> {
+        let Stmt::Assign {
+            target, op, value, ..
+        } = stmt
+        else {
+            return Err("expected a local assignment in the counted loop");
+        };
+        if !target.tail.is_empty() {
+            return Err("expected a local Int update");
+        }
+        let name = &target.head.name;
+        let old = scope.get(name).ok_or("assignment to an unknown local")?;
+        self.charge(old.nodes())?;
+        let rhs = self.word(value, scope, depth)?;
+        let result = match op {
+            AssignOp::Eq => rhs,
+            AssignOp::PlusEq => Term::Add(old.clone().into(), rhs.into()),
+            AssignOp::MinusEq => Term::Sub(old.clone().into(), rhs.into()),
+            AssignOp::StarEq => Term::Mul(old.clone().into(), rhs.into()),
+            _ => return Err("unsupported compound assignment"),
+        };
+        scope.insert(name.clone(), result);
+        Ok(())
+    }
+
+    // Both arms fall through. Evaluate them over separate snapshots and
+    // join each changed local before projecting the shared continuation.
+    fn join(&mut self, b: &IfStmt, scope: &mut Scope, depth: u8) -> Result<bool> {
+        let assignments = |arm: &Block| {
+            arm.tail.is_none() && arm.stmts.iter().all(|s| matches!(s, Stmt::Assign { .. }))
+        };
+        if !assignments(&b.then_block) {
+            return Ok(false);
+        }
+        let other = match b.else_block.as_deref() {
+            None => None,
+            Some(ElseBranch::Else(arm)) if assignments(arm) => Some(arm),
+            _ => return Ok(false),
+        };
+        let p = self.guard(&b.cond, scope, depth)?;
+        let mut yes = scope.clone();
+        let mut no = scope.clone();
+        for s in &b.then_block.stmts {
+            self.assignment(s, &mut yes, depth)?
+        }
+        if let Some(arm) = other {
+            for s in &arm.stmts {
+                self.assignment(s, &mut no, depth)?
+            }
+        }
+        for (x, old) in scope {
+            let (a, b) = (&yes[x], &no[x]);
+            if a != b {
+                self.charge(p.nodes() + a.nodes() + b.nodes())?;
+                *old = Term::If(p.clone().into(), a.clone().into(), b.clone().into());
+            } else {
+                *old = a.clone()
+            }
+        }
+        Ok(true)
+    }
+
+    fn block(
+        &mut self,
+        b: &Block,
+        mut scope: Scope,
+        mut fallback: Option<Term>,
+        depth: u8,
+    ) -> Result<Term> {
+        let next = depth
+            .checked_sub(1)
+            .ok_or("control depth exceeds the projection budget")?;
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.charge(1)?;
+            match s {
+                Stmt::Let {
+                    name, ty, value, ..
+                } if matches!(ty, None | Some(TypeExpr::Primitive(PrimType::Int, _))) => {
+                    let v = self.word(value, &scope, next)?;
+                    scope.insert(name.name.clone(), v);
+                }
+                // A shared continuation was projected over the incoming
+                // environment. A write in one arm requires a new join.
+                Stmt::Assign { .. } | Stmt::For { .. } if fallback.is_some() => {
+                    return Err("local update across a branch needs a state join")
+                }
+                Stmt::Assign { .. } => self.assignment(s, &mut scope, next)?,
+                Stmt::For {
+                    name,
+                    iter:
+                        Expr::Range {
+                            lo, hi, inclusive, ..
+                        },
+                    body,
+                    ..
+                } => {
+                    if matches!(lo.as_ref(), Expr::Literal(Literal::Int(0), _))
+                        && !*inclusive
+                        && matches!(hi.as_ref(), Expr::Ident(_))
+                        && !scope.contains_key(&name.name)
+                        && body.tail.is_none()
+                    {
+                        let [Stmt::Assign {
+                            target,
+                            op: AssignOp::PlusEq,
+                            value,
+                            ..
+                        }] = &body.stmts[..]
+                        else {
+                            return Err("input-dependent ranges need a single additive update");
+                        };
+                        if !target.tail.is_empty() {
+                            return Err("expected a local accumulator");
+                        }
+                        let count = self.word(hi, &scope, next)?;
+                        let x = &target.head.name;
+                        let start = scope.remove(x).ok_or("missing accumulator")?;
+                        // Neither the induction variable nor the changing
+                        // accumulator is available to the increment.
+                        let rate = self.word(value, &scope, next)?;
+                        let sum = Term::Repeat(count.into(), rate.into(), start.into());
+                        self.charge(sum.nodes())?;
+                        scope.insert(x.clone(), sum);
+                        self.scratch = true;
+                        continue;
+                    }
+                    let (Expr::Literal(Literal::Int(low), _), Expr::Literal(Literal::Int(high), _)) =
+                        (lo.as_ref(), hi.as_ref())
+                    else {
+                        return Err("loop bounds need concrete integers");
+                    };
+                    let end = high
+                        .checked_add(i64::from(*inclusive))
+                        .ok_or("range overflows")?;
+                    if *low < 0
+                        || end < *low
+                        || end - low > 256
+                        || body.tail.is_some()
+                        || scope.contains_key(&name.name)
+                    {
+                        return Err(
+                            "needs an unshadowed, finite range with at most 256 iterations",
+                        );
+                    }
+                    self.scratch = true;
+                    for k in *low..end {
+                        scope.insert(name.name.clone(), Term::Lit(k));
+                        for stmt in &body.stmts {
+                            self.charge(1)?;
+                            self.assignment(stmt, &mut scope, next)?;
+                        }
+                    }
+                    scope.remove(&name.name);
+                }
+                Stmt::Return(Some(x), _) => return self.word(x, &scope, next),
+                Stmt::If(branch) => {
+                    if fallback.is_none() && self.join(branch, &mut scope, next)? {
+                        continue;
+                    }
+                    let rest = Block {
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                        ..b.clone()
+                    };
+                    fallback = if rest.stmts.is_empty() && rest.tail.is_none() {
+                        fallback
+                    } else {
+                        Some(self.block(&rest, scope.clone(), fallback, next)?)
+                    };
+                    return self.branch(branch, scope, fallback, next);
+                }
+                _ => return Err("needs semantics for mutation, loops, state or blocking"),
+            }
+        }
+        if let Some(x) = &b.tail {
+            // In a statement arm with a continuation the tail expression
+            // is evaluated and discarded. Only explicit returns escape.
+            let tail = self.word(x, &scope, next)?;
+            return Ok(fallback.unwrap_or(tail));
+        }
+        fallback.ok_or("a path has no value")
+    }
+
+    fn branch(
+        &mut self,
+        b: &IfStmt,
+        scope: Scope,
+        fallback: Option<Term>,
+        depth: u8,
+    ) -> Result<Term> {
+        let next = depth
+            .checked_sub(1)
+            .ok_or("branch depth exceeds the projection budget")?;
+        let p = self.guard(&b.cond, &scope, next)?;
+        if let Some(t) = &fallback {
+            self.charge(t.nodes())?
+        }
+        let yes = self.block(&b.then_block, scope.clone(), fallback.clone(), next)?;
+        let no = match b.else_block.as_deref() {
+            Some(ElseBranch::Else(e)) => self.block(e, scope, fallback, next)?,
+            Some(ElseBranch::ElseIf(e)) => self.branch(e, scope, fallback, next)?,
+            None => fallback.ok_or("a conditional path has no return value")?,
+        };
+        Ok(Term::If(p.into(), yes.into(), no.into()))
+    }
+
+    pub(super) fn word(&mut self, x: &Expr, scope: &Scope, depth: u8) -> Result<Term> {
+        let next = depth
+            .checked_sub(1)
+            .ok_or("expression depth exceeds the projection budget")?;
+        self.charge(1)?;
+        Ok(match x {
+            Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
+            Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
+                scope
+                    .get(&format!("self.{}", name.name))
+                    .ok_or("unmodeled field reference")?
+                    .clone()
+            }
+            Expr::Ident(id) => {
+                let value = scope.get(&id.name).ok_or("unmodeled value reference")?;
+                self.charge(value.nodes())?;
+                value.clone()
+            }
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } => Term::Neg(self.word(operand, scope, next)?.into()),
+            Expr::Binary {
+                op, left, right, ..
+            } => {
+                let a = self.word(left, scope, next)?.into();
+                let b = self.word(right, scope, next)?.into();
+                match op {
+                    BinOp::Add => Term::Add(a, b),
+                    BinOp::Sub => Term::Sub(a, b),
+                    BinOp::Mul => Term::Mul(a, b),
+                    _ => return Err("unsupported arithmetic operator"),
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                let Expr::Ident(c) = callee.as_ref() else {
+                    return Err("requires a statically resolved callee");
+                };
+                if scope.contains_key(&c.name) {
+                    return Err("indirect call needs a target set");
+                }
+                let decl = *self
+                    .functions
+                    .get(c.name.as_str())
+                    .ok_or("no checked body for callee")?;
+                let values = args
+                    .iter()
+                    .map(|a| self.word(a, scope, next))
+                    .collect::<Result<Vec<_>>>()?;
+                self.call(decl, values, next)?
+            }
+            _ => return Err("unmodeled word expression"),
+        })
+    }
+
+    pub(super) fn guard(&mut self, p: &Expr, scope: &Scope, depth: u8) -> Result<Guard> {
+        let next = depth
+            .checked_sub(1)
+            .ok_or("guard exceeds the projection budget")?;
+        self.charge(1)?;
+        Ok(match p {
+            Expr::Literal(Literal::Bool(b), _) => Guard::Bool(*b),
+            Expr::Binary {
+                op, left, right, ..
+            } => match op {
+                BinOp::And => Guard::And(
+                    self.guard(left, scope, next)?.into(),
+                    self.guard(right, scope, next)?.into(),
+                ),
+                BinOp::Or => Guard::Or(
+                    self.guard(left, scope, next)?.into(),
+                    self.guard(right, scope, next)?.into(),
+                ),
+                _ => Guard::Compare(
+                    super::formula::comparison(*op)?,
+                    self.word(left, scope, next)?,
+                    self.word(right, scope, next)?,
+                ),
+            },
+            Expr::Unary {
+                op: UnaryOp::Not,
+                operand,
+                ..
+            } => Guard::Not(self.guard(operand, scope, next)?.into()),
+            _ => return Err("needs a boolean branch condition"),
+        })
+    }
+}

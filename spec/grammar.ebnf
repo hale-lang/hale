@@ -531,7 +531,18 @@ claims_block      = "claims" , "{" , { claim_entry } , "}" ;
 claim_entry       = ( IDENTIFIER , ":" , claim_form , ";" )
                   | ( "adopt" , constitution_ref , ";" ) ;
 claim_form        = forbid_form | only_edges_form | bound_form
-                  | require_form | cover_form | route_form | count_form ;
+                  | require_form | cover_form | route_form | count_form | proof_requirement ;
+group_operand     = IDENTIFIER , [ "except" , group_members ] ;
+(* Proof predicates. Expressions use the sorted subset in spec/verification.md. *)
+proof_requirement = "require" , (
+    ("ensures" | "invariant" | "preserves") , "(" , "all" , group_operand , "," , expression , ")"
+  | "exactly_once" , "(" , "topic" , topic_ref , "," , "topic" , topic_ref , "," , IDENTIFIER , [ "," , "session" ] , ")"
+  | "equivalent" , "(" , group_operand , "," , group_operand , ")"
+  | ("noninterference" | "constant_time" | "linearizable" | "theorem") ,
+      "(" , "all" , group_operand , "," , IDENTIFIER , ")"
+  | ("terminates" | "deadlock_free") , "(" , "all" , group_operand , ")"
+  | "step_bound" , "(" , "all" , group_operand , "," , INT_LIT , ")"
+  | "deadline" , "(" , "all" , group_operand , "," , INT_LIT , "ns" , [ "," , "cost" , "(" , INT_LIT , "," , INT_LIT , ")" ] , ")" ) ;
 forbid_form       = forbid_reaches | forbid_builds | forbid_flows
                   | forbid_concurrent ;
 (* F.69 (LN4): the temporal claims over the program's transition system
@@ -1350,9 +1361,8 @@ function_decl     = [ ffi_annotation | export_annotation
    `@ffi("c"|"js")`
    marks an external binding — a native C-ABI symbol ("c") or a
    WASM host import ("js"); the body is absent (terminates with
-   `;`). `@export` marks a wasm module export the JS host calls by
-   name — a real-bodied top-level free fn, no-op on the native
-   target. `export` is no keyword (F.47): like every annotation name it
+   `;`). `@export` marks a module export on Wasm or a C-ABI entry on
+   native. `export` is contextual and
    is an identifier read after `@`. The two decorators are mutually
    exclusive (an import is not an export). See
    `spec/ffi.md` § "WASM host interface".

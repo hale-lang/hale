@@ -1,0 +1,70 @@
+fn accumulate(count: Int, rate: Int) -> Int {
+    let mut total = 0;
+    for i in 0..count { total += rate; }
+    return total;
+}
+
+fn normalized(value: Int, floor: Int) -> Int {
+    let mut result = value;
+    if value < floor { result = floor; }
+    return result;
+}
+
+fn price(base: Int, bonus: Int, rate: Int) -> Int {
+    return (base + bonus) * rate;
+}
+
+fn charge(base: Int, bonus: Int, rate: Int, fee: Int) -> Int {
+    return price(base, bonus, rate) + fee;
+}
+
+fn next_total(current: Int, delta: Int) -> Int { return current + delta; }
+
+locus Meter {
+    params { total: Int = 0; }
+    fn add(delta: Int) { self.total += delta; }
+}
+
+locus Pipeline {
+    params { delivered: Int = 0; staged: Int = 0; accepted: Int = 0; }
+    fn admit(value: Int) {
+        if value >= 0 { self.accepted = value; }
+        else { self.accepted = 0; }
+    }
+    fn stage() { self.staged = self.accepted; }
+    fn commit() { self.delivered = self.staged; }
+}
+
+group batches = { accumulate };
+group clamps = { normalized };
+group pricing = { price };
+group meters = { Meter };
+group pipelines = { Pipeline };
+
+main locus Delivery {
+    claims {
+        safe: require invariant(all pipelines, delivered >= 0);
+        floor: require ensures(all clamps, result >= floor && result >= value);
+        sum: require ensures(all batches, result == choose(count > 0, count * rate, 0));
+        serial: require linearizable(all meters, next_total);
+        distributive: require ensures(all pricing, result == base * rate + rate * bonus);
+        substitute: require ensures(
+            all pricing,
+            forall(k, implies(base <= k && k <= base, result == rate * k + bonus * rate))
+        );
+        isolated: forbid reaches(pricing, effects(syscall));
+        finishes: require terminates(all batches);
+    }
+}
+
+fn main() {
+    Delivery { };
+    let pipe = Pipeline { };
+    let meter = Meter { };
+    pipe.admit(normalized(-2, 3));
+    pipe.stage();
+    pipe.commit();
+    meter.add(accumulate(pipe.delivered, 7));
+    meter.add(charge(pipe.delivered, 1, 2, 0));
+    println(meter.total);
+}

@@ -1,0 +1,26 @@
+fn invoice(quantity: Int, rate: Int, fee: Int) -> Int {
+    return quantity * rate + fee;
+}
+fn cancel(n: Int) -> Int { return n - n; }
+fn redact(value: Int, secret: Int) -> Int {
+    let hidden = cancel(secret);
+    return value + hidden;
+}
+group invoices = { invoice };
+group views = { redact };
+
+main locus Billing {
+    claims {
+        amount: require ensures(all invoices, result == old(quantity) * rate + fee);
+        private: require noninterference(all views, secret);
+        fixed: require constant_time(all invoices, rate);
+        timely: require deadline(all invoices, 500 ns, cost(2, 10));
+        offline: forbid reaches(invoices, effects(syscall));
+        work: require step_bound(all invoices, 64);
+    }
+}
+// A real caller can use a host function outside the claimed group.
+fn main() {
+    Billing { };
+    println(invoice(6, 7, 5));
+}

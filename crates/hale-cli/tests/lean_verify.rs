@@ -1807,3 +1807,6 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[path = "lean_verify/verification.rs"]
+mod verification;

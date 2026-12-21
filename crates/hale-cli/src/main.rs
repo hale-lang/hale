@@ -207,6 +207,10 @@ fn main() -> ExitCode {
         return deploy::run_deploy(&rest);
     }
 
+    if cmd == "ingest-lean" {
+        return verbs::ingest_lean::run(&args[2..]);
+    }
+
     // GH #476 Track A: `hale topology graph <artifact>` — deterministic
     // visuals from a committed topology artifact. Like `fleet`, an
     // artifact CLIENT: reads exactly what a third party reads, never

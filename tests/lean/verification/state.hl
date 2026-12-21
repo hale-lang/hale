@@ -1,0 +1,18 @@
+locus Counter {
+    params { balance: Int = 5; }
+    fn reset() { self.balance = 0; }
+    fn restore() { self.balance = 5; }
+    fn keep() { self.balance = self.balance; }
+}
+group counters = { Counter };
+main locus Demo {
+    params { counter: Counter = Counter { balance: 3 }; }
+    claims {
+        consistent: require invariant(all counters, balance >= 0);
+        updates: require preserves(
+            all counters,
+            balance == 0 || balance == 5 || balance == old(balance)
+        );
+    }
+}
+fn main() { Demo { }; }

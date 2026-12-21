@@ -1245,6 +1245,7 @@ fn rewrite_claim_topic_refs(
             | ClaimForm::Count { topic, .. } => {
                 rewrite(topic);
             }
+            ClaimForm::Proof { topics, .. } => { for t in topics { rewrite(t); } }
             ClaimForm::Temporal { .. } => {
                 for c in e.form.temporal_counts_mut() {
                     if let Some(t) = &mut c.topic {
@@ -1983,6 +1984,16 @@ impl<'a> Mangler<'a> {
                         } else {
                             // GH #746
                             self.rewrite_alias_head(&mut topic.segments);
+                        }
+                    }
+                    ClaimForm::Proof { predicate, groups, topics, operand, .. } => {
+                        if matches!(predicate.name.as_str(), "linearizable" | "theorem") {
+                            if let Some(id) = operand { self.rewrite_ident(&mut id.name); }
+                        }
+                        for g in groups { self.rewrite_group_ident(&mut g.name, bind); }
+                        for t in topics {
+                            if t.segments.len() == 1 { self.rewrite_ident(&mut t.segments[0].name); }
+                            else { self.rewrite_alias_head(&mut t.segments); }
                         }
                     }
                     // F.69 (LN4): each count's group and topic, as the
