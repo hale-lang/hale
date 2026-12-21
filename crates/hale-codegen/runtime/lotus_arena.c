@@ -14608,6 +14608,9 @@ static lotus_coro_t *lotus_coro_alloc(lotus_coop_pool_t *p,
     memset(&c->reclaim_outer, 0, sizeof c->reclaim_outer);
     c->io_status   = 0;
     c->run_ticket  = NULL;
+    /* GH #2534: no inline frame open; a slot is malloc'd or reused, and
+     * every publish on this coroutine reads this */
+    c->rv_frame    = NULL;
     c->next        = NULL;
     if (getcontext(&c->ctx) != 0) {
         /* Fully free (stack included) — a half-initialized reused slot
