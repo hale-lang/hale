@@ -16,6 +16,7 @@ use std::{
     path::Path,
 };
 
+mod arena;
 mod heap;
 mod session;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
@@ -871,6 +872,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .collect::<Vec<_>>();
     let coverage =
         json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
-    let meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    if !sessions.is_empty() {
+        meta["allocator"] = arena::emit(target, &bytes, &mut text)?;
+    }
     Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
 }

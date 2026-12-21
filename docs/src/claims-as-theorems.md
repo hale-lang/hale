@@ -211,10 +211,33 @@ example `main` prints the answer and stays outside the proof. Check
 ## Inferring supporting invariants
 
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
-state invariant.
+state invariant. This smaller program uses the same three updates.
 
 ```hale
-safe: require invariant(all pipelines, delivered >= 0);
+locus Pipeline {
+    params { delivered: Int = 0; staged: Int = 0; accepted: Int = 0; }
+    fn admit(value: Int) {
+        if value >= 0 { self.accepted = value; }
+        else { self.accepted = 0; }
+    }
+    fn stage() { self.staged = self.accepted; }
+    fn commit() { self.delivered = self.staged; }
+}
+
+group pipelines = { Pipeline };
+main locus Delivery {
+    claims {
+        safe: require invariant(all pipelines, delivered >= 0);
+    }
+}
+fn main() {
+    Delivery { };
+    let pipe = Pipeline { };
+    pipe.admit(7);
+    pipe.stage();
+    pipe.commit();
+    println(pipe.delivered);
+}
 ```
 
 The commit method copies `staged` to `delivered`. The requested property
@@ -253,6 +276,12 @@ artifact commands to check the live handler on either target. The
 dispatch and the store to the private ledger. Lean checks all finite
 interleavings of the modeled workers under exclusive handler access.
 This guarantee ends when the worker is replaced.
+
+In the same package, `artifact.allocator` names a separate proof over
+the linked private arena allocator. It checks alignment, capacity and
+the cursor update for a reservation in a live chunk. Repeated successful
+bumps in the same chunk give disjoint storage. This proof stops at the
+branch that requests a fresh chunk.
 
 ## Auditing an entire proof package
 

@@ -1557,6 +1557,39 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
             entry["runtime"]["symbol"],
             "lotus_bus_dispatch_keyed_fallible_flat"
         );
+        let alloc = &a["allocator"];
+        assert_eq!(alloc["theorem"], "arena_private_chunk");
+        let word = if wasm { 4 } else { 8 };
+        assert_eq!(alloc["chunk"]["header_bytes"], 5 * word);
+        assert_eq!(alloc["chunk"]["used"], word);
+        assert_eq!(alloc["chunk"]["capacity"], 2 * word);
+        if source == "session.hl" && !check.is_empty() {
+            // Change the alignment mask without changing the session wrapper.
+            let mut bytes = fs::read(dir.join(module)).unwrap();
+            if wasm {
+                let mask = [
+                    0x41, 0x7f, 0x6a, 0x41, 0, 0x20, 1, 0x6b, 0x71, 0x20, 5, 0x6b, 0x22, 5,
+                ];
+                let at = bytes.windows(mask.len()).position(|b| b == mask).unwrap();
+                bytes[at + 8] = 0x72; // i32.or
+            } else {
+                let at = alloc["core"]["offset"].as_u64().unwrap() as usize;
+                if cfg!(target_arch = "aarch64") {
+                    assert_eq!(bytes[at + 79], 0x8a);
+                    bytes[at + 79] = 0xaa; // orr
+                } else {
+                    assert_eq!(bytes[at + 71], 0x21);
+                    bytes[at + 71] = 9; // or
+                }
+            }
+            fs::write(dir.join(module), bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out}{err}").contains("Artifact.lean"),
+                "{out} {err}"
+            );
+        }
         if source == "retry.hl" && !check.is_empty() {
             // Keep the publish but clear the marker instead of committing it.
             // Regenerate the package so the kernel sees the changed bytes.

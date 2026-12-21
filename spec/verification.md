@@ -2307,6 +2307,31 @@ Boolean, stable routing and runtime data, successful arena operations and
 the local dispatch contract. It does not prove queue implementation,
 worker scheduling, eventual completion or survival across crashes.
 
+### Private arena reservations
+
+The session profile includes a separate `arena_private_chunk` theorem.
+The manifest records the allocator under `artifact.allocator`. This
+runtime theorem contributes its own root to the package dependency
+audit and does not increase the claim count.
+
+The decoder follows the unshared branch of `lotus_arena_alloc` to
+`lotus_arena_alloc_nolock` and checks the path through the capacity
+test and successful cursor store. A live chunk has a five-word header.
+The used count and capacity occupy the second and third words.
+A zero size reserves one byte. A zero alignment requests eight bytes.
+For any power-of-two alignment, the masked absolute address has less
+than one alignment unit of padding and satisfies the alignment. The
+reservation advances the cursor and fits the mapped payload. On a
+capacity miss the proof stops at transfer to the slow path. Induction
+over an arbitrary sequence of successful bumps gives pairwise
+disjoint reservations. Writes to those byte ranges commute.
+
+The theorem assumes an existing mapped chunk, an exclusive private
+arena, a valid used count, and inputs for which the alignment and size
+arithmetic fit the target address width. It does not discharge those
+conditions at each call, or cover shared locking, growth, retirement or
+out-of-memory behavior.
+
 ### Importing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
