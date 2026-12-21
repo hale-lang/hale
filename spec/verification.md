@@ -2179,7 +2179,10 @@ The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
 their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists
 theorems without a target binding. Skipped derivations and executions
-are recorded separately. An unchecked caller remains visible in
+are recorded separately. An emitted derivation must name
+`derivation_checked`. Each listed execution identifies a claim with a
+model theorem and can appear only once across emitted and skipped
+executions. An unchecked caller remains visible in
 `call_sites`. Only explicit `instruction-semantics` and `template`
 labels earn those counts. Missing or unfamiliar labels count as
 `unknown`.

@@ -109,18 +109,38 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         if !m["files"]["Derivation.lean"].is_string() {
             return Err("missing derivation proof module".into());
         }
-        roots.insert(theorem(d, "theorem")?);
+        // A claim theorem is not a substitute for checking the lower rows.
+        let name = theorem(d, "theorem")?;
+        if name != "derivation_checked" || d.get("skipped").is_some() {
+            return Err("invalid derivation theorem".into());
+        }
+        roots.insert(name);
+        let mut executions = BTreeSet::new();
         for run in rows(d, "runs")? {
             let id = ordinal(run)?;
             let name = theorem(run, "theorem")?;
             if !claims.get(&id).is_some_and(|c| c["model"].is_string())
                 || name != format!("c_{id}_runs")
-                || !roots.insert(name)
+                || !executions.insert(id)
             {
                 return Err(format!("invalid execution theorem for claim {id}"));
             }
+            roots.insert(name);
         }
-    } else if !d.is_null() && (!d["skipped"].is_string() || d.get("runs").is_some()) {
+        if d.get("runs_skipped").is_some() {
+            for skipped in rows(d, "runs_skipped")? {
+                let id = ordinal(skipped)?;
+                if !claims.get(&id).is_some_and(|c| c["model"].is_string())
+                    || !executions.insert(id)
+                    || skipped.get("theorem").is_some()
+                {
+                    return Err(format!("invalid skipped execution for claim {id}"));
+                }
+            }
+        }
+    } else if !d.is_null()
+        && (!d["skipped"].is_string() || d.get("runs").is_some() || d.get("runs_skipped").is_some())
+    {
         return Err("invalid derivation record".into());
     }
     let a = &m["artifact"];
@@ -387,6 +407,16 @@ mod tests {
             "theorem":"derivation_checked", "runs":[{"ordinal":3, "theorem":"c_3_runs"}]
         });
         assert!(inventory(&manifest).unwrap().0.contains("c_3_runs"));
+        manifest["derivation"]["theorem"] = json!("c_3");
+        assert!(inventory(&manifest)
+            .unwrap_err()
+            .contains("derivation theorem"));
+        manifest["derivation"]["theorem"] = json!("derivation_checked");
+        manifest["derivation"]["runs_skipped"] = json!([{"ordinal":3, "reason":"over budget"}]);
+        assert!(inventory(&manifest)
+            .unwrap_err()
+            .contains("skipped execution"));
+        manifest["derivation"]["runs_skipped"] = json!([]);
         manifest["derivation"]["runs"][0]["ordinal"] = json!(4);
         assert!(inventory(&manifest)
             .unwrap_err()
