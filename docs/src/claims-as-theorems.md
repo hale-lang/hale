@@ -135,8 +135,11 @@ and keep `pricing.build.json` beside the executable. It includes the
 target CPU, triple, LTO mode, tool versions and output SHA-256.
 Verification uses `source` set to `sidecar` when the digest matches.
 A missing, malformed or stale record falls back to the artifact.
-Lean refusals show the record so you can compare builds. The record
-supplies no proof evidence.
+Lean refusals show the record. On Linux x86-64, if the record names
+another linker or leaves it unknown, try the same source and target
+with `ld.lld` on `PATH` and `HALE_NO_LLD` unset. Compare the two
+results to see whether the link matters. A system-linked command
+can also pass. The record supplies no proof evidence.
 
 For each target, `c_0_bytes` in `Artifact.lean` states that all 64-bit
 inputs return twice their value with wrapping arithmetic. `c_1_bytes`

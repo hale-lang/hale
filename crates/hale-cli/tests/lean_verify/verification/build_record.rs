@@ -227,8 +227,8 @@ fn refused_artifact_names_the_build_linker() {
         }
         assert!(cmd.status().unwrap().success());
     }
-    // A different expected result keeps this a refusal even when the
-    // command decoder learns the system linker's TLS sequence.
+    // System-linked commands can pass. Change the expected result to
+    // provoke a refusal independently of the linker.
     let source = dir.join("main.hl");
     let src = fs::read_to_string(&source)
         .unwrap()
@@ -256,13 +256,18 @@ fn refused_artifact_names_the_build_linker() {
         if name == "recorded" {
             assert_eq!(m["build"]["source"], "sidecar");
             assert_eq!(ld["name"], "ld");
+            assert!(err.contains("Recorded linker:"), "{err}");
             assert!(err.contains(ld["version"].as_str().unwrap()), "{err}");
         } else {
             assert_eq!(m["build"]["source"], "artifact");
             assert!(ld.is_null());
-            assert!(err.contains("No linker line in ELF .comment"), "{err}");
+            assert!(
+                err.contains("No linker line in ELF .comment. The linker is unknown."),
+                "{err}"
+            );
         }
-        assert!(err.contains("checked only for the LLD link"), "{err}");
+        assert!(err.contains("Compare with an LLD build"), "{err}");
+        assert!(!err.contains("checked only for the LLD link"), "{err}");
     }
     fs::remove_dir_all(dir).unwrap();
 }
