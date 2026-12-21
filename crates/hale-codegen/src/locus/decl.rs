@@ -19,8 +19,7 @@ use inkwell::AddressSpace;
 use hale_types::typed_bodies::accumulator_sites;
 
 use crate::codegen::{
-    accumulator_element_type, count_self_field_accesses_in_locus,
-    param_value, AccumulatorKind,
+    accumulator_element_type, param_value, AccumulatorKind,
     AccumulatorSlot, CapacitySlotLayout, ChildBuffer, CodegenError, CodegenTy,
     Cx, DefaultInit, LocusInfo, ParamValue, SlotForm, SyncMode,
 };
@@ -1140,30 +1139,9 @@ impl<'ctx, 'p> LocusDeclare<'ctx> for Cx<'ctx, 'p> {
         // order at instantiation, independent of struct layout).
         if user_fields_end_idx > user_fields_start_idx + 1 {
             let user_count = (user_fields_end_idx - user_fields_start_idx) as usize;
-            // Build list of (name, old_idx, decl_order) for user fields.
-            let decl_order_by_name: BTreeMap<String, u32> = defaults
-                .iter()
-                .enumerate()
-                .map(|(i, (n, _))| (n.clone(), i as u32))
-                .collect();
-            let mut user_field_names: Vec<(String, u32)> = fields
-                .iter()
-                .filter(|(_, (i, _))| {
-                    *i >= user_fields_start_idx && *i < user_fields_end_idx
-                })
-                .map(|(n, (i, _))| (n.clone(), *i))
-                .collect();
-            // Sort by (access_count desc, decl_order asc). Stable
-            // ordering across builds is critical — two compiles of
-            // the same source must produce the same struct layout.
-            let access_counts = count_self_field_accesses_in_locus(l);
-            user_field_names.sort_by(|(a_n, _), (b_n, _)| {
-                let a_count = access_counts.get(a_n).copied().unwrap_or(0);
-                let b_count = access_counts.get(b_n).copied().unwrap_or(0);
-                let a_decl = decl_order_by_name.get(a_n).copied().unwrap_or(u32::MAX);
-                let b_decl = decl_order_by_name.get(b_n).copied().unwrap_or(u32::MAX);
-                b_count.cmp(&a_count).then(a_decl.cmp(&b_decl))
-            });
+            let names: Vec<_> = defaults.iter().map(|(name, _)| name.clone()).collect();
+            let user_field_names: Vec<_> = hale_types::locus_layout::physical_order(l, &names)
+                .into_iter().map(|i| (&names[i], fields[&names[i]].0)).collect();
             // Apply permutation. We need:
             //   - a copy of the user portion of llvm_field_tys for source
             //   - a map from old_idx → new_idx so we can update fields

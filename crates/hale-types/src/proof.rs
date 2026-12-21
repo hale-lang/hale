@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+mod command;
 mod decide;
 mod execute;
 pub mod formula;
@@ -8,6 +9,7 @@ mod history;
 mod progress;
 mod saturate;
 mod state;
+mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
     verdict::Verdict,
@@ -54,12 +56,19 @@ pub(crate) fn derive(
             _ => false,
         });
     let mut facts = Facts::default();
+    for item in programs.iter().flat_map(|p| &p.items) {
+        if let TopDecl::Fn(f) = item {
+            if let Some(chain) = text::project(f) {
+                facts.text.insert(f.name.name.clone(), chain);
+            }
+        }
+    }
     let mut evaluator = execute::Evaluator::new(
         programs
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|i| match i {
-                TopDecl::Fn(f) if terms => {
+                TopDecl::Fn(f) if terms || !facts.text.is_empty() => {
                     Some((f.name.name.as_str(), f))
                 }
                 _ => None,
@@ -125,11 +134,19 @@ pub(crate) fn derive(
                 facts
                     .states
                     .insert(l.name.name.clone(), sites.project(l, &mut evaluator));
+                let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
                         continue;
                     };
                     for p in &block.params {
+                        let size = match &p.ty {
+                            Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
+                            Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
+                            Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
+                            _ => None,
+                        };
+                        layout.push((p.name.name.clone(), size));
                         let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
                             continue;
                         };
@@ -145,11 +162,159 @@ pub(crate) fn derive(
                             .insert((l.name.name.clone(), p.name.name.clone()), width);
                     }
                 }
+                let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+                let order = crate::locus_layout::physical_order(l, &names);
+                facts.layouts.insert(
+                    l.name.name.clone(),
+                    order.into_iter().map(|i| layout[i].clone()).collect(),
+                );
             }
             _ => {}
         }
     }
+    if terms || !facts.text.is_empty() {
+        facts.command = command::project(programs, &facts, &mut evaluator);
+    }
     facts
+}
+
+/// Match the private source load to the linked field operation even
+/// when the declaration is the only mention of the field.
+pub fn read_symbol(locus: &str, field: &str) -> String {
+    format!("__hale_read_{}_{}_{}", locus.len(), locus, field)
+}
+
+/// Preserve only private definitions that a linked proof can select.
+/// Use canonical resolved symbols, including imported definitions.
+pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String> {
+    use hale_model::SetIr;
+    let mut groups = std::collections::BTreeSet::new();
+    let mut readers = std::collections::BTreeSet::new();
+    let mut text_groups = std::collections::BTreeSet::new();
+    for row in &table.rows {
+        if let ClaimIr::ForbidReaches {
+            src: SetIr::Group(g),
+            via_calls: true,
+            via_bus: true,
+            during: None,
+            avoiding: None,
+            ..
+        } = &row.law
+        {
+            text_groups.extend(g.group);
+        }
+        if let ClaimIr::Proof(q) = &row.law {
+            if let Predicate::Invariant(field, _) = &q.predicate {
+                for g in &q.groups {
+                    if let Some(id) = g.group {
+                        readers.insert((id, field));
+                    }
+                }
+            }
+        }
+        match &row.law {
+            ClaimIr::Proof(q) => groups.extend(q.groups.iter().filter_map(|g| g.group)),
+            ClaimIr::ForbidReaches {
+                src: SetIr::Group(g),
+                dst: SetIr::EffectCarriers(d),
+                ..
+            } if d.name == "syscall" => groups.extend(g.group),
+            _ => {}
+        }
+    }
+    let mut roots = std::collections::BTreeSet::new();
+    for m in &model.relations.group_members {
+        if text_groups.contains(&m.group) {
+            if let EntityRef::Function(id) = m.member {
+                let f = &model.entities.functions[id.index()];
+                if f.kind == FunctionKind::Free
+                    && model.analyses.proof_bodies.text.contains_key(&f.name)
+                {
+                    roots.insert(f.name.clone());
+                }
+            }
+        }
+        if !groups.contains(&m.group) {
+            continue;
+        }
+        let EntityRef::Function(id) = m.member else {
+            if let EntityRef::LocusDecl(id) = m.member {
+                let name = &model.entities.loci[id.index()].name;
+                for (g, field) in &readers {
+                    if *g == m.group
+                        && model
+                            .analyses
+                            .proof_bodies
+                            .unsigned
+                            .contains_key(&(name.clone(), (*field).clone()))
+                    {
+                        roots.insert(read_symbol(name, field));
+                    }
+                }
+                if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
+                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                }
+            }
+            continue;
+        };
+        let f = &model.entities.functions[id.index()];
+        if f.kind == FunctionKind::Free
+            && f.name != "main"
+            && model
+                .analyses
+                .proof_bodies
+                .functions
+                .get(&f.name)
+                .is_some_and(|b| !b.export && b.has_projection())
+        {
+            roots.insert(f.name.clone());
+        }
+    }
+    roots.extend(inline_callers(model, &roots));
+    roots.into_iter().collect()
+}
+
+/// A retained callee is not evidence about its copies. Also select the
+/// enclosing word functions and check their complete optimized bodies.
+pub fn inline_callers(
+    model: &ApplicationModel,
+    roots: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    let mut incoming = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for call in &model.relations.calls {
+        let f = &model.entities.functions[call.from.index()];
+        let dep = &model.entities.functions[call.to.index()];
+        if f.kind == FunctionKind::Free
+            && f.name != "main"
+            && dep.kind == FunctionKind::Free
+            && model
+                .analyses
+                .proof_bodies
+                .functions
+                .get(&dep.name)
+                .is_some_and(|b| !b.export)
+            && model
+                .analyses
+                .proof_bodies
+                .functions
+                .get(&f.name)
+                .is_some_and(|b| !b.export && (b.term.is_ok() || b.ranked_value.is_some()))
+        {
+            incoming.entry(&dep.name).or_default().push(&f.name);
+        }
+    }
+    let mut seen = roots.clone();
+    let mut queue: Vec<&str> = roots.iter().map(String::as_str).collect();
+    let mut callers = vec![];
+    while let Some(next) = queue.pop() {
+        for &caller in incoming.get(next).into_iter().flatten() {
+            if seen.insert(caller.to_owned()) {
+                callers.push(caller.to_owned());
+                queue.push(caller);
+            }
+        }
+    }
+    callers
 }
 
 fn signature(f: &FnDecl) -> Result<(), &'static str> {

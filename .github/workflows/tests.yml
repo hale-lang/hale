@@ -2426,8 +2426,29 @@ jobs:
           echo "workspace version: $was -> $now"
           if [ "$was" != "$now" ]; then echo "HALE_LEAN_RELEASE=1" >> "$GITHUB_ENV"; fi
 
+      # GH #2544: a linked proof follows the instructions a build selected.
+      # The native cases build for the portable CPU, so this is for the
+      # record: which machine checked them, should a tuned build differ.
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|Flags' | cut -c1-2000
+
+      # GH #2544: with `ld.lld` on PATH the compiler links with LLD (LTO
+      # stays off unless LOTUS_LTO asks for it), which is the default
+      # build of a machine that has it. Without it the build falls back
+      # to the system linker, where `main` reaches thread-local state
+      # through the GOT. Command replay decodes both forms, and one case
+      # builds with the system linker on purpose. The lld-18 package
+      # installs only the versioned name.
+      - *install-llvm-runtime
+      - name: Put ld.lld on PATH
+        run: |
+          set -eux
+          sudo ln -sf /usr/lib/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
+          ld.lld --version
+
+      # Every case runs: a refusal on one target must not hide the next.
       - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
-        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
+        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture --no-fail-fast
 
       # F.69 (LN5): the Rust/Lean differential's sample of generated
       # programs; the nightly `lean-corpus` workflow runs the full matrix.

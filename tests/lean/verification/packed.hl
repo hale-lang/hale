@@ -1,0 +1,29 @@
+locus Record {
+    params {
+        active: Bool = false;
+        version: U8 = 1;
+        tag: U16 = 7;
+        size: U32 = 12;
+        sequence: U64 = 9;
+    }
+    fn latest() -> U64 { return self.sequence; }
+}
+
+group records = { Record };
+main locus Packed {
+    claims {
+        ver: require invariant(all records, version >= 0);
+        kind: require invariant(all records, tag >= 0);
+        length: require invariant(all records, size >= 0);
+        serial: require invariant(all records, sequence >= 0);
+    }
+}
+
+fn main() {
+    Packed { };
+    let row = Record { };
+    println(row.latest());
+    println(row.tag);
+    let top: U64 = 18446744073709551615;
+    println(top);
+}

@@ -110,6 +110,7 @@ fn the_flag_may_come_before_the_target() {
     let (text, code) = hale(&["build".as_ref(), "-o".as_ref(), out.as_ref(), src.as_ref()]);
     assert_eq!(code, 0, "{text}");
     assert!(out.is_file(), "{text}");
+    assert_eq!(s.listing(), ["here", "src/app.hl"], "{text}");
 }
 
 #[test]
