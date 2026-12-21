@@ -269,6 +269,19 @@ fn signed_record_paths_cover_all_constructors_and_writes() {
     }
     let path = dir.join("main.hl");
     let source = fs::read_to_string(&path).unwrap();
+    // Negative literals are unary negations in the checked constructor.
+    let signed = source.replace("high: 3, last: 2", "high: 3, last: -2");
+    fs::write(&path, signed).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(
+        manifest(&dir)["term_proofs"],
+        serde_json::json!([0, 1, 2, 3])
+    );
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    }
     for (from, to, ordinal, expected) in [
         ("last: 1, high: 5", "last: 6, high: 5", 1, "violated"),
         (
