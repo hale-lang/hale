@@ -2713,6 +2713,10 @@ the suffix even when `FILE` has an extension. It records the Hale and
 LLVM versions, C compiler and linker names and versions, effective LTO
 mode, target triple, CPU and the SHA-256 of the output. A relocatable
 object produced without a C compiler or linker records both as `null`.
+Recorded native builds keep cached runtime objects separate by compiler
+release. Each build hashes its own private output before publishing it.
+Concurrent builds to the same path publish the artifact and its record
+in the same order.
 
 With `--lean-artifact FILE`, the package manifest's top-level `build`
 contains the record only when its `sha256` matches the digest of the

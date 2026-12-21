@@ -4,7 +4,7 @@ use hale_codegen::codegen::{host_clang_identity, BuildTools, LinkTools, LtoMode}
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -96,7 +96,83 @@ fn identities(link: LinkTools) -> (Option<Tool>, Option<Tool>) {
     (Some(cc), Some(ld))
 }
 
-pub(super) fn write(output: &Path, tools: BuildTools) -> io::Result<()> {
+// Keep the basename (also embedded in the Wasm loader) but give each
+// builder its own directory on the output filesystem. Reopening a public
+// path for hashing could attribute a concurrent builder's bytes to us.
+pub(super) struct Staged {
+    dir: PathBuf,
+    pub(super) path: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Staged {
+    pub(super) fn new(output: &Path, options: &mut hale_codegen::BuildOptions) -> io::Result<Self> {
+        // Ordinary native objects can be linked across clang releases.
+        // For a recorded build we also need to know which one made them.
+        // Wasm and cross builds already key their objects by compiler.
+        if matches!(options.target, hale_codegen::CompileTarget::Native) {
+            let digest = openssl::sha::sha256(host_clang_identity().as_bytes());
+            options.cache_dir.push(format!("clang-{}", hex(digest)));
+        }
+        if options.dump_ir_beside_output && options.dump_ir.is_none() {
+            options.dump_ir = Some(output.with_extension("ll"));
+        }
+        let name = output.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        for nonce in 0u64.. {
+            let dir = output.with_file_name(format!(".hale-build-{}-{nonce}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: dir.join(name),
+                        dir,
+                    })
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        unreachable!()
+    }
+
+    pub(super) fn publish(self, output: &Path, tools: BuildTools) -> io::Result<()> {
+        let wasm = matches!(tools.link, LinkTools::Wasm { .. });
+        let record = record(&self.path, tools)?;
+        let json = sidecar(&self.path);
+        fs::write(&json, serde_json::to_vec_pretty(&record)?)?;
+
+        // Serialize just the renames, using the shared parent inode so
+        // competing writers cannot interleave the artifact and record.
+        // A reader between renames still checks the artifact digest.
+        let parent = output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let lock = File::open(parent)?;
+        lock.lock()?;
+        fs::rename(&self.path, output)?;
+        if wasm && self.path.with_extension("mjs") != self.path {
+            fs::rename(
+                self.path.with_extension("mjs"),
+                output.with_extension("mjs"),
+            )?;
+        }
+        fs::rename(json, sidecar(output))
+    }
+}
+
+fn hex(digest: [u8; 32]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn record(output: &Path, tools: BuildTools) -> io::Result<BuildRecord> {
     let mut file = File::open(output)?;
     let mut sha = openssl::sha::Sha256::new();
     let mut buffer = [0; 64 * 1024];
@@ -109,7 +185,7 @@ pub(super) fn write(output: &Path, tools: BuildTools) -> io::Result<()> {
     }
     let (major, minor, patch) = tools.llvm;
     let (c_compiler, linker) = identities(tools.link);
-    let record = BuildRecord {
+    Ok(BuildRecord {
         compiler_version: env!("CARGO_PKG_VERSION").into(),
         llvm_version: format!("{major}.{minor}.{patch}"),
         c_compiler,
@@ -122,17 +198,8 @@ pub(super) fn write(output: &Path, tools: BuildTools) -> io::Result<()> {
         .into(),
         target: tools.triple,
         cpu: tools.cpu,
-        sha256: sha.finish().iter().map(|b| format!("{b:02x}")).collect(),
-    };
-    let path = sidecar(output);
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut out = File::create_new(&tmp)?;
-    let result = writeln!(out, "{}", serde_json::to_string_pretty(&record)?)
-        .and_then(|_| fs::rename(&tmp, &path));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+        sha256: hex(sha.finish()),
+    })
 }
 
 // The two artifact emitters return a single JSON member, including a
