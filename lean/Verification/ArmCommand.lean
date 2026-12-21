@@ -164,7 +164,7 @@ def run (im : Image) : Nat → CPU → Option Result
 
 end Arm
 
-def arm (im : Image) := Arm.run im 1024
-  {pc := im.start, regs := (31,stack) :: Arm.preserved.map (fun r => (r,saved r))}
+def arm (im : Image) (literal : Option HaleText.Text) := Arm.run im 1024
+  {pc := im.start, world := {literal}, regs := (31,stack) :: Arm.preserved.map (fun r => (r,saved r))}
 
 end HaleCommand

@@ -9,6 +9,7 @@ mod history;
 mod progress;
 mod saturate;
 mod state;
+mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
     verdict::Verdict,
@@ -53,17 +54,26 @@ pub(crate) fn derive(
                 .any(|m| matches!(m, LocusMember::Claims(c) if needed(&c.entries))),
             _ => false,
         });
+    let mut facts = Facts::default();
+    for item in programs.iter().flat_map(|p| &p.items) {
+        if let TopDecl::Fn(f) = item {
+            if let Some(chain) = text::project(f) {
+                facts.text.insert(f.name.name.clone(), chain);
+            }
+        }
+    }
     let mut evaluator = execute::Evaluator::new(
         programs
             .iter()
             .flat_map(|p| &p.items)
             .filter_map(|i| match i {
-                TopDecl::Fn(f) if terms => Some((f.name.name.as_str(), f)),
+                TopDecl::Fn(f) if terms || !facts.text.is_empty() => {
+                    Some((f.name.name.as_str(), f))
+                }
                 _ => None,
             })
             .collect(),
     );
-    let mut facts = Facts::default();
     let sites = if terms {
         let s = state::Sites::collect(programs);
         for (id, span) in publication_spans {
@@ -161,7 +171,7 @@ pub(crate) fn derive(
             _ => {}
         }
     }
-    if terms {
+    if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
     }
     facts
@@ -179,7 +189,19 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
     use hale_model::SetIr;
     let mut groups = std::collections::BTreeSet::new();
     let mut readers = std::collections::BTreeSet::new();
+    let mut text_groups = std::collections::BTreeSet::new();
     for row in &table.rows {
+        if let ClaimIr::ForbidReaches {
+            src: SetIr::Group(g),
+            via_calls: true,
+            via_bus: true,
+            during: None,
+            avoiding: None,
+            ..
+        } = &row.law
+        {
+            text_groups.extend(g.group);
+        }
         if let ClaimIr::Proof(q) = &row.law {
             if let Predicate::Invariant(field, _) = &q.predicate {
                 for g in &q.groups {
@@ -201,6 +223,16 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
     }
     let mut roots = std::collections::BTreeSet::new();
     for m in &model.relations.group_members {
+        if text_groups.contains(&m.group) {
+            if let EntityRef::Function(id) = m.member {
+                let f = &model.entities.functions[id.index()];
+                if f.kind == FunctionKind::Free
+                    && model.analyses.proof_bodies.text.contains_key(&f.name)
+                {
+                    roots.insert(f.name.clone());
+                }
+            }
+        }
         if !groups.contains(&m.group) {
             continue;
         }

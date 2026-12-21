@@ -1766,6 +1766,62 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         }
         return;
     }
+    if source == "normalize.hl" {
+        let entry = &a["entries"][0];
+        assert_eq!(entry["abi"], "hale-string-v1");
+        assert_eq!(entry["symbol"], "normalize");
+        assert_eq!(entry["operations"], serde_json::json!(["trim", "lower"]));
+        assert_eq!(a["command"]["theorem"], "command_checked");
+        let sites = a["coverage"]["call_sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0]["enclosing_theorem"], "command_checked");
+        if !check.is_empty() {
+            check_examples(&dir, "string");
+            // Even when the same bytes would be printed, a different
+            // source literal must invalidate the optimized caller proof.
+            let path = dir.join("main.hl");
+            let original = fs::read_to_string(&path).unwrap();
+            let changed = original.replace("  TEST  ", "  test  ");
+            assert_ne!(original, changed);
+            fs::write(&path, changed).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
+            fs::write(path, original).unwrap();
+
+            // Keep the inlined caller and all the call targets intact.
+            // Change a clone operand at the private entry only.
+            let mut bytes = fs::read(dir.join(module)).unwrap();
+            if wasm {
+                let pat = [0x20, 0, 0x20, 1, 0x10];
+                let at = bytes.windows(pat.len()).position(|w| w == pat).unwrap();
+                bytes[at + 1] = 2; // target the child instead of the parent
+            } else {
+                let start = entry["offset"].as_u64().unwrap() as usize;
+                let n = entry["size"].as_u64().unwrap() as usize;
+                let code = &mut bytes[start..start + n];
+                if cfg!(target_arch = "aarch64") {
+                    let at = code
+                        .chunks_exact(4)
+                        .position(|b| b == 0xaa0003e1u32.to_le_bytes())
+                        .unwrap()
+                        * 4;
+                    code[at + 2] = 19; // skip the second transformation
+                } else {
+                    let at = code
+                        .windows(3)
+                        .position(|b| b == [0x48, 0x89, 0xc6])
+                        .unwrap();
+                    code[at + 2] = 0xde;
+                }
+            }
+            fs::write(dir.join(module), bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
+        }
+        return;
+    }
     if source == "ledger.hl" {
         let entry = &a["entries"][0];
         let off = if wasm { 8 } else { 16 };
@@ -2014,6 +2070,26 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         format!("{out}{err}").contains("Artifact.lean"),
         "{out} {err}"
     );
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[test]
+fn linked_string_native() {
+    check_saturation(false, "normalize.hl", 2, Some("test"));
+}
+
+#[test]
+fn linked_string_wasm() {
+    if std::process::Command::new("wasm-ld")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        check_saturation(true, "normalize.hl", 2, Some("test"));
+    }
 }
 
 #[cfg(any(

@@ -91,6 +91,13 @@ def CPU.call (s : CPU) (im : Image) (addr sp arg : Nat) (mac : Bool)
     let w ← s.world.observe 8 value im.layout
     return {s.clobber keep none with world := w}
   let args ← match role with
+    | .clone => do pure [← s.get arg,← s.get (if mac then 1 else 6)]
+    | .transform _ => do
+      let p ← s.get arg
+      if s.world.firstTextArg role then
+        guard (p ≥ relocated 0 && im.formats.contains (p-relocated 0))
+        pure [HaleText.input]
+      else pure [p]
     | .quiet | .test | .makeQueue | .env => pure []
     | _ => do pure [← s.get arg]
   let (w,v) ← service s.world 8 role args

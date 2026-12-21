@@ -21,6 +21,7 @@ mod command;
 mod heap;
 mod imports;
 mod session;
+mod text;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
@@ -427,7 +428,13 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems)?;
     let (states, reads) = heap::select(model, table, theorems)?;
     let sessions = session::select(model, table, theorems)?;
-    if selected.is_empty() && states.is_empty() && reads.is_empty() && sessions.is_empty() {
+    let strings = text::select(model, p, theorems)?;
+    if selected.is_empty()
+        && states.is_empty()
+        && reads.is_empty()
+        && sessions.is_empty()
+        && strings.is_empty()
+    {
         return Ok(None);
     }
     let wasm = target.arch == TargetArch::Wasm32;
@@ -882,7 +889,26 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut entries,
         &mut bindings,
     )?;
-    let profile = if !sessions.is_empty() {
+    let only_text = bindings.is_empty();
+    if !strings.is_empty() {
+        command::machine(&mut text, target);
+        text::emit(
+            &strings,
+            model,
+            target,
+            &bytes,
+            &mut text,
+            &mut entries,
+            &mut bindings,
+        )?;
+    }
+    let profile = if !strings.is_empty() {
+        if only_text {
+            "hale-string-v1"
+        } else {
+            "hale-mixed-v1"
+        }
+    } else if !sessions.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
@@ -903,7 +929,15 @@ theorem {label}_bytes : noHost linked_{f} ∧
             checked.insert(f, format!("refine_{f}"));
         }
     }
-    let command = command::emit(model, target, &bytes, &mut text, &mut checked, &subjects)?;
+    let command = command::emit(
+        model,
+        target,
+        &bytes,
+        &mut text,
+        &mut checked,
+        &subjects,
+        !strings.is_empty(),
+    )?;
     let sites = model
         .relations
         .calls

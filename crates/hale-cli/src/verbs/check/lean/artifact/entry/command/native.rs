@@ -7,9 +7,19 @@ const CPU: &str = include_str!("../../../../../../../../../lean/Verification/Nat
 const ARM: &str = include_str!("../../../../../../../../../lean/Verification/ArmCommand.lean");
 const SYS: &str = include_str!("../../../../../../../../../lean/Verification/SysCommand.lean");
 
+pub(super) fn machine(text: &mut String, target: TargetSpec) {
+    text.push_str(CPU);
+    text.push_str(if target.arch == TargetArch::Aarch64 {
+        ARM
+    } else {
+        SYS
+    });
+}
+
 fn imported(name: &str) -> Option<&'static str> {
     match name {
         "printf" => Some("print"),
+        "puts" => Some("putLine"),
         "getenv" => Some("getenv"),
         _ => None,
     }
@@ -94,7 +104,12 @@ pub(super) fn encode(
         .into_iter()
         .map(|(a, n)| format!("({a},{n})"))
         .collect::<Vec<_>>();
-    let fmt = session::literal_addresses(bytes, b"%lld\n\0")?;
+    let fmt = match &c.output {
+        Print::Signed(_) => session::literal_addresses(bytes, b"%lld\n\0")?,
+        Print::Text { input, .. } => {
+            session::literal_addresses(bytes, format!("{input}\0").as_bytes())?
+        }
+    };
     let mut constants = Vec::new();
     if arm {
         // The initial runtime header is loaded as one vector.
@@ -115,8 +130,6 @@ pub(super) fn encode(
             }
         }
     }
-    text.push_str(CPU);
-    text.push_str(if arm { ARM } else { SYS });
     write!(
         text,
         "\ndef commandImage : HaleCommand.Image := ⟨{},{},0x01",

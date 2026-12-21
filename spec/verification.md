@@ -2215,10 +2215,41 @@ stack and return address, loader behavior and stable code mappings.
   object reader nor the equivalence of these decoders to the complete
   hardware and Wasm specifications has been mechanized.
 
+### Strings and expanded reachability
+
+`hale-string-v1` applies to unrestricted `forbid reaches` claims with
+an expanded graph. Every root must be an ordinary private function
+from `String` to `String`. The body must return a chain of one to 16
+`std::str::trim`, `lower` or `upper` calls on the sole input. The
+compiler matches each primitive occurrence to its own edge in the
+expanded model. An extra call or delivery fails selection. A package
+with other entry profiles uses `hale-mixed-v1`.
+
+For each selected root, `c_N_fF_bytes` requires the linked operations
+in expression evaluation order. `HaleText.transfer` proves that each
+operation has a step from the root, that the source claim excludes the
+specified destination or effect, and that the operation list gives the
+same result on every input under the runtime contracts. The source
+projection supplies the association of operations to graph vertices.
+The checker follows up to 256 instructions at the private entry, with
+a native window of up to 1024 bytes. The live caller arena precedes the
+input pointer in `x0,x1`, `rdi,rsi` or Wasm `i32` locals 0 and 1.
+
+The decoder tracks identities through calls, stack saves, registers
+and locals. The entry must create the child from its parent, set the
+caller arena, select the child for each primitive, pass each result to
+the next call, clone the final value into the parent and destroy the
+child before returning the copy. The contracts assume a live input
+with no embedded NUL, successful allocation, valid borrowed values,
+faithful cloning and successful cleanup. Case conversion changes only
+ASCII letters. Trimming removes space, tab, carriage return and line
+feed at either end. Runtime helpers are identified by the linked calls.
+Their implementations and internal effects remain trusted here.
+
 ### Closed command observations
 
 When a checked function has a caller in `main`, the compiler also tries
-to project every statement in the command. The supported shape begins
+to project every statement in the command. The integer form begins
 with an empty entry locus and ends with a single `println` of an Int.
 Between them it accepts immutable integer locals, private receivers with
 known initial fields, modeled method invocations and the supported
@@ -2240,6 +2271,16 @@ invocation on a fresh process or instance with no external inputs.
   return the same exit code. The count alone says nothing about the
   sequence of intermediate values. The separate update and history
   theorems cover individual transitions.
+
+The string form consists of the empty entry construction and a single
+`println(f(literal))`. The input has up to 512 bytes and no embedded
+NUL. The linked command must read that literal with its terminator from
+immutable native data or from the unique covering Wasm data segment.
+It must execute the same primitive chain inline, release the child
+and pass the surviving copy to `puts`. The compared observation includes
+the input bytes, the primitive sequence, the output bytes before the
+host adds a newline, and the exit code. Matching only the final print
+cannot establish this theorem.
 
 Each row of `artifact.command.storage` gives byte offset and width pairs
 for one receiver. Signed slots come first in declaration order, then

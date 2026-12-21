@@ -159,11 +159,42 @@ pub struct Command {
     /// Final slots in receiver creation order, then field declaration order.
     pub receivers: Vec<Vec<usize>>,
     pub commits: usize,
-    pub output: usize,
+    pub output: Print,
+}
+
+#[derive(Clone, Debug)]
+pub enum Print {
+    Signed(usize),
+    Text { input: String, ops: Vec<TextOp> },
+}
+
+impl Default for Print {
+    fn default() -> Self {
+        Self::Signed(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOp {
+    Trim,
+    Lower,
+    Upper,
+}
+
+impl TextOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Trim => "trim",
+            Self::Lower => "lower",
+            Self::Upper => "upper",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Unary string primitives in evaluation order.
+    pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     pub command: Option<Command>,
     /// Integer literals of explicit message fields, by publication site.
     pub published:

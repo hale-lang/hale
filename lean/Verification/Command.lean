@@ -3,8 +3,13 @@
    on them, an uninitialized read or a partial pointer load fails replay. -/
 namespace HaleCommand
 
+inductive Output where
+  | signed (value : Nat)
+  | line (input : HaleText.Text) (ops : List HaleText.Op) (value : HaleText.Text)
+  deriving DecidableEq, Repr
+
 structure Result where
-  output : Nat
+  output : Output
   fields : List (List Nat)
   commits : Nat
   exitCode : Nat
@@ -52,6 +57,8 @@ structure World where
   active : Bool := false
   commits : Nat := 0
   observed : Option Result := none
+  literal : Option HaleText.Text := none
+  flow : HaleText.Flow := {}
   released : Nat := 0
   deriving Repr
 
@@ -69,7 +76,7 @@ abbrev Layout := List (List (Nat × Nat))
 
 def World.observe (s : World) (width value : Nat) (layout : Layout) : Option World := do
   guard (s.phase == .ready)
-  guard (value < queue && s.observed.isNone && !s.active && s.arenas == layout.length+1)
+  guard (s.literal.isNone && value < queue && s.observed.isNone && !s.active && s.arenas == layout.length+1)
   let mut fields := []
   for offsets in layout, i in [0:layout.length] do
     let p ← s.receiver width i
@@ -80,7 +87,7 @@ def World.observe (s : World) (width value : Nat) (layout : Layout) : Option Wor
       guard (v < 2^(8*n))
       row := v :: row
     fields := row.reverse :: fields
-  return {s with phase := .printed, observed := some ⟨value,fields.reverse,s.commits,0⟩}
+  return {s with phase := .printed, observed := some ⟨.signed value,fields.reverse,s.commits,0⟩}
 
 def World.finish (s : World) (exitCode : Nat) : Option Result := do
   guard (s.phase == .finished && s.quarantined.isNone && !s.active && s.released+1 == s.arenas)
@@ -92,13 +99,43 @@ inductive Service where
   | create | subregion | destroy | makeQueue | setQueue | closeQueue
   | setter | releaseEntry | release (owners : List Nat) | quarantine | zero | print
   | env | quiet | test | getenv | configure
+  | transform (op : HaleText.Op) | clone | putLine
   deriving BEq, Repr
+
+def World.firstTextArg (s : World) (k : Service) : Bool :=
+  match k with
+  | .transform _ => s.literal.isSome && s.flow.ops.isEmpty
+  | _ => false
+
+-- The two decoders validate the literal at its actual address before
+-- substituting the abstract input token. Replay the same ownership
+-- protocol for inlined calls and for calls at the private entry.
+def World.textCall (s : World) (k : Service) (args : List Nat) :
+    Option (World × Option Nat) := do
+  guard (s.phase == .ready && s.arenas == 1 && s.observed.isNone)
+  let literal ← s.literal
+  if k == .putLine then
+    let [v] := args | none
+    let ops ← s.flow.finish v
+    let observed := Output.line literal ops (HaleText.applyAll ops literal)
+    return ({s with phase := .printed, observed := some ⟨observed,[],0,0⟩},none)
+  let role ← match k with
+    | .subregion => some HaleText.Service.enter
+    | .setter => some .set
+    | .transform op => some (.transform op)
+    | .clone => some .clone
+    | .destroy => some .leave
+    | _ => none
+  let (flow,value) ← s.flow.call role args
+  return ({s with flow, active := flow.stage != .finished},value)
 
 /-- The runtime contract for a quiescent process with successful calls.
     Arguments are in logical order. No runtime function may update a
     private receiver through an alias or produce undeclared output. -/
 def service (s : World) (width : Nat) (k : Service) (args : List Nat) :
     Option (World × Option Nat) := do
+  if s.literal.isSome && s.phase == .ready && k != .quiet then
+    return ← s.textCall k args
   match k, args with
   | .env, _ =>
     guard (s.phase == .fresh)

@@ -1,5 +1,5 @@
 /- Execute the exported command, its forwarding wrapper and the closed
-   application's main. The only import is printf. Validate direct runtime
+   application's main. Check the sole print import. Validate direct runtime
    calls by symbol and signature. Read ordinary locals and linear memory
    throughout startup, the optimized user computation and shutdown. -/
 namespace HaleWasm
@@ -23,18 +23,18 @@ private structure Frame where
 
 private def signature (k : Service) : List Nat × List Nat :=
   match k with
-  | .create | .subregion | .quarantine => ([127],[127])
+  | .create | .subregion | .quarantine | .putLine | .transform _ => ([127],[127])
   | .destroy | .setQueue | .closeQueue | .setter | .releaseEntry | .release _ => ([127],[])
   | .makeQueue => ([],[127])
   | .env => ([127,127],[])
   | .zero => ([127,127,127],[127])
-  | .print => ([127,127],[127])
+  | .print | .clone => ([127,127],[127])
   | .test => ([],[126])
   | .quiet | .getenv | .configure => ([],[])
 
-private def resolveCalls (m : Module) (names : List (List Nat × Service)) :
+private def resolveCalls (m : Module) (line : Bool) (names : List (List Nat × Service)) :
     Option (List (Nat × Service × Nat)) := do
-  let mut result := [(0,Service.print,2)]
+  let mut result := if line then [(0,Service.putLine,1)] else [(0,Service.print,2)]
   for (name,k) in names do
     if let some f := privateIndex m.bytes name then
       let (xs,ys) := signature k
@@ -63,8 +63,16 @@ private def runtimeCall (d : Driver) (s : Frame) (f : Nat) : Option Frame := do
     let [p,x,len] := args | none
     guard (x == 0 && s.sp ≤ p && p+len ≤ d.top)
     return {s with world := s.world.write p len 0, stack := p::rest}
+  let args ← if s.world.firstTextArg k then do
+    let [p] := args | none
+    let input ← s.world.literal
+    guard (p+input.length < d.limit)
+    literalData d.module.bytes p ((input.map BitVec.toNat) ++ [0])
+    pure [HaleText.input]
+  else pure args
   let (w,r) ← service s.world 4 k args
-  return {s with world := w, stack := r.toList ++ rest}
+  let xs := if k == .putLine then [queue+10000] else r.toList
+  return {s with world := w, stack := xs ++ rest}
 
 -- Sign extend the final group, including a padded negative literal.
 private def integer (b : Bytes) (p bits : Nat) : Option (Nat × Nat) := do
@@ -175,14 +183,17 @@ private def staticLimit (b : Bytes) : Option Nat := do
   guard (cursor == data.hi)
   return bound
 
-def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service)) :
+def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+    (literal : Option HaleText.Text) :
     Option HaleCommand.Result := do
   let m ← openModule b
   let i ← findSection b 2 8 64
-  guard (m.imported == 1 && matchesAt b i.lo [1,3,101,110,118,6,112,114,105,110,116,102,0])
-  let (ty,ip) ← read b (i.lo+13)
   let sig := [96,2,127,127,1,127]
-  guard (ip == i.hi && matchesAt b (← typeAt b m.types ty) sig)
+  let (host,hostSig) := if literal.isSome then ([4,112,117,116,115,0],[96,1,127,1,127])
+    else ([6,112,114,105,110,116,102,0],sig)
+  guard (m.imported == 1 && matchesAt b i.lo ([1,3,101,110,118] ++ host))
+  let (ty,ip) ← read b (i.lo+5+host.length)
+  guard (ip == i.hi && matchesAt b (← typeAt b m.types ty) hostSig)
   let e ← findSection b 7 8 64
   let (count,start) ← read b e.lo
   -- The host invokes main on a fresh instance. An exported _hale_start
@@ -209,9 +220,9 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   guard (byte b p2 == 11 && top ≤ size && (← baseGlobal b 1) == 0)
   let limit ← staticLimit b
   guard (limit ≤ top)
-  let calls ← resolveCalls m names
+  let calls ← resolveCalls m literal.isSome names
   let d := Driver.mk m top limit layout calls
-  let world : World := {}
+  let world : World := {literal}
   runCommand d (p+1) body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
 
 end HaleWasm

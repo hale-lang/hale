@@ -196,8 +196,8 @@ def run (im : Image) : Nat → CPU → Option Result
 
 end Sys
 
-def sys (im : Image) := Sys.run im 1024
-  {pc := im.start, world := {memory := [⟨stack-8,8,saved 16⟩]},
+def sys (im : Image) (literal : Option HaleText.Text) := Sys.run im 1024
+  {pc := im.start, world := {literal, memory := [⟨stack-8,8,saved 16⟩]},
    regs := (4,stack-8) :: Sys.preserved.map (fun r => (r,saved r))}
 
 end HaleCommand

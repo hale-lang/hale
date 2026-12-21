@@ -2,7 +2,7 @@
 //! assignment as a term over prior slots, including the operands of
 //! calls removed by optimization. Unknown effects leave main open.
 use super::execute::Evaluator;
-use hale_model::proof::{Command, Facts, Term};
+use hale_model::proof::{Command, Facts, Print, Term};
 use hale_syntax::ast::*;
 use std::collections::BTreeMap;
 
@@ -70,6 +70,22 @@ pub(super) fn project(
         root: root.name.name.clone(),
         ..Command::default()
     };
+    if body.is_empty() {
+        if let Expr::Call { callee, args, .. } = answer {
+            if let (Expr::Ident(f), [Expr::Literal(Literal::String(input), _)]) =
+                (callee.as_ref(), &args[..])
+            {
+                if input.len() > 512 || input.contains('\0') {
+                    return None;
+                }
+                c.output = Print::Text {
+                    input: input.clone(),
+                    ops: facts.text.get(&f.name)?.clone(),
+                };
+                return Some(c);
+            }
+        }
+    }
     let mut locs = BTreeMap::new();
     let mut scope = BTreeMap::new();
     let mut budget = 16384;
@@ -151,6 +167,10 @@ pub(super) fn project(
             _ => return None,
         }
     }
-    c.output = push(&mut c, eval.expression(answer, &scope).ok()?, &mut budget)?;
+    c.output = Print::Signed(push(
+        &mut c,
+        eval.expression(answer, &scope).ok()?,
+        &mut budget,
+    )?);
     (c.slots.len() <= 512).then_some(c)
 }

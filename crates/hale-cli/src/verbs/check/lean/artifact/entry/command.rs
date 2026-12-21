@@ -1,9 +1,9 @@
 //! Composition through main. A closed command has no inputs and one
-//! signed-word output. Keep its computation, layouts and method commits
+//! signed-word or string output. Keep its computation, layouts and method commits
 //! independent of the linked instruction stream.
 mod native;
 use super::*;
-use hale_model::proof::Command;
+use hale_model::proof::{Command, Print};
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
 
@@ -26,6 +26,15 @@ fn symbols(c: &Command) -> BTreeMap<String, String> {
     ] {
         map.insert(s.to_owned(), role.to_owned());
     }
+    if let Print::Text { ops, .. } = &c.output {
+        for op in ops {
+            map.insert(
+                format!("lotus_str_{}", op.name()),
+                format!("transform .{}", op.name()),
+            );
+        }
+        map.insert("lotus_str_clone".to_owned(), "clone".to_owned());
+    }
     map.insert(
         format!("__release_storage_{}_EagerTeardown", c.root),
         "releaseEntry".to_owned(),
@@ -45,6 +54,14 @@ fn symbols(c: &Command) -> BTreeMap<String, String> {
     map
 }
 
+pub(super) fn machine(text: &mut String, target: TargetSpec) {
+    text.push_str(text::TEXT);
+    text.push_str(CORE);
+    if target.arch != TargetArch::Wasm32 {
+        native::machine(text, target);
+    }
+}
+
 pub(super) fn emit(
     model: &ApplicationModel,
     target: TargetSpec,
@@ -52,6 +69,7 @@ pub(super) fn emit(
     text: &mut String,
     checked: &mut BTreeMap<usize, String>,
     subjects: &BTreeSet<usize>,
+    has_machine: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let Some(c) = model.analyses.proof_bodies.command.as_ref() else {
         return Ok(None);
@@ -72,7 +90,9 @@ pub(super) fn emit(
     {
         return Ok(None);
     }
-    text.push_str(CORE);
+    if !has_machine {
+        machine(text, target);
+    }
     let offsets = c
         .owners
         .iter()
@@ -124,6 +144,28 @@ pub(super) fn emit(
     } else {
         native::encode(c, &layout, target, bytes, text)?
     };
+    let (answer, arg, observation) = match &c.output {
+        Print::Signed(slot) => (
+            format!(".signed x{slot}.toNat"),
+            "none".to_string(),
+            "signed print, private receiver fields, method commits and exit code",
+        ),
+        Print::Text { input, ops } => {
+            let literal = lean_list(input.as_bytes());
+            let ops = lean_list(
+                &ops.iter()
+                    .map(|op| format!(".{}", op.name()))
+                    .collect::<Vec<_>>(),
+            );
+            writeln!(text, "\ndef commandInput : HaleText.Text := {literal}\ndef commandOps : List HaleText.Op := {ops}").unwrap();
+            (
+                ".line commandInput commandOps (HaleText.applyAll commandOps commandInput)"
+                    .to_owned(),
+                "(some commandInput)".to_owned(),
+                "input bytes, inlined string operations, printed bytes and exit code",
+            )
+        }
+    };
     writeln!(
         text,
         "\nset_option linter.unusedVariables false in\ndef sourceCommand : HaleCommand.Result :="
@@ -139,15 +181,14 @@ pub(super) fn emit(
     }
     writeln!(
         text,
-        "  ⟨x{}.toNat,{}, {},0⟩
+        "  ⟨{answer},{}, {},0⟩
 
-def targetCommand : Option HaleCommand.Result := {code}
+def targetCommand : Option HaleCommand.Result := {code} {arg}
 
 theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
   unfold HaleCommand.agrees sourceCommand{fold}
   decide +kernel
 ",
-        c.output,
         lean_list(&fields),
         c.commits
     )
@@ -155,7 +196,7 @@ theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
     checked.insert(index, "command_checked".into());
     Ok(Some(
         json!({"function": index,"symbol":"main","theorem":"command_checked",
-        "observation":"signed print, private receiver fields, method commits and exit code",
+        "observation":observation,
         "requires":"quiescent runtime, valid stack, successful runtime contracts and host calls",
         "receivers":c.owners, "offsets":offsets,"storage":storage,"commits":c.commits}),
     ))
