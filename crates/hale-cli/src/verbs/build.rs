@@ -1,3 +1,6 @@
+#[path = "build_record.rs"]
+pub(crate) mod build_record;
+
 use crate::iris;
 use crate::shared::options::parse_exec_build_options;
 use super::run::run_program;
@@ -21,10 +24,10 @@ use crate::shared::diag::render_codegen_error;
 use crate::shared::diag::render_authors;
 use crate::shared::options::resolve_build_env;
 use crate::shared::options::source_frames;
-use crate::shared::options::take_output_flag;
+use crate::shared::options::take_output_flags;
 use hale_frontend::snapshot::{LoadError, Snapshot};
 pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
-    let (flags_without_out, out_override) = match take_output_flag(flags) {
+    let (flags_without_out, out_override, record) = match take_output_flags(flags) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -405,8 +408,27 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match hale_codegen::build_resolved(view, &output, &options) {
-        Ok(()) => {
+    let built = if record {
+        let staged = match build_record::Staged::new(&output, &mut options) {
+            Ok(staged) => staged,
+            Err(e) => {
+                eprintln!("hale build: cannot stage {}: {e}", output.display());
+                return ExitCode::from(1);
+            }
+        };
+        hale_codegen::codegen::build_resolved_with_tools(view, &staged.path, &options)
+            .map(|tools| Some((staged, tools)))
+    } else {
+        hale_codegen::build_resolved(view, &output, &options).map(|()| None)
+    };
+    match built {
+        Ok(publication) => {
+            if let Some((staged, tools)) = publication {
+                if let Err(e) = staged.publish(&output, tools) {
+                    eprintln!("hale build: cannot publish {} and its build record: {e}", output.display());
+                    return ExitCode::from(1);
+                }
+            }
             eprintln!("built: {}{}", output.display(), tuned_for(&options));
             if let Some(note) = vectorize_skipped_note(&snap, &options) {
                 eprintln!("{note}");

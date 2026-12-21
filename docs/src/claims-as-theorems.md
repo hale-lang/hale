@@ -123,6 +123,21 @@ hale build "$src" --target wasm32 -o pricing.wasm
 hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact pricing.wasm --check-lean wasm.lean
 ```
 
+The commands above create no sidecar. In `MANIFEST.json`, look under
+`build` for `source` set to `artifact`. On Linux, check the compiler
+banners and linker lines from ELF `.comment`. LLD usually leaves its
+version there. A missing line leaves the linker unknown. Wasm can
+list tools in `producers`, and Mach-O can list them in
+`LC_BUILD_VERSION`. Unavailable settings such as CPU and LTO are null.
+
+For more detail, run `hale build --build-record "$src" -o pricing`
+and keep `pricing.build.json` beside the executable. It includes the
+target CPU, triple, LTO mode, tool versions and output SHA-256.
+Verification uses `source` set to `sidecar` when the digest matches.
+A missing, malformed or stale record falls back to the artifact.
+Lean refusals show the record so you can compare builds. The record
+supplies no proof evidence.
+
 For each target, `c_0_bytes` in `Artifact.lean` states that all 64-bit
 inputs return twice their value with wrapping arithmetic. `c_1_bytes`
 exhibits the decoded return and proves the quantified contract. `c_2_bytes`

@@ -2706,6 +2706,38 @@ about that one file. It follows the target, the target CPU, the C
 compiler that built the runtime and the linker, and a build outside
 the ones these proofs are checked for is refused.
 
+### Build provenance
+
+By default `hale build` writes no build record. With `--build-record`
+it appends `.build.json` to the output path, including any extension.
+The record gives the Hale and LLVM versions, C compiler and linker
+names and versions, effective LTO mode, target triple, CPU and output
+SHA-256. A relocatable object produced without a C compiler or linker
+records both as `null`. Only recorded builds stage the output for
+hashing and separate the native runtime cache by compiler release.
+
+With `--lean-artifact FILE`, the package manifest's top-level `build`
+has `source` set to `sidecar` when `FILE.build.json` is valid and its
+`sha256` matches the artifact bytes. A missing, unreadable, malformed
+or mismatched record selects `source` `artifact`. This includes a
+concurrent publication where the output and sidecar came from
+different builds. The fallback reads only the supplied artifact.
+
+* For ELF, `compilers` and `linker_lines` report the compiler banners
+  and the values following `Linker: ` in `.comment`. A missing linker
+  line leaves the linker unknown. On Linux x86-64 a refusal without
+  an LLD line reports the LLD-only coverage of native command proofs.
+* For Wasm, `producers` preserves field, name and version from the
+  custom section of that name.
+* For Mach-O, `tools` records the tool IDs and versions from
+  `LC_BUILD_VERSION`, with names for known tools.
+
+Unavailable settings, including CPU and LTO in the fallback, are
+`null`. A refused artifact proof prints the record. The digest binds
+the record to bytes without authenticating tool descriptions.
+Freshness checks ignore `build` and still compare the artifact digest.
+No theorem, root, evidence label or coverage count depends on `build`.
+
 ### Artifact bindings
 
 `--lean-artifact` requires a package verb. The effective target determines
