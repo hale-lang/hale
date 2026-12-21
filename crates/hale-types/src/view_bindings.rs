@@ -1113,6 +1113,34 @@ impl<'a> Bodies<'a> {
         false
     }
 
+    /// Does a value of `ty` hold a block a write that replaces it in place
+    /// leaves behind (a `String`, `Bytes`, a record, a list, a payload
+    /// enum, a tuple, anything this cannot place)? A number, a `Bool`, a
+    /// payload-free enum's tag, a fixed array of scalars holds none.
+    fn owns_block(&self, ty: &Ty) -> bool {
+        let mut cur = ty;
+        for _ in 0..16 {
+            match cur {
+                Ty::Prim(p) => return matches!(p, hale_syntax::ast::PrimType::String | hale_syntax::ast::PrimType::Bytes),
+                Ty::Unit => return false,
+                Ty::Projection(_, inner) => cur = inner,
+                Ty::Fallible { success, .. } => cur = success,
+                Ty::Array(elem, _) if self.inline_scalar(elem) => return false,
+                Ty::Named(n) => match self.top.lookup(n) {
+                    Some(TopSymbol::Type(t)) => match &t.kind {
+                        k @ TypeKind::Enum(_) if k.is_payload_free_enum() => return false,
+                        TypeKind::Alias(t) | TypeKind::Scalar(t) => cur = t,
+                        _ => return true,
+                    },
+                    None => return !matches!(self.monos.get(n), Some(MonoShape::Enum(vs)) if vs.iter().all(Vec::is_empty)),
+                    _ => return true,
+                },
+                _ => return true,
+            }
+        }
+        true
+    }
+
     /// The type of a site the checker typed nothing at.
     fn unknown(&self) -> &'static Ty {
         static UNKNOWN: Ty = Ty::Unknown;
@@ -1883,6 +1911,9 @@ struct Bind {
 struct AssignWrite {
     var: usize,
     first: Option<String>,
+    /// What the write replaces holds a block of its own (`owns_block`):
+    /// a write in place would leave it behind.
+    replaces_block: bool,
     /// The first field is laid out inline in the local (a fixed array of
     /// scalars, a bounded list): a write under it is the local's own.
     inline_first: bool,
@@ -3160,9 +3191,15 @@ impl<'p, 'a> Walk<'p, 'a> {
                             // local is the local's own.
                             let inline_first = matches!(target.tail.first(),
                                 Some(LValueSeg::Field(f)) if self.p.classify(self.views.place(f)) == Class::Inline);
+                            let replaces_block = match target.tail.last() {
+                                Some(LValueSeg::Field(f)) => self.p.owns_block(self.views.place(f)),
+                                Some(LValueSeg::Index(i)) => self.p.owns_block(self.views.place(i)),
+                                None => true,
+                            };
                             self.assigns.push(AssignWrite {
                                 var: v,
                                 first,
+                                replaces_block,
                                 inline_first,
                                 depth: target.tail.len(),
                                 id: id.0,
@@ -4286,6 +4323,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                             self.assigns.push(AssignWrite {
                                 var: v,
                                 first: None,
+                                replaces_block: true,
                                 inline_first: false,
                                 depth: 1,
                                 id: lid.id.0,
@@ -4370,6 +4408,9 @@ impl<'p, 'a> Walk<'p, 'a> {
         self.assigns.push(AssignWrite {
             var: v,
             first: Some(first_name.name.clone()),
+            // a list written under the local's field: its elements hold
+            // blocks the write in place may leave behind
+            replaces_block: true,
             inline_first,
             depth: fields.len(),
             id: root.id.0,
@@ -5208,8 +5249,8 @@ impl<'p, 'a> Walk<'p, 'a> {
     ///   that one field, and the store keeps the block the field already
     ///   holds at each place (GH #1542);
     /// - a bounded list's slot set back, `let mut x = at(<place>, i) or
-    ///   …; x.f = y; set(<place>, i, x) or …;` with `<place>` a self
-    ///   field's list or a local's: every binding of the local is a `let`
+    ///   …; x.f = y; set(<place>, i, x) or …;` with `<place>` a local's
+    ///   list (a self field's list copies on write, below): every binding of the local is a `let`
     ///   of that slot, the `set` names the same place and the same index
     ///   (one local or parameter not rebound between, or one integer
     ///   literal), and the local is bound in every loop the `set` is in.
@@ -5253,6 +5294,22 @@ impl<'p, 'a> Walk<'p, 'a> {
         // A local's list: the local that holds it, which must hold every
         // block of the list alone.
         let root = place.strip_prefix('@').map(|r| r.split('.').next().unwrap_or(r)).and_then(|n| n.parse::<usize>().ok());
+        // A locus's list: a write in place loses what it overwrites when
+        // that holds a block (a String or Bytes, a record): the element's
+        // own block under the written field is no longer reachable from
+        // the element the `set` retires, so it stays in the locus's arena
+        // for good, one per get-modify-set (a downstream handoff's node:
+        // ~240 B a change, with the size-class record each such block
+        // keeps since GH #2516). Such a write copies first, as any write
+        // into a local bound from a place does, and the `set` stores that
+        // copy. A write of a number or a flag loses nothing and stays in
+        // place.
+        // (A locus's list is one under a self field, or under a local that
+        // holds a locus: its `set` copies and retires as the locus's own.)
+        let frame_list = root.is_some_and(|r| !self.handle_only[r]);
+        if slot.is_some() && !frame_list && w.replaces_block {
+            return false;
+        }
         if let Some(root) = root {
             if slot.is_none() || !self.local_list_unshared(root) {
                 return false;
@@ -5534,6 +5591,69 @@ pub(crate) mod tests {
         let mut stores: Vec<((u32, u32), BoundedStore)> = found(&src).bounded_stores.into_iter().collect();
         stores.sort_by_key(|((_, at), _)| *at);
         stores.into_iter().map(|(_, k)| k).collect()
+    }
+
+    /// A locus's list: an element read, written and set back copies on
+    /// its write. A write in place overwrote the element's own String,
+    /// which the `set` that retires the element then never reached (a
+    /// downstream handoff's node grew by it on every change). A local's
+    /// list keeps the write in place (above).
+    #[test]
+    fn a_locus_lists_element_set_back_copies_on_write() {
+        let src = r#"
+            type In { k: Int = 0; s: String = ""; }
+            locus H {
+                params { list: bounded[In; 4]; }
+                fn touch(i: Int) {
+                    let mut x = self.list.at(0) or In { };
+                    x.s = "v" + to_string(i);
+                    self.list.set(0, x) or discard;
+                }
+            }
+            fn main() { let h = H { }; h.touch(1); }
+        "#;
+        assert_eq!(found(src).cow_writes.len(), 1, "the write copies first");
+        let local = r#"
+            type In { k: Int = 0; s: String = ""; }
+            type L { list: bounded[In; 4]; }
+            fn main() {
+                let mut l = L { };
+                l.list.push(In { }) or discard;
+                let mut x = l.list.at(0) or In { };
+                x.s = "v";
+                l.list.set(0, x) or discard;
+                println(l.list.count());
+            }
+        "#;
+        assert_eq!(found(local).cow_writes.len(), 0, "a local's list keeps the write in place");
+        // A locus held in a local: its list is the locus's, whose `set`
+        // retires the element it replaced (#2545 review).
+        let held = r#"
+            type In { s: String = ""; }
+            locus H { params { list: bounded[In; 4]; } }
+            fn main() {
+                let mut h = H { };
+                h.list.push(In { s: "old" + to_string(0) }) or discard;
+                let mut x = h.list.at(0) or In { };
+                x.s = "new" + to_string(1);
+                h.list.set(0, x) or discard;
+            }
+        "#;
+        assert_eq!(found(held).cow_writes.len(), 1, "a locus in a local: the write copies first");
+        // A number written on a locus's list stays in place (GH #1905).
+        let scalar = r#"
+            type In { k: Int = 0; s: String = ""; }
+            locus H {
+                params { list: bounded[In; 4]; }
+                fn touch(i: Int) {
+                    let mut x = self.list.at(0) or In { };
+                    x.k = i;
+                    self.list.set(0, x) or discard;
+                }
+            }
+            fn main() { let h = H { }; h.touch(1); }
+        "#;
+        assert_eq!(found(scalar).cow_writes.len(), 0, "an Int write stays in place");
     }
 
     /// GH #1918: a list the frame holds owns its elements, so a `push` or

@@ -62,8 +62,9 @@ fn program(store: &str, read: &str, late: u32) -> String {
                 b: Bytes = b""; s: String = ""; f: Frame = Frame {{ }};
                 m: M = M {{ }}; v: V = V {{ }}; bad: Int = 0;
                 o: Outer = Outer {{ }}; e: Ev = Ev::Idle;
+                xs: bounded[Frame; 4];
             }}
-            fn begin() {{ self.v.push(Frame {{ }}); }}
+            fn begin() {{ self.v.push(Frame {{ }}); self.xs.push(Frame {{ }}) or discard; }}
             fn step(i: Int) {{
                 let text = std::str::repeat(to_string(i % 10), size(i));
                 let v = std::bytes::from_string(text);
@@ -166,6 +167,18 @@ const NESTED_STRING: (&str, &str) = (
     r#"self.o = Outer { frame: Frame { subject: text }, n: i };"#,
     "std::bytes::from_string(self.o.frame.subject)",
 );
+/// A record read out of a locus's list, one field written, set back (a
+/// downstream handoff's node: the field written held a String of the
+/// element's own, which the write used to overwrite in the element's
+/// block, so the `set` that retired the element never reached it).
+const SET_BACK: (&str, &str) = (
+    "let mut x = self.xs.at(0) or Frame { }; x.subject = text; self.xs.set(0, x) or discard;",
+    "std::bytes::from_string((self.xs.at(0) or Frame { }).subject)",
+);
+const SET_BACK_BYTES: (&str, &str) = (
+    "let mut x = self.xs.at(0) or Frame { }; x.data = v; self.xs.set(0, x) or discard;",
+    "(self.xs.at(0) or Frame { }).data",
+);
 const PAYLOAD: (&str, &str) = ("self.e = Ev::Raw(v);", "raw_of(self.e)");
 const PAYLOAD_STRING: (&str, &str) = ("self.e = Ev::Text(text);", "raw_of(self.e)");
 
@@ -173,6 +186,12 @@ const PAYLOAD_STRING: (&str, &str) = ("self.e = Ev::Text(text);", "raw_of(self.e
 fn a_nested_records_values_are_flat() {
     assert_flat("nested", "H", NESTED.0, NESTED.1);
     assert_flat("nested_string", "H", NESTED_STRING.0, NESTED_STRING.1);
+}
+
+#[test]
+fn a_record_read_out_of_a_list_written_and_set_back_is_flat() {
+    assert_flat("set_back", "H", SET_BACK.0, SET_BACK.1);
+    assert_flat("set_back_bytes", "H", SET_BACK_BYTES.0, SET_BACK_BYTES.1);
 }
 
 #[test]
@@ -206,6 +225,8 @@ fn no_reclaimed_block_is_read_under_asan() {
         ("nested_string", NESTED_STRING),
         ("payload", PAYLOAD),
         ("payload_string", PAYLOAD_STRING),
+        ("set_back", SET_BACK),
+        ("set_back_bytes", SET_BACK_BYTES),
     ] {
         let bin = harness::unique_bin(&format!("hale_bytes_field_slack_asan_{name}"));
         harness::build_source_asan(&program(store, read, 4000), &bin);
