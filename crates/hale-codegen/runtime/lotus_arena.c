@@ -11762,6 +11762,10 @@ typedef struct lotus_coro {
      * chain (when this coro is waiting on epoll) and the pool's
      * free-list of reusable coro slots (later). */
     struct lotus_coro *next;
+    /* GH #2534: the frames of the inline calls this coroutine is making
+     * (`lotus_rv_frame_slot`): a handler that parks lets the worker run
+     * other coroutines, each with its own. */
+    void             *rv_frame;
     /* GH #781: the owned copy of an inline delivery payload. Last
      * member so the 16-byte alignment costs no interior padding. */
     char              payload_inline[LOTUS_PAYLOAD_INLINE]
@@ -19051,6 +19055,173 @@ static void lotus_bus_resv_destroy_all(void) {
     }
 }
 
+/* ---- GH #2534 part 2: a call runs inline on its caller's thread ----
+ *
+ * The cells a call is made of (its ingress to the exposure, the hand-off
+ * to a receiver, the receiver's events back) are the bus's, as between
+ * threads. In an inline frame, one whose subscriber runs on this thread is
+ * not queued: the frame keeps it, in the order posted, and runs it when the
+ * frame closes, as a drain runs a cell, one handler after another and none
+ * inside another. A client opens a frame for each call it makes
+ * (`lotus_rv_frame_open(1)`), so a call whose exposure and receiver run on
+ * the caller's thread is run to its answer before the caller looks for it;
+ * a call a receiver makes from inside such a run opens a frame of its own.
+ * An exposure's handler joins the open frame, or opens one when it was run
+ * from a queue (`lotus_rv_frame_open(0)`), so a call handed to a receiver
+ * on its exposure's thread is never queued, and one call's completion and
+ * the next's start loop in one frame rather than nesting. On an async_io
+ * pool the frames are the coroutine's; while a frame runs, park points
+ * drain nothing, as in any handler. */
+typedef struct lotus_rv_cell_node {
+    struct lotus_rv_cell_node *next;
+    lotus_bus_cell_t cell;
+} lotus_rv_cell_node;
+
+typedef struct lotus_rv_frame {
+    struct lotus_rv_frame *outer;
+    lotus_rv_cell_node *head, *tail;
+} lotus_rv_frame;
+
+static __thread lotus_rv_frame *t_rv_frame = NULL;
+
+static lotus_rv_frame **lotus_rv_frame_slot(void) {
+#ifdef LOTUS_HAVE_ASYNC_IO
+    if (g_current_coro_tls) return (lotus_rv_frame **)&g_current_coro_tls->rv_frame;
+#endif
+    return &t_rv_frame;
+}
+
+static int lotus_rv_subject(const char *subject) {
+    return subject && subject[0] == '_'
+        && (strcmp(subject, "__api.rpc.ingress") == 0
+            || strcmp(subject, "__api.rpc.call") == 0
+            || strcmp(subject, "__api.rpc.event") == 0);
+}
+
+/* Whether a subscriber's cells run on this thread. */
+static int lotus_rv_target_here(const lotus_bus_target_t *e, lotus_bus_queue_t *queue) {
+#ifndef __wasm__
+    if (e->mailbox) return e->mailbox == lotus_mailbox_get_current();
+    if (e->coop_pool) return e->coop_pool == g_current_pool_tls;
+    return queue && pthread_equal(queue->owner, pthread_self())
+        && !g_current_pool_tls && !lotus_mailbox_get_current();
+#else
+    (void)e;
+    return queue != NULL;
+#endif
+}
+
+/* A post an open frame takes in place of the queue: 1 when it took it. */
+static int lotus_rv_capture(const lotus_bus_target_t *e, lotus_bus_queue_t *queue,
+                            const void *payload, size_t size) {
+    lotus_rv_frame *f = *lotus_rv_frame_slot();
+    if (!f || !lotus_rv_subject(e->subject) || !lotus_rv_target_here(e, queue)) return 0;
+    lotus_rv_cell_node *n = (lotus_rv_cell_node *)calloc(1, sizeof *n);
+    if (!n) return 0;
+    lotus_bus_cell_t *c = &n->cell;
+    c->handler = e->handler;
+    c->self_ptr = e->self_ptr;
+    c->payload_size = size;
+    c->deserialize = g_bus_pending_wire_deser;
+    c->rec_pub_id = g_bus_pending_rec_pub;
+    c->sub_gen = g_bus_pending_gen;
+    if (size > LOTUS_PAYLOAD_INLINE) {
+        c->payload_heap = malloc(size);
+        if (!c->payload_heap) { free(n); return 0; }
+        if (payload) memcpy(c->payload_heap, payload, size);
+    } else if (size > 0 && payload) {
+        memcpy(c->payload_inline, payload, size);
+    }
+    if (f->tail) f->tail->next = n; else f->head = n;
+    f->tail = n;
+    return 1;
+}
+
+/* One kept cell, run here as this thread's drain runs one. */
+static void lotus_rv_run_cell(lotus_bus_cell_t *cell) {
+    void *payload_ptr = NULL;
+#ifndef __wasm__
+    lotus_coop_pool_t *p = g_current_pool_tls;
+    if (p) {
+        /* a pool's subscriber is held while its handler runs (R52) */
+        lotus_run_ticket_t *hold = lotus_handler_hold_take(cell->self_ptr, p);
+        if (!lotus_bus_cell_materialize(cell)) {
+            lotus_run_hold_release(hold);
+            return;
+        }
+        if (cell->payload_size > 0)
+            payload_ptr = cell->payload_heap ? cell->payload_heap : (void *)cell->payload_inline;
+        lotus_bus_note_consume(cell->self_ptr, cell->rec_pub_id);
+        lotus_run_ticket_t *outer = t_run_running;
+        t_run_running = hold;
+        int outer_in_run = t_pool_in_run;
+        t_pool_in_run = 0;
+        lotus_handler_hold_started(hold);
+        LOTUS_CALL_HANDLER(cell->handler, cell->self_ptr, payload_ptr);
+        t_pool_in_run = outer_in_run;
+        hold = t_run_running;
+        t_run_running = outer;
+        if (cell->payload_heap) free(cell->payload_heap);
+        if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+        /* released here, as an async_io worker's coroutine releases its
+         * cell's: a carry to the next cell is a classic drain's, and
+         * no cell of the drain follows an inline one */
+        lotus_run_hold_release(hold);
+        return;
+    }
+#endif
+    lotus_bus_note_dispatched(cell->handler, cell->self_ptr, cell->sub_gen);
+    if (!lotus_bus_cell_materialize(cell)) return;
+    if (cell->payload_size > 0)
+        payload_ptr = cell->payload_heap ? cell->payload_heap : (void *)cell->payload_inline;
+    lotus_bus_note_consume(cell->self_ptr, cell->rec_pub_id);
+    void *prev_delivery = t_bus_delivery_self;
+    t_bus_delivery_self = cell->self_ptr;
+    /* main's park points drain nothing inside it, as in a handler of its
+     * queue */
+    int was_active = g_bus_drain_active;
+    g_bus_drain_active = 1;
+    LOTUS_CALL_HANDLER(cell->handler, cell->self_ptr, payload_ptr);
+    g_bus_drain_active = was_active;
+    t_bus_delivery_self = prev_delivery;
+    if (cell->payload_heap) free(cell->payload_heap);
+    if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+}
+
+/* Open a frame: always for a call (`always`), and for an exposure's
+ * handler only when none is open. 1 when one was opened (the caller
+ * closes it), 0 when the handler joined the open one. */
+int64_t lotus_rv_frame_open(int64_t always) {
+    lotus_rv_frame **slot = lotus_rv_frame_slot();
+    if (!always && *slot) return 0;
+    lotus_rv_frame *f = (lotus_rv_frame *)calloc(1, sizeof *f);
+    if (!f) return 0;     /* no frame: its cells are queued, as before */
+    f->outer = *slot;
+    *slot = f;
+    return 1;
+}
+
+/* Close the frame `lotus_rv_frame_open` opened (`opened` 1): run what it
+ * kept, and what that adds, in order, until none is left. */
+void lotus_rv_frame_close(int64_t opened) {
+    if (!opened) return;
+    lotus_rv_frame **slot = lotus_rv_frame_slot();
+    lotus_rv_frame *f = *slot;
+    if (!f) return;
+    while (f->head) {
+        lotus_rv_cell_node *n = f->head;
+        f->head = n->next;
+        if (!f->head) f->tail = NULL;
+        lotus_rv_run_cell(&n->cell);
+        free(n);
+        /* a handler that parked resumed on this coroutine; its frames
+         * are where they were */
+        slot = lotus_rv_frame_slot();
+    }
+    *slot = f->outer;
+    free(f);
+}
+
 /* Dispatch a published message to every subscriber of `subject`.
  * `queue` is the program-wide cooperative queue (passed in by
  * codegen rather than C-runtime-owned because the queue's
@@ -19086,6 +19257,18 @@ static inline __attribute__((always_inline)) int lotus_bus_post_target_gen(const
     if (lotus_bus_park_if_unready(e->handler, e->self_ptr, e->mailbox, e->coop_pool,
                                   queue, payload, size, rec_pub, seen, key))
         return 1;
+    /* GH #2534: a call's cell to a subscriber on this thread, in an
+     * inline frame, is the frame's to run, not the queue's */
+    if (__builtin_expect(*lotus_rv_frame_slot() != NULL, 0)) {
+        if (rec_pub) g_bus_pending_rec_pub = rec_pub;
+        int kept = lotus_rv_capture(e, queue, payload, size);
+        if (rec_pub) g_bus_pending_rec_pub = 0;
+        if (kept) {
+            if (rec_pub && lotus_obs_record_enqueue && lotus_obs_live)
+                lotus_obs_record_enqueue(rec_pub, e->self_ptr);
+            return 1;
+        }
+    }
     /* GH #296: the TLS is scoped to exactly this post (the wire-deser
      * pattern) so a structural cell posted outside any fanout can
      * never inherit a stale publish identity. Stores are guarded so

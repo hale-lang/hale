@@ -646,15 +646,17 @@ An `api` served to the program that holds it: no socket, no listener, nothing
 outside the process reaches it. One locus owns a thing (a connection, a file)
 and loci that come and go ask it for work with `intra_process::Client {
 exposure: "<as>", timeout: 2s }`. The owner runs one call at a time, in the
-order they came; a caller on an `async_io` pool parks for its answer, and one
-anywhere else holds its thread.
+order they came. When the owner runs on the caller's own thread (all on
+`main`, or one pool) the call runs inline, to its answer; otherwise a caller
+on an `async_io` pool parks for its answer, and one anywhere else holds its
+thread.
 
 `on_full: wait` is this transport's alone: at the bound a call waits for room.
 `timeout:` bounds a call from when it is made: one that runs out while it waits
 is refused `unavailable` and never runs; one that has started runs on, and its
 caller reads `Lost`. `hale check` refuses a program whose calls could wait for
-one another (main asking an exposure that runs on main, two owners asking each
-other), and a call made from an `on_failure`.
+one another (two owners asking each other, main asking an exposure on main
+whose owner runs on a pool), and a call made from an `on_failure`.
 "#,
         example: r#"
 type Work { key: Int; }

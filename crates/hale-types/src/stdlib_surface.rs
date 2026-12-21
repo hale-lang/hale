@@ -1313,6 +1313,10 @@ pub const SURFACES: &[NsSurface] = &[
             // GH #2534: a call inside the program (`intra_process::Rpc`,
             // `intra_process::Client`): a slot per call, where the
             // exposure's transport leaves the answer and the caller waits.
+            // an inline frame: a call's cells to subscribers on this
+            // thread run here when it closes, not from the queue (part 2)
+            row!("__rv_frame_close", SYSCALL | BLOCK, [Int] -> Unit, Intrinsic(ApiRvFrameCloseRaw)),
+            row!("__rv_frame_open", SYSCALL, [Int] -> Int, Intrinsic(ApiRvFrameOpenRaw)),
             row!("__rv_lookup", SYSCALL, [Str] -> Int, Intrinsic(ApiRvLookupRaw)),
             row!("__rv_name", SYSCALL, [Str, Int] -> Unit, Intrinsic(ApiRvNameRaw)),
             row!("__rv_open", SYSCALL, [Int] -> Int, Intrinsic(ApiRvOpenRaw)),
@@ -2398,6 +2402,8 @@ pub enum IntrinsicId {
     ApiRvStartRaw,
     ApiRvTakeRaw,
     ApiRvWaitRaw,
+    ApiRvFrameOpenRaw,
+    ApiRvFrameCloseRaw,
     IoTcpAcceptOneRaw,
     IoTcpCloseFdRaw,
     IoTcpConnectRaw,
@@ -3145,6 +3151,7 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "fs", "write_file"],
     &["std", "io", "fs", "write_file_append"],
     &["std", "api", "__rv_wait"],
+    &["std", "api", "__rv_frame_close"],
     &["std", "net", "__resolve"],
     &["std", "net", "resolve"],
     &["std", "io", "tcp", "__accept_one"],

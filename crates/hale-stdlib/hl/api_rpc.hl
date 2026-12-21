@@ -887,6 +887,12 @@ locus __StdApiExposure {
             + ",\"schemas\":{" + schemas + "},\"notes\":" + __api_notes() + "}";
     }
     fn on_ingress(i: __StdApiRpcIngress) {
+        // GH #2534: a call this hands to a receiver on its own thread runs in this frame, not from the queue
+        let f = std::api::__rv_frame_open(0);
+        self.ingress(i);
+        std::api::__rv_frame_close(f);
+    }
+    fn ingress(i: __StdApiRpcIngress) {
         if self.wait_full && self.accepting && self.inflight >= self.bound {
             self.wait_room.push(i);
             return;
@@ -1090,6 +1096,12 @@ locus __StdApiExposure {
         return self.inflight;
     }
     fn on_lost(l: __StdApiRpcLost) {
+        // GH #2534: what this hands on runs in the frame, as `on_ingress` does
+        let f = std::api::__rv_frame_open(0);
+        self.lost(l);
+        std::api::__rv_frame_close(f);
+    }
+    fn lost(l: __StdApiRpcLost) {
         let n = self.entries.len();
         let mut k = 0;
         while k < n {
@@ -1142,7 +1154,7 @@ locus __StdApiExposure {
             self.waiting_at = self.waiting_at + 1;
             let wf = self.wait_full;
             self.wait_full = false;
-            self.on_ingress(next);
+            self.ingress(next);
             self.wait_full = wf;
         }
         // the calls let in are dropped from the front once they are as
@@ -1261,6 +1273,12 @@ locus __StdApiExposure {
         self.settle_slot(slot, 1);
     }
     fn on_event(ev: __StdApiRpcEvent) {
+        // GH #2534: the next call this hands on, a completion letting it in, runs in the frame, as `on_ingress` does
+        let f = std::api::__rv_frame_open(0);
+        self.event(ev);
+        std::api::__rv_frame_close(f);
+    }
+    fn event(ev: __StdApiRpcEvent) {
         if ev.kind == 7 {
             // the transport heard the address its listener was bound to (a
             // listener born after this exposure, under a server locus the

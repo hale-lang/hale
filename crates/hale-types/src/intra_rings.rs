@@ -258,17 +258,28 @@ pub fn intra_ring_laws(
                             held.push(Held::Thread(dom.clone()));
                         }
                         for e in exposures.iter().filter(|e| &e.surface == surface && named.contains(e.name.as_str())) {
+                            // A call whose exposure and receivers all run on
+                            // the caller's own thread runs inline, there, to
+                            // its answer (an inline frame): it needs no thread,
+                            // only the exposure and its receivers. One that
+                            // reaches any other thread is handed over, and its
+                            // answer comes back through the caller's queue.
+                            let here = |t: &str| {
+                                let ds = domains_of(placement, &by_type, t);
+                                !ds.is_empty() && ds.iter().all(|(d, _)| d == &dom)
+                            };
+                            let inline = here(&e.holder) && e.receivers.iter().all(|r| here(r));
                             let mut need = vec![Held::Exposure(e.name.clone())];
                             for r in &e.receivers {
                                 need.push(Held::Receiver(r.clone()));
                                 for (rd, rs) in domains_of(placement, &by_type, r) {
-                                    if rs {
+                                    if rs && !inline {
                                         need.push(Held::Thread(rd));
                                     }
                                 }
                             }
                             for (hd, hs) in domains_of(placement, &by_type, &e.holder) {
-                                if hs {
+                                if hs && !inline {
                                     need.push(Held::Thread(hd));
                                 }
                             }
