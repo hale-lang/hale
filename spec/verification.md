@@ -1912,7 +1912,12 @@ An empty selection cannot prove a universal requirement. Every member
 must be covered, including members with no supported body.
 
 For `refines`, the reference operand names an ordinary free function
-in the declaring seed. The implementation group must be nonempty.
+in the declaring seed. The same binding rule applies to the sequential
+body in `linearizable` and the predicate in `theorem`. Importing a seed
+cannot supply a missing definition, even when the importing program
+declares a function of the same name.
+
+The implementation group in `refines` must be nonempty.
 The admitted fragment has positional `Int` inputs and an `Int` result.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing

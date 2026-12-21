@@ -512,7 +512,8 @@ pub fn evaluate<'a>(
                 .filter(|(_, f)| f.kind == FunctionKind::Free && &f.name == spec)
                 .map(|(i, _)| hale_model::FunctionId(i as u32));
             let Some(id) = ids.next() else {
-                return Err(Missing(format!("no resolved reference function `{spec}`")));
+                let name = hale_syntax::ast::unbound_group_name(spec).unwrap_or(spec);
+                return Err(Missing(format!("no resolved reference function `{name}`")));
             };
             if ids.next().is_some() {
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
@@ -577,7 +578,8 @@ pub fn evaluate<'a>(
         Linearizable(spec) => {
             let reference =
                 m.analyses.proof_bodies.functions.get(spec).ok_or_else(|| {
-                    Missing(format!("no sequential body `{spec}` for linearization"))
+                    let name = hale_syntax::ast::unbound_group_name(spec).unwrap_or(spec);
+                    Missing(format!("no sequential body `{name}` for linearization"))
                 })?;
             if reference.inputs.len() != 2 {
                 return Err(Invalid(
@@ -616,8 +618,9 @@ pub fn evaluate<'a>(
                     .predicates
                     .get(lemma)
                     .ok_or_else(|| {
+                        let name = hale_syntax::ast::unbound_group_name(lemma).unwrap_or(lemma);
                         Missing(format!(
-                            "`{lemma}` needs a checked Hale Bool body over Int inputs and result"
+                            "`{name}` needs a checked Hale Bool body over Int inputs and result"
                         ))
                     })?;
             for member in xs {

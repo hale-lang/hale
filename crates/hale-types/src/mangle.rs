@@ -256,7 +256,8 @@ pub fn mangle_with_renames_in_seed(
     path_heads: &HashSet<String>,
     seed: SeedBinding<'_>,
 ) {
-    if renames.is_empty() {
+    // Even a claims-only seed can contain an unresolved reference.
+    if renames.is_empty() && seed.seed_id.is_empty() {
         return;
     }
     // GH #714: this file's import aliases, minus any that a type
@@ -1553,6 +1554,12 @@ impl<'a> Mangler<'a> {
         if self.is_shadowed(n) || hale_syntax::ast::is_implicit_group_name(n) {
             return;
         }
+        self.rewrite_claim_decl(n, bind);
+    }
+
+    // Groups and proof functions share the same seed-local lookup.
+    // Keep unknown declarations unresolvable after the program merge.
+    fn rewrite_claim_decl(&self, n: &mut String, bind: bool) {
         if let Some(new_name) = self.renames.get(n) {
             *n = new_name.clone();
             return;
@@ -1988,7 +1995,13 @@ impl<'a> Mangler<'a> {
                     }
                     ClaimForm::Proof { predicate, groups, topics, operand, .. } => {
                         if matches!(predicate.name.as_str(), "linearizable" | "theorem" | "refines") {
-                            if let Some(id) = operand { self.rewrite_ident(&mut id.name); }
+                            // The operand names a function in this seed,
+                            // even when its spelling is an implicit group.
+                            // A policy's groups can come from its adopter,
+                            // but its proof definitions cannot.
+                            if let Some(id) = operand {
+                                self.rewrite_claim_decl(&mut id.name, true);
+                            }
                         }
                         for g in groups { self.rewrite_group_ident(&mut g.name, bind); }
                         for t in topics {
