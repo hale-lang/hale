@@ -309,10 +309,13 @@ type __StdApiRpcEvent {
 
 // ---- the exposure ----
 
-/// GH #2534: the calls waiting for room under `on_full: wait`.
+/// GH #2534: the calls waiting for room under `on_full: wait`, framed and
+/// admitted already: letting one in only hands it on, so nothing that
+/// answers a call (a receiver's reply reaching `finish`) reaches a
+/// transport's framing through it.
 @form(vec)
 locus __StdApiWaitRoom {
-    capacity { heap items of __StdApiRpcIngress; }
+    capacity { heap items of __StdApiRpcEntry; }
 }
 
 /// One accepted request: the pending table's record. state: 0 free,
@@ -896,10 +899,6 @@ locus __StdApiExposure {
         std::api::__rv_frame_close(f);
     }
     fn ingress(i: __StdApiRpcIngress) {
-        if self.wait_full && self.accepting && self.inflight >= self.bound {
-            self.wait_room.push(i);
-            return;
-        }
         let rid = self.next_rid;
         self.next_rid = rid + 1;
         let r = self.transport.frame(i.raw, i.correlation);
@@ -1017,6 +1016,25 @@ locus __StdApiExposure {
             return;
         }
         if self.inflight >= self.bound {
+            if self.wait_full {
+                // `on_full: wait` (in-process only): the call, admitted,
+                // waits for room in the order it came (`let_in`)
+                self.wait_room.push(
+                    __api_rpc_entry(
+                        rid,
+                        1,
+                        self.rows.receiver(m),
+                        m,
+                        0,
+                        i.correlation,
+                        false,
+                        body,
+                        who,
+                        __api_rpc_first(req),
+                    ),
+                );
+                return;
+            }
             self.refuse(
                 i.correlation,
                 rid,
@@ -1028,31 +1046,16 @@ locus __StdApiExposure {
             return;
         }
         let slot = self.rows.receiver(m);
-        if self.slot_state[slot] == 2 {
-            // The receiver was unavailable when last asked. It may be back
-            // (a restart lowers a failure's drain request and announces
-            // nothing): ask again, and the bus says at once whether anyone
-            // is there to answer.
-            self.probe_ok = true;
-            __ApiRpcHelloT <- __StdApiRpcHello {
-                key: self.key_of(slot),
-                exposure: self.id,
-                slot: slot,
-            } or self.probe_failed();
-            if !self.probe_ok {
-                self.refuse(
-                    i.correlation,
-                    rid,
-                    who,
-                    "unavailable",
-                    "the receiver of " + self.rows.name_of(m)
-                        + " is unavailable; the call did not run",
-                    "",
-                );
-                return;
-            }
-            self.slot_state[slot] = 0;
-            self.hello_sent[slot] = 1;
+        if !self.ready_slot(slot) {
+            self.refuse(
+                i.correlation,
+                rid,
+                who,
+                "unavailable",
+                "the receiver of " + self.rows.name_of(m) + " is unavailable; the call did not run",
+                "",
+            );
+            return;
         }
         self.inflight = self.inflight + 1;
         self.admit(
@@ -1147,21 +1150,41 @@ locus __StdApiExposure {
         }
     }
     /// `on_full: wait`: the oldest call waiting for room comes in, now
-    /// there is some, or is refused `shutting_down` once the exposure stops.
+    /// there is some, in the receiver's current generation, or is refused
+    /// (`shutting_down` once the exposure stops, `unavailable` while its
+    /// receiver is). It was framed and admitted when it came; this only
+    /// hands it on, as `pump` does a queued call.
     fn let_in() {
         while self.waiting_at < self.wait_room.len()
             && (self.inflight < self.bound || !self.accepting)
         {
-            let next = self.wait_room.get(self.waiting_at) or __StdApiRpcIngress {
-                exposure: 0,
-                correlation: 0,
-                raw: b"",
-            };
+            let mut e = self.wait_room.get(self.waiting_at) or __StdApiRpcEntry { };
             self.waiting_at = self.waiting_at + 1;
-            let wf = self.wait_full;
-            self.wait_full = false;
-            self.ingress(next);
-            self.wait_full = wf;
+            if !self.accepting {
+                self.refuse(
+                    e.correlation,
+                    e.rid,
+                    __api_rpc_entry_caller(e),
+                    "shutting_down",
+                    "the exposure is stopping; the call did not run",
+                    "",
+                );
+            } else if !self.ready_slot(e.slot) {
+                self.refuse(
+                    e.correlation,
+                    e.rid,
+                    __api_rpc_entry_caller(e),
+                    "unavailable",
+                    "the receiver of " + self.rows.name_of(e.member)
+                        + " is unavailable; the call did not run",
+                    "",
+                );
+            } else {
+                e.gen = self.slot_gen[e.slot];
+                self.inflight = self.inflight + 1;
+                self.admit(e);
+                self.pump(e.slot);
+            }
         }
         // the calls let in are dropped from the front once they are as
         // many as those still waiting, so the room holds at most about
@@ -1174,11 +1197,7 @@ locus __StdApiExposure {
             } else {
                 let mut i = self.waiting_at;
                 while i < n {
-                    let moved = self.wait_room.get(i) or __StdApiRpcIngress {
-                        exposure: 0,
-                        correlation: 0,
-                        raw: b"",
-                    };
+                    let moved = self.wait_room.get(i) or __StdApiRpcEntry { };
                     self.wait_room.set(i - self.waiting_at, moved) or discard;
                     i = i + 1;
                 }
@@ -1190,6 +1209,28 @@ locus __StdApiExposure {
             }
             self.waiting_at = 0;
         }
+    }
+    /// Whether a call can go to the receiver in `slot`. One that was
+    /// unavailable when last asked may be back (a restart lowers a
+    /// failure's drain request and announces nothing): ask again, and the
+    /// bus says at once whether anyone is there to answer. A call let in
+    /// from the waiting room asks as one arriving does.
+    fn ready_slot(slot: Int) -> Bool {
+        if self.slot_state[slot] != 2 {
+            return true;
+        }
+        self.probe_ok = true;
+        __ApiRpcHelloT <- __StdApiRpcHello {
+            key: self.key_of(slot),
+            exposure: self.id,
+            slot: slot,
+        } or self.probe_failed();
+        if !self.probe_ok {
+            return false;
+        }
+        self.slot_state[slot] = 0;
+        self.hello_sent[slot] = 1;
+        return true;
     }
     fn unavailable(k: Int) {
         let e = self.entries.get(k) or __StdApiRpcEntry { };

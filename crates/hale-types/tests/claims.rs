@@ -3402,3 +3402,45 @@ fn the_progress_forms_parse_and_name_their_groups() {
     let ds = diags(&line("Done <- j;", "x: require eventually(pending(topic Work at relay) == 0) under fair(relays) decreases tokens(topic Work);"));
     assert!(ds.iter().any(|d| d.contains("names group `relays`, which is never declared")), "{ds:#?}");
 }
+
+/// A downstream handoff's claim: a store served over
+/// `http::Rest` never reaches `std::http`. It held on 0.54.0; on 0.55.0
+/// the store's synthesized error reply reached `finish`, whose new
+/// `on_full: wait` room let a call in through `ingress`, and so every
+/// transport's `frame`, `http::Rest`'s parse included. The room holds
+/// admitted calls now, and letting one in frames nothing.
+#[test]
+fn a_served_receiver_does_not_reach_the_transports_framing() {
+    let src = r#"
+        type Card { id: Int; }
+        type Saved { ok: Bool; }
+        type Missing { why: String; }
+        locus CardStore {
+            fn save(c: Card) -> Saved fallible(Missing) {
+                if c.id < 0 { fail Missing { why: "no id" }; }
+                return Saved { ok: true };
+            }
+        }
+        api Cards { rpc CardStore::save; }
+        locus Tokens {
+            fn principal(token: String) -> std::api::Principal {
+                return std::api::Principal { mode: "bearer", name: "desk" };
+            }
+            fn refused() -> String { return "no such token"; }
+        }
+        group store_g = { CardStore };
+        group net_g = { std::http::* };
+        main locus App {
+            params {
+                store: CardStore = CardStore { };
+                tokens: Tokens = Tokens { };
+                web: api::Exposure = api::serve(Cards, http::Rest { bind: "127.0.0.1:0", codec: json, principals: self.tokens }, as: "cards", bound: 8, on_full: refuse);
+            }
+            claims { store_never_dials_http: forbid reaches(store_g, net_g); }
+        }
+        fn main() { App { }; }
+    "#;
+    let ds = diags(src);
+    assert!(!ds.iter().any(|m| m.contains("type error") || m.contains("missing field")), "the program checks: {ds:?}");
+    assert!(!ds.iter().any(|m| m.contains("store_never_dials_http")), "{ds:?}");
+}
