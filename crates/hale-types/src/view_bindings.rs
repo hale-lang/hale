@@ -1938,6 +1938,10 @@ struct AssignWrite {
     /// A list intrinsic's write under the local (`push(x.items, v)`),
     /// which replaces no one value a retire could name.
     list_call: bool,
+    /// The target has an index (`x.arr[i].s = v`), which a retire would
+    /// evaluate a second time, or replaces a whole bounded list, whose
+    /// slots lie inline: such a write copies first.
+    indexed_or_bounded: bool,
     /// The first field is laid out inline in the local (a fixed array of
     /// scalars, a bounded list): a write under it is the local's own.
     inline_first: bool,
@@ -2010,6 +2014,9 @@ struct SlotBind {
     place: String,
     index: SlotIndex,
     call: (u32, u32),
+    /// The list is reached through a locus below `self` (`self.child.xs`):
+    /// its elements are that locus's, in its arena.
+    through_locus: bool,
 }
 
 /// A bounded intrinsic called on a list under a local (`count(l.xs)`,
@@ -3118,8 +3125,8 @@ impl<'p, 'a> Walk<'p, 'a> {
                 self.record_hint[v] |= self.class(value) == Class::Record;
                 let before = self.insts.len();
                 self.bind_parts(v, Site::Node(id.0), &name.name, keys, parts, *span, true, place_rhs);
-                if let (Some((place, index, call)), true) = (slot, self.insts.len() > before) {
-                    self.slot_binds.push(SlotBind { inst: before, place, index, call });
+                if let (Some((place, index, call, through_locus)), true) = (slot, self.insts.len() > before) {
+                    self.slot_binds.push(SlotBind { inst: before, place, index, call, through_locus });
                 }
             }
             Stmt::LetTuple { names, value, id, span, .. } => {
@@ -3220,11 +3227,14 @@ impl<'p, 'a> Walk<'p, 'a> {
                                 Some(LValueSeg::Index(i)) => self.p.owns_block(self.views.place(i)),
                                 None => true,
                             };
+                            let indexed_or_bounded = target.tail.iter().any(|seg| matches!(seg, LValueSeg::Index(_)))
+                                || matches!(target.tail.last(), Some(LValueSeg::Field(f)) if self.p.resolves_bounded(self.views.place(f)));
                             self.assigns.push(AssignWrite {
                                 var: v,
                                 first,
                                 replaces_block,
                                 list_call: false,
+                                indexed_or_bounded,
                                 inline_first,
                                 depth: target.tail.len(),
                                 id: id.0,
@@ -4350,6 +4360,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                                 first: None,
                                 replaces_block: true,
                                 list_call: true,
+                                indexed_or_bounded: true,
                                 inline_first: false,
                                 depth: 1,
                                 id: lid.id.0,
@@ -4438,6 +4449,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             // blocks the write in place may leave behind
             replaces_block: true,
             list_call: true,
+            indexed_or_bounded: true,
             inline_first,
             depth: fields.len(),
             id: root.id.0,
@@ -4459,7 +4471,7 @@ impl<'p, 'a> Walk<'p, 'a> {
 
     /// `at(<place>, <index>)`, or it with an `or`: the bounded list's
     /// place (under `self` or a local), the index, and the call's span.
-    fn slot_read(&self, e: &Expr) -> Option<(String, SlotIndex, (u32, u32))> {
+    fn slot_read(&self, e: &Expr) -> Option<(String, SlotIndex, (u32, u32), bool)> {
         let call = match e {
             Expr::Or { inner, .. } => inner.as_ref(),
             other => other,
@@ -4472,7 +4484,16 @@ impl<'p, 'a> Walk<'p, 'a> {
             return None;
         }
         let place = self.place_of(&args[0]).filter(|p| p.starts_with("self.") || p.starts_with('@'))?;
-        Some((place, self.slot_index(&args[1])?, (span.start.0, span.end.0)))
+        // whether a locus stands between `self` and the list
+        let mut through_locus = false;
+        let mut cur = &args[0];
+        while let Expr::Field { receiver, .. } = cur {
+            if !matches!(receiver.as_ref(), Expr::KwSelf(_)) && self.class(receiver).surely_handle() {
+                through_locus = true;
+            }
+            cur = receiver;
+        }
+        Some((place, self.slot_index(&args[1])?, (span.start.0, span.end.0), through_locus))
     }
 
     /// What a store is handed: a local, a literal (its key fields'
@@ -5306,12 +5327,16 @@ impl<'p, 'a> Walk<'p, 'a> {
             return false;
         }
         let mut kind: Option<(&str, Option<&SlotIndex>)> = None;
+        let mut through_locus = false;
         for &i in &self.vars[v] {
             let inst = &self.insts[i];
             let mut places = at_places(&inst.keys);
             let (Some(p), None) = (places.next(), places.next()) else { return false };
             let this = match self.slot_binds.iter().find(|b| b.inst == i) {
-                Some(b) if b.place == p && part_markers(&inst.keys).next().is_none() => (p, Some(&b.index)),
+                Some(b) if b.place == p && part_markers(&inst.keys).next().is_none() => {
+                    through_locus |= b.through_locus;
+                    (p, Some(&b.index))
+                }
                 None if inst.place_rhs && p.starts_with("self.") => (p, None),
                 _ => return false,
             };
@@ -5339,7 +5364,11 @@ impl<'p, 'a> Walk<'p, 'a> {
         // loses nothing and stays in place.
         let frame_list = root.is_some_and(|r| !self.handle_only[r]);
         if slot.is_some() && !frame_list && w.replaces_block {
-            if root.is_some() || w.list_call {
+            // In place only where the retire is exact: a list under self
+            // through records alone (its elements in self's arena), a
+            // target with no index (evaluated once), a field that is no
+            // bounded list (stored inline). Anything else copies first.
+            if root.is_some() || w.list_call || w.indexed_or_bounded || through_locus {
                 return false;
             }
             *retire = true;
@@ -5695,6 +5724,39 @@ pub(crate) mod tests {
         "#;
         let fs = found(scalar);
         assert_eq!((fs.cow_writes.len(), fs.retire_writes.len()), (0, 0), "an Int write stays in place and replaces no block");
+        // Where a retire in place would not be exact, the write copies
+        // first (#2548 review): a whole bounded field (its slots inline),
+        // an indexed target (its index evaluated once), a list reached
+        // through a child locus (its elements in that locus's arena).
+        let copies_first = |body: &str, what: &str| {
+            let src = format!(
+                r#"
+                type In {{ s: String = ""; }}
+                type Row {{ s: String = ""; tags: bounded[String; 2]; arr: [In; 2] = [In {{ }}, In {{ }}]; }}
+                locus Child {{ params {{ rows: bounded[Row; 4]; }} }}
+                locus H {{
+                    params {{ rows: bounded[Row; 4]; child: Child = Child {{ }}; }}
+                    fn pick() -> Int {{ println("pick"); return 0; }}
+                    fn touch() {{ {body} }}
+                }}
+                fn main() {{ let h = H {{ }}; h.touch(); }}
+                "#
+            );
+            let f = found(&src);
+            assert_eq!((f.cow_writes.len(), f.retire_writes.len()), (1, 0), "{what}");
+        };
+        copies_first(
+            "let mut x = self.rows.at(0) or Row { }; x.tags = []; self.rows.set(0, x) or discard;",
+            "a whole bounded field",
+        );
+        copies_first(
+            "let mut x = self.rows.at(0) or Row { }; x.arr[self.pick()].s = \"\"; self.rows.set(0, x) or discard;",
+            "an indexed target",
+        );
+        copies_first(
+            "let mut x = self.child.rows.at(0) or Row { }; x.s = \"v\"; self.child.rows.set(0, x) or discard;",
+            "a list through a child locus",
+        );
     }
 
     /// GH #1918: a list the frame holds owns its elements, so a `push` or
