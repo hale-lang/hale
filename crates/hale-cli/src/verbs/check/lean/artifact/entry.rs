@@ -32,7 +32,11 @@ const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Cou
 const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
-const WASM_ENTRY: &str = include_str!("../../../../../../../lean/Verification/WasmEntry.lean");
+const WASM_ENTRY: &str = concat!(
+    include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+);
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
 

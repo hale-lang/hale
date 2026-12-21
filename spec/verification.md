@@ -2885,7 +2885,7 @@ fixture across a list of target CPUs.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
-  `WasmEntry.lean` resolves private entries through a unique linker
+  `WasmModule.lean` resolves private entries through a unique linker
   function-name map, rejects a public export of that name, and checks
   the full arena-first signature and body. Private symbol identity
   depends on retained, trustworthy names. Public entry resolution uses
