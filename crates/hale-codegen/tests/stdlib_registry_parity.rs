@@ -312,6 +312,7 @@ fn declared_names() -> BTreeSet<&'static str> {
         .chain(hale_stdlib::TCP_LISTENER_SOURCE.lines())
         .chain(hale_stdlib::OBSERVE_SOURCE.lines())
         .chain(hale_stdlib::API_CLIENT_SOURCE.lines())
+        .chain(hale_stdlib::API_INTRA_CLIENT_SOURCE.lines())
         .chain(hale_stdlib::HTTP_READ_SOURCE.lines())
         .chain(hale_stdlib::SHA256_SOURCE.lines())
         .chain(hale_stdlib::PQC_SOURCE.lines())

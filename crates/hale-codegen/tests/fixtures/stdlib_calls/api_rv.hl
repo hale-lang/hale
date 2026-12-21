@@ -1,0 +1,15 @@
+// Build-only call fixture (F.40 phase 4, S0): the in-process transport's
+// rendezvous (`std::api::__rv_*`, GH #2534), which `api_rpc.hl` and
+// `api_intra_client.hl` call. Never run; `stdlib_call_fixtures` builds it
+// to IR.
+
+fn main() {
+    let c = std::api::__rv_open();
+    std::api::__rv_name("a", c);
+    let found = std::api::__rv_lookup("a");
+    let started = std::api::__rv_start(c);
+    std::api::__rv_put(c, "answer");
+    let waited = std::api::__rv_wait(c, 0);
+    let text = std::api::__rv_take(c);
+    println(found, started, waited, text);
+}

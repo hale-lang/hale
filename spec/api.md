@@ -607,8 +607,9 @@ that held one):
    receiver as a param".
 4. **A bound type is one the rows name.** "serve of \`Public\`:
    \`receivers:\` binds \`Ledger\`, which no row of \`Public\` names".
-5. **A serve site states its queue.** `bound:` and `on_full: refuse`
-   are required: "serve of \`Public\` as \`public\`: a serve site states
+5. **A serve site states its queue.** `bound:` and `on_full:` are
+   required (`refuse`; or `wait` over `intra_process::Rpc`, § The
+   in-process transport): "serve of \`Public\` as \`public\`: a serve site states
    \`bound:\`, the requests it holds accepted and not yet answered, and
    \`on_full: refuse\`, the one policy for a request".
 
@@ -872,6 +873,131 @@ admin: api::Exposure = api::serve(Admin, unix::Rpc { path: "/run/desk/admin.sock
   are stopped before the exposure's shutdown can write to them, so a
   caller with a request in flight sees the connection end, which is the
   transport failure outcome, never a refusal: `stop()` is the orderly path.
+
+### The in-process transport
+
+**`intra_process::Rpc`** (`std::api::intra_process::Rpc`, GH #2534) serves a
+surface to the program that holds it, and **`intra_process::Client`** calls
+it. One locus owns a thing (a database connection, a file, a device); loci
+that come and go ask it for work and carry on with the answer, and the
+exposure takes one call per receiver at a time, in the order accepted, as
+every exposure does. A topic tells; a surface asks.
+
+```hale,fragment
+locus Database { fn run(w: Work) -> Answer fallible(DbError) { … } }
+
+api DatabaseApi { rpc Database::run; }
+
+locus Server {
+    params {
+        db: Database = Database { };
+        api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "db", bound: 64, on_full: wait);
+    }
+}
+
+locus Request {
+    params { db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: "db", timeout: 2s }); }
+    run() {
+        match self.db.database_run(Work { … }) {
+            DatabaseApiDatabaseRunOutcome::Result(a) -> …,
+            DatabaseApiDatabaseRunOutcome::Refusal(r) -> …,   // did not run
+            DatabaseApiDatabaseRunOutcome::Lost(why) -> …,    // may have run
+            …
+        }
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; front: Front = Front { }; }
+    placement { server: cooperative(pool = db) where async_io; }
+}
+```
+
+There is no listener, no port and no socket, and nothing outside the
+process can reach the exposure. Admission, the queue, the receiver's
+generations and the outcomes are every exposure's (§ The runtime
+boundaries, § Receiver failure and generations). What differs is below.
+
+**The transport.** `intra_process::Rpc` takes one field, `roles:`, the role
+source a surface whose rows write `requires` needs, as over the Unix
+transport; the compiler adds its `name`, the exposure's `as:`. A call's
+caller is the principal `{mode: "intra_process", name: <as>}`. The
+exposure runs where its holder runs, as every exposure does, and a call is
+handed to it over the bus. A call's payload and its answer's body are the
+Unix transport's JSON, carried in memory.
+
+**The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
+the `as:` of an exposure the program serves over `intra_process::Rpc`, a
+literal, and `timeout` a `Duration`, none when it is left out. A client of
+an exposure the program does not serve so is refused: "client of
+\`DatabaseApi\`: no exposure \`dbb\` serves it over \`intra_process::Rpc\` in
+this program; \`exposure:\` is the \`as:\` of one". Its methods are every
+client's (§ Calling a surface), with the class `client(<Surface>)`.
+
+**Waiting.** A caller waits for its answer as a `recv` does: it parks its
+coroutine on an `async_io` pool and holds its thread anywhere else. The
+answer wakes it, never a timer. A caller that holds its thread runs the
+failures other threads post to it while it waits, as the runtime's other
+waits do (spec/runtime.md), so an owner that asks its own child, and
+absorbs the child's violation, is answered.
+
+**`on_full: wait`** is this transport's alone: at the bound, a call waits
+for room, in the order it came, as it waits for its answer; under any
+other transport it is refused ("\`on_full: wait\` makes a caller wait for
+room, and a caller outside the program cannot be made to; write
+\`on_full: refuse\`, or serve it over \`intra_process::Rpc\`").
+
+**`timeout:`** bounds a call from the moment it is made, the wait for room
+included. A call is *waiting* (for room, or queued), *started* (the
+receiver has begun it) or *answered*, and the caller and the receiver's
+thread decide between waiting and started by one compare under a lock,
+so a timeout and a start that race have one winner, and the caller is told
+which:
+
+- the time passed while the call waited: `Refusal`, kind `unavailable`,
+  reason `timeout: the call did not run`. The receiver refuses it if it is
+  handed over later, so it never runs.
+- it passed once the call had started: `Lost("timeout: …")`. The handler
+  runs to its end and its answer is dropped. Nothing is cancelled (§ The
+  request lifecycle).
+
+**Outcomes** are § Outcomes':
+
+| what happened | the caller reads | the handler ran |
+|---|---|---|
+| it returned, or failed with its own error | `Result`, `HandlerError` | yes |
+| it failed with `ClosureViolation` | `ServerError` | in part, perhaps |
+| the receiver failed, drained or was replaced before the call started; the time passed while it waited | `Refusal`, `unavailable` | no |
+| the exposure was stopping | `Refusal`, `shutting_down` | no |
+| the bound was reached, under `on_full: refuse` | `Refusal`, `full` | no |
+| the time passed once it had started; a shutdown abandoned it | `Lost` | perhaps |
+
+**No calls wait for one another, and the check says so.** Code that asks
+and waits keeps what it holds until it is answered: the exposure and the
+receiver whose handler it runs in, and its thread when that thread waits
+by stopping (main, a pinned thread, a classic pool; a caller on an
+`async_io` pool parks and holds none). A call needs the exposure it names,
+every receiver the exposure binds, and the stopping threads the exposure
+and its receivers run on, the caller's own included, since a call is
+handed over and never runs inline. `hale check` orders everything held
+before everything needed, over every place a client is called (the call
+graph, an interface call reaching every body of the name, lifecycle hooks
+included) and every thread placement puts its locus on, and refuses an
+order with a ring, naming each step: "in-process calls can wait for each
+other: \`App::run\` holds main while it asks \`stored\`, which needs main.
+…". Refused, for example:
+
+- main's `run()` asks an exposure that runs on main;
+- `orders` asks `stock`, and `stock` asks `orders`, whoever started either;
+- a handler on a classic pool asks an exposure whose receiver runs there.
+
+It is judged over every path, so a program whose calls would never in fact
+overlap is refused as well. Failure handling is kept out of every ring by a
+rule instead: code an `on_failure` reaches, and code a role source of an
+in-process exposure reaches, makes no in-process call ("\`Boss::on_failure\`
+is an \`on_failure\`, and it reaches a call of \`Stored\` over
+\`intra_process::Client\`: …"). A publish that waits for room (`or wait`) is
+not an ask and is not ordered.
 
 ### The HTTP transport
 
@@ -3713,7 +3839,7 @@ the params of its holder. The **surface** is one the program consumes
 (§ Imported surfaces) or a Hale surface whose rows the program declares
 and another program serves; a surface an imported seed declares is named
 by its path under the alias (`lib::Svc`), as at a serve site. The
-**transport** is a literal of one of two loci of `std::api`:
+**transport** is a literal of one of three loci of `std::api`:
 
 - `http::Client { base, principals, ca_file }`: `base` is
   `http://host:port` (a path prefix allowed; `https://` as `std::http`
@@ -3742,6 +3868,10 @@ by its path under the alias (`lib::Svc`), as at a serve site. The
   digest in `params._meta["hale/digest"]` and the header; an imported
   row's is its `wire:`. An endpoint that ends the session (`404`) loses
   that call, and the next opens another.
+
+- `intra_process::Client { exposure, timeout }`: an exposure this program
+  serves over `intra_process::Rpc`, by its `as:`, and how long a call may
+  take (§ The in-process transport).
 
 A surface imported from MCP is not called over `http::Client`, nor one
 imported from OpenAPI over `mcp::Client`, nor, over `mcp::Client`, a Hale
@@ -4188,6 +4318,13 @@ values).
   connection): the rpcs are carried (§ Rpcs on a hub), but the hub's
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
+- **The rest of the in-process transport** (GH #2534, the design in draft
+  PR #2536): a call made on its receiver's own thread running inline, the
+  exposure placed with its receivers, an `api::Address` a client is handed
+  in place of a name, a list of receivers of one type, outcomes as a set
+  a `seam` can route, and a claim following a call through to the handler
+  it reaches (until then a claim sees the class `client(<Surface>)` and
+  not the handler's own effects).
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

@@ -664,7 +664,9 @@ locus __StdApiExposure {
         // GH #2534: `on_full: wait` (in-process only): at the bound a call
         // waits here, in the order it came, for a call to finish
         wait_full: Bool = false;
-        waiting: __StdApiWaitRoom = __StdApiWaitRoom { };
+        // (a name of its own: the cross-pool backstop checks every field of
+        // a name some store fills from elsewhere, io_tcp_serve's `waiting`)
+        wait_room: __StdApiWaitRoom = __StdApiWaitRoom { };
         waiting_at: Int = 0;
         // the listener's address, as the description states it: the one
         // it was bound to (`host:<bound port>`, a Unix path)
@@ -886,7 +888,7 @@ locus __StdApiExposure {
     }
     fn on_ingress(i: __StdApiRpcIngress) {
         if self.wait_full && self.accepting && self.inflight >= self.bound {
-            self.waiting.push(i);
+            self.wait_room.push(i);
             return;
         }
         let rid = self.next_rid;
@@ -1129,16 +1131,22 @@ locus __StdApiExposure {
     /// `on_full: wait`: the oldest call waiting for room comes in, now
     /// there is some, or is refused `shutting_down` once the exposure stops.
     fn let_in() {
-        while self.waiting_at < self.waiting.len() && (self.inflight < self.bound || !self.accepting) {
-            let next = self.waiting.get(self.waiting_at) or __StdApiRpcIngress { exposure: 0, correlation: 0, raw: b"" };
+        while self.waiting_at < self.wait_room.len()
+            && (self.inflight < self.bound || !self.accepting)
+        {
+            let next = self.wait_room.get(self.waiting_at) or __StdApiRpcIngress {
+                exposure: 0,
+                correlation: 0,
+                raw: b"",
+            };
             self.waiting_at = self.waiting_at + 1;
             let wf = self.wait_full;
             self.wait_full = false;
             self.on_ingress(next);
             self.wait_full = wf;
         }
-        if self.waiting_at > 0 && self.waiting_at == self.waiting.len() {
-            self.waiting.clear();
+        if self.waiting_at > 0 && self.waiting_at == self.wait_room.len() {
+            self.wait_room.clear();
             self.waiting_at = 0;
         }
     }
@@ -1762,7 +1770,13 @@ locus __StdApiIntraRpc {
             digest: __api_field(text, "\t", 2),
             correlation: correlation,
             credential: "",
-            peer: std::api::Principal { mode: "intra_process", name: self.name, uid: 0, gid: 0, pid: 0 },
+            peer: std::api::Principal {
+                mode: "intra_process",
+                name: self.name,
+                uid: 0,
+                gid: 0,
+                pid: 0,
+            },
             reason: "",
         };
     }
@@ -1778,7 +1792,10 @@ locus __StdApiIntraRpc {
     // wait): the caller is told it was lost, which it may have run. A call
     // that has its answer keeps it: only the first word counts.
     fn close_connection(correlation: Int) {
-        std::api::__rv_put(correlation, "4\t\t\t\t\tthe call was abandoned before it answered; it may have run");
+        std::api::__rv_put(
+            correlation,
+            "4\t\t\t\t\tthe call was abandoned before it answered; it may have run",
+        );
     }
     fn stop_listening() {
         std::api::__rv_name(self.name, 0);
@@ -1793,7 +1810,9 @@ fn __api_intra_answer(outcome: std::api::Outcome) -> String {
     let mut a = "";
     match outcome {
         __StdApiOutcome::Result(b) -> { a = "0\t\t\t\t\t" + b; },
-        __StdApiOutcome::HandlerError(b, c) -> { a = "1\t" + __api_error_class_word(c) + "\t\t\t\t" + b; },
+        __StdApiOutcome::HandlerError(b, c) -> {
+            a = "1\t" + __api_error_class_word(c) + "\t\t\t\t" + b;
+        },
         __StdApiOutcome::Refusal(k, r, x) -> {
             a = "2\t\t" + k + "\t" + std::str::replace(r, "\t", " ") + "\t" + x + "\t";
         },

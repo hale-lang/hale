@@ -33,7 +33,8 @@ locus __StdApiIntraClient {
             return __StdApiClientRaw {
                 outcome: 2,
                 kind: "unavailable",
-                reason: "no exposure " + self.exposure + " serves in this program; the call did not run",
+                reason: "no exposure " + self.exposure
+                    + " serves in this program; the call did not run",
             };
         }
         let c = std::api::__rv_open();

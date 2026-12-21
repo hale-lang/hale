@@ -26,7 +26,13 @@ api Stored { rpc Store::run_one; rpc Store::count; }
 locus Server {
     params {
         store: Store = Store { };
-        api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 1, on_full: wait);
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 1,
+            on_full: wait
+        );
     }
 }
 
@@ -39,15 +45,26 @@ topic Done { payload: Seen; subject: "done"; }
 locus Asker {
     params {
         go: Go = Go { key: 0, ms: 0, timeout_ms: 0 };
-        db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 2s });
-        quick: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 50ms });
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 2s },
+        );
+        quick: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 50ms },
+        );
     }
     bus { publish Done; }
     run() {
         let w = Work { key: self.go.key, ms: self.go.ms };
-        let o = if self.go.timeout_ms > 0 { self.quick.store_run_one(w) } else { self.db.store_run_one(w) };
+        let o = if self.go.timeout_ms > 0 {
+            self.quick.store_run_one(w)
+        } else {
+            self.db.store_run_one(w)
+        };
         let what = match o {
-            StoredStoreRunOneOutcome::Result(a) -> "result " + to_string(a.value) + " inside " + to_string(a.inside),
+            StoredStoreRunOneOutcome::Result(a) -> "result " + to_string(a.value) + " inside "
+                + to_string(a.inside),
             StoredStoreRunOneOutcome::HandlerError(e) -> "error " + e.why,
             StoredStoreRunOneOutcome::Refusal(r) -> "refused " + r.kind + ": " + r.reason,
             StoredStoreRunOneOutcome::ServerError -> "server error",
@@ -95,7 +112,11 @@ main locus App {
         }
         let e = self.ask.store_run_one(Work { key: 7 });
         match e {
-            StoredStoreRunOneOutcome::HandlerError(x) -> std::test::assert_eq_str(x.why, "seven", "the owner's error, typed"),
+            StoredStoreRunOneOutcome::HandlerError(x) -> std::test::assert_eq_str(
+                x.why,
+                "seven",
+                "the owner's error, typed",
+            ),
             _ -> std::test::assert(false, "the handler's error comes back as one"),
         }
         // the bound is 1 and calls wait for room: three callers, one at a time
@@ -107,24 +128,46 @@ main locus App {
         Start <- Go { key: 5, ms: 0, timeout_ms: 50 };
         let mut i = 0;
         while i < 300 && self.log.n < 4 { std::time::sleep(10ms); i = i + 1; }
-        std::test::assert_eq_str(self.log.lines[1], "result 2 inside 1", "one call inside the owner at a time");
-        std::test::assert_eq_str(self.log.lines[2], "result 4 inside 1", "the second waited for room");
+        std::test::assert_eq_str(
+            self.log.lines[1],
+            "result 2 inside 1",
+            "one call inside the owner at a time",
+        );
+        std::test::assert_eq_str(
+            self.log.lines[2],
+            "result 4 inside 1",
+            "the second waited for room",
+        );
         std::test::assert_eq_str(self.log.lines[3], "result 6 inside 1", "and the third");
-        std::test::assert(std::str::starts_with(self.log.lines[5], "refused unavailable: timeout"), "a call whose time ran out while it waited did not run: " + self.log.lines[5]);
+        std::test::assert(
+            std::str::starts_with(self.log.lines[5], "refused unavailable: timeout"),
+            "a call whose time ran out while it waited did not run: " + self.log.lines[5],
+        );
         let c = self.ask.store_count(Work { key: 0 });
         match c {
-            StoredStoreCountOutcome::Result(r) -> std::test::assert_eq_int(r.value, 5, "the timed-out call never ran (5 calls: 4, 7, 1, 2, 3)"),
+            StoredStoreCountOutcome::Result(r) -> std::test::assert_eq_int(
+                r.value,
+                5,
+                "the timed-out call never ran (5 calls: 4, 7, 1, 2, 3)",
+            ),
             _ -> std::test::assert(false, "count answers"),
         }
         // a caller whose time ends after the owner began: lost, as it may have run
         Start <- Go { key: 6, ms: 200, timeout_ms: 50 };
         i = 0;
         while i < 300 && self.log.n < 5 { std::time::sleep(10ms); i = i + 1; }
-        std::test::assert(std::str::starts_with(self.log.lines[6], "lost timeout"), "a call that started runs on and is lost to its caller: " + self.log.lines[6]);
+        std::test::assert(
+            std::str::starts_with(self.log.lines[6], "lost timeout"),
+            "a call that started runs on and is lost to its caller: " + self.log.lines[6],
+        );
         std::time::sleep(250ms);
         let d = self.ask.store_count(Work { key: 0 });
         match d {
-            StoredStoreCountOutcome::Result(r) -> std::test::assert_eq_int(r.value, 6, "and it did run: 4, 7, 1, 2, 3 and 6"),
+            StoredStoreCountOutcome::Result(r) -> std::test::assert_eq_int(
+                r.value,
+                6,
+                "and it did run: 4, 7, 1, 2, 3 and 6",
+            ),
             _ -> std::test::assert(false, "count answers"),
         }
     }

@@ -181,3 +181,40 @@ fn on_full_wait_over_a_socket_is_refused() {
     let ds = diags_for(&src);
     assert!(ds.iter().any(|m| m.contains("`on_full: wait` makes a caller wait for room")), "{ds:?}");
 }
+
+/// A handler on a classic pool asks an exposure whose receiver runs on that
+/// pool: refused. The handler holds the pool's thread while it waits, and
+/// the call needs that thread.
+#[test]
+fn a_classic_pool_asking_its_own_pool_is_refused() {
+    let src = format!(
+        r#"{SURFACE}
+        topic Kick {{ payload: Work; subject: "kick"; }}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        locus Worker {{
+            params {{ db: api::Client = api::client(Stored, intra_process::Client {{ exposure: "stored" }}); }}
+            bus {{ subscribe Kick as on_kick; }}
+            fn on_kick(w: Work) {{ let a = self.db.store_run_one(w); }}
+        }}
+        main locus App {{
+            params {{ server: Server = Server {{ }}; worker: Worker = Worker {{ }}; }}
+            placement {{
+                server: cooperative(pool = work);
+                worker: cooperative(pool = work);
+            }}
+            bus {{ publish Kick; }}
+            run() {{ Kick <- Work {{ key: 1 }}; }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&src);
+    let r = rings(&ds);
+    assert_eq!(r.len(), 1, "{ds:?}");
+    assert!(r[0].contains("`Worker::on_kick` holds pool `work`") || r[0].contains("Worker::on_kick"), "{}", r[0]);
+}

@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#24186f1d
+== crates/hale-stdlib/hl/api_rpc.hl#1b520a66
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -8622,6 +8622,21 @@ row	App@literal1.plain	Plain	main	default
 row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
+
+== tests/hale/api/intra_process_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.callers	Callers	pool:edge	entry	off owner
+row	App@literal1.log	Log	pool:edge	entry	off owner
+dynamic	Asker	on pool:edge	in the seed
+-- App@literal1.ask	__ApiClient_Stored
+row	~	__ApiClient_Stored	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.store	Store	pool:db	inherited
 
 == tests/hale/api/lifecycle_test.hl
 root	App
