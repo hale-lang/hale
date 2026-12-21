@@ -1624,7 +1624,7 @@ fn binds_to_its_compiler(cflags: &[String]) -> bool {
 /// process: the runtime-object key of an object that
 /// [`binds_to_its_compiler`]. A clang that cannot be run answers the
 /// empty string, and the compile that follows reports it.
-fn host_clang_identity() -> &'static str {
+pub fn host_clang_identity() -> &'static str {
     static IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     IDENTITY.get_or_init(|| {
         Command::new("clang")
@@ -1814,6 +1814,32 @@ pub fn build_resolved(
     output_path: &Path,
     options: &BuildOptions,
 ) -> Result<(), CodegenError> {
+    build_resolved_with_tools(resolved, output_path, options).map(|_| ())
+}
+
+/// The effective settings of the emitted code, including target defaults
+/// and any suppression of LTO. Only the CLI persists this information.
+pub struct BuildTools {
+    pub llvm: (u32, u32, u32),
+    pub triple: String,
+    pub cpu: String,
+    pub lto: LtoMode,
+    pub link: LinkTools,
+}
+
+pub enum LinkTools {
+    Unlinked,
+    Native { lld: bool },
+    Wasm { clang: String, clang_version: String, linker: String },
+    Zig { version: String },
+}
+
+/// Like [`build_resolved`], returning the tools chosen at the link site.
+pub fn build_resolved_with_tools(
+    resolved: &LoweringView,
+    output_path: &Path,
+    options: &BuildOptions,
+) -> Result<BuildTools, CodegenError> {
     // Every refusal names things as the author wrote them: lowering works
     // over the merged program, where an imported seed's declaration is
     // `__lib_<alias>_…` and a Hale-source stdlib one `__std_…` /
@@ -1828,7 +1854,7 @@ fn build_resolved_lowered(
     resolved: &LoweringView,
     output_path: &Path,
     options: &BuildOptions,
-) -> Result<(), CodegenError> {
+) -> Result<BuildTools, CodegenError> {
     // The view's cells are its effective target's: lowering for another
     // class would emit what that target's cells never selected.
     if hale_types::capability::TargetClass::of(&options.target.spec()) != Some(resolved.cells.class) {
@@ -2515,8 +2541,15 @@ fn build_resolved_lowered(
     // GH #2111 strict mode: lowering is done; what it typed without the
     // checker's row refuses the build before anything is emitted.
     cx.refuse_missing_rows()?;
+    let mut tools = BuildTools {
+        llvm: inkwell::support::get_llvm_version(),
+        triple: triple.as_str().to_string_lossy().into_owned(),
+        cpu: cpu.clone(),
+        lto: LtoMode::Off,
+        link: LinkTools::Unlinked,
+    };
     if options.lower_only {
-        return Ok(());
+        return Ok(tools);
     }
 
     // Debug info must be finalized before the module is verified /
@@ -2665,6 +2698,7 @@ fn build_resolved_lowered(
         requested_lto
     };
     let lto_active = lto_kind != LtoMode::Off;
+    tools.lto = lto_kind;
 
     // Every intermediate and the binary itself get a name no
     // other build can share, even one writing the SAME `output_path`
@@ -2936,7 +2970,8 @@ fn build_resolved_lowered(
             // The object is the build's own intermediate either way —
             // a failed link must not leave it looking like a result.
             let _ = std::fs::remove_file(&obj_path);
-            return publish_output(linked, &out_tmp, output_path);
+            tools.link = publish_output(linked, &out_tmp, output_path)?;
+            return Ok(tools);
         }
         if obj_path != output_path {
             std::fs::rename(&obj_path, output_path).map_err(|e| {
@@ -2946,7 +2981,7 @@ fn build_resolved_lowered(
                 ))
             })?;
         }
-        return Ok(());
+        return Ok(tools);
     }
 
     if is_wasm {
@@ -2987,7 +3022,7 @@ fn build_resolved_lowered(
                     .to_string(),
             ));
         }
-        link_wasm(
+        tools.link = link_wasm(
             &runtime_cache_dir(options),
             &obj_path,
             output_path,
@@ -2999,7 +3034,7 @@ fn build_resolved_lowered(
             module_references_monocypher(&cx.module),
         )?;
         let _ = std::fs::remove_file(&obj_path);
-        return Ok(());
+        return Ok(tools);
     }
 
     // The lotus runtime C (lotus_arena.c is ~13k lines) used to be
@@ -3267,6 +3302,7 @@ fn build_resolved_lowered(
         .args(&ed25519_objs)
         .args(&pqc_objs)
         .args(&slhdsa_objs);
+    let lld = lto_active || (!target_spec.is_macos() && !options.no_lld && lld_on_path());
     if lto_active {
         // Full-LTO link: -flto pulls the Hale bitcode + the runtime
         // bitcode TUs through the LTO backend at -O3, inlining the arena
@@ -3280,16 +3316,14 @@ fn build_resolved_lowered(
             } else {
                 "-flto"
             })
-            .arg("-O3")
-            .arg("-fuse-ld=lld");
+            .arg("-O3");
     } else {
         clang.arg("-O2");
-        // Non-LTO: prefer lld when installed (see lld_available).
-        // The LTO branch above already requires lld.
-        if !target_spec.is_macos() && !options.no_lld && lld_on_path() {
-            clang.arg("-fuse-ld=lld");
-        }
     }
+    if lld {
+        clang.arg("-fuse-ld=lld");
+    }
+    tools.link = LinkTools::Native { lld };
     // Form K5: SHM ring uses shm_open / shm_unlink which on Linux live in
     // librt. On macOS POSIX shm is in libc and there is NO librt — `-lrt`
     // would be a hard "library 'rt' not found" at link. Link it on Linux
@@ -3484,7 +3518,8 @@ fn build_resolved_lowered(
             }))
         }
     });
-    publish_output(linked, &out_tmp, output_path)
+    publish_output(linked, &out_tmp, output_path)?;
+    Ok(tools)
 }
 
 /// Whether a macOS link's stderr says the linker could not read the SDK
@@ -3560,22 +3595,22 @@ fn build_tmp_sibling(output_path: &Path, tag: &str, ext: &str) -> PathBuf {
 /// file over it: a concurrent build, or a running copy of the old
 /// binary, never sees a half-written file. A failed link leaves nothing
 /// behind under either name.
-fn publish_output(
-    linked: Result<(), CodegenError>,
+fn publish_output<T>(
+    linked: Result<T, CodegenError>,
     out_tmp: &Path,
     output_path: &Path,
-) -> Result<(), CodegenError> {
-    if let Err(e) = linked {
+) -> Result<T, CodegenError> {
+    let result = linked.inspect_err(|_| {
         let _ = std::fs::remove_file(out_tmp);
-        return Err(e);
-    }
+    })?;
     std::fs::rename(out_tmp, output_path).map_err(|e| {
         let _ = std::fs::remove_file(out_tmp);
         CodegenError::Link(format!(
             "move the linked binary to {}: {e}",
             output_path.display()
         ))
-    })
+    })?;
+    Ok(result)
 }
 
 /// The lotus runtime C source, bundled at compile time so the
@@ -3790,7 +3825,7 @@ fn link_cross(
     ts_call_span: Option<hale_syntax::Span>,
     options: &BuildOptions,
     prefetch_disabled: bool,
-) -> Result<(), CodegenError> {
+) -> Result<LinkTools, CodegenError> {
     let (cc, cc_version) = cross_cc(target, options)?;
     let sysroot = target_sysroot(target, options)?;
 
@@ -3905,7 +3940,7 @@ fn link_cross(
             target.triple
         )));
     }
-    Ok(())
+    Ok(LinkTools::Zig { version: cc_version })
 }
 
 fn resolve_tool(base: &str) -> String {
@@ -3998,7 +4033,7 @@ fn link_wasm(
     // BLAKE2b, Argon2id, X25519): its units are compiled for wasm32 and
     // linked (they call no libc but the bundled `malloc` / `free`).
     monocypher: bool,
-) -> Result<(), CodegenError> {
+) -> Result<LinkTools, CodegenError> {
     let mkerr = |m: String| CodegenError::Link(m);
     // Unique temp dir for the staged runtime sources.
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -4184,7 +4219,7 @@ fn link_wasm(
     let loader = WASM_JS_LOADER.replace("__WASM_FILE__", wasm_name);
     std::fs::write(&loader_path, loader)
         .map_err(|e| mkerr(format!("write JS loader: {e}")))?;
-    Ok(())
+    Ok(LinkTools::Wasm { clang, clang_version: clang_identity, linker: wasm_ld })
 }
 
 /// JS loader template emitted beside a wasm build (`__WASM_FILE__` is

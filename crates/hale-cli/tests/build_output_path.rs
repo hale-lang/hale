@@ -84,8 +84,8 @@ fn native_binary_lands_at_exactly_the_path_and_runs() {
     assert!(out.is_file(), "no binary at {}: {text}", out.display());
     assert_eq!(
         s.listing(),
-        ["out/seeds/app.v1", "src/app.hl"],
-        "the source directory must stay as it was; only the named path is new"
+        ["out/seeds/app.v1", "out/seeds/app.v1.build.json", "src/app.hl"],
+        "only the named binary and its build record may be added"
     );
     let ran = Command::new(&out).status().expect("run the built binary");
     assert!(ran.success());
@@ -99,7 +99,7 @@ fn a_directory_target_builds_into_the_named_path_not_inside_itself() {
     let out = s.0.join("bin/named");
     let (text, code) = hale(&["build".as_ref(), dir.as_ref(), "--out".as_ref(), out.as_ref()]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(s.listing(), ["bin/named", "src/app.hl"], "{text}");
+    assert_eq!(s.listing(), ["bin/named", "bin/named.build.json", "src/app.hl"], "{text}");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn without_o_the_binary_still_lands_beside_the_source() {
     let src = s.source();
     let (text, code) = hale(&["build".as_ref(), src.as_ref()]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(s.listing(), ["src/app", "src/app.hl"], "{text}");
+    assert_eq!(s.listing(), ["src/app", "src/app.build.json", "src/app.hl"], "{text}");
 }
 
 #[test]
@@ -135,7 +135,11 @@ fn a_wasm_build_puts_its_loader_beside_the_named_path() {
         out.as_ref(),
     ]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(s.listing(), ["src/app.hl", "web/mod.mjs", "web/mod.wasm"], "{text}");
+    assert_eq!(
+        s.listing(),
+        ["src/app.hl", "web/mod.mjs", "web/mod.wasm", "web/mod.wasm.build.json"],
+        "{text}"
+    );
 }
 
 #[test]

@@ -1,3 +1,6 @@
+#[path = "build_record.rs"]
+pub(crate) mod build_record;
+
 use crate::iris;
 use crate::shared::options::parse_exec_build_options;
 use super::run::run_program;
@@ -405,8 +408,12 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match hale_codegen::build_resolved(view, &output, &options) {
-        Ok(()) => {
+    match hale_codegen::codegen::build_resolved_with_tools(view, &output, &options) {
+        Ok(tools) => {
+            if let Err(e) = build_record::write(&output, tools) {
+                eprintln!("hale build: cannot record the build of {}: {e}", output.display());
+                return ExitCode::from(1);
+            }
             eprintln!("built: {}{}", output.display(), tuned_for(&options));
             if let Some(note) = vectorize_skipped_note(&snap, &options) {
                 eprintln!("{note}");

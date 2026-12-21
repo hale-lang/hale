@@ -1,3 +1,5 @@
+#[path = "verification/build_record.rs"]
+mod build_record;
 #[path = "verification/commands.rs"]
 mod commands;
 use super::{lake, repo, run, scratch};

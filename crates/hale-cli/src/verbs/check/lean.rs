@@ -3851,6 +3851,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);
+        extra.push_str(&crate::verbs::build::build_record::manifest_field(path, &meta));
     }
     let not: Vec<String> = not_emitted
         .iter()
@@ -3997,20 +3998,22 @@ fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// `MANIFEST.json` less its `toolchain` object: what a fresh-emission
-/// comparison reads. The object names the compiler that wrote the package
+/// A fresh-emission comparison skips build provenance but keeps the
+/// artifact digest. It also skips `toolchain`, which names the compiler
 /// and the digest of everything that compiler's analysis took in (the whole
 /// bundled stdlib among it), which moves with every toolchain change
 /// whether or not the program's model does; `--check-lean` binds a package
 /// to its program through it, a fresh-emission gate does not.
 pub(crate) fn manifest_sans_toolchain(text: &[u8]) -> Option<serde_json::Value> {
     let mut v: serde_json::Value = serde_json::from_slice(text).ok()?;
-    v.as_object_mut()?.remove("toolchain");
+    let manifest = v.as_object_mut()?;
+    manifest.remove("toolchain");
+    manifest.remove("build");
     Some(v)
 }
 
 /// `--lean-check <dir>`: the directory equals a fresh emission, byte for byte
-/// (`MANIFEST.json` less its `toolchain` object), with no file a fresh
+/// (`MANIFEST.json` less `toolchain` and `build`), with no file a fresh
 /// emission does not write.
 pub(crate) fn check_emission(em: &Emission, dir: &Path) -> Result<(), Vec<String>> {
     let disk = on_disk(dir);
@@ -4198,6 +4201,7 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     }
     if manifest.get("artifact").is_some() && text.contains("Artifact.lean:") {
         eprintln!("artifact proof refused. Check the target profile, linked entry, returned value and reachable calls.");
+        crate::verbs::build::build_record::report(&manifest);
     }
     // Map each Lean error back to the claim it refused.
     let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();

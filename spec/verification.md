@@ -2706,6 +2706,25 @@ about that one file. It follows the target, the target CPU, the C
 compiler that built the runtime and the linker, and a build outside
 the ones these proofs are checked for is refused.
 
+### Build provenance
+
+For an output `FILE`, `hale build` writes `FILE.build.json`, appending
+the suffix even when `FILE` has an extension. It records the Hale and
+LLVM versions, C compiler and linker names and versions, effective LTO
+mode, target triple, CPU and the SHA-256 of the output. A relocatable
+object produced without a C compiler or linker records both as `null`.
+
+With `--lean-artifact FILE`, the package manifest's top-level `build`
+contains the record only when its `sha256` matches the digest of the
+bytes read for `artifact`. A missing, unreadable, malformed or mismatched
+record gives `build: null`. A refused artifact proof reports this
+information. Freshness checks ignore the top-level `build` field and
+still compare the artifact digest. You can check an existing package
+after moving the artifact without its sidecar.
+The digest associates the record with those bytes without
+authenticating the tool descriptions. No theorem, root, evidence label
+or coverage count depends on the record.
+
 ### Artifact bindings
 
 `--lean-artifact` requires a package verb. The effective target determines

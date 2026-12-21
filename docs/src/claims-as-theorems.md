@@ -123,6 +123,18 @@ hale build "$src" --target wasm32 -o pricing.wasm
 hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact pricing.wasm --check-lean wasm.lean
 ```
 
+Keep `pricing.build.json` beside `pricing` when you copy the executable.
+The Wasm build has its own `pricing.wasm.build.json`. Each file lists
+the compiler and linker versions, target CPU and triple, LTO mode and
+the output's SHA-256. If Lean refuses a linked proof, compare the build
+it prints with a build that passed. On Linux x86-64, for example, check
+which linker produced the executable.
+
+The package's `MANIFEST.json` shows the matching record under `build`
+or `null` when no valid record matches the artifact. You can still check
+the bytes without the sidecar. The record helps explain the result and
+supplies no proof evidence.
+
 For each target, `c_0_bytes` in `Artifact.lean` states that all 64-bit
 inputs return twice their value with wrapping arithmetic. `c_1_bytes`
 exhibits the decoded return and proves the quantified contract. `c_2_bytes`
