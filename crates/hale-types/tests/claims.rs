@@ -3568,4 +3568,25 @@ fn an_in_process_call_reaches_the_role_source_that_admits_it() {
             && m.contains("`__ApiClient_Stored::store_run_one` -> `Revising::grants` -> `Secret::peek`")),
         "the call reaches a revised source's grants: {ds:?}"
     );
+    // a revised source states its revision for every call, a row that
+    // requires nothing included; and it is asked in place of `holds`
+    let unprotected = revised.replace("rpc Store::run_one requires: [reader];", "rpc Store::run_one;");
+    let ds = diags(&unprotected);
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated") && m.contains("`Revising::grants` -> `Secret::peek`")),
+        "a revised source is asked for an unprotected row: {ds:?}"
+    );
+    let holds_only = program(
+        "locus Revising { params { s: Secret = Secret { }; } fn holds(p: std::api::Principal, r: String) -> Bool { return self.s.peek() > 0; } fn grants(p: std::api::Principal) -> std::api::Grants { return std::api::Grants { roles: \"reader\", revision: 1 }; } }",
+        "Revising",
+    );
+    let ds = diags(&holds_only);
+    assert!(!ds.iter().any(|m| m.contains("asker_reaches_secret")), "a revised source's `holds` is not asked: {ds:?}");
+    // a role source written in place is the one asked
+    let inline = plain.replace("roles: self.policy", "roles: Policy { }").replace("policy: Policy = Policy { };", "");
+    let ds = diags(&inline);
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated") && m.contains("`Policy::holds` -> `Secret::peek`")),
+        "a role source written in place: {ds:?}"
+    );
 }

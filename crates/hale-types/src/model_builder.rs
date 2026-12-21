@@ -1500,14 +1500,16 @@ pub fn derive_application_model_over(
             for row in crate::rpc_expand::rows_of_surface(&programs, surface, &bundle.import_renames, &default_surface) {
                 let method = crate::api_names::snake(&row.member);
                 let Some(from) = key_of(&client, &method).and_then(|k| fid_of(k)) else { continue };
-                // the handler, then what admits the call: the role source's
-                // `holds`, and a revised source's `grants`
+                // the handler, then what admits the call, as the runtime asks
+                // it: a revised source's `grants` for every call (it states
+                // the revision whatever the row requires), an ordinary
+                // source's `holds` for a row that `requires` roles
                 let mut targets: Vec<FunctionId> = key_of(&row.locus, &row.method).and_then(|k| fid_of(k)).into_iter().collect();
-                if !row.requires.is_empty() {
-                    for r in roles {
-                        for m in ["holds", "grants"] {
-                            targets.extend(key_of(r, m).and_then(|k| fid_of(k)));
-                        }
+                for r in roles {
+                    match key_of(r, "grants") {
+                        Some(g) => targets.extend(fid_of(g)),
+                        None if !row.requires.is_empty() => targets.extend(key_of(r, "holds").and_then(|k| fid_of(k))),
+                        None => {}
                     }
                 }
                 for to in targets {

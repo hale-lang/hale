@@ -114,11 +114,12 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
                     continue;
                 }
                 let Some(Expr::Literal(hale_syntax::ast::Literal::String(name), _)) = site.option("as") else { continue };
+                // a param it reads, or a source written in place
                 let roles = inits
                     .iter()
                     .find(|i| i.name.name == "roles")
-                    .and_then(|i| crate::surfaces::self_field(&i.value))
-                    .and_then(|f| params.get(f).cloned());
+                    .and_then(|i| crate::surfaces::source_of(&i.value, &params))
+                    .and_then(|src| src.ty);
                 out.insert(name.clone(), roles);
             }
         }
