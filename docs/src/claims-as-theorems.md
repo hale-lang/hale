@@ -85,6 +85,13 @@ flow of the selected expressions. With `--lean-derive` the effect claim
 adds `c_7_full` over the complete model and `c_7_runs` over running frames.
 The latter includes the root itself and calls and deliveries in scope.
 
+With `require refines(all G, spec)`, look for `HaleIR.Refines` in
+`Proofs.lean`. The theorem contains the resolved reference and each
+implementation as a typed expression. The kernel checks that the list
+covers the nonempty group in `Model.lean`, then checks equal returns
+under the same input assignment. The compiler still supplies the
+mapping from source definitions to expressions.
+
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
@@ -110,13 +117,6 @@ Open `MANIFEST.json`. The `record` method writes the high score and then
 copies it into another field. The invariant ranges over all sequences
 of completed calls from the modeled initial states. Check `not_emitted`
 for claims without a theorem.
-
-With `require refines(all G, spec)`, look for `HaleIR.Refines` in
-`Proofs.lean`. The theorem contains the resolved reference and each
-implementation as a typed expression. The kernel checks that the list
-covers the nonempty group in `Model.lean`, then checks equal returns
-under the same input assignment. The compiler still supplies the
-mapping from source definitions to expressions.
 
 These theorems are about the application model the compiler projects
 from the source. They say nothing about a particular executable.
