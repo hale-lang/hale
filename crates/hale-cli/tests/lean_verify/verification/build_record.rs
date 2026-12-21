@@ -101,6 +101,15 @@ fn lld_build_reports_the_embedded_linker_version() {
 
 #[test]
 fn wasm_fallback_preserves_the_producers_section() {
+    // As the other Wasm cases: skip where the Wasm linker is not installed.
+    if std::process::Command::new("wasm-ld")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: wasm-ld unavailable");
+        return;
+    }
     let dir = fixture("recurrence.hl", "build-producers");
     let (code, out, err) = run(
         &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
