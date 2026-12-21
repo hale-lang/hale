@@ -108,7 +108,7 @@ def callbackSysV (arity pc lookup tls : Nat) (bs runtime : List Nat) : Option En
   let offset ← le32 (tail.drop 8)
   guard (displaced (pc+n+3*k+12) offset 32 == (lookup : Int))
   let body ← beforeRestore (restore ++ [0xc3]) (tail.drop 12)
-  let e ← x64With saved r (body ++ [0xc3])
+  let e ← x64With saved none r (body ++ [0xc3])
   guard (e.trace.getLast? == some 0)
   return {e with startup := cost + 2*saved.length + k + 2}
 
@@ -169,19 +169,27 @@ def regionSysV (arity pc create release : Nat) (bs : List Nat) : Option Entry :=
     -- these registers and R15. Move the child from RAX into RDI.
     guard (bs.take 12 == [0x41,0x57,0x41,0x56,0x53,0x48,0x89,0xd3,0x49,0x89,0xf6,0xe8])
     guard (displaced (pc+16) (← le32 (bs.drop 12)) 32 == (create : Int))
-    guard ((bs.drop 16).take 12 == [0x49,0x0f,0xaf,0xde,0x45,0x31,0xff,0x4d,0x85,0xf6,0x4c,0x0f])
-    let cond ← sysCond (← bs[28]?)
-    guard ((bs.drop 29).take 5 == [0xfb,0x48,0x89,0xc7,0xe8])
+    guard ((bs.drop 16).take 10 == [0x49,0x0f,0xaf,0xde,0x45,0x31,0xff,0x4d,0x85,0xf6])
+    -- CMOVcc R15,RBX and MOV RDI,RAX appear in either order. MOV
+    -- leaves the flags and both CMOV operands alone.
+    let (cc,select) ← match (bs.drop 26).take 7 with
+      | [0x4c,0x0f,cc,0xfb,0x48,0x89,0xc7] => some (cc,18)
+      | [0x48,0x89,0xc7,0x4c,0x0f,cc,0xfb] => some (cc,15)
+      | _ => none
+    let cond ← sysCond cc
+    guard (bs[33]? == some 0xe8)
     guard (displaced (pc+38) (← le32 (bs.drop 34)) 32 == (release : Int))
     guard ((bs.drop 38).take 9 == [0x4c,0x89,0xf8,0x5b,0x41,0x5e,0x41,0x5f,0xc3])
-    return ⟨.pick cond (.input 0) (.lit 0) (.mul (.input 1) (.input 0)) (.lit 0), [18,21,24,28], 13⟩
+    return ⟨.pick cond (.input 0) (.lit 0) (.mul (.input 1) (.input 0)) (.lit 0), [select,21,24,28], 13⟩
   guard (arity == 1)
   guard (bs.take 5 == [0x53,0x48,0x89,0xf3,0xe8])
   guard (displaced (pc+9) (← le32 (bs.drop 5)) 32 == (create : Int))
-  guard ((bs.drop 9).take 3 == [0x48,0x8d,0x1c])
-  let sib ← bs[12]?
-  guard (sib%64 == 0x1b)
-  guard ((bs.drop 13).take 4 == [0x48,0x89,0xc7,0xe8])
+  -- LEA RBX,[RBX+RBX*k] and MOV RDI,RAX appear in either order.
+  let sib ← match (bs.drop 9).take 7 with
+    | [0x48,0x8d,0x1c,sib,0x48,0x89,0xc7] => some sib
+    | [0x48,0x89,0xc7,0x48,0x8d,0x1c,sib] => some sib
+    | _ => none
+  guard (sib%64 == 0x1b && bs[16]? == some 0xe8)
   guard (displaced (pc+21) (← le32 (bs.drop 17)) 32 == (release : Int))
   guard ((bs.drop 21).take 5 == [0x48,0x89,0xd8,0x5b,0xc3])
   let e ← x64 [(3,.input 0)] [0x48,0x8d,0x04,sib,0xc3]

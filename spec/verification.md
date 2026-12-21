@@ -2145,6 +2145,24 @@ re-entry leads to a runtime diagnostic and abort. The success theorem
 excludes that path. The runtime premises include live storage, a valid
 stack and return address, loader behavior and stable code mappings.
 
+On x86-64 the value and receiver decoders interpret one instruction at
+a time. `CMP` and `TEST` record the two compared values. `MOV` and
+`LEA` keep that record, any other write drops it, and `CMOVcc` needs
+it. Where a target CPU's scheduling places a move relative to a
+comparison does not change the decoded expression.
+
+The session handler, callback frame and allocator checks work
+differently. Each compares the linked bytes with a fixed instruction
+sequence for the target, with holes for addresses and immediates, and
+refuses a build whose instruction selection differs. For these entries
+Lean establishes that the image contains the recognized sequence and
+proves the stated properties of the model that sequence was
+transcribed from. It does not derive that model from the instruction
+semantics, so the correspondence between the sequence and the model is
+part of the trusted base. On Linux x86-64 the recognized sequences are
+those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
+builds. A `znver3` or `znver4` build is refused.
+
 * The native object reader resolves a unique local text symbol for a
   private function or a global one for a public callback. It checks the
   target, file extent and matching executable non-writable mapping. Each

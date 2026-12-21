@@ -47,3 +47,34 @@ example : ∀ x y z : W, run ((haleSysV 3 [0x48,0x0f,0xaf,0xf2,0x48,0x8d,4,0x0e,
   intro x y z
   conv => lhs; arg 1; cbv
   simp [run, Expr.eval, List.getD] <;> grind
+
+set_option maxRecDepth 8192
+
+-- CMP records its operands. The record survives MOV in either order,
+-- so both schedules of the same maximum decode to one value and one
+-- trace length. An arithmetic write drops the record, and CMOV
+-- without a recorded comparison is refused.
+example : ∀ x y : W, run ((haleSysV 2 [0x48,0x39,0xd6,0x48,0x89,0xd0,0x48,0x0f,0x4f,0xc6,0xc3]).map
+    Entry.value) [x,y] = some (if x.toInt > y.toInt then x else y) := by
+  intro x y
+  conv => lhs; arg 1; cbv
+  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def,
+    Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
+  all_goals
+    apply congrArg some
+    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind
+example : ∀ x y : W, run ((haleSysV 2 [0x48,0x89,0xd0,0x48,0x39,0xd6,0x48,0x0f,0x4f,0xc6,0xc3]).map
+    Entry.value) [x,y] = some (if x.toInt > y.toInt then x else y) := by
+  intro x y
+  conv => lhs; arg 1; cbv
+  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def,
+    Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
+  all_goals
+    apply congrArg some
+    (repeat' split) <;> first | rfl | (apply BitVec.eq_of_toInt_eq; omega) | grind
+example : (haleSysV 2 [0x48,0x39,0xd6,0x48,0x89,0xd0,0x48,0x0f,0x4f,0xc6,0xc3]).map Entry.trace =
+    (haleSysV 2 [0x48,0x89,0xd0,0x48,0x39,0xd6,0x48,0x0f,0x4f,0xc6,0xc3]).map Entry.trace := by
+  decide +kernel
+example : haleSysV 2 [0x48,0x89,0xd0,0x48,0x39,0xd6,0x48,0x01,0xf0,0x48,0x0f,0x4f,0xc6,0xc3] =
+    none := by decide +kernel
+example : haleSysV 2 [0x48,0x89,0xd0,0x48,0x0f,0x4f,0xc6,0xc3] = none := by decide +kernel

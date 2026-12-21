@@ -66,6 +66,14 @@ private def sysHeap (r : Regs) (m : Cells) (flags : Option (Expr × Expr)) :
     guard (off < 128)
     let n := BitVec.ofNat 32 (a+256*b+65536*c+16777216*d)
     sysHeap r (← m.store off (.lit (n.signExtend 64))) flags tail
+  | 0x31::0xc0::tail =>
+    -- XOR EAX,EAX clears RAX and leaves no comparison to consume.
+    sysHeap ((0,.lit 0)::r) m none tail
+  | 0x48::0x85::k::tail => do
+    -- TEST x,x clears OF and sets SF/ZF from x, as a comparison
+    -- with zero does for the conditions in sysCond.
+    guard (k ≥ 192 && k%8 == (k >>> 3)%8)
+    sysHeap r m (some (← reg r (k%8),.lit 0)) tail
   | 0x48::0x0f::cc::k::tail => do
     let dst := (k >>> 3)%8
     guard (k ≥ 192 && [0,1,2,6].contains dst)
