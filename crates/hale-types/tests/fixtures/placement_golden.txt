@@ -7318,6 +7318,9 @@ dynamic	Child	on main	in the seed
 == crates/hale-types/tests/hot_path_alloc.rs#8b174f5c
 row	L@main1	L	main	default
 
+== crates/hale-types/tests/hot_path_alloc.rs#4c7295ef
+row	Node@main1	Node	main	default
+
 == crates/hale-types/tests/imported_main.rs#a9477106
 root	LibHead
 row	LibHead@literal1	LibHead	main	default

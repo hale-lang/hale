@@ -1384,3 +1384,33 @@ fn main() {
     }
     assert_eq!(copies.len(), 2, "{copies:?}");
 }
+
+/// A downstream handoff: a locus's bounded list, each element read with
+/// `at`, a String field cleared, set back (the shape this lint's own text
+/// prescribes). The write stays in place and the lowering retires what it
+/// replaced, so there is no copy to name, even under `@hot`. (Copying the
+/// element first, which fixed the leak in v0.55.0, made `verify` fail.)
+#[test]
+fn a_locus_lists_set_back_with_a_string_write_is_no_hot_path_copy() {
+    let src = r#"
+type Slot { seat: String = ""; open: String = ""; tries: Int = 0; }
+type Slots { items: bounded[Slot; 16]; }
+locus Node {
+    params { slots: Slots = Slots { }; }
+    @hot
+    fn reset() {
+        let mut i = 0;
+        while i < self.slots.items.count() {
+            let mut p = self.slots.items.at(i) or Slot { };
+            p.open = "";
+            p.tries = 0;
+            self.slots.items.set(i, p) or discard;
+            i = i + 1;
+        }
+    }
+}
+fn main() { let n = Node { }; n.reset(); }
+"#;
+    let ds = all_diags(src);
+    assert!(!ds.iter().any(|(_, m)| m.contains("hot-path copy")), "{ds:?}");
+}
