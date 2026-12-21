@@ -13453,6 +13453,7 @@ static lotus_run_ticket_t *lotus_run_hold_own(void) {
 }
 
 int64_t lotus_time_sleep_park_try(int64_t ns);
+int64_t lotus_time_sleep_park_stop_try(int64_t ns);
 static lotus_bus_queue_t *g_bus_queue_for_remote;   /* the main bus queue */
 
 /* One reclaim waiting on this thread, on its stack (a coroutine's,
@@ -14955,18 +14956,27 @@ static void lotus_offload(void (*fn)(void *), void *arg) {
  * resume path). Returns 1 after sleeping via park; 0 when not in
  * an async_io coro context (caller falls back to the classic
  * chunked-nanosleep lowering); ns <= 0 returns 1 immediately. */
-int64_t lotus_time_sleep_park_try(int64_t ns) {
+/* `stop_work`: the pause of a child's stop (`lotus_process_nap`), which
+ * must not be left half done. Once the process drains it does not park (0:
+ * the caller sleeps), and the reading that decided so is the one the park
+ * records: read twice, a drain begun between the reads would leave a park
+ * that is neither refused nor one the drain ends, and an idle pool frees
+ * its coroutine with the stop unfinished (#2540 review). */
+static int64_t lotus_time_park_ns(int64_t ns, int stop_work) {
     lotus_coop_pool_t *p = g_current_pool_tls;
     lotus_coro_t      *c = g_current_coro_tls;
     if (!p || !c || !p->async_io_enabled || p->epoll_fd < 0) {
         return 0;
     }
     if (ns <= 0) return 1;
+    int draining = lotus_process_draining();
+    int stopping = lotus_drain_stopping();
+    if (stop_work && (draining || stopping)) return 0;
     c->parked_fd        = -1;
     c->park_deadline_ns = lotus_now_mono_ns() + ns;
     c->park_timed_out   = 0;
-    c->park_pre_drain   = !lotus_process_draining();
-    c->park_pre_stop    = !lotus_drain_stopping();
+    c->park_pre_drain   = !draining;
+    c->park_pre_stop    = !stopping;
     c->park_wait_frame  = t_wait_frame;
     c->next = p->parked_head;
     p->parked_head = c;
@@ -14984,6 +14994,14 @@ int64_t lotus_time_sleep_park_try(int64_t ns) {
     c->park_deadline_ns = 0;
     c->park_timed_out   = 0;
     return 1;
+}
+
+int64_t lotus_time_sleep_park_try(int64_t ns) {
+    return lotus_time_park_ns(ns, 0);
+}
+
+int64_t lotus_time_sleep_park_stop_try(int64_t ns) {
+    return lotus_time_park_ns(ns, 1);
 }
 
 /* GH #2535: an explicit `yield;` on an async_io pool's coroutine parks it
@@ -15737,6 +15755,10 @@ int lotus_coop_park_on_fd_deadline(int fd, uint32_t events,
  * sleep lowering's preflight sees 0 and takes the classic
  * chunked-nanosleep path. */
 int64_t lotus_time_sleep_park_try(int64_t ns) {
+    (void)ns;
+    return 0;
+}
+int64_t lotus_time_sleep_park_stop_try(int64_t ns) {
     (void)ns;
     return 0;
 }
@@ -33158,8 +33180,7 @@ typedef struct {
  * park begun during the drain may be freed with the stop half done (its
  * KILL never sent), so the stop finishes before the pool goes. */
 static void lotus_process_nap(long ns) {
-    if (!lotus_process_draining() && !lotus_drain_stopping()
-        && lotus_time_sleep_park_try((int64_t)ns)) return;
+    if (lotus_time_sleep_park_stop_try((int64_t)ns)) return;
     struct timespec ts = { 0, ns };
     nanosleep(&ts, NULL);
 }
