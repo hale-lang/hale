@@ -103,6 +103,8 @@ struct Site {
     transport: Option<Expr>,
     name: String,
     bound: i64,
+    /// `on_full: wait` (the in-process transport's, GH #2534).
+    wait_full: bool,
     /// For a holder that is not a main locus and serves over a socket: each
     /// main locus that holds it, the chain, and the listener's address as
     /// that main locus evaluates it.
@@ -620,6 +622,7 @@ const RUNTIME_NAMES: &[&str] = &[
     "RpcHello",
     "RpcEvent",
     "test",
+    "intra_process",
     "unix",
     "http",
     "mcp",
@@ -704,10 +707,11 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 18] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 19] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
+    (crate::client_expand::INTRA_RUNTIME_BASE, "api_intra_client.hl", hale_stdlib::API_INTRA_CLIENT_SOURCE),
     (RUNTIME_BASE + 0x0080_0000, "api_hub.hl", hale_stdlib::API_HUB_SOURCE),
     (RUNTIME_BASE + 0x00C0_0000, "io_h2.hl", hale_stdlib::API_H2_SOURCE),
     (RUNTIME_BASE + 0x00E0_0000, "api_grpc.hl", hale_stdlib::API_GRPC_SOURCE),
@@ -1765,7 +1769,10 @@ pub fn expand(
                     };
                     let Some(Expr::Literal(Literal::String(name), _)) = site.option("as") else { continue };
                     let Some(Expr::Literal(Literal::Int(bound), _)) = site.option("bound") else { continue };
-                    if !matches!(site.option("on_full"), Some(Expr::Ident(i)) if i.name == "refuse") {
+                    let intra = matches!(site.transport, Some(Expr::Struct { path, .. }) if is_intra_rpc(path));
+                    // `wait` is the in-process transport's alone (GH #2534)
+                    let wait_full = intra && matches!(site.option("on_full"), Some(Expr::Ident(i)) if i.name == "wait");
+                    if !wait_full && !matches!(site.option("on_full"), Some(Expr::Ident(i)) if i.name == "refuse") {
                         continue;
                     }
                     let Some(transport) = site.transport else { continue };
@@ -1776,7 +1783,7 @@ pub fn expand(
                     let buildable = match transport {
                         Expr::Struct { path, .. } => {
                             let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
-                            segs.first() == Some(&"std") || is_unix_rpc(path) || is_http_rpc(path) || is_mcp_rpc(path) || is_grpc_rpc(path) || loci.contains_key(segs.join("::").as_str())
+                            segs.first() == Some(&"std") || is_unix_rpc(path) || is_http_rpc(path) || is_mcp_rpc(path) || is_grpc_rpc(path) || is_intra_rpc(path) || loci.contains_key(segs.join("::").as_str())
                         }
                         e => crate::surfaces::self_field(e).is_some(),
                     };
@@ -1999,6 +2006,7 @@ pub fn expand(
                             transport: Some(fresh(transport)),
                             name: name.clone(),
                             bound: *bound,
+                            wait_full,
                             chains,
                         },
                         rows,
@@ -2146,11 +2154,26 @@ pub fn expand(
                 inits.push(StructInit { name: Ident::new(name, span), value, span });
             };
             if let Some(t) = transport {
+                if matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)) {
+                    // GH #2534: the in-process transport, by its stdlib
+                    // path, told the name a client asks it by
+                    let mut e = fresh(t);
+                    if let Expr::Struct { path, inits, .. } = &mut e {
+                        path.segments = ["std", "api", "intra_process", "Rpc"].iter().map(|n| Ident::new(*n, span)).collect();
+                        inits.retain(|i| i.name.name != "name");
+                        inits.push(StructInit { name: Ident::new("name", span), value: Expr::Literal(Literal::String(site.name.clone()), span), span });
+                    }
+                    push("transport", e);
+                    if site.wait_full {
+                        push("wait_full", Expr::Literal(Literal::Bool(true), span));
+                    }
+                } else {
                 push("transport", as_stdlib_unix(t, id, &site.surface, &plan.files, &plan.routes));
                 if bound_listener.is_none() {
                     if let Some(addr) = unix_path.clone().or_else(|| http_bind.clone()) {
                         push("address", addr);
                     }
+                }
                 }
             }
             if let Some(p) = &plan.principals {
@@ -2357,6 +2380,13 @@ struct Binding {
 pub(crate) fn is_unix_rpc(path: &hale_syntax::ast::QualifiedName) -> bool {
     let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
     matches!(segs.as_slice(), ["unix", "Rpc"] | ["std", "api", "unix", "Rpc"])
+}
+
+/// Whether a transport literal's path is the stdlib's in-process transport,
+/// spelled `intra_process::Rpc` or `std::api::intra_process::Rpc` (GH #2534).
+pub(crate) fn is_intra_rpc(path: &hale_syntax::ast::QualifiedName) -> bool {
+    let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+    matches!(segs.as_slice(), ["intra_process", "Rpc"] | ["std", "api", "intra_process", "Rpc"])
 }
 
 /// Whether a transport literal's path is the stdlib's HTTP transport,
@@ -3057,7 +3087,7 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
         fns.push_str(&src);
         types.push_str(&ty);
         fns.push_str(&format!(
-            "fn __rpc_call_{n}(c: std::api::RpcCall) {{\n    if c.stamp != self.__rpc_stamp {{\n        self.__rpc_ev(c.exposure, c.rid, {slot}, 3, \"\");\n        return;\n    }}\n    self.__rpc_ev(c.exposure, c.rid, {slot}, 4, \"\");\n    self.__rpc_seam_{n}(c) or {{ self.__rpc_ev(c.exposure, c.rid, {slot}, 3, \"\"); }};\n}}\n"
+            "fn __rpc_call_{n}(c: std::api::RpcCall) {{\n    if c.stamp != self.__rpc_stamp {{\n        self.__rpc_ev(c.exposure, c.rid, {slot}, 3, \"\");\n        return;\n    }}\n    if c.corr != 0 && std::api::__rv_start(c.corr) == 0 {{\n        self.__rpc_ev(c.exposure, c.rid, {slot}, 3, \"\");\n        return;\n    }}\n    self.__rpc_ev(c.exposure, c.rid, {slot}, 4, \"\");\n    self.__rpc_seam_{n}(c) or {{ self.__rpc_ev(c.exposure, c.rid, {slot}, 3, \"\"); }};\n}}\n"
         ));
     }
     // a handler error of a classed error type carries its class

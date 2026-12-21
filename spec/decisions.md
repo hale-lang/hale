@@ -5573,3 +5573,41 @@ flag after `--lean` would be its value; the gate is `--lean-check
 <dir>`. *A `before(e1, e2)` lifecycle claim in the pilot.* The
 vocabulary has no such form yet (§6 of #1327); it arrives with the
 temporal tier.
+
+### F.70 — Asking another locus is calling a surface inside the program
+
+**Status: in progress (GH #2534).** `spec/api.md` § The in-process
+transport is the contract for what has shipped: the transport, the client,
+`timeout:`, `on_full: wait` and the check. The rest is in § Open points.
+
+**The problem.** A locus that owns a connection must take one unit of work
+at a time, and the loci that need it come and go on other pools. A direct
+call on a shared `async_io` pool is not queued: a second coroutine enters
+the owner while the first is parked. A call across pools is refused (F.31).
+The bus has no reply, so a program writes an id, a keyed subscription and a
+wait on a timer, whose millisecond is the latency of every call.
+
+**The decision.** No request/reply construct is added to the bus. An API
+surface already is one: typed rows, a receiver that runs one call at a time
+in order, outcomes that tell "did not run" from "may have run", and a
+client whose caller parks. What is added is a transport that does not leave
+the program.
+
+**Considered and rejected.**
+
+- *A topic with a reply type.* It would restate the rows, the outcomes, the
+  queue and the receiver's failure in a second vocabulary, and a program
+  that moved its owner to another process would rewrite every call.
+- *Waiting on a keyed delivery* (`subscribe Reply where key == self.id`, and
+  a wake). The smallest change, and it leaves each program to say what a
+  caller learns when the owner fails or the caller gives up.
+- *A lock.* It lets many loci into one's state, which is what a locus
+  exists to prevent.
+- *Watching for rings as they form.* Every call would pay for it, and the
+  error would come in production. The program's own graph shows them
+  before it runs.
+- *Ordering failure handling with the rest.* A failure waits for its
+  owner's thread to run `on_failure`; while no `on_failure` (and no role
+  source) makes an in-process call, nothing that handling holds is waited
+  for, and the order needs no entry for it.
+

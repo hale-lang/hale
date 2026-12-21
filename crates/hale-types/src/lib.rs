@@ -103,6 +103,7 @@ pub mod sys;
 pub mod temporal;
 pub mod transitions;
 pub mod hub_expand;
+pub mod intra_rings;
 pub mod proto_gen;
 pub mod surface_doc;
 pub mod observe_expand;

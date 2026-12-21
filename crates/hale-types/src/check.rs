@@ -1673,6 +1673,9 @@ pub fn check_bundle_rules(
     // #334 / #333: F.31 above reasons per field DECLARATION, so it
     // cannot see one instance aliased into two towers.
     check_instance_aliasing(bundle, inputs.placement, inputs.forms, &mut diags);
+    // GH #2534: calls inside the program never wait for one another
+    // (spec/api.md § The in-process transport).
+    diags.extend(crate::intra_rings::intra_ring_laws(bundle, inputs.surfaces, inputs.placement, inputs.alloc_summary));
     // F.31-followup (2026-05-28): the nested-long-running-child
     // antipattern. A non-main locus whose `run()` body has work
     // to do, holding a params field of a locus type whose own

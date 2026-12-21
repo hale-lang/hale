@@ -159,6 +159,12 @@ pub const API_GRPC_SOURCE: &str = include_str!("../hl/api_grpc.hl");
 /// reason the api runtime is.
 pub const API_CLIENT_SOURCE: &str = include_str!("../hl/api_client.hl");
 
+/// The in-process client (`api_intra_client.hl`, spec/api.md § The
+/// in-process transport): appended after [`API_CLIENT_SOURCE`], and only to a
+/// program that holds an `intra_process::Client`, as it publishes to the
+/// serving runtime's ingress topic.
+pub const API_INTRA_CLIENT_SOURCE: &str = include_str!("../hl/api_intra_client.hl");
+
 /// Bundled Hale source for the stdlib. m73a established the
 /// concat-with-user-source mechanism: the parsed stdlib `Program`
 /// has its `items` appended to the user's `Program.items` before
@@ -369,6 +375,7 @@ pub const DOC_SOURCES: &[&str] = &[
     API_HUB_SOURCE,
     API_GRPC_SOURCE,
     API_CLIENT_SOURCE,
+    API_INTRA_CLIENT_SOURCE,
     API_H2_SOURCE,
     TCP_SERVE_SOURCE,
     TCP_LISTENER_SOURCE,
@@ -751,6 +758,8 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "api", "RpcHello"], "__StdApiRpcHello"),
     (&["std", "api", "RpcEvent"], "__StdApiRpcEvent"),
     (&["std", "api", "test", "Rpc"], "__StdApiTestRpc"),
+    (&["std", "api", "intra_process", "Rpc"], "__StdApiIntraRpc"),
+    (&["std", "api", "intra_process", "Client"], "__StdApiIntraClient"),
     (&["std", "api", "unix", "Rpc"], "__StdApiUnixRpc"),
     (&["std", "api", "unix", "Listener"], "__StdApiUnixListener"),
     // GH #1417 (R5): the stream hub (api_hub.hl).

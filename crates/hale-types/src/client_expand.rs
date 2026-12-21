@@ -50,12 +50,18 @@ pub const CLIENT_BASE: u32 = API_SYNTH_BASE + 0x0E00_0000;
 /// appended runtime's space, so it is stdlib source in every judgment.
 pub const CLIENT_RUNTIME_BASE: u32 = crate::rpc_expand::RUNTIME_BASE + 0x0060_0000;
 
+/// Where the in-process client (`api_intra_client.hl`, GH #2534) parses:
+/// between the client runtime's window and `io_tls.hl`'s.
+pub const INTRA_RUNTIME_BASE: u32 = crate::rpc_expand::RUNTIME_BASE + 0x0064_0000;
+
 /// Whether an offset is in the client runtime's appended source
-/// (`api_client.hl`): a `std::api` path to one of its loci
-/// (`std::api::VaultPrincipals`) names the program's declaration.
+/// (`api_client.hl`, and the in-process client's): a `std::api` path to one
+/// of its loci (`std::api::VaultPrincipals`) names the program's declaration.
 pub fn is_client_runtime_pos(pos: u32) -> bool {
     (CLIENT_RUNTIME_BASE..CLIENT_RUNTIME_BASE + hale_stdlib::API_CLIENT_SOURCE.len() as u32)
         .contains(&pos)
+        || (INTRA_RUNTIME_BASE..INTRA_RUNTIME_BASE + hale_stdlib::API_INTRA_CLIENT_SOURCE.len() as u32)
+            .contains(&pos)
 }
 
 /// Whether an offset is in the generated client loci.
@@ -131,6 +137,8 @@ enum Failure {
 enum Kind {
     Http,
     Mcp,
+    /// GH #2534: an exposure of this program (`intra_process::Client`).
+    Intra,
 }
 
 /// A lifecycle name a row's method may not take.
@@ -169,6 +177,9 @@ fn transport_kind(e: &Expr) -> Option<Kind> {
         ["mcp", "Client"] | ["std", "api", "mcp", "Client"] | ["__StdApiMcpClient"] => {
             Some(Kind::Mcp)
         }
+        ["intra_process", "Client"]
+        | ["std", "api", "intra_process", "Client"]
+        | ["__StdApiIntraClient"] => Some(Kind::Intra),
         _ => None,
     }
 }
@@ -554,6 +565,7 @@ pub fn expand(
     }
     inject_runtime(programs);
     // ---- the immutable phase: each site's plan ----
+    let mut intra = false;
     // (program, locus, param) -> surface and transport kind
     let mut built: BTreeMap<(usize, String, String), (String, Kind)> = BTreeMap::new();
     let mut surfaces: BTreeMap<String, Vec<ClientRow>> = BTreeMap::new();
@@ -573,6 +585,7 @@ pub fn expand(
                         let Some(args) = client_call(e) else { continue };
                         if let Ok(plan) = plan(&ro, &shapes, renames, default_surface, param, args)
                         {
+                            intra |= matches!(plan.kind, Kind::Intra);
                             built.insert(
                                 (pi, l.name.name.clone(), param.name.name.clone()),
                                 (plan.surface.clone(), plan.kind),
@@ -583,6 +596,9 @@ pub fn expand(
                 }
             }
         }
+    }
+    if intra {
+        inject_intra(programs);
     }
     // ---- the generated source: the family, the outcomes, the loci ----
     let have: BTreeSet<String> = programs
@@ -651,6 +667,7 @@ pub fn expand(
                                 let name = match kind {
                                     Kind::Http => "__StdApiHttpClient",
                                     Kind::Mcp => "__StdApiMcpClient",
+                                    Kind::Intra => "__StdApiIntraClient",
                                 };
                                 *path = QualifiedName {
                                     segments: vec![Ident::new(name, path.span)],
@@ -723,6 +740,25 @@ fn inject_runtime(programs: &mut [&mut Program]) {
                 .map(|d| d.message.clone())
                 .collect::<Vec<_>>()
                 .join("; ")
+        ),
+    }
+}
+
+/// The in-process client (`api_intra_client.hl`), once, after the client
+/// runtime: only a program with an `intra_process::Client` holds it, since
+/// it publishes to the serving runtime's ingress topic.
+fn inject_intra(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items.iter().any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdApiIntraClient"))
+    });
+    if have {
+        return;
+    }
+    match hale_syntax::parse_source_at(hale_stdlib::API_INTRA_CLIENT_SOURCE, INTRA_RUNTIME_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "client_expand: the in-process client did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
 }

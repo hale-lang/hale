@@ -13635,6 +13635,8 @@ struct lotus_domain {
     int                  pending;       /* posted deliveries not yet claimed */
     int                  refs;          /* posters still naming it */
     int                  run_done;      /* a locus's thread: its run() returned for good */
+    int                  rv_wake;       /* GH #2534: the write end + 1 of the wake of a call
+                                         * this thread waits for (0: none); a post writes it */
 };
 
 static lotus_domain_t *g_domains = NULL;
@@ -14054,6 +14056,12 @@ int64_t lotus_failure_post(void *parent, void *fn, void *child,
     d->pending++;
     d->refs++;
     __atomic_add_fetch(&g_failure_posted_count, 1, __ATOMIC_RELEASE);
+    /* GH #2534: a thread waiting for a call's answer polls that call's
+     * wake, not its queue; a byte there sends it to run this */
+    if (d->rv_wake > 0) {
+        char one = 1;
+        while (write(d->rv_wake - 1, &one, 1) < 0 && errno == EINTR) {}
+    }
     pthread_cond_broadcast(&g_held_delivered);
     pthread_mutex_unlock(&g_params_open_lock);
     lotus_domain_wake(d);
@@ -15764,6 +15772,330 @@ int64_t lotus_time_sleep_park_stop_try(int64_t ns) {
 }
 void lotus_yield_park(void) {}
 #endif /* LOTUS_HAVE_ASYNC_IO */
+
+/* ---- GH #2534: calls inside the program (`intra_process::Rpc`) ----
+ *
+ * A call a client makes to an exposure of the same program has a slot
+ * here, by the number the client opens it under: the exposure's transport
+ * leaves the answer in it (`lotus_rv_put`), from whatever thread runs the
+ * exposure, and the caller waits on it (`lotus_rv_wait`): parked on an
+ * async_io pool, on its thread anywhere else, woken by the answer and never
+ * by a timer. A slot is one of
+ *
+ *   waiting   the call is queued, or waits for room in the bound;
+ *   started   the receiver has begun it (`lotus_rv_start`);
+ *   done      the answer is in it, for the caller to take;
+ *   given up  the call's time passed: the caller is told so, never an
+ *             answer that came later.
+ *
+ * The slot holds the call's deadline from the moment it is opened, before
+ * the call is handed over, and every move is made under the lock against
+ * it: a call whose time passed while it waited is never started (the
+ * receiver's start is refused), and an answer that comes after the
+ * deadline does not replace the timeout. A given-up slot is freed by
+ * whichever comes last of its caller leaving and its answer, which every
+ * call accepted gets (a reply, or a connection closed).
+ *
+ * The caller's wake (a pipe) is made when the slot is opened, so a call
+ * that cannot have one is refused before it is handed over, and closed
+ * when the caller leaves. While a thread that holds waits, its domain
+ * names the pipe, and a failure posted to it writes there as well
+ * (`lotus_failure_post`): the caller runs the failure and waits on. The
+ * table also maps an exposure's `as:` to its number, for a client that
+ * names it. */
+#define LOTUS_RV_WAITING 1
+#define LOTUS_RV_STARTED 2
+#define LOTUS_RV_DONE 3
+#define LOTUS_RV_GIVEN_UP 4
+
+typedef struct {
+    int state;               /* 0 free */
+    int started;             /* the receiver began it */
+    int answered;            /* its answer came (and was dropped, if given up) */
+    int caller_left;         /* the caller returned from its wait without one */
+    int64_t gen;
+    int64_t deadline;        /* CLOCK_MONOTONIC ns; 0 none */
+    char *text;
+    int fds[2];              /* the caller's wake */
+} lotus_rv_slot;
+
+static pthread_mutex_t g_rv_lock = PTHREAD_MUTEX_INITIALIZER;
+static lotus_rv_slot *g_rv;
+static int64_t g_rv_cap, g_rv_gen;
+static int64_t *g_rv_free;
+static int64_t g_rv_nfree;
+
+typedef struct { char *name; int64_t id; } lotus_rv_named;
+static lotus_rv_named *g_rv_names;
+static int64_t g_rv_nnames;
+
+/* The slot a number names, the lock held; NULL for one freed since. */
+static lotus_rv_slot *lotus_rv_at(int64_t id) {
+    if (id <= 0) return NULL;
+    int64_t i = (id & 0xFFFFF) - 1;
+    if (i < 0 || i >= g_rv_cap) return NULL;
+    lotus_rv_slot *s = &g_rv[i];
+    return (s->state && s->gen == (id >> 20)) ? s : NULL;
+}
+
+static void lotus_rv_close_wake(lotus_rv_slot *s) {
+    if (s->fds[0] >= 0) { close(s->fds[0]); close(s->fds[1]); }
+    s->fds[0] = s->fds[1] = -1;
+}
+
+static void lotus_rv_release(lotus_rv_slot *s) {
+    free(s->text);
+    s->text = NULL;
+    lotus_rv_close_wake(s);
+    s->state = 0;
+    g_rv_free[g_rv_nfree++] = (int64_t)(s - g_rv);
+}
+
+/* The lock held: the caller is woken (a byte its wait reads). */
+static void lotus_rv_wake(lotus_rv_slot *s) {
+    if (s->fds[1] < 0) return;
+    char one = 1;
+    while (write(s->fds[1], &one, 1) < 0 && errno == EINTR) {}
+}
+
+static int lotus_rv_late(const lotus_rv_slot *s) {
+    return s->deadline > 0 && lotus_now_mono_ns() >= s->deadline;
+}
+
+/* A slot for one call, its time `timeout_ns` (0: none) counted from now;
+ * 0 when there is none to be had (the table is full, or no pipe), and the
+ * call is then refused before it is handed over. */
+int64_t lotus_rv_open(int64_t timeout_ns) {
+    int fds[2];
+    if (pipe(fds) != 0) return 0;
+    for (int k = 0; k < 2; k++) {
+#ifdef FD_CLOEXEC
+        fcntl(fds[k], F_SETFD, FD_CLOEXEC);
+#endif
+        fcntl(fds[k], F_SETFL, fcntl(fds[k], F_GETFL) | O_NONBLOCK);
+    }
+    pthread_mutex_lock(&g_rv_lock);
+    if (g_rv_nfree == 0) {
+        int64_t n = g_rv_cap ? g_rv_cap * 2 : 64;
+        lotus_rv_slot *t = n > 0xFFFFF ? NULL : (lotus_rv_slot *)realloc(g_rv, (size_t)n * sizeof *t);
+        if (t) g_rv = t;
+        int64_t *f = t ? (int64_t *)realloc(g_rv_free, (size_t)n * sizeof *f) : NULL;
+        if (f) g_rv_free = f;
+        if (!t || !f) {
+            pthread_mutex_unlock(&g_rv_lock);
+            close(fds[0]);
+            close(fds[1]);
+            return 0;
+        }
+        for (int64_t i = n - 1; i >= g_rv_cap; i--) {
+            memset(&g_rv[i], 0, sizeof g_rv[i]);
+            g_rv[i].fds[0] = g_rv[i].fds[1] = -1;
+            g_rv_free[g_rv_nfree++] = i;
+        }
+        g_rv_cap = n;
+    }
+    int64_t i = g_rv_free[--g_rv_nfree];
+    lotus_rv_slot *s = &g_rv[i];
+    s->state = LOTUS_RV_WAITING;
+    s->started = s->answered = s->caller_left = 0;
+    s->deadline = timeout_ns > 0 ? lotus_now_mono_ns() + timeout_ns : 0;
+    s->text = NULL;
+    s->fds[0] = fds[0];
+    s->fds[1] = fds[1];
+    s->gen = ++g_rv_gen;
+    int64_t id = (s->gen << 20) | (i + 1);
+    pthread_mutex_unlock(&g_rv_lock);
+    return id;
+}
+
+/* The receiver's thread, before it runs the call: 1 when it may, 0 when
+ * the call was given up, or its time has passed (it is given up now, and
+ * its caller told so). */
+int64_t lotus_rv_start(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    int ok = 0;
+    if (s && s->state == LOTUS_RV_WAITING) {
+        if (lotus_rv_late(s)) {
+            s->state = LOTUS_RV_GIVEN_UP;
+            lotus_rv_wake(s);
+        } else {
+            s->state = LOTUS_RV_STARTED;
+            s->started = 1;
+            ok = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+    return ok;
+}
+
+/* The answer, from any thread. Only the first counts: a connection closed
+ * after its reply changes nothing. One that comes after the call's
+ * deadline is dropped, and the caller is told its time passed. */
+void lotus_rv_put(int64_t id, const char *text) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    if (s && !s->answered && s->state != LOTUS_RV_DONE) {
+        s->answered = 1;
+        if (s->caller_left) {
+            lotus_rv_release(s);
+        } else if (s->state == LOTUS_RV_GIVEN_UP || lotus_rv_late(s)) {
+            s->state = LOTUS_RV_GIVEN_UP;
+            lotus_rv_wake(s);
+        } else {
+            s->text = strdup(text ? text : "");
+            s->state = LOTUS_RV_DONE;
+            lotus_rv_wake(s);
+        }
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+}
+
+int lotus_io_wait_fd(int fd, uint32_t events, int64_t deadline_ns);
+int lotus_io_on_async_io_pool(void);
+void *lotus_bus_payload_arena_alloc(uint64_t size, uint64_t align);
+
+/* While a thread that holds waits for a call, its domain names the call's
+ * wake, so a failure posted to it wakes the wait (`lotus_failure_post`).
+ * The previous one comes back after, for a wait inside a wait. */
+static int lotus_rv_wake_here(int wfd) {
+    int prev = 0;
+#ifndef __wasm__
+    pthread_mutex_lock(&g_params_open_lock);
+    if (t_domain) {
+        prev = t_domain->rv_wake;
+        t_domain->rv_wake = wfd + 1;
+    }
+    pthread_mutex_unlock(&g_params_open_lock);
+#else
+    (void)wfd;
+#endif
+    return prev;
+}
+
+static void lotus_rv_wake_restore(int prev) {
+#ifndef __wasm__
+    pthread_mutex_lock(&g_params_open_lock);
+    if (t_domain) t_domain->rv_wake = prev;
+    pthread_mutex_unlock(&g_params_open_lock);
+#else
+    (void)prev;
+#endif
+}
+
+/* The caller leaves without an answer, the lock held: given up, and its
+ * wake detached into `wake` (nothing writes to it from here on); the slot
+ * freed now if its answer came, else by that answer. The caller closes
+ * the detached ends only once its domain no longer names them, so a
+ * failure posted meanwhile cannot write into a descriptor reused since. */
+static int64_t lotus_rv_leave_locked(lotus_rv_slot *s, int wake[2]) {
+    int64_t out = s->started ? 2 : 1;
+    s->state = LOTUS_RV_GIVEN_UP;
+    s->caller_left = 1;
+    wake[0] = s->fds[0];
+    wake[1] = s->fds[1];
+    s->fds[0] = s->fds[1] = -1;
+    if (s->answered) lotus_rv_release(s);
+    return out;
+}
+
+/* Waits for the answer until the call's deadline: 0 it is there
+ * (`lotus_rv_take`), 1 the call's time passed before it started, so it
+ * never will, 2 it passed after, so the call runs on and its answer is
+ * dropped. A stop that ends the waiting frame gives up as the deadline
+ * does. A thread that holds runs the failures posted to it as it waits. */
+int64_t lotus_rv_wait(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    if (!s) { pthread_mutex_unlock(&g_rv_lock); return 1; }
+    int rfd = s->fds[0];
+    int wfd = s->fds[1];
+    int64_t deadline = s->deadline;
+    pthread_mutex_unlock(&g_rv_lock);
+    int holds = !lotus_io_on_async_io_pool();
+    int prev = holds ? lotus_rv_wake_here(wfd) : 0;
+    int wake[2] = { -1, -1 };
+    int64_t out;
+    for (;;) {
+        if (holds) lotus_failure_service_here();
+        pthread_mutex_lock(&g_rv_lock);
+        s = lotus_rv_at(id);
+        if (!s) { out = 1; pthread_mutex_unlock(&g_rv_lock); break; }
+        if (s->state == LOTUS_RV_DONE) { out = 0; pthread_mutex_unlock(&g_rv_lock); break; }
+        if (s->state == LOTUS_RV_GIVEN_UP || (deadline > 0 && lotus_now_mono_ns() >= deadline)) {
+            out = lotus_rv_leave_locked(s, wake);
+            pthread_mutex_unlock(&g_rv_lock);
+            break;
+        }
+        pthread_mutex_unlock(&g_rv_lock);
+        /* a park on an async_io pool, poll(2) anywhere else, cut short by
+         * a stop as a wait for a socket is */
+        int r = lotus_io_wait_fd(rfd, EPOLLIN, deadline);
+        char buf[64];
+        while (read(rfd, buf, sizeof buf) > 0) {}
+        if (r != 0) {
+            /* the time passed, a stop ended the wait, or it failed */
+            pthread_mutex_lock(&g_rv_lock);
+            s = lotus_rv_at(id);
+            out = !s ? 1 : s->state == LOTUS_RV_DONE ? 0 : lotus_rv_leave_locked(s, wake);
+            pthread_mutex_unlock(&g_rv_lock);
+            break;
+        }
+    }
+    /* the domain lets go of the wake before its ends are closed */
+    if (holds) lotus_rv_wake_restore(prev);
+    if (wake[0] >= 0) close(wake[0]);
+    if (wake[1] >= 0) close(wake[1]);
+    return out;
+}
+
+/* The answer, in the caller's arena; the slot is freed. "" when none. */
+const char *lotus_rv_take(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    const char *text = (s && s->text) ? s->text : "";
+    size_t n = strlen(text);
+    char *out = (char *)lotus_bus_payload_arena_alloc(n + 1, 1);
+    if (out) memcpy(out, text, n + 1);
+    if (s) lotus_rv_release(s);
+    pthread_mutex_unlock(&g_rv_lock);
+    return out ? out : "";
+}
+
+/* An exposure's `as:` and its number (0 takes the name away). */
+void lotus_rv_name(const char *name, int64_t id) {
+    if (!name) return;
+    pthread_mutex_lock(&g_rv_lock);
+    for (int64_t i = 0; i < g_rv_nnames; i++) {
+        if (strcmp(g_rv_names[i].name, name) == 0) {
+            g_rv_names[i].id = id;
+            pthread_mutex_unlock(&g_rv_lock);
+            return;
+        }
+    }
+    lotus_rv_named *t = (lotus_rv_named *)realloc(g_rv_names, (size_t)(g_rv_nnames + 1) * sizeof *t);
+    char *copy = strdup(name);
+    if (t && copy) {
+        g_rv_names = t;
+        g_rv_names[g_rv_nnames].name = copy;
+        g_rv_names[g_rv_nnames].id = id;
+        g_rv_nnames++;
+    } else {
+        if (t) g_rv_names = t;
+        free(copy);
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+}
+
+int64_t lotus_rv_lookup(const char *name) {
+    int64_t id = 0;
+    if (!name) return 0;
+    pthread_mutex_lock(&g_rv_lock);
+    for (int64_t i = 0; i < g_rv_nnames; i++)
+        if (strcmp(g_rv_names[i].name, name) == 0) id = g_rv_names[i].id;
+    pthread_mutex_unlock(&g_rv_lock);
+    return id;
+}
 
 /* GH #1039: SIGINT / SIGTERM start the whole-process drain.
  *
