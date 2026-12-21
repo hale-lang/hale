@@ -1822,6 +1822,13 @@ domain	pool:edge	async_io
 row	App@literal1	App	main	default
 row	App@literal1.w	Waiter	pool:edge	entry	off owner
 
+== crates/hale-codegen/tests/async_io_offload_park.rs#ca4e634c
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+shared	App@literal1.a	Asker #f31c8cbb
+shared	App@literal1.server	Server #b6b50467
+
 == crates/hale-codegen/tests/async_io_park_resume.rs#60381adf
 root	App
 domain	pool:io	async_io
@@ -8692,16 +8699,30 @@ shared	App@literal1.ask	__ApiClient_Stored #389c4415
 row	~	Server	pool:k	entry	off owner
 row	~.store	Store	pool:k	inherited
 
+== tests/hale/api/intra_process_inline_park_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+row	App@literal1	App	main	default
+row	App@literal1.log	Log	pool:side	entry	off owner
+-- App@literal1.asker	Asker
+row	~	Asker	pool:db	entry	off owner
+row	~.ca	__ApiClient_StoredA	pool:db	inherited
+row	~.ca.__transport	__StdApiIntraClient	pool:db	inherited
+row	~.cb	__ApiClient_StoredB	pool:db	inherited
+row	~.cb.__transport	__StdApiIntraClient	pool:db	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.a	StoreA	pool:db	inherited
+row	~.b	StoreB	pool:db	inherited
+
 == tests/hale/api/intra_process_inline_pool_test.hl
 root	App
 domain	pool:db	async_io
 domain	pool:side	async_io
 row	App@literal1	App	main	default
 row	App@literal1.log	Log	pool:side	entry	off owner
--- App@literal1.a	Asker
-row	~	Asker	pool:db	entry	off owner
-row	~.db	__ApiClient_Stored	pool:db	inherited
-row	~.db.__transport	__StdApiIntraClient	pool:db	inherited
+shared	App@literal1.a	Asker #f31c8cbb
 shared	App@literal1.server	Server #b6b50467
 
 == tests/hale/api/intra_process_inline_test.hl
@@ -19428,6 +19449,11 @@ row	~.journal.ledger.store.writers	__lib_dna__core___journal__Authors	main	inher
 row	~.journal.order	__lib_dna__core___routing__PlacedRows	main	inherited
 row	~.journal.record	__lib_dna__core___journal__MemJournal	main	inherited
 row	~.journal.record.rows	__lib_dna__core___journal__EventRows	main	inherited
+
+== shared Asker #f31c8cbb
+row	~	Asker	pool:db	entry	off owner
+row	~.db	__ApiClient_Stored	pool:db	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:db	inherited
 
 == shared Boot #7c6337ee
 row	~	Boot	main	default

@@ -14521,10 +14521,17 @@ static void lotus_coro_stack_unmap(void *stack) {
     munmap((char *)stack - guard, guard + LOTUS_CORO_STACK_BYTES);
 }
 #endif
+static void lotus_rv_frames_abandon(void *top);
+
 static void lotus_coro_free(lotus_coro_t *c) {
     if (!c) return;
     free(c->failed_path);
     c->failed_path = NULL;
+    /* GH #2534: abandoned inside inline frames, their cells and holds */
+    if (c->rv_frame) {
+        lotus_rv_frames_abandon(c->rv_frame);
+        c->rv_frame = NULL;
+    }
     /* An abandoned run ends its hold here (decision line 19), and so
      * does a handler abandoned parked (R52): it never returned. */
     lotus_run_ticket_t *hold = (lotus_run_ticket_t *)c->run_ticket;
@@ -19135,12 +19142,18 @@ typedef struct lotus_rv_cell_node {
 typedef struct lotus_rv_frame {
     struct lotus_rv_frame *outer;
     lotus_rv_cell_node *head, *tail;
+    /* The cell whose handler runs now, and on a pool the hold its own
+     * replaced as the running one (the coroutine's, or an outer frame's
+     * cell's): reachable while the handler is parked, so a coroutine
+     * abandoned there releases them (`lotus_rv_frames_abandon`). */
+    lotus_rv_cell_node *active;
+    lotus_run_ticket_t *active_outer;
 } lotus_rv_frame;
 
 static __thread lotus_rv_frame *t_rv_frame = NULL;
 
 static lotus_rv_frame **lotus_rv_frame_slot(void) {
-#ifdef LOTUS_HAVE_ASYNC_IO
+#if LOTUS_HAVE_ASYNC_IO
     if (g_current_coro_tls) return (lotus_rv_frame **)&g_current_coro_tls->rv_frame;
 #endif
     return &t_rv_frame;
@@ -19192,8 +19205,8 @@ static int lotus_rv_capture(const lotus_bus_target_t *e, lotus_bus_queue_t *queu
     return 1;
 }
 
-/* One kept cell, run here as this thread's drain runs one. */
-static void lotus_rv_run_cell(lotus_bus_cell_t *cell) {
+/* One kept cell (`f->active`), run here as this thread's drain runs one. */
+static void lotus_rv_run_cell(lotus_rv_frame *f, lotus_bus_cell_t *cell) {
     void *payload_ptr = NULL;
 #ifndef __wasm__
     lotus_coop_pool_t *p = g_current_pool_tls;
@@ -19207,15 +19220,43 @@ static void lotus_rv_run_cell(lotus_bus_cell_t *cell) {
         if (cell->payload_size > 0)
             payload_ptr = cell->payload_heap ? cell->payload_heap : (void *)cell->payload_inline;
         lotus_bus_note_consume(cell->self_ptr, cell->rec_pub_id);
-        lotus_run_ticket_t *outer = t_run_running;
-        t_run_running = hold;
+        /* The running hold: a coroutine's own (`run_ticket`, kept across
+         * its parks, which other coroutines on the worker interleave
+         * with), the thread's anywhere else. */
+#if LOTUS_HAVE_ASYNC_IO
+        lotus_coro_t *co = g_current_coro_tls;
+#else
+        void *co = NULL;
+#endif
+        lotus_run_ticket_t *outer;
+#if LOTUS_HAVE_ASYNC_IO
+        if (co) {
+            outer = (lotus_run_ticket_t *)co->run_ticket;
+            co->run_ticket = hold;
+        } else
+#endif
+        {
+            outer = t_run_running;
+            t_run_running = hold;
+        }
+        f->active_outer = outer;
         int outer_in_run = t_pool_in_run;
         t_pool_in_run = 0;
         lotus_handler_hold_started(hold);
         LOTUS_CALL_HANDLER(cell->handler, cell->self_ptr, payload_ptr);
         t_pool_in_run = outer_in_run;
-        hold = t_run_running;
-        t_run_running = outer;
+#if LOTUS_HAVE_ASYNC_IO
+        if (co) {
+            hold = (lotus_run_ticket_t *)co->run_ticket;   /* or a posted failure's */
+            co->run_ticket = outer;
+        } else
+#endif
+        {
+            hold = t_run_running;
+            t_run_running = outer;
+        }
+        (void)co;
+        f->active_outer = NULL;
         if (cell->payload_heap) free(cell->payload_heap);
         if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
         /* released here, as an async_io worker's coroutine releases its
@@ -19225,6 +19266,7 @@ static void lotus_rv_run_cell(lotus_bus_cell_t *cell) {
         return;
     }
 #endif
+    (void)f;
     lotus_bus_note_dispatched(cell->handler, cell->self_ptr, cell->sub_gen);
     if (!lotus_bus_cell_materialize(cell)) return;
     if (cell->payload_size > 0)
@@ -19241,6 +19283,38 @@ static void lotus_rv_run_cell(lotus_bus_cell_t *cell) {
     t_bus_delivery_self = prev_delivery;
     if (cell->payload_heap) free(cell->payload_heap);
     if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+}
+
+/* A coroutine abandoned parked inside an inline frame (a pool shut down
+ * under a sleeping receiver): what its frames still own, released, as
+ * `lotus_coro_free` releases what the coroutine's own cell owns. The
+ * innermost running hold is the coroutine's `run_ticket`, which that
+ * frees; each frame's replaced hold is released here, with the running
+ * cell's payload and every cell still kept. */
+static void lotus_rv_frames_abandon(void *top) {
+    lotus_rv_frame *f = (lotus_rv_frame *)top;
+    while (f) {
+        lotus_rv_frame *outer = f->outer;
+        if (f->active) {
+            lotus_bus_cell_t *cell = &f->active->cell;
+            if (cell->payload_heap) free(cell->payload_heap);
+            if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+            free(f->active);
+        }
+        if (f->active_outer) {
+            if (f->active_outer->handler == 2) f->active_outer->handler = 3;
+            lotus_run_hold_release(f->active_outer);
+        }
+        for (lotus_rv_cell_node *n = f->head; n;) {
+            lotus_rv_cell_node *next = n->next;
+            if (n->cell.payload_heap) free(n->cell.payload_heap);
+            if (n->cell.payload_region) lotus_delivery_region_release(n->cell.payload_region);
+            free(n);
+            n = next;
+        }
+        free(f);
+        f = outer;
+    }
 }
 
 /* Open a frame: always for a call (`always`), and for an exposure's
@@ -19267,7 +19341,9 @@ void lotus_rv_frame_close(int64_t opened) {
         lotus_rv_cell_node *n = f->head;
         f->head = n->next;
         if (!f->head) f->tail = NULL;
-        lotus_rv_run_cell(&n->cell);
+        f->active = n;
+        lotus_rv_run_cell(f, &n->cell);
+        f->active = NULL;
         free(n);
         /* a handler that parked resumed on this coroutine; its frames
          * are where they were */
