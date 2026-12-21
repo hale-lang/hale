@@ -888,7 +888,10 @@ locus __StdApiExposure {
     }
     fn on_ingress(i: __StdApiRpcIngress) {
         // GH #2534: a call this hands to a receiver on its own thread runs in this frame, not from the queue
-        let f = std::api::__rv_frame_open(0);
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
         self.ingress(i);
         std::api::__rv_frame_close(f);
     }
@@ -1097,7 +1100,10 @@ locus __StdApiExposure {
     }
     fn on_lost(l: __StdApiRpcLost) {
         // GH #2534: what this hands on runs in the frame, as `on_ingress` does
-        let f = std::api::__rv_frame_open(0);
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
         self.lost(l);
         std::api::__rv_frame_close(f);
     }
@@ -1274,7 +1280,10 @@ locus __StdApiExposure {
     }
     fn on_event(ev: __StdApiRpcEvent) {
         // GH #2534: the next call this hands on, a completion letting it in, runs in the frame, as `on_ingress` does
-        let f = std::api::__rv_frame_open(0);
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
         self.event(ev);
         std::api::__rv_frame_close(f);
     }
