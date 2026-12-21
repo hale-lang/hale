@@ -4,51 +4,6 @@
    independently of the source rule. -/
 namespace HaleWasm
 
-private def expect (b : Bytes) (p : Nat) (bytes : List Nat) : Option Nat := do
-  guard (matchesAt b p bytes)
-  return p + bytes.length
-
-private def nonnegative (b : Bytes) (p : Nat) : Option (Nat × Nat) := do
-  let (v,q) ← read b p
-  guard (byte b (q-1) < 64 && v < 2^31)
-  return (v,q)
-
-private def globalInit (b : Bytes) (p : Nat) : Nat → Option Nat
-  | 0 => do
-    guard (matchesAt b p [0x7f,0,0x41])
-    let (v,q) ← nonnegative b (p+3)
-    guard (byte b q == 0x0b)
-    return v
-  | n+1 => do
-    guard (byte b p == 0x7f && byte b (p+2) == 0x41)
-    let (_,q) ← read b (p+3)
-    guard (byte b q == 0x0b)
-    globalInit b (q+1) n
-
-private def baseGlobal (b : Bytes) (i : Nat) : Option Nat := do
-  let s ← findSection b 6 8 64
-  let (n,p) ← read b s.lo
-  guard (i < n)
-  globalInit b p i
-
-private def literalData (b : Bytes) (addr : Nat) (name : List Nat) : Option Unit := do
-  let d ← findSection b 11 8 64
-  let (n,p) ← read b d.lo
-  let mut cursor := p
-  let mut found := false
-  for _ in [0:n] do
-    guard (matchesAt b cursor [0,0x41])
-    let (start,q) ← nonnegative b (cursor+2)
-    guard (byte b q == 0x0b)
-    let s ← sized b (q+1)
-    cursor := s.hi
-    let stop := start + (s.hi-s.lo)
-    if start < addr + name.length && addr < stop then
-      guard (!found && start ≤ addr && addr+name.length ≤ stop)
-      guard (matchesAt b (s.lo+(addr-start)) name)
-      found := true
-  guard (cursor == d.hi && found)
-
 private def keyedCall (m : Module) (p : Nat) (name ty : List Nat) : Option Nat := do
   let b := m.bytes
   guard (byte b p == 0x10)

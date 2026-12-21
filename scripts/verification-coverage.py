@@ -70,6 +70,7 @@ def summarize(results, backend):
                if site["enclosing_theorem"] is None]
     return dict(totals, fixtures=len(rows), call_sites=len(sites),
                 enclosing_proofs=len(sites) - len(missing),
+                command_proofs=sum(r.get("command") is not None for r in rows),
                 whole_program_proofs=sum(r["whole_program"] for r in rows),
                 unchecked_calls=missing)
 

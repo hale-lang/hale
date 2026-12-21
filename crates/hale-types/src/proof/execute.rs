@@ -1,6 +1,6 @@
 //! Symbolic evaluation of checked functions. Every path must return a
 //! word. No unsupported statement or argument can disappear by inlining.
-use hale_model::proof::{Condition, Term};
+use hale_model::proof::{Condition, RankedValue, Ranking, Term};
 use hale_syntax::ast::{
     AssignOp, BinOp, Block, ElseBranch, Expr, FnDecl, IfStmt, Literal, PrimType, Stmt, TypeExpr,
     UnaryOp,
@@ -16,6 +16,7 @@ pub(super) struct Evaluator<'a> {
     stack: Vec<String>,
     remaining: usize,
     pub scratch: bool,
+    ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
 
 impl<'a> Evaluator<'a> {
@@ -25,6 +26,7 @@ impl<'a> Evaluator<'a> {
             stack: Vec::new(),
             remaining: 0,
             scratch: false,
+            ranked: None,
         }
     }
 
@@ -72,6 +74,22 @@ impl<'a> Evaluator<'a> {
         self.call(f, (0..f.params.len()).map(Term::Arg).collect(), 128)
     }
 
+    /// Keep control facts separate from the straight-line cost and
+    /// dependency projections. Evaluate callers with ranked exits bound
+    /// to fresh slots only when a regular projection was unavailable.
+    pub fn ranked_value(&mut self, f: &FnDecl) -> Option<RankedValue> {
+        self.ranked = Some((f.params.len(), Vec::new()));
+        let result = self.function(f);
+        let (_, calls) = self.ranked.take()?;
+        if calls.is_empty() || self.scratch {
+            return None;
+        }
+        Some(RankedValue {
+            calls,
+            result: result.ok()?,
+        })
+    }
+
     fn charge(&mut self, n: usize) -> Result<()> {
         self.remaining = self
             .remaining
@@ -84,6 +102,20 @@ impl<'a> Evaluator<'a> {
         super::signature(f)?;
         if f.params.len() != args.len() || !f.decorators.is_empty() || f.rpc.is_some() {
             return Err("requires a resolved pure call with explicit arguments");
+        }
+        if let Some((base, calls)) = &mut self.ranked {
+            if let Some(r) = super::progress::ranking(f) {
+                let minimum = r
+                    .threshold
+                    .checked_add(i64::from(r.strict))
+                    .ok_or("threshold overflow")?;
+                if r.exit.is_none() && (minimum != 2 || r.amount != 2) {
+                    return Err("unsupported ranked exit");
+                }
+                let slot = *base + calls.len();
+                calls.push((r, args.into_iter().next().ok_or("missing counter")?));
+                return Ok(Term::Arg(slot));
+            }
         }
         if self.stack.contains(&f.name.name) {
             return Err("recursive call needs a decreasing ranking");
@@ -338,6 +370,16 @@ impl<'a> Evaluator<'a> {
                     .get(&format!("self.{}", name.name))
                     .ok_or("unmodeled field reference")?
                     .clone()
+            }
+            Expr::Field { receiver, name, .. } => {
+                let Expr::Ident(owner) = receiver.as_ref() else {
+                    return Err("unmodeled field base");
+                };
+                let value = scope
+                    .get(&format!("{}.{}", owner.name, name.name))
+                    .ok_or("unknown private field")?;
+                self.charge(value.nodes())?;
+                value.clone()
             }
             Expr::Ident(id) => {
                 let value = scope.get(&id.name).ok_or("unmodeled value reference")?;

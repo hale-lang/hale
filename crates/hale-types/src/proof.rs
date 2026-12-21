@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+mod command;
 mod decide;
 mod execute;
 pub mod formula;
@@ -87,6 +88,12 @@ pub(crate) fn derive(
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
                 let straight_line = term.is_ok() && straight_line(f);
+                let scratch = evaluator.scratch;
+                let ranked_value = if terms && term.is_err() && !scratch {
+                    evaluator.ranked_value(f)
+                } else {
+                    None
+                };
                 facts.functions.insert(
                     f.name.name.clone(),
                     Body {
@@ -103,7 +110,8 @@ pub(crate) fn derive(
                         inputs,
                         export: f.export,
                         straight_line,
-                        scratch: evaluator.scratch,
+                        scratch,
+                        ranked_value,
                         term,
                     },
                 );
@@ -152,6 +160,9 @@ pub(crate) fn derive(
             }
             _ => {}
         }
+    }
+    if terms {
+        facts.command = command::project(programs, &facts, &mut evaluator);
     }
     facts
 }
@@ -254,7 +265,7 @@ pub fn inline_callers(
                 .proof_bodies
                 .functions
                 .get(&f.name)
-                .is_some_and(|b| !b.export && b.term.is_ok())
+                .is_some_and(|b| !b.export && (b.term.is_ok() || b.ranked_value.is_some()))
         {
             incoming.entry(&dep.name).or_default().push(&f.name);
         }

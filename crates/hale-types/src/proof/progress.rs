@@ -35,7 +35,7 @@ pub(super) fn ranking(f: &FnDecl) -> Option<Ranking> {
     }
     let [param] = &f.params[..] else { return None };
     let x = &param.name.name;
-    let (counter, cond, negated, amount) = match &f.body.stmts[..] {
+    let (counter, cond, negated, amount, exit) = match &f.body.stmts[..] {
         [Stmt::If(test), Stmt::Return(Some(Expr::Call { callee, args, .. }), _)] => {
             let [Stmt::Return(Some(base), _)] = &test.then_block.stmts[..] else {
                 return None;
@@ -49,7 +49,7 @@ pub(super) fn ranking(f: &FnDecl) -> Option<Ranking> {
             {
                 return None;
             }
-            (x, &test.cond, true, subtract(next, x)?)
+            (x, &test.cond, true, subtract(next, x)?, base)
         }
         [Stmt::Let {
             is_mut: true,
@@ -80,7 +80,7 @@ pub(super) fn ranking(f: &FnDecl) -> Option<Ranking> {
                 (AssignOp::Eq, e) => subtract(e, v)?,
                 _ => return None,
             };
-            (v, cond, false, k)
+            (v, cond, false, k, end)
         }
         _ => return None,
     };
@@ -106,6 +106,10 @@ pub(super) fn ranking(f: &FnDecl) -> Option<Ranking> {
         strict,
         threshold: *threshold,
         amount,
+        exit: match exit {
+            Expr::Literal(Literal::Int(n), _) => Some(*n),
+            _ => None,
+        },
     })
 }
 

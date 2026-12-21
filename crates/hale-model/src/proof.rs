@@ -58,12 +58,23 @@ pub struct Ranking {
     pub threshold: i64,
     /// Positive amount subtracted on every back edge.
     pub amount: i64,
+    /// A literal result or the final counter when absent.
+    pub exit: Option<i64>,
+}
+
+/// A value projection through ranked loops. Each call binds a new slot
+/// after the function inputs, in evaluation order.
+#[derive(Clone, Debug)]
+pub struct RankedValue {
+    pub calls: Vec<(Ranking, Term)>,
+    pub result: Term,
 }
 
 #[derive(Clone, Debug)]
 pub struct Body {
     /// A countdown relation inferred from the complete control path.
     pub ranking: Option<Ranking>,
+    pub ranked_value: Option<RankedValue>,
     /// None when a body has any possibly blocking local operation.
     pub dependencies: Option<Vec<String>>,
     /// Parameter names in declaration order.
@@ -136,8 +147,22 @@ pub struct Ledger {
     pub fields: std::collections::BTreeMap<String, i64>,
 }
 
+/// A closed command with private, stack-resident receivers. Each term
+/// may refer only to earlier slots. A commit appends all fields at once.
+#[derive(Clone, Debug, Default)]
+pub struct Command {
+    pub root: String,
+    pub owners: Vec<String>,
+    pub slots: Vec<Term>,
+    /// Field offsets and final slots in receiver creation order.
+    pub receivers: Vec<Vec<(usize, usize)>>,
+    pub commits: usize,
+    pub output: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    pub command: Option<Command>,
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,

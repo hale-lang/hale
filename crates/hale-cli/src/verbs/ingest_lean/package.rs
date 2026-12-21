@@ -120,6 +120,9 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .unwrap()
                 .push(binding.clone());
         }
+        if let Some(command) = a.get("command") {
+            roots.insert(theorem(command, "theorem")?);
+        }
         if let Some(allocator) = a.get("allocator") {
             roots.insert(theorem(allocator, "theorem")?);
         }
@@ -164,7 +167,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "allocator":a["allocator"],
+        "allocator":a["allocator"],"command":a["command"],
         "skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
     Ok((roots, summary))

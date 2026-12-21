@@ -67,7 +67,7 @@ pub(super) fn select(
     Ok(laws)
 }
 
-fn literal_addresses(bytes: &[u8], literal: &[u8]) -> Result<Vec<u64>, String> {
+pub(super) fn literal_addresses(bytes: &[u8], literal: &[u8]) -> Result<Vec<u64>, String> {
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mut addresses = vec![];
     for segment in file.segments() {

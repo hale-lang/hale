@@ -203,10 +203,23 @@ allocation and the declared runtime contracts.
 
 Read `artifact.coverage.call_sites` to see which callers were checked.
 For `larger`, look for the refinements of `best` and the methods that
-use it. A null `enclosing_theorem` leaves the caller open. In this
-example `main` prints the answer and stays outside the proof. Check
+use it. A null `enclosing_theorem` leaves the caller open. Check
 `model_only_ordinals` for claims without target evidence and
 `not_emitted` for claims without a model theorem.
+
+In this example `main` has its own proof. Look for `command_checked` in
+`Artifact.lean`. The source predicts a signed print of `13`, fields
+`[7, 13]`, six method calls and exit code zero. Lean checks those
+observations against the linked command, including inlined arithmetic,
+the argument handed to `printf` and the calls that release the receivers.
+Changing only the arguments in `main` can invalidate this proof even
+if every individual function still satisfies its claims.
+
+This works for a single invocation on a fresh process with a quiet
+runtime, successful calls and one signed print. The manifest records
+the assumptions under `artifact.command`. Runtime services have contracts.
+The command proof cannot tell you whether the allocator always succeeds
+or how a concurrent worker would affect the output.
 
 ## Inferring supporting invariants
 
@@ -259,7 +272,11 @@ with ordinary Hale functions and compiler-generated proofs.
 Try `tests/lean/verification/progress.hl` with the artifact commands
 above. The compiler retains the two countdowns and their caller.
 Source proofs use a ranking and a call graph. The linked proofs check
-that optimized instructions return without a host operation.
+that optimized instructions return without a host operation. The
+`refine_` theorems go further. They show that the eliminated recursion
+returns zero and that `loop_down` and `use_both` preserve negative
+inputs and return the parity of nonnegative inputs. Lean proves these
+equalities for every 64-bit input.
 
 In `tests/lean/verification/packed.hl`, a Boolean and four unsigned
 fields share one receiver. Look at `bits` and `byte_offset` in the
@@ -322,14 +339,16 @@ unprovable fixture. A missing target profile falls back to model
 coverage. A failed package audit makes the command fail.
 
 The companion `results/summary.json` separates claim counts, call
-sites, enclosing proofs and whole-program proofs by backend. Look in
+sites, enclosing proofs, closed commands and whole-program proofs by
+backend. Look in
 `unchecked_calls` for the fixture, caller, callee and source site
 behind each gap. Repeated calls count separately.
 
-The delivery example can have eight linked claims while `main` remains
-open. The inlined price calculation in `charge` has a checked refinement.
-The calls from `main` and the allocator implementation still need their
-own evidence. All counts are relative to the claims in the manifest.
+The delivery example has eight linked claims. The inlined price
+calculation in `charge` has a separate refinement. The command proof
+checks the print of `29` and the pipeline fields `[3, 3, 3]`. Neither
+the count of linked claims nor the count of callers includes a proof
+of the entire runtime. All counts are relative to the manifest.
 The import cannot discover a requirement that was never stated.
 
 ## Importing a Lean theorem as a Hale application

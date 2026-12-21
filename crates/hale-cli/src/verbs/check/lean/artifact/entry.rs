@@ -17,11 +17,13 @@ use std::{
 };
 
 mod arena;
+mod command;
 mod heap;
 mod session;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
+const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
 const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const CALLBACK: &str = include_str!("../../../../../../../lean/Verification/Callback.lean");
@@ -171,27 +173,27 @@ fn window_size<'a>(
 // Match the operand in the runtime's TLS load to the linked arena
 // variable. Mach-O uses a TLV descriptor. Linux x86-64 uses a negative
 // local-exec offset from the thread pointer (ELF TLS variant II).
-fn arena_slot(target: TargetSpec, bytes: &[u8]) -> Result<u64, String> {
+fn tls_slot(target: TargetSpec, bytes: &[u8], variable: &str) -> Result<u64, String> {
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mac = target.os == TargetOs::MacOs;
     let name = if mac {
-        "_lotus_current_caller_arena"
+        format!("_{variable}")
     } else {
-        "lotus_current_caller_arena"
+        variable.to_owned()
     };
-    let mut symbols = file
-        .symbols()
-        .filter(|s| s.name().ok() == Some(name) && s.section_index().is_some() && s.is_global());
-    let sym = symbols.next().ok_or("missing caller arena TLS symbol")?;
+    let mut symbols = file.symbols().filter(|s| {
+        s.name().ok() == Some(name.as_str()) && s.section_index().is_some() && s.is_global()
+    });
+    let sym = symbols.next().ok_or("missing runtime TLS symbol")?;
     if symbols.next().is_some() {
-        return Err("ambiguous caller arena TLS symbol".into());
+        return Err("ambiguous runtime TLS symbol".into());
     }
     if mac && target.arch == TargetArch::Aarch64 {
         let section = file
             .section_by_index(sym.section_index().ok_or("missing TLV section")?)
             .map_err(|e| e.to_string())?;
         if section.name().ok() != Some("__thread_vars") {
-            return Err("invalid caller arena descriptor".into());
+            return Err("invalid runtime TLS descriptor".into());
         }
         return Ok(sym.address());
     }
@@ -217,7 +219,7 @@ fn arena_slot(target: TargetSpec, bytes: &[u8]) -> Result<u64, String> {
                 .checked_add(8)
                 .is_none_or(|v| v > seg.p_memsz(endian))
         {
-            return Err("unsupported caller arena TLS layout".into());
+            return Err("unsupported runtime TLS layout".into());
         }
         let size = seg
             .p_memsz(endian)
@@ -385,6 +387,32 @@ fn binders(args: &[String]) -> (String, String) {
     (format!("∀ {vars} : W, "), format!("fun {vars} => "))
 }
 
+fn ranked_source(
+    b: &hale_model::proof::Body,
+    value: &hale_model::proof::RankedValue,
+) -> Result<String, String> {
+    let mut source = String::from("(");
+    for (i, (r, input)) in value.calls.iter().enumerate() {
+        let minimum = r
+            .threshold
+            .checked_add(i64::from(r.strict))
+            .ok_or("threshold overflow")?;
+        let finish = r
+            .exit
+            .map_or("id".into(), |n| format!("(fun _ => ({n} : W))"));
+        write!(
+            source,
+            "let x{} := HaleControl.remaining {minimum} {} {finish} {}; ",
+            b.inputs.len() + i,
+            r.amount,
+            replay::expr(input, None)
+        )
+        .unwrap();
+    }
+    write!(source, "{})", replay::expr(&value.result, None)).unwrap();
+    Ok(source)
+}
+
 pub(super) fn emit(
     target: TargetSpec,
     path: &Path,
@@ -493,6 +521,17 @@ pub(super) fn emit(
         refined.insert(f);
         enclosing.insert(f);
     }
+    let mut has_countdown = false;
+    for &f in &functions {
+        let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        if body.ranked_value.is_some() {
+            refined.insert(f);
+            has_countdown = true;
+        }
+    }
+    if has_countdown {
+        text.push_str(COUNTDOWN);
+    }
     for f in functions {
         let entry = &model.entities.functions[f];
         let b = &model.analyses.proof_bodies.functions[&entry.name];
@@ -527,7 +566,7 @@ pub(super) fn emit(
                 "nonblocking-closure"
             });
         }
-        if enclosing.contains(&f) {
+        if enclosing.contains(&f) || b.ranked_value.is_some() {
             info["enclosing"] = json!(model
                 .relations
                 .calls
@@ -586,7 +625,7 @@ pub(super) fn emit(
             let arm = target.arch == TargetArch::Aarch64;
             if b.export {
                 let runtime = window(target, &bytes, "lotus_reentry_arena", true)?;
-                let tls = arena_slot(target, &bytes)?;
+                let tls = tls_slot(target, &bytes, "lotus_current_caller_arena")?;
                 info["runtime"] = json!({"symbol":"lotus_reentry_arena","address":runtime.address,"offset":runtime.offset,"window":runtime.bytes.len(),"tls_operand":tls,"requires":"live same-thread FFI arena"});
                 let decoder = if arm { "callbackARM" } else { "callbackSysV" };
                 format!(
@@ -617,8 +656,16 @@ pub(super) fn emit(
         entries.push(info);
         writeln!(text, "\ndef entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value").unwrap();
         if refined.contains(&f) {
-            let source = replay::expr(b.term.as_ref().map_err(|s| s.to_string())?, None);
-            let tactic = if source.contains("HaleControl.repeatAdd") {
+            let source = if let Some(value) = &b.ranked_value {
+                ranked_source(b, value)?
+            } else {
+                replay::expr(b.term.as_ref().map_err(|s| s.to_string())?, None)
+            };
+            let tactic = if b.ranked_value.is_some() {
+                "  simp only [HaleControl.constant_exit, HaleControl.mask_exit]
+  simp [run, Expr.eval, Cmp.select, List.getD]
+  all_goals (repeat' split) <;> first | rfl | omega | grind"
+            } else if source.contains("HaleControl.repeatAdd") {
                 "  simp only [HaleControl.repeatAdd_eq]\n  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]\n  apply congrArg some\n  simp [BitVec.mul_comm, BitVec.add_comm] <;> grind"
             } else if source.contains("(if ") {
                 "  conv => lhs; simp only [run, Expr.eval, Cmp.select, Option.bind_eq_bind, Option.pure_def, Option.bind_some, List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
@@ -854,6 +901,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
             checked.insert(f, format!("refine_{f}"));
         }
     }
+    let command = command::emit(model, target, &bytes, &mut text, &mut checked, &subjects)?;
     let sites = model
         .relations
         .calls
@@ -873,6 +921,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let coverage =
         json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
+    if let Some(info) = command {
+        meta["command"] = info;
+    }
     if !sessions.is_empty() {
         meta["allocator"] = arena::emit(target, &bytes, &mut text)?;
     }

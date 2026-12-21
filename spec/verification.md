@@ -2107,7 +2107,7 @@ machine code.
 
 `artifact.coverage.call_sites` reports resolved model edges into the
 selected entries. `enclosing_theorem` names the caller proof or is null
-for an unchecked caller such as `main`. `model_only_ordinals` lists emitted
+for an unchecked caller. `model_only_ordinals` lists emitted
 model theorems with no corresponding artifact binding. Refusals remain
 in `not_emitted`. These sets have different denominators. Inspect all
 three when assessing coverage. `whole_program` is false. The manifest
@@ -2209,6 +2209,59 @@ stack and return address, loader behavior and stable code mappings.
   object reader nor the equivalence of these decoders to the complete
   hardware and Wasm specifications has been mechanized.
 
+### Closed command observations
+
+When a checked function has a caller in `main`, the compiler also tries
+to project every statement in the command. The supported shape begins
+with an empty entry locus and ends with a single `println` of an Int.
+Between them it accepts immutable integer locals, private receivers with
+known initial fields, modeled method invocations and the supported
+integer expressions. Each assignment gets a fresh slot. All right hand
+sides of one method use its pre-call snapshot. An unsupported statement
+leaves the command out of the manifest. This does not prevent checking
+independent entry claims.
+
+`artifact.command` records the theorem, receiver layouts, call count
+and assumptions. `command_checked` equates two observations for one
+invocation on a fresh process or instance with no external inputs.
+
+* The source computation produces the word passed to signed decimal
+  printing, the private field values in layout order at that point, the
+  number of completed method calls and the normal exit code.
+* The linked computation must produce exactly one matching print
+  argument and format string, recover each field at its physical byte
+  offset, count the corresponding calls to the caller arena setter and
+  return the same exit code. The count alone says nothing about the
+  sequence of intermediate values. The separate update and history
+  theorems cover individual transitions.
+
+For Linux x86-64 and macOS ARM64, the object reader maps `main`, local
+definitions, immutable literals, TLS slots and PLT or Mach-O imports.
+Lean follows the executed path from entry through return within a
+4096-byte window and a 1024-instruction budget. It tracks register
+clobbers, memory accesses, condition codes, stack alignment at call
+sites, the platform variadic print convention and restoration of the
+caller's frame. On Wasm32 the checker follows the exported wrapper,
+constructors and the command body for up to 2048 instructions. The host
+invokes `main` on a fresh instance. An exported `_hale_start` may exist
+but has not run. A start section is refused.
+
+All three check the ordering of root and queue setup, eager release,
+balanced subregions, matching quarantine and deferred release of
+private receivers in reverse order, root destruction and queue teardown.
+The checker assumes a valid image, sufficient stack, successful runtime
+and host calls, and a quiescent process. Observers, reclamation work,
+background workers and external inputs must be absent. Runtime services
+are interpreted by their contracts. In particular they must preserve
+private fields, respect the ABI and produce no extra output. The proof
+does not establish the runtime implementations, loader behavior, host
+formatting or equivalence under other schedules. An unrecognized
+executed instruction, unknown call, exhausted budget or mismatched
+observation prevents the linked theorem from checking.
+`HaleCommand.transfer` carries any predicate on the source observation
+to the result of this replay. The coverage report counts checked
+commands separately from whole-program proofs.
+
 ### Linked progress and field representations
 
 A source ranking or nonblocking dependency closure can select a private
@@ -2218,6 +2271,17 @@ proves successful return from every live ABI frame with the required
 arity. This can certify a loop optimized to a mask and comparison. A
 remaining machine loop needs additional evidence. A progress proof
 alone gives no equality of the returned value.
+
+A separate value projection keeps the comparison, decrement and exit
+expression for each ranked call. `HaleControl.remaining` computes the
+result by well-founded recursion over the unsigned measure. A literal
+exit returns that literal for every input. When a loop subtracts two
+while the signed counter is at least two and returns the counter, the
+result is the input for signed values below two and the remainder modulo
+two otherwise. Lean proves the corresponding mask identity on all 64-bit
+words. Refinement checks the decoded expression at the loop entry and
+again after inlining into a supported caller. Changing a base case can
+preserve termination while violating this second theorem.
 
 For a primitive unsigned lower bound, lowering retains the private field
 read used by the receiver. The operation loads through the actual LLVM

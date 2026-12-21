@@ -375,7 +375,7 @@ pub(super) fn emit(
         )
     } else {
         let w = window(target, bytes, setter, true)?;
-        let tls = arena_slot(target, bytes)?;
+        let tls = tls_slot(target, bytes, "lotus_current_caller_arena")?;
         runtime["offset"] = json!(w.offset);
         runtime["address"] = json!(w.address);
         runtime["window"] = json!(w.bytes.len());

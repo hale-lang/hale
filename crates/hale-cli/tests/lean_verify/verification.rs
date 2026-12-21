@@ -877,6 +877,9 @@ fn invoice(wasm: bool) {
     let a = &m["artifact"];
     assert_eq!(a["bindings"].as_array().unwrap().len(), 6);
     assert_eq!(a["bindings"][5]["cost_theorem"], "c_5_cost");
+    assert_eq!(a["command"]["theorem"], "command_checked");
+    assert_eq!(a["command"]["commits"], 0);
+    assert_eq!(a["coverage"]["whole_program"], false);
     for e in a["entries"].as_array().unwrap() {
         assert_eq!(e["arity"], if e["symbol"] == "invoice" { 3 } else { 2 });
     }
@@ -915,6 +918,17 @@ fn invoice(wasm: bool) {
             assert!(err.contains("artifact proof refused"), "{err}");
             fs::write(dir.join("main.hl"), original).unwrap();
         }
+        // The claimed callee bodies are identical. Only the constant
+        // folded into the caller changed. Rebuild the proof from scratch.
+        let original = fs::read_to_string(dir.join("main.hl")).unwrap();
+        let changed = original.replace("invoice(6, 7, 5)", "invoice(7, 7, 5)");
+        assert_ne!(changed, original);
+        fs::write(dir.join("caller.hl"), changed).unwrap();
+        build("caller.hl");
+        check_application_run(&dir, module, wasm.then_some("bill.mjs"), "54");
+        let (code, _, err) = verify(check);
+        assert_ne!(code, 0);
+        assert!(err.contains("artifact proof refused"), "{err}");
         // Real replacement has the same exported names, arity and
         // effect trace. Only the mapping from registers to operands changed.
         let swapped = fs::read_to_string(dir.join("main.hl"))
@@ -926,6 +940,24 @@ fn invoice(wasm: bool) {
         assert_ne!(code, 0);
         assert!(err.contains("artifact proof refused"), "{err}");
     }
+    // A second host operation makes the command projection incomplete.
+    // Keep the independent function proofs and leave main uncovered.
+    let source = fs::read_to_string(dir.join("main.hl")).unwrap();
+    fs::write(
+        dir.join("main.hl"),
+        source.replace("println(invoice", "println(0); println(invoice"),
+    )
+    .unwrap();
+    build("main.hl");
+    let (code, out, err) = verify(&[]);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert!(m["artifact"]["command"].is_null());
+    assert!(m["artifact"]["coverage"]["call_sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["caller"] == "main" && s["enclosing_theorem"].is_null()));
 }
 
 #[test]
@@ -1094,6 +1126,9 @@ fn run_bill(q: Int) -> Int { return bill_from_c(q); }"#,
         }
     );
     assert_eq!(e["export"], "invoice");
+    if wasm {
+        assert_eq!(m["artifact"]["command"]["theorem"], "command_checked");
+    }
     if check.is_empty() {
         return;
     }
@@ -1234,6 +1269,8 @@ fn scoreboard(wasm: bool) {
     assert_eq!(a["coverage"]["whole_program"], false);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let sites = a["coverage"]["call_sites"].as_array().unwrap();
+    assert_eq!(a["command"]["commits"], 6);
+    assert_eq!(a["command"]["offsets"], serde_json::json!([[8, 16]]));
     for caller in ["best", "Scores::submit", "Scores::record"] {
         assert!(sites.iter().any(|s| s["caller"] == caller
             && s["callee"] == "larger"
@@ -1241,7 +1278,7 @@ fn scoreboard(wasm: bool) {
     }
     assert!(sites
         .iter()
-        .any(|s| s["caller"] == "main" && s["enclosing_theorem"].is_null()));
+        .any(|s| s["caller"] == "main" && s["enclosing_theorem"] == "command_checked"));
     let entries = a["entries"].as_array().unwrap();
     assert!(entries
         .iter()
@@ -1637,6 +1674,25 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
                 .unwrap()
                 .iter()
                 .any(|e| e["symbol"] == "use_both" && e["control"] == "nonblocking-closure"));
+            let sites = a["coverage"]["call_sites"].as_array().unwrap();
+            assert_eq!(sites.len(), 3);
+            assert!(sites.iter().all(|s| s["enclosing_theorem"]
+                .as_str()
+                .unwrap()
+                .starts_with("refine_")));
+            if !check.is_empty() {
+                // The new outcome preserves termination and the wait graph.
+                // Value refinement of the old image must still reject it.
+                let path = dir.join("main.hl");
+                let original = fs::read_to_string(&path).unwrap();
+                let changed = original.replace("return 0;", "return 9;");
+                assert_ne!(original, changed);
+                fs::write(&path, changed).unwrap();
+                let (code, out, err) = verify();
+                assert_ne!(code, 0, "{out} {err}");
+                assert!(err.contains("Artifact.lean"), "{out} {err}");
+                fs::write(&path, original).unwrap();
+            }
         }
         if !check.is_empty() {
             let mut bytes = fs::read(dir.join(module)).unwrap();
@@ -1740,9 +1796,17 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .any(|s| s["caller"] == "charge" && s["enclosing_theorem"].is_string()));
     assert!(sites
         .iter()
-        .any(|s| s["caller"] == "main" && s["enclosing_theorem"].is_null()));
+        .any(|s| s["caller"] == "main" && s["enclosing_theorem"] == "command_checked"));
     let roots = fs::read_to_string(dir.join("audit/roots.txt")).unwrap();
-    for t in [scope, "derivation_checked", "c_3_l1_bytes", "c_7_bytes"] {
+    assert_eq!(summary["command"]["commits"], 5);
+    assert_eq!(summary["whole_program"], false);
+    for t in [
+        scope,
+        "derivation_checked",
+        "c_3_l1_bytes",
+        "c_7_bytes",
+        "command_checked",
+    ] {
         assert!(roots.lines().any(|name| name == t), "{t} in {roots}");
     }
     let (code, out, err) = run(&["fmt", "--check", "audit/main.hl"], &dir);
