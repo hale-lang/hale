@@ -8,6 +8,36 @@ behavior.
 
 ## Unreleased
 
+## v0.55.0 — loci ask each other for work (2026-12-21)
+
+**Loci can ask each other for work.** One locus that owns something (a database connection, a file, a device) can now serve an `api` surface to the rest of its own program over `intra_process::Rpc`, and loci that come and go call it with a typed client, `intra_process::Client { exposure: "<as>", timeout: 2s }`. The owner runs one call at a time, in the order they came, with no lock to write. A caller gets a typed answer, and a timeout says whether the work never ran (`Refusal`) or may have run (`Lost`). `on_full: wait` holds callers in line at the bound instead of refusing them. When the owner runs on the caller's thread (all on `main`, or one pool), the call runs inline, about 13 µs. Anywhere else the caller parks on an `async_io` pool, or holds its thread, until the answer wakes it. `hale check` refuses a program whose calls could wait on each other, naming each step.
+
+**Processes, stdin and `yield` park on `async_io` pools.** After v0.54.0's files and name lookups, starting or waiting for a process and reading stdin no longer hold the pool's thread, and `yield;` lets the pool deliver to other handlers.
+
+**A memory leak in a common shape is fixed.** Reading a record out of a bounded list a locus holds, writing a `String` field and setting it back leaked the replaced string on every change: about 27 B on v0.52.0 and about 240 B on v0.53.0 and v0.54.0.
+
+**One thing to check when you upgrade:** a process call, a stdin read and a `yield;` are now points where other handlers of the same locus may run, as a `sleep` is. Read a field again after one.
+
+### Breaking
+
+- On a `where async_io` pool, another handler, of the same locus too, may run while a handler waits for `std::process::run`, `run_with` or `wait`, a stdin read, or a `yield;`. Re-read a field after such a call where a handler read it before (#2540).
+
+### Added
+
+- **Requests and replies inside one program** (GH #2534, part 1). An `api` surface can be served over `intra_process::Rpc { }` and called with `api::client(S, intra_process::Client { exposure: "<as>", timeout: 2s })`. A locus that owns something (a connection, a file) runs one call at a time, in the order they came, for loci that come and go. A caller on an `async_io` pool parks for its answer, and one anywhere else holds its thread; the answer wakes it, never a timer. `on_full: wait` (this transport only) makes a call wait for room at the bound. `timeout:` reports a call that ran out while it waited as refused (`unavailable`, it never runs) and one that had started as `Lost`. `hale check` refuses a program whose in-process calls could wait for one another, naming each step (`main` asking an exposure that runs on `main`, two owners asking each other, a classic pool's handler asking its own pool), and an in-process call reached from an `on_failure` or a role source. `hale doc intra_process::Rpc` has the page; spec/api.md § The in-process transport, F.70.
+
+- **An in-process call runs inline when its owner runs on the caller's thread** (GH #2534, part 2). When the exposure and the receiver it hands a call to run on the caller's own thread (everything on `main`, or the callers and the owner on one pool), the call runs to its answer on the caller's stack, with no hand-off or wait: about 13 µs a call from the owner's own `async_io` pool, from 53 µs. A call from another thread has the owner's handler run inline on the owner's thread. One call per receiver at a time still holds: a call that finds the receiver parked in another waits its turn. `hale check` now allows `main` to call an exposure on `main`, and a handler to call its own pool's exposure, when the receivers run there too; it still refuses a call whose answer has to come back through a queue the caller's thread can't run while it waits.
+
+### Changed
+
+- A process, its wait and a stdin read park on a `where async_io` pool, as file calls do since v0.54.0: the pool's other work goes on, and the placement advisory no longer names them (#2540).
+
+### Fixed
+
+- `yield;` in a handler on a `where async_io` pool lets the pool deliver, the handler's own locus included. It gave the worker to nobody, so a handler that waited on `while !self.flag { yield; }` for another delivery never ended (downstream handoff) (#2540).
+
+- A record read out of a bounded list a locus holds, with a `String` or `Bytes` field written and the record set back (`let mut x = self.xs.at(i) or …; x.s = v; self.xs.set(i, x)`), no longer leaks the value the write replaced. The write landed in the stored element, so the `set` that retired the element never reached the old value: about 27 B a change on v0.52.0, and about 240 B on v0.53.0 and v0.54.0, where each such block also kept a reuse-table record (#2545). A write of a number or a flag still updates the element in place.
+
 ## v0.54.0 — async_io pools wait for files without stopping (2026-12-20)
 
 **File calls and name lookups no longer stall an `async_io` pool.** `where
