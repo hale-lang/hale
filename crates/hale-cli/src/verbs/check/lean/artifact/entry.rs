@@ -27,7 +27,7 @@ const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/N
 const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
 const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
-const CALLBACK: &str = include_str!("../../../../../../../lean/Verification/Callback.lean");
+const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const WASM_ENTRY: &str = include_str!("../../../../../../../lean/Verification/WasmEntry.lean");
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -568,7 +568,7 @@ pub(super) fn emit(
     } else {
         text.push_str(NATIVE);
         text.push_str(NATIVE_HEAP);
-        text.push_str(CALLBACK);
+        text.push_str(SETTER);
     }
     writeln!(text,"\n-- SHA-256 of the linked input: {digest}\nopen HaleWord\nset_option maxHeartbeats 6000000\nset_option maxRecDepth 8192").unwrap();
     let mut entries = Vec::new();

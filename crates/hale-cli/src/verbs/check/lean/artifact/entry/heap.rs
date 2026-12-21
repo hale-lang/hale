@@ -421,7 +421,8 @@ pub(super) fn emit(
         return Ok(());
     }
     let setter = "lotus_set_caller_arena";
-    let mut runtime = json!({"symbol":setter,"theorem":"arenaSlot_checked"});
+    let mut runtime = json!({"symbol":setter,"theorem":"arenaSlot_checked","evidence":"instruction-semantics"});
+    let mut execution = String::new();
     let decoder = if target.arch == TargetArch::Wasm32 {
         format!(
             "HaleWasm.setSlot artifactBytes {}",
@@ -437,6 +438,21 @@ pub(super) fn emit(
         let dec = if target.arch == TargetArch::Aarch64 {
             format!("setSlotARM {}", w.address)
         } else {
+            // System V has an execution theorem over every state.
+            let bytes = lean_list(w.bytes);
+            runtime["execution"] = json!("arenaSlot_runs");
+            execution = format!(
+                "
+/-- Executing the linked setter on any registers and slots changes
+    the one slot to RDI and keeps the caller's registers. -/
+theorem arenaSlot_runs : ∃ code, HaleWord.Setter.Sys.decode 8 {bytes} = some code ∧
+    arenaSlot = some {tls} ∧ ∀ s : HaleWord.Setter.State 64,
+      (HaleWord.Setter.Sys.run code s).slots =
+        (fun a => if a = {tls} then s.regs 7 else s.slots a) ∧
+      ∀ r ∈ HaleWord.Setter.Sys.kept, (HaleWord.Setter.Sys.run code s).regs r = s.regs r :=
+  HaleWord.setSlotSysV_runs (tls := {tls}) (bs := {bytes}) arenaSlot_checked
+"
+            );
             "setSlotSysV".into()
         };
         format!("HaleWord.{dec} {tls} {}", lean_list(w.bytes))
@@ -448,6 +464,7 @@ def arenaSlot : Option Nat := {decoder}
 theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
     )
     .unwrap();
+    text.push_str(&execution);
     if laws.iter().any(|l| l.linear.is_some()) {
         text.push_str(include_str!(
             "../../../../../../../../lean/Verification/ReceiverHistory.lean"

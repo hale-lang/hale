@@ -2828,8 +2828,9 @@ native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
 proof are unaffected. Wasm32 decodes both kinds of entry.
 
-One recognized sequence remains. The receiver proofs identify the
-runtime's caller-arena setter by its exact two-instruction encoding.
+The receiver proofs follow the runtime's caller-arena setter one
+instruction at a time as well, on every target. No linked proof in this
+section compares a function with a fixed byte sequence.
 
 A native proof also follows the link. A default build has LTO off. On
 Linux x86-64 the build uses LLD when `ld.lld` is on `PATH`. Without it,
@@ -2851,11 +2852,27 @@ fixture across a list of target CPUs.
   multiplication and fused multiply-add. It leaves the hidden pointer
   out of the word environment. Reading the arena as user data, unknown
   registers, stack arguments and unsupported instructions block replay.
-* `Callback.lean` recognizes the runtime's caller-arena setter by its
-  exact encoding and binds its thread-local operand. Linux uses the
-  ELF TLS symbol and segment to check the FS offset. macOS checks the
-  page-relative TLV descriptor and the load and branch sequence. The
-  platform's TLS resolver and its ABI are trusted.
+* `Setter.lean` follows the runtime's caller-arena setter and accepts
+  it when its one effect is a pointer-width store of the first argument
+  to the resolved thread slot. An instruction outside the fragments
+  below refuses the build.
+  On Linux x86-64 it decodes moves between 64-bit registers and a
+  64-bit store to an `fs` displacement. `arenaSlot_runs` proves that
+  executing them on any registers and slots changes that slot alone, to
+  RDI, and reaches `RET` with RBX, RSP, RBP and R12 to R15 as they were.
+  The ELF TLS symbol and segment give the displacement.
+  On macOS ARM64 it evaluates the frame push and pop, register moves,
+  the page-relative descriptor address, the load of the resolver, the
+  call through it and the store, on the values the registers held at
+  entry. The return needs the entry stack pointer, X18 to X29 and X30.
+  The only call allowed goes through the first word of the runtime's
+  own TLV descriptor with that descriptor in X0. The platform's
+  resolver is a premise: it returns the thread's variable in X0 and
+  keeps every register but X0, X16, X17 and X30, and the stack at and
+  above SP. ARM64 has no theorem over every state yet.
+  On Wasm32 it follows constants, the parameter and `i32.store` on an
+  operand stack and checks that the address is aligned and in bounds.
+  Wasm32 has no theorem over every state yet.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer

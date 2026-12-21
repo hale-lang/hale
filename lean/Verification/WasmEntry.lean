@@ -344,14 +344,51 @@ def update (b : Bytes) (name offs : List Nat) (arity : Nat) : Update := do
   updateCode block b (if block then start+2 else start) (if block then s.hi-1 else s.hi)
     (args ++ List.replicate n (.lit 0)) [] (← Cells.initial offs) (s.hi-start)
 
+/-- An operand of the setter body: a constant or the one parameter. -/
+private inductive Operand
+  | const (n : Nat)
+  | param
+  deriving DecidableEq
+
+/-- Follow `i32.const`, `local.get 0`, `i32.store` and the closing
+    `end` on a symbolic operand stack. Return the address of each store
+    of the parameter. Any other instruction or operand rejects the body. -/
+private def setterCode (b : Bytes) (stop p : Nat) (stack : List Operand) (stores : List Nat) :
+    Nat → Option (List Nat)
+  | 0 => none
+  | fuel+1 => do
+    let op := byte b p
+    if op == 0x0b then
+      guard (p+1 == stop && stack.isEmpty)
+      return stores.reverse
+    if op == 0x41 then
+      let (n,q) ← read b (p+1)
+      -- A non-negative constant ends in a byte with its sign bit clear.
+      guard (byte b (q-1) < 0x40)
+      return ← setterCode b stop q (.const n :: stack) stores fuel
+    if op == 0x20 then
+      let (i,q) ← read b (p+1)
+      guard (i == 0)
+      return ← setterCode b stop q (.param :: stack) stores fuel
+    if op == 0x36 then
+      let (align,q) ← read b (p+1)
+      let (off,r) ← read b q
+      guard (align ≤ 2)
+      match stack with
+      | .param :: .const base :: rest =>
+        return ← setterCode b stop r rest ((base+off) :: stores) fuel
+      | _ => none
+    none
+
 /-- Linked runtime setter for the current caller arena. Validate
-    (i32) -> (), the only address, its alignment, bounds and store. -/
+    (i32) -> () with no locals, then follow its instructions. Its one
+    effect is a pointer-width store of the parameter. Check the address
+    for alignment and bounds. -/
 def setSlot (b : Bytes) (name : List Nat) : Option Nat := do
   let s ← namedBody b name 0 false
-  guard (matchesAt b s.lo [0,0x41,0,0x20,0,0x36,2])
-  let (off,p) ← read b (s.lo+7)
+  guard (byte b s.lo == 0)
+  let [off] ← setterCode b s.hi (s.lo+1) [] [] 8 | none
   guard (off > 0 && off%4 == 0 && off+4 ≤ (← memorySize b))
-  guard (p+1 == s.hi && byte b p == 0x0b)
   return off
 
 -- The initializer receives local zero, the parent arena. Its result
