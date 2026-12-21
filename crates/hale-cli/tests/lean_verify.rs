@@ -55,6 +55,55 @@ fn lake() -> Option<PathBuf> {
     c.is_file().then_some(c)
 }
 
+#[test]
+fn wasm_allocator_wraps_size_and_alignment_independently() {
+    if lake().is_none() || Command::new("wasm-ld").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = scratch("wasm-allocator");
+    std::fs::copy(repo().join("tests/lean/verification/linear.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) =
+        run(&["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = |file: &str, name: &str| {
+        Command::new("bash")
+            .arg(repo().join("scripts/check-wasm-allocator.sh"))
+            .args([file, name])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let good = check("app.wasm", "checked");
+    assert!(good.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&good.stdout), String::from_utf8_lossy(&good.stderr));
+    let pkg = dir.join("checked");
+    assert!(pkg.join("MANIFEST.json").is_file());
+    let controls = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(repo().join("tests/lean/verification/wasm-allocator.lean"))
+        .output()
+        .unwrap();
+    assert!(controls.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&controls.stdout), String::from_utf8_lossy(&controls.stderr));
+
+    // The size and alignment parameters are both i64. Redirect one
+    // local.get to the other parameter, preserving module validation,
+    // the call index and the byte length of every section.
+    let mut bytes = std::fs::read(dir.join("app.wasm")).unwrap();
+    let at = bytes.windows(7)
+        .position(|b| b == [0x20,1,0xa7,0x20,2,0xa7,0x10])
+        .expect("wrapped size and alignment before the allocator call");
+    bytes[at + 1] = 2;
+    std::fs::write(dir.join("changed.wasm"), bytes).unwrap();
+    let bad = check("changed.wasm", "refused");
+    assert!(!bad.status.success());
+    assert!(dir.join("refused/Artifact.lean").is_file());
+    assert!(String::from_utf8_lossy(&bad.stdout).contains("Artifact.lean:"));
+    assert!(!dir.join("refused/MANIFEST.json").exists());
+}
+
 /// Every file under `dir` but `.lake/`, as (relative path, bytes).
 fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();

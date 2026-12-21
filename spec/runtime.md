@@ -51,6 +51,27 @@ the model: runtime is automatic; stdlib is explicit.
   `spec/memory.md` "Phase-4 per-method scratch reclaim" for
   the full design (invariants, cost model, interaction with
   the cross-seed-segv routing).
+- **Wasm allocator delegation (GH #2555).** For a validated Wasm32
+  module with one unshared memory, `scripts/check-wasm-allocator.sh`
+  resolves the private linker names `lotus_arena_alloc` and
+  `lotus_arena_alloc_nolock`. The kernel checks both function types,
+  the selected function body and core index against the module.
+  Linker name identity, module validation and the instruction model
+  remain trusted. Modules over 512 KiB or wrappers over 512 bytes
+  are outside this profile.
+  The trace for a null arena must call the core without reading
+  memory and return its result. A non-null arena first reads the
+  stable 32-bit flag at offset 76. The call takes the arena and
+  the low 32 bits of the 64-bit size and alignment, in that order.
+  Only callers with suitable bounds may treat these conversions
+  as lossless. Every successful core result and every private
+  result must be returned unchanged. If the flag is set and
+  the core returns null, only the trace through the call is
+  required. No mutual exclusion, failure handling or allocation
+  behavior follows from this theorem. The fragment requires no
+  extra locals and empty operand stacks at void block boundaries.
+  It follows at most 96 instructions. Unknown events and budget
+  exhaustion cannot discharge a required read, call or return.
 - **Per-projection-class allocation strategy.** Rich → simple
   arena; chunked → arena with per-coordinatee sub-regions;
   recognition → recpool, sub-mode-typed at the declaration
