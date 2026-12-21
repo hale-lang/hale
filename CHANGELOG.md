@@ -8,6 +8,25 @@ behavior.
 
 ## Unreleased
 
+## v0.55.1 — two v0.55.0 regressions fixed (2026-12-21)
+
+**Two regressions from v0.55.0, fixed.**
+
+- **`hale verify` passes again on a record read out of a locus's bounded list, a `String` field written and the record set back.** That's the shape the hot-path lint itself prescribes. v0.55.0 fixed that shape's memory leak by copying the element before the write, and the lint named the copy as a hot-path allocation. Now the write stays in place, allocation-free, and the value it replaced is retired as it lands, so it still doesn't leak.
+- **A claim that an `api::serve` receiver never reaches a transport's code holds again.** v0.55.0's `on_full: wait` waiting room let a call in through the exposure's framing, from the path every reply takes. So `forbid reaches(store_g, net_g)`, with `net_g` holding `std::http::*`, failed for every receiver served over HTTP. A waiting call is now framed and admitted when it arrives.
+
+Nothing to change when you upgrade.
+
+### Breaking
+
+None.
+
+### Fixed
+
+- `hale verify` passes again on a record read out of a bounded list a locus holds, a `String` or `Bytes` field written and the record set back (`let mut x = self.xs.at(i) or …; x.s = v; self.xs.set(i, x)`), the shape the hot-path lint itself prescribes. v0.55.0 fixed that shape's leak by copying the element before the write, and the lint named the copy. The write now stays in place again, allocation-free, and the value it replaced is retired as it lands, so it still doesn't leak (#2548).
+
+- A claim that a receiver served over `api::serve` never reaches a transport's code (`forbid reaches(store_g, net_g)` with `net_g` holding `std::http::*`) holds again. v0.55.0's `on_full: wait` room let a waiting call in through the exposure's framing, from the path every reply takes, so every receiver reached every transport's parser, `http::Rest`'s included. A waiting call is now framed and admitted when it arrives, and letting it in only hands it on (#2549).
+
 ## v0.55.0 — loci ask each other for work (2026-12-21)
 
 **Loci can ask each other for work.** One locus that owns something (a database connection, a file, a device) can now serve an `api` surface to the rest of its own program over `intra_process::Rpc`, and loci that come and go call it with a typed client, `intra_process::Client { exposure: "<as>", timeout: 2s }`. The owner runs one call at a time, in the order they came, with no lock to write. A caller gets a typed answer, and a timeout says whether the work never ran (`Refusal`) or may have run (`Lost`). `on_full: wait` holds callers in line at the bound instead of refusing them. When the owner runs on the caller's thread (all on `main`, or one pool), the call runs inline, about 13 µs. Anywhere else the caller parks on an `async_io` pool, or holds its thread, until the answer wakes it. `hale check` refuses a program whose calls could wait on each other, naming each step.
