@@ -11,6 +11,7 @@ pub(crate) mod doc_topics;
 pub(crate) mod fleet;
 pub(crate) mod fmt;
 pub(crate) mod help;
+pub(crate) mod ingest_lean;
 pub(crate) mod init;
 pub(crate) mod misc;
 pub(crate) mod model;

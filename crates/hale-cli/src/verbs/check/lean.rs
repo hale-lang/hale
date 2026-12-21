@@ -4028,7 +4028,7 @@ pub(crate) fn check_emission(em: &Emission, dir: &Path) -> Result<(), Vec<String
 }
 
 /// `lake`, from PATH or elan's bin.
-fn lake() -> Option<PathBuf> {
+pub(crate) fn lake() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path) {
             let c = dir.join("lake");

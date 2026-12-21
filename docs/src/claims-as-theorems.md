@@ -68,6 +68,73 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Auditing proof dependencies
+
+From the repository root, use fresh directories and a trusted build
+of Hale with the pinned Lean toolchain.
+
+```sh
+hale verify tests/lean/verification/ordinary.hl --lean pkg --lean-derive --check-lean pkg
+hale ingest-lean --fold-imports --package pkg -o audit
+hale verify audit/main.hl --lean graph --lean-derive --check-lean graph
+```
+
+The first command checks the original model theorems. The second builds
+the package and turns dependencies of its manifest roots into a Hale
+program. The third checks five claims about that program. A successful
+audit establishes the absence of known holes, admissions, extra axioms,
+unsafe declarations and native reduction in the imported graph. It
+cannot reconstruct a mathematical proof from dependency names.
+
+Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
+`open_ordinals` lists claims with no model theorem. `model_only_ordinals`
+lists theorems without a target binding. Multiple bindings for one claim
+count once. For a package that names a linked file, pass `--artifact FILE`
+after `--package DIR` to check its size and digest.
+
+For a single theorem in a trusted, built Lake project, try
+`hale ingest-lean --module Example Example.headline -o seed` after
+building `tests/lean/verification/mathematics.lean` as module `Example`.
+Repeat with `Example.unsound` in a new directory. Its statement is simply
+`True`, but `hale verify` on the generated program rejects the extra axiom
+`Example.onlyInProof`. Look for the edge in `proof_uses`, separate from
+`type_uses` in the report.
+
+Both Lake modes execute project code. To work from supplied rows without
+running Lean, use
+`hale ingest-lean seed/declarations.jsonl Example.headline -o copy`.
+This trusts the supplied dependency lists. Folding imports can add paths
+by combining declarations. Use the original edges to inspect a witness.
+
+To measure the verification fixtures, run
+`python3 scripts/verification-coverage.py --hale hale results` from the
+repository root with a new output directory. `results/summary.json`
+counts model theorems, open claims, execution results and dependency
+audits separately. `results/report.json` retains each claim's verdict.
+
+For an independent check of the original proof terms, pass
+`--replay-terms` to that script. With the pinned toolchain, it exports
+the selected theorem bodies to `proofs.jsonl` beside each package and
+checks that every root has a body. Both `leanchecker` and `lean4lean`
+must accept the export. `term_replay_packages` and `replayed_term_roots`
+count these separately. Roots include derivation and execution results,
+so they can outnumber model claims. To repeat the check, take
+`proofs.jsonl` and the package's `lean-toolchain` to a fresh directory
+with that toolchain installed.
+
+```sh
+lake env leanchecker --from-export proofs.jsonl
+lake env lean4lean --import proofs.jsonl
+```
+
+The exported terms contain the original proofs. The declaration dump
+only lists dependencies. Neither can show that the source projection
+was faithful.
+
+A compiler with linked proof support can also run the sweep with
+`--linked` on native and Wasm32. The counts cover only the manifests
+in the sweep.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the

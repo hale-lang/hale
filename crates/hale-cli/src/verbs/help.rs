@@ -15,6 +15,8 @@ pub(crate) fn usage() {
     eprintln!("        [--dump-effects-manifest] [--json] [--workspace]");
     eprintln!("        (`hale check --help` for all)");
     eprintln!("    hale verify <file.hl | dir>   check + FAIL on any advisory (discipline gate)");
+    eprintln!("    hale ingest-lean [--fold-imports] <dump.jsonl | --module NAME> THEOREM -o DIR");
+    eprintln!("    hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o DIR");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");
     eprintln!("    hale model dump <file.hl | dir> derive + print the canonical ApplicationModel (internal; experimental)");
     eprintln!("    hale model diff <a> <b>       semantic diff of two --dump-topology artifacts (--json|--text)");
@@ -110,6 +112,7 @@ pub(crate) fn subcommand_help(cmd: &str) -> bool {
             print!("{}", model_usage());
             return true;
         }
+        "ingest-lean" => crate::verbs::ingest_lean::USAGE,
         "topology" => {
             print!("{}", topology_graph::usage_text());
             return true;
