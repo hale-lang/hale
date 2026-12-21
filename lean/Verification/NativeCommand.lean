@@ -54,6 +54,8 @@ structure CPU where
   vector : Option (Nat × Nat) := none
   zeros : List (Nat × Nat) := []
   equalityOnly : Bool := false
+  -- Loader-populated initial-exec GOT words, indexed by image address.
+  tlsOffsets : List (Nat × Nat) := []
   deriving Repr
 
 def CPU.get (s : CPU) (r : Nat) := s.regs.lookup r
@@ -62,6 +64,8 @@ def CPU.put (s : CPU) (r v : Nat) : CPU := {s with regs := (r,v) :: s.regs}
 def CPU.read (s : CPU) (im : Image) (p n : Nat) : Option Nat := do
   if p ≥ relocated 0 then
     let a := p-relocated 0
+    if n == 8 then
+      if let some word := s.tlsOffsets.lookup a then return word
     if im.guards.contains (a,n) then return 0
     if n == 8 && (a == im.waitSlot || a == im.domainSlot) then return resolver a
   if p == thread-16 && n == 8 then return 0
