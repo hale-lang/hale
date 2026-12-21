@@ -364,6 +364,47 @@ fn commit_order_linearizes_all_completed_unit_updates() {
 }
 
 #[test]
+fn retry_exercises_the_repository_seam_and_preserves_independent_evidence() {
+    let dir = fixture("settings.hl", "retry");
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert_eq!(m["derivation"]["runs"].as_array().unwrap().len(), 2);
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace("effects(deletes(Setting))", "effects(mutates(Setting))"),
+    )
+    .unwrap();
+    let (code, _, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("Panel::commit") && err.contains("Register::install"),
+        "{err}"
+    );
+    let m = manifest(&dir);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["theorems"][0]["ordinal"], 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn named_predicates_are_proved_from_their_hale_bodies() {
     let dir = fixture("ordinary.hl", "named");
     let path = dir.join("main.hl");
