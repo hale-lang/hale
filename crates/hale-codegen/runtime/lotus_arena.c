@@ -15931,13 +15931,18 @@ static void lotus_rv_wake_restore(int prev) {
 #endif
 }
 
-/* The caller leaves without an answer, the lock held: given up, its wake
- * closed; the slot freed now if its answer came, else by that answer. */
-static int64_t lotus_rv_leave_locked(lotus_rv_slot *s) {
+/* The caller leaves without an answer, the lock held: given up, and its
+ * wake detached into `wake` (nothing writes to it from here on); the slot
+ * freed now if its answer came, else by that answer. The caller closes
+ * the detached ends only once its domain no longer names them, so a
+ * failure posted meanwhile cannot write into a descriptor reused since. */
+static int64_t lotus_rv_leave_locked(lotus_rv_slot *s, int wake[2]) {
     int64_t out = s->started ? 2 : 1;
     s->state = LOTUS_RV_GIVEN_UP;
     s->caller_left = 1;
-    lotus_rv_close_wake(s);
+    wake[0] = s->fds[0];
+    wake[1] = s->fds[1];
+    s->fds[0] = s->fds[1] = -1;
     if (s->answered) lotus_rv_release(s);
     return out;
 }
@@ -15957,6 +15962,7 @@ int64_t lotus_rv_wait(int64_t id) {
     pthread_mutex_unlock(&g_rv_lock);
     int holds = !lotus_io_on_async_io_pool();
     int prev = holds ? lotus_rv_wake_here(wfd) : 0;
+    int wake[2] = { -1, -1 };
     int64_t out;
     for (;;) {
         if (holds) lotus_failure_service_here();
@@ -15965,7 +15971,7 @@ int64_t lotus_rv_wait(int64_t id) {
         if (!s) { out = 1; pthread_mutex_unlock(&g_rv_lock); break; }
         if (s->state == LOTUS_RV_DONE) { out = 0; pthread_mutex_unlock(&g_rv_lock); break; }
         if (s->state == LOTUS_RV_GIVEN_UP || (deadline > 0 && lotus_now_mono_ns() >= deadline)) {
-            out = lotus_rv_leave_locked(s);
+            out = lotus_rv_leave_locked(s, wake);
             pthread_mutex_unlock(&g_rv_lock);
             break;
         }
@@ -15979,12 +15985,15 @@ int64_t lotus_rv_wait(int64_t id) {
             /* the time passed, a stop ended the wait, or it failed */
             pthread_mutex_lock(&g_rv_lock);
             s = lotus_rv_at(id);
-            out = !s ? 1 : s->state == LOTUS_RV_DONE ? 0 : lotus_rv_leave_locked(s);
+            out = !s ? 1 : s->state == LOTUS_RV_DONE ? 0 : lotus_rv_leave_locked(s, wake);
             pthread_mutex_unlock(&g_rv_lock);
             break;
         }
     }
+    /* the domain lets go of the wake before its ends are closed */
     if (holds) lotus_rv_wake_restore(prev);
+    if (wake[0] >= 0) close(wake[0]);
+    if (wake[1] >= 0) close(wake[1]);
     return out;
 }
 
