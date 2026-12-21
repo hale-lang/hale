@@ -175,7 +175,7 @@ fn window_size<'a>(
 
 // Match the operand in the runtime's TLS load to the linked arena
 // variable. Mach-O uses a TLV descriptor. Linux x86-64 uses a negative
-// local-exec offset from the thread pointer (ELF TLS variant II).
+// offset from the thread pointer (ELF TLS variant II).
 fn tls_slot(target: TargetSpec, bytes: &[u8], variable: &str) -> Result<u64, String> {
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mac = target.os == TargetOs::MacOs;
@@ -233,6 +233,87 @@ fn tls_slot(target: TargetSpec, bytes: &[u8], variable: &str) -> Result<u64, Str
         return Ok(displacement as u32 as u64);
     }
     Err("unsupported native callback TLS model".into())
+}
+
+// The loader writes S + A - TLS block size into an initial-exec GOT
+// slot. Only project explicit, zero-addend relocations for the two TLS
+// definitions already checked by tls_slot. Never use the on-disk word.
+fn command_tls_offsets(
+    file: &object::File<'_>,
+    wait: u64,
+    domain: u64,
+) -> Result<BTreeMap<u64, u64>, String> {
+    use object::{read::elf::ProgramHeader, ObjectSymbolTable, RelocationFlags, RelocationTarget};
+    let object::File::Elf64(elf) = file else {
+        return Err("expected ELF64".into());
+    };
+    let endian = elf.endian();
+    let mut offsets = BTreeMap::new();
+    let mut targets = BTreeSet::new();
+    for (slot, rel) in file
+        .dynamic_relocations()
+        .ok_or("missing ELF relocations")?
+    {
+        if !targets.insert(slot) {
+            return Err("ambiguous relocation target".into());
+        }
+        if !matches!(
+            rel.flags(),
+            RelocationFlags::Elf {
+                r_type: object::elf::R_X86_64_TPOFF64
+            }
+        ) {
+            continue;
+        }
+        let RelocationTarget::Symbol(index) = rel.target() else {
+            return Err("missing TLS relocation symbol".into());
+        };
+        let sym = file
+            .dynamic_symbol_table()
+            .ok_or("missing dynamic symbols")?
+            .symbol_by_index(index)
+            .map_err(|e| e.to_string())?;
+        let name = sym.name().map_err(|e| e.to_string())?;
+        let displacement = match name {
+            "lotus_wait_frame" => wait,
+            "lotus_domain_now" => domain,
+            _ => continue,
+        };
+        if rel.has_implicit_addend()
+            || rel.addend() != 0
+            || !sym.is_global()
+            || sym.is_weak()
+            || sym.kind() != object::SymbolKind::Tls
+            || sym.size() != 8
+            || sym.section_index().is_none()
+            || !file.symbols().any(|s| {
+                s.is_global()
+                    && s.name().ok() == Some(name)
+                    && s.section_index() == sym.section_index()
+                    && s.address() == sym.address()
+            })
+        {
+            return Err("unsupported command TLS relocation".into());
+        }
+        let got = file.section_by_name(".got").ok_or("missing GOT")?;
+        if slot % 8 != 0
+            || got
+                .data_range(slot, 8)
+                .map_err(|e| e.to_string())?
+                .is_none()
+            || !elf.elf_program_headers().iter().any(|p| {
+                p.p_type(endian) == object::elf::PT_GNU_RELRO
+                    && slot
+                        .checked_sub(p.p_vaddr(endian))
+                        .and_then(|d| d.checked_add(8))
+                        .is_some_and(|end| end <= p.p_memsz(endian))
+            })
+        {
+            return Err("expected a protected TLS GOT slot".into());
+        }
+        offsets.insert(slot, displacement as u32 as i32 as i64 as u64);
+    }
+    Ok(offsets)
 }
 
 #[derive(Clone)]

@@ -254,6 +254,13 @@ On Linux x86-64, try building with `--target-cpu x86-64` and with
 16-byte pieces. Lean checks the width of each write in the linked
 entry, including the wider stores in a vectorized build.
 
+To check a system-linker build, prefix the build command with
+`HALE_NO_LLD=1` and run the same verification command on the new file.
+LLD can put a thread-local offset directly in the instruction. GNU ld
+can leave an instruction that reads the offset from the global offset
+table. Lean checks which slot the instruction reads. The proof assumes
+the loader fills that slot with the right offset before `main` runs.
+
 This works for a single invocation on a fresh process with a quiet
 runtime, successful calls and one signed print. The manifest records
 the assumptions under `artifact.command`. Runtime services have contracts.

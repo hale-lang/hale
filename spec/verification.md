@@ -2799,14 +2799,13 @@ semantics, so the correspondence between the sequence and the model is
 part of the trusted base. On Linux x86-64 the recognized sequences are
 those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
 builds. A `znver3` or `znver4` build is refused.
-A native proof also follows the link. A default build has LTO off. It
-links with LLD when `ld.lld` is on `PATH`, and the Linux x86-64 proofs
-are checked for that link. Without `ld.lld` the build falls back to the
-system linker, which leaves `main` reading thread-local runtime state
-through the global offset table where LLD rewrites the access to a
-fixed offset. Command replay does not decode the first form, and the
-command proofs are refused. Set `HALE_NO_LLD=1` to reproduce that
-build. A build with `LOTUS_LTO` set inlines across the runtime boundary
+A native proof also follows the link. A default build has LTO off. On
+Linux x86-64 the build uses LLD when `ld.lld` is on `PATH`. Without it,
+or with `HALE_NO_LLD=1`, the build uses the system linker. Command replay
+handles both the local-exec TLS accesses produced by LLD and the
+initial-exec accesses retained by GNU ld. The fixed instruction
+sequences checked by template proofs still have to match.
+A build with `LOTUS_LTO` set inlines across the runtime boundary
 and is not among the builds these proofs are tested on.
 `scripts/verification-cpu-matrix.sh` checks every fixture across a list
 of target CPUs. The allocator's reservation path on Linux x86-64 is the
@@ -2961,6 +2960,14 @@ the entire scalar. A partial pointer read fails replay.
 
 For Linux x86-64 and macOS ARM64, the object reader maps `main`, local
 definitions, immutable literals, TLS slots and PLT or Mach-O imports.
+For Linux x86-64 initial-exec TLS the reader accepts aligned, protected
+global offset table (GOT) slots with an explicit zero-addend
+`R_X86_64_TPOFF64` relocation for `lotus_wait_frame` or `lotus_domain_now`.
+The dynamic symbol must agree with the linked TLS definition. The
+64-bit word is the symbol offset minus the aligned size of the ELF TLS
+block. Lean computes the RIP-relative address, reads the word at that
+slot and checks the resulting thread-relative access. An unknown slot
+or a partial read supplies no offset.
 Lean follows the executed path from entry through return within a
 4096-byte window and a 1024-instruction budget. It tracks register
 clobbers, memory accesses, condition codes, stack alignment at call
@@ -2986,7 +2993,10 @@ balanced subregions, matching quarantine and deferred release of
 private receivers in reverse order, root destruction and queue teardown.
 The checker assumes a valid image, sufficient stack, successful runtime
 and host calls, and a quiescent process. Observers, reclamation work,
-background workers and external inputs must be absent. Runtime services
+background workers and external inputs must be absent. On Linux x86-64
+the loader must resolve the TLS symbols to the executable's definitions,
+populate the initial-exec GOT slots with the specified thread-pointer
+offsets before entry and preserve them during the command. Runtime services
 are interpreted by their contracts. In particular they must preserve
 private fields, respect the ABI and produce no extra output. The proof
 does not establish the runtime implementations, loader behavior, host

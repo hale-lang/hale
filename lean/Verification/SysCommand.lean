@@ -82,7 +82,7 @@ def vector (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
   return {v with pc := a.next}
 
 def localExec (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
-  if (← im.fetch pc 9) == 0x25048b4864 then
+  if im.fetch pc 9 == some 0x25048b4864 then
     return ({s with pc := pc+9} : CPU).put 0 thread
   let rex ← im.fetch (pc+1) 1
   guard (rex ≥ 0x48 && rex ≤ 0x4f && (← im.fetch (pc+2) 1) == 0x8b)
@@ -117,6 +117,13 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     guard (x < 2*queue)
     return {s with order := some (if x ≥ queue then .gt else compare (signed x (8*n)) 0), equalityOnly := x ≥ queue}
   guard wide
+  -- ADD r64,[rip+disp32] in the initial-exec TLS sequence. Only a
+  -- known word may displace a symbolic base. ADD invalidates flags.
+  if op == 0x03 && (← im.fetch pc 1) &&& 0xc7 == 0x05 then
+    let d ← s.read im a.rm 8
+    guard (d < queue)
+    let v ← plus (← s.get a.reg) (signed d 64)
+    return ({s with order := none} : CPU).put a.reg v
   if op == 0x8d && !a.direct then return s.put a.reg a.rm
   if op == 0x89 then return ← write im s a (← s.get a.reg)
   if bytes != 0 then
@@ -196,8 +203,9 @@ def run (im : Image) : Nat → CPU → Option Result
 
 end Sys
 
-def sys (im : Image) (literal : Option HaleText.Text) := Sys.run im 1024
-  {pc := im.start, world := {literal, memory := [⟨stack-8,8,some (saved 16)⟩]},
+def sys (im : Image) (tlsOffsets : List (Nat × Nat)) (literal : Option HaleText.Text) :=
+  Sys.run im 1024
+  {pc := im.start, tlsOffsets, world := {literal, memory := [⟨stack-8,8,some (saved 16)⟩]},
    regs := (4,stack-8) :: Sys.preserved.map (fun r => (r,saved r))}
 
 end HaleCommand
