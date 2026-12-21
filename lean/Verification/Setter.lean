@@ -149,13 +149,16 @@ def step (pc w : Nat) (tls : Int) (s : Arm) : Option Arm := do
   -- STP Xt1,Xt2,[SP,#imm]!
   if w &&& 0xffc00000 == 0xa9800000 then
     let (imm,rt2,base,rt) := pair w
-    guard (base == 31 && rt != 31 && rt2 != 31 && imm < 0 && s.sp + imm ≥ -4096)
     let sp := s.sp + imm
+    guard (base == 31 && rt != 31 && rt2 != 31 && imm < 0)
+    -- Both eight-byte stores must lie strictly below the caller's SP.
+    guard (sp ≥ -4096 && sp + 16 ≤ 0 && sp % 16 == 0)
     return {s with sp, frame := (sp, s.get rt) :: (sp+8, s.get rt2) :: s.frame}
   -- LDP Xt1,Xt2,[SP],#imm
   if w &&& 0xffc00000 == 0xa8c00000 then
     let (imm,rt2,base,rt) := pair w
     guard (base == 31 && rt != 31 && rt2 != 31 && rt != rt2 && imm > 0 && s.sp + imm ≤ 0)
+    guard (s.sp + 16 ≤ 0 && (s.sp + imm) % 16 == 0)
     let a ← s.frame.lookup s.sp
     let b ← s.frame.lookup (s.sp+8)
     return ((s.put rt a).put rt2 b).raise (s.sp + imm)
@@ -168,7 +171,7 @@ def step (pc w : Nat) (tls : Int) (s : Arm) : Option Arm := do
       | _ => none
     if rd == 31 then
       match v with
-      | .stack o => guard (o ≤ 0 && o ≥ -4096); return s.raise o
+      | .stack o => guard (o ≤ 0 && o ≥ -4096 && o % 16 == 0); return s.raise o
       | _ => none
     return s.put rd v
   -- MOV Xd,Xm

@@ -2828,6 +2828,12 @@ native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
 proof are unaffected. Wasm32 decodes both kinds of entry.
 
+An integer subject outside the target's argument limit also leaves
+its entire claim unbound, including both sides of an equivalence.
+A caller outside the limit remains a tracked site of a checked callee
+with a null `enclosing_theorem`. A refused proof over a selected image
+still fails replay.
+
 The receiver proofs follow the runtime's caller-arena setter one
 instruction at a time as well, on every target. No linked proof in this
 section compares a function with a fixed byte sequence.
@@ -2864,7 +2870,9 @@ fixture across a list of target CPUs.
   On macOS ARM64 it evaluates the frame push and pop, register moves,
   the page-relative descriptor address, the load of the resolver, the
   call through it and the store, on the values the registers held at
-  entry. The return needs the entry stack pointer, X18 to X29 and X30.
+  entry. Stack updates preserve 16-byte alignment. Both words of a
+  pair save or restore must fit below the entry stack pointer.
+  The return needs the entry stack pointer, X18 to X29 and X30.
   The only call allowed goes through the first word of the runtime's
   own TLV descriptor with that descriptor in X0. The platform's
   resolver is a premise: it returns the thread's variable in X0 and
@@ -2877,7 +2885,7 @@ fixture across a list of target CPUs.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
-  `WasmEntry.lean` resolves private entries through a unique linker
+  `WasmModule.lean` resolves private entries through a unique linker
   function-name map, rejects a public export of that name, and checks
   the full arena-first signature and body. Private symbol identity
   depends on retained, trustworthy names. Public entry resolution uses
@@ -3020,6 +3028,11 @@ caller's frame. Every call discards the stack bytes below the stack
 pointer at the call site. On x86-64 these include the return address
 that CALL stores, so a value left there by a push and pop cannot be
 read back afterwards. The private string entries follow the same rule.
+On ARM64 a 64-bit LDAR must read a known aligned word. In the
+quiescent command model the acquire operation observes that word.
+This check gives no guarantee about concurrent writers. An ARM64
+32-bit register move zero-extends the low word of a known integer
+and refuses a symbolic pointer or runtime handle.
 On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
 its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,

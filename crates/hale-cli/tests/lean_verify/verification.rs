@@ -27,7 +27,7 @@ fn fixture(which: &str, tag: &str) -> PathBuf {
 /// cases for the portable CPU on Linux x86-64, so a case passes or
 /// fails the same way on every runner. `scripts/verification-cpu-matrix.sh`
 /// is where tuned builds are checked. The ARM64 cases keep the host
-/// tuning their recognized sequences were written for.
+/// tuning of the build machine.
 fn tuning(native: bool) -> &'static [&'static str] {
     if native && cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         &["--target-cpu", "portable"]
@@ -1260,6 +1260,50 @@ fn main() { Demo { }; }";
     assert!(proofs.contains("theorem invoke_") && proofs.contains("ABI.live .hale64"));
 }
 
+// The same source exceeds both native register profiles. Losing the
+// caller must neither erase its call site nor bind a fraction of a group.
+#[test]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn an_unbound_caller_keeps_the_callee_and_the_full_claim_inventory() {
+    for wasm in [false, true] {
+        if wasm && std::process::Command::new("wasm-ld").arg("--version").output().is_err() {
+            continue;
+        }
+        let dir = fixture("relay.hl", if wasm { "relay-wasm" } else { "relay-native" });
+        let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
+        let module = if wasm { "relay.wasm" } else { "relay" };
+        let args = [&["build", "main.hl", "-o", module][..], target, tuning(!wasm)].concat();
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let check: &[&str] = if lake().is_some() { &["--check-lean", "pkg"] } else { &[] };
+        let args = [
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--lean-artifact", module][..],
+            target,
+            check,
+        ].concat();
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["theorems"].as_array().unwrap().len(), 3);
+        let a = &m["artifact"];
+        let coverage = &a["coverage"];
+        let open: Vec<usize> = if wasm { vec![] } else { vec![1, 2] };
+        assert_eq!(coverage["model_only_ordinals"], serde_json::json!(open));
+        let sites = coverage["call_sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0]["caller"], "relay");
+        assert_eq!(sites[0]["callee"], "offset");
+        assert_eq!(sites[0]["enclosing_theorem"].is_string(), wasm);
+        let bindings = a["bindings"].as_array().unwrap();
+        let mut ordinals: Vec<_> = bindings.iter().map(|b| b["ordinal"].as_u64().unwrap()).collect();
+        ordinals.sort_unstable();
+        assert_eq!(ordinals, if wasm { vec![0, 1, 2, 2] } else { vec![0] });
+    }
+}
+
 fn scoreboard(wasm: bool) {
     let dir = fixture(
         "scoreboard.hl",
@@ -1545,6 +1589,10 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if !wasm && source == "recurrence.hl" && !check.is_empty() {
         check_examples(&dir, "x86");
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if !wasm && source == "recurrence.hl" && !check.is_empty() {
+        check_examples(&dir, "arm-command");
     }
     if source == "normalize.hl" {
         let entry = &a["entries"][0];

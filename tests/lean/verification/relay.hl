@@ -1,0 +1,19 @@
+fn offset(x: Int) -> Int { return x + 13; }
+
+fn relay(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, x: Int) -> Int {
+    return offset(x);
+}
+
+group simple = { offset };
+group relays = { relay };
+group both = { offset, relay };
+
+main locus Demo {
+    claims {
+        shifted: require ensures(all simple, result == x + 13);
+        forwarded: require ensures(all relays, result == x + 13);
+        together: require ensures(all both, result == x + 13);
+    }
+}
+
+fn main() { Demo { }; }

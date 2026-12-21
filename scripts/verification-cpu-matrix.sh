@@ -10,9 +10,9 @@
 # the compiler selected, so a CPU that passes here is one whose builds
 # the decoders accept, and nothing more.
 #
-# Three fixtures are not expected to pass on any CPU: logging.hl needs
-# its adapter, obligations.hl is a negative fixture, and session.hl has
-# one claim, which has no linked proof yet.
+# Four fixtures are not expected to pass on any CPU: logging.hl needs
+# its adapter, obligations.hl is a negative fixture, and session.hl and
+# retry.hl only have a model proof of live-session delivery.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}

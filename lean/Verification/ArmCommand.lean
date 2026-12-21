@@ -109,6 +109,13 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     guard (v < 2*queue && (w ≥ 2^31 || v < queue))
     let x := if w ≥ 2^31 then v else v%2^32
     return if (x != 0) == (w >>> 24 % 2 == 1) then {s with pc := near} else s
+  -- LDAR Xt,[Xn|SP]. Only the quiescent command model can use
+  -- the same known word for an acquire load and an ordinary load.
+  if w &&& 0xfffffc00 == 0xc8dffc00 then
+    guard (rd != 31 && rd != 18 && rn != 18)
+    let addr ← s.get rn
+    guard (addr % 8 == 0 && (rn != 31 || addr % 16 == 0))
+    return s.put rd (← s.read im addr 8)
   if w == 0x6f00e400 then return {s with vector := some (0,0)}
   if w >>> 24 ∈ [0xa8,0xa9,0xad] then return ← pair im s w sp rn rd
   if w >>> 24 ∈ [0x39,0x79,0xf9,0xf8,0xb9,0xd9,0x3c,0x3d] then return ← memory im s w sp rn rd
@@ -139,6 +146,12 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
   if w &&& 0xffe00c00 == 0x9a800000 then
     let r := if ← condition s (w >>> 12 % 16) then rn else rm
     return s.put rd (← scalar s r)
+  -- MOV Wd,Wm zero-extends the low word. Opaque addresses and
+  -- runtime handles have no known low bits.
+  if w &&& 0xffe0ffe0 == 0x2a0003e0 then
+    let v ← scalar s rm
+    guard (v < queue)
+    return s.put rd (v % 2^32)
   if w &&& 0xffe0ffe0 == 0xaa0003e0 then return s.put rd (← scalar s rm)
   let x ← scalar s rn
   guard (x < queue)

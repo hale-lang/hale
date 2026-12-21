@@ -110,17 +110,33 @@ def x64With (saved : List Nat) (flags : Option (Expr × Expr)) (r : Regs) : List
     let cmp := (← reg r (m%8),← reg r ((m >>> 3)%8))
     (x64With saved (some cmp) r tail).map (·.atPC (tail.length + 2))
   | rex :: 0x8d :: m :: sib :: tail => do
-    -- REX.W is required. REX.R must be clear (destination RAX).
-    guard (rex >= 0x48 && rex < 0x4c && (m == 4 || m == 68))
-    let base := sib % 8 + 8 * (rex % 2)
-    let idx := (sib >>> 3) % 8 + 8 * ((rex >>> 1) % 2)
-    guard (idx != 4 && (sib % 8 != 5 || m == 68))
-    let e := Expr.add (← reg r base) (scale (← reg r idx) (sib >>> 6))
-    if m == 4 then (x64With saved flags ((0,e) :: r) tail).map (·.atPC (tail.length + 3))
+    guard (rex >= 0x48 && rex < 0x50)
+    let dst := (m >>> 3) % 8 + 8 * ((rex >>> 2) % 2)
+    guard ([0,1,2,6,7,8,9,10,11].contains dst || saved.contains dst)
+    let mode := m >>> 6
+    if m % 8 != 4 then
+      -- Without a SIB byte, the next byte is the displacement.
+      let base ← reg r (m % 8 + 8 * (rex % 2))
+      if mode == 1 then
+        (x64With saved flags ((dst,.add base (signed8 sib)) :: r) tail).map (·.atPC (tail.length + 3))
+      else
+        guard (mode == 2)
+        match tail with
+        | b :: c :: d :: rest =>
+          let imm := (BitVec.ofNat 32 (sib + 256*b + 65536*c + 16777216*d)).signExtend 64
+          (x64With saved flags ((dst,.add base (.lit imm)) :: r) rest).map (·.atPC (rest.length + 6))
+        | _ => none
     else
-      match tail with
-      | imm :: rest => (x64With saved flags ((0,.add e (signed8 imm)) :: r) rest).map (·.atPC (rest.length + 4))
-      | _ => none
+      guard (mode == 0 || mode == 1)
+      let base := sib % 8 + 8 * (rex % 2)
+      let idx := (sib >>> 3) % 8 + 8 * ((rex >>> 1) % 2)
+      guard (idx != 4 && (sib % 8 != 5 || mode == 1))
+      let e := Expr.add (← reg r base) (scale (← reg r idx) (sib >>> 6))
+      if mode == 0 then (x64With saved flags ((dst,e) :: r) tail).map (·.atPC (tail.length + 3))
+      else
+        match tail with
+        | imm :: rest => (x64With saved flags ((dst,.add e (signed8 imm)) :: r) rest).map (·.atPC (rest.length + 4))
+        | _ => none
   | 0x48 :: 0x6b :: m :: imm :: tail => do
     guard (m >= 0xc0 && m < 0xc8)
     let e ← reg r (m % 8)
