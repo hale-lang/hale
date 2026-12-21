@@ -32,16 +32,19 @@ def a64 (r : Regs) : List Nat → Option Entry
     let rm := (w >>> 16) % 32
     let s := (w >>> 10) % 64
     let k := w &&& 0xffc00000
-    if w &&& 0xffe0fc1f == 0xeb00001f || w &&& 0xfffffc1f == 0xf100001f then
+    if w &&& 0xffe0fc1f == 0xeb00001f || w &&& 0xffc0001f == 0xf100001f then
       let a'::b'::c'::d'::rest := tail | none
       let v := a' + 256*b' + 65536*c' + 16777216*d'
-      guard (v &&& 0xffe00c00 == 0x9a800000 && v%32 < 18)
+      guard (v &&& 0xffe00800 == 0x9a800000 && v%32 < 18)
       let op ← armCond ((v >>> 12)%16)
-      -- CMP Xn, #0 uses SP for register 31, unlike register CMP.
-      let imm := w &&& 0xfffffc1f == 0xf100001f
+      -- CMP Xn, #imm12 uses SP for register 31, unlike register CMP.
+      let imm := w &&& 0xffc0001f == 0xf100001f
       guard (!imm || rn != 31)
-      let rhs ← if imm then pure (Expr.lit 0) else zr r rm
-      let val := Expr.pick op (← zr r rn) rhs (← zr r ((v >>> 5)%32)) (← zr r ((v >>> 16)%32))
+      let rhs ← if imm then pure (Expr.lit (BitVec.ofNat 64 ((w >>> 10)%4096))) else zr r rm
+      let other ← zr r ((v >>> 16)%32)
+      -- CSEL and CSINC differ only in the increment on a false condition.
+      let alt := if v &&& 0x400 == 0 then other else Expr.add other (.lit 1)
+      let val := Expr.pick op (← zr r rn) rhs (← zr r ((v >>> 5)%32)) alt
       return (← a64 ((v%32,val)::r) rest).atPC (rest.length+3) |>.atPC (tail.length+3)
     guard (rd < 18)
     let result ←
@@ -49,6 +52,9 @@ def a64 (r : Regs) : List Nat → Option Entry
         -- UBFM Xd,Xn,#immr,#imms in the LSL alias.
         guard ((w >>> 16) % 64 == (s+1) % 64)
         pure (scale (← zr r rn) (63-s))
+      else if w &&& 0xfffffc00 == 0x927ff400 then
+        -- AND Xd,Xn with N=1, immr=63 and imms=61.
+        pure (Expr.band (← zr r rn) (.lit 0x7ffffffffffffffe))
       else if k == 0x91000000 || k == 0xd1000000 then do
         guard (rn != 31)
         let x ← reg r rn
@@ -83,6 +89,23 @@ def x64With (saved : List Nat) (r : Regs) : List Nat → Option Entry
     -- MOV EAX, imm32 zero-extends the result.
     let e := Expr.lit (BitVec.ofNat 64 (a + 256*b + 65536*c + 16777216*d))
     (x64With saved ((0,e) :: r) tail).map (·.atPC (tail.length + 4))
+  | 0x48 :: 0x83 :: m :: imm :: mov :: a :: b :: c :: d :: 0x48 :: 0x0f :: cc :: k :: tail => do
+    -- CMP r64,signext(imm8) followed by MOV r32,imm32 and CMOVcc.
+    -- MOV leaves the flags intact, but can change either CMOV operand.
+    guard (m >= 0xf8 && mov >= 0xb8 && mov < 0xc0 && k >= 192)
+    let dest := mov-0xb8
+    let dst := (k >>> 3)%8
+    for i in [dest,dst] do guard ([0,1,2,6,7].contains i || saved.contains i)
+    let r' := (dest,Expr.lit (BitVec.ofNat 64 (a+256*b+65536*c+16777216*d)))::r
+    let val := Expr.pick (← sysCond cc) (← reg r (m%8)) (signed8 imm)
+      (← reg r' (k%8)) (← reg r' dst)
+    return (← x64With saved ((dst,val)::r') tail).atPC (tail.length+3)
+      |>.atPC (tail.length+8) |>.atPC (tail.length+12)
+  | 0x48 :: 0xba :: a :: b :: c :: d :: e :: f :: g :: h :: tail => do
+    let lo := a + 256*b + 65536*c + 16777216*d
+    let hi := e + 256*f + 65536*g + 16777216*h
+    let lit := Expr.lit (BitVec.ofNat 64 (lo + 4294967296*hi))
+    (x64With saved ((2,lit)::r) tail).map (·.atPC (tail.length+9))
   | 0x48 :: 0x85 :: m :: 0x48 :: 0x0f :: cc :: k :: tail => do
     -- TEST x,x clears OF and sets SF/ZF from x. Only the signed and
     -- equality conditions in sysCond can consume these flags.
@@ -143,6 +166,7 @@ def x64With (saved : List Nat) (r : Regs) : List Nat → Option Entry
     let v ← match op with
       | 0x89 | 0x8b => some y
       | 0x01 | 0x03 => do pure (Expr.add (← reg r dst) y)
+      | 0x21 | 0x23 => do pure (Expr.band (← reg r dst) y)
       | 0x29 | 0x2b => do pure (Expr.sub (← reg r dst) y)
       | _ => none
     (x64With saved ((dst,v) :: r) tail).map (·.atPC (tail.length + 2))

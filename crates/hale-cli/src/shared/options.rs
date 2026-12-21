@@ -720,8 +720,10 @@ pub(crate) fn identity_options(
     o.csrc_files.extend(toml_opts.csrc_files);
     if let Ok(model) = snap.demand_model() {
         let facts = &model.analyses.proof_bodies;
-        if facts.functions.values().any(|b| !b.export && b.term.is_ok())
+        if facts.functions.values().any(|b| !b.export && b.has_projection())
             || facts.states.values().any(Result::is_ok)
+            || !facts.ledgers.is_empty()
+            || !facts.unsigned.is_empty()
         {
             if let Ok(laws) = snap.demand_law_selection() {
                 let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);

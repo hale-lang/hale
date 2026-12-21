@@ -79,6 +79,13 @@ pub struct Body {
     pub term: Result<Term, &'static str>,
 }
 
+impl Body {
+    /// Progress can be established without expanding a recursive result.
+    pub fn has_projection(&self) -> bool {
+        self.term.is_ok() || self.ranking.is_some() || self.dependencies.is_some()
+    }
+}
+
 /// One visible assignment. Inputs are the prior fields followed by parameters.
 #[derive(Clone, Debug)]
 pub struct Write {
@@ -145,6 +152,9 @@ pub struct Facts {
     /// Only primitive annotations supply range facts. A printed type
     /// name cannot distinguish a named type from a primitive.
     pub unsigned: std::collections::BTreeMap<(String, String), u8>,
+    /// Param names and ABI byte widths in physical order. Unknown storage
+    /// ends the prefix that can be reconstructed independently of LLVM.
+    pub layouts: std::collections::BTreeMap<String, Vec<(String, Option<u32>)>>,
 }
 
 impl Predicate {

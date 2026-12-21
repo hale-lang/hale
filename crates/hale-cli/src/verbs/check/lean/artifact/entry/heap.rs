@@ -14,12 +14,101 @@ pub(super) struct Law<'a> {
     spec: Option<&'a Formula>,
 }
 
+pub(super) struct ReadField {
+    ordinal: u32,
+    locus: usize,
+    field: String,
+    source: String,
+    width: u8,
+    minimum: i64,
+}
+
+/// Independently reconstruct the physical prefix from scalar field
+/// widths. LLVM derives the load from the full receiver struct.
+pub(super) fn emit_reads(
+    reads: &[ReadField],
+    model: &ApplicationModel,
+    target: TargetSpec,
+    bytes: &[u8],
+    text: &mut String,
+    bindings: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let wasm = target.arch == TargetArch::Wasm32;
+    let bits = if wasm { 32u32 } else { 64 };
+    for ReadField {
+        ordinal,
+        locus,
+        field,
+        source,
+        width,
+        minimum,
+    } in reads
+    {
+        let name = &model.entities.loci[*locus].name;
+        let layout = model
+            .analyses
+            .proof_bodies
+            .layouts
+            .get(name)
+            .ok_or("missing receiver layout")?;
+        let mut cursor = bits / 8;
+        let mut offset = None;
+        for (key, size) in layout {
+            let n = size.ok_or_else(|| format!("unsupported storage before {name}.{field}"))?;
+            cursor = cursor.next_multiple_of(n);
+            if key == field {
+                if n * 8 != u32::from(*width) {
+                    return Err("inconsistent field width".into());
+                }
+                offset = Some(cursor);
+                break;
+            }
+            cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
+        }
+        let off = offset.ok_or("missing unsigned field")?;
+        let size = width / 8;
+        let symbol = hale_types::proof::read_symbol(name, field);
+        let label = format!("c_{ordinal}_l{locus}");
+        let mut binding = json!({"ordinal":ordinal,"locus":locus,"field":field,"symbol":symbol,
+            "bits":width,"byte_offset":off,"observation":"unsigned-field-load",
+            "theorem":format!("{label}_bytes")});
+        let code = if wasm {
+            format!(
+                "HaleWasm.unsignedField artifactBytes {}",
+                lean_list(symbol.as_bytes())
+            )
+        } else {
+            let w = window(target, bytes, &symbol, false)?;
+            binding["offset"] = json!(w.offset);
+            binding["window"] = json!(w.bytes.len());
+            let decoder = if target.arch == TargetArch::Aarch64 {
+                "armField"
+            } else {
+                "sysField"
+            };
+            format!("HaleMemory.{decoder} {}", lean_list(w.bytes))
+        };
+        writeln!(
+            text,
+            "
+def {label}_load : Option HaleMemory.Span := {code}
+
+theorem {label}_bytes : HaleMemory.range {bits} {off} {size} ({minimum}) {label}_load :=
+  HaleMemory.checked (by decide +kernel) (by decide +kernel) {source}"
+        )
+        .unwrap();
+        bindings.push(binding);
+    }
+    Ok(())
+}
+
 pub(super) fn select<'a>(
     model: &'a ApplicationModel,
     table: &'a ClaimIrTable,
     theorems: &[Theorem],
-) -> Result<Vec<Law<'a>>, String> {
+) -> Result<(Vec<Law<'a>>, Vec<ReadField>), String> {
     let mut out = vec![];
+    let mut reads = vec![];
     for t in theorems {
         let Some(row) = table.rows.iter().find(|r| r.ordinal == t.ordinal) else {
             continue;
@@ -35,7 +124,7 @@ pub(super) fn select<'a>(
         let group = q.groups[0].group.ok_or("unresolved state group")?;
         let evidence = evaluate(table, model, q).map_err(|_| "missing state evidence")?;
         let mut missing = Vec::new();
-        let first = out.len();
+        let first = out.len() + reads.len();
         for (index, member) in model
             .relations
             .group_members
@@ -47,6 +136,23 @@ pub(super) fn select<'a>(
                 return Err("expected locus receiver".into());
             };
             let name = &model.entities.loci[id.index()].name;
+            if let (Predicate::Invariant(field, _), Some(Evidence::Range { width, minimum })) =
+                (&q.predicate, evidence.get(index))
+            {
+                let mut source = format!("c_{}{}", t.ordinal, ".2".repeat(index));
+                if index + 1 < evidence.len() {
+                    source.push_str(".1");
+                }
+                reads.push(ReadField {
+                    ordinal: t.ordinal,
+                    locus: id.index(),
+                    field: field.clone(),
+                    source,
+                    width: *width,
+                    minimum: *minimum,
+                });
+                continue;
+            }
             let linear = if matches!(q.predicate, Predicate::Linearizable(_)) {
                 let Some(Evidence::Linear { spec, .. }) = evidence.get(index) else {
                     return Err("missing linearization evidence".into());
@@ -93,14 +199,14 @@ pub(super) fn select<'a>(
                 spec,
             });
         }
-        if first != out.len() && !missing.is_empty() {
+        if first != out.len() + reads.len() && !missing.is_empty() {
             return Err(format!(
                 "`{}` has no linked state transitions for {missing:?}",
                 t.name
             ));
         }
     }
-    Ok(out)
+    Ok((out, reads))
 }
 
 fn words(xs: &[Term]) -> String {

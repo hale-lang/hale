@@ -17,6 +17,7 @@ use std::{
 };
 
 mod heap;
+const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
 const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
@@ -307,7 +308,11 @@ fn select(
                     .proof_bodies
                     .functions
                     .get(&entity.name)
-                    .is_some_and(|b| b.term.is_ok())
+                    .is_some_and(|b| {
+                        b.term.is_ok()
+                            || (matches!(property, Property::Termination) && b.ranking.is_some())
+                            || (matches!(property, Property::NoWait) && b.dependencies.is_some())
+                    })
         };
         if let Property::Pair(g) = property {
             if roots.iter().any(|f| eligible(*f)) != eligible(g) {
@@ -378,8 +383,8 @@ pub(super) fn emit(
     model_of: &BTreeMap<u32, String>,
 ) -> Result<Option<(String, String)>, String> {
     let selected = select(model, table, p, theorems)?;
-    let states = heap::select(model, table, theorems)?;
-    if selected.is_empty() && states.is_empty() {
+    let (states, reads) = heap::select(model, table, theorems)?;
+    if selected.is_empty() && states.is_empty() && reads.is_empty() {
         return Ok(None);
     }
     let wasm = target.arch == TargetArch::Wasm32;
@@ -395,7 +400,7 @@ pub(super) fn emit(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let mut text = format!("import Proofs\n\n{WORD}\n{HEAP}\n");
+    let mut text = format!("import Proofs\n\n{WORD}\n{MEMORY}\n{HEAP}\n");
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());
@@ -496,6 +501,13 @@ pub(super) fn emit(
             (false, true) => "callback",
         };
         let mut info = json!({"function":f,"arity":arity,"symbol":entry.name,"abi":abi,"invocation":format!("invoke_{f}")});
+        if b.term.is_err() {
+            info["control"] = json!(if b.ranking.is_some() {
+                "ranked"
+            } else {
+                "nonblocking-closure"
+            });
+        }
         if enclosing.contains(&f) {
             info["enclosing"] = json!(model
                 .relations
@@ -763,12 +775,23 @@ theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = 
     {forall}∃ y, r.withChild child linked_{f} [{list}] = some (y,r) :=
   {lambda}⟨_, scope_{f} r child ok {vars}⟩")
             }
-            Property::Termination | Property::NoWait => writeln!(
-                text,
-                "
-theorem {label}_bytes : ∀ x : List W, ∃ y, run linked_{f} x = some y :=
-  HaleWord.total linked_{f} (by unfold noHost; decide +kernel)"
-            ),
+            Property::Termination | Property::NoWait => {
+                let abi = match (wasm, b.export) {
+                    (false, false) => "hale64",
+                    (true, false) => "hale32",
+                    (true, true) => "wasm",
+                    (false, true) => "callback",
+                };
+                writeln!(text, "
+theorem {label}_bytes : noHost linked_{f} ∧
+    ∀ (rt : HaleWord.Runtime), ABI.live .{abi} rt → ∀ xs : List W, xs.length = {arity} →
+      ∃ y, invoke .{abi} {arity} linked_{f} rt (ABI.pack .{abi} rt xs) = some y := by
+  have h : noHost linked_{f} := by unfold noHost; decide +kernel
+  refine ⟨h, ?_⟩
+  intro rt live xs n
+  rw [invoke_live linked_{f} rt xs live n]
+  exact HaleWord.total linked_{f} h xs")
+            },
         }
         .unwrap();
         bindings.push(record);
@@ -782,7 +805,8 @@ theorem {label}_bytes : ∀ x : List W, ∃ y, run linked_{f} x = some y :=
         &mut entries,
         &mut bindings,
     )?;
-    let profile = if states.is_empty() {
+    heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    let profile = if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
     } else {
         "hale-receiver-v1"

@@ -1532,9 +1532,84 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     let m = manifest(&dir);
     let a = &m["artifact"];
     assert_eq!(m["theorems"].as_array().unwrap().len(), n);
-    assert_eq!(a["bindings"].as_array().unwrap().len(), n);
+    let bindings = a["bindings"].as_array().unwrap();
+    let ordinals = bindings
+        .iter()
+        .map(|b| b["ordinal"].as_u64().unwrap() as usize)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ordinals, (0..n).collect());
+    // One binding per subject. Both progress laws in values cover four functions.
+    let extra = match source {
+        "progress.hl" => 1,
+        "values.hl" => 6,
+        _ => 0,
+    };
+    assert_eq!(bindings.len(), n + extra);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     assert_eq!(a["coverage"]["whole_program"], false);
+    if source == "packed.hl" || source == "progress.hl" {
+        let packed = source == "packed.hl";
+        if packed {
+            for (field, width, offset) in [
+                ("sequence", 64, 8),
+                ("version", 8, 17),
+                ("tag", 16, 18),
+                ("size", 32, 20),
+            ] {
+                assert!(bindings.iter().any(|b| b["bits"] == width
+                    && b["field"] == field
+                    && b["byte_offset"] == offset));
+            }
+        } else {
+            assert!(a["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["symbol"] == "use_both" && e["control"] == "nonblocking-closure"));
+        }
+        if !check.is_empty() {
+            let mut bytes = fs::read(dir.join(module)).unwrap();
+            if wasm {
+                let pat: &[u8] = if packed {
+                    &[0x20, 0, 0x33, 1, 18, 0x0b]
+                } else {
+                    &[0x83, 0x7d, 0x0b]
+                };
+                let at = bytes.windows(pat.len()).position(|w| w == pat).unwrap();
+                if packed {
+                    bytes[at + 4] = 16;
+                } else {
+                    bytes[at] = 0;
+                }
+            } else {
+                let entry = if packed {
+                    bindings.iter().find(|b| b["field"] == "tag")
+                } else {
+                    a["entries"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|e| e["symbol"] == "loop_down")
+                }
+                .unwrap();
+                let at = entry["offset"].as_u64().unwrap() as usize;
+                if packed {
+                    let disp = if cfg!(target_arch = "aarch64") { 1 } else { 3 };
+                    bytes[at + disp] ^= if cfg!(target_arch = "aarch64") { 4 } else { 2 };
+                } else {
+                    bytes[at..at + 4].fill(0);
+                }
+            }
+            fs::write(dir.join(module), bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out}{err}").contains("Artifact.lean"),
+                "{out} {err}"
+            );
+        }
+        return;
+    }
     if source != "delivery.hl" {
         return;
     }
@@ -1749,4 +1824,40 @@ fn recurrence_package_keeps_missing_and_model_only_claims() {
     let (code, out, err) = ingest("stale");
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("stale package file"), "{err}");
+}
+
+fn exercise_control_and_layout(wasm: bool) {
+    check_saturation(wasm, "progress.hl", 2, None);
+    check_saturation(wasm, "values.hl", 8, None);
+    check_saturation(wasm, "packed.hl", 4, Some("9\n7\n18446744073709551615"));
+    let dir = fixture("retry.hl", &format!("retry-{wasm}"));
+    let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
+    let module = if wasm { "retry.wasm" } else { "retry" };
+    let (code, out, err) = run(
+        &[&["build", "main.hl", "-o", module][..], target].concat(),
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!err.contains("function signature mismatch"), "{err}");
+    check_application_run(&dir, module, wasm.then_some("retry.mjs"), "7");
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[test]
+fn native_control_and_layout() {
+    exercise_control_and_layout(false);
+}
+
+#[test]
+fn wasm_control_and_layout() {
+    if std::process::Command::new("wasm-ld")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        exercise_control_and_layout(true);
+    }
 }

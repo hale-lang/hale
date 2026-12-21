@@ -40,6 +40,7 @@ inductive Expr where
   | add (x y : Expr)
   | sub (x y : Expr)
   | mul (x y : Expr)
+  | band (x y : Expr)
   | host
 
 /-- Decoders introduce inputs only below the declared arity. Value proofs
@@ -51,6 +52,7 @@ def Expr.eval (arg : List W) : Expr → Option W
   | .add p q => do return (← p.eval arg) + (← q.eval arg)
   | .sub p q => do return (← p.eval arg) - (← q.eval arg)
   | .mul p q => do return (← p.eval arg) * (← q.eval arg)
+  | .band p q => do return (← p.eval arg) &&& (← q.eval arg)
   | .pick op a b x y => do
     return op.select (← a.eval arg) (← b.eval arg) (← x.eval arg) (← y.eval arg)
   | .host => none
@@ -58,7 +60,7 @@ def Expr.eval (arg : List W) : Expr → Option W
 def Expr.hostFree : Expr → Bool
   | .clip e => e.hostFree
   | .input _ | .lit _ => true
-  | .add p q | .sub p q | .mul p q => p.hostFree && q.hostFree
+  | .add p q | .sub p q | .mul p q | .band p q => p.hostFree && q.hostFree
   | .pick _ a b x y => a.hostFree && b.hostFree && x.hostFree && y.hostFree
   | .host => false
 
@@ -84,7 +86,7 @@ theorem total (code : Option Expr) (h : noHost code) (x : List W) :
       obtain ⟨p,hp⟩ := hx h.1.2
       obtain ⟨q,hq⟩ := hy h.2
       simp [Expr.eval, hu, hv, hp, hq]
-    | add p q hp hq | sub p q hp hq | mul p q hp hq =>
+    | add p q hp hq | sub p q hp hq | mul p q hp hq | band p q hp hq =>
       simp [Expr.hostFree] at h
       obtain ⟨a, ha⟩ := hp h.1
       obtain ⟨b, hb⟩ := hq h.2

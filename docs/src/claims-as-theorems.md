@@ -231,6 +231,24 @@ termination. `tests/lean/verification/recurrence.hl` exercises the same
 inductive sum with a nonzero starting value and a tail call. These work
 with ordinary Hale functions and compiler-generated proofs.
 
+## Checking control flow and field loads
+
+Try `tests/lean/verification/progress.hl` with the artifact commands
+above. The compiler retains the two countdowns and their caller.
+Source proofs use a ranking and a call graph. The linked proofs check
+that optimized instructions return without a host operation.
+
+In `tests/lean/verification/packed.hl`, a Boolean and four unsigned
+fields share one receiver. Look at `bits` and `byte_offset` in the
+manifest bindings. The linked proof checks the concrete load for
+each field and quantifies over all possible contents of those bytes.
+Even an object used only at construction has a representation.
+A private field read is retained for that check.
+
+Run `tests/lean/verification/retry.hl` to exercise keyed dispatch.
+The caller and runtime use a 64-bit payload size on both targets.
+The two requests produce a single printed reply of `7`.
+
 ## Auditing an entire proof package
 
 Run the following in the repository with a trusted compiler and Lake

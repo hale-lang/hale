@@ -2209,6 +2209,32 @@ stack and return address, loader behavior and stable code mappings.
   object reader nor the equivalence of these decoders to the complete
   hardware and Wasm specifications has been mechanized.
 
+### Linked progress and field representations
+
+A source ranking or nonblocking dependency closure can select a private
+entry even when its return value cannot be expanded. The linked decoder
+must recover a terminating host-free expression. The target theorem
+proves successful return from every live ABI frame with the required
+arity. This can certify a loop optimized to a mask and comparison. A
+remaining machine loop needs additional evidence. A progress proof
+alone gives no equality of the returned value.
+
+For a primitive unsigned lower bound, lowering retains the private field
+read used by the receiver. The operation loads through the actual LLVM
+struct and zero-extends to a word. No caller is required for a property
+of the representation. The model independently derives the aligned
+offset from the pointer width, slot permutation and physical widths of
+the preceding scalar fields. Unknown prefixes are refused. Lean decodes
+the target load and checks the address, width and extension. Its theorem
+quantifies over arbitrary byte heaps at aligned, live receiver addresses
+and proves that replacing a disjoint byte interval preserves the read.
+The theorem assumes available storage and does not certify every caller
+or the allocation of the object.
+
+The keyed dispatch ABI passes the payload size as a 64-bit integer
+on both targets. A Wasm32 pointer-sized size parameter would give
+the callee a different signature and can produce a trapping link stub.
+
 ### Receiver storage and runtime calls
 
 `hale-receiver-v1` adds named unit methods to the integer entry profile.

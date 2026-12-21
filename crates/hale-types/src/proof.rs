@@ -115,11 +115,19 @@ pub(crate) fn derive(
                 facts
                     .states
                     .insert(l.name.name.clone(), sites.project(l, &mut evaluator));
+                let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
                         continue;
                     };
                     for p in &block.params {
+                        let size = match &p.ty {
+                            Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
+                            Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
+                            Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
+                            _ => None,
+                        };
+                        layout.push((p.name.name.clone(), size));
                         let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
                             continue;
                         };
@@ -135,6 +143,12 @@ pub(crate) fn derive(
                             .insert((l.name.name.clone(), p.name.name.clone()), width);
                     }
                 }
+                let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+                let order = crate::locus_layout::physical_order(l, &names);
+                facts.layouts.insert(
+                    l.name.name.clone(),
+                    order.into_iter().map(|i| layout[i].clone()).collect(),
+                );
             }
             _ => {}
         }
@@ -142,12 +156,28 @@ pub(crate) fn derive(
     facts
 }
 
+/// Match the private source load to the linked field operation even
+/// when the declaration is the only mention of the field.
+pub fn read_symbol(locus: &str, field: &str) -> String {
+    format!("__hale_read_{}_{}_{}", locus.len(), locus, field)
+}
+
 /// Preserve only private definitions that a linked proof can select.
 /// Use canonical resolved symbols, including imported definitions.
 pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String> {
     use hale_model::SetIr;
     let mut groups = std::collections::BTreeSet::new();
+    let mut readers = std::collections::BTreeSet::new();
     for row in &table.rows {
+        if let ClaimIr::Proof(q) = &row.law {
+            if let Predicate::Invariant(field, _) = &q.predicate {
+                for g in &q.groups {
+                    if let Some(id) = g.group {
+                        readers.insert((id, field));
+                    }
+                }
+            }
+        }
         match &row.law {
             ClaimIr::Proof(q) => groups.extend(q.groups.iter().filter_map(|g| g.group)),
             ClaimIr::ForbidReaches {
@@ -166,6 +196,17 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
         let EntityRef::Function(id) = m.member else {
             if let EntityRef::LocusDecl(id) = m.member {
                 let name = &model.entities.loci[id.index()].name;
+                for (g, field) in &readers {
+                    if *g == m.group
+                        && model
+                            .analyses
+                            .proof_bodies
+                            .unsigned
+                            .contains_key(&(name.clone(), (*field).clone()))
+                    {
+                        roots.insert(read_symbol(name, field));
+                    }
+                }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
                     roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
                 }
@@ -180,7 +221,7 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                 .proof_bodies
                 .functions
                 .get(&f.name)
-                .is_some_and(|b| !b.export && b.term.is_ok())
+                .is_some_and(|b| !b.export && b.has_projection())
         {
             roots.insert(f.name.clone());
         }

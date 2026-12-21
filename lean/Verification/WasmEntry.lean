@@ -190,6 +190,7 @@ private def wordCode (b : Bytes) (base arity p stop : Nat) (stack : List Expr) :
         | 0x7c => some (Expr.add x y)
         | 0x7d => some (Expr.sub x y)
         | 0x7e => some (Expr.mul x y)
+        | 0x83 => some (Expr.band x y)
         | 0x86 => do
           let .lit shift := y | none
           pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
@@ -355,4 +356,20 @@ def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : 
   let _ ← entryBody m release [0x60,1,0x7f,0]
   let e ← wordCode b 1 arity q s.hi [] (s.hi-q)
   return {e with startup := 3}
+end HaleWasm
+
+namespace HaleWasm
+def unsignedField (b : Bytes) (name : List Nat) : Option HaleMemory.Span := do
+  let s ← namedBody b name 0 true
+  guard (matchesAt b s.lo [0,0x20,0])
+  let logSize ← match byte b (s.lo+3) with
+    | 0x29 => some 3 -- i64.load
+    | 0x31 => some 0 -- i64.load8_u
+    | 0x33 => some 1 -- i64.load16_u
+    | 0x35 => some 2 -- i64.load32_u
+    | _ => none
+  let (align,p) ← read b (s.lo+4)
+  let (off,q) ← read b p
+  guard (align ≤ logSize && q+1 == s.hi && byte b q == 0x0b)
+  return ⟨off,2^logSize⟩
 end HaleWasm

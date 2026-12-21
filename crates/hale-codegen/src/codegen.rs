@@ -1,6 +1,8 @@
 //! AST → LLVM IR → object file → executable, for the
 //! milestone-0 subset.
 
+mod field_read;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -2182,6 +2184,8 @@ fn build_resolved_lowered(
         target_data,
         cells: resolved.cells,
         wasm_exports: Vec::new(),
+        read_roots: options.proof_roots.iter().filter(|s| s.starts_with("__hale_read_")).cloned().collect(),
+        field_reads: BTreeMap::new(),
         native_exports: Vec::new(),
         ts_call_span: None,
         current_instantiation_parent: None,
@@ -4214,6 +4218,7 @@ export async function run(glue) {
       if (fmt[i] !== "%") { out += fmt[i]; continue; }
       if (fmt[i + 1] === "%") { out += "%"; i++; continue; }
       if (fmt.startsWith("%lld", i)) { off = align(off, 8); out += d.getBigInt64(off, true).toString(); off += 8; i += 3; continue; }
+      if (fmt.startsWith("%llu", i)) { off = align(off, 8); out += d.getBigUint64(off, true).toString(); off += 8; i += 3; continue; }
       if (fmt.startsWith("%g", i))  { off = align(off, 8); out += String(d.getFloat64(off, true)); off += 8; i += 1; continue; }
       if (fmt.startsWith("%s", i))  { off = align(off, 4); const sp = d.getUint32(off, true); off += 4; out += cstr(sp); i += 1; continue; }
       out += fmt[i]; // unrecognized specifier: pass through
@@ -4524,6 +4529,8 @@ pub(crate) struct Cx<'ctx, 'p> {
     /// arena-less wrappers were emitted; passed to `wasm-ld
     /// --export=`. Empty on native builds.
     pub(crate) wasm_exports: Vec<String>,
+    read_roots: BTreeSet<String>,
+    field_reads: BTreeMap<(String, String), FunctionValue<'ctx>>,
     /// Crumb batch-2: native `@export` wrapper symbols — preserved
     /// through the internalize+globaldce prepass (they're exactly
     /// the symbols an external C caller links by name).
@@ -10617,6 +10624,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             })?;
         }
         self.member_site = None;
+
+        self.declare_field_reads()?;
 
         // After A2: if any locus declared a `bus subscribe`, mark
         // the program as bus-active. m45-followup: bus storage
@@ -27456,6 +27465,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         ))
                     },
                 )?;
+                if let Some(v) = self.projected_read(&cs.locus_name, &name.name, cs.self_ptr, &ty)? {
+                    return Ok((v, ty));
+                }
                 let ptr = self
                     .builder
                     .build_struct_gep(
@@ -27645,6 +27657,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         ))
                     })?;
                 let recv_ptr = recv_val.into_pointer_value();
+                if let CodegenTy::LocusRef(n) = &recv_ty {
+                    if let Some(v) = self.projected_read(n, &name.name, recv_ptr, &field_ty)? {
+                        return Ok((v, field_ty));
+                    }
+                }
                 let field_ptr = self
                     .builder
                     .build_struct_gep(

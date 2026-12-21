@@ -19454,10 +19454,11 @@ void lotus_bus_dispatch_wire_keyed(const char *subject,
  * `or handler(err)` / `or fail <payload>` (which would need
  * BusUnmatchedKey err payload synthesis) is deferred to v0.2 of
  * the impl. */
+/* All four keyed entries use the LLVM i64 size ABI, including Wasm32. */
 int lotus_bus_dispatch_keyed_fallible(lotus_bus_queue_t *queue,
                                        const char *subject,
                                        const void *struct_payload,
-                                       size_t struct_size,
+                                       uint64_t struct_size,
                                        lotus_serialize_fn serialize_fn,
                                        uint64_t key_lo,
                                        uint64_t key_hi);
@@ -19468,7 +19469,7 @@ int lotus_bus_dispatch_keyed_fallible(lotus_bus_queue_t *queue,
 void lotus_bus_dispatch_keyed(lotus_bus_queue_t *queue,
                               const char *subject,
                               const void *struct_payload,
-                              size_t struct_size,
+                              uint64_t struct_size,
                               lotus_serialize_fn serialize_fn,
                               uint64_t key_lo,
                               uint64_t key_hi);
@@ -19493,7 +19494,7 @@ static int lotus_bus_fallible_counts(const lotus_bus_target_t *e,
 int lotus_bus_dispatch_keyed_fallible(lotus_bus_queue_t *queue,
                                        const char *subject,
                                        const void *struct_payload,
-                                       size_t struct_size,
+                                       uint64_t struct_size,
                                        lotus_serialize_fn serialize_fn,
                                        uint64_t key_lo,
                                        uint64_t key_hi) {
@@ -19600,7 +19601,7 @@ LOTUS_HOT_ALIGN
 void lotus_bus_dispatch_keyed(lotus_bus_queue_t *queue,
                               const char *subject,
                               const void *struct_payload,
-                              size_t struct_size,
+                              uint64_t struct_size,
                               lotus_serialize_fn serialize_fn,
                               uint64_t key_lo,
                               uint64_t key_hi) {
@@ -19640,7 +19641,7 @@ void lotus_bus_dispatch_keyed(lotus_bus_queue_t *queue,
 void lotus_bus_dispatch_keyed_flat(lotus_bus_queue_t *queue,
                                    const char *subject,
                                    const void *struct_payload,
-                                   size_t struct_size,
+                                   uint64_t struct_size,
                                    lotus_serialize_fn serialize_fn,
                                    uint64_t key_lo,
                                    uint64_t key_hi) {
@@ -19672,7 +19673,7 @@ void lotus_bus_dispatch_keyed_flat(lotus_bus_queue_t *queue,
 int lotus_bus_dispatch_keyed_fallible_flat(lotus_bus_queue_t *queue,
                                             const char *subject,
                                             const void *struct_payload,
-                                            size_t struct_size,
+                                            uint64_t struct_size,
                                             lotus_serialize_fn serialize_fn,
                                             uint64_t key_lo,
                                             uint64_t key_hi) {
