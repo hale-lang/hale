@@ -65,7 +65,7 @@ struct Exposure {
 
 /// The exposures an `intra_process::Client` of each surface names, and each
 /// client's site: (surface, exposure named, locus, span).
-fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
+pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
     let mut out = Vec::new();
     for p in bundle.programs.values() {
         for d in &p.items {

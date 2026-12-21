@@ -457,7 +457,7 @@ fn pool_label(table: &PlacementTable, id: crate::placement::DomainId) -> String 
 
 /// The seed a bundle is: its program's file stem, or its directory's
 /// name; the default surface of its `@rpc` handlers is named after it.
-fn seed_name(bundle: &Bundle<'_>) -> String {
+pub(crate) fn seed_name(bundle: &Bundle<'_>) -> String {
     let keys: Vec<&str> = bundle.programs.keys().map(String::as_str).collect();
     default_surface_name(&keys)
 }

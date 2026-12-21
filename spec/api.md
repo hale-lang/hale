@@ -953,6 +953,15 @@ an exposure the program does not serve so is refused: "client of
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
 
+**A call is an edge.** A client's method reaches the handler of the row it
+names, for a claim and an `effects(…)` destination, as a direct call of the
+handler would, beside the class `client(<Surface>)` every client's method
+carries: `Asker::run -> __ApiClient_Stored::store_run_one -> Store::run_one
+-> Secret::peek`. The hand-off to the exposure is not followed, so a client
+of one surface reaches its own handlers and not what another surface's
+handlers reach, and a `forbid` that holds of direct calls cannot be passed
+by asking through a surface.
+
 **Waiting.** A caller whose call is not inline waits for its answer as a
 `recv` does: it parks its coroutine on an `async_io` pool and holds its
 thread anywhere else. The
@@ -4352,10 +4361,8 @@ values).
   holder: a holder on main and receivers on a pool hand every call to the
   pool), a request passed by reference on an inline call (it crosses as
   JSON today), an `api::Address` a client is handed
-  in place of a name, a list of receivers of one type, outcomes as a set
-  a `seam` can route, and a claim following a call through to the handler
-  it reaches (until then a claim sees the class `client(<Surface>)` and
-  not the handler's own effects).
+  in place of a name, a list of receivers of one type, and outcomes as a set
+  a `seam` can route.
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed
