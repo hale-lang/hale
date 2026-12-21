@@ -244,6 +244,94 @@ fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
 }
 
 #[test]
+fn signed_record_paths_cover_all_constructors_and_writes() {
+    let dir = fixture("record.hl", "record-state");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean",
+            "pkg",
+            "--dump-topology=graph.json",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(
+        manifest(&dir)["term_proofs"],
+        serde_json::json!([0, 1, 2, 3])
+    );
+    let (code, _, err) = run(&["topology", "graph", "graph.json"], &dir);
+    assert_eq!(code, 0, "{err}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    for (from, to, ordinal, expected) in [
+        ("last: 1, high: 5", "last: 6, high: 5", 1, "violated"),
+        (
+            "self.active.last = 0;",
+            "self.backup.last = 0;",
+            3,
+            "violated",
+        ),
+        ("active.high >= 0", "active.missing >= 0", 0, "invalid"),
+        (
+            "self.live.record(13);",
+            "self.live.active.high = -1;",
+            0,
+            "uncertified",
+        ),
+        (
+            "self.active.last = 0;",
+            "self.active = Mark { high: 2, last: 1 };",
+            0,
+            "uncertified",
+        ),
+    ] {
+        assert!(source.contains(from), "{from}");
+        fs::write(&path, source.replace(from, to)).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+        assert_ne!(code, 0, "{to} {out} {err}");
+        let m = manifest(&dir);
+        assert!(
+            m["not_emitted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|law| { law["ordinal"] == ordinal && law["verdict"] == expected }),
+            "{to} {m}"
+        );
+        if expected != "uncertified" {
+            assert!(
+                m["term_proofs"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(2)),
+                "{m}"
+            );
+        }
+    }
+    // A record passed as an argument can still alias the receiver.
+    let aliased = source.replace("self.live.record(13);", "damage(self.live.active);");
+    fs::write(
+        &path,
+        format!("{aliased}\nfn damage(m: Mark) {{ m.high = -1; }}\n"),
+    )
+    .unwrap();
+    let (code, _, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("possible write through a borrowed record"),
+        "{err}"
+    );
+    assert_eq!(manifest(&dir)["theorems"], serde_json::json!([]));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn initialized_state_and_every_write_have_distinct_obligations() {
     let dir = fixture("state.hl", "state");
     let src = dir.join("main.hl");

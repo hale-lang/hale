@@ -138,6 +138,15 @@ it checks the defaults, constructor overrides and every assignment.
 compares each update to the immediately preceding state. See
 `tests/lean/verification/state.hl`.
 
+For a record held in a locus field, name both parts of the path.
+`require invariant(all windows, active.high >= active.last)` relates
+two fields of the active record. `require preserves(all windows,
+backup.last == old(backup.last))` checks that the corresponding field
+of the backup stays unchanged. See `tests/lean/verification/record.hl`.
+This fragment supports one level of records with explicit `Int`
+fields. A possible write through a record parameter can leave the
+proof open because that argument may refer to the caller's storage.
+
 To reuse a specification, write it as a pure Hale function.
 
 ```text
