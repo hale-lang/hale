@@ -17,6 +17,16 @@ private def kind : ConstantInfo → String
 
 private def refs (e : Expr) := e.getUsedConstants.toList
 
+-- The name is only a convention for generated axioms. An ordinary
+-- theorem with that spelling is not evidence of native evaluation.
+private def nativeAxiom (c : ConstantInfo) : Bool :=
+  match c with
+  | .axiomInfo a =>
+    let parts := a.name.toString.splitOn "."
+    [`Lean.ofReduceBool, `Lean.ofReduceNat, `ofReduceBool, `ofReduceNat].contains a.name ||
+      (parts.contains "_native" && (parts.getLast?.getD "").startsWith "ax_")
+  | _ => false
+
 def main (args : List String) : IO Unit := do
   let [mod, root, path] := args | throw (IO.userError "usage: Dump.lean Module Theorem out.jsonl")
   let roots ← if root.startsWith "@" then do
@@ -66,10 +76,7 @@ def main (args : List String) : IO Unit := do
       ("stmt_bytes", toJson sig.utf8ByteSize), ("body_bytes", toJson bytes),
       ("body_present", toJson body.isSome),
       ("sorry", toJson (allRefs.contains `sorryAx)), ("unsafe", toJson c.isUnsafe),
-      ("native_decide", toJson (allRefs.any fun r =>
-        let parts := r.toString.splitOn "."
-        [`Lean.ofReduceBool, `Lean.ofReduceNat, `ofReduceBool, `ofReduceNat].contains r ||
-          (parts.contains "_native" && (parts.getLast?.getD "").startsWith "ax_"))),
+      ("native_decide", toJson (nativeAxiom c)),
       ("type_uses", toJson (typeRefs.map Name.toString)),
       ("proof_uses", toJson (bodyRefs.map Name.toString)),
       ("extraction", toJson "hale-kernel-cone-v1")]

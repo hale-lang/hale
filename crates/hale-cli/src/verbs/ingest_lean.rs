@@ -51,18 +51,15 @@ fn flags(name: &str, d: Option<&Decl>) -> Vec<&'static str> {
     }
     // Current Lean creates an axiom for each native evaluation. Older
     // versions refer to the named reduction primitives directly.
-    if (d.is_some_and(|r| r.kind == "axiom")
-        && name.split('.').any(|part| part == "_native")
+    let native_name = matches!(
+        name,
+        "Lean.ofReduceBool" | "Lean.ofReduceNat" | "ofReduceBool" | "ofReduceNat"
+    ) || (name.split('.').any(|part| part == "_native")
         && name
             .rsplit('.')
             .next()
-            .is_some_and(|last| last.starts_with("ax_")))
-        || matches!(
-            name,
-            "Lean.ofReduceBool" | "Lean.ofReduceNat" | "ofReduceBool" | "ofReduceNat"
-        )
-        || d.is_some_and(|r| r.native_decide)
-    {
+            .is_some_and(|last| last.starts_with("ax_")));
+    if d.is_some_and(|r| r.native_decide || (r.kind == "axiom" && native_name)) {
         tags.push("native_decide");
     }
     let Some(d) = d else {
