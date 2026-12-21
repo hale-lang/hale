@@ -188,6 +188,38 @@ graph certificate signals a compiler soundness problem. A rejected
 artifact binding can also mean the supplied bytes fall outside the
 supported profile. Both refusals fail the gate.
 
+## Replaying the runtime models
+
+A retry can arrive after the first reply was published but before its
+marker was stored. The live-session model admits the second submission
+and keeps the receiver with the first worker through the store. The
+second worker can then observe the marker and suppress its reply.
+A restart in that interval needs a separate recovery argument.
+
+From the repository root with the pinned Lean toolchain installed,
+choose a fresh output directory and run
+
+```sh
+scripts/check-runtime-models.sh target/runtime-replay
+```
+
+The script checks the session, arena allocation and reader theorems
+and exercises their boundary cases. For independent replay, copy
+`lean-toolchain`, `Runtime.lean`, `arena.lean` and `session.lean` from
+the output directory to an empty directory and run there
+
+```sh
+export LEAN_PATH="$PWD"
+lean -DwarningAsError=true -o Runtime.olean Runtime.lean
+lean -DwarningAsError=true arena.lean
+lean -DwarningAsError=true session.lean
+```
+
+The model checks run without a Hale compiler or a linked program. They
+establish what follows from the runtime contracts in the runtime spec.
+A claim about a binary also needs evidence connecting its instructions
+to those contracts.
+
 ## The pilot
 
 `tests/lean/pilot/pilot.hl` is a small shop — a gateway, four sharded

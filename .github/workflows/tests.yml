@@ -2407,6 +2407,9 @@ jobs:
       - name: Build HaleCore (check_sound for every claim family)
         run: cd lean/HaleCore && lake build
 
+      - name: Replay arena and live-session models and their controls
+        run: scripts/check-runtime-models.sh "$RUNNER_TEMP/runtime-models"
+
       - *archive-download
       - *archive-extract
 
