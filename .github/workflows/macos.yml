@@ -432,11 +432,8 @@ jobs:
   # and no other job builds a Lean package from a Mach-O ARM64 image:
   # the matrix above installs no Lean, so there `lean_verify` emits the
   # packages and skips `--check-lean`. Without this job the ARM64
-  # decoders and templates are written into every package and never
-  # checked by a kernel. It reports on its own and is not yet part of
-  # `required (macos)`: the allocator and callback templates depend on
-  # the Apple clang that compiles the C runtime, and the runner's is
-  # not the one they were written against until this job says so.
+  # decoders would only be exercised when checking another target.
+  # This job reports separately from required (macos).
   # Same triggers as the matrix, for the same
   # runner-queue reason; run it on a branch with workflow_dispatch.
   lean-arm64:
@@ -491,7 +488,7 @@ jobs:
 
       # Every native case builds a Mach-O ARM64 image, emits its package
       # and has Lean check it against that image.
-      - name: Linked proofs on ARM64 (emit, check, audit, replay)
+      - name: Linked proofs on ARM64 (emit and check)
         run: cargo test --release -p hale-cli --test lean_verify "verification::"
 
   # The one check the merge rules require of this workflow; see the

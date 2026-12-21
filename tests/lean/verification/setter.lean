@@ -106,3 +106,16 @@ example : setSlotARM setterPc setterTlv
 example : setSlotARM setterPc setterTlv
     (setterArm.take 8 ++ word 0xaa0003f2 ++ setterArm.drop 8) = none := by
   decide +kernel
+
+-- After restoring entry SP, STP X8,X9,[SP,#-8]! writes X9 at
+-- the caller's SP. Rebalancing the stack cannot undo that store.
+example : setSlotARM setterPc setterTlv
+    (setterArm.take 36 ++ word 0xa9bfa7e8 ++ word 0x910023ff ++
+      setterArm.drop 36) = none := by
+  decide +kernel
+
+-- Reserving both words keeps this extra spill inside the private frame.
+example : setSlotARM setterPc setterTlv
+    (setterArm.take 36 ++ word 0xa9bf27e8 ++ word 0x910043ff ++
+      setterArm.drop 36) = some setterTlv := by
+  decide +kernel

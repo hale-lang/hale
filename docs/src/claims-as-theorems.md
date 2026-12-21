@@ -188,6 +188,12 @@ stays with its model theorem, and the manifest lists it under
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
 
+In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
+both native limits. Its own claim and a group claim covering both
+functions keep only their model proofs. The callee still gets its own
+linked proof, and the manifest records the unchecked call. Wasm can
+bind all three claims.
+
 Native entries need an unstripped
 linked file. Hale trusts the object reader for symbol resolution and
 assumes the loader preserves the executable bytes. Lean checks the decoded
@@ -243,7 +249,9 @@ when the backend combines the stores. The invariant ranges over all
 sequences of completed calls from the modeled initial states. The
 receiver must be live, adequately sized and exclusively held. The
 runtime checks cover the caller arena setter and the matching creation
-and release calls around the unrolled loop. They assume successful
+and release calls around the unrolled loop. On ARM64 the setter check
+also rejects a pair save that reaches into the caller’s frame, even if
+the setter restores the stack pointer. These checks assume successful
 allocation and the declared runtime contracts.
 
 Read `artifact.coverage.call_sites` to see which callers were checked.
@@ -259,6 +267,11 @@ observations against the linked command, including inlined arithmetic,
 the argument handed to `printf` and the calls that release the receivers.
 Changing only the arguments in `main` can invalidate this proof even
 if every individual function still satisfies its claims.
+
+On ARM64, a portable build can use an acquire load to check whether
+work remains at shutdown. The command proof requires a known, aligned
+word and assumes no concurrent worker changes it. Replay also checks
+the 32-bit move that sets the exit code on these builds.
 
 On Wasm the command check follows the constructors first. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
