@@ -1594,8 +1594,17 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     let dir = fixture(source, &format!("fixed-{wasm}-{source}"));
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "linked.wasm" } else { "linked" };
+    // The session handler and allocator checks recognize the instruction
+    // sequence of particular tunings (scripts/verification-cpu-matrix.sh
+    // lists them). Build these two for the portable CPU so the result
+    // does not depend on the machine that runs the test.
+    let cpu: &[&str] = if !wasm && matches!(source, "session.hl" | "retry.hl") {
+        &["--target-cpu", "portable"]
+    } else {
+        &[]
+    };
     let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", module][..], target].concat(),
+        &[&["build", "main.hl", "-o", module][..], target, cpu].concat(),
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
@@ -1679,6 +1688,17 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
                 alloc["serialization"]["unlock"]
             );
         }
+        // The existing roots recognize a fixed instruction sequence.
+        // Only the x86-64 reservation path is interpreted so far.
+        assert_eq!(alloc["evidence"], "template");
+        assert_eq!(alloc["growth"]["evidence"], "template");
+        assert_eq!(alloc["serialization"]["evidence"], "template");
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) && !wasm {
+            assert_eq!(alloc["reservation"]["theorem"], "arena_reservation");
+            assert_eq!(alloc["reservation"]["evidence"], "instruction-semantics");
+        } else {
+            assert!(alloc.get("reservation").is_none());
+        }
         let word = if wasm { 4 } else { 8 };
         assert_eq!(alloc["chunk"]["header_bytes"], 5 * word);
         assert_eq!(alloc["chunk"]["used"], word);
@@ -1687,6 +1707,10 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
             // Exercise both gate models against the generated module,
             // including an actual blocked contender and budget boundaries.
             check_examples(&dir, "arena");
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if !wasm {
+                check_examples(&dir, "machine");
+            }
             // Preserve the existing-chunk path and redirect only the
             // publication of a newly acquired head.
             let path = dir.join(module);

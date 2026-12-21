@@ -371,6 +371,22 @@ in earlier chunks live and checks the total against the byte budget.
 For example, a new 64-byte chunk can bring the total from 64 to 128
 when the limit is 128. A limit of 127 rules out that growth step.
 
+Most of these allocator results begin from a pattern. Lean checks that
+the linked allocator contains a particular instruction sequence and
+proves the properties of the model that sequence was written down
+from. The manifest marks such a proof with `"evidence": "template"`.
+
+On Linux x86-64 one part goes further. Look for `reservation` under
+`allocator` in the manifest. For that proof Lean follows the linked
+instructions themselves, from every possible register and memory
+state at entry, and shows that a request either returns the pointer the
+model computes after storing the new cursor once, or leaves for the
+growth path having written nothing. Its evidence is
+`instruction-semantics`. Try `--target-cpu znver3` on
+`tests/lean/verification/session.hl`. The pattern checks refuse that
+build because the compiler ordered the instructions differently. The
+`arena_fast_path` theorem still holds.
+
 What if another worker checks a pointer while the arena grows? The
 native session package models the shared reader starting from the head
 it acquired. Adding a chunk leaves that chain intact. An address found

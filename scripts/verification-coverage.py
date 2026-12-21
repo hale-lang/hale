@@ -1,4 +1,8 @@
-"""Build and audit the verification fixtures on this host and Wasm32.
+"""Build and audit the verification fixtures natively and on Wasm32.
+
+Native fixtures are built for `--target-cpu` (default `portable`), so
+the counts do not depend on the machine that runs the sweep. Pass
+`--target-cpu native` to measure a build tuned for this host.
 
 Run from the repository root with a trusted compiler and Lake installation.
 Keep open claims in the denominator. Fall back to the model if the target
@@ -12,7 +16,7 @@ import shutil
 import subprocess
 
 
-def measure(src, backend, root, hale):
+def measure(src, backend, root, hale, cpu):
     work = root / backend / src.stem
     work.mkdir(parents=True)
     shutil.copyfile(src, work / "main.hl")
@@ -46,7 +50,8 @@ def measure(src, backend, root, hale):
                     flags=report["flagged"], holes=report["holes"])
 
     report = None
-    if run("build", "build", "main.hl", *target, "-o", binary):
+    tuning = [] if target or cpu == "native" else ["--target-cpu", cpu]
+    if run("build", "build", "main.hl", *target, *tuning, "-o", binary):
         report = audit("linked", True)
     if report is None:
         report = audit("model", False)
@@ -69,7 +74,12 @@ def summarize(results, backend):
     missing = [{"fixture": fixture, **site} for fixture, site in sites
                if site["enclosing_theorem"] is None]
     methods = [m for r in rows for m in r.get("receivers", [])]
+    # A template proof recognizes a fixed instruction sequence. An
+    # interpreted one derives its model from the instructions.
+    evidence = {k: sum(r.get("evidence", {}).get(k, 0) for r in rows)
+                for k in ("template", "instruction_semantics")}
     return dict(totals, fixtures=len(rows), call_sites=len(sites),
+                linked_proofs_by_evidence=evidence,
                 receiver_methods=len(methods),
                 storage_proofs=sum(bool(m["storage"]) for m in methods),
                 exchange_proofs=sum(bool(m["exchange"]) for m in methods),
@@ -83,6 +93,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", default="hale")
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--target-cpu", default="portable",
+                        help="CPU for native builds, or `native` for this host")
     parser.add_argument("output", type=Path, help="new output directory")
     args = parser.parse_args()
     hale = shutil.which(args.hale)
@@ -101,13 +113,15 @@ def main():
     excluded = {"native": {"quote.hl": "JavaScript import"},
                 "wasm32": {"logging.hl": "process environment, clock and threaded adapter"}}
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        tasks = [pool.submit(measure, src, target, root, Path(hale).resolve())
+        tasks = [pool.submit(measure, src, target, root, Path(hale).resolve(),
+                             args.target_cpu)
                  for src in sources for target in targets
                  if src.name not in excluded[target]]
         results = [task.result() for task in tasks]
     (root / "report.json").write_text(json.dumps(results, indent=2) + "\n")
     summary = {target: dict(summarize(results, target), excluded=excluded[target])
                for target in targets}
+    summary["native"]["target_cpu"] = args.target_cpu
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     for target, counts in summary.items():
         print(target, {k: v for k, v in counts.items() if k != "unchecked_calls"})

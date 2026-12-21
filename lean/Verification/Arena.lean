@@ -4,7 +4,7 @@
 namespace HaleArena
 open HaleMemory
 
-private theorem clearLow (x bits k : Nat) (hx : x < 2^bits) (hk : 2^k ≤ 2^bits) :
+theorem clearLow (x bits k : Nat) (hx : x < 2^bits) (hk : 2^k ≤ 2^bits) :
     x &&& (2^bits - 2^k) = (x / 2^k) * 2^k := by
   have pos : 0 < 2^k := Nat.two_pow_pos k
   have hm : 2^k - 1 < 2^bits := by omega

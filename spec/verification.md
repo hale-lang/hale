@@ -2162,6 +2162,9 @@ semantics, so the correspondence between the sequence and the model is
 part of the trusted base. On Linux x86-64 the recognized sequences are
 those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
 builds. A `znver3` or `znver4` build is refused.
+`scripts/verification-cpu-matrix.sh` checks every fixture across a list
+of target CPUs. The allocator's reservation path on Linux x86-64 is the
+exception, described under the interpreted reservation path below.
 
 * The native object reader resolves a unique local text symbol for a
   private function or a global one for a public callback. It checks the
@@ -2543,6 +2546,47 @@ Head installation and the first cursor store form one commit for other
 allocators under the same lock. The mutex implementation, scheduler
 fairness, provider internals, allocation failure and multiple Wasm
 agents remain outside the theorem.
+
+#### Interpreted reservation path
+
+On Linux x86-64, `artifact.allocator.reservation` names a proof of a
+different kind from the three above. `HaleMachine` interprets the
+linked `lotus_arena_alloc_nolock` one instruction at a time from its
+entry. Registers hold terms over the entry registers and the 64-bit
+words of entry memory. Each conditional jump becomes a branch on an
+unsigned or equality test of a recorded comparison. A path ends at a
+return, which must leave the frame balanced and the preserved registers
+unchanged, or at an exit where the interpreter stops making claims: a
+load after a store, any use of the stack pointer other than push and
+pop, a call, or an instruction outside the supported set.
+
+`arena_fast_path` states that for every entry memory and register
+state the interpreted entry does exactly this. A null arena returns
+null. A null head chunk, or a request that does not fit the head
+chunk, reaches the first exit with no store. Otherwise it returns the
+aligned pointer after one store, of the new cursor, to the head chunk's
+`used` field. Lean proves this from the linked bytes on every build.
+No instruction sequence is fixed in advance, so the proof does not
+depend on how a target CPU orders the instructions.
+
+`arena_reservation` connects that result to the model. For a head
+chunk that satisfies `HaleArena.Valid`, the returned pointer and stored
+cursor are those of `HaleArena.bump`, and a miss in `bump` is the exit
+with memory untouched. The theorems about `bump` therefore apply to
+what the linked reservation path computes.
+
+This covers the reservation on an existing head chunk only. Growth,
+the provider call, the lock wrapper, ARM64 and Wasm32 still rest on
+the recognized sequences. The interpreter's instruction semantics are
+admitted, memory is read as aligned-or-not 64-bit words of the entry
+state with no model of partial overlap, and the proof says nothing
+about what happens after the exit.
+
+Every linked proof records how it relates bytes to its model in an
+`evidence` field: `template` for a recognized instruction sequence and
+`instruction-semantics` for an interpreted one. `hale ingest-lean`
+totals both in `coverage.json`, and the coverage sweep reports them as
+`linked_proofs_by_evidence`.
 
 #### Shared membership reads
 

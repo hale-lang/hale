@@ -59,6 +59,13 @@ fn ordinal(row: &Value) -> Result<u64, String> {
         .ok_or_else(|| "missing claim ordinal".into())
 }
 
+/// How a linked proof relates bytes to its model: by recognizing a
+/// fixed instruction sequence, or by interpreting the instructions. A
+/// record without the field comes from a decoder that interprets.
+fn tally(evidence: &mut [usize; 2], record: &Value) {
+    evidence[usize::from(record["evidence"] != "template")] += 1;
+}
+
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let mut roots = BTreeSet::new();
     let mut claims = BTreeMap::new();
@@ -98,6 +105,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let a = &m["artifact"];
     let mut sites = &[][..];
     let mut receivers = Vec::new();
+    let mut evidence = [0usize; 2];
     if !a.is_null() {
         if !m["files"]["Artifact.lean"].is_string() {
             return Err("missing linked proof module".into());
@@ -123,16 +131,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         }
         if let Some(command) = a.get("command") {
             roots.insert(theorem(command, "theorem")?);
+            tally(&mut evidence, command);
         }
         if let Some(allocator) = a.get("allocator") {
             roots.insert(theorem(allocator, "theorem")?);
-            for key in ["growth", "serialization"] {
+            tally(&mut evidence, allocator);
+            for key in ["growth", "serialization", "reservation"] {
                 if let Some(record) = allocator.get(key) {
                     roots.insert(theorem(record, "theorem")?);
+                    tally(&mut evidence, record);
                 }
             }
         }
         for entry in rows(a, "entries")? {
+            tally(&mut evidence, entry);
             if entry["abi"] == "hale-receiver" {
                 receivers.push(json!({"symbol":entry["symbol"],"offsets":entry["offsets"],
                     "storage":entry["storage"],"exchange":entry["exchange"]}));
@@ -182,6 +194,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
+        "evidence":{"template":evidence[0],"instruction_semantics":evidence[1]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,

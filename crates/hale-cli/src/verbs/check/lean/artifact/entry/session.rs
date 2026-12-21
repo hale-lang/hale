@@ -134,7 +134,7 @@ pub(super) fn emit(
     {
         let mut literal = subject.as_bytes().to_vec();
         literal.push(0);
-        let mut info = json!({"function":index,"symbol":wrapper,"abi":"keyed-handler","subject":subject,
+        let mut info = json!({"function":index,"symbol":wrapper,"abi":"keyed-handler","evidence":"template","subject":subject,
            "key":key,"runtime":{"symbol":DISPATCH,"theorem":format!("c_{n}_bytes")},
            "requires":"live session, exclusive handler, stable local route, successful arena and dispatch calls"});
         let code = if wasm {

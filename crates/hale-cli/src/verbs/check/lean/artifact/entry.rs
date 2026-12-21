@@ -614,6 +614,14 @@ pub(super) fn emit(
             }
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
+        // A native callback frame and a native scratch subregion are
+        // recognized as fixed instruction sequences. Other entries,
+        // and both of these on Wasm, are interpreted.
+        info["evidence"] = json!(if !wasm && (b.scratch || b.export) {
+            "template"
+        } else {
+            "instruction-semantics"
+        });
         let code = if wasm {
             let name = lean_list(entry.name.as_bytes());
             if b.scratch {

@@ -7,6 +7,9 @@ const MACH: &str = include_str!("../../../../../../../../lean/Verification/Nativ
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmArena.lean");
 const POOL: &str = include_str!("../../../../../../../../lean/Verification/Pool.lean");
 const READER: &str = include_str!("../../../../../../../../lean/Verification/ArenaReader.lean");
+const MACHINE: &str = include_str!("../../../../../../../../lean/Verification/Machine.lean");
+const BRIDGE: &str =
+    include_str!("../../../../../../../../lean/Verification/ArenaMachine.lean");
 const SHARED: &str = include_str!("../../../../../../../../lean/Verification/SharedArena.lean");
 const ENTRY: &str = "lotus_arena_alloc";
 const CORE: &str = "lotus_arena_alloc_nolock";
@@ -33,8 +36,13 @@ pub(super) fn emit(
             "scope":"fixed-size refusal, budget decision, head replacement and first reservation"},
         "scope":"check capacity, aligned reservation, cursor store, disjointness of successive commits"
     });
+    // How the linked bytes are related to the model: a fixed
+    // instruction sequence here, instruction semantics in `reservation`.
+    meta["evidence"] = json!("template");
+    meta["growth"]["evidence"] = json!("template");
+    let mut semantic = None;
     let gate = if wasm { ".singleAgent" } else { "(.mutex 88)" };
-    meta["serialization"] = json!({"theorem":"arena_serialized",
+    meta["serialization"] = json!({"theorem":"arena_serialized","evidence":"template",
         "scope":"successful reservations, lazy first head, growth, disjoint live chunks and cumulative byte limits",
         "provider":"empty mapped chunk of requested capacity disjoint from every live chunk",
         "requires":if wasm {"one non-reentrant agent with unshared linear memory"} else {"successful POSIX mutex operations on a live shared arena"}});
@@ -80,6 +88,9 @@ pub(super) fn emit(
         };
         let lock = resolve("lock")?;
         let unlock = resolve("unlock")?;
+        if target.arch != TargetArch::Aarch64 {
+            semantic = Some(lean_list(core.bytes));
+        }
         meta["serialization"]["mutex_offset"] = json!(88);
         meta["serialization"]["lock"] = json!(lock);
         meta["serialization"]["unlock"] = json!(unlock);
@@ -101,6 +112,36 @@ pub(super) fn emit(
             lean_list(core.bytes)
         )
     };
+    if let Some(core) = &semantic {
+        text.push_str(MACHINE);
+        text.push_str(BRIDGE);
+        // Interpret the linked reservation path from every entry state.
+        // The template above still covers growth and the lock wrapper.
+        writeln!(
+            text,
+            "
+def decodedCore : List Nat := {core}
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 4000000 in
+theorem arena_fast_path : HaleMachine.checked decodedCore ⟨40,8,16⟩ := by
+  intro mem ρ
+  conv => lhs; arg 3; cbv
+  conv => rhs; arg 2; cbv
+  simp only [HaleMachine.Tree.run, HaleMachine.Test.holds, HaleMachine.Term.eval,
+    HaleMachine.writes, HaleMachine.fast, HaleMachine.bumpW, HaleMachine.sizeW,
+    HaleMachine.alignW, List.map]
+  grind
+
+theorem arena_reservation : HaleMachine.reserves decodedCore :=
+  HaleMachine.reserves_checked arena_fast_path"
+        )
+        .unwrap();
+        meta["reservation"] = json!({"theorem":"arena_reservation","refinement":"arena_fast_path",
+            "evidence":"instruction-semantics","symbol":CORE,
+            "scope":"null arena, null head, capacity miss with no store, and a hit returning the model's pointer after one store of its cursor, for every entry memory and register state",
+            "requires":"admitted semantics of the decoded instructions, 64-bit loads from entry memory, a head chunk satisfying the model's validity condition"});
+    }
     let width = if wasm { 4 } else { 8 };
     meta["chunk"] = json!({"header_bytes":5*width,"used":width,"capacity":2*width});
     writeln!(
