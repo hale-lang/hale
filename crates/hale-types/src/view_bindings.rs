@@ -5304,7 +5304,10 @@ impl<'p, 'a> Walk<'p, 'a> {
         // into a local bound from a place does, and the `set` stores that
         // copy. A write of a number or a flag loses nothing and stays in
         // place.
-        if slot.is_some() && root.is_none() && w.replaces_block {
+        // (A locus's list is one under a self field, or under a local that
+        // holds a locus: its `set` copies and retires as the locus's own.)
+        let frame_list = root.is_some_and(|r| !self.handle_only[r]);
+        if slot.is_some() && !frame_list && w.replaces_block {
             return false;
         }
         if let Some(root) = root {
@@ -5623,6 +5626,34 @@ pub(crate) mod tests {
             }
         "#;
         assert_eq!(found(local).cow_writes.len(), 0, "a local's list keeps the write in place");
+        // A locus held in a local: its list is the locus's, whose `set`
+        // retires the element it replaced (#2545 review).
+        let held = r#"
+            type In { s: String = ""; }
+            locus H { params { list: bounded[In; 4]; } }
+            fn main() {
+                let mut h = H { };
+                h.list.push(In { s: "old" + to_string(0) }) or discard;
+                let mut x = h.list.at(0) or In { };
+                x.s = "new" + to_string(1);
+                h.list.set(0, x) or discard;
+            }
+        "#;
+        assert_eq!(found(held).cow_writes.len(), 1, "a locus in a local: the write copies first");
+        // A number written on a locus's list stays in place (GH #1905).
+        let scalar = r#"
+            type In { k: Int = 0; s: String = ""; }
+            locus H {
+                params { list: bounded[In; 4]; }
+                fn touch(i: Int) {
+                    let mut x = self.list.at(0) or In { };
+                    x.k = i;
+                    self.list.set(0, x) or discard;
+                }
+            }
+            fn main() { let h = H { }; h.touch(1); }
+        "#;
+        assert_eq!(found(scalar).cow_writes.len(), 0, "an Int write stays in place");
     }
 
     /// GH #1918: a list the frame holds owns its elements, so a `push` or
