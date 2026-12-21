@@ -1,14 +1,7 @@
 use super::*;
 use serde_json::Value;
 
-#[test]
-fn default_build_uses_only_the_artifacts_tool_metadata() {
-    let dir = fixture("recurrence.hl", "build-default");
-    let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", "app"][..], tuning(true)].concat(),
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
+fn native_metadata(dir: &Path) -> Value {
     assert!(!dir.join("app.build.json").exists());
     let (code, out, err) = run(
         &[
@@ -20,27 +13,89 @@ fn default_build_uses_only_the_artifacts_tool_metadata() {
             "--lean-artifact",
             "app",
         ],
-        &dir,
+        dir,
     );
     assert_eq!(code, 0, "{out} {err}");
-    let m = manifest(&dir);
+    let m = manifest(dir);
     let b = &m["build"];
     assert_eq!(b["source"], "artifact");
     assert_eq!(b["sha256"], m["artifact"]["sha256"]);
     for key in ["cpu", "lto", "target", "compiler_version", "llvm_version"] {
         assert_eq!(b.get(key), Some(&Value::Null));
     }
+    b.clone()
+}
+
+#[test]
+fn default_build_uses_only_the_artifacts_tool_metadata() {
+    let dir = fixture("recurrence.hl", "build-default");
+    let (code, out, err) = run(
+        &[&["build", "main.hl", "-o", "app"][..], tuning(true)].concat(),
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let b = native_metadata(&dir);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        assert!(b["compilers"].to_string().contains("clang"), "{b}");
-        assert_eq!(b["linker"]["name"], "ld.lld");
-        assert!(b["linker"]["version"].as_str().unwrap().contains("LLD"));
+        // The default follows the host. Compare with the actual ELF,
+        // including a missing linker line when GNU ld linked the file.
+        use object::{Object, ObjectSection};
+        let bytes = fs::read(dir.join("app")).unwrap();
+        let file = object::File::parse(bytes.as_slice()).unwrap();
+        let comments = file
+            .section_by_name(".comment")
+            .map(|s| s.data().unwrap())
+            .unwrap_or_default();
+        let (linkers, compilers): (Vec<_>, Vec<_>) = std::str::from_utf8(comments)
+            .unwrap()
+            .split(['\0', '\n'])
+            .filter(|s| !s.is_empty())
+            .partition(|s| s.starts_with("Linker: "));
+        let lines: Vec<_> = linkers
+            .iter()
+            .map(|s| s.trim_start_matches("Linker: "))
+            .collect();
+        assert_eq!(b["compilers"], serde_json::json!(compilers));
+        assert_eq!(b["linker_lines"], serde_json::json!(lines));
+        if lines.is_empty() {
+            assert!(b["linker"].is_null(), "{b}");
+        }
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         assert_eq!(b["linker"]["name"], "ld");
         assert!(b["linker"]["version"].is_string());
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn lld_build_reports_the_embedded_linker_version() {
+    if !std::process::Command::new("ld.lld")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("SKIP: ld.lld unavailable");
+        return;
+    }
+    let dir = fixture("recurrence.hl", "build-lld");
+    assert!(crate::hale()
+        .current_dir(&dir)
+        .env("HALE_NO_LLD", "0")
+        .args(["build", "main.hl", "-o", "app"])
+        .args(tuning(true))
+        .status()
+        .unwrap()
+        .success());
+    let b = native_metadata(&dir);
+    assert_eq!(b["linker"]["name"], "ld.lld");
+    let version = b["linker"]["version"].as_str().unwrap();
+    assert!(
+        version.contains("LLD") && version.chars().any(|c| c.is_ascii_digit()),
+        "{b}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
