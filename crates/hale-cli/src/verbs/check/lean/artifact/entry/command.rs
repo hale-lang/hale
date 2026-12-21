@@ -2,6 +2,7 @@
 //! signed-word or string output. Keep its computation, layouts and method commits
 //! independent of the linked instruction stream.
 mod native;
+pub(super) use native::literal_addresses;
 use super::*;
 use hale_model::proof::{Command, Print};
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");

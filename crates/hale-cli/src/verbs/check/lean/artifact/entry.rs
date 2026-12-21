@@ -19,6 +19,7 @@ use std::{
 mod command;
 mod heap;
 mod imports;
+mod session;
 mod text;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
@@ -529,10 +530,12 @@ pub(super) fn emit(
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, wasm)?;
     let (states, reads) = heap::select(model, table, theorems)?;
+    let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
     if selected.is_empty()
         && states.is_empty()
         && reads.is_empty()
+        && sessions.is_empty()
         && strings.is_empty()
     {
         return Ok(None);
@@ -958,6 +961,14 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
@@ -977,6 +988,8 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
+    } else if !sessions.is_empty() {
+        "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
     } else {
