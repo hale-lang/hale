@@ -2847,7 +2847,89 @@ fn serve_laws_of(
             )),
             _ => {}
         }
-        if l.is_main {
+        // GH #2534: an in-process exposure runs on its receivers' thread,
+        // and the main locus places each of its params, so an exposure it
+        // holds takes its receivers' row (`rpc_expand`). They share one.
+        if l.is_main && intra {
+            let mut types: Vec<(usize, &str)> = rows
+                .rows
+                .iter()
+                .filter(|r| r.surface == surface && !r.locus.is_empty())
+                .map(|r| (r.written_at, r.locus.as_str()))
+                .collect();
+            types.sort();
+            types.dedup_by(|a, b| a.1 == b.1);
+            let threads: Vec<(String, String)> = types
+                .iter()
+                .map(|(_, ty)| *ty)
+                .filter_map(|ty| match site.receivers().iter().find(|i| binds_type(i, ty, &params)) {
+                    Some(i) => self_field(&i.value).map(str::to_string),
+                    None => {
+                        let hs: Vec<&String> = params.iter().filter(|(_, t)| t.as_str() == ty).map(|(n, _)| n).collect();
+                        match hs.as_slice() {
+                            [one] => Some((*one).clone()),
+                            _ => None,
+                        }
+                    }
+                })
+                .map(|f| {
+                    let t = crate::rpc_expand::row_thread(l, &f);
+                    (f, t)
+                })
+                .collect();
+            let on = |t: &str| if t == "main" || t.starts_with("pinned") { t.to_string() } else { format!("pool `{t}`") };
+            if let Some((f, _)) = threads.iter().find(|(_, t)| t.starts_with("pinned")) {
+                diags.push(Diag::ty(
+                    site.span,
+                    format!(
+                        "exposure `{name}` over `intra_process::Rpc` runs on its receivers' thread, and `{f}` is placed \
+                         `pinned`, on a thread of its own; hold the exposure and `{f}` in one locus, and place that \
+                         locus `pinned` (spec/api.md § The in-process transport)"
+                    ),
+                ));
+            } else if let Some((f0, t0)) = threads.first() {
+                if let Some((f1, t1)) = threads.iter().find(|(_, t)| t != t0) {
+                    diags.push(Diag::ty(
+                        site.span,
+                        format!(
+                            "exposure `{name}` over `intra_process::Rpc` binds `{f0}` on {} and `{f1}` on {}: its calls \
+                             run on one thread; serve them as two exposures, or place them together",
+                            on(t0),
+                            on(t1)
+                        ),
+                    ));
+                } else if let Some(f) = match site.transport {
+                    Some(Expr::Struct { inits, .. }) => {
+                        inits.iter().find(|i| i.name.name == "roles").and_then(|i| self_field(&i.value))
+                    }
+                    _ => None,
+                }
+                .filter(|f| crate::rpc_expand::row_thread(l, f) != *t0)
+                {
+                    diags.push(Diag::ty(
+                        site.span,
+                        format!(
+                            "exposure `{name}` over `intra_process::Rpc` runs with its receivers, on {}, and asks its \
+                             role source `{f}` to admit each call there, which runs on {}; place `{f}` with `{f0}`",
+                            on(t0),
+                            on(&crate::rpc_expand::row_thread(l, f))
+                        ),
+                    ));
+                } else if let Some(row) = crate::rpc_expand::placement_entry(l, pname) {
+                    if crate::rpc_expand::row_thread(l, pname) != *t0 {
+                        diags.push(Diag::ty(
+                            row.span,
+                            format!(
+                                "placement entry `{pname}`: exposure `{name}` over `intra_process::Rpc` runs with its \
+                                 receivers, on {}; drop the row",
+                                on(t0)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        if l.is_main && !intra {
             if let Some(row) = crate::rpc_expand::placement_entry(l, pname) {
                 if !listener {
                     let over = match site.transport {

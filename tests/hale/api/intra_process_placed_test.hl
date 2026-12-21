@@ -1,0 +1,87 @@
+// GH #2534: an in-process exposure runs with its receivers, on their thread.
+// The main locus holds the exposure and places its receiver on pool `db`,
+// so the exposure runs there too: main's call is handed to the pool and
+// answered there, and main, waiting, needs nothing it holds. A caller on
+// another pool asks it as well, and the calls take turns until main is done.
+
+type Work { key: Int; }
+type Answer { value: Int; seen: Int; }
+
+locus Store {
+    params { seen: Int = 0; }
+    fn run_one(w: Work) -> Answer {
+        self.seen = self.seen + 1;
+        return Answer { value: w.key * 2, seen: self.seen };
+    }
+}
+api Stored { rpc Store::run_one; }
+
+locus Asker {
+    params {
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 5s },
+        );
+        done: Int = 0;
+    }
+    run() {
+        // main's calls end the program when they are done, so a call of
+        // this one's may find the exposure stopping: that is its last
+        let mut i = 1;
+        while i <= 50 {
+            match self.db.store_run_one(Work { key: i }) {
+                StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                    a.value,
+                    i * 2,
+                    "the pool's caller is answered",
+                ),
+                StoredStoreRunOneOutcome::Refusal(r) -> {
+                    std::test::assert(
+                        r.kind == "shutting_down" || r.kind == "unavailable",
+                        "the pool's call is answered, or the program is ending",
+                    );
+                    i = 50;
+                },
+                _ -> std::test::assert(false, "the pool's call is answered"),
+            }
+            i = i + 1;
+        }
+        self.done = 50;
+    }
+}
+
+main locus App {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 4,
+            on_full: wait
+        );
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 5s },
+        );
+        asker: Asker = Asker { };
+    }
+    placement {
+        store: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+    }
+    run() {
+        let mut i = 1;
+        let mut sum = 0;
+        while i <= 50 {
+            match self.db.store_run_one(Work { key: i }) {
+                StoredStoreRunOneOutcome::Result(a) -> { sum = sum + a.value; },
+                _ -> std::test::assert(false, "main's call to an exposure on a pool is answered"),
+            }
+            i = i + 1;
+        }
+        std::test::assert_eq_int(sum, 2550, "every answer is the receiver's");
+    }
+}
+
+fn main() { App { }; }

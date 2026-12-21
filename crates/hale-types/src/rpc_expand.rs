@@ -2139,7 +2139,15 @@ pub fn expand(
             (http_bind.is_some() && is_main).then(|| format!(", address: std::str::clone(self.__rpc_{kind}_{id}.listener)"));
         // the exposure: the param as declared, its init the exposure it builds
         let src = format!(
-            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = std::api::Exposure {{ id: {id}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = {literal} {{ id: {id}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            // GH #2534: an in-process exposure the main locus holds is placed
+            // by a row (its receivers', below), so its literal names the
+            // runtime's locus, which the placement table resolves
+            literal = if is_main && transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path))) {
+                "__StdApiExposure"
+            } else {
+                "std::api::Exposure"
+            },
             address = bound_listener.as_deref().unwrap_or(""),
             param = exposure.param,
             id = id,
@@ -2225,6 +2233,18 @@ pub fn expand(
                 let row = take_listener_row(l, &exposure.param);
                 push_placement(l, rename_entry(row, &field).unwrap_or(default_entry), span);
                 waits.entry(l.name.name.clone()).or_default().push(exposure.param.clone());
+            }
+        }
+        // GH #2534: an in-process exposure runs with its receivers, on their
+        // thread (spec/api.md § The in-process transport). The main locus
+        // places each of its params, so an exposure it holds takes its
+        // receivers' row; receivers on two threads, or `pinned`, are refused
+        // at the check (`surfaces::serve_laws`).
+        if is_main && transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path))) {
+            if let Some(row) = receivers_row(l, &plan.fields).filter(|_| placement_entry(l, &exposure.param).is_none()) {
+                if let Some(row) = rename_entry(Some(row), &exposure.param) {
+                    push_placement(l, row, span);
+                }
             }
         }
         // a Unix transport the serving locus holds as a param is numbered
@@ -2705,6 +2725,33 @@ fn take_listener_row(l: &mut LocusDecl, field: &str) -> Option<hale_syntax::ast:
         return Some(pb.entries.remove(at));
     }
     None
+}
+
+/// The thread a main locus's param runs on, by its placement row: a
+/// cooperative pool's name (`main` when it has no row), or the param's own
+/// thread when it is placed `pinned`.
+pub(crate) fn row_thread(main: &LocusDecl, field: &str) -> String {
+    match placement_entry(main, field).map(|e| &e.spec) {
+        None => "main".to_string(),
+        Some(hale_syntax::ast::PlacementSpec::Cooperative { pool, .. }) => {
+            pool.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "main".to_string())
+        }
+        Some(hale_syntax::ast::PlacementSpec::Pinned { .. }) => format!("pinned `{field}`"),
+    }
+}
+
+/// The row an in-process exposure the main locus holds takes: its
+/// receivers', when they share one cooperative pool other than main. None
+/// when they run on main (the exposure's default), or on two threads, or
+/// pinned (which the check refuses).
+fn receivers_row(main: &LocusDecl, fields: &[String]) -> Option<hale_syntax::ast::PlacementEntry> {
+    let first = fields.first()?;
+    let thread = row_thread(main, first);
+    if thread == "main" || fields.iter().any(|f| row_thread(main, f) != thread) {
+        return None;
+    }
+    let row = placement_entry(main, first)?;
+    matches!(row.spec, hale_syntax::ast::PlacementSpec::Cooperative { .. }).then(|| row.clone())
 }
 
 /// A placement row moved to another field: its spec and constraints, the

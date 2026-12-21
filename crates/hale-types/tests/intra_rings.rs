@@ -73,11 +73,11 @@ fn main_asking_an_exposure_on_main_runs_inline() {
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
 
-/// main asks an exposure that runs on main whose receiver runs on a pool:
-/// the call is handed to the pool, and its answer comes back through
-/// main's queue, which main, stopped, never runs. Refused.
+/// main holds an exposure whose receiver runs on a pool: the exposure runs
+/// with its receiver, on the pool, so main's call is handed there and
+/// answered there, and main waiting needs nothing main holds. Allowed.
 #[test]
-fn main_asking_an_exposure_on_main_with_a_receiver_elsewhere_is_refused() {
+fn main_asking_an_exposure_whose_receiver_is_on_a_pool_is_allowed() {
     let src = format!(
         r#"{SURFACE}
         main locus App {{
@@ -93,9 +93,77 @@ fn main_asking_an_exposure_on_main_with_a_receiver_elsewhere_is_refused() {
     "#
     );
     let ds = diags_for(&src);
-    let r = rings(&ds);
-    assert_eq!(r.len(), 1, "{ds:?}");
-    assert!(r[0].contains("`App::run` holds main while it asks `stored`, which needs main"), "{}", r[0]);
+    assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
+}
+
+/// An exposure the main locus holds runs on its receivers' thread, so its
+/// receivers share one, and none is placed `pinned`, and a row of its own
+/// that puts it elsewhere is refused.
+#[test]
+fn a_main_held_exposure_runs_on_its_receivers_thread() {
+    let two = |placement: &str| {
+        format!(
+            r#"{SURFACE}
+        locus Other {{ fn run_two(w: Work) -> Answer {{ return Answer {{ value: 2 }}; }} }}
+        api Both {{ rpc Store::run_one; rpc Other::run_two; }}
+        main locus App {{
+            params {{
+                store: Store = Store {{ }};
+                other: Other = Other {{ }};
+                api: api::Exposure = api::serve(Both, intra_process::Rpc {{ }}, as: "both", bound: 8, on_full: wait);
+            }}
+            placement {{ {placement} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&two("store: cooperative(pool = db) where async_io; other: cooperative(pool = io) where async_io;"));
+    assert!(
+        ds.iter().any(|m| m.contains("exposure `both` over `intra_process::Rpc` binds `store` on pool `db` and `other` on pool `io`: its calls run on one thread")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&two("store: pinned(core = 1); other: pinned(core = 1);"));
+    assert!(ds.iter().any(|m| m.contains("`store` is placed `pinned`, on a thread of its own")), "{ds:?}");
+    let ds = diags_for(&two(
+        "store: cooperative(pool = db) where async_io; other: cooperative(pool = db) where async_io; api: cooperative(pool = io) where async_io;",
+    ));
+    assert!(
+        ds.iter().any(|m| m.contains("placement entry `api`: exposure `both` over `intra_process::Rpc` runs with its receivers, on pool `db`; drop the row")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&two("store: cooperative(pool = db) where async_io; other: cooperative(pool = db) where async_io;"));
+    assert!(!ds.iter().any(|m| m.contains("type error")), "receivers on one pool: {ds:?}");
+}
+
+/// The exposure asks its role source to admit each call on its own thread,
+/// so a role source the main locus holds is placed with the receivers.
+#[test]
+fn a_main_held_exposures_role_source_runs_with_its_receivers() {
+    let src = |placement: &str| {
+        format!(
+            r#"{SURFACE}
+        api Guarded {{ rpc Store::run_one requires: [operator]; }}
+        locus Anyone {{ fn holds(p: std::api::Principal, r: String) -> Bool {{ return true; }} }}
+        main locus App {{
+            params {{
+                store: Store = Store {{ }};
+                roles: Anyone = Anyone {{ }};
+                api: api::Exposure = api::serve(Guarded, intra_process::Rpc {{ roles: self.roles }}, as: "guarded", bound: 8, on_full: wait);
+            }}
+            placement {{ {placement} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&src("store: cooperative(pool = db) where async_io;"));
+    assert!(
+        ds.iter().any(|m| m.contains("asks its role source `roles` to admit each call there, which runs on main; place `roles` with `store`")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&src("store: cooperative(pool = db) where async_io; roles: cooperative(pool = db) where async_io;"));
+    assert!(!ds.iter().any(|m| m.contains("role source")), "{ds:?}");
 }
 
 /// Two owners on classic pools ask each other: refused, whoever starts.

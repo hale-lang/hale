@@ -427,7 +427,8 @@ exposure: a literal in the call is a child of the exposure, a name
 receivers are the holder's own params, bound by the exposure to the bus
 (§ Receiver failure and generations); the role source and the bearer
 source are held by reference. The exposure runs on its holder's pool,
-beside the sources it calls.
+beside the sources it calls (an in-process exposure, on its receivers' pool:
+§ The in-process transport).
 
 **Any locus may hold an exposure.** A server is a locus like any other:
 
@@ -921,10 +922,37 @@ boundaries, § Receiver failure and generations). What differs is below.
 **The transport.** `intra_process::Rpc` takes one field, `roles:`, the role
 source a surface whose rows write `requires` needs, as over the Unix
 transport; the compiler adds its `name`, the exposure's `as:`. A call's
-caller is the principal `{mode: "intra_process", name: <as>}`. The
-exposure runs where its holder runs, as every exposure does. A call's
+caller is the principal `{mode: "intra_process", name: <as>}`. A call's
 payload and its answer's body are the Unix transport's JSON, carried in
 memory.
+
+**The exposure runs on its receivers' thread**, not its holder's. A locus
+below the main locus runs where its holder does, so there the two are one;
+an exposure the main locus holds takes its receivers' placement row, which
+the compiler writes, so a call to it is handed to the receivers' pool and
+answered there:
+
+```hale,fragment
+main locus App {
+    params {
+        db: Database = Database { };
+        api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "db", bound: 64, on_full: wait);
+    }
+    placement { db: cooperative(pool = db) where async_io; }   // and so `api`
+}
+```
+
+Its receivers share one thread: "exposure \`both\` over
+\`intra_process::Rpc\` binds \`store\` on pool \`db\` and \`other\` on pool
+\`io\`: its calls run on one thread; serve them as two exposures, or place
+them together". A receiver placed `pinned` runs on a thread of its own, so
+an exposure the main locus holds cannot bind one; hold the exposure and the
+receiver in one locus and place that. The exposure asks its role source to
+admit each call, on its own thread, so the role source is placed with the
+receivers too. A row of the exposure's own that puts it anywhere else is
+refused ("placement entry \`api\`: exposure \`both\` over
+\`intra_process::Rpc\` runs with its receivers, on pool \`db\`; drop the
+row").
 
 **A call** is the bus's: the caller's ingress to the exposure, the
 exposure's hand-off to a receiver, the receiver's answer back. A hop whose
@@ -1010,15 +1038,14 @@ order with a ring, naming each step: "in-process calls can wait for each
 other: \`App::run\` holds main while it asks \`stored\`, which needs main.
 …". Refused, for example:
 
-- main's `run()` asks an exposure on main whose receiver runs on a pool
-  (its answer comes back through main's queue, which main, waiting, does
-  not run);
 - `orders` asks `stock`, and `stock` asks `orders`, whoever started either;
 - a receiver's handler asks the exposure that binds it.
 
-Allowed: main asking an exposure on main, its receivers main's (inline), and
-a handler on a classic pool asking an exposure that runs there with its
-receivers (inline).
+Allowed: main asking an exposure on main, its receivers main's (inline);
+main asking an exposure whose receivers run on a pool (the exposure runs
+there with them, and main, waiting, needs nothing main holds); and a handler
+on a classic pool asking an exposure that runs there with its receivers
+(inline).
 
 It is judged over every path, so a program whose calls would never in fact
 overlap is refused as well. Failure handling is kept out of every ring by a
@@ -4348,9 +4375,7 @@ values).
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): the exposure placed with its receivers (it runs with its
-  holder: a holder on main and receivers on a pool hand every call to the
-  pool), a request passed by reference on an inline call (it crosses as
+  PR #2536): a request passed by reference on an inline call (it crosses as
   JSON today), an `api::Address` a client is handed
   in place of a name, a list of receivers of one type, outcomes as a set
   a `seam` can route, and a claim following a call through to the handler

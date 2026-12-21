@@ -58,7 +58,6 @@ impl Held {
 struct Exposure {
     name: String,
     surface: String,
-    holder: String,
     receivers: Vec<String>,
     roles: Option<String>,
 }
@@ -153,7 +152,6 @@ pub fn intra_ring_laws(
             Some(Exposure {
                 name: s.name.clone()?,
                 surface: s.surface.clone()?,
-                holder: s.serving_locus.clone(),
                 receivers: s.receivers.iter().map(|r| r.ty.clone()).collect(),
                 roles: s.transport.as_ref().and_then(|t| t.roles.as_ref()).and_then(|r| r.ty.clone()),
             })
@@ -268,7 +266,8 @@ pub fn intra_ring_laws(
                                 let ds = domains_of(placement, &by_type, t);
                                 !ds.is_empty() && ds.iter().all(|(d, _)| d == &dom)
                             };
-                            let inline = here(&e.holder) && e.receivers.iter().all(|r| here(r));
+                            // the exposure runs with its receivers, on their thread
+                            let inline = e.receivers.iter().all(|r| here(r));
                             let mut need = vec![Held::Exposure(e.name.clone())];
                             for r in &e.receivers {
                                 need.push(Held::Receiver(r.clone()));
@@ -276,11 +275,6 @@ pub fn intra_ring_laws(
                                     if rs && !inline {
                                         need.push(Held::Thread(rd));
                                     }
-                                }
-                            }
-                            for (hd, hs) in domains_of(placement, &by_type, &e.holder) {
-                                if hs && !inline {
-                                    need.push(Held::Thread(hd));
                                 }
                             }
                             for h in &held {
