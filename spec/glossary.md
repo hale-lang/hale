@@ -38,11 +38,12 @@ Some short symbols look like codes but are **real, current parts of the
 language**, defined normatively in the spec — keep them in mind, don't
 skip them:
 
-- **`k_max`** and the accept-budget formula
-  `k_max = B / [(1 − φ)·c + φ·σ]` — the bound on how many children a
-  locus may `accept`. Defined in [`types.md`](./types.md); the ASCII
-  source spellings `B`, `c`, `sigma`, `phi` are reserved identifiers
-  (see [`tokens.md`](./tokens.md)).
+- **`k_max`** is the computed budget quotient
+  `B / ((1 − phi) * c + phi * sigma)`. See the
+  [accounting rule](./types.md#k_max-as-a-typing-rule) for the
+  assumptions under which its exact integer part bounds the number
+  of children. The [parameter names](./tokens.md) are ordinary
+  identifiers. `accept` does not enforce this bound.
 
 > Rule of thumb: an `F.`/`m`/`WS`/`v1.x-` tag is history you can
 > ignore; everything else in the spec is the current contract.

@@ -402,6 +402,13 @@ than proven elsewhere; no Lean is written by hand, and the package is
 regenerated from the source on every emission.
 [Claims as theorems →](https://hale-lang.org/docs/claims-as-theorems)
 
+The [`k_max` accounting rule](./spec/types.md#k_max-as-a-typing-rule)
+gives an example of the boundary of a proof. With a fixed budget and
+a positive charge that covers each child, Lean checks how many whole
+charges fit in exact arithmetic. The locus field returns a floating-point
+quotient. Hale does not enforce it at `accept` or predict the capacity
+of a deployment.
+
 Above the substrate, the compiler walks your bus topology as a typed graph
 at build time. `hale check` **rejects** payload type-mismatches and
 unconditional intra-locus re-entry; it reports orphaned topics, cross-locus
