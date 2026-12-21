@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#24186f1d
+== crates/hale-stdlib/hl/api_rpc.hl#a881197a
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -1781,6 +1781,53 @@ shared	App@literal1.ls.1	P #59372569
 
 == crates/hale-codegen/tests/array_repeat_stack.rs#a0c62a98
 row	Holder@main1	Holder	main	default
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#a4c5ca73
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.t	Ticker	pool:edge	entry	off owner
+row	App@literal1.w	Waiter	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#bda377ca
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.r	R	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#317fe327
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.r	R	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#18ad3bd1
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.t	Ticker	pool:edge	entry	off owner
+row	App@literal1.w	Waiter	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#9919c1f5
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.b	OneByte	pool:edge	entry	off owner
+row	App@literal1.l	Lines	pool:edge	entry	off owner
+row	App@literal1.t	Ticker	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#c111c0e7
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.w	Waiter	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#ca4e634c
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+shared	App@literal1.a	Asker #f31c8cbb
+shared	App@literal1.server	Server #b6b50467
 
 == crates/hale-codegen/tests/async_io_park_resume.rs#60381adf
 root	App
@@ -6944,6 +6991,17 @@ row	Line@literal1.relay	Relay	main	default
 row	Line@literal1.sink	Sink	main	default
 row	Line@literal1.source	Source	main	default
 
+== crates/hale-types/tests/claims.rs#5aea787c
+root	App
+domain	pool:__api_http	async_io
+hole	App@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
+hole	App@literal1.__rpc_h_1.conns.handler.mounts	reuse `self.held_mounts`
+row	App@literal1	App	main	default
+row	App@literal1.store	CardStore	main	default
+row	App@literal1.tokens	Tokens	main	default
+shared	App@literal1.__rpc_h_1	__StdApiHttpListener #80abdd5b
+shared	dynamic	sites in the seed #042a0a8b
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1
@@ -7149,7 +7207,7 @@ shared	App@literal1.workers[1]	Worker #f0ba3524
 root	App
 row	App@literal1	App	main	default
 
-== crates/hale-types/tests/effect_assertions.rs#b335c4dc
+== crates/hale-types/tests/effect_assertions.rs#82776dee
 root	App
 domain	pool:web	async_io
 row	App@literal1	App	main	default
@@ -7177,7 +7235,7 @@ dynamic	__StdHttpClient	on pool:web	in the seed
 dynamic	__StdBytesBytesBuilder	on pool:web
 dynamic	__StdHttpConn	on pool:web
 
-== crates/hale-types/tests/effect_assertions.rs#7fea7b1b
+== crates/hale-types/tests/effect_assertions.rs#064b79ab
 root	App
 domain	pool:web	async_io
 row	App@literal1	App	main	default
@@ -7270,6 +7328,9 @@ dynamic	Child	on main	in the seed
 
 == crates/hale-types/tests/hot_path_alloc.rs#8b174f5c
 row	L@main1	L	main	default
+
+== crates/hale-types/tests/hot_path_alloc.rs#4c7295ef
+row	Node@main1	Node	main	default
 
 == crates/hale-types/tests/imported_main.rs#a9477106
 root	LibHead
@@ -8622,6 +8683,101 @@ row	App@literal1.plain	Plain	main	default
 row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
+
+== tests/hale/api/intra_process_deadline_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.hog	Hog	pool:edge	entry	off owner
+row	App@literal1.log	Log	pool:side	entry	off owner
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.asker	Asker
+row	~	Asker	pool:edge	entry	off owner
+row	~.quick	__ApiClient_Stored	pool:edge	inherited
+row	~.quick.__transport	__StdApiIntraClient	pool:edge	inherited
+-- App@literal1.holder	Holder
+row	~	Holder	pool:side	entry	off owner
+row	~.db	__ApiClient_Stored	pool:side	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:side	inherited
+shared	App@literal1.server	Server #b6b50467
+
+== tests/hale/api/intra_process_failure_test.hl
+root	App
+domain	pool:k
+row	App@literal1	App	main	default
+row	App@literal1.kid	Kid	pool:k	entry	off owner
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.server	Server
+row	~	Server	pool:k	entry	off owner
+row	~.store	Store	pool:k	inherited
+
+== tests/hale/api/intra_process_inline_park_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+row	App@literal1	App	main	default
+row	App@literal1.log	Log	pool:side	entry	off owner
+-- App@literal1.asker	Asker
+row	~	Asker	pool:db	entry	off owner
+row	~.ca	__ApiClient_StoredA	pool:db	inherited
+row	~.ca.__transport	__StdApiIntraClient	pool:db	inherited
+row	~.cb	__ApiClient_StoredB	pool:db	inherited
+row	~.cb.__transport	__StdApiIntraClient	pool:db	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.a	StoreA	pool:db	inherited
+row	~.b	StoreB	pool:db	inherited
+
+== tests/hale/api/intra_process_inline_pool_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+row	App@literal1	App	main	default
+row	App@literal1.log	Log	pool:side	entry	off owner
+shared	App@literal1.a	Asker #f31c8cbb
+shared	App@literal1.server	Server #b6b50467
+
+== tests/hale/api/intra_process_inline_test.hl
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.store	Store	main	default
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.fask	__ApiClient_Fronted
+row	~	__ApiClient_Fronted	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.front	Front
+row	~	Front	main	default
+row	~.inner	__ApiClient_Stored	main	inherited
+row	~.inner.__transport	__StdApiIntraClient	main	inherited
+
+== tests/hale/api/intra_process_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.callers	Callers	pool:edge	entry	off owner
+row	App@literal1.log	Log	pool:edge	entry	off owner
+dynamic	Asker	on pool:edge	in the seed
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+shared	App@literal1.server	Server #b6b50467
+
+== tests/hale/api/intra_process_wait_probe_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+domain	pool:side	async_io
+row	App@literal1	App	main	default
+row	App@literal1.log	Log	pool:side	entry	off owner
+-- App@literal1.asker	Asker
+row	~	Asker	pool:edge	entry	off owner
+row	~.db	__ApiClient_Stored	pool:edge	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.slow	Slow	pool:db	inherited
+row	~.store	Store	pool:db	inherited
 
 == tests/hale/api/lifecycle_test.hl
 root	App
@@ -19324,6 +19480,11 @@ row	~.journal.order	__lib_dna__core___routing__PlacedRows	main	inherited
 row	~.journal.record	__lib_dna__core___journal__MemJournal	main	inherited
 row	~.journal.record.rows	__lib_dna__core___journal__EventRows	main	inherited
 
+== shared Asker #f31c8cbb
+row	~	Asker	pool:db	entry	off owner
+row	~.db	__ApiClient_Stored	pool:db	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:db	inherited
+
 == shared Boot #7c6337ee
 row	~	Boot	main	default
 row	~.owner	__lib_dna__core___workflow_runtime__Executions	main	inherited
@@ -19613,6 +19774,10 @@ row	~.s	SessionSigner	main	inherited
 row	~	Router	main	default
 row	~.quick	Quick	main	inherited
 
+== shared Server #b6b50467
+row	~	Server	pool:db	entry	off owner
+row	~.store	Store	pool:db	inherited
+
 == shared Stepped #7bbe4aac
 row	~	Stepped	main	default
 row	~.desk	Desk	main	inherited
@@ -19682,6 +19847,10 @@ row	~.leaf	Leaf	pinned:~	inherited
 == shared Writer #1774d7f8
 row	~	Writer	pool:io	entry	off owner
 row	~.t	Table	pool:io	inherited
+
+== shared __ApiClient_Stored #389c4415
+row	~	__ApiClient_Stored	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
 
 == shared __StdApiHttpListener #80abdd5b
 row	~	__StdApiHttpListener	pool:__api_http	entry	off owner

@@ -687,6 +687,45 @@ fn wasm_in_process_bus_dispatch_delivers() {
     );
 }
 
+fn assert_wasm_stdout(name: &str, src: &str, expected: &str) {
+    let (Some(_clang), Some(_wasm_ld), Some(node)) =
+        (tool("clang"), tool("wasm-ld"), tool("node"))
+    else {
+        eprintln!("SKIP {name}: clang/wasm-ld/node not all found");
+        return;
+    };
+    let wasm = tmp(name);
+    build_wasm(src, &wasm);
+    let loader = wasm.with_extension("mjs");
+    let run = Command::new(node).arg(&loader).output().expect("run node loader");
+    let _ = std::fs::remove_file(&wasm);
+    let _ = std::fs::remove_file(&loader);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{name} exited with {}:\n{stderr}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{name}: {stderr}");
+}
+
+/// A handler publishing to a keyed topic used to call a trapping stub:
+/// wasm-ld saw an i64 payload size at the call and an i32 in the runtime.
+#[test]
+fn wasm_keyed_dispatch_from_handler() {
+    assert_wasm_stdout(
+        "keyed_dispatch.wasm",
+        include_str!("fixtures/wasm/keyed_dispatch.hl"),
+        "receiver 2 got 2\n",
+    );
+}
+
+/// Exercise the loader's %llu directly, without converting to a string in Hale.
+#[test]
+fn wasm_println_u64_above_signed_range() {
+    assert_wasm_stdout(
+        "println_u64.wasm",
+        "fn main() { println(U64::max()); }",
+        "18446744073709551615\n",
+    );
+}
+
 /// Regression: `@form` collections (`vec` / `hashmap` / `ring_buffer`)
 /// must run under wasm32. The `lotus_vec_*` / `lotus_hashmap_*` /
 /// `lotus_ring_buffer_*` runtime primitives take `size_t` params

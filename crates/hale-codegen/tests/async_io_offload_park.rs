@@ -48,15 +48,22 @@ impl Prog {
 
     /// Starts it, its stderr to the file `err` of its directory.
     fn run(&self, env: &[(&str, PathBuf)]) -> Run {
+        self.run_fed(env, false)
+    }
+
+    /// As `run`, with a stdin the test writes to (`Run::stdin`).
+    fn run_fed(&self, env: &[(&str, PathBuf)], fed: bool) -> Run {
         let err = std::fs::File::create(self.dir.join("err")).expect("stderr file");
         let mut child = Command::new(&self.bin)
             .env("DIR", &self.dir)
             .env("ASAN_OPTIONS", harness::ASAN_LEAKS)
             .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(if fed { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(err)
             .spawn()
             .expect("run");
+        let stdin = child.stdin.take();
         let out = child.stdout.take().expect("stdout");
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -66,7 +73,7 @@ impl Prog {
                 }
             }
         });
-        Run { child, lines, err: self.dir.join("err") }
+        Run { child, lines, err: self.dir.join("err"), stdin }
     }
 
     /// Answers whoever waits on the FIFO.
@@ -83,6 +90,7 @@ impl Drop for Prog {
 }
 
 struct Run {
+    stdin: Option<std::process::ChildStdin>,
     child: Child,
     lines: mpsc::Receiver<String>,
     err: PathBuf,
@@ -563,5 +571,377 @@ fn a_local_read_before_a_parked_open_or_write_keeps_its_value() {
     f.read_to_end(&mut all).expect("read the fifo");
     assert_eq!(all.len(), 16 * 16384);
     assert_eq!(run.line(), "written first-2000");
+    run.ends_well();
+}
+
+/// GH #2532, the second part: starting a process and waiting for one, and a
+/// stdin read, park on an async_io pool; GH #2535: so does `yield`. Each
+/// handler below waits while `Ticker`, on the same pool, keeps answering.
+const WAITS: &str = r#"
+    type Go { n: Int; }
+    topic Start { payload: Go; subject: "start"; }
+    topic Tick { payload: Go; subject: "tick"; }
+    topic Answer { payload: Go; subject: "answer"; }
+    locus Waiter {
+        params { answered: Bool = false; }
+        bus { subscribe Start as on_start; subscribe Answer as on_answer; }
+        fn on_answer(g: Go) { self.answered = true; }
+        @unbounded
+        fn on_start(g: Go) {
+            if g.n == 1 {
+                let o = std::process::run("sleep\n0.4") or { println("run failed"); return; };
+                println("done run ", o.code);
+            } else if g.n == 2 {
+                let c = std::process::spawn("sleep\n0.4") or { println("spawn failed"); return; };
+                let code = std::process::wait(c) or -9;
+                println("done wait ", code);
+            } else if g.n == 3 {
+                println("done stdin ", std::io::stdin::read_line());
+            } else {
+                while !self.answered { yield; }
+                println("done yield");
+            }
+        }
+    }
+    locus Ticker {
+        bus { subscribe Tick as on_tick; }
+        fn on_tick(g: Go) { println("tick ", g.n); }
+    }
+    main locus App {
+        params { w: Waiter = Waiter { }; t: Ticker = Ticker { }; }
+        placement {
+            w: cooperative(pool = edge) where async_io;
+            t: cooperative(pool = edge) where async_io;
+        }
+        bus { publish Start; publish Tick; publish Answer; }
+        run() {
+            let mut k = 1;
+            while k <= 4 {
+                Start <- Go { n: k };
+                std::time::sleep(30ms);
+                let mut i = 1;
+                while i <= 3 { Tick <- Go { n: k * 10 + i }; std::time::sleep(30ms); i = i + 1; }
+                if k == 4 { Answer <- Go { n: 0 }; }
+                std::time::sleep(600ms);
+                k = k + 1;
+            }
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn a_process_a_wait_stdin_and_yield_hold_nobody_else_on_the_pool() {
+    let prog = Prog::build(WAITS, "hale_offload_waits", false);
+    let mut run = prog.run_fed(&[], true);
+    for (k, done) in [(1, "done run 0"), (2, "done wait 0"), (3, "done stdin a typed line"), (4, "done yield")] {
+        // the ticks come while the handler waits, and its end after them
+        for i in 1..=3 {
+            assert_eq!(run.line(), format!("tick {}", k * 10 + i), "while {done:?} waits");
+        }
+        if k == 3 {
+            use std::io::Write;
+            let mut w = run.stdin.take().expect("stdin");
+            writeln!(w, "a typed line").expect("write stdin");
+        }
+        assert_eq!(run.line(), done);
+    }
+    run.ends_well();
+}
+
+/// A process started from a helper thread gets the signal mask of the
+/// handler that asked for it, not the helper's, which blocks every signal:
+/// a child that signals itself ends by that signal.
+#[test]
+fn a_child_started_while_parked_can_be_signalled() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus R {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                let o = std::process::run("sh\n-c\nkill -TERM $$; echo still here") or { println("run failed"); return; };
+                println("signal ", o.signal, " out [", std::str::trim(o.stdout), "]");
+            }
+        }
+        main locus App {
+            params { r: R = R { }; }
+            placement { r: cooperative(pool = edge) where async_io; }
+            bus { publish Start; }
+            run() { Start <- Go { n: 0 }; std::time::sleep(500ms); }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_signal", false);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "signal 15 out []");
+    run.ends_well();
+}
+
+/// #2540 review: a process call that fails before it starts its child
+/// (a working directory that does not exist) answers its error, and two
+/// process calls at once do not hold each other's output open: the quick
+/// one is answered while the slow one still runs.
+#[test]
+fn process_calls_fail_cleanly_and_overlap() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus R {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                if g.n == 0 {
+                    let o = std::process::run_with("true", std::process::SpawnOptions { cwd: "/no/such/dir" }) or {
+                        println("refused ", err.kind);
+                        return;
+                    };
+                    println("ran ", o.code);
+                } else if g.n == 1 {
+                    let o = std::process::run("sleep\n1") or { println("slow failed"); return; };
+                    println("slow ", o.code);
+                } else {
+                    let o = std::process::run("echo\nquick") or { println("quick failed"); return; };
+                    println("quick ", std::str::trim(o.stdout));
+                }
+            }
+        }
+        main locus App {
+            params { r: R = R { }; }
+            placement { r: cooperative(pool = edge) where async_io; }
+            bus { publish Start; }
+            run() {
+                Start <- Go { n: 0 };
+                std::time::sleep(200ms);
+                Start <- Go { n: 1 };
+                std::time::sleep(50ms);
+                Start <- Go { n: 2 };
+                std::time::sleep(1500ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_process_errors", false);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "refused not_found");
+    assert_eq!(run.line(), "quick quick", "answered before the slow one ends");
+    assert_eq!(run.line(), "slow 0");
+    run.ends_well();
+}
+
+/// #2540 review: a child past its deadline that ignores TERM is stopped
+/// (TERM, the grace, KILL, the reap) off the pool's worker: a locus on the
+/// same pool keeps answering through it.
+#[test]
+fn stopping_an_overdue_child_holds_nobody_else_on_the_pool() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        topic Tick { payload: Go; subject: "tick"; }
+        locus Waiter {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                let c = std::process::spawn_with("sh\n-c\ntrap '' TERM; sleep 5", std::process::SpawnOptions { timeout: 50ms }) or { println("spawn failed"); return; };
+                std::time::sleep(100ms);
+                let code = std::process::wait(c) or -9;
+                println("stopped ", code);
+            }
+        }
+        locus Ticker {
+            bus { subscribe Tick as on_tick; }
+            fn on_tick(g: Go) { println("tick ", g.n); }
+        }
+        main locus App {
+            params { w: Waiter = Waiter { }; t: Ticker = Ticker { }; }
+            placement {
+                w: cooperative(pool = edge) where async_io;
+                t: cooperative(pool = edge) where async_io;
+            }
+            bus { publish Start; publish Tick; }
+            run() {
+                Start <- Go { n: 0 };
+                std::time::sleep(130ms);
+                let mut i = 1;
+                while i <= 3 { Tick <- Go { n: i }; std::time::sleep(15ms); i = i + 1; }
+                std::time::sleep(600ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_overdue", false);
+    let run = prog.run(&[]);
+    for n in 1..=3 {
+        assert_eq!(run.line(), format!("tick {n}"), "the ticks come while the child is stopped");
+    }
+    assert!(run.line().starts_with("stopped "));
+    run.ends_well();
+}
+
+/// #2540 review: a line read (on a helper) and a timed byte read (parked on
+/// the worker) on one pool, and one newline on a stdin whose writer stays
+/// open. Every in-process stdin read takes one lock and reads only what
+/// is there, so whichever reader misses the newline waits on: the byte
+/// reader to its deadline, the line reader to the next line. Neither
+/// holds the pool.
+#[test]
+fn a_line_reader_and_a_byte_reader_share_stdin_without_holding_the_pool() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        topic Tick { payload: Go; subject: "tick"; }
+        locus Lines {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { println("line [", std::io::stdin::read_line(), "]"); }
+        }
+        locus OneByte {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { println("byte ", std::io::stdin::read_byte(400)); }
+        }
+        locus Ticker {
+            bus { subscribe Tick as on_tick; }
+            fn on_tick(g: Go) { println("tick ", g.n); }
+        }
+        main locus App {
+            params { l: Lines = Lines { }; b: OneByte = OneByte { }; t: Ticker = Ticker { }; }
+            placement {
+                l: cooperative(pool = edge) where async_io;
+                b: cooperative(pool = edge) where async_io;
+                t: cooperative(pool = edge) where async_io;
+            }
+            bus { publish Start; publish Tick; }
+            run() {
+                Start <- Go { n: 0 };
+                let mut i = 1;
+                while i <= 12 { std::time::sleep(50ms); Tick <- Go { n: i }; i = i + 1; }
+                std::time::sleep(300ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    use std::io::Write;
+    let prog = Prog::build(src, "hale_offload_stdin_mix", false);
+    let mut run = prog.run_fed(&[], true);
+    let mut w = run.stdin.take().expect("stdin");
+    assert_eq!(run.line(), "tick 1");
+    w.write_all(b"\n").expect("write stdin");
+    w.flush().expect("flush");
+    let (mut ticks, mut byte, mut line) = (1, None::<String>, None::<String>);
+    while ticks < 12 {
+        let l = run.line();
+        if l.starts_with("tick ") {
+            ticks += 1;
+            assert_eq!(l, format!("tick {ticks}"), "the ticks keep coming");
+            if ticks == 10 && line.is_none() {
+                w.write_all(b"x\n").expect("write stdin");
+                w.flush().expect("flush");
+            }
+        } else if l.starts_with("byte ") {
+            byte = Some(l);
+        } else if l.starts_with("line ") {
+            line = Some(l);
+        }
+    }
+    while byte.is_none() || line.is_none() {
+        let l = run.line();
+        if l.starts_with("byte ") {
+            byte = Some(l);
+        } else if l.starts_with("line ") {
+            line = Some(l);
+        }
+    }
+    let (byte, line) = (byte.unwrap(), line.unwrap());
+    // one of the two took the newline; the other waited on, and ended
+    assert!(
+        (byte == "byte 10" && line == "line [x]") || (byte == "byte -1" && line == "line []"),
+        "{byte} / {line}"
+    );
+    drop(w);
+    run.ends_well();
+}
+
+/// #2540 review: the process ends while a handler's deadline stop is in
+/// its grace. The child's leader ends on TERM; a descendant ignores it and
+/// would write `alive` a second later. The stop finishes before the pool
+/// goes (its KILL reaches the group), so nothing is left to write it.
+#[test]
+fn a_stop_in_its_grace_finishes_when_the_process_ends() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus Waiter {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                let cmd = "sh\n-c\n(trap '' TERM; sleep 1; echo alive > " + std::env::var("DIR") + "/alive) & sleep 30";
+                let c = std::process::spawn_with(cmd, std::process::SpawnOptions { timeout: 50ms }) or { println("spawn failed"); return; };
+                let code = std::process::wait(c) or -9;
+                println("stopped ", code);
+            }
+        }
+        main locus App {
+            params { w: Waiter = Waiter { }; }
+            placement { w: cooperative(pool = edge) where async_io; }
+            bus { publish Start; }
+            run() {
+                Start <- Go { n: 0 };
+                // ends while the stop (from 50 ms, a 100 ms grace) is in its grace
+                std::time::sleep(90ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_stop_at_exit", false);
+    let run = prog.run(&[("DIR", prog.dir.clone())]);
+    run.ends_well();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!prog.dir.join("alive").exists(), "the TERM-ignoring descendant outlived the program");
+}
+
+/// #2546 review: a call run inline on its caller's coroutine, its handler
+/// parked untimed (a UDP receive no one sends to) when the program ends.
+/// The pool abandons the coroutine; what its inline frame owned (the
+/// running cell's payload, the hold the receiver's replaced, the cells
+/// still kept) is released with it: the program ends, with nothing leaked
+/// or read after free (LeakSanitizer is Linux's).
+#[test]
+fn an_inline_call_abandoned_parked_releases_its_frame_under_asan() {
+    let src = r#"
+        type Work { key: Int; }
+        type Answer { value: Int; }
+        locus Store {
+            fn run_one(w: Work) -> Answer {
+                let u = std::io::udp::bind("127.0.0.1", 0) or -1;
+                let d = std::io::udp::recv_with_source(u, 64) or b"";
+                return Answer { value: w.key };
+            }
+        }
+        api Stored { rpc Store::run_one; }
+        locus Server {
+            params {
+                store: Store = Store { };
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 4, on_full: wait);
+            }
+        }
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus Asker {
+            params { db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" }); }
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { let o = self.db.store_run_one(Work { key: 1 }); println("answered"); }
+        }
+        main locus App {
+            params { server: Server = Server { }; a: Asker = Asker { }; }
+            placement {
+                server: cooperative(pool = db) where async_io;
+                a: cooperative(pool = db) where async_io;
+            }
+            bus { publish Start; }
+            run() { Start <- Go { n: 0 }; std::time::sleep(100ms); println("main done"); }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_inline_abandoned_asan", true);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "main done");
+    let err = run.stderr();
+    assert!(!err.contains("Sanitizer"), "{err}");
     run.ends_well();
 }

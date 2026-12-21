@@ -281,6 +281,9 @@ type __StdApiRpcCall {
     body: String;
     caller: std::api::Principal;
     role: String;
+    // GH #2534: the in-process caller's slot (`intra_process::Rpc`), which
+    // the receiver marks started before it runs the call; 0 over a socket
+    corr: Int = 0;
 }
 
 /// The exposure asks the receiver whose number is `key` to announce itself.
@@ -305,6 +308,15 @@ type __StdApiRpcEvent {
 }
 
 // ---- the exposure ----
+
+/// GH #2534: the calls waiting for room under `on_full: wait`, framed and
+/// admitted already: letting one in only hands it on, so nothing that
+/// answers a call (a receiver's reply reaching `finish`) reaches a
+/// transport's framing through it.
+@form(vec)
+locus __StdApiWaitRoom {
+    capacity { heap items of __StdApiRpcEntry; }
+}
 
 /// One accepted request: the pending table's record. state: 0 free,
 /// 1 queued, 2 handed over, 3 started.
@@ -652,6 +664,13 @@ locus __StdApiExposure {
         has_expiry: Bool = false;
         has_revised: Bool = false;
         via: String = "";
+        // GH #2534: `on_full: wait` (in-process only): at the bound a call
+        // waits here, in the order it came, for a call to finish
+        wait_full: Bool = false;
+        // (a name of its own: the cross-pool backstop checks every field of
+        // a name some store fills from elsewhere, io_tcp_serve's `waiting`)
+        wait_room: __StdApiWaitRoom = __StdApiWaitRoom { };
+        waiting_at: Int = 0;
         // the listener's address, as the description states it: the one
         // it was bound to (`host:<bound port>`, a Unix path)
         address: String = "";
@@ -871,6 +890,15 @@ locus __StdApiExposure {
             + ",\"schemas\":{" + schemas + "},\"notes\":" + __api_notes() + "}";
     }
     fn on_ingress(i: __StdApiRpcIngress) {
+        // GH #2534: a call this hands to a receiver on its own thread runs in this frame, not from the queue
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
+        self.ingress(i);
+        std::api::__rv_frame_close(f);
+    }
+    fn ingress(i: __StdApiRpcIngress) {
         let rid = self.next_rid;
         self.next_rid = rid + 1;
         let r = self.transport.frame(i.raw, i.correlation);
@@ -988,6 +1016,25 @@ locus __StdApiExposure {
             return;
         }
         if self.inflight >= self.bound {
+            if self.wait_full {
+                // `on_full: wait` (in-process only): the call, admitted,
+                // waits for room in the order it came (`let_in`)
+                self.wait_room.push(
+                    __api_rpc_entry(
+                        rid,
+                        1,
+                        self.rows.receiver(m),
+                        m,
+                        0,
+                        i.correlation,
+                        false,
+                        body,
+                        who,
+                        __api_rpc_first(req),
+                    ),
+                );
+                return;
+            }
             self.refuse(
                 i.correlation,
                 rid,
@@ -999,31 +1046,16 @@ locus __StdApiExposure {
             return;
         }
         let slot = self.rows.receiver(m);
-        if self.slot_state[slot] == 2 {
-            // The receiver was unavailable when last asked. It may be back
-            // (a restart lowers a failure's drain request and announces
-            // nothing): ask again, and the bus says at once whether anyone
-            // is there to answer.
-            self.probe_ok = true;
-            __ApiRpcHelloT <- __StdApiRpcHello {
-                key: self.key_of(slot),
-                exposure: self.id,
-                slot: slot,
-            } or self.probe_failed();
-            if !self.probe_ok {
-                self.refuse(
-                    i.correlation,
-                    rid,
-                    who,
-                    "unavailable",
-                    "the receiver of " + self.rows.name_of(m)
-                        + " is unavailable; the call did not run",
-                    "",
-                );
-                return;
-            }
-            self.slot_state[slot] = 0;
-            self.hello_sent[slot] = 1;
+        if !self.ready_slot(slot) {
+            self.refuse(
+                i.correlation,
+                rid,
+                who,
+                "unavailable",
+                "the receiver of " + self.rows.name_of(m) + " is unavailable; the call did not run",
+                "",
+            );
+            return;
         }
         self.inflight = self.inflight + 1;
         self.admit(
@@ -1070,6 +1102,15 @@ locus __StdApiExposure {
         return self.inflight;
     }
     fn on_lost(l: __StdApiRpcLost) {
+        // GH #2534: what this hands on runs in the frame, as `on_ingress` does
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
+        self.lost(l);
+        std::api::__rv_frame_close(f);
+    }
+    fn lost(l: __StdApiRpcLost) {
         let n = self.entries.len();
         let mut k = 0;
         while k < n {
@@ -1098,6 +1139,7 @@ locus __StdApiExposure {
         if e.state == 0 { return; }
         self.entries.set(k, __StdApiRpcEntry { }) or discard;
         self.inflight = self.inflight - 1;
+        self.let_in();
         if self.slot_busy[e.slot] == e.rid {
             self.slot_busy[e.slot] = 0;
         }
@@ -1106,6 +1148,89 @@ locus __StdApiExposure {
         } else {
             self.transport.reply(e.correlation, e.rid, __api_rpc_entry_caller(e), outcome);
         }
+    }
+    /// `on_full: wait`: the oldest call waiting for room comes in, now
+    /// there is some, in the receiver's current generation, or is refused
+    /// (`shutting_down` once the exposure stops, `unavailable` while its
+    /// receiver is). It was framed and admitted when it came; this only
+    /// hands it on, as `pump` does a queued call.
+    fn let_in() {
+        while self.waiting_at < self.wait_room.len()
+            && (self.inflight < self.bound || !self.accepting)
+        {
+            let mut e = self.wait_room.get(self.waiting_at) or __StdApiRpcEntry { };
+            self.waiting_at = self.waiting_at + 1;
+            if !self.accepting {
+                self.refuse(
+                    e.correlation,
+                    e.rid,
+                    __api_rpc_entry_caller(e),
+                    "shutting_down",
+                    "the exposure is stopping; the call did not run",
+                    "",
+                );
+            } else if !self.ready_slot(e.slot) {
+                self.refuse(
+                    e.correlation,
+                    e.rid,
+                    __api_rpc_entry_caller(e),
+                    "unavailable",
+                    "the receiver of " + self.rows.name_of(e.member)
+                        + " is unavailable; the call did not run",
+                    "",
+                );
+            } else {
+                e.gen = self.slot_gen[e.slot];
+                self.inflight = self.inflight + 1;
+                self.admit(e);
+                self.pump(e.slot);
+            }
+        }
+        // the calls let in are dropped from the front once they are as
+        // many as those still waiting, so the room holds at most about
+        // twice its backlog, however many pass through (a vec has no
+        // removal from the front: the rest move down, the tail is popped)
+        let n = self.wait_room.len();
+        if self.waiting_at > 0 && self.waiting_at * 2 >= n {
+            if self.waiting_at == n {
+                self.wait_room.clear();
+            } else {
+                let mut i = self.waiting_at;
+                while i < n {
+                    let moved = self.wait_room.get(i) or __StdApiRpcEntry { };
+                    self.wait_room.set(i - self.waiting_at, moved) or discard;
+                    i = i + 1;
+                }
+                let mut k = 0;
+                while k < self.waiting_at {
+                    self.wait_room.pop() or discard;
+                    k = k + 1;
+                }
+            }
+            self.waiting_at = 0;
+        }
+    }
+    /// Whether a call can go to the receiver in `slot`. One that was
+    /// unavailable when last asked may be back (a restart lowers a
+    /// failure's drain request and announces nothing): ask again, and the
+    /// bus says at once whether anyone is there to answer. A call let in
+    /// from the waiting room asks as one arriving does.
+    fn ready_slot(slot: Int) -> Bool {
+        if self.slot_state[slot] != 2 {
+            return true;
+        }
+        self.probe_ok = true;
+        __ApiRpcHelloT <- __StdApiRpcHello {
+            key: self.key_of(slot),
+            exposure: self.id,
+            slot: slot,
+        } or self.probe_failed();
+        if !self.probe_ok {
+            return false;
+        }
+        self.slot_state[slot] = 0;
+        self.hello_sent[slot] = 1;
+        return true;
     }
     fn unavailable(k: Int) {
         let e = self.entries.get(k) or __StdApiRpcEntry { };
@@ -1183,6 +1308,7 @@ locus __StdApiExposure {
             body: e.body,
             caller: __api_rpc_entry_caller(e),
             role: e.role,
+            corr: if self.via == "intra_process" { e.correlation } else { 0 },
         } or self.gone_dispatch(slot);
     }
     // The bus found no subscriber to hand the call to: the receiver is
@@ -1194,6 +1320,15 @@ locus __StdApiExposure {
         self.settle_slot(slot, 1);
     }
     fn on_event(ev: __StdApiRpcEvent) {
+        // GH #2534: the next call this hands on, a completion letting it in, runs in the frame, as `on_ingress` does
+        // only an in-process exposure runs its calls inline: over a socket
+        // the exposure keeps taking, counting and refusing calls while a
+        // receiver on its thread runs one, as before
+        let f = if self.via == "intra_process" { std::api::__rv_frame_open(0) } else { 0 };
+        self.event(ev);
+        std::api::__rv_frame_close(f);
+    }
+    fn event(ev: __StdApiRpcEvent) {
         if ev.kind == 7 {
             // the transport heard the address its listener was bound to (a
             // listener born after this exposure, under a server locus the
@@ -1314,6 +1449,7 @@ locus __StdApiExposure {
         if self.stopped { return; }
         self.stopped = true;
         self.accepting = false;
+        self.let_in();
         let n = self.entries.len();
         let mut k = 0;
         while k < n {
@@ -1684,6 +1820,96 @@ locus __StdApiTestRpc {
         }
         return self.outcome(correlation);
     }
+}
+
+// ---- the in-process transport (spec/api.md § The in-process transport) ----
+
+/// `std::api::intra_process::Rpc` (GH #2534): a surface served to the
+/// program that holds it. A client of this program (`intra_process::Client`)
+/// hands the exposure a call as `call\tMEMBER\tDIGEST\tPAYLOAD` and waits on
+/// its slot (`std::api::__rv_*`, the runtime's), where `reply` leaves the
+/// answer. No socket, no listener, nothing outside the process reaches it.
+locus __StdApiIntraRpc {
+    params {
+        roles: std::api::RoleSource = __StdApiNoRoles { };
+        // the exposure's `as:`, which a client names (the compiler writes it)
+        name: String = "";
+        exposure: Int = 0;
+    }
+    fn attach(id: Int) -> String {
+        self.exposure = id;
+        std::api::__rv_name(self.name, id);
+        return "intra_process";
+    }
+    fn frame(raw: Bytes, correlation: Int) -> std::api::Request {
+        let text = std::str::from_bytes(raw);
+        if __api_field(text, "\t", 0) != "call" {
+            return std::api::Request {
+                kind: 2,
+                bytes: raw,
+                correlation: correlation,
+                reason: "not a call",
+            };
+        }
+        let head = len(__api_field(text, "\t", 0)) + len(__api_field(text, "\t", 1))
+            + len(__api_field(text, "\t", 2)) + 3;
+        let payload = if head <= len(text) { text[head..len(text)] } else { "" };
+        return std::api::Request {
+            kind: 0,
+            member: __api_field(text, "\t", 1),
+            bytes: std::bytes::from_string(payload),
+            digest: __api_field(text, "\t", 2),
+            correlation: correlation,
+            credential: "",
+            peer: std::api::Principal {
+                mode: "intra_process",
+                name: self.name,
+                uid: 0,
+                gid: 0,
+                pid: 0,
+            },
+            reason: "",
+        };
+    }
+    fn reply(
+        correlation: Int,
+        request_id: Int,
+        caller: std::api::Principal,
+        outcome: std::api::Outcome
+    ) {
+        std::api::__rv_put(correlation, __api_intra_answer(outcome));
+    }
+    // A call abandoned without an answer (its handler outlived a shutdown's
+    // wait): the caller is told it was lost, which it may have run. A call
+    // that has its answer keeps it: only the first word counts.
+    fn close_connection(correlation: Int) {
+        std::api::__rv_put(
+            correlation,
+            "4\t\t\t\t\tthe call was abandoned before it answered; it may have run",
+        );
+    }
+    fn stop_listening() {
+        std::api::__rv_name(self.name, 0);
+    }
+}
+
+/// An outcome as the in-process client reads it: the outcome's number (0 a
+/// result, 1 the handler's error, 2 a refusal, 3 the server error, 4 lost),
+/// the error class, the refusal's kind, reason and extra (the roles it
+/// requires, or the digest served), then the body.
+fn __api_intra_answer(outcome: std::api::Outcome) -> String {
+    let mut a = "";
+    match outcome {
+        __StdApiOutcome::Result(b) -> { a = "0\t\t\t\t\t" + b; },
+        __StdApiOutcome::HandlerError(b, c) -> {
+            a = "1\t" + __api_error_class_word(c) + "\t\t\t\t" + b;
+        },
+        __StdApiOutcome::Refusal(k, r, x) -> {
+            a = "2\t\t" + k + "\t" + std::str::replace(r, "\t", " ") + "\t" + x + "\t";
+        },
+        __StdApiOutcome::ServerError -> { a = "3\t\t\t\t\t"; },
+    }
+    return a;
 }
 
 // ---- the Unix transport (spec/api.md § The Unix JSON transport) ----

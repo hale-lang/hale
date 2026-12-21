@@ -310,6 +310,7 @@ fn every_named_sig_type_is_declared_by_the_stdlib() {
         hale_stdlib::TCP_LISTENER_SOURCE,
         hale_stdlib::OBSERVE_SOURCE,
         hale_stdlib::API_CLIENT_SOURCE,
+        hale_stdlib::API_INTRA_CLIENT_SOURCE,
         hale_stdlib::HTTP_READ_SOURCE,
         hale_stdlib::SHA256_SOURCE,
         hale_stdlib::PQC_SOURCE,

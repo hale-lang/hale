@@ -631,6 +631,89 @@ fn main() { App { }; }
         form: None,
     },
     Topic {
+        name: "intra_process::Rpc",
+        words: &[
+            "intra_process",
+            "in-process",
+            "request",
+            "reply",
+            "std::api::intra_process::Rpc",
+            "std::api::intra_process::Client",
+        ],
+        signature: "intra_process::Rpc { roles: }",
+        doc: r#"
+An `api` served to the program that holds it: no socket, no listener, nothing
+outside the process reaches it. One locus owns a thing (a connection, a file)
+and loci that come and go ask it for work with `intra_process::Client {
+exposure: "<as>", timeout: 2s }`. The owner runs one call at a time, in the
+order they came. When the owner runs on the caller's own thread (all on
+`main`, or one pool) the call runs inline, to its answer; otherwise a caller
+on an `async_io` pool parks for its answer, and one anywhere else holds its
+thread.
+
+`on_full: wait` is this transport's alone: at the bound a call waits for room.
+`timeout:` bounds a call from when it is made: one that runs out while it waits
+is refused `unavailable` and never runs; one that has started runs on, and its
+caller reads `Lost`. `hale check` refuses a program whose calls could wait for
+one another (two owners asking each other, main asking an exposure on main
+whose owner runs on a pool), and a call made from an `on_failure`.
+"#,
+        example: r#"
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    params { total: Int = 0; }
+    fn add(w: Work) -> Answer {
+        self.total = self.total + w.key;
+        return Answer { value: self.total };
+    }
+}
+
+api Stored { rpc Store::add; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 64,
+            on_full: wait
+        );
+    }
+}
+
+locus Asker {
+    params {
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 2s },
+        );
+    }
+    run() {
+        match self.db.store_add(Work { key: 4 }) {
+            StoredStoreAddOutcome::Result(a) -> println("total ", a.value),
+            StoredStoreAddOutcome::Refusal(r) -> println("did not run: ", r.reason),
+            StoredStoreAddOutcome::Lost(why) -> println("may have run: ", why),
+            _ -> println("failed"),
+        }
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; asker: Asker = Asker { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+    }
+}
+fn main() { App { }; }
+"#,
+        form: None,
+    },
+    Topic {
         name: "grpc::Rpc",
         words: &["grpc", "rpc", "std::api::grpc::Rpc"],
         signature: "grpc::Rpc { bind: \"host:port\", principals: self.bearer, codec: json, roles: }",

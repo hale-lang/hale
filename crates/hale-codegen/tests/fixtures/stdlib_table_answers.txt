@@ -415,6 +415,15 @@ ns std::io::stdout open_prefixes=[]
 ns std::api open_prefixes=[]
   local_context alloc
   run_until_stopped syscall|block|time
+  __rv_frame_close syscall|block
+  __rv_frame_open syscall
+  __rv_lookup syscall
+  __rv_name syscall
+  __rv_open syscall
+  __rv_put syscall
+  __rv_start syscall
+  __rv_take syscall
+  __rv_wait syscall|block
 ns std::io::unix open_prefixes=[]
   connect syscall|block
   connect_wait syscall|block
@@ -843,11 +852,22 @@ std::api::ServedContext | lookup=api@2 | locus=false | effects=- | sig=- | parks
 std::api::StaticRoles | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::StaticRoles` | suggest=-
 std::api::Surface | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Surface` | suggest=-
 std::api::VaultPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::VaultPrincipals` | suggest=-
+std::api::__rv_frame_close | lookup=api@2 | locus=false | effects=syscall|block | sig=(Int) -> Unit | ret_ty=() | or=- | parks=true | holds=true | unknown=- | suggest=__rv_frame_close
+std::api::__rv_frame_open | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_frame_open
+std::api::__rv_lookup | lookup=api@2 | locus=false | effects=syscall | sig=(Str) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_lookup
+std::api::__rv_name | lookup=api@2 | locus=false | effects=syscall | sig=(Str, Int) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=- | suggest=__rv_name
+std::api::__rv_open | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_open
+std::api::__rv_put | lookup=api@2 | locus=false | effects=syscall | sig=(Int, Str) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=- | suggest=__rv_put
+std::api::__rv_start | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_start
+std::api::__rv_take | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Str | ret_ty=String | or=- | parks=false | holds=false | unknown=- | suggest=__rv_take
+std::api::__rv_wait | lookup=api@2 | locus=false | effects=syscall|block | sig=(Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__rv_wait
 std::api::grpc::Rpc | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::grpc`
 std::api::http::Client | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`
 std::api::http::Listener | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`
 std::api::http::Rest | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`
 std::api::http::Rpc | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`
+std::api::intra_process::Client | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::intra_process`
+std::api::intra_process::Rpc | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::intra_process`
 std::api::local_context | lookup=api@2 | locus=false | effects=alloc | sig=() -> Named(__StdApiContext) | ret_ty=__StdApiContext | or=- | parks=false | holds=false | unknown=- | suggest=local_context
 std::api::mcp::Client | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::mcp` — did you mean `std::io::tcp`?
 std::api::mcp::Rpc | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::mcp` — did you mean `std::io::tcp`?
@@ -1248,8 +1268,8 @@ std::io::sockopt::SO_REUSEPORT | lookup=io::sockopt@3 | locus=false | effects=pu
 std::io::sockopt::SO_SNDBUF | lookup=io::sockopt@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=SO_SNDBUF
 std::io::sockopt::SO_SNDTIMEO | lookup=io::sockopt@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=SO_SNDTIMEO
 std::io::sockopt::TCP_NODELAY | lookup=io::sockopt@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=TCP_NODELAY
-std::io::stdin::read_byte | lookup=io::stdin@3 | locus=false | effects=syscall|block | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=true | unknown=- | suggest=read_byte
-std::io::stdin::read_line | lookup=io::stdin@3 | locus=false | effects=syscall|block | sig=() -> Str | ret_ty=String | or=- | parks=false | holds=true | unknown=- | suggest=read_line
+std::io::stdin::read_byte | lookup=io::stdin@3 | locus=false | effects=syscall|block | sig=(Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=read_byte
+std::io::stdin::read_line | lookup=io::stdin@3 | locus=false | effects=syscall|block | sig=() -> Str | ret_ty=String | or=- | parks=true | holds=true | unknown=- | suggest=read_line
 std::io::stdin::read_line_status | lookup=io::stdin@3 | locus=false | effects=syscall|block | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=true | unknown=- | suggest=read_line_status
 std::io::stdout::print | lookup=io::stdout@3 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=`std::io::stdout::print` is not a stdlib function; writing to stdout is the builtin `print(x)` | suggest=-
 std::io::stdout::println | lookup=io::stdout@3 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=`std::io::stdout::println` is not a stdlib function; writing a line to stdout is the builtin `println(x)` | suggest=-
@@ -1487,13 +1507,13 @@ std::process::__kill_escalate | lookup=process@2 | locus=false | effects=syscall
 std::process::__pipe_read | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=false | holds=true | unknown=- | suggest=__pipe_read
 std::process::__pipe_write | lookup=process@2 | locus=false | effects=syscall | sig=(Int, Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=false | unknown=- | suggest=__pipe_write
 std::process::__probes_start | lookup=process@2 | locus=false | effects=- | sig=(Int) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=unknown stdlib function `std::process::__probes_start` | suggest=-
-std::process::__run_with | lookup=process@2 | locus=false | effects=syscall|block | sig=(Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int, Str) -> Named(__StdProcessOutput) ! IoError | ret_ty=? | or=(__StdProcessOutput, IoError) | parks=false | holds=true | unknown=- | suggest=__run_with
+std::process::__run_with | lookup=process@2 | locus=false | effects=syscall|block | sig=(Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int, Str) -> Named(__StdProcessOutput) ! IoError | ret_ty=? | or=(__StdProcessOutput, IoError) | parks=true | holds=true | unknown=- | suggest=__run_with
 std::process::__signal_pid | lookup=process@2 | locus=false | effects=syscall | sig=(Int, Int) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=__signal_pid
 std::process::__spawn | lookup=process@2 | locus=false | effects=syscall | sig=(Str) -> Named(__StdProcessSpawnHandle) ! IoError | ret_ty=? | or=(__StdProcessSpawnHandle, IoError) | parks=false | holds=false | unknown=- | suggest=__spawn
 std::process::__spawn_with | lookup=process@2 | locus=false | effects=syscall | sig=(Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int) -> Named(__StdProcessSpawnHandle) ! IoError | ret_ty=? | or=(__StdProcessSpawnHandle, IoError) | parks=false | holds=false | unknown=- | suggest=__spawn_with
 std::process::__try_wait_pid | lookup=process@2 | locus=false | effects=syscall | sig=(Int) -> Named(__StdProcessWaitOutcome) ! IoError | ret_ty=? | or=(__StdProcessWaitOutcome, IoError) | parks=false | holds=false | unknown=- | suggest=__try_wait_pid
-std::process::__wait_deadline | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int, Int, Int) -> Named(__StdProcessWaitOutcome) ! IoError | ret_ty=? | or=(__StdProcessWaitOutcome, IoError) | parks=false | holds=true | unknown=- | suggest=__wait_deadline
-std::process::__wait_pid | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int) -> Named(__StdProcessWaitOutcome) ! IoError | ret_ty=? | or=(__StdProcessWaitOutcome, IoError) | parks=false | holds=true | unknown=- | suggest=__wait_pid
+std::process::__wait_deadline | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int, Int, Int) -> Named(__StdProcessWaitOutcome) ! IoError | ret_ty=? | or=(__StdProcessWaitOutcome, IoError) | parks=true | holds=true | unknown=- | suggest=__wait_deadline
+std::process::__wait_pid | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int) -> Named(__StdProcessWaitOutcome) ! IoError | ret_ty=? | or=(__StdProcessWaitOutcome, IoError) | parks=true | holds=true | unknown=- | suggest=__wait_pid
 std::process::adopt | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=adopt
 std::process::close_stdin | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=close_stdin
 std::process::dump_arena_residency | lookup=process@2 | locus=false | effects=syscall|stdio | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=dump_arena_residency
@@ -1505,14 +1525,14 @@ std::process::pid | lookup=process@2 | locus=false | effects=syscall | sig=() ->
 std::process::read_stderr | lookup=process@2 | locus=false | effects=syscall|block | sig=- | parks=false | holds=true | unknown=- | suggest=read_stderr
 std::process::read_stdout | lookup=process@2 | locus=false | effects=syscall|block | sig=- | parks=false | holds=true | unknown=- | suggest=read_stdout
 std::process::rss_bytes | lookup=process@2 | locus=false | effects=syscall | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=rss_bytes
-std::process::run | lookup=process@2 | locus=false | effects=syscall|block | sig=(Str) -> Named(__StdProcessOutput) ! IoError | ret_ty=? | or=(__StdProcessOutput, IoError) | parks=false | holds=true | unknown=- | suggest=-
-std::process::run_with | lookup=process@2 | locus=false | effects=syscall|block | sig=- | parks=false | holds=true | unknown=- | suggest=run_with
+std::process::run | lookup=process@2 | locus=false | effects=syscall|block | sig=(Str) -> Named(__StdProcessOutput) ! IoError | ret_ty=? | or=(__StdProcessOutput, IoError) | parks=true | holds=true | unknown=- | suggest=-
+std::process::run_with | lookup=process@2 | locus=false | effects=syscall|block | sig=- | parks=true | holds=true | unknown=- | suggest=run_with
 std::process::signal | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=signal
 std::process::spawn | lookup=process@2 | locus=false | effects=syscall | sig=(Str) -> Any ! IoError | ret_ty=? | or=(?, IoError) | parks=false | holds=false | unknown=- | suggest=spawn
 std::process::spawn_with | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=spawn_with
 std::process::try_wait | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=try_wait
 std::process::uid | lookup=process@2 | locus=false | effects=syscall | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=-
-std::process::wait | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int) -> Any ! IoError | ret_ty=? | or=(?, IoError) | parks=false | holds=true | unknown=- | suggest=wait
+std::process::wait | lookup=process@2 | locus=false | effects=syscall|block | sig=(Int) -> Any ! IoError | ret_ty=? | or=(?, IoError) | parks=true | holds=true | unknown=- | suggest=wait
 std::process::write_stdin | lookup=process@2 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=write_stdin
 std::rand::Rng | lookup=rand@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::rand::next_int | lookup=rand@2 | locus=false | effects=entropy | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=next_int

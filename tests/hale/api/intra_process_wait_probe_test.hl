@@ -1,0 +1,118 @@
+// GH #2534 (#2549 review): a call that waits for room is let in to its
+// receiver as a call that arrives is (the probe of a receiver last seen
+// unavailable included). Here `Store` fails and its owner restarts it, a
+// new generation; with the bound held by a slow call to `Slow`, a call to
+// `Store` waits for room, and when room opens it runs in the restarted
+// generation. (A failure absorbed leaves `Store` unavailable to any call,
+// waiting or not, as before.)
+
+type Work { key: Int; ms: Int = 0; }
+type Answer { value: Int; }
+
+locus Store {
+    params { seen: Int = 0; }
+    closure bad { captures: seen; epoch inline; }
+    fn run_one(w: Work) -> Answer fallible(ClosureViolation) {
+        if w.key == 7 { violate bad; }
+        self.seen = self.seen + 1;
+        return Answer { value: w.key * 2 };
+    }
+}
+locus Slow {
+    fn wait(w: Work) -> Answer {
+        std::time::sleep(w.ms * 1ms);
+        return Answer { value: w.key };
+    }
+}
+api Stored { rpc Store::run_one; rpc Slow::wait; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        slow: Slow = Slow { };
+        failures: Int = 0;
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 1,
+            on_full: wait
+        );
+    }
+    on_failure(c: Store, e: ClosureViolation) {
+        self.failures = self.failures + 1;
+        restart(c) for 3;
+    }
+}
+
+type Go { key: Int; ms: Int; slow: Bool; }
+topic Start { payload: Go; subject: "start"; }
+type Seen { key: Int; what: String; }
+topic Done { payload: Seen; subject: "done"; }
+
+locus Asker {
+    params {
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 3s },
+        );
+    }
+    bus { subscribe Start as on_start; publish Done; }
+    fn on_start(g: Go) {
+        let what = if g.slow {
+            match self.db.slow_wait(Work { key: g.key, ms: g.ms }) {
+                StoredSlowWaitOutcome::Result(a) -> "result " + to_string(a.value),
+                StoredSlowWaitOutcome::Refusal(r) -> "refused " + r.kind,
+                _ -> "other",
+            }
+        } else {
+            match self.db.store_run_one(Work { key: g.key }) {
+                StoredStoreRunOneOutcome::Result(a) -> "result " + to_string(a.value),
+                StoredStoreRunOneOutcome::Refusal(r) -> "refused " + r.kind,
+                StoredStoreRunOneOutcome::ServerError -> "server error",
+                _ -> "other",
+            }
+        };
+        Done <- Seen { key: g.key, what: what };
+    }
+}
+
+locus Log {
+    params { lines: [String; 8] = ["", "", "", "", "", "", "", ""]; n: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(s: Seen) {
+        if s.key >= 0 && s.key < 8 { self.lines[s.key] = s.what; }
+        self.n = self.n + 1;
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; asker: Asker = Asker { }; log: Log = Log { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+        log: cooperative(pool = side) where async_io;
+    }
+    bus { publish Start; }
+    run() {
+        // Store fails, and its owner restarts it
+        Start <- Go { key: 7, ms: 0, slow: false };
+        let mut i = 0;
+        while i < 300 && self.log.n < 1 { std::time::sleep(10ms); i = i + 1; }
+        std::test::assert_eq_str(self.log.lines[7], "server error", "the violating call");
+        // a slow call holds the only place, and a call to Store waits for it
+        Start <- Go { key: 1, ms: 200, slow: true };
+        std::time::sleep(30ms);
+        Start <- Go { key: 2, ms: 0, slow: false };
+        i = 0;
+        while i < 300 && self.log.n < 3 { std::time::sleep(10ms); i = i + 1; }
+        std::test::assert_eq_str(self.log.lines[1], "result 1", "the slow call");
+        std::test::assert_eq_str(
+            self.log.lines[2],
+            "result 4",
+            "the waiting call is let in to the restarted Store, and runs",
+        );
+    }
+}
+
+fn main() { App { }; }

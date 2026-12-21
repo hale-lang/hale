@@ -167,6 +167,13 @@ static inline int lotus_diag_peer_level(int err) {
 #else
 #define LOTUS_HAVE_ASYNC_IO 0
 #endif
+#ifndef __wasm__
+/* GH #2532: on a helper thread, the signal mask of the thread whose call
+ * it runs: a helper blocks every signal, and a process it starts must not
+ * inherit that (`lotus_process_fork`). NULL on every other thread, and on
+ * every thread of a build with no helpers (musl). */
+static __thread const sigset_t *t_offload_mask;
+#endif
 /* The park-on-fd vocabulary is epoll's bitmask, EPOLLIN / EPOLLOUT, on
  * every platform: the kqueue poller translates, and where there is no
  * poller at all lotus_coop_park_on_fd is a stub that returns -1 (never
@@ -11762,6 +11769,10 @@ typedef struct lotus_coro {
      * chain (when this coro is waiting on epoll) and the pool's
      * free-list of reusable coro slots (later). */
     struct lotus_coro *next;
+    /* GH #2534: the frames of the inline calls this coroutine is making
+     * (`lotus_rv_frame_slot`): a handler that parks lets the worker run
+     * other coroutines, each with its own. */
+    void             *rv_frame;
     /* GH #781: the owned copy of an inline delivery payload. Last
      * member so the 16-byte alignment costs no interior padding. */
     char              payload_inline[LOTUS_PAYLOAD_INLINE]
@@ -13446,6 +13457,7 @@ static lotus_run_ticket_t *lotus_run_hold_own(void) {
 }
 
 int64_t lotus_time_sleep_park_try(int64_t ns);
+int64_t lotus_time_sleep_park_stop_try(int64_t ns);
 static lotus_bus_queue_t *g_bus_queue_for_remote;   /* the main bus queue */
 
 /* One reclaim waiting on this thread, on its stack (a coroutine's,
@@ -13627,6 +13639,8 @@ struct lotus_domain {
     int                  pending;       /* posted deliveries not yet claimed */
     int                  refs;          /* posters still naming it */
     int                  run_done;      /* a locus's thread: its run() returned for good */
+    int                  rv_wake;       /* GH #2534: the write end + 1 of the wake of a call
+                                         * this thread waits for (0: none); a post writes it */
 };
 
 static lotus_domain_t *g_domains = NULL;
@@ -14046,6 +14060,12 @@ int64_t lotus_failure_post(void *parent, void *fn, void *child,
     d->pending++;
     d->refs++;
     __atomic_add_fetch(&g_failure_posted_count, 1, __ATOMIC_RELEASE);
+    /* GH #2534: a thread waiting for a call's answer polls that call's
+     * wake, not its queue; a byte there sends it to run this */
+    if (d->rv_wake > 0) {
+        char one = 1;
+        while (write(d->rv_wake - 1, &one, 1) < 0 && errno == EINTR) {}
+    }
     pthread_cond_broadcast(&g_held_delivered);
     pthread_mutex_unlock(&g_params_open_lock);
     lotus_domain_wake(d);
@@ -14501,10 +14521,17 @@ static void lotus_coro_stack_unmap(void *stack) {
     munmap((char *)stack - guard, guard + LOTUS_CORO_STACK_BYTES);
 }
 #endif
+static void lotus_rv_frames_abandon(void *top);
+
 static void lotus_coro_free(lotus_coro_t *c) {
     if (!c) return;
     free(c->failed_path);
     c->failed_path = NULL;
+    /* GH #2534: abandoned inside inline frames, their cells and holds */
+    if (c->rv_frame) {
+        lotus_rv_frames_abandon(c->rv_frame);
+        c->rv_frame = NULL;
+    }
     /* An abandoned run ends its hold here (decision line 19), and so
      * does a handler abandoned parked (R52): it never returned. */
     lotus_run_ticket_t *hold = (lotus_run_ticket_t *)c->run_ticket;
@@ -14588,6 +14615,9 @@ static lotus_coro_t *lotus_coro_alloc(lotus_coop_pool_t *p,
     memset(&c->reclaim_outer, 0, sizeof c->reclaim_outer);
     c->io_status   = 0;
     c->run_ticket  = NULL;
+    /* GH #2534: no inline frame open; a slot is malloc'd or reused, and
+     * every publish on this coroutine reads this */
+    c->rv_frame    = NULL;
     c->next        = NULL;
     if (getcontext(&c->ctx) != 0) {
         /* Fully free (stack included) — a half-initialized reused slot
@@ -14784,8 +14814,10 @@ typedef struct lotus_offload_job {
     void  *arg;
     int    err;
     int    wake_fd;
+    sigset_t mask;           /* the caller's: what a child forked here gets */
     struct lotus_offload_job *next;
 } lotus_offload_job_t;
+
 
 static pthread_mutex_t g_offload_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_offload_cv   = PTHREAD_COND_INITIALIZER;
@@ -14817,7 +14849,9 @@ static void *lotus_offload_main(void *unused) {
         g_offload_queued--;
         pthread_mutex_unlock(&g_offload_lock);
         errno = 0;
+        t_offload_mask = &j->mask;
         j->fn(j->arg);
+        t_offload_mask = NULL;
         j->err = errno;
         /* The job is on the parked coroutine's stack: the byte hands it
          * back, so nothing of it is read after. */
@@ -14879,7 +14913,12 @@ static void lotus_offload(void (*fn)(void *), void *arg) {
         lotus_set_cloexec(fds[0]);
         lotus_set_cloexec(fds[1]);
     }
-    lotus_offload_job_t job = { fn, arg, 0, fds[1], NULL };
+    lotus_offload_job_t job;
+    memset(&job, 0, sizeof job);
+    job.fn = fn;
+    job.arg = arg;
+    job.wake_fd = fds[1];
+    pthread_sigmask(SIG_SETMASK, NULL, &job.mask);
     pthread_mutex_lock(&g_offload_lock);
     int served = 1;
     if (g_offload_queued + 1 > g_offload_idle
@@ -14939,18 +14978,27 @@ static void lotus_offload(void (*fn)(void *), void *arg) {
  * resume path). Returns 1 after sleeping via park; 0 when not in
  * an async_io coro context (caller falls back to the classic
  * chunked-nanosleep lowering); ns <= 0 returns 1 immediately. */
-int64_t lotus_time_sleep_park_try(int64_t ns) {
+/* `stop_work`: the pause of a child's stop (`lotus_process_nap`), which
+ * must not be left half done. Once the process drains it does not park (0:
+ * the caller sleeps), and the reading that decided so is the one the park
+ * records: read twice, a drain begun between the reads would leave a park
+ * that is neither refused nor one the drain ends, and an idle pool frees
+ * its coroutine with the stop unfinished (#2540 review). */
+static int64_t lotus_time_park_ns(int64_t ns, int stop_work) {
     lotus_coop_pool_t *p = g_current_pool_tls;
     lotus_coro_t      *c = g_current_coro_tls;
     if (!p || !c || !p->async_io_enabled || p->epoll_fd < 0) {
         return 0;
     }
     if (ns <= 0) return 1;
+    int draining = lotus_process_draining();
+    int stopping = lotus_drain_stopping();
+    if (stop_work && (draining || stopping)) return 0;
     c->parked_fd        = -1;
     c->park_deadline_ns = lotus_now_mono_ns() + ns;
     c->park_timed_out   = 0;
-    c->park_pre_drain   = !lotus_process_draining();
-    c->park_pre_stop    = !lotus_drain_stopping();
+    c->park_pre_drain   = !draining;
+    c->park_pre_stop    = !stopping;
     c->park_wait_frame  = t_wait_frame;
     c->next = p->parked_head;
     p->parked_head = c;
@@ -14968,6 +15016,27 @@ int64_t lotus_time_sleep_park_try(int64_t ns) {
     c->park_deadline_ns = 0;
     c->park_timed_out   = 0;
     return 1;
+}
+
+int64_t lotus_time_sleep_park_try(int64_t ns) {
+    return lotus_time_park_ns(ns, 0);
+}
+
+int64_t lotus_time_sleep_park_stop_try(int64_t ns) {
+    return lotus_time_park_ns(ns, 1);
+}
+
+/* GH #2535: an explicit `yield;` on an async_io pool's coroutine parks it
+ * on a timer already due, so the worker serves what is ready (a parked
+ * call whose fd is ready, one queued cell) before it comes back, as a
+ * zero-length `sleep` would. Elsewhere a yield drains its thread's queue
+ * where it is lowered, and this is nothing. */
+void lotus_yield_park(void) {
+#ifndef __wasm__
+    (void)lotus_time_sleep_park_try(1);
+#endif
+    /* wasm32 has one thread and no pool to yield to; parking there would
+     * also link in a context switch its module cannot import */
 }
 
 /* ---- GH #296 phase 6: async_io replay ---------------------------
@@ -15711,7 +15780,336 @@ int64_t lotus_time_sleep_park_try(int64_t ns) {
     (void)ns;
     return 0;
 }
+int64_t lotus_time_sleep_park_stop_try(int64_t ns) {
+    (void)ns;
+    return 0;
+}
+void lotus_yield_park(void) {}
 #endif /* LOTUS_HAVE_ASYNC_IO */
+
+/* ---- GH #2534: calls inside the program (`intra_process::Rpc`) ----
+ *
+ * A call a client makes to an exposure of the same program has a slot
+ * here, by the number the client opens it under: the exposure's transport
+ * leaves the answer in it (`lotus_rv_put`), from whatever thread runs the
+ * exposure, and the caller waits on it (`lotus_rv_wait`): parked on an
+ * async_io pool, on its thread anywhere else, woken by the answer and never
+ * by a timer. A slot is one of
+ *
+ *   waiting   the call is queued, or waits for room in the bound;
+ *   started   the receiver has begun it (`lotus_rv_start`);
+ *   done      the answer is in it, for the caller to take;
+ *   given up  the call's time passed: the caller is told so, never an
+ *             answer that came later.
+ *
+ * The slot holds the call's deadline from the moment it is opened, before
+ * the call is handed over, and every move is made under the lock against
+ * it: a call whose time passed while it waited is never started (the
+ * receiver's start is refused), and an answer that comes after the
+ * deadline does not replace the timeout. A given-up slot is freed by
+ * whichever comes last of its caller leaving and its answer, which every
+ * call accepted gets (a reply, or a connection closed).
+ *
+ * The caller's wake (a pipe) is made when the slot is opened, so a call
+ * that cannot have one is refused before it is handed over, and closed
+ * when the caller leaves. While a thread that holds waits, its domain
+ * names the pipe, and a failure posted to it writes there as well
+ * (`lotus_failure_post`): the caller runs the failure and waits on. The
+ * table also maps an exposure's `as:` to its number, for a client that
+ * names it. */
+#define LOTUS_RV_WAITING 1
+#define LOTUS_RV_STARTED 2
+#define LOTUS_RV_DONE 3
+#define LOTUS_RV_GIVEN_UP 4
+
+typedef struct {
+    int state;               /* 0 free */
+    int started;             /* the receiver began it */
+    int answered;            /* its answer came (and was dropped, if given up) */
+    int caller_left;         /* the caller returned from its wait without one */
+    int64_t gen;
+    int64_t deadline;        /* CLOCK_MONOTONIC ns; 0 none */
+    char *text;
+    int fds[2];              /* the caller's wake */
+} lotus_rv_slot;
+
+static pthread_mutex_t g_rv_lock = PTHREAD_MUTEX_INITIALIZER;
+static lotus_rv_slot *g_rv;
+static int64_t g_rv_cap, g_rv_gen;
+static int64_t *g_rv_free;
+static int64_t g_rv_nfree;
+
+typedef struct { char *name; int64_t id; } lotus_rv_named;
+static lotus_rv_named *g_rv_names;
+static int64_t g_rv_nnames;
+
+/* The slot a number names, the lock held; NULL for one freed since. */
+static lotus_rv_slot *lotus_rv_at(int64_t id) {
+    if (id <= 0) return NULL;
+    int64_t i = (id & 0xFFFFF) - 1;
+    if (i < 0 || i >= g_rv_cap) return NULL;
+    lotus_rv_slot *s = &g_rv[i];
+    return (s->state && s->gen == (id >> 20)) ? s : NULL;
+}
+
+static void lotus_rv_close_wake(lotus_rv_slot *s) {
+    if (s->fds[0] >= 0) { close(s->fds[0]); close(s->fds[1]); }
+    s->fds[0] = s->fds[1] = -1;
+}
+
+static void lotus_rv_release(lotus_rv_slot *s) {
+    free(s->text);
+    s->text = NULL;
+    lotus_rv_close_wake(s);
+    s->state = 0;
+    g_rv_free[g_rv_nfree++] = (int64_t)(s - g_rv);
+}
+
+/* The lock held: the caller is woken (a byte its wait reads). */
+static void lotus_rv_wake(lotus_rv_slot *s) {
+    if (s->fds[1] < 0) return;
+    char one = 1;
+    while (write(s->fds[1], &one, 1) < 0 && errno == EINTR) {}
+}
+
+static int lotus_rv_late(const lotus_rv_slot *s) {
+    return s->deadline > 0 && lotus_now_mono_ns() >= s->deadline;
+}
+
+/* A slot for one call, its time `timeout_ns` (0: none) counted from now;
+ * 0 when there is none to be had (the table is full, or no pipe), and the
+ * call is then refused before it is handed over. */
+int64_t lotus_rv_open(int64_t timeout_ns) {
+    int fds[2];
+    if (pipe(fds) != 0) return 0;
+    for (int k = 0; k < 2; k++) {
+#ifdef FD_CLOEXEC
+        fcntl(fds[k], F_SETFD, FD_CLOEXEC);
+#endif
+        fcntl(fds[k], F_SETFL, fcntl(fds[k], F_GETFL) | O_NONBLOCK);
+    }
+    pthread_mutex_lock(&g_rv_lock);
+    if (g_rv_nfree == 0) {
+        int64_t n = g_rv_cap ? g_rv_cap * 2 : 64;
+        lotus_rv_slot *t = n > 0xFFFFF ? NULL : (lotus_rv_slot *)realloc(g_rv, (size_t)n * sizeof *t);
+        if (t) g_rv = t;
+        int64_t *f = t ? (int64_t *)realloc(g_rv_free, (size_t)n * sizeof *f) : NULL;
+        if (f) g_rv_free = f;
+        if (!t || !f) {
+            pthread_mutex_unlock(&g_rv_lock);
+            close(fds[0]);
+            close(fds[1]);
+            return 0;
+        }
+        for (int64_t i = n - 1; i >= g_rv_cap; i--) {
+            memset(&g_rv[i], 0, sizeof g_rv[i]);
+            g_rv[i].fds[0] = g_rv[i].fds[1] = -1;
+            g_rv_free[g_rv_nfree++] = i;
+        }
+        g_rv_cap = n;
+    }
+    int64_t i = g_rv_free[--g_rv_nfree];
+    lotus_rv_slot *s = &g_rv[i];
+    s->state = LOTUS_RV_WAITING;
+    s->started = s->answered = s->caller_left = 0;
+    s->deadline = timeout_ns > 0 ? lotus_now_mono_ns() + timeout_ns : 0;
+    s->text = NULL;
+    s->fds[0] = fds[0];
+    s->fds[1] = fds[1];
+    s->gen = ++g_rv_gen;
+    int64_t id = (s->gen << 20) | (i + 1);
+    pthread_mutex_unlock(&g_rv_lock);
+    return id;
+}
+
+/* The receiver's thread, before it runs the call: 1 when it may, 0 when
+ * the call was given up, or its time has passed (it is given up now, and
+ * its caller told so). */
+int64_t lotus_rv_start(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    int ok = 0;
+    if (s && s->state == LOTUS_RV_WAITING) {
+        if (lotus_rv_late(s)) {
+            s->state = LOTUS_RV_GIVEN_UP;
+            lotus_rv_wake(s);
+        } else {
+            s->state = LOTUS_RV_STARTED;
+            s->started = 1;
+            ok = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+    return ok;
+}
+
+/* The answer, from any thread. Only the first counts: a connection closed
+ * after its reply changes nothing. One that comes after the call's
+ * deadline is dropped, and the caller is told its time passed. */
+void lotus_rv_put(int64_t id, const char *text) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    if (s && !s->answered && s->state != LOTUS_RV_DONE) {
+        s->answered = 1;
+        if (s->caller_left) {
+            lotus_rv_release(s);
+        } else if (s->state == LOTUS_RV_GIVEN_UP || lotus_rv_late(s)) {
+            s->state = LOTUS_RV_GIVEN_UP;
+            lotus_rv_wake(s);
+        } else {
+            s->text = strdup(text ? text : "");
+            s->state = LOTUS_RV_DONE;
+            lotus_rv_wake(s);
+        }
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+}
+
+int lotus_io_wait_fd(int fd, uint32_t events, int64_t deadline_ns);
+int lotus_io_on_async_io_pool(void);
+void *lotus_bus_payload_arena_alloc(uint64_t size, uint64_t align);
+
+/* While a thread that holds waits for a call, its domain names the call's
+ * wake, so a failure posted to it wakes the wait (`lotus_failure_post`).
+ * The previous one comes back after, for a wait inside a wait. */
+static int lotus_rv_wake_here(int wfd) {
+    int prev = 0;
+#ifndef __wasm__
+    pthread_mutex_lock(&g_params_open_lock);
+    if (t_domain) {
+        prev = t_domain->rv_wake;
+        t_domain->rv_wake = wfd + 1;
+    }
+    pthread_mutex_unlock(&g_params_open_lock);
+#else
+    (void)wfd;
+#endif
+    return prev;
+}
+
+static void lotus_rv_wake_restore(int prev) {
+#ifndef __wasm__
+    pthread_mutex_lock(&g_params_open_lock);
+    if (t_domain) t_domain->rv_wake = prev;
+    pthread_mutex_unlock(&g_params_open_lock);
+#else
+    (void)prev;
+#endif
+}
+
+/* The caller leaves without an answer, the lock held: given up, and its
+ * wake detached into `wake` (nothing writes to it from here on); the slot
+ * freed now if its answer came, else by that answer. The caller closes
+ * the detached ends only once its domain no longer names them, so a
+ * failure posted meanwhile cannot write into a descriptor reused since. */
+static int64_t lotus_rv_leave_locked(lotus_rv_slot *s, int wake[2]) {
+    int64_t out = s->started ? 2 : 1;
+    s->state = LOTUS_RV_GIVEN_UP;
+    s->caller_left = 1;
+    wake[0] = s->fds[0];
+    wake[1] = s->fds[1];
+    s->fds[0] = s->fds[1] = -1;
+    if (s->answered) lotus_rv_release(s);
+    return out;
+}
+
+/* Waits for the answer until the call's deadline: 0 it is there
+ * (`lotus_rv_take`), 1 the call's time passed before it started, so it
+ * never will, 2 it passed after, so the call runs on and its answer is
+ * dropped. A stop that ends the waiting frame gives up as the deadline
+ * does. A thread that holds runs the failures posted to it as it waits. */
+int64_t lotus_rv_wait(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    if (!s) { pthread_mutex_unlock(&g_rv_lock); return 1; }
+    int rfd = s->fds[0];
+    int wfd = s->fds[1];
+    int64_t deadline = s->deadline;
+    pthread_mutex_unlock(&g_rv_lock);
+    int holds = !lotus_io_on_async_io_pool();
+    int prev = holds ? lotus_rv_wake_here(wfd) : 0;
+    int wake[2] = { -1, -1 };
+    int64_t out;
+    for (;;) {
+        if (holds) lotus_failure_service_here();
+        pthread_mutex_lock(&g_rv_lock);
+        s = lotus_rv_at(id);
+        if (!s) { out = 1; pthread_mutex_unlock(&g_rv_lock); break; }
+        if (s->state == LOTUS_RV_DONE) { out = 0; pthread_mutex_unlock(&g_rv_lock); break; }
+        if (s->state == LOTUS_RV_GIVEN_UP || (deadline > 0 && lotus_now_mono_ns() >= deadline)) {
+            out = lotus_rv_leave_locked(s, wake);
+            pthread_mutex_unlock(&g_rv_lock);
+            break;
+        }
+        pthread_mutex_unlock(&g_rv_lock);
+        /* a park on an async_io pool, poll(2) anywhere else, cut short by
+         * a stop as a wait for a socket is */
+        int r = lotus_io_wait_fd(rfd, EPOLLIN, deadline);
+        char buf[64];
+        while (read(rfd, buf, sizeof buf) > 0) {}
+        if (r != 0) {
+            /* the time passed, a stop ended the wait, or it failed */
+            pthread_mutex_lock(&g_rv_lock);
+            s = lotus_rv_at(id);
+            out = !s ? 1 : s->state == LOTUS_RV_DONE ? 0 : lotus_rv_leave_locked(s, wake);
+            pthread_mutex_unlock(&g_rv_lock);
+            break;
+        }
+    }
+    /* the domain lets go of the wake before its ends are closed */
+    if (holds) lotus_rv_wake_restore(prev);
+    if (wake[0] >= 0) close(wake[0]);
+    if (wake[1] >= 0) close(wake[1]);
+    return out;
+}
+
+/* The answer, in the caller's arena; the slot is freed. "" when none. */
+const char *lotus_rv_take(int64_t id) {
+    pthread_mutex_lock(&g_rv_lock);
+    lotus_rv_slot *s = lotus_rv_at(id);
+    const char *text = (s && s->text) ? s->text : "";
+    size_t n = strlen(text);
+    char *out = (char *)lotus_bus_payload_arena_alloc(n + 1, 1);
+    if (out) memcpy(out, text, n + 1);
+    if (s) lotus_rv_release(s);
+    pthread_mutex_unlock(&g_rv_lock);
+    return out ? out : "";
+}
+
+/* An exposure's `as:` and its number (0 takes the name away). */
+void lotus_rv_name(const char *name, int64_t id) {
+    if (!name) return;
+    pthread_mutex_lock(&g_rv_lock);
+    for (int64_t i = 0; i < g_rv_nnames; i++) {
+        if (strcmp(g_rv_names[i].name, name) == 0) {
+            g_rv_names[i].id = id;
+            pthread_mutex_unlock(&g_rv_lock);
+            return;
+        }
+    }
+    lotus_rv_named *t = (lotus_rv_named *)realloc(g_rv_names, (size_t)(g_rv_nnames + 1) * sizeof *t);
+    char *copy = strdup(name);
+    if (t && copy) {
+        g_rv_names = t;
+        g_rv_names[g_rv_nnames].name = copy;
+        g_rv_names[g_rv_nnames].id = id;
+        g_rv_nnames++;
+    } else {
+        if (t) g_rv_names = t;
+        free(copy);
+    }
+    pthread_mutex_unlock(&g_rv_lock);
+}
+
+int64_t lotus_rv_lookup(const char *name) {
+    int64_t id = 0;
+    if (!name) return 0;
+    pthread_mutex_lock(&g_rv_lock);
+    for (int64_t i = 0; i < g_rv_nnames; i++)
+        if (strcmp(g_rv_names[i].name, name) == 0) id = g_rv_names[i].id;
+    pthread_mutex_unlock(&g_rv_lock);
+    return id;
+}
 
 /* GH #1039: SIGINT / SIGTERM start the whole-process drain.
  *
@@ -18719,6 +19117,242 @@ static void lotus_bus_resv_destroy_all(void) {
     }
 }
 
+/* ---- GH #2534 part 2: a call runs inline on its caller's thread ----
+ *
+ * The cells a call is made of (its ingress to the exposure, the hand-off
+ * to a receiver, the receiver's events back) are the bus's, as between
+ * threads. In an inline frame, one whose subscriber runs on this thread is
+ * not queued: the frame keeps it, in the order posted, and runs it when the
+ * frame closes, as a drain runs a cell, one handler after another and none
+ * inside another. A client opens a frame for each call it makes
+ * (`lotus_rv_frame_open(1)`), so a call whose exposure and receiver run on
+ * the caller's thread is run to its answer before the caller looks for it;
+ * a call a receiver makes from inside such a run opens a frame of its own.
+ * An exposure's handler joins the open frame, or opens one when it was run
+ * from a queue (`lotus_rv_frame_open(0)`), so a call handed to a receiver
+ * on its exposure's thread is never queued, and one call's completion and
+ * the next's start loop in one frame rather than nesting. On an async_io
+ * pool the frames are the coroutine's; while a frame runs, park points
+ * drain nothing, as in any handler. */
+typedef struct lotus_rv_cell_node {
+    struct lotus_rv_cell_node *next;
+    lotus_bus_cell_t cell;
+} lotus_rv_cell_node;
+
+typedef struct lotus_rv_frame {
+    struct lotus_rv_frame *outer;
+    lotus_rv_cell_node *head, *tail;
+    /* The cell whose handler runs now, and on a pool the hold its own
+     * replaced as the running one (the coroutine's, or an outer frame's
+     * cell's): reachable while the handler is parked, so a coroutine
+     * abandoned there releases them (`lotus_rv_frames_abandon`). */
+    lotus_rv_cell_node *active;
+    lotus_run_ticket_t *active_outer;
+} lotus_rv_frame;
+
+static __thread lotus_rv_frame *t_rv_frame = NULL;
+
+static lotus_rv_frame **lotus_rv_frame_slot(void) {
+#if LOTUS_HAVE_ASYNC_IO
+    if (g_current_coro_tls) return (lotus_rv_frame **)&g_current_coro_tls->rv_frame;
+#endif
+    return &t_rv_frame;
+}
+
+static int lotus_rv_subject(const char *subject) {
+    return subject && subject[0] == '_'
+        && (strcmp(subject, "__api.rpc.ingress") == 0
+            || strcmp(subject, "__api.rpc.call") == 0
+            || strcmp(subject, "__api.rpc.event") == 0);
+}
+
+/* Whether a subscriber's cells run on this thread. */
+static int lotus_rv_target_here(const lotus_bus_target_t *e, lotus_bus_queue_t *queue) {
+#ifndef __wasm__
+    if (e->mailbox) return e->mailbox == lotus_mailbox_get_current();
+    if (e->coop_pool) return e->coop_pool == g_current_pool_tls;
+    return queue && pthread_equal(queue->owner, pthread_self())
+        && !g_current_pool_tls && !lotus_mailbox_get_current();
+#else
+    (void)e;
+    return queue != NULL;
+#endif
+}
+
+/* A post an open frame takes in place of the queue: 1 when it took it. */
+static int lotus_rv_capture(const lotus_bus_target_t *e, lotus_bus_queue_t *queue,
+                            const void *payload, size_t size) {
+    lotus_rv_frame *f = *lotus_rv_frame_slot();
+    if (!f || !lotus_rv_subject(e->subject) || !lotus_rv_target_here(e, queue)) return 0;
+    lotus_rv_cell_node *n = (lotus_rv_cell_node *)calloc(1, sizeof *n);
+    if (!n) return 0;
+    lotus_bus_cell_t *c = &n->cell;
+    c->handler = e->handler;
+    c->self_ptr = e->self_ptr;
+    c->payload_size = size;
+    c->deserialize = g_bus_pending_wire_deser;
+    c->rec_pub_id = g_bus_pending_rec_pub;
+    c->sub_gen = g_bus_pending_gen;
+    if (size > LOTUS_PAYLOAD_INLINE) {
+        c->payload_heap = malloc(size);
+        if (!c->payload_heap) { free(n); return 0; }
+        if (payload) memcpy(c->payload_heap, payload, size);
+    } else if (size > 0 && payload) {
+        memcpy(c->payload_inline, payload, size);
+    }
+    if (f->tail) f->tail->next = n; else f->head = n;
+    f->tail = n;
+    return 1;
+}
+
+/* One kept cell (`f->active`), run here as this thread's drain runs one. */
+static void lotus_rv_run_cell(lotus_rv_frame *f, lotus_bus_cell_t *cell) {
+    void *payload_ptr = NULL;
+#ifndef __wasm__
+    lotus_coop_pool_t *p = g_current_pool_tls;
+    if (p) {
+        /* a pool's subscriber is held while its handler runs (R52) */
+        lotus_run_ticket_t *hold = lotus_handler_hold_take(cell->self_ptr, p);
+        if (!lotus_bus_cell_materialize(cell)) {
+            lotus_run_hold_release(hold);
+            return;
+        }
+        if (cell->payload_size > 0)
+            payload_ptr = cell->payload_heap ? cell->payload_heap : (void *)cell->payload_inline;
+        lotus_bus_note_consume(cell->self_ptr, cell->rec_pub_id);
+        /* The running hold: a coroutine's own (`run_ticket`, kept across
+         * its parks, which other coroutines on the worker interleave
+         * with), the thread's anywhere else. */
+#if LOTUS_HAVE_ASYNC_IO
+        lotus_coro_t *co = g_current_coro_tls;
+#else
+        void *co = NULL;
+#endif
+        lotus_run_ticket_t *outer;
+#if LOTUS_HAVE_ASYNC_IO
+        if (co) {
+            outer = (lotus_run_ticket_t *)co->run_ticket;
+            co->run_ticket = hold;
+        } else
+#endif
+        {
+            outer = t_run_running;
+            t_run_running = hold;
+        }
+        f->active_outer = outer;
+        int outer_in_run = t_pool_in_run;
+        t_pool_in_run = 0;
+        lotus_handler_hold_started(hold);
+        LOTUS_CALL_HANDLER(cell->handler, cell->self_ptr, payload_ptr);
+        t_pool_in_run = outer_in_run;
+#if LOTUS_HAVE_ASYNC_IO
+        if (co) {
+            hold = (lotus_run_ticket_t *)co->run_ticket;   /* or a posted failure's */
+            co->run_ticket = outer;
+        } else
+#endif
+        {
+            hold = t_run_running;
+            t_run_running = outer;
+        }
+        (void)co;
+        f->active_outer = NULL;
+        if (cell->payload_heap) free(cell->payload_heap);
+        if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+        /* released here, as an async_io worker's coroutine releases its
+         * cell's: a carry to the next cell is a classic drain's, and
+         * no cell of the drain follows an inline one */
+        lotus_run_hold_release(hold);
+        return;
+    }
+#endif
+    (void)f;
+    lotus_bus_note_dispatched(cell->handler, cell->self_ptr, cell->sub_gen);
+    if (!lotus_bus_cell_materialize(cell)) return;
+    if (cell->payload_size > 0)
+        payload_ptr = cell->payload_heap ? cell->payload_heap : (void *)cell->payload_inline;
+    lotus_bus_note_consume(cell->self_ptr, cell->rec_pub_id);
+    void *prev_delivery = t_bus_delivery_self;
+    t_bus_delivery_self = cell->self_ptr;
+    /* main's park points drain nothing inside it, as in a handler of its
+     * queue */
+    int was_active = g_bus_drain_active;
+    g_bus_drain_active = 1;
+    LOTUS_CALL_HANDLER(cell->handler, cell->self_ptr, payload_ptr);
+    g_bus_drain_active = was_active;
+    t_bus_delivery_self = prev_delivery;
+    if (cell->payload_heap) free(cell->payload_heap);
+    if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+}
+
+/* A coroutine abandoned parked inside an inline frame (a pool shut down
+ * under a sleeping receiver): what its frames still own, released, as
+ * `lotus_coro_free` releases what the coroutine's own cell owns. The
+ * innermost running hold is the coroutine's `run_ticket`, which that
+ * frees; each frame's replaced hold is released here, with the running
+ * cell's payload and every cell still kept. */
+static void lotus_rv_frames_abandon(void *top) {
+    lotus_rv_frame *f = (lotus_rv_frame *)top;
+    while (f) {
+        lotus_rv_frame *outer = f->outer;
+        if (f->active) {
+            lotus_bus_cell_t *cell = &f->active->cell;
+            if (cell->payload_heap) free(cell->payload_heap);
+            if (cell->payload_region) lotus_delivery_region_release(cell->payload_region);
+            free(f->active);
+        }
+        if (f->active_outer) {
+            if (f->active_outer->handler == 2) f->active_outer->handler = 3;
+            lotus_run_hold_release(f->active_outer);
+        }
+        for (lotus_rv_cell_node *n = f->head; n;) {
+            lotus_rv_cell_node *next = n->next;
+            if (n->cell.payload_heap) free(n->cell.payload_heap);
+            if (n->cell.payload_region) lotus_delivery_region_release(n->cell.payload_region);
+            free(n);
+            n = next;
+        }
+        free(f);
+        f = outer;
+    }
+}
+
+/* Open a frame: always for a call (`always`), and for an exposure's
+ * handler only when none is open. 1 when one was opened (the caller
+ * closes it), 0 when the handler joined the open one. */
+int64_t lotus_rv_frame_open(int64_t always) {
+    lotus_rv_frame **slot = lotus_rv_frame_slot();
+    if (!always && *slot) return 0;
+    lotus_rv_frame *f = (lotus_rv_frame *)calloc(1, sizeof *f);
+    if (!f) return 0;     /* no frame: its cells are queued, as before */
+    f->outer = *slot;
+    *slot = f;
+    return 1;
+}
+
+/* Close the frame `lotus_rv_frame_open` opened (`opened` 1): run what it
+ * kept, and what that adds, in order, until none is left. */
+void lotus_rv_frame_close(int64_t opened) {
+    if (!opened) return;
+    lotus_rv_frame **slot = lotus_rv_frame_slot();
+    lotus_rv_frame *f = *slot;
+    if (!f) return;
+    while (f->head) {
+        lotus_rv_cell_node *n = f->head;
+        f->head = n->next;
+        if (!f->head) f->tail = NULL;
+        f->active = n;
+        lotus_rv_run_cell(f, &n->cell);
+        f->active = NULL;
+        free(n);
+        /* a handler that parked resumed on this coroutine; its frames
+         * are where they were */
+        slot = lotus_rv_frame_slot();
+    }
+    *slot = f->outer;
+    free(f);
+}
+
 /* Dispatch a published message to every subscriber of `subject`.
  * `queue` is the program-wide cooperative queue (passed in by
  * codegen rather than C-runtime-owned because the queue's
@@ -18754,6 +19388,18 @@ static inline __attribute__((always_inline)) int lotus_bus_post_target_gen(const
     if (lotus_bus_park_if_unready(e->handler, e->self_ptr, e->mailbox, e->coop_pool,
                                   queue, payload, size, rec_pub, seen, key))
         return 1;
+    /* GH #2534: a call's cell to a subscriber on this thread, in an
+     * inline frame, is the frame's to run, not the queue's */
+    if (__builtin_expect(*lotus_rv_frame_slot() != NULL, 0)) {
+        if (rec_pub) g_bus_pending_rec_pub = rec_pub;
+        int kept = lotus_rv_capture(e, queue, payload, size);
+        if (rec_pub) g_bus_pending_rec_pub = 0;
+        if (kept) {
+            if (rec_pub && lotus_obs_record_enqueue && lotus_obs_live)
+                lotus_obs_record_enqueue(rec_pub, e->self_ptr);
+            return 1;
+        }
+    }
     /* GH #296: the TLS is scoped to exactly this post (the wire-deser
      * pattern) so a structural cell posted outside any fanout can
      * never inherit a stale publish identity. Stores are guarded so
@@ -27980,14 +28626,122 @@ static int g_stdin_last_status = 0;
  * -3 = OOM in payload arena (alloc returned NULL after a read)
  */
 
+/* GH #2532: every in-process read of stdin (a line, a byte) takes this
+ * lock, checks with poll(2) and no timeout that stdin has something, and
+ * reads only then. No reader blocks in read(2), and none holds the lock
+ * while it waits, so two readers that both saw stdin ready cannot both
+ * read: the one that finds it empty again waits on. (Another process
+ * reading the same pipe can still take the bytes between the check and
+ * the read.) */
+static pthread_mutex_t g_stdin_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Up to `cap` bytes of what stdin holds now, without blocking: n > 0 bytes
+ * read, 0 at its end, -1 on an error (errno set), -3 when it holds
+ * nothing now. */
+static ssize_t lotus_stdin_take(void *buf, size_t cap) {
+    struct pollfd p;
+    p.fd = STDIN_FILENO;
+    p.events = POLLIN;
+    p.revents = 0;
+    pthread_mutex_lock(&g_stdin_lock);
+    ssize_t out = -3;
+    int ready = poll(&p, 1, 0);
+    if (ready > 0) {
+        ssize_t n = read(STDIN_FILENO, buf, cap);
+        out = n >= 0 ? n : (errno == EINTR || errno == EAGAIN) ? -3 : -1;
+    } else if (ready < 0 && errno != EINTR) {
+        out = -1;
+    }
+    int e = errno;
+    pthread_mutex_unlock(&g_stdin_lock);
+    errno = e;
+    return out;
+}
+
+/* What `read_line` read past the line it returned, kept for its next
+ * line, as stdio's buffer kept it: only `read_line` reads these. Its
+ * callers take turns on g_line_lock, waiting for stdin while they hold it
+ * (they run on a helper thread, or on a thread that may stop). */
+static pthread_mutex_t g_line_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_line_buf = NULL;
+static size_t g_line_cap = 0, g_line_head = 0, g_line_len = 0;
+
+typedef struct { char *line; ssize_t n; int eof; } lotus_line_get;
+
+static void lotus_line_take(lotus_line_get *g, size_t k) {
+    g->line = (char *)malloc(k + 1);
+    if (!g->line) {
+        g->n = -1;
+        errno = ENOMEM;
+        return;
+    }
+    memcpy(g->line, g_line_buf + g_line_head, k);
+    g->line[k] = '\0';
+    g->n = (ssize_t)k;
+    g_line_head += k;
+    g_line_len -= k;
+    if (g_line_len == 0) g_line_head = 0;
+}
+
+static void lotus_line_get_go(void *arg) {
+    lotus_line_get *g = (lotus_line_get *)arg;
+    pthread_mutex_lock(&g_line_lock);
+    for (;;) {
+        char *start = g_line_buf ? g_line_buf + g_line_head : NULL;
+        char *nl = g_line_len ? (char *)memchr(start, '\n', g_line_len) : NULL;
+        if (nl) {
+            lotus_line_take(g, (size_t)(nl - start) + 1);
+            break;
+        }
+        if (g_line_head > 0) {
+            memmove(g_line_buf, start, g_line_len);
+            g_line_head = 0;
+        }
+        if (g_line_cap - g_line_len < 4096) {
+            size_t cap = g_line_cap ? g_line_cap * 2 : 8192;
+            char *nb = (char *)realloc(g_line_buf, cap);
+            if (!nb) {
+                g->n = -1;
+                errno = ENOMEM;
+                break;
+            }
+            g_line_buf = nb;
+            g_line_cap = cap;
+        }
+        ssize_t n = lotus_stdin_take(g_line_buf + g_line_len, g_line_cap - g_line_len);
+        if (n > 0) {
+            g_line_len += (size_t)n;
+            continue;
+        }
+        if (n == 0) {
+            /* the end: what is left is the last line, as getline(3) */
+            if (g_line_len) lotus_line_take(g, g_line_len);
+            else g->eof = 1;
+            break;
+        }
+        if (n == -1) break;
+        /* nothing now: wait for stdin, outside the stdin lock */
+        struct pollfd p;
+        p.fd = STDIN_FILENO;
+        p.events = POLLIN;
+        p.revents = 0;
+        if (poll(&p, 1, -1) < 0 && errno != EINTR) break;
+    }
+    pthread_mutex_unlock(&g_line_lock);
+}
+
 const char *lotus_stdin_read_line(void) {
-    char *line = NULL;
-    size_t cap = 0;
+    /* on an async_io pool, on a helper thread (GH #2532): stdin may be a
+     * terminal or a pipe that answers in its own time, and its FILE may
+     * hold buffered bytes no readiness wait would see */
+    lotus_line_get g = { NULL, -1, 0 };
     errno = 0;
-    ssize_t n = getline(&line, &cap, stdin);
+    lotus_offload(lotus_line_get_go, &g);
+    char *line = g.line;
+    ssize_t n = g.n;
     if (n < 0) {
         free(line);
-        if (feof(stdin)) {
+        if (g.eof) {
             g_stdin_last_status = -1;
         } else {
             g_stdin_last_status = -2;
@@ -32862,27 +33616,36 @@ int64_t lotus_term_size_packed(void) {
  * Returns 0..255 = the byte; -1 = timeout; -2 = EOF or error.
  * timeout_ms <= 0 means a pure poll (don't wait). EINTR reads as a
  * timeout so the caller's loop ticks. */
+int lotus_io_wait_fd(int fd, uint32_t events, int64_t deadline_ns);
+
 int64_t lotus_term_read_byte(int64_t timeout_ms) {
-    struct pollfd p;
-    p.fd = STDIN_FILENO;
-    p.events = POLLIN;
-    p.revents = 0;
-    int rc = poll(&p, 1, (int)timeout_ms);
-    if (rc == 0) {
-        return -1;
+    if (timeout_ms < 0) timeout_ms = 0;          /* "<= 0 means a pure poll" */
+    int64_t deadline = lotus_now_mono_ns() + timeout_ms * 1000000LL;
+    for (;;) {
+        struct pollfd p;
+        p.fd = STDIN_FILENO;
+        p.events = POLLIN;
+        p.revents = 0;
+        int64_t left = deadline - lotus_now_mono_ns();
+        if (left > 0 && lotus_offload_here()) {
+            /* on an async_io pool, a park on stdin's readiness */
+            int w = lotus_io_wait_fd(STDIN_FILENO, EPOLLIN, deadline);
+            if (w == 1) return -1;
+            if (w < 0) return -2;
+        } else if (left > 0) {
+            int ms = (int)((left + 999999) / 1000000);
+            int rc = poll(&p, 1, ms);
+            if (rc == 0) return -1;
+            if (rc < 0 && errno != EINTR) return -2;
+        }
+        /* readiness said there may be a byte: take it only if it is
+         * still there (lotus_stdin_take), so the read never blocks */
+        unsigned char b;
+        ssize_t n = lotus_stdin_take(&b, 1);
+        if (n == 1) return (int64_t)b;
+        if (n == 0 || n == -1) return -2;
+        if (lotus_now_mono_ns() >= deadline) return -1;
     }
-    if (rc < 0) {
-        return (errno == EINTR) ? -1 : -2;
-    }
-    unsigned char b;
-    ssize_t n = read(STDIN_FILENO, &b, 1);
-    if (n == 1) {
-        return (int64_t)b;
-    }
-    if (n == 0) {
-        return -2;
-    }
-    return (errno == EINTR) ? -1 : -2;
 }
 
 /* hale-bun upstream item 4: pick the IoError surface label for a
@@ -32959,7 +33722,8 @@ static pid_t lotus_process_fork(void) {
         sigaction(SIGINT, &dfl, NULL);
         sigaction(SIGTERM, &dfl, NULL);
         sigaction(SIGPIPE, &dfl, NULL);
-        sigprocmask(SIG_SETMASK, &old, NULL);
+        /* forked by a helper for a caller: the caller's mask (GH #2532) */
+        sigprocmask(SIG_SETMASK, t_offload_mask ? t_offload_mask : &old, NULL);
         return 0;
     }
     int saved = errno;
@@ -33008,6 +33772,17 @@ typedef struct {
     const char *stdin_data;
     size_t stdin_len;
 } lotus_spawn_opts;
+
+/* A pause in the stop: on an async_io pool a timer park, so the worker
+ * serves its pool meanwhile and the stop needs no helper thread (GH #2532);
+ * anywhere else a sleep. Once the process drains, a sleep there too: a
+ * park begun during the drain may be freed with the stop half done (its
+ * KILL never sent), so the stop finishes before the pool goes. */
+static void lotus_process_nap(long ns) {
+    if (lotus_time_sleep_park_stop_try((int64_t)ns)) return;
+    struct timespec ts = { 0, ns };
+    nanosleep(&ts, NULL);
+}
 
 #ifndef __wasm__
 extern char **environ;
@@ -33210,6 +33985,7 @@ static int lotus_process_group_alive(pid_t pgid) {
  * goes to the group whenever one is. A group that is already gone
  * falls back to the pid. *status is the leader's reaped status (0 if
  * something else reaped it). */
+
 static void lotus_process_stop_group(pid_t pid, int *status) {
     *status = 0;
     int reaped = 0;
@@ -33220,8 +33996,7 @@ static void lotus_process_stop_group(pid_t pid, int *status) {
             if (w == pid || (w < 0 && errno != EINTR)) reaped = 1;
         }
         if (reaped && !lotus_process_group_alive(pid)) return;
-        struct timespec ts = { 0, 5000L * 1000L };
-        nanosleep(&ts, NULL);
+        lotus_process_nap(5000L * 1000L);
     }
     /* The group's id is the leader's pid, which stays reserved while
      * any member of the group lives, so a KILL to it reaches only them. */
@@ -33229,10 +34004,13 @@ static void lotus_process_stop_group(pid_t pid, int *status) {
     if (reaped) return;
     kill(pid, SIGKILL);
     for (;;) {
-        pid_t w = waitpid(pid, status, 0);
+        pid_t w = waitpid(pid, status, WNOHANG);
         if (w == pid) return;
-        if (w < 0 && errno == EINTR) continue;
-        return;
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        lotus_process_nap(1000L * 1000L);
     }
 }
 #endif /* !__wasm__ */
@@ -33241,7 +34019,7 @@ static void lotus_process_stop_group(pid_t pid, int *status) {
  * <= 0 for no deadline. At the deadline the child's group is stopped
  * (`lotus_process_stop_group`) and reaped, what it wrote so far is the
  * output, and *out_timed_out is 1 — a result, not an error. */
-static int lotus_process_run_opts(
+static int lotus_process_run_core(
     const char *argv_blob,
     const lotus_spawn_opts *o,
     int64_t timeout_ns,
@@ -33249,7 +34027,8 @@ static int lotus_process_run_opts(
     int32_t *out_signal,
     const char **out_stdout_str,
     const char **out_stderr_str,
-    int32_t *out_timed_out
+    int32_t *out_timed_out,
+    int raw
 ) {
     if (!out_code || !out_signal || !out_stdout_str || !out_stderr_str) {
         return EINVAL;
@@ -33264,8 +34043,10 @@ static int lotus_process_run_opts(
 #endif
     *out_code = -1;
     *out_signal = 0;
-    *out_stdout_str = "";
-    *out_stderr_str = "";
+    /* on a helper (`raw`), NULL until the malloc'd outputs are handed over,
+     * so the caller frees only what it was given */
+    *out_stdout_str = raw ? NULL : "";
+    *out_stderr_str = raw ? NULL : "";
 
     char **argv = NULL;
     char *argv_buf = NULL;
@@ -33276,12 +34057,24 @@ static int lotus_process_run_opts(
 
     int out_pipe[2] = { -1, -1 };
     int err_pipe[2] = { -1, -1 };
+    /* Both close on exec (GH #2532): calls now run on several helper
+     * threads at once, and a child another one starts meanwhile must not
+     * inherit this child's writers, or this child's EOF waits for it. The
+     * intended child gets them through dup2, which clears the flag. */
+#ifndef __wasm__
+    if (lotus_process_errpipe(out_pipe) < 0) {
+#else
     if (pipe(out_pipe) < 0) {
+#endif
         int saved = errno;
         free(argv); free(argv_buf);
         return saved;
     }
+#ifndef __wasm__
+    if (lotus_process_errpipe(err_pipe) < 0) {
+#else
     if (pipe(err_pipe) < 0) {
+#endif
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         free(argv); free(argv_buf);
@@ -33555,23 +34348,34 @@ reaped:
     out_buf[out_len] = '\0';
     err_buf[err_len] = '\0';
     /* Anchor in the caller's arena (via TLS) or the capped global
-     * fallback so the pointers outlive this call frame. */
-    char *out_anchored = (char *)lotus_bus_payload_arena_alloc(
+     * fallback so the pointers outlive this call frame; on a helper
+     * (`raw`), the malloc'd buffers themselves, which the caller anchors
+     * once it is back (`lotus_process_run_opts`). */
+    if (raw) {
+        free(argv); free(argv_buf);
+        *out_stdout_str = out_buf;
+        *out_stderr_str = err_buf;
+        out_buf = err_buf = NULL;
+    }
+    char *out_anchored = raw ? NULL : (char *)lotus_bus_payload_arena_alloc(
         out_len + 1, 1);
-    char *err_anchored = (char *)lotus_bus_payload_arena_alloc(
+    char *err_anchored = raw ? NULL : (char *)lotus_bus_payload_arena_alloc(
         err_len + 1, 1);
-    if (!out_anchored || !err_anchored) {
+    if (raw) {
+        /* the status below decodes as for any call */
+    } else if (!out_anchored || !err_anchored) {
         free(out_buf); free(err_buf);
         free(argv); free(argv_buf);
         return ENOMEM;
     }
-    memcpy(out_anchored, out_buf, out_len + 1);
-    memcpy(err_anchored, err_buf, err_len + 1);
-    free(out_buf); free(err_buf);
-    free(argv); free(argv_buf);
-
-    *out_stdout_str = out_anchored;
-    *out_stderr_str = err_anchored;
+    if (!raw) {
+        memcpy(out_anchored, out_buf, out_len + 1);
+        memcpy(err_anchored, err_buf, err_len + 1);
+        free(out_buf); free(err_buf);
+        free(argv); free(argv_buf);
+        *out_stdout_str = out_anchored;
+        *out_stderr_str = err_anchored;
+    }
 
     /* Decode exit status. A child the deadline stopped reads -1 however
      * it ended (one that catches TERM and exits 0 timed out all the
@@ -33606,6 +34410,88 @@ reaped:
         return ENOENT;
     }
     return 0;
+}
+
+/* `run` and `run_with` on an async_io pool (GH #2532): the whole call,
+ * fork, the drain of its outputs and the reap, runs on a helper thread
+ * while the caller is parked. Its text arguments are copied first, as a
+ * field another handler replaces may hold them. */
+typedef struct {
+    char *argv;
+    lotus_spawn_opts o;
+    int has_o;
+    int64_t timeout_ns;
+    int32_t code, sig, timed_out;
+    const char *out, *err;
+    int rc;
+} lotus_run_call;
+
+static void lotus_run_call_go(void *arg) {
+    lotus_run_call *c = (lotus_run_call *)arg;
+    c->rc = lotus_process_run_core(c->argv, c->has_o ? &c->o : NULL, c->timeout_ns,
+                                   &c->code, &c->sig, &c->out, &c->err,
+                                   &c->timed_out, 1);
+}
+
+static int lotus_process_run_opts(
+    const char *argv_blob,
+    const lotus_spawn_opts *o,
+    int64_t timeout_ns,
+    int32_t *out_code,
+    int32_t *out_signal,
+    const char **out_stdout_str,
+    const char **out_stderr_str,
+    int32_t *out_timed_out
+) {
+    if (!lotus_offload_here() || !argv_blob || !out_code || !out_signal
+        || !out_stdout_str || !out_stderr_str) {
+        return lotus_process_run_core(argv_blob, o, timeout_ns, out_code, out_signal,
+                                      out_stdout_str, out_stderr_str, out_timed_out, 0);
+    }
+    lotus_run_call c;
+    memset(&c, 0, sizeof c);
+    c.argv = strdup(argv_blob);
+    c.timeout_ns = timeout_ns;
+    char *cwd = NULL, *in = NULL;
+    int ok = c.argv != NULL;
+    if (o) {
+        c.o = *o;
+        c.has_o = 1;
+        if (o->cwd) ok = (c.o.cwd = cwd = strdup(o->cwd)) != NULL && ok;
+        if (o->stdin_data) {
+            in = (char *)malloc(o->stdin_len ? o->stdin_len : 1);
+            if (in && o->stdin_len) memcpy(in, o->stdin_data, o->stdin_len);
+            c.o.stdin_data = in;
+            ok = in != NULL && ok;
+        }
+    }
+    c.rc = ENOMEM;
+    if (ok) lotus_offload(lotus_run_call_go, &c);
+    int saved = errno;
+    free(c.argv); free(cwd); free(in);
+    *out_code = c.code;
+    *out_signal = c.sig;
+    if (out_timed_out) *out_timed_out = c.timed_out;
+    *out_stdout_str = "";
+    *out_stderr_str = "";
+    if (c.out && c.err) {
+        size_t no = strlen(c.out), ne = strlen(c.err);
+        char *a = (char *)lotus_bus_payload_arena_alloc(no + 1, 1);
+        char *b = (char *)lotus_bus_payload_arena_alloc(ne + 1, 1);
+        if (a && b) {
+            memcpy(a, c.out, no + 1);
+            memcpy(b, c.err, ne + 1);
+            *out_stdout_str = a;
+            *out_stderr_str = b;
+        } else if (c.rc == 0) {
+            c.rc = ENOMEM;
+            saved = ENOMEM;
+        }
+    }
+    free((void *)c.out);
+    free((void *)c.err);
+    errno = saved;
+    return c.rc;
 }
 
 int lotus_process_run(
@@ -33890,6 +34776,7 @@ int lotus_process_spawn_with(
  * The blocking wait polls `waitpid(WNOHANG)` with a sleep that grows
  * from 1 ms to 10 ms, never past the deadline. Returns errno on
  * failure (ECHILD when already reaped). */
+
 int lotus_process_wait_deadline(
     int32_t pid,
     int64_t deadline_ns,
@@ -33915,6 +34802,8 @@ int lotus_process_wait_deadline(
         }
         int64_t left = deadline_ns - lotus_process_mono_ns();
         if (left <= 0) {
+            /* TERM at once; the grace and the reap park on an async_io
+             * pool (GH #2532) */
             lotus_process_stop_group((pid_t)pid, &status);
             *out_code = -3;
             *out_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
@@ -33922,7 +34811,8 @@ int lotus_process_wait_deadline(
         }
         if (nonblocking) return 0;
         struct timespec ts = { 0, left < step_ns ? (long)left : step_ns };
-        nanosleep(&ts, NULL);
+        /* on an async_io pool, a timer park (GH #2532) */
+        if (!lotus_time_sleep_park_try((int64_t)ts.tv_nsec)) nanosleep(&ts, NULL);
         if (step_ns < 10000000L) step_ns *= 2;
         if (step_ns > 10000000L) step_ns = 10000000L;
     }
@@ -33939,6 +34829,20 @@ int lotus_process_wait_deadline(
 
 /* C2 surface 2b: blocking wait. Reaps the child, decodes the exit
  * status. Returns 0 on success, errno on failure. */
+typedef struct { pid_t pid; int status; int rc; } lotus_reap_call;
+
+static void lotus_reap_go(void *arg) {
+    lotus_reap_call *c = (lotus_reap_call *)arg;
+    c->rc = 0;
+    for (;;) {
+        pid_t w = waitpid(c->pid, &c->status, 0);
+        if (w == c->pid) return;
+        if (w < 0 && errno == EINTR) continue;
+        c->rc = errno ? errno : ECHILD;
+        return;
+    }
+}
+
 int lotus_process_wait(
     int32_t pid,
     int32_t *out_code,
@@ -33947,13 +34851,11 @@ int lotus_process_wait(
     if (!out_code || !out_signal) return EINVAL;
     *out_code = -1;
     *out_signal = 0;
-    int status = 0;
-    for (;;) {
-        pid_t w = waitpid((pid_t)pid, &status, 0);
-        if (w == (pid_t)pid) break;
-        if (w < 0 && errno == EINTR) continue;
-        return errno ? errno : ECHILD;
-    }
+    /* on an async_io pool, on a helper thread (GH #2532) */
+    lotus_reap_call rc = { (pid_t)pid, 0, 0 };
+    lotus_offload(lotus_reap_go, &rc);
+    if (rc.rc) return rc.rc;
+    int status = rc.status;
     if (WIFEXITED(status)) {
         *out_code = WEXITSTATUS(status);
         *out_signal = 0;
@@ -34062,23 +34964,21 @@ int lotus_process_kill_escalate(int32_t pid) {
             if (errno == ECHILD) return 0;
             return errno;
         }
-        struct timespec ts;
-        ts.tv_sec = 0;
-        ts.tv_nsec = (long)poll_interval_us * 1000L;
-        nanosleep(&ts, NULL);
+        lotus_process_nap((long)poll_interval_us * 1000L);
         elapsed += poll_interval_us;
     }
     if (kill((pid_t)pid, SIGKILL) < 0) {
         if (errno != ESRCH) return errno;
     }
     for (;;) {
-        pid_t w = waitpid((pid_t)pid, &status, 0);
+        pid_t w = waitpid((pid_t)pid, &status, WNOHANG);
         if (w == (pid_t)pid) return 0;
         if (w < 0) {
             if (errno == EINTR) continue;
             if (errno == ECHILD) return 0;
             return errno;
         }
+        lotus_process_nap(1000L * 1000L);
     }
 }
 

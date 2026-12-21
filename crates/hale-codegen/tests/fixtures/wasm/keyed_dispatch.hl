@@ -1,0 +1,39 @@
+target wasm { }
+
+type Ping { id: Int; }
+topic Incoming { payload: Ping; }
+topic Routed { payload: Ping; keyed_by id; }
+
+locus Router {
+    bus {
+        subscribe Incoming as forward;
+        publish Routed;
+    }
+    fn forward(p: Ping) {
+        Routed <- p;
+    }
+}
+
+locus Receiver {
+    params { id: Int = 0; }
+    bus { subscribe Routed as on_ping where key == self.id; }
+    fn on_ping(p: Ping) {
+        println("receiver ", self.id, " got ", p.id);
+    }
+}
+
+main locus App {
+    params {
+        first: Receiver = Receiver { id: 1 };
+        second: Receiver = Receiver { id: 2 };
+        router: Router = Router { };
+    }
+    bus { publish Incoming; }
+    run() {
+        Incoming <- Ping { id: 2 };
+    }
+}
+
+fn main() {
+    App { };
+}

@@ -2212,6 +2212,7 @@ fn build_resolved_lowered(
         current_user_fn_ret: None,
         in_failure_handler: false,
         current_self: None,
+        retiring_assign: None,
         current_accept_interface: None,
         loops: Vec::new(),
         loops_lowered: 0,
@@ -4674,6 +4675,9 @@ pub(crate) struct Cx<'ctx, 'p> {
     /// `self.X` reads/writes lower to GEP+load/store on the struct
     /// pointer passed as the method's first arg.
     pub(crate) current_self: Option<SelfCx<'ctx>>,
+    /// The assignment [`Cx::lower_assign_retiring`] is lowering, so its
+    /// re-entry into `lower_stmt_at` lowers the store itself.
+    pub(crate) retiring_assign: Option<NodeId>,
     /// The interface an `accept(c: I)` / `release(c: I)` monomorph's body
     /// is being lowered for: the checker held the body to `I`'s contract,
     /// so a call it typed fallible through `I` keeps that contract when the
@@ -19338,11 +19342,65 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         result
     }
 
+    /// [`Cx::lower_stmt_at`]'s in-place write into a locus's list element
+    /// (`OwnedViews::retire_write`): the slot's old value, snapshotted
+    /// before the assignment, is retired into the locus's arena after it,
+    /// as far as the new value no longer reaches it (the bounded `set`'s
+    /// retire over a one-slot descriptor).
+    fn lower_assign_retiring(
+        &mut self,
+        stmt: &Stmt,
+        target: &LValue,
+        assign_id: NodeId,
+        scope: &mut Scope<'ctx>,
+    ) -> Result<BlockEnd, CodegenError> {
+        let err = |e: inkwell::builder::BuilderError| CodegenError::LlvmEmit(e.to_string());
+        let Some(cs) = self.current_self.clone() else {
+            let prev = self.retiring_assign.replace(assign_id);
+            let end = self.lower_stmt_at(stmt, scope);
+            self.retiring_assign = prev;
+            return end;
+        };
+        let (slot, ty, _, _) = self.resolve_lvalue_chain(target, scope)?;
+        let llty = self.llvm_basic_type(&ty);
+        let snap = self.alloca_in_entry(llty, "inplace.old")?;
+        let old = self.builder.build_load(llty, slot, "inplace.old.val").map_err(err)?;
+        self.builder.build_store(snap, old).map_err(err)?;
+        let prev = self.retiring_assign.replace(assign_id);
+        let end = self.lower_stmt_at(stmt, scope);
+        self.retiring_assign = prev;
+        let end = end?;
+        if matches!(end, BlockEnd::Open) {
+            let info = self.user_loci.get(&cs.locus_name).cloned().expect("the current self is a declared locus");
+            let ptr_t = self.context.ptr_type(AddressSpace::default());
+            let arena_slot = self
+                .builder
+                .build_struct_gep(info.struct_ty, cs.self_ptr, info.arena_field_idx, "inplace.arena.ptr")
+                .map_err(err)?;
+            let arena = self.builder.build_load(ptr_t, arena_slot, "inplace.arena").map_err(err)?.into_pointer_value();
+            self.emit_bounded_set_retire(arena, snap, slot, &ty)?;
+        }
+        Ok(end)
+    }
+
     fn lower_stmt_at(
         &mut self,
         stmt: &Stmt,
         scope: &mut Scope<'ctx>,
     ) -> Result<BlockEnd, CodegenError> {
+        // A write in place into an element of a locus's list, read with
+        // `at` and set back, that replaces a block the element owned: the
+        // old value is retired into the locus's arena as the write lands
+        // (`OwnedViews::retire_write`).
+        if let Stmt::Assign { target, id: assign_id, .. } = stmt {
+            if self.retiring_assign != Some(*assign_id)
+                && target.head.name != "self"
+                && !target.tail.is_empty()
+                && self.owned_views.retire_write(*assign_id)
+            {
+                return self.lower_assign_retiring(stmt, target, *assign_id, scope);
+            }
+        }
         // GH #2162: an update of a wide sum, or a wide term's `let`
         if self.wide_sums.is_some() {
             if let Some(end) = self.lower_wide_sum_stmt(stmt, scope)? {
@@ -20848,6 +20906,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // publishers mid-program. No-op on cooperative
                 // threads (TLS is null).
                 self.emit_pinned_mailbox_drain_pending()?;
+                // GH #2535: on an async_io pool's coroutine neither
+                // queue above is the worker's: park, so the worker
+                // serves what is ready before this resumes.
+                let park = self.module.get_function("lotus_yield_park").expect("lotus_yield_park declared");
+                self.builder
+                    .build_call(park, &[], "")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
                 // A failed assertion another thread raised: main tears
                 // down here (`locus/unwind.rs`).
                 self.emit_unwind_poll()?;
@@ -30758,6 +30823,35 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// without an arm does not compile. An arm whose two positions
     /// answer differently matches on `pos`; every other arm is the value
     /// position's, its value dropped by a statement.
+    /// A runtime function of `Int` and `String` arguments, answering an
+    /// `Int`, a `String` (allocated where the runtime allocates its answers,
+    /// the caller's arena) or nothing: the C side is the whole of it.
+    fn lower_c_plain(
+        &mut self,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+        c_name: &str,
+        ret: PlainRet,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+        let mut vals: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = Vec::new();
+        for a in args {
+            let (v, ty) = self.lower_expr(a, scope)?;
+            let v = if matches!(ty, CodegenTy::StringView) { self.unpack_view_if_needed(v, &ty)? } else { v };
+            vals.push(v.into());
+        }
+        let f = self.module.get_function(c_name).unwrap_or_else(|| panic!("{c_name} declared"));
+        let call = self
+            .builder
+            .build_call(f, &vals, c_name)
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        Ok(match ret {
+            PlainRet::Int => (call.try_as_basic_value().left().expect("returns i64"), CodegenTy::Int),
+            PlainRet::Str => (call.try_as_basic_value().left().expect("returns ptr"), CodegenTy::String),
+            // the caller answers nothing for it (`Ok(None)`)
+            PlainRet::Unit => (self.context.i64_type().const_zero().into(), CodegenTy::Int),
+        })
+    }
+
     fn lower_std_intrinsic(
         &mut self,
         id: IntrinsicId,
@@ -31401,6 +31495,25 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             }
             // GH #1109: the static role table's name spellings.
             Id::IoUnixUserId => self.lower_std_io_unix_name_id("user_id", args, scope),
+            // GH #2534: the in-process call slots (`lotus_rv_*`).
+            Id::ApiRvLookupRaw => self.lower_c_plain(args, scope, "lotus_rv_lookup", PlainRet::Int),
+            Id::ApiRvNameRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_name", PlainRet::Unit)?;
+                return Ok(None);
+            }
+            Id::ApiRvOpenRaw => self.lower_c_plain(args, scope, "lotus_rv_open", PlainRet::Int),
+            Id::ApiRvPutRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_put", PlainRet::Unit)?;
+                return Ok(None);
+            }
+            Id::ApiRvStartRaw => self.lower_c_plain(args, scope, "lotus_rv_start", PlainRet::Int),
+            Id::ApiRvTakeRaw => self.lower_c_plain(args, scope, "lotus_rv_take", PlainRet::Str),
+            Id::ApiRvWaitRaw => self.lower_c_plain(args, scope, "lotus_rv_wait", PlainRet::Int),
+            Id::ApiRvFrameOpenRaw => self.lower_c_plain(args, scope, "lotus_rv_frame_open", PlainRet::Int),
+            Id::ApiRvFrameCloseRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_frame_close", PlainRet::Unit)?;
+                return Ok(None);
+            }
             Id::IoUnixGroupId => self.lower_std_io_unix_name_id("group_id", args, scope),
             Id::IoUnixPeerGroupsCount => self.lower_std_io_unix_peer("groups_count", args, scope),
             Id::IoUnixPeerGroupAt => self.lower_std_io_unix_peer_group_at(args, scope),
@@ -32832,6 +32945,15 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::TsNodeStartByte
             | Id::TsNodeText
             | Id::TsParseGo
+            | Id::ApiRvLookupRaw
+            | Id::ApiRvNameRaw
+            | Id::ApiRvOpenRaw
+            | Id::ApiRvPutRaw
+            | Id::ApiRvStartRaw
+            | Id::ApiRvTakeRaw
+            | Id::ApiRvWaitRaw
+            | Id::ApiRvFrameOpenRaw
+            | Id::ApiRvFrameCloseRaw
             | Id::TsRootNode => return Err(or_over_an_infallible_row(segs, at)),
         };
         lowered.map(Some)
@@ -41848,4 +41970,12 @@ mod target_cpu_tests {
         assert_eq!(zig_cpu_spelling("neoverse-v2"), "neoverse_v2");
         assert_eq!(zig_cpu_spelling("znver4"), "znver4");
     }
+}
+
+/// What a runtime function lowered by `lower_c_plain` answers.
+#[derive(Clone, Copy)]
+enum PlainRet {
+    Int,
+    Str,
+    Unit,
 }

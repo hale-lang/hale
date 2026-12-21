@@ -543,6 +543,7 @@ fn copied_api_binding_expressions_keep_params_birth_provenance() {
         "__StdApiUnixPeer instance born outside the arrangement: owner and placement resolve at runtime",
         "__StdApiUnixPendings instance born outside the arrangement: owner and placement resolve at runtime",
         "__StdApiUnixRpc instance born outside the arrangement: owner and placement resolve at runtime",
+        "__StdApiWaitRoom instance born outside the arrangement: owner and placement resolve at runtime",
         // the TCP connection substrate the runtime carries: a listener
         // builds its consumer in birth(), on the route of its final name,
         // and the consumer its per-connection children in a body

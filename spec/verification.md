@@ -5326,11 +5326,11 @@ assume the others in a build:
   accepts, dials, handshakes and receives, the `std::http` client's
   calls, and, since they run on a helper thread while the coro is
   parked (GH #2532, `spec/runtime.md` § "File calls and name lookups
-  park too"), `io::fs::*`, `io::file::read_line` and `net::resolve` —
-  are exempt from THIS advisory (`stdlib_surface::ASYNC_IO_PARKING`,
-  enumerated from the park lowering, each entry naming its runtime
-  primitive). Everything else still warns: stdin reads and
-  `std::process::{run, wait, read_stdout, read_stderr}`. The
+  park too"), `io::fs::*`, `io::file::read_line`, `net::resolve` and, since v0.55.0,
+  `std::process::{run, run_with, wait}` and `io::stdin` reads — are exempt from THIS advisory
+  (`stdlib_surface::ASYNC_IO_PARKING`, enumerated from the park lowering,
+  each entry naming its runtime primitive). Everything else still warns.
+  The
   exemption is per-LEAF: a handler that both sleeps and blocks is
   still reported, with the witness naming the blocking leaf.
 

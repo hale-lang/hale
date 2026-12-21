@@ -682,6 +682,38 @@ message OrderRequest {
 
 ---
 
+### 6. Inside the Program (`intra_process::Rpc`)
+
+When one locus owns something that must take one request at a time (a database connection, a file) and other loci need it, serve its surface inside the program and give the others a client:
+
+```hale
+locus Server {
+    params {
+        db: Database = Database { };
+        api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "db", bound: 64, on_full: wait);
+    }
+}
+
+locus Request {
+    params { db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: "db", timeout: 2s }); }
+    run() {
+        match self.db.database_run(Work { key: 4 }) {
+            DatabaseApiDatabaseRunOutcome::Result(a) -> println(a.value),
+            DatabaseApiDatabaseRunOutcome::Refusal(r) -> println("did not run: ", r.reason),
+            DatabaseApiDatabaseRunOutcome::Lost(why) -> println("may have run: ", why),
+            _ -> println("failed"),
+        }
+    }
+}
+```
+
+- **One at a time:** the owner runs one call at a time, in the order they came. No lock to write.
+- **On the caller's own thread, the call runs inline:** when the owner and its exposure run on the caller's thread (all on `main`, or one pool), the call runs to its answer on the caller's stack, with no hand-off.
+- **Otherwise the caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
+- **`on_full: wait`:** at the bound a call waits for room instead of being refused. Only this transport has it.
+- **`timeout:`:** a call that runs out of time while it waits is refused and never runs; one that has started runs on, and the caller is told it was lost.
+- **No deadlocks:** `hale check` refuses a program whose calls could wait for one another, such as two owners asking each other, or `main` asking an exposure on `main` whose owner runs on a pool. Put a caller on an `async_io` pool, or send one of the two a topic instead. A failure handler makes no in-process call.
+
 ## Streaming Hubs (`ws::Hub` and `udp::Hub`)
 
 To stream internal bus topics to external subscribers, declare a `ws::Hub` (WebSocket) or `udp::Hub` (UDP datagrams) in `params` and bind topics to it in a `bindings { }` block:

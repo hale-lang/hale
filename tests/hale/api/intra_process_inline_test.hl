@@ -1,0 +1,81 @@
+// GH #2534 part 2: a call runs inline when its exposure and receiver run on
+// the caller's own thread. Everything here is main's: main asks, and its
+// answer is there when the call returns, with no thread between. One call
+// at a time still holds: a call made while the receiver is in a call of
+// its own waits for room, and is run when that one returns.
+
+type Work { key: Int; }
+type Answer { value: Int; seen: Int; }
+
+locus Store {
+    params { seen: Int = 0; }
+    fn run_one(w: Work) -> Answer {
+        self.seen = self.seen + 1;
+        return Answer { value: w.key * 2, seen: self.seen };
+    }
+}
+api Stored { rpc Store::run_one; }
+
+/// A receiver whose handler asks another exposure on the same thread: the
+/// inner call opens a frame of its own and runs inline inside the outer.
+locus Front {
+    params {
+        inner: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" });
+    }
+    fn twice(w: Work) -> Answer {
+        let a = match self.inner.store_run_one(w) {
+            StoredStoreRunOneOutcome::Result(r) -> r.value,
+            _ -> -1,
+        };
+        return Answer { value: a * 2, seen: 0 };
+    }
+}
+api Fronted { rpc Front::twice; }
+
+main locus App {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 1,
+            on_full: wait
+        );
+        ask: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" });
+        front: Front = Front { };
+        fapi: api::Exposure = api::serve(
+            Fronted,
+            intra_process::Rpc { },
+            as: "front",
+            bound: 1,
+            on_full: wait
+        );
+        fask: api::Client = api::client(Fronted, intra_process::Client { exposure: "front" });
+    }
+    run() {
+        let mut i = 1;
+        let mut sum = 0;
+        while i <= 100 {
+            match self.ask.store_run_one(Work { key: i }) {
+                StoredStoreRunOneOutcome::Result(a) -> {
+                    sum = sum + a.value;
+                    std::test::assert_eq_int(a.seen, i, "each call runs once, in order");
+                },
+                _ -> std::test::assert(false, "main's call to main's exposure is answered"),
+            }
+            i = i + 1;
+        }
+        std::test::assert_eq_int(sum, 10100, "every answer is the receiver's");
+        match self.fask.front_twice(Work { key: 5 }) {
+            FrontedFrontTwiceOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                20,
+                "a call made inside an inline call runs inline too",
+            ),
+            _ -> std::test::assert(false, "the nested call is answered"),
+        }
+    }
+}
+
+fn main() { App { }; }

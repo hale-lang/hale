@@ -133,6 +133,7 @@ fn a_transport_s_page_names_every_field_it_takes() {
     const WRITTEN: &[&str] = &[
         "tid", "closed", "stops", "pending", "routes", "surface", "files", "streams", "name", "kind", "rows", "expiring",
         "revised", "has_expiry", "has_revised", "address", "stopped", "offered", "admitted", "rpc", "conns", "pends",
+        "exposure",
     ];
     for (page, path, read_off) in [
         ("http::Rest", ["std", "api", "http", "Rest"], &["codec", "fallback", "hubs"][..]),
@@ -140,6 +141,7 @@ fn a_transport_s_page_names_every_field_it_takes() {
         ("mcp::Rpc", ["std", "api", "mcp", "Rpc"], &[][..]),
         ("grpc::Rpc", ["std", "api", "grpc", "Rpc"], &["codec"][..]),
         ("unix::Rpc", ["std", "api", "unix", "Rpc"], &[][..]),
+        ("intra_process::Rpc", ["std", "api", "intra_process", "Rpc"], &[][..]),
         ("ws::Hub", ["std", "api", "ws", "Hub"], &["as"][..]),
         ("udp::Hub", ["std", "api", "udp", "Hub"], &["as"][..]),
     ] {

@@ -2793,7 +2793,18 @@ fn serve_laws_of(
         // Law 5: a serve site states its queue.
         let bounded = matches!(site.option("bound"), Some(Expr::Literal(hale_syntax::ast::Literal::Int(n), _)) if *n > 0);
         let refuses = matches!(site.option("on_full"), Some(Expr::Ident(i)) if i.name == "refuse");
-        if !bounded || !refuses {
+        let intra = matches!(site.transport, Some(Expr::Struct { path, .. }) if crate::rpc_expand::is_intra_rpc(path));
+        let waits = matches!(site.option("on_full"), Some(Expr::Ident(i)) if i.name == "wait");
+        if bounded && waits && !intra {
+            diags.push(Diag::ty(
+                site.span,
+                format!(
+                    "serve of `{surface}` as `{name}`: `on_full: wait` makes a caller wait for room, and a caller \
+                     outside the program cannot be made to; write `on_full: refuse`, or serve it over \
+                     `intra_process::Rpc`"
+                ),
+            ));
+        } else if !bounded || !(refuses || (waits && intra)) {
             diags.push(Diag::ty(
                 site.span,
                 format!(
