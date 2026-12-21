@@ -1645,7 +1645,18 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         )
     };
     let (code, out, err) = verify();
-    assert_eq!(code, 0, "{out} {err}");
+    // A refused command proof is about bytes only the failing machine
+    // has. Put the image it was checked against in the report.
+    let image = if code == 0 {
+        String::new()
+    } else {
+        fs::read_to_string(dir.join("pkg/Artifact.lean"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with("def commandImage"))
+            .collect()
+    };
+    assert_eq!(code, 0, "{out} {err}\n{image}");
     let m = manifest(&dir);
     let a = &m["artifact"];
     assert_eq!(m["theorems"].as_array().unwrap().len(), n);
