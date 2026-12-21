@@ -1969,8 +1969,12 @@ proves well-foundedness of this transition for every starting input.
 The claim excludes finite stack, memory and wall-time limits.
 
 For a non-expanded body the nonblocking checker projects a graph of
-primitive local operations and explicit free-function calls. Unresolved
-dependencies and unsupported statements prevent closure. Lean checks
+primitive local operations and explicit free-function calls. At each
+read the checker requires a local binding in scope at that site. The
+callee of a direct call needs a unique resolution to the declaration
+being projected. Reading a global may evaluate its initializer, so an
+unmodeled global read prevents closure even when a previous local has
+the same spelling. Unsupported statements also prevent closure. Lean checks
 that every address reachable by any sequence of calls denotes a known
 nonblocking row. Recursive cycles are admissible here. They need a
 separate termination argument. This check gives no progress result for
@@ -2299,7 +2303,12 @@ in the destination register. A wider vector store must establish that
 its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
 constructors and the command body for up to 2048 instructions. The host
 invokes `main` on a fresh instance. An exported `_hale_start` may exist
-but has not run. A start section is refused.
+but has not run. A start section is refused. Replay collects the byte
+ranges that constructors can write across branches and nested calls.
+An overlap with the format string or input literal, including the
+terminator, prevents replay. Writes to initially zero memory leave
+those bytes unknown until overwritten by a known store. The host
+print result is opaque and must be dropped immediately.
 
 All three check the ordering of root and queue setup, eager release,
 balanced subregions, matching quarantine and deferred release of

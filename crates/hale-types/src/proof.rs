@@ -29,6 +29,7 @@ use hale_syntax::{
 pub(crate) fn derive(
     programs: &[&Program],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
+    typed: &crate::typed_bodies::TypedBodies,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
@@ -113,7 +114,7 @@ pub(crate) fn derive(
                             None
                         },
                         dependencies: if terms {
-                            progress::dependencies(f)
+                            progress::dependencies(f, typed, &evaluator.functions)
                         } else {
                             None
                         },

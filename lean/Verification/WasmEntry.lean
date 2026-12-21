@@ -109,12 +109,22 @@ private def initEntry (m : Module) (f : Nat) : Option Span := do
   let q ← localsEnd m.bytes p n
   return ⟨q,s.hi⟩
 
+-- An over-approximation of constructor stores from every traversed
+-- branch and nested call. Memory-dependent proofs must account for
+-- these writes even when the entry cost only needs the count.
+private structure InitTrace where
+  count : Nat
+  writes : List Span := []
+
+private def InitTrace.next (t : InitTrace) : InitTrace :=
+  {t with count := t.count+1}
+
 /-- The linker may insert constructors before a command export. Check
     every path of their finite, void-only call tree. Stack flags mark
     known zero addresses. Only in-bounds accesses at constant offsets
     are admitted. Blocks have no inputs or results, and br_if can only
     skip to the end of such a block with an empty residual stack. -/
-private def initCode (m : Module) (size p stop : Nat) (stack : List Bool) : Nat → Option Nat
+private def initCode (m : Module) (size p stop : Nat) (stack : List Bool) : Nat → Option InitTrace
   | 0 => none
   | fuel + 1 => do
     let b := m.bytes
@@ -122,29 +132,30 @@ private def initCode (m : Module) (size p stop : Nat) (stack : List Bool) : Nat 
     let op := byte b p
     if p+1 == stop then
       guard (op == 0x0b && stack.isEmpty)
-      return 1
+      return {count := 1}
     else if op == 0x10 then
       guard stack.isEmpty
       let (f,q) ← read b (p+1)
       let callee ← initEntry m f
-      let count ← initCode m size callee.lo callee.hi [] fuel
-      return 1 + count + (← initCode m size q stop [] fuel)
+      let inner ← initCode m size callee.lo callee.hi [] fuel
+      let tail ← initCode m size q stop [] fuel
+      return ⟨1+inner.count+tail.count,inner.writes ++ tail.writes⟩
     else if op == 0x02 || op == 0x0d then
       if op == 0x02 then guard (byte b (p+1) == 0x40 && stack.isEmpty)
       else guard (byte b (p+1) == 0 && stack.length == 1)
-      return 1 + (← initCode m size (p+2) stop [] fuel)
+      return (← initCode m size (p+2) stop [] fuel).next
     else if op == 0x0b then
       guard stack.isEmpty
-      return 1 + (← initCode m size (p+1) stop [] fuel)
+      return (← initCode m size (p+1) stop [] fuel).next
     else if op == 0x20 || op == 0x41 || op == 0x22 || op == 0x21 then
       let (v,q) ← read b (p+1)
-      if op == 0x22 then return 1 + (← initCode m size q stop stack fuel)
-      else if op == 0x21 then return 1 + (← initCode m size q stop stack.tail fuel)
-      else return 1 + (← initCode m size q stop ((op == 0x41 && v == 0) :: stack) fuel)
+      if op == 0x22 then return (← initCode m size q stop stack fuel).next
+      else if op == 0x21 then return (← initCode m size q stop stack.tail fuel).next
+      else return (← initCode m size q stop ((op == 0x41 && v == 0) :: stack) fuel).next
     else if op == 0x4b || op == 0x6a || op == 0xad then
       let n := if op == 0xad then 1 else 2
       guard (stack.length >= n)
-      return 1 + (← initCode m size (p+1) stop (false :: stack.drop n) fuel)
+      return (← initCode m size (p+1) stop (false :: stack.drop n) fuel).next
     else if [0x28,0x2d,0x36,0x37,0x3a].contains op then
       let load := op == 0x28 || op == 0x2d
       let (align,q) ← read b (p+1)
@@ -152,7 +163,9 @@ private def initCode (m : Module) (size p stop : Nat) (stack : List Bool) : Nat 
       let width := if op == 0x37 then 8 else if op == 0x2d || op == 0x3a then 1 else 4
       guard (align <= 3 && off + width <= size)
       guard (stack[if load then 0 else 1]? == some true)
-      return 1 + (← initCode m size r stop (if load then false :: stack.tail else stack.drop 2) fuel)
+      let tail ← initCode m size r stop (if load then false :: stack.tail else stack.drop 2) fuel
+      if load then return tail.next
+      return {tail.next with writes := ⟨off,off+width⟩ :: tail.writes}
     else none
 
 private def signedCmp : Nat → Option Cmp
@@ -246,7 +259,7 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
     let (init,q) ← read b (p+1)
     let boot ← initEntry m init
     let size ← memorySize b
-    let count ← initCode m size boot.lo boot.hi [] 256
+    let trace ← initCode m size boot.lo boot.hi [] 256
     let forward := (List.range arity).flatMap fun i => [0x20,i]
     guard (matchesAt b q (forward ++ [0x10]))
     let (leaf,r) ← read b (q+forward.length+1)
@@ -255,7 +268,7 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
     let (n,t) ← read b impl.lo
     guard (n == 0)
     let body ← wordCode b base arity t impl.hi [] (impl.hi - t)
-    return {body with startup := count + arity + 3}
+    return {body with startup := trace.count + arity + 3}
   else wordCode b base arity p s.hi [] (s.hi - p)
 private inductive Item where
   | receiver

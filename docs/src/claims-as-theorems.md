@@ -243,6 +243,12 @@ the argument handed to `printf` and the calls that release the receivers.
 Changing only the arguments in `main` can invalidate this proof even
 if every individual function still satisfies its claims.
 
+On Wasm the command check follows the constructors first. A constructor
+that changes `%lld` to `%llu` would change how a negative value prints.
+Lean rejects that image, even if the original data segment is intact.
+It also checks that the command drops the host print result before any
+branch can use it.
+
 On Linux x86-64, try building with `--target-cpu x86-64` and with
 `--target-cpu portable`. A baseline build can clear a stack frame in
 16-byte pieces. Lean checks the width of each write in the linked
@@ -310,6 +316,12 @@ that optimized instructions return without a host operation. The
 returns zero and that `loop_down` and `use_both` preserve negative
 inputs and return the parity of nonnegative inputs. Lean proves these
 equalities for every 64-bit input.
+
+For a boundary case, try `tests/lean/regressions/read-site.hl` with
+`--lean`. Both functions read `K`. The read inside the block refers
+to the local and qualifies for `deadlock_free`. After the block, the
+same name evaluates a global initializer that can sleep. The second
+claim remains open.
 
 In `tests/lean/verification/packed.hl`, a Boolean and four unsigned
 fields share one receiver. Look at `bits` and `byte_offset` in the

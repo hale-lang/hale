@@ -66,7 +66,9 @@ pub struct Ranking {
 /// after the function inputs, in evaluation order.
 #[derive(Clone, Debug)]
 pub struct RankedValue {
+    /// Countdown applications in evaluation order, each with its initial argument.
     pub calls: Vec<(Ranking, Term)>,
+    /// Returned word over the original inputs and the preceding countdown results.
     pub result: Term,
 }
 
@@ -74,6 +76,7 @@ pub struct RankedValue {
 pub struct Body {
     /// A countdown relation inferred from the complete control path.
     pub ranking: Option<Ranking>,
+    /// Value expression with ranked calls retained as explicit bindings.
     pub ranked_value: Option<RankedValue>,
     /// None when a body has any possibly blocking local operation.
     pub dependencies: Option<Vec<String>>,
@@ -112,15 +115,20 @@ pub struct Write {
 /// must be jointly inductive over *every* constructor and write.
 #[derive(Clone, Debug, Default)]
 pub struct Saturation {
+    /// Number of predicates proposed before inductive filtering.
     pub candidates: usize,
+    /// Count of discarded predicates at each iteration, including convergence.
     pub removed_per_round: Vec<usize>,
+    /// Jointly inductive predicates over the signed field slots.
     pub basis: Vec<Condition<usize>>,
+    /// Whether an inference budget prevented a complete fixed point.
     pub limited: bool,
 }
 
 /// Closed signed state. Each constructor contributes one initial vector.
 #[derive(Clone, Debug)]
 pub struct StateMachine {
+    /// Inferred facts and convergence information for the signed projection.
     pub saturation: Saturation,
     /// Signed fields in declaration order. Resolve the corresponding
     /// byte offsets from Facts.layouts at the actual pointer width.
@@ -153,12 +161,17 @@ pub struct Ledger {
 /// may refer only to earlier slots. A commit appends all fields at once.
 #[derive(Clone, Debug, Default)]
 pub struct Command {
+    /// Canonical name of the command's eager entry locus.
     pub root: String,
+    /// Locus names in private receiver construction order.
     pub owners: Vec<String>,
+    /// Initializers and computed values in evaluation order.
     pub slots: Vec<Term>,
     /// Final slots in receiver creation order, then field declaration order.
     pub receivers: Vec<Vec<usize>>,
+    /// Number of modeled method commits before printing.
     pub commits: usize,
+    /// The print operation selected by the final statement.
     pub output: Print,
 }
 
@@ -195,6 +208,7 @@ impl TextOp {
 pub struct Facts {
     /// Unary string primitives in evaluation order.
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
+    /// Complete command projection when every statement is supported.
     pub command: Option<Command>,
     /// Integer literals of explicit message fields, by publication site.
     pub published:

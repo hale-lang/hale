@@ -1,0 +1,30 @@
+fn settle() -> Int {
+    std::time::sleep(1s);
+    return 0;
+}
+
+const K: Int = settle();
+
+fn later() -> Int {
+    { let K = 0; }
+    return K;
+}
+
+fn local_read() -> Int {
+    {
+        let K = 0;
+        return K;
+    }
+}
+
+group after_scope = { later };
+group inside_scope = { local_read };
+
+main locus Demo {
+    claims {
+        delayed: require deadlock_free(all after_scope);
+        local_only: require deadlock_free(all inside_scope);
+    }
+}
+
+fn main() { Demo { }; }

@@ -112,7 +112,12 @@ pub(crate) fn options_fingerprint(o: &BuildOptions) -> String {
     // recording `hale run` could make) keeps the identity it
     // carries.
     if !o.proof_roots.is_empty() {
-        fp.push_str(&format!(";proof_roots={:?}", o.proof_roots));
+        // In canonical order, frame every symbol by its UTF-8 byte length.
+        // A symbol may itself contain a separator.
+        fp.push_str(&format!(";proof_roots={}", o.proof_roots.len()));
+        for name in &o.proof_roots {
+            fp.push_str(&format!(":{}:{}", name.len(), name));
+        }
     }
     if !o.link_libs.is_empty() {
         fp.push_str(&format!(";link={}", o.link_libs.join(",")));
@@ -327,6 +332,17 @@ mod tests {
         assert!(moved(&|o| o.target = hale_codegen::CompileTarget::Wasm32), "the target");
         assert!(moved(&|o| o.dev_profile = true), "dev");
         assert!(moved(&|o| o.link_libs.push("m".into())), "a link library");
+    }
+
+    #[test]
+    fn proof_roots_have_stable_boundaries() {
+        let mut o = base();
+        let plain = options_fingerprint(&o);
+        o.proof_roots = vec!["a::b".into(), "é".into()];
+        let pair = options_fingerprint(&o);
+        assert_eq!(pair, format!("{plain};proof_roots=2:4:a::b:2:é"));
+        o.proof_roots = vec!["a::b:2:é".into()];
+        assert_ne!(options_fingerprint(&o), pair);
     }
 
     /// The dispatch plan's own frame moves the execution identity, with

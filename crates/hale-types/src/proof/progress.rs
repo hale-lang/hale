@@ -2,6 +2,7 @@
 //! when no finite, expanded value term is available.
 use super::{Evidence, Refusal};
 use crate::listener_window::{visit_block, Visited};
+use crate::typed_bodies::{TypedBodies, READ_BINDING};
 use hale_model::proof::{Facts, Ranking};
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,19 +116,27 @@ pub(super) fn ranking(f: &FnDecl) -> Option<Ranking> {
 
 /// Admit only local operations over primitive words and direct calls.
 /// Never infer an absence of waiting from an empty or incomplete effect row.
-pub(super) fn dependencies(f: &FnDecl) -> Option<Vec<String>> {
+pub(super) fn dependencies(
+    f: &FnDecl,
+    typed: &TypedBodies,
+    functions: &BTreeMap<&str, &FnDecl>,
+) -> Option<Vec<String>> {
     super::signature(f).ok()?;
     if !f.decorators.is_empty() || f.rpc.is_some() {
         return None;
     }
     let mut ok = true;
     let mut edges = BTreeSet::new();
-    let mut names = BTreeSet::new();
-    let mut locals: BTreeSet<_> = f.params.iter().map(|p| p.name.name.as_str()).collect();
+    // Free function bodies are evaluated outside an argument-default
+    // path. Only the exact callee node is accounted for by a CallRow.
+    // Every other read needs an unambiguous local binding at that site.
+    let mut callees = BTreeSet::new();
     visit_block(&f.body, &mut |item| match item {
         Visited::Expr(e) => match e {
             Expr::Ident(id) => {
-                names.insert(id.name.as_str());
+                if !callees.remove(&id.id.0) && typed.reads(id.id, &[]) != Some(READ_BINDING) {
+                    ok = false;
+                }
             }
             Expr::Literal(Literal::Int(_) | Literal::Bool(_), _) => {}
             Expr::Unary {
@@ -149,8 +158,21 @@ pub(super) fn dependencies(f: &FnDecl) -> Option<Vec<String>> {
                     | BinOp::GtEq,
                 ..
             } => {}
-            Expr::Call { callee, .. } => {
+            Expr::Call {
+                callee, id: call, ..
+            } => {
                 if let Expr::Ident(id) = callee.as_ref() {
+                    let target = functions.get(id.name.as_str());
+                    let sites = typed.omitted_args().calls_at(call.0, &[]);
+                    ok &= target.is_some_and(|decl| {
+                        sites.is_some_and(|rows| {
+                            rows.len() == 1
+                                && rows
+                                    .iter()
+                                    .all(|r| r.callee == Some(decl.id.0) && r.from.is_none())
+                        })
+                    });
+                    callees.insert(id.id.0);
                     edges.insert(id.name.clone());
                 } else {
                     ok = false
@@ -160,12 +182,9 @@ pub(super) fn dependencies(f: &FnDecl) -> Option<Vec<String>> {
         },
         Visited::Stmt(stmt) => match stmt {
             Stmt::Let {
-                name,
                 ty: None | Some(TypeExpr::Primitive(PrimType::Int, _)),
                 ..
-            } => {
-                locals.insert(&name.name);
-            }
+            } => {}
             Stmt::Assign {
                 target,
                 op: AssignOp::Eq | AssignOp::PlusEq | AssignOp::MinusEq | AssignOp::StarEq,
@@ -182,12 +201,7 @@ pub(super) fn dependencies(f: &FnDecl) -> Option<Vec<String>> {
         Visited::OrWait => ok = false,
         _ => {}
     });
-    if !ok
-        || names
-            .iter()
-            .any(|s| !locals.contains(s) && !edges.contains(*s))
-        || edges.iter().any(|s| locals.contains(s.as_str()))
-    {
+    if !ok || !callees.is_empty() {
         return None;
     }
     Some(edges.into_iter().collect())

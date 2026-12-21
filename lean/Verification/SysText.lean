@@ -26,7 +26,7 @@ private def sysRun (im : Image) (roles : List (Nat × HaleText.Service)) :
 def sys (pc n code : Nat) (roles : List (Nat × HaleText.Service)) :=
   let im : Image := ⟨pc,n,code,[],[],[],[],[],0,0,[]⟩
   sysRun im roles 256
-    {pc,world := {memory := [⟨stack-8,8,saved 16⟩]},
+    {pc,world := {memory := [⟨stack-8,8,some (saved 16)⟩]},
      regs := [(7,parent),(6,input),(4,stack-8)] ++ Sys.preserved.map (fun r => (r,saved r))} {}
 
 end HaleText

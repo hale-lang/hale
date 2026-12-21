@@ -11,6 +11,7 @@ private structure Driver where
   limit : Nat
   layout : HaleCommand.Layout
   calls : List (Nat × Service × Nat)
+  writes : List Span
 
 private structure Frame where
   world : World
@@ -46,6 +47,11 @@ private def resolveCalls (m : Module) (line : Bool) (names : List (List Nat × S
       result := (f,k,xs.length) :: result
   return result
 
+private def Driver.literal (d : Driver) (p : Nat) (bytes : List Nat) : Option Unit := do
+  guard (p+bytes.length ≤ d.limit)
+  guard (d.writes.all fun s => p+bytes.length ≤ s.lo || s.hi ≤ p)
+  literalData d.module.bytes p bytes
+
 private def runtimeCall (d : Driver) (s : Frame) (f : Nat) : Option Frame := do
   let some (_,k,n) := d.calls.find? (fun r => r.1 == f) | none
   guard (n ≤ s.stack.length)
@@ -53,8 +59,8 @@ private def runtimeCall (d : Driver) (s : Frame) (f : Nat) : Option Frame := do
   let rest := s.stack.drop n
   if k == .print then
     let [fmt,p] := args | none
-    literalData d.module.bytes fmt [37,108,108,100,10,0]
-    guard (fmt+6 ≤ d.limit && p%8 == 0)
+    d.literal fmt [37,108,108,100,10,0]
+    guard (p%8 == 0)
     let x ← HaleCommand.load p 8 s.world.memory
     let w ← s.world.observe 4 x d.layout
     -- The host's value is discarded. Refuse uses of that value.
@@ -66,8 +72,7 @@ private def runtimeCall (d : Driver) (s : Frame) (f : Nat) : Option Frame := do
   let args ← if s.world.firstTextArg k then do
     let [p] := args | none
     let input ← s.world.literal
-    guard (p+input.length < d.limit)
-    literalData d.module.bytes p ((input.map BitVec.toNat) ++ [0])
+    d.literal p ((input.map BitVec.toNat) ++ [0])
     pure [HaleText.input]
   else pure args
   let (w,r) ← service s.world 4 k args
@@ -94,6 +99,9 @@ private def decodeArg (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   else none
 
 private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
+  -- The imported print result is opaque. Reject any consumption
+  -- other than an immediate drop, including a branch condition.
+  if s.stack.head? == some (queue+10000) then guard (op == 26)
   if op == 2 then
     guard (s.stack.isEmpty && a == 64)
     return {s with depth := s.depth+1, skip := if s.skip == 0 then 0 else s.skip+1}
@@ -113,7 +121,6 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
   if op == 65 || op == 66 then return {s with stack := a :: s.stack}
   let v::rest := s.stack | none
   if op == 26 then return {s with stack := rest}
-  guard (v != queue+10000)
   if op == 33 || op == 34 then
     guard (a < s.locals.length)
     return {s with locals := s.locals.set a v, stack := if op == 33 then rest else s.stack}
@@ -123,7 +130,9 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
       guard (v < d.top && v%16 == 0 && s.world.memory.isEmpty)
       -- Only the static guard slots below the allocated frame start
       -- clear. Every stack read needs a preceding write.
-      return {s with sp := v, stack := rest, world := s.world.write d.limit (v-d.limit) 0}
+      let base := s.world.write d.limit (v-d.limit) 0
+      let dirty := d.writes.map fun r => HaleCommand.Cell.mk r.lo (r.hi-r.lo) none
+      return {s with sp := v, stack := rest, world := {base with memory := dirty ++ base.memory}}
     guard (v == d.top && s.world.phase == .finished)
     return {s with sp := v, stack := rest}
   if op == 69 || op == 80 then return {s with stack := (if v == 0 then 1 else 0)::rest}
@@ -205,7 +214,7 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let (ctor,q) ← read b p
   let init ← initEntry m ctor
   let size ← memorySize b
-  let _ ← initCode m size init.lo init.hi [] 256
+  let boot ← initCode m size init.lo init.hi [] 256
   let q ← expect b q [32,0,32,1,16]
   let (main,r) ← read b q
   guard (byte b r == 11 && r+1 == wrapper.hi)
@@ -221,7 +230,7 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let limit ← staticLimit b
   guard (limit ≤ top)
   let calls ← resolveCalls m literal.isSome names
-  let d := Driver.mk m top limit layout calls
+  let d := Driver.mk m top limit layout calls boot.writes
   let world : World := {literal}
   runCommand d (p+1) body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
 

@@ -1,3 +1,5 @@
+#[path = "verification/commands.rs"]
+mod commands;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -16,6 +18,26 @@ fn fixture(which: &str, tag: &str) -> PathBuf {
 
 fn manifest(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn deadlock_freedom_follows_the_binding_at_the_read() {
+    let dir = scratch("deadlock-read-site");
+    fs::copy(
+        repo().join("tests/lean/regressions/read-site.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 1);
+    assert_eq!(m["not_emitted"][0]["ordinal"], 0);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 1);
+    assert_eq!(m["theorems"][0]["ordinal"], 1);
+    assert!(fs::read_to_string(dir.join("pkg/Proofs.lean"))
+        .unwrap()
+        .contains("theorem c_1 "));
 }
 
 #[test]

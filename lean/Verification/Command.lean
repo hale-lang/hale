@@ -30,7 +30,7 @@ def handle (i : Nat) := queue + 2 + i
 structure Cell where
   address : Nat
   width : Nat
-  value : Nat
+  value : Option Nat
   deriving Repr
 
 abbrev Store := List Cell
@@ -38,11 +38,13 @@ abbrev Store := List Cell
 def load (p n : Nat) : Store → Option Nat
   | [] => none
   | c :: rest => do
-    if c.address == p && n == c.width then return c.value
-    if p+n ≤ c.address || c.address+c.width ≤ p then load p n rest
-    else if c.address ≤ p && p+n ≤ c.address+c.width && c.value < queue then
-      return (c.value >>> (8*(p-c.address))) % (2^(8*n))
-    else none
+    if p+n ≤ c.address || c.address+c.width ≤ p then return ← load p n rest
+    -- An unknown constructor write masks every intersecting read until
+    -- a newer known store completely supplies the requested bytes.
+    let v ← c.value
+    if c.address == p && n == c.width then return v
+    guard (c.address ≤ p && p+n ≤ c.address+c.width && v < queue)
+    return (v >>> (8*(p-c.address))) % (2^(8*n))
 
 inductive Phase where
   | fresh | environment | root | pending | installed | ready | printed
@@ -63,10 +65,10 @@ structure World where
   deriving Repr
 
 def World.write (s : World) (p n v : Nat) :=
-  {s with memory := ⟨p,n,v⟩ :: s.memory}
+  {s with memory := ⟨p,n,some v⟩ :: s.memory}
 
 def World.receiver (s : World) (width i : Nat) : Option Nat := do
-  let c ← s.memory.find? (fun c => c.value == handle (i+1) && c.width == width)
+  let c ← s.memory.find? (fun c => c.value == some (handle (i+1)) && c.width == width)
   guard (load c.address width s.memory == some (handle (i+1)))
   return c.address
 
