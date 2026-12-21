@@ -922,9 +922,28 @@ boundaries, § Receiver failure and generations). What differs is below.
 source a surface whose rows write `requires` needs, as over the Unix
 transport; the compiler adds its `name`, the exposure's `as:`. A call's
 caller is the principal `{mode: "intra_process", name: <as>}`. The
-exposure runs where its holder runs, as every exposure does, and a call is
-handed to it over the bus. A call's payload and its answer's body are the
-Unix transport's JSON, carried in memory.
+exposure runs where its holder runs, as every exposure does. A call's
+payload and its answer's body are the Unix transport's JSON, carried in
+memory.
+
+**A call** is the bus's: the caller's ingress to the exposure, the
+exposure's hand-off to a receiver, the receiver's answer back. A hop whose
+subscriber runs on the thread making it is not queued; it runs there, in
+order, as a drain runs a cell, one handler after another and none inside
+another:
+
+| the exposure and the receiver it hands the call to | the call |
+|---|---|
+| on the caller's thread | runs inline: admission, the handler and the answer on the caller's stack, before the call returns; the caller never waits |
+| the exposure on the caller's thread, the receiver elsewhere | is handed to the receiver; the caller waits |
+| elsewhere | is handed to the exposure, which runs a receiver on its own thread inline; the caller waits |
+
+A call that finds the receiver in a call already (one that parked, on an
+`async_io` pool) waits its turn as any other: one call per receiver at a
+time holds whoever asks. On an `async_io` pool an inline call runs in its
+caller's coroutine, and a handler that parks parks that coroutine. A call
+to a receiver on the exposure's own thread is never queued behind one, so
+on a thread that stops, nothing such a call needs is ever left unrun.
 
 **The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
 the `as:` of an exposure the program serves over `intra_process::Rpc`, a
@@ -934,8 +953,9 @@ an exposure the program does not serve so is refused: "client of
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
 
-**Waiting.** A caller waits for its answer as a `recv` does: it parks its
-coroutine on an `async_io` pool and holds its thread anywhere else. The
+**Waiting.** A caller whose call is not inline waits for its answer as a
+`recv` does: it parks its coroutine on an `async_io` pool and holds its
+thread anywhere else. The
 answer wakes it, never a timer. A caller that holds its thread runs the
 failures other threads post to it while it waits, as the runtime's other
 waits do (spec/runtime.md), so an owner that asks its own child, and
@@ -979,10 +999,10 @@ which:
 and waits keeps what it holds until it is answered: the exposure and the
 receiver whose handler it runs in, and its thread when that thread waits
 by stopping (main, a pinned thread, a classic pool; a caller on an
-`async_io` pool parks and holds none). A call needs the exposure it names,
-every receiver the exposure binds, and the stopping threads the exposure
-and its receivers run on, the caller's own included, since a call is
-handed over and never runs inline. `hale check` orders everything held
+`async_io` pool parks and holds none). A call needs the exposure it names
+and every receiver the exposure binds, and, unless it runs inline (the
+exposure and its receivers all on the caller's thread), the stopping
+threads they run on, the caller's own included. `hale check` orders everything held
 before everything needed, over every place a client is called (the call
 graph, an interface call reaching every body of the name, lifecycle hooks
 included) and every thread placement puts its locus on, and refuses an
@@ -990,9 +1010,15 @@ order with a ring, naming each step: "in-process calls can wait for each
 other: \`App::run\` holds main while it asks \`stored\`, which needs main.
 …". Refused, for example:
 
-- main's `run()` asks an exposure that runs on main;
+- main's `run()` asks an exposure on main whose receiver runs on a pool
+  (its answer comes back through main's queue, which main, waiting, does
+  not run);
 - `orders` asks `stock`, and `stock` asks `orders`, whoever started either;
-- a handler on a classic pool asks an exposure whose receiver runs there.
+- a receiver's handler asks the exposure that binds it.
+
+Allowed: main asking an exposure on main, its receivers main's (inline), and
+a handler on a classic pool asking an exposure that runs there with its
+receivers (inline).
 
 It is judged over every path, so a program whose calls would never in fact
 overlap is refused as well. Failure handling is kept out of every ring by a
@@ -4322,8 +4348,10 @@ values).
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): a call made on its receiver's own thread running inline, the
-  exposure placed with its receivers, an `api::Address` a client is handed
+  PR #2536): the exposure placed with its receivers (it runs with its
+  holder: a holder on main and receivers on a pool hand every call to the
+  pool), a request passed by reference on an inline call (it crosses as
+  JSON today), an `api::Address` a client is handed
   in place of a name, a list of receivers of one type, outcomes as a set
   a `seam` can route, and a claim following a call through to the handler
   it reaches (until then a claim sees the class `client(<Surface>)` and

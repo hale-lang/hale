@@ -3439,6 +3439,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             self.module.add_function("lotus_rv_take", p.fn_type(&[i64t.into()], false), None);
             self.module.add_function("lotus_rv_name", v.fn_type(&[p.into(), i64t.into()], false), None);
             self.module.add_function("lotus_rv_lookup", i64t.fn_type(&[p.into()], false), None);
+            self.module.add_function("lotus_rv_frame_open", i64t.fn_type(&[i64t.into()], false), None);
+            self.module.add_function("lotus_rv_frame_close", v.fn_type(&[i64t.into()], false), None);
         }
         for name in ["lotus_unix_user_id", "lotus_unix_group_id"] {
             self.module.add_function(name, name_id_ty, None);

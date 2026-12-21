@@ -894,3 +894,54 @@ fn a_stop_in_its_grace_finishes_when_the_process_ends() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!prog.dir.join("alive").exists(), "the TERM-ignoring descendant outlived the program");
 }
+
+/// #2546 review: a call run inline on its caller's coroutine, its handler
+/// parked untimed (a UDP receive no one sends to) when the program ends.
+/// The pool abandons the coroutine; what its inline frame owned (the
+/// running cell's payload, the hold the receiver's replaced, the cells
+/// still kept) is released with it: the program ends, with nothing leaked
+/// or read after free (LeakSanitizer is Linux's).
+#[test]
+fn an_inline_call_abandoned_parked_releases_its_frame_under_asan() {
+    let src = r#"
+        type Work { key: Int; }
+        type Answer { value: Int; }
+        locus Store {
+            fn run_one(w: Work) -> Answer {
+                let u = std::io::udp::bind("127.0.0.1", 0) or -1;
+                let d = std::io::udp::recv_with_source(u, 64) or b"";
+                return Answer { value: w.key };
+            }
+        }
+        api Stored { rpc Store::run_one; }
+        locus Server {
+            params {
+                store: Store = Store { };
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 4, on_full: wait);
+            }
+        }
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus Asker {
+            params { db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" }); }
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { let o = self.db.store_run_one(Work { key: 1 }); println("answered"); }
+        }
+        main locus App {
+            params { server: Server = Server { }; a: Asker = Asker { }; }
+            placement {
+                server: cooperative(pool = db) where async_io;
+                a: cooperative(pool = db) where async_io;
+            }
+            bus { publish Start; }
+            run() { Start <- Go { n: 0 }; std::time::sleep(100ms); println("main done"); }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_inline_abandoned_asan", true);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "main done");
+    let err = run.stderr();
+    assert!(!err.contains("Sanitizer"), "{err}");
+    run.ends_well();
+}

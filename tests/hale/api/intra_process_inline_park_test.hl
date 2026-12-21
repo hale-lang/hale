@@ -1,0 +1,114 @@
+// GH #2534 part 2 (#2546 review): two inline calls on one async_io pool,
+// to two exposures with receivers of their own, each parked in its
+// handler, resumed in both orders. Each coroutine keeps its own running
+// hold across its parks: both calls are answered and, the program ending,
+// both receivers are torn down (a hold released for the wrong one would
+// leave the other held, and teardown waiting for it).
+
+type Work { key: Int; ms: Int; }
+type Answer { value: Int; }
+
+locus StoreA {
+    fn run_one(w: Work) -> Answer {
+        std::time::sleep(w.ms * 1ms);
+        return Answer { value: w.key + 100 };
+    }
+}
+locus StoreB {
+    fn run_one(w: Work) -> Answer {
+        std::time::sleep(w.ms * 1ms);
+        return Answer { value: w.key + 200 };
+    }
+}
+api StoredA { rpc StoreA::run_one; }
+api StoredB { rpc StoreB::run_one; }
+
+locus Server {
+    params {
+        a: StoreA = StoreA { };
+        b: StoreB = StoreB { };
+        ea: api::Exposure = api::serve(
+            StoredA,
+            intra_process::Rpc { },
+            as: "a",
+            bound: 4,
+            on_full: wait
+        );
+        eb: api::Exposure = api::serve(
+            StoredB,
+            intra_process::Rpc { },
+            as: "b",
+            bound: 4,
+            on_full: wait
+        );
+    }
+}
+
+type Go { key: Int; ms: Int; }
+topic AskA { payload: Go; subject: "ask.a"; }
+topic AskB { payload: Go; subject: "ask.b"; }
+type Seen { key: Int; value: Int; }
+topic Done { payload: Seen; subject: "done"; }
+
+locus Asker {
+    params {
+        ca: api::Client = api::client(
+            StoredA,
+            intra_process::Client { exposure: "a", timeout: 2s },
+        );
+        cb: api::Client = api::client(
+            StoredB,
+            intra_process::Client { exposure: "b", timeout: 2s },
+        );
+    }
+    bus { subscribe AskA as on_a; subscribe AskB as on_b; publish Done; }
+    fn on_a(g: Go) {
+        let v = match self.ca.store_a_run_one(Work { key: g.key, ms: g.ms }) {
+            StoredAStoreARunOneOutcome::Result(r) -> r.value,
+            _ -> -1,
+        };
+        Done <- Seen { key: g.key, value: v };
+    }
+    fn on_b(g: Go) {
+        let v = match self.cb.store_b_run_one(Work { key: g.key, ms: g.ms }) {
+            StoredBStoreBRunOneOutcome::Result(r) -> r.value,
+            _ -> -1,
+        };
+        Done <- Seen { key: g.key, value: v };
+    }
+}
+
+locus Log {
+    params { got: [Int; 4] = [0, 0, 0, 0]; n: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(s: Seen) {
+        if s.key >= 0 && s.key < 4 { self.got[s.key] = s.value; }
+        self.n = self.n + 1;
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; asker: Asker = Asker { }; log: Log = Log { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = db) where async_io;
+        log: cooperative(pool = side) where async_io;
+    }
+    bus { publish AskA; publish AskB; }
+    run() {
+        // A enters first and wakes first; then B enters first and wakes first
+        AskA <- Go { key: 0, ms: 40 };
+        AskB <- Go { key: 1, ms: 120 };
+        std::time::sleep(250ms);
+        AskB <- Go { key: 2, ms: 40 };
+        AskA <- Go { key: 3, ms: 120 };
+        let mut i = 0;
+        while i < 300 && self.log.n < 4 { std::time::sleep(10ms); i = i + 1; }
+        std::test::assert_eq_int(self.log.got[0], 100, "A, which woke first");
+        std::test::assert_eq_int(self.log.got[1], 201, "B, which woke second");
+        std::test::assert_eq_int(self.log.got[2], 202, "B, which woke first");
+        std::test::assert_eq_int(self.log.got[3], 103, "A, which woke second");
+    }
+}
+
+fn main() { App { }; }

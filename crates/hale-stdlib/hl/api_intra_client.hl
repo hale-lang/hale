@@ -47,11 +47,16 @@ locus __StdApiIntraClient {
                 reason: "the runtime has no slot or pipe for the call; it was not sent and did not run",
             };
         }
+        // an inline frame: when the exposure, and the receiver it hands the
+        // call to, run on this thread, the call runs here, to its answer,
+        // as the frame closes; anywhere else its cells are queued as ever
+        let f = std::api::__rv_frame_open(1);
         __ApiRpcIngressT <- __StdApiRpcIngress {
             exposure: id,
             correlation: c,
             raw: std::bytes::from_string("call\t" + member + "\t" + digest + "\t" + payload),
         };
+        std::api::__rv_frame_close(f);
         let w = std::api::__rv_wait(c);
         if w == 1 {
             return __StdApiClientRaw {
