@@ -153,6 +153,14 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+  A bare member must name a locus or free function of the seed
+  declaring the group. Its files share a namespace. An importer
+  cannot supply a missing member, even for a group marked
+  `may_be_empty` or one with other valid members. The same rule
+  applies to groups a policy seed declares. A constitution can
+  leave a group for the adopter to declare (§ Groups are not implied).
+  Inside a member list or an exclusion, `program` names an ordinary
+  declaration. As a group operand it names the built-in group.
 - **A group may be a set difference** (F.69, GH #2223): `group g =
   base except { … };`, where the base is the built-in `program` or a
   declared group that is itself no difference, and each exclusion is a
