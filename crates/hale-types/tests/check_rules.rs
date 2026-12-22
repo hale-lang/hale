@@ -3506,6 +3506,10 @@ fn main() {{ App {{ }}; }}
              seam ask(w: Work) -> Int { w -> self.prepare -> self.db.store_run_one -> self.reply -> self.finish; }",
         );
         assert_eq!(errors(&routed), Vec::<String>::new(), "a failure of `Answer` goes to `finish`");
+        // (#2579 review) a failure that is the whole outcome goes to the
+        // method that takes the outcome whole
+        let whole = routed.replace("fallible(Answer) { return w; }", "fallible(StoredStoreRunOneOutcome) { return w; }");
+        assert_eq!(errors(&whole), Vec::<String>::new(), "a failure of the outcome goes to `handle`");
     }
 
     #[test]

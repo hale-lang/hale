@@ -744,12 +744,17 @@ impl Gen<'_, '_> {
                 Hop::Method(m) => m.decl.params.len() == 1 && self.index.covers(&self.index.key(&m.decl.params[0].ty), e),
                 // every member of the failure (a set's, or itself) has an
                 // eater there
-                Hop::Locus { methods, .. } => self.index.members(e).iter().all(|got| {
-                    methods.iter().any(|m| {
-                        let want = self.index.key(&m.decl.params[0].ty);
-                        self.index.outcome(&want).is_none() && self.index.eats(&want, got)
-                    })
-                }),
+                // a method that takes the failure whole, as dispatch reads
+                // one (an outcome), or an eater of each of its members
+                Hop::Locus { methods, .. } => {
+                    methods.iter().any(|m| self.index.outcome(e).is_some() && self.index.key(&m.decl.params[0].ty) == e)
+                        || self.index.members(e).iter().all(|got| {
+                            methods.iter().any(|m| {
+                                let want = self.index.key(&m.decl.params[0].ty);
+                                self.index.outcome(&want).is_none() && self.index.eats(&want, got)
+                            })
+                        })
+                }
             };
             if takes {
                 let mut s = String::new();
