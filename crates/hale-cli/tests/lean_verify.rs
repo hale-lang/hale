@@ -13,6 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "lean_verify/repetition.rs"]
+mod repetition;
+
 fn hale() -> Command {
     Command::new(env!("CARGO_BIN_EXE_hale"))
 }

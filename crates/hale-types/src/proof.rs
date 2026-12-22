@@ -6,6 +6,7 @@ mod decide;
 mod execute;
 pub mod formula;
 mod history;
+pub mod method;
 mod progress;
 mod saturate;
 mod state;

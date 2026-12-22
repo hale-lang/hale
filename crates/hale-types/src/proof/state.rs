@@ -201,74 +201,9 @@ impl<'a> Sites<'a> {
             let mut snapshot: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
             let mut budget = 16384usize;
             for stmt in &f.body.stmts {
-                // A skipped write is the identity step. This keeps both
-                // paths in the relation even if LLVM selects a value.
-                let (guard, stmt, other) = if let Stmt::If(branch) = stmt {
-                    let [write] = &branch.then_block.stmts[..] else {
-                        return Err("expected one guarded field assignment");
-                    };
-                    if branch.then_block.tail.is_some() {
-                        return Err("unsupported state continuation");
-                    }
-                    let other = match branch.else_block.as_deref() {
-                        None => None,
-                        Some(ElseBranch::Else(b)) if b.tail.is_none() && b.stmts.len() == 1 => {
-                            Some(&b.stmts[0])
-                        }
-                        _ => return Err("expected one alternative field assignment"),
-                    };
-                    (Some(eval.condition(&branch.cond, &scope)?), write, other)
-                } else {
-                    (None, stmt, None)
-                };
-                let Stmt::Assign {
-                    target, op, value, ..
-                } = stmt
-                else {
-                    return Err("unmodeled state transition");
-                };
-                let [LValueSeg::Field(field)] = &target.tail[..] else {
-                    return Err("expected a single field write");
-                };
-                if target.head.name != "self" {
-                    return Err("expected a self write");
-                }
-                if framed.contains_key(&field.name) {
-                    return Err("a method writes a field outside the signed projection");
-                }
-                let i = fields
-                    .iter()
-                    .position(|s| s == &field.name)
-                    .ok_or("unknown field")?;
-                let mut assign = |op: &AssignOp, value: &Expr| {
-                    let rhs = eval.expression(value, &scope)?;
-                    let prior = Box::new(Term::Arg(i));
-                    Ok(match op {
-                        AssignOp::Eq => rhs,
-                        AssignOp::PlusEq => Term::Add(prior, rhs.into()),
-                        AssignOp::MinusEq => Term::Sub(prior, rhs.into()),
-                        AssignOp::StarEq => Term::Mul(prior, rhs.into()),
-                        _ => return Err("unsupported update operator"),
-                    })
-                };
-                let yes = assign(op, value)?;
+                let (i, value) = assignment(stmt, eval, &scope, &fields, &framed)?;
                 let mut after: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
-                after[i] = if let Some(p) = guard {
-                    let no = match other {
-                        None => Term::Arg(i),
-                        Some(Stmt::Assign {
-                            target, op, value, ..
-                        }) if target.head.name == "self"
-                            && matches!(&target.tail[..],[LValueSeg::Field(g)] if g.name==field.name) =>
-                        {
-                            assign(op, value)?
-                        }
-                        _ => return Err("both branches must assign the same receiver field"),
-                    };
-                    Term::If(p.into(), yes.into(), no.into())
-                } else {
-                    yes
-                };
+                after[i] = value;
                 // Local assignments compose in source order. Keep the per-write
                 // rows too, since state claims must hold at each visible write.
                 let next = after[i].bind(&mut |x| {
@@ -303,6 +238,84 @@ impl<'a> Sites<'a> {
             writes,
         })
     }
+}
+
+/// One direct or guarded receiver write, expressed in its pre-state.
+pub(super) fn assignment(
+    stmt: &Stmt,
+    eval: &mut Evaluator<'_>,
+    scope: &BTreeMap<String, Term>,
+    fields: &[String],
+    framed: &BTreeMap<String, (u32, u64)>,
+) -> Result<(usize, Term), &'static str> {
+    // A skipped write is the identity step. This keeps both
+    // paths in the relation even if LLVM selects a value.
+    let (guard, stmt, other) = if let Stmt::If(branch) = stmt {
+        let [write] = &branch.then_block.stmts[..] else {
+            return Err("expected one guarded field assignment");
+        };
+        if branch.then_block.tail.is_some() {
+            return Err("unsupported state continuation");
+        }
+        let other = match branch.else_block.as_deref() {
+            None => None,
+            Some(ElseBranch::Else(b)) if b.tail.is_none() && b.stmts.len() == 1 => {
+                Some(&b.stmts[0])
+            }
+            _ => return Err("expected one alternative field assignment"),
+        };
+        (Some(eval.condition(&branch.cond, scope)?), write, other)
+    } else {
+        (None, stmt, None)
+    };
+    let Stmt::Assign {
+        target, op, value, ..
+    } = stmt
+    else {
+        return Err("unmodeled state transition");
+    };
+    let [LValueSeg::Field(field)] = &target.tail[..] else {
+        return Err("expected a single field write");
+    };
+    if target.head.name != "self" {
+        return Err("expected a self write");
+    }
+    if framed.contains_key(&field.name) {
+        return Err("a method writes a field outside the signed projection");
+    }
+    let i = fields
+        .iter()
+        .position(|s| s == &field.name)
+        .ok_or("unknown field")?;
+    let mut assign = |op: &AssignOp, value: &Expr| {
+        let rhs = eval.expression(value, scope)?;
+        let prior = Box::new(Term::Arg(i));
+        Ok(match op {
+            AssignOp::Eq => rhs,
+            AssignOp::PlusEq => Term::Add(prior, rhs.into()),
+            AssignOp::MinusEq => Term::Sub(prior, rhs.into()),
+            AssignOp::StarEq => Term::Mul(prior, rhs.into()),
+            _ => return Err("unsupported update operator"),
+        })
+    };
+    let yes = assign(op, value)?;
+    let value = if let Some(p) = guard {
+        let no = match other {
+            None => Term::Arg(i),
+            Some(Stmt::Assign {
+                target, op, value, ..
+            }) if target.head.name == "self"
+                && matches!(&target.tail[..],[LValueSeg::Field(g)] if g.name==field.name) =>
+            {
+                assign(op, value)?
+            }
+            _ => return Err("both branches must assign the same receiver field"),
+        };
+        Term::If(p.into(), yes.into(), no.into())
+    } else {
+        yes
+    };
+    Ok((i, value))
 }
 
 pub(super) fn machine(

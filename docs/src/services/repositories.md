@@ -63,6 +63,37 @@ Every `@repo(T)` locus must implement the four standard CRUD methods (`get`, `cr
 
 Every method with a write-family effect (`creates(T)`, `writes(T)`, `deletes(T)`, or `mutates(T)`) **must** carry either `@idempotent` or `@not_idempotent`. The compiler never infers idempotency automatically; omitting the annotation on a write method is a compile error.
 
+## Checking immediate retries
+
+Run `hale verify main.hl --lean proof --check-lean proof`. The
+`idempotency` array in `proof/MANIFEST.json` reports each resolved
+`@idempotent` method, including when the program has no claims block.
+
+Consider an extra method on a repository with an `Int` amount.
+
+```hale,fragment
+@effects(is: { mutates(Item) }) @idempotent
+fn replace(x: Int) -> Int {
+    let old = self.amount;
+    self.amount = x;
+    return old;
+}
+```
+
+Starting at 10, two calls to `replace(20)` reply 10 and 20. Both
+leave the amount at 20. The proof checks that **every field** stays
+the same on the second call for every starting state and request.
+Incrementing the amount instead would fail this test even if both
+calls replied with the same value. An intervening write changes the
+question. This proof gives no exactly-once delivery guarantee.
+
+A `proved` or `refuted` row names a theorem over the projected method.
+Check the package before relying on that theorem. An `assumed` row
+retains the declaration on trust. This includes fallible CRUD methods,
+records, collections and calls into external stores. An `unresolved`
+row means the search found neither a proof nor a counterexample. This
+report does not change the program's build or the verdict on its claims.
+
 ## Effect Propagation, `claims { }`, and Atomicity
 
 Repository effect classes participate in Hale's transitive effect system:

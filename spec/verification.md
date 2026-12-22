@@ -2097,6 +2097,48 @@ lower-bound encodings remain valid. The endpoint family carries these
 rows. The selected engine and verdict appear with the same typed law in
 the optional `MANIFEST.json` array `obligations`.
 
+### Immediate repetition of a repository method
+
+For a resolved `@idempotent` method, let `step(s, x) = (s₁, reply₁)`
+and `step(s₁, x) = (s₂, reply₂)`. The law is `s₂ = s₁` for every
+receiver state `s` and argument vector `x`. The calls are serialized
+and consecutive. Replies may differ. This law gives no guarantee after
+an intervening write and implies no durable deduplication.
+
+`hale verify --lean` reports these markers separately from claim
+ordinals, even without a claims block. The optional `idempotency`
+array in `MANIFEST.json` identifies each method by its model function
+and owning locus. `@not_idempotent` asserts no such law. The report
+leaves ordinary checking, builds and claim verdicts unchanged.
+
+The scalar projection uses a monomorphic repository whose state consists
+of `Int` fields. It models an infallible method with explicit `Int`
+arguments, local bindings, direct or singly guarded field assignments
+and a unit or final `Int` reply. Arithmetic wraps at 64 bits. A local
+captures the value at its definition. Every write sees earlier writes.
+The same variables supply both calls' arguments. The proof checks the
+entire final state of each call. Other methods and constructors need no
+summaries because the theorem quantifies over arbitrary starting words.
+
+To bound kernel reduction on large signed constants, the prover can
+generalize closed operands to additional words, prove the stronger
+law and specialize that theorem to the original expressions. A failed
+generalization leaves the law unresolved. A refutation must use the
+original step and a concrete state and request.
+
+| Status | Evidence |
+|---|---|
+| `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
+| `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
+| `assumed` | An unprojected marker and a reason. Fallible methods, calls including external stores, records and collections require further evidence. |
+| `unresolved` | A projected step with no proof or counterexample within the search budget. |
+
+Only the first two statuses name roots in `Proofs.lean`. The kernel
+checks both applications of the same definition. `--check-lean` checks
+the package, including counterexamples. Emission alone gives no kernel
+result. The source projection, exclusive access during the calls and
+the correspondence to runtime storage remain trusted.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:

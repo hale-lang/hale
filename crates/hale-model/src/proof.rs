@@ -100,6 +100,20 @@ impl Body {
     }
 }
 
+/// One complete method step on a signed scalar receiver. Argument slots
+/// follow the receiver fields in the same order for the state and reply.
+#[derive(Clone, Debug)]
+pub struct Method {
+    /// Receiver fields in declaration order.
+    pub fields: Vec<String>,
+    /// Explicit parameters in declaration order.
+    pub arguments: Vec<String>,
+    /// Final state after all assignments, using the state engine's term language.
+    pub after: Vec<Term>,
+    /// The returned word, or None for a unit method.
+    pub reply: Option<Term>,
+}
+
 /// One visible assignment. Inputs are the prior fields followed by parameters.
 #[derive(Clone, Debug)]
 pub struct Write {
@@ -219,6 +233,9 @@ pub struct Facts {
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.
     pub states: std::collections::BTreeMap<String, Result<StateMachine, &'static str>>,
+    /// Methods asserting @idempotent, keyed by the model's resolved function id.
+    /// Each projection or refusal concerns only that method.
+    pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type

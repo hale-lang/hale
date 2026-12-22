@@ -9,9 +9,10 @@
 //! emission, `--lean-check` refuses a directory that differs from a fresh
 //! emission by one byte, and `--check-lean` refuses one whose files do not
 //! carry the digests `MANIFEST.json` states. Lean never computes a
-//! verdict the compiler did not: a theorem is emitted only for a law row
+//! verdict the compiler did not. A claim theorem is emitted only for a law row
 //! the judgment certified (`holds`), and a certificate Lean then refuses
-//! is a soundness bug this verb fails the build over.
+//! is a soundness bug this verb fails the build over. Method proofs
+//! and counterexamples have their own roots outside the claim ordinals.
 //!
 //! The projection HaleCore's `Model` states carries the reachability
 //! family (`forbid reaches` with `via`, `avoiding`, `during` and an
@@ -2053,6 +2054,7 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 
 mod artifact;
 mod expanded;
+mod idempotency;
 mod replay;
 
 enum Proof {
@@ -3043,6 +3045,8 @@ pub(crate) struct Emission {
     pub identities: Identities,
     /// How many certified rows became theorems.
     pub theorems: usize,
+    /// Separate counts for method proofs, refutations and open markers.
+    pub idempotency: Option<String>,
     /// How many law rows did not: not certified, or outside the projection.
     pub not_emitted: usize,
     /// F.69 (LN5): what the package says about its derivation.
@@ -3814,6 +3818,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
+    let (mut extra, idempotency) = idempotency::emit(model, &mut pr);
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),
@@ -3822,7 +3827,6 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             if with_derivation { "import Derivation\n" } else { "" }
         ),
     );
-    let mut extra = String::new();
     if !obligations.is_empty() {
         let states: Vec<_> = model.analyses.proof_bodies.states.iter().filter_map(|(name, state)| {
             let s = state.as_ref().ok()?;
@@ -3917,6 +3921,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         files,
         identities: Identities { shape_hash, law_digest, inputs_digest },
         theorems: theorems.len(),
+        idempotency,
         not_emitted: not_emitted.len(),
         derivation,
     })
@@ -3926,9 +3931,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
 /// LN5: the derivation's), the only files a re-emission may remove.
 const OPTIONAL_MODULES: &[&str] = &["Lower.lean", "Derivation.lean", "Artifact.lean"];
 
-pub(crate) fn needs_replay(em: &Emission, dir: &Path) -> bool {
+fn needs_replay(em: &Emission, dir: &Path, manifest: &serde_json::Value) -> bool {
+    // Check in both directions, including a removed marker in the new source.
     em.files.contains_key("Artifact.lean") || dir.join("Artifact.lean").exists()
         || em.files["MANIFEST.json"].contains("\"obligations\":")
+        || em.idempotency.is_some() || manifest.get("idempotency").is_some()
 }
 
 /// Write an emission to `dir`, replacing the generated files; `.lake/` (the
@@ -4096,7 +4103,8 @@ fn parse_lake(output: &str) -> Vec<LeanMessage> {
 /// identities match the program's), the files carry the manifest's
 /// digests, `lake build` accepts every theorem, and a refusal is reported
 /// at the claim's line.
-pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 {
+pub(crate) fn check_lean(dir: &Path, em: &Emission, target: &Path) -> u8 {
+    let program = &em.identities;
     let manifest_path = dir.join("MANIFEST.json");
     let manifest: serde_json::Value = match std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
         Ok(v) => v,
@@ -4108,6 +4116,14 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     if manifest.get("schema").and_then(|v| v.as_u64()) != Some(u64::from(PACKAGE_SCHEMA)) {
         eprintln!("--check-lean: {} was generated under another package schema; regenerate it with `hale verify --lean`", dir.display());
         return 2;
+    }
+    // Graph identities omit bodies and external bytes. Compare every
+    // file, including the method report, with a fresh emission.
+    if needs_replay(em, dir, &manifest) {
+        if let Err(problems) = check_emission(em, dir) {
+            eprintln!("--check-lean: stale proof inputs. Repeat the original Lean flags and regenerate the package. {}", problems.join(", "));
+            return 1;
+        }
     }
     // The package states a judgment of ONE program: the one whose model,
     // law and inputs it was emitted from. A package of another program —
@@ -4187,13 +4203,17 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     if out.status.success() {
         let n = manifest.get("theorems").and_then(|v| v.as_array()).map_or(0, |a| a.len());
         let derived = manifest.get("derivation").and_then(|d| d.get("theorem")).is_some();
+        let label = if em.idempotency.is_some() { "claim " } else { "" };
         println!(
-            "ok: {} — Lean checked {} theorem(s) of {}{}",
+            "ok: {} — Lean checked {} {label}theorem(s) of {}{}",
             dir.display(),
             n,
             manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"),
             if derived { " and the derivation of its relations" } else { "" }
         );
+        if let Some(summary) = &em.idempotency {
+            println!("Lean checked the emitted roots for {summary}");
+        }
         if let Some(artifact) = manifest.get("artifact") {
             println!("Lean checked the artifact bindings {}",artifact);
         }
