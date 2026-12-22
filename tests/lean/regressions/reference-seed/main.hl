@@ -1,0 +1,6 @@
+import "./lib" as cost;
+fn twice(x: Int) -> Int { return x * 2; }
+fn next_balance(s: Int, amount: Int) -> Int { return amount + s; }
+fn doubled_law(x: Int, r: Int) -> Bool { return r == x * 2; }
+main locus Runner { run() { println(cost::scale(3)); } }
+fn main() { Runner { }; }

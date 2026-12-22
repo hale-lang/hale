@@ -1,0 +1,27 @@
+// Two different bodies and a specification over all signed words.
+fn triple(x: Int) -> Int { return x * 3; }
+fn twice(a: Int) -> Int { return a + a; }
+fn scale(v: Int) -> Int { return twice(v) + v; }
+fn folded(v: Int) -> Int {
+    let mut total = 0;
+    for i in 0..3 { total += v; }
+    return total;
+}
+fn floor_at(x: Int, bound: Int) -> Int {
+    if x < bound { return bound; }
+    return x;
+}
+fn clamp(value: Int, low: Int) -> Int {
+    let mut answer = value;
+    if value < low { answer = low; }
+    return answer;
+}
+group scales = { scale, folded };
+group clamps = { clamp };
+main locus Calibration {
+    claims {
+        agreed: require refines(all scales, triple);
+        floored: require refines(all clamps, floor_at);
+    }
+}
+fn main() { Calibration { }; }

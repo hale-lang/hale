@@ -162,6 +162,30 @@ To preserve static single-thread lowering, `hale check` rejects two hop targets:
 1. **Interface-typed fields**: The concrete target method of an `interface` field is not known at compile time.
 2. **Children placed on a different pool**: Cross-pool communication must go through the [bus](./bus.md) (`Topic <- msg;`) rather than a synchronous seam hop.
 
+### Asking another locus in a seam
+
+A hop may be a method of an `api::Client`. The call's outcome is a set the next hop routes, one method per way the call can end:
+
+```hale
+locus Reply {
+    fn answer(a: Answer) -> Int { return a.value; }
+    fn nope(n: Nope) -> Int { return -1; }                         // the handler's error
+    fn refused(r: std::api::Refusal) -> Int { return -2; }         // it did not run
+    fn server_error(e: std::api::ServerError) -> Int { return -3; }
+    fn lost(l: std::api::Lost) -> Int { return -4; }               // it may have run
+}
+
+locus Front {
+    params {
+        db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 2s });
+        reply: Reply = Reply { };
+    }
+    seam ask(w: Work) -> Int { w -> self.db.store_run_one -> self.reply; }
+}
+```
+
+`hale check` refuses a `Reply` missing any of the five, as it refuses any uncovered member. The client runs on the seam's thread and the call crosses to the store's, so this is how a seam reaches work on another pool.
+
 > [!NOTE]
 > **How `api::serve` Uses Seams**
 > When you expose an [API surface](./api.md), the compiler lowers each route into a seam on the receiver locus: a generated decoder parses the HTTP/JSON or gRPC/Protobuf request body into your request type, a hop dispatches to your handler method, and an encoder serializes the response, error, or handler violation status code.

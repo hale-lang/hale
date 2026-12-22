@@ -220,6 +220,14 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+  A bare member must name a locus or free function of the seed
+  declaring the group. Its files share a namespace. An importer
+  cannot supply a missing member, even for a group marked
+  `may_be_empty` or one with other valid members. The same rule
+  applies to groups a policy seed declares. A constitution can
+  leave a group for the adopter to declare (§ Groups are not implied).
+  Inside a member list or an exclusion, `program` names an ordinary
+  declaration. As a group operand it names the built-in group.
 - **A group may be a set difference** (F.69, GH #2223): `group g =
   base except { … };`, where the base is the built-in `program` or a
   declared group that is itself no difference, and each exclusion is a
@@ -1880,6 +1888,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 |---|---|
 | `require ensures(all G, P)` | Each result and its inputs satisfy the Boolean formula P. |
 | `require equivalent(G, H)` | Two singleton groups return the same value for every positional input of the same arity. |
+| `require refines(all G, spec)` | Every selected implementation returns the result of the named Hale definition on every input of the same signature. |
 | `require noninterference(all G, secret)` | Any two inputs differing only at the named parameter give equal returns. This observation excludes time, memory traffic and other traces. |
 | `require invariant(all G, P)` | The formula holds at initialization and is preserved by every write. A primitive unsigned field proves a nonpositive lower bound by its range. |
 | `require preserves(all G, P)` | Every assignment satisfies P over the states immediately before and after it. |
@@ -1978,6 +1987,40 @@ missing evidence produces `uncertified`. All three fail verification.
 An empty selection cannot prove a universal requirement. Every member
 must be covered, including members with no supported body.
 
+For `refines`, the reference operand names an ordinary free function
+in the declaring seed. The same binding rule applies to the sequential
+body in `linearizable` and the predicate in `theorem`. Importing a seed
+cannot supply a missing definition, even when the importing program
+declares a function of the same name.
+
+The implementation group in `refines` must be nonempty.
+The admitted fragment has positional `Int` inputs and an `Int` result.
+Different arities are invalid. A missing body, an unresolved reference
+or an unsupported operation leaves that claim uncertified. A differing
+result on even one input violates the law. There is one verdict for
+the whole group.
+
+`lean/Verification/Refinement.lean` gives the typed execution semantics
+of the projected expression trees. The two sorts correspond to the
+model's `Word` and `Condition`. A word argument is a position below the
+common arity. Arithmetic wraps at 64 bits, comparisons use signed order,
+and only a Boolean expression can select an arm. A counted addition
+iterates the update from its initial accumulator for the nonnegative
+part of the signed count. These expressions are pure and total.
+The only observation here is the returned word. The claim says nothing
+about intermediate writes, effects, execution cost or target code.
+
+`HaleIR.checked` verifies the ordered list of implementation identities
+against `model.groupFns` and requires agreement on every input of every
+member. Both operand bodies are reified before the equality search's
+normalization. Resolution of the reference and the projection of source
+constructs into these terms, including local substitution, call expansion
+and loop recognition, remain trusted. The package checks the reified
+terms independently of the compiler's decision procedure.
+`HaleIR.eval_subst` proves that substitution of pure arguments preserves
+evaluation. `HaleIR.Refines.at_call` uses it to transfer agreement to
+any such call of a selected member.
+
 The value and control fragment admits monomorphic, non-fallible free
 functions with explicit `Int` arguments and `Int` return. The compiler
 symbolically executes bindings, local arithmetic assignments, branches
@@ -2054,6 +2097,31 @@ may be guarded by an `if`. The false path either leaves the receiver
 unchanged or assigns the same field in a single `else` assignment.
 Each write represents a transition with arbitrary method inputs.
 
+Every explicit constructor override is associated with the resolved
+locus name, including a qualified path through an import. A local locus
+of the same short name has its own set of initial states.
+
+A signed slot can also be one field of a value record. The path
+`row.high` refers to the current component, and `old(row.high)` to
+its value before a write in a two-state law. A quantified binder cannot
+shadow the container. The type must resolve to a monomorphic top-level
+record with only required `Int` fields. The locus default and every
+override of the record must be closed literals supplying all fields.
+Declaration order determines the slot positions, independently of the
+order of initializers. Each leaf counts toward the same 64-slot limit.
+
+The projection uses each full path to resolve reads and guarded or
+unguarded writes, including the targets on both branches. It reuses
+the state machine, induction and saturation rules below. The mapping
+of source paths to positions is trusted. An assignment to the whole
+record, a deeper path, an unknown layout or a possible outside write
+leaves the machine unsupported. A record passed as a parameter can
+alias its caller's storage. Until alias resolution can rule that out,
+an indirect write to a matching leaf name blocks the projection even
+if another record could be its actual target. The model assumes no
+foreign mutation. No byte offsets or target layout follow from the
+order of logical slots.
+
 Adjacent read-only machine integers, Booleans and floats can occupy
 other slots. Their initializers must be scalar literals. A direct
 zero-argument accessor returning a single field has no state transition.
@@ -2096,6 +2164,48 @@ sorts and reprints that text for equality. The compact multiplier and
 lower-bound encodings remain valid. The endpoint family carries these
 rows. The selected engine and verdict appear with the same typed law in
 the optional `MANIFEST.json` array `obligations`.
+
+### Immediate repetition of a repository method
+
+For a resolved `@idempotent` method, let `step(s, x) = (s₁, reply₁)`
+and `step(s₁, x) = (s₂, reply₂)`. The law is `s₂ = s₁` for every
+receiver state `s` and argument vector `x`. The calls are serialized
+and consecutive. Replies may differ. This law gives no guarantee after
+an intervening write and implies no durable deduplication.
+
+`hale verify --lean` reports these markers separately from claim
+ordinals, even without a claims block. The optional `idempotency`
+array in `MANIFEST.json` identifies each method by its model function
+and owning locus. `@not_idempotent` asserts no such law. The report
+leaves ordinary checking, builds and claim verdicts unchanged.
+
+The scalar projection uses a monomorphic repository whose state consists
+of `Int` fields. It models an infallible method with explicit `Int`
+arguments, local bindings, direct or singly guarded field assignments
+and a unit or final `Int` reply. Arithmetic wraps at 64 bits. A local
+captures the value at its definition. Every write sees earlier writes.
+The same variables supply both calls' arguments. The proof checks the
+entire final state of each call. Other methods and constructors need no
+summaries because the theorem quantifies over arbitrary starting words.
+
+To bound kernel reduction on large signed constants, the prover can
+generalize closed operands to additional words, prove the stronger
+law and specialize that theorem to the original expressions. A failed
+generalization leaves the law unresolved. A refutation must use the
+original step and a concrete state and request.
+
+| Status | Evidence |
+|---|---|
+| `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
+| `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
+| `assumed` | An unprojected marker and a reason. Fallible methods, calls including external stores, records and collections require further evidence. |
+| `unresolved` | A projected step with no proof or counterexample within the search budget. |
+
+Only the first two statuses name roots in `Proofs.lean`. The kernel
+checks both applications of the same definition. `--check-lean` checks
+the package, including counterexamples. Emission alone gives no kernel
+result. The source projection, exclusive access during the calls and
+the correspondence to runtime storage remain trusted.
 
 ## Claims as theorems: the generated Lean package (F.69)
 
@@ -2200,6 +2310,76 @@ evaluating `check` on the stated rows.
 the theorem's line in `Proofs.lean`, and the row's provenance (source
 path, byte span, line and column), which is how a refusal is reported
 at the claim. `files` carries a SHA-256 per emitted file but itself.
+
+### Auditing Lean proof dependencies
+
+`hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
+projects the named theorem's transitive dependencies into a Hale program.
+Module mode runs Lean in the current trusted, built Lake project. The
+extractor reads constants in the declaration type and in the body
+separately. It requests theorem and opaque bodies, follows constructors
+and mutual inductives, and inspects recursor rules. File mode accepts
+declaration rows without running Lean.
+
+Each JSON line names a declaration with `name`, `module`, `kind`, a
+`signature` for display, Boolean `sorry`, `unsafe` and `native_decide`
+flags, and two arrays of names, `type_uses` and `proof_uses`. An unknown
+reference, unsupported kind or missing expected body contributes
+`lean_hole`. A theorem, lemma, definition or opaque declaration needs
+`body_present: true` or a positive `body_bytes`. An explicit absent or
+zero-length body leaves a hole even if the other field disagrees.
+Unresolved roots, roots other than theorems or lemmas and duplicate
+declarations fail import.
+
+The generated `main.hl` identifies declarations by distinct functions
+and separates statement and proof edges through helpers. A depth
+argument bounds execution without pruning the static graph. Five
+ordinary `forbid reaches` claims check for holes, `sorryAx`, unsafe
+declarations, native evaluation and extra axioms. The axiom policy
+accepts `propext`, `Quot.sound` and `Classical.choice` and classifies
+`sorryAx` separately. Native evaluation includes the reduction
+primitives and the `_native` auxiliary axioms generated by the pinned
+toolchain. Such axioms also count as extra axioms.
+
+`--fold-imports` groups foreign declarations by the first component
+of their module name, retaining each selected root. Uniting their
+edges and flags can introduce paths. The original statement and
+proof edges remain in `coverage.json` alongside declaration names,
+Hale symbols, flags, holes, counts and hashes of `declarations.jsonl`
+and `main.hl`. `closed_over_dump` means the reachable rows have no
+known holes. A supplied dump can omit edges or entire declarations.
+
+`hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY`
+checks the listed file digests, builds the trusted Lake project and
+imports the union of the manifest's model, derivation, execution and
+linked theorem roots. It records the roots in `roots.txt`. A manifest
+with no theorem roots cannot be audited. If supplied, the linked file
+must match the manifest's byte length and SHA-256.
+The package report counts each claim ordinal once, even with several
+bindings. `open_ordinals` lists claims without a model theorem, with
+their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists
+theorems without a target binding. Skipped derivations and executions
+are recorded separately. An emitted derivation must name
+`derivation_checked`. Each listed execution identifies a claim with a
+model theorem and can appear only once across emitted and skipped
+executions. An unchecked caller remains visible in
+`call_sites`. Only explicit `instruction-semantics` and `template`
+labels earn those counts. Missing or unfamiliar labels count as
+`unknown`.
+
+If the manifest includes an `idempotency` table, the importer keeps its
+method results separate from claim ordinals. Both a proved result and
+a refuted result supply a theorem root. An assumed or unresolved result
+contributes no theorem.
+
+Both Lake modes execute project code. Use them only on trusted inputs.
+The graph claims depend on the extractor, classification policy and
+projection. The report sets `proof_reconstructed` to false. The audit
+uses dependencies and does not reconstruct the original proof.
+Manifest contents determine the coverage denominator. Ingestion does
+not check the manifest against source. Run `hale verify` with
+`--lean-check` for freshness and `--check-lean` for kernel checking of
+the original package.
 
 ### Determinism
 
@@ -2699,6 +2879,42 @@ stated edges times the roots and closure; `--lean-runs-budget <n>`
 `derivation.runs_skipped` says so; `derivation.runs` names the theorems
 read. The generic theorem is checked when HaleCore builds, whatever a
 package states.
+
+### Which claims describe executions?
+
+`check_sound` gives `Claim.holds` for the model passed to the checker.
+A theorem on a slice needs the corresponding preservation hypotheses
+from `HaleCore.Slice` before it can be used on the full model. A full
+model also needs a connection to the observations of interest.
+
+| Family | Checked meaning | Further premises for an application |
+|---|---|---|
+| Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks have no execution lift here. |
+| `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Execution` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
+| `depends`, `bound` | Subjects along reflexive upstream paths and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
+| Endpoints, counts, seed coverage, key coverage | Witnesses and cardinality in the endpoint, topic and registration tables. Key coverage counts registrations and consults out-of-group filters for fallback. | Actual instance population and delivery must respect these tables. |
+| Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
+| Sealing, listeners, attribution, domain separation | Structural tests on declarations, bind addresses, classes and placement rows. | Extraction, actual binding and scheduling must respect those rows. |
+| Construction and explicit flow exclusions | Closure of the build walk and exclusion of bad dependent nodes under checked call summaries. | Complete build and dependency rows. Implicit flows and timing channels need other observations. |
+| `always`, `before`, `concurrent`, `eventually`, `conserves` | Reachable counters, enabled steps, progress and preservation in `Sys`. Progress assumes the stated fairness, birth and teardown conditions. | A simulation of actual events by the projected counter transitions. `Sys` and `Exec` describe different observations. |
+
+`lean/HaleCore/Language/Execution.lean` proves `history_edges` for every
+call and delivery in the ancestry of a running frame or queued sender.
+The sender may have finished. A failure retains its child's history
+without adding a call to the supervisor. `onlyEdges_semantics` proves
+that a matching crossing has a model edge and every possible topic
+label on such an edge has a grant. A concrete subject need not identify
+a unique topic. `causes_semantics` covers delivery by the root itself
+or by a sender reached through calls and deliveries. It constrains
+the handler's known effect labels. These generic results require
+`derivationOk` and the full-model law. They add no package ordinals.
+
+The separate term statements described above have their own domains.
+Return, state and history proofs quantify over the projected functions,
+writes or histories. Progress, control traces and costs are relative to
+the stated control and cost abstractions. A missing source projection,
+external contract or machine correspondence remains a separate
+obligation even when the model theorem checks.
 
 ### The corpus run
 

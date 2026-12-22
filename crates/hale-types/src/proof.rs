@@ -6,6 +6,7 @@ mod decide;
 mod execute;
 pub mod formula;
 mod history;
+pub mod method;
 mod progress;
 mod saturate;
 mod state;
@@ -28,6 +29,7 @@ use hale_syntax::{
 
 pub(crate) fn derive(
     programs: &[&Program],
+    renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
 ) -> Facts {
@@ -76,7 +78,7 @@ pub(crate) fn derive(
             .collect(),
     );
     let sites = if terms {
-        let s = state::Sites::collect(programs);
+        let s = state::Sites::collect(programs, renames);
         for (id, span) in publication_spans {
             if let Some(fields) = s.sent_fields(*span) {
                 facts.published.insert(*id, fields);
@@ -416,7 +418,7 @@ impl Engine {
             State(_) | Preserves(_) => Self::State,
             Invariant(..) => Self::State,
             ExactlyOnce(_) | SessionOnce(_) | Linearizable(_) => Self::History,
-            Equivalent | Noninterference(_) => Self::Product,
+            Equivalent | Noninterference(_) | Refines(_) => Self::Product,
             Terminates | DeadlockFree => Self::Progress,
             Budget { .. } | StepBound(_) | Deadline(_) | ConstantTime(_) => Self::Timing,
             Theorem(_) => Self::Value,
@@ -528,6 +530,12 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Refinement {
+        group: GroupId,
+        inputs: usize,
+        reference: (hale_model::FunctionId, &'a Term),
+        entries: Vec<(hale_model::FunctionId, &'a Term)>,
+    },
     Linear {
         update: &'a Term,
         spec: &'a Term,
@@ -664,6 +672,43 @@ pub fn evaluate<'a>(
                 )?);
             }
         }
+        Refines(spec) => {
+            // The operand is rewritten in the declaring seed. Only a unique
+            // free function with that canonical identity can supply its body.
+            let mut ids = m.entities.functions.iter().enumerate()
+                .filter(|(_, f)| f.kind == FunctionKind::Free && &f.name == spec)
+                .map(|(i, _)| hale_model::FunctionId(i as u32));
+            let Some(id) = ids.next() else {
+                let name = hale_syntax::ast::unbound_group_name(spec).unwrap_or(spec);
+                return Err(Missing(format!("no resolved reference function `{name}`")));
+            };
+            if ids.next().is_some() {
+                return Err(Invalid(format!("ambiguous reference function `{spec}`")));
+            }
+            let (label, reference) = free(m, EntityRef::Function(id))?;
+            let expected = value(label, reference)?;
+            let inputs = reference.inputs.len();
+            let mut entries = Vec::new();
+            for member in xs {
+                let (name, b) = free(m, *member)?;
+                let EntityRef::Function(f) = *member else { unreachable!() };
+                if inputs != b.inputs.len() {
+                    return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
+                }
+                let actual = value(name, b)?;
+                equivalence(name, inputs, actual, expected.clone())?;
+                entries.push((f, actual));
+            }
+            // The group table in the package is in FunctionId order.
+            entries.sort_by_key(|(f, _)| f.index());
+            entries.dedup_by_key(|(f, _)| f.index());
+            evidence.push(Evidence::Refinement {
+                group: q.groups[0].group.expect("resolved before evaluation"),
+                inputs,
+                reference: (id, expected),
+                entries,
+            });
+        }
         Equivalent => {
             let ([a], [b]) = (&xs[..], &groups[1][..]) else {
                 return Err(Invalid("equivalent requires two singleton groups".into()));
@@ -700,7 +745,8 @@ pub fn evaluate<'a>(
         Linearizable(spec) => {
             let reference =
                 m.analyses.proof_bodies.functions.get(spec).ok_or_else(|| {
-                    Missing(format!("no sequential body `{spec}` for linearization"))
+                    let name = hale_syntax::ast::unbound_group_name(spec).unwrap_or(spec);
+                    Missing(format!("no sequential body `{name}` for linearization"))
                 })?;
             if reference.inputs.len() != 2 {
                 return Err(Invalid(
@@ -739,8 +785,9 @@ pub fn evaluate<'a>(
                     .predicates
                     .get(lemma)
                     .ok_or_else(|| {
+                        let name = hale_syntax::ast::unbound_group_name(lemma).unwrap_or(lemma);
                         Missing(format!(
-                            "`{lemma}` needs a checked Hale Bool body over Int inputs and result"
+                            "`{name}` needs a checked Hale Bool body over Int inputs and result"
                         ))
                     })?;
             for member in xs {

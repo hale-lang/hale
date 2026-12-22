@@ -560,6 +560,7 @@ pub fn expand(
     renames: &[(Vec<String>, String)],
     default_surface: &str,
 ) {
+    addresses(programs, renames);
     if programs.is_empty() || !client_params(programs) {
         return;
     }
@@ -663,6 +664,17 @@ pub fn expand(
                     match built.get(&(pi, locus.clone(), param.name.name.clone())) {
                         Some((surface, kind)) => {
                             let mut transport = args[1].clone();
+                            // GH #2534: an exposure named by an address
+                            // (`exposure: self.at`) is the name it holds
+                            if let (Kind::Intra, Expr::Struct { inits, .. }) = (kind, &mut transport) {
+                                for i in inits.iter_mut().filter(|i| i.name.name == "exposure") {
+                                    if !matches!(i.value, Expr::Literal(hale_syntax::ast::Literal::String(_), _)) {
+                                        let at = i.value.clone();
+                                        let span = i.span;
+                                        i.value = Expr::Field { receiver: Box::new(at), name: Ident::new("name", span), span };
+                                    }
+                                }
+                            }
                             if let Expr::Struct { path, .. } = &mut transport {
                                 let name = match kind {
                                     Kind::Http => "__StdApiHttpClient",
@@ -879,5 +891,192 @@ fn e_span(e: &Expr) -> Span {
     match e {
         Expr::Call { span, .. } => *span,
         _ => Span::new(0, 0),
+    }
+}
+
+
+// ---- GH #2534: an address (`std::api::Address`) ----
+
+/// Whether a type is `api::Address`, as a param declares it.
+fn is_address_ty(te: &TypeExpr) -> bool {
+    matches!(te, TypeExpr::Named { path, .. }
+        if matches!(path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().as_slice(),
+            ["api", "Address"] | ["std", "api", "Address"]))
+}
+
+/// `api::Address` is `std::api::Address`; and an exposure written where an
+/// address is taken (`Front { at: self.live.api }`, a param of the locus
+/// built or a path through its children to one) is the address of that
+/// exposure, its `as:`: `std::api::Address { name: "db" }`. What an
+/// address may be is then a literal the check follows (`intra_rings`).
+fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
+    use std::collections::BTreeMap;
+    // a locus built or typed by a local alias, as by an import's path
+    let renames: Vec<(Vec<String>, String)> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        let mut r = renames.to_vec();
+        r.extend(crate::rpc_expand::locus_aliases(&ro));
+        r
+    };
+    let renames = renames.as_slice();
+    // GH #2534: a holder the main locus holds more than once: each
+    // instance's exposure is named by its path (`live.stored`)
+    let instanced = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        crate::rpc_expand::instanced_holders(&ro, renames)
+    };
+    let mains: BTreeSet<String> = programs
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Locus(l) if l.is_main => Some(l.name.name.clone()),
+            _ => None,
+        })
+        .collect();
+    // locus -> param -> (its type's last name, the `as:` when it is an exposure)
+    let mut loci: BTreeMap<String, BTreeMap<String, (String, Option<String>)>> = BTreeMap::new();
+    let mut any = false;
+    for p in programs.iter() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            let ps = loci.entry(l.name.name.clone()).or_default();
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for param in &pb.params {
+                    any |= param.ty.as_ref().is_some_and(is_address_ty);
+                    // the declaration the type names, through an import's
+                    // rename (`pq::Server`) as the merged program names it
+                    let ty = match &param.ty {
+                        Some(TypeExpr::Named { path, .. }) => {
+                            let resolved = crate::rpc_expand::resolve_locus_path(path, renames);
+                            if path.segments.len() == 1 && resolved == path.segments[0].name {
+                                resolved
+                            } else if resolved != path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::") {
+                                resolved
+                            } else {
+                                path.segments.last().map(|s| s.name.clone()).unwrap_or_default()
+                            }
+                        }
+                        _ => String::new(),
+                    };
+                    let name = crate::surfaces::param_serve_site(param).and_then(|site| match site.option("as") {
+                        Some(Expr::Literal(hale_syntax::ast::Literal::String(n), _)) => Some(n.clone()),
+                        _ => None,
+                    });
+                    ps.insert(param.name.name.clone(), (ty, name));
+                }
+            }
+        }
+    }
+    if !any {
+        return;
+    }
+    let takes: BTreeMap<String, Vec<String>> = {
+        let mut t: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for p in programs.iter() {
+            for d in &p.items {
+                let TopDecl::Locus(l) = d else { continue };
+                for m in &l.members {
+                    let LocusMember::Params(pb) = m else { continue };
+                    for param in pb.params.iter().filter(|p| p.ty.as_ref().is_some_and(is_address_ty)) {
+                        t.entry(l.name.name.clone()).or_default().push(param.name.name.clone());
+                    }
+                }
+            }
+        }
+        t
+    };
+    // the `as:` of the exposure `self.a.b…` names, in locus `at`
+    let resolve = |at: &str, e: &Expr| -> Option<String> {
+        let mut path: Vec<&str> = Vec::new();
+        let mut cur = e;
+        loop {
+            match cur {
+                Expr::Field { receiver, name, .. } => {
+                    path.push(name.name.as_str());
+                    cur = receiver;
+                }
+                Expr::KwSelf(_) => break,
+                _ => return None,
+            }
+        }
+        path.reverse();
+        let mut locus = at.to_string();
+        for (i, f) in path.iter().enumerate() {
+            let (ty, name) = loci.get(&locus)?.get(*f)?;
+            if i + 1 == path.len() {
+                // an instance's exposure, from the main locus that holds it
+                if i == 1 && mains.contains(at) && instanced.get(&locus).is_some_and(|fs| fs.iter().any(|x| x == path[0])) {
+                    return name.as_ref().map(|n| format!("{}.{n}", path[0]));
+                }
+                return name.clone();
+            }
+            locus = ty.clone();
+        }
+        None
+    };
+    for p in programs.iter_mut() {
+        for d in p.items.iter_mut() {
+            let TopDecl::Locus(l) = d else { continue };
+            let at = l.name.name.clone();
+            let mut rewrite = |e: &mut Expr| {
+                let Expr::Struct { path, inits, .. } = e else { return };
+                if path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>() == ["api", "Address"] {
+                    let span = path.span;
+                    path.segments = ["std", "api", "Address"].iter().map(|n| Ident::new(*n, span)).collect();
+                }
+                // the locus the literal builds, through an import's rename
+                // (`pq::Request`) as the merged program declares it
+                let built = crate::rpc_expand::resolve_locus_path(path, renames);
+                let built = if takes.contains_key(&built) {
+                    built
+                } else {
+                    match path.segments.last() {
+                        Some(s) => s.name.clone(),
+                        None => return,
+                    }
+                };
+                let Some(fields) = takes.get(&built) else { return };
+                for i in inits.iter_mut().filter(|i| fields.contains(&i.name.name)) {
+                    if let Some(name) = resolve(&at, &i.value) {
+                        let span = i.span;
+                        i.value = Expr::Struct {
+                            path: QualifiedName {
+                                segments: ["std", "api", "Address"].iter().map(|n| Ident::new(*n, span)).collect(),
+                                span,
+                            },
+                            inits: vec![StructInit {
+                                name: Ident::new("name", span),
+                                value: Expr::Literal(hale_syntax::ast::Literal::String(name), span),
+                                span,
+                            }],
+                            span,
+                            id: hale_syntax::ast::NodeId::NONE,
+                        };
+                    }
+                }
+            };
+            for m in l.members.iter_mut() {
+                match m {
+                    LocusMember::Params(pb) => {
+                        for param in pb.params.iter_mut() {
+                            if let Some(TypeExpr::Named { path, .. }) = &mut param.ty {
+                                if path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>() == ["api", "Address"] {
+                                    let span = path.span;
+                                    path.segments = ["std", "api", "Address"].iter().map(|n| Ident::new(*n, span)).collect();
+                                }
+                            }
+                            if let ParamInit::Value(e) = &mut param.init {
+                                crate::rpc_expand::walk_expr_mut(e, &mut rewrite);
+                            }
+                        }
+                    }
+                    LocusMember::Lifecycle(lc) => crate::rpc_expand::walk_block_mut(&mut lc.body, &mut rewrite),
+                    LocusMember::Fn(f) => crate::rpc_expand::walk_block_mut(&mut f.body, &mut rewrite),
+                    LocusMember::Failure(f) => crate::rpc_expand::walk_block_mut(&mut f.body, &mut rewrite),
+                    _ => {}
+                }
+            }
+        }
     }
 }

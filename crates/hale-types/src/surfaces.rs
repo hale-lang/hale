@@ -1187,17 +1187,27 @@ pub fn surface_rows(
                         })
                         .map(|(_, r)| pool_label(placement, r.domain))
                 };
+                // GH #2534: a list of receivers of one type is a receiver each
                 let mut receivers: Vec<Receiver> = site
                     .receivers()
                     .iter()
-                    .map(|i| {
-                        let field = self_field(&i.value);
-                        Receiver {
-                            ty: i.name.name.clone(),
-                            instance: field.map_or_else(|| "?".to_string(), |f| format!("self.{f}")),
-                            explicit: true,
-                            pool: field.and_then(instance_pool),
-                        }
+                    .flat_map(|i| {
+                        let values: Vec<&Expr> = match &i.value {
+                            Expr::Array(items, _) => items.iter().collect(),
+                            v => vec![v],
+                        };
+                        values
+                            .into_iter()
+                            .map(|v| {
+                                let field = self_field(v);
+                                Receiver {
+                                    ty: i.name.name.clone(),
+                                    instance: field.map_or_else(|| "?".to_string(), |f| format!("self.{f}")),
+                                    explicit: true,
+                                    pool: field.and_then(instance_pool),
+                                }
+                            })
+                            .collect::<Vec<_>>()
                     })
                     .collect();
                 // The types the surface's rows name, in the order its
@@ -2566,7 +2576,14 @@ pub(crate) fn binds_type(i: &hale_syntax::ast::StructInit, ty: &str, params: &BT
     }
     let mangled_key = ty.starts_with("__lib_")
         && (ty.ends_with(&format!("__{}", crate::mangle::name_component(tail.as_bytes()))) || ty.ends_with(&format!("_{tail}")));
-    mangled_key && self_field(&i.value).and_then(|f| params.get(f)).is_some_and(|t| t == ty)
+    // a list (GH #2534) is read by its first receiver's type, which the
+    // serve laws hold every receiver of it to
+    let field_ty = |e: &Expr| self_field(e).and_then(|f| params.get(f));
+    let typed = match &i.value {
+        Expr::Array(items, _) => items.first().and_then(field_ty),
+        v => field_ty(v),
+    };
+    mangled_key && typed.is_some_and(|t| t == ty)
 }
 
 /// The param form a serve site written in a body is (GH #1565): its `let`
@@ -2863,13 +2880,16 @@ fn serve_laws_of(
             let threads: Vec<(String, crate::rpc_expand::RowThread)> = types
                 .iter()
                 .map(|(_, ty)| *ty)
-                .filter_map(|ty| match site.receivers().iter().find(|i| binds_type(i, ty, &params)) {
-                    Some(i) => self_field(&i.value).map(str::to_string),
+                .flat_map(|ty| match site.receivers().iter().find(|i| binds_type(i, ty, &params)) {
+                    Some(i) => match &i.value {
+                        Expr::Array(items, _) => items.iter().filter_map(self_field).map(str::to_string).collect(),
+                        v => self_field(v).map(str::to_string).into_iter().collect(),
+                    },
                     None => {
                         let hs: Vec<&String> = params.iter().filter(|(_, t)| t.as_str() == ty).map(|(n, _)| n).collect();
                         match hs.as_slice() {
-                            [one] => Some((*one).clone()),
-                            _ => None,
+                            [one] => vec![(*one).clone()],
+                            _ => Vec::new(),
                         }
                     }
                 })
@@ -3103,6 +3123,28 @@ fn serve_laws_of(
                     crate::rpc_expand::MAX_RECEIVERS
                 ),
             ));
+        } else {
+            // GH #2534: a list takes a slot per receiver
+            let listed: usize = site
+                .receivers()
+                .iter()
+                .map(|i| match &i.value {
+                    Expr::Array(items, _) => items.len().saturating_sub(1),
+                    _ => 0,
+                })
+                .sum();
+            if row_types.len() + listed > crate::rpc_expand::MAX_RECEIVERS {
+                let at = site.option("receivers").map_or(site.span, |e| e.span());
+                diags.push(Diag::ty(
+                    at,
+                    format!(
+                        "serve of `{surface}` as `{name}`: it binds {} receivers, and an exposure dispatches to at \
+                         most {}; serve it as two exposures",
+                        row_types.len() + listed,
+                        crate::rpc_expand::MAX_RECEIVERS
+                    ),
+                ));
+            }
         }
         // Law 4: a bound type is one the rows name.
         for i in site.receivers() {
@@ -3183,6 +3225,55 @@ fn serve_laws_of(
                 }
                 continue;
             };
+            // GH #2534: a list of receivers of one type, over the in-process
+            // transport alone: each is a receiver as one bound alone is
+            let listed: Vec<&Expr> = match expr {
+                Expr::Array(items, _) => {
+                    if !intra {
+                        diags.push(Diag::ty(
+                            at,
+                            format!(
+                                "serve of `{surface}` as `{name}`: `receivers:` binds a list of `{ty}`, and only an \
+                                 exposure over `intra_process::Rpc` hands calls to a list; bind one instance \
+                                 (`receivers: {{ {ty}: self.<param> }}`)"
+                            ),
+                        ));
+                        continue;
+                    }
+                    if items.is_empty() {
+                        diags.push(Diag::ty(
+                            at,
+                            format!("serve of `{surface}` as `{name}`: `receivers:` binds an empty list of `{ty}`"),
+                        ));
+                        continue;
+                    }
+                    let mut seen: BTreeSet<&str> = BTreeSet::new();
+                    for f in items.iter().filter_map(self_field) {
+                        // every receiver of a list is of the type it binds
+                        if let Some(t) = params.get(f).filter(|t| t.as_str() != ty) {
+                            diags.push(Diag::ty(
+                                at,
+                                format!(
+                                    "serve of `{surface}` as `{name}`: `self.{f}` is a `{t}`, and the list binds `{ty}`; \
+                                     a list holds receivers of the one type it binds"
+                                ),
+                            ));
+                        }
+                        if !seen.insert(f) {
+                            diags.push(Diag::ty(
+                                at,
+                                format!(
+                                    "serve of `{surface}` as `{name}`: `self.{f}` is listed twice among the \
+                                     receivers of `{ty}`; a receiver takes one call at a time, so list each once"
+                                ),
+                            ));
+                        }
+                    }
+                    items.iter().collect()
+                }
+                e => vec![e],
+            };
+            for expr in listed {
             // Law 3: a receiver outlives its exposure.
             match self_field(expr) {
                 Some(field) if params.contains_key(field) => {
@@ -3214,6 +3305,7 @@ fn serve_laws_of(
                         l.name.name
                     ),
                 )),
+            }
             }
         }
     }

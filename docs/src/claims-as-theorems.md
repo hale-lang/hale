@@ -68,6 +68,77 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Auditing proof dependencies
+
+From the repository root, use fresh directories and a trusted build
+of Hale with the pinned Lean toolchain.
+
+```sh
+hale verify tests/lean/verification/ordinary.hl --lean pkg --lean-derive --check-lean pkg
+hale ingest-lean --fold-imports --package pkg -o audit
+hale verify audit/main.hl --lean graph --lean-derive --check-lean graph
+```
+
+The first command checks the original model theorems. The second builds
+the package and turns dependencies of its manifest roots into a Hale
+program. The third checks five claims about that program. A successful
+audit establishes the absence of known holes, admissions, extra axioms,
+unsafe declarations and native reduction in the imported graph. It
+cannot reconstruct a mathematical proof from dependency names.
+
+Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
+`open_ordinals` lists claims with no model theorem. `model_only_ordinals`
+lists theorems without a target binding. Multiple bindings for one claim
+count once. For a package that names a linked file, pass `--artifact FILE`
+after `--package DIR` to check its size and digest.
+The importer rejects an inventory that substitutes a claim for
+`derivation_checked` or lists an execution as both checked and skipped.
+If present, `idempotency` lists method results separately. A checked
+counterexample adds a theorem root while leaving the method refuted.
+
+For a single theorem in a trusted, built Lake project, try
+`hale ingest-lean --module Example Example.headline -o seed` after
+building `tests/lean/verification/mathematics.lean` as module `Example`.
+Repeat with `Example.unsound` in a new directory. Its statement is simply
+`True`, but `hale verify` on the generated program rejects the extra axiom
+`Example.onlyInProof`. Look for the edge in `proof_uses`, separate from
+`type_uses` in the report.
+
+Both Lake modes execute project code. To work from supplied rows without
+running Lean, use
+`hale ingest-lean seed/declarations.jsonl Example.headline -o copy`.
+This trusts the supplied dependency lists. Folding imports can add paths
+by combining declarations. Use the original edges to inspect a witness.
+
+To measure the verification fixtures, run
+`python3 scripts/verification-coverage.py --hale hale results` from the
+repository root with a new output directory. `results/summary.json`
+counts model theorems, open claims, execution results and dependency
+audits separately. `results/report.json` retains each claim's verdict.
+
+For an independent check of the original proof terms, pass
+`--replay-terms` to that script. With the pinned toolchain, it exports
+the selected theorem bodies to `proofs.jsonl` beside each package and
+checks that every root has a body. Both `leanchecker` and `lean4lean`
+must accept the export. `term_replay_packages` and `replayed_term_roots`
+count these separately. Roots include derivation and execution results,
+so they can outnumber model claims. To repeat the check, take
+`proofs.jsonl` and the package's `lean-toolchain` to a fresh directory
+with that toolchain installed.
+
+```sh
+lake env leanchecker --from-export proofs.jsonl
+lake env lean4lean --import proofs.jsonl
+```
+
+The exported terms contain the original proofs. The declaration dump
+only lists dependencies. Neither can show that the source projection
+was faithful.
+
+A compiler with linked proof support can also run the sweep with
+`--linked` on native and Wasm32. The counts cover only the manifests
+in the sweep.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the
@@ -84,6 +155,13 @@ them. The package also checks the unsigned range and the abstract control
 flow of the selected expressions. With `--lean-derive` the effect claim
 adds `c_7_full` over the complete model and `c_7_runs` over running frames.
 The latter includes the root itself and calls and deliveries in scope.
+
+With `require refines(all G, spec)`, look for `HaleIR.Refines` in
+`Proofs.lean`. The theorem contains the resolved reference and each
+implementation as a typed expression. The kernel checks that the list
+covers the nonempty group in `Model.lean`, then checks equal returns
+under the same input assignment. The compiler still supplies the
+mapping from source definitions to expressions.
 
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
@@ -545,6 +623,32 @@ that a claim holding on such a slice holds on the whole. That is what
 lets a kernel check a reachability claim over a program with sixteen
 thousand call edges in seconds.
 
+## Checking the Wasm allocator call
+
+Build a module that retains the allocator. From the repository root
+with the pinned Lean toolchain and Wasm linker on your path, run
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/linear.hl --target wasm32 -o target/linear.wasm
+scripts/check-wasm-allocator.sh target/linear.wasm target/wasm-allocation
+```
+
+Use a fresh output directory. The proof checks which flag the wrapper
+reads, which private function it calls and how it passes the low
+32 bits of size and alignment. It assumes a validated module, a
+trustworthy linker name map, unshared memory and a readable, stable
+flag. A failed allocation with the flag set leaves the continuation
+open. The private allocator's capacity and storage effects need
+separate proofs.
+
+The script writes `MANIFEST.json` only after kernel replay. Copy
+`Artifact.lean` and `lean-toolchain` into an empty directory and run
+`lean -DwarningAsError=true Artifact.lean` there to repeat the check.
+The embedded module is a little-endian integer with a high sentinel
+byte. Compare `input.wasm` with the executable you intended to check.
+The candidate generator is unnecessary for replay.
+
 ## What is covered today
 
 The projection (RFC #2332, LN1 and LN2) carries the reachability forms
@@ -598,6 +702,33 @@ under fair(G) decreases V` is a theorem about every run fair to `G`'s
 steps, proved from a ranking certificate, and `require conserves(C) across
 G` from each step's least and most move of `C`.
 
+## Checking the runtime reservation in one executable
+
+An allocator can reserve space in its current chunk or leave that
+path for more work. On Linux x86-64 or macOS ARM64, check the first part on an ordinary
+unstripped build. Run these commands at the repository root with the
+pinned Lean toolchain on your path and a fresh output directory.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl --target-cpu portable -o target/app
+cargo run --release -p hale-cli --example check_reservation -- target/app target/reservation
+```
+
+The checker writes `MANIFEST.json` only after Lean accepts the package.
+It records the file and source digests, the selected window, the
+premises and the open work. A hit must return the aligned address after
+exactly one cursor store. On a miss the proof stops at the first
+uninterpreted instruction with no data store. It cannot establish what
+the rest of the allocator does.
+
+For independent kernel replay, copy `lean-toolchain` and `Artifact.lean`
+to an empty directory and run `lean -DwarningAsError=true Artifact.lean`
+there. This checks the propositions about the embedded bytes. Binding
+those bytes to a given file also requires checking the executable digest
+and the symbol mapping. Run the checker again against that file in a
+fresh directory and compare the two sources and manifests.
+
 ## The derivation, re-derived
 
 Everything above takes the model's rows as given: `check_sound` says a
@@ -618,6 +749,38 @@ DNA tree's take about a minute) and runs over the whole corpus nightly,
 where a generated program's claims are also held to three readers at
 once: the generator's own oracle, the compiler and the kernel
 (`crates/hale-cli/tests/lean_differential.rs`).
+
+## Checking the allocator's mutex calls
+
+Use an unstripped Linux x86-64 or macOS ARM64 executable and a
+fresh directory. With the pinned Lean toolchain on your path, run
+these commands at the repository root.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl -o target/app
+cargo run --release -p hale-cli --example check_allocator_lock -- target/app target/lock
+```
+
+The checker resolves the public allocator, its private core and both
+mutex imports in that file. Lean checks that the wrapper passes the
+original arguments to the core. With a null arena, the wrapper must
+consistently delegate or consistently return zero without calling
+anyone. To see which case the proof checks, evaluate
+`HaleLock.returnsNull lockABI wrapper` in the package. A true value
+means a direct zero return. A shared allocation must call lock
+and unlock on the same mutex around that call and return any non-null
+result unchanged. A null result leaves the error handling after
+unlock open. The proof assumes returning calls that follow the ABI.
+It cannot tell you whether the lock succeeded or the core reserved
+valid storage.
+
+After success, `MANIFEST.json` names the file and source digests,
+addresses, assumptions and remaining work. To replay just the proof,
+copy `Artifact.lean` and `lean-toolchain` into an empty directory and
+run `lean -DwarningAsError=true Artifact.lean` there. To check the
+binding to the file as well, repeat extraction in another fresh
+directory and compare the sources and manifests.
 
 ## What a verdict means
 

@@ -1,0 +1,102 @@
+// A one-slot driver with deliberately false annotations. The checker
+// must report exactly the evidence it has for each individual method.
+type Item { id: Int `db:"id,key"`; value: Int; }
+type Fault = enum { @not_found Missing, @conflict Taken };
+
+@repo(Item)
+locus Slot {
+    params { occupied: Int = 0; key: Int = 0; amount: Int = 0; }
+
+    @effects(is: { reads(Item) })
+    fn get(id: Int) -> Item fallible(Fault) {
+        if self.occupied == 0 || self.key != id { fail Fault::Missing; }
+        return Item { id: self.key, value: self.amount };
+    }
+
+    @effects(is: { creates(Item) }) @idempotent
+    fn create(o: Item) -> Item fallible(Fault) {
+        if self.occupied != 0 { fail Fault::Taken; }
+        self.key = o.id;
+        self.amount = o.value;
+        self.occupied = 1;
+        return o;
+    }
+
+    @effects(is: { writes(Item) }) @idempotent
+    fn put(id: Int, o: Item) -> Item fallible(Fault) {
+        if self.occupied == 0 || self.key != id || o.id != id { fail Fault::Missing; }
+        self.amount = o.value;
+        return o;
+    }
+
+    @effects(is: { deletes(Item) }) @idempotent
+    fn remove(id: Int) fallible(Fault) {
+        if self.occupied == 0 || self.key != id { fail Fault::Missing; }
+        self.occupied = 0;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn replace(x: Int) -> Int {
+        let old = self.amount;
+        self.amount = x;
+        return old;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn raise_to(x: Int) {
+        if self.amount < x { self.amount = x; }
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn reset(x: Int) {
+        self.amount = self.amount + x;
+        self.amount = x;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn shift(x: Int) {
+        self.amount = x;
+        self.key = self.key + 1;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn rare(x: Int) {
+        if x == 77 { self.amount = self.amount + 1; }
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn fail_after_write(x: Int) -> Int fallible(Fault) {
+        self.amount = self.amount + x;
+        fail Fault::Missing;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn add(x: Int) -> Int {
+        self.amount = self.amount + x;
+        return x;
+    }
+}
+
+fn main() {
+    let store = Slot { };
+    let row = Item { id: 7, value: 10 };
+    let first = store.create(row) or Item { id: 0, value: 0 };
+    let second = store.create(row) or Item { id: 0, value: 0 };
+    std::test::assert(first.id == 7 && second.id == 0, "create replies differ");
+    std::test::assert(store.occupied == 1 && store.key == 7 && store.amount == 10, "same row");
+    let a = store.replace(20);
+    let b = store.replace(20);
+    std::test::assert(a == 10 && b == 20 && store.amount == 20, "new reply, same state");
+    let x = store.add(1);
+    let after = store.amount;
+    let y = store.add(1);
+    std::test::assert(x == y && after == 21 && store.amount == 22, "same reply, different state");
+    let prior = store.replace(20);
+    std::test::assert(prior == 22 && store.amount == 20, "intervening writes are not deduplicated");
+    let f = store.fail_after_write(1) or 0;
+    let g = store.fail_after_write(1) or 0;
+    std::test::assert(
+        f == 0 && g == 0 && store.amount == 22,
+        "failed calls can still change state",
+    );
+}

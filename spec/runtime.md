@@ -23,6 +23,34 @@ the model: runtime is automatic; stdlib is explicit.
   on dissolution. Bump allocation within a region; no per-object
   metadata; no GC. The framework's lotus structure provides the
   scope; the allocator just respects it.
+- **Checking the public allocator calls (GH #2555).**
+  The `check_allocator_lock` example binds `lotus_arena_alloc` to
+  a linked, unstripped Linux x86-64 or macOS ARM64 executable.
+  `HaleLock.protocol` specifies the required trace independently
+  of instruction selection. For every entry memory, argument tuple
+  and sequence of volatile register results, a non-null arena with
+  zero sharing flag must transfer control directly to the local
+  `lotus_arena_alloc_nolock` with all three arguments unchanged.
+  For a null arena, `HaleLock.returnsNull` selects one behavior per
+  image from the all-zero execution. The proof requires that same
+  behavior for every null input, either exactly that tail transfer
+  or an immediate zero result without calls or data stores.
+  For a shared arena the trace must begin with `pthread_mutex_lock`, the
+  local allocator with the original arguments, then
+  `pthread_mutex_unlock`. Both mutex arguments are the arena
+  address plus 88. The sharing flag is a little-endian 32-bit
+  field at offset 176 on Linux or 200 on macOS. A non-null result
+  must reach the caller unchanged. A null result leaves the
+  continuation after the unlock open.
+  The interpreter follows up to 96 instructions in a window of
+  at most 512 bytes. A missing instruction or exhausted budget
+  produces an unknown event, which cannot satisfy a required
+  call, transfer or return. Calls invalidate volatile registers
+  and flags. No entry memory read is allowed after a call.
+  The checker trusts the object and import mappings, ISA model,
+  readable stable flag, private stack and ABI of returning calls.
+  The trace alone establishes neither successful mutual exclusion
+  nor the allocator body, scheduling, or validity of caller inputs.
 - **Per-method scratch.** A locus method body
   (lifecycle / user-fn / mode) opens a per-call subregion of
   `self.__arena` at entry and destroys it at every return —
@@ -51,6 +79,27 @@ the model: runtime is automatic; stdlib is explicit.
   `spec/memory.md` "Phase-4 per-method scratch reclaim" for
   the full design (invariants, cost model, interaction with
   the cross-seed-segv routing).
+- **Wasm allocator delegation (GH #2555).** For a validated Wasm32
+  module with one unshared memory, `scripts/check-wasm-allocator.sh`
+  resolves the private linker names `lotus_arena_alloc` and
+  `lotus_arena_alloc_nolock`. The kernel checks both function types,
+  the selected function body and core index against the module.
+  Linker name identity, module validation and the instruction model
+  remain trusted. Modules over 512 KiB or wrappers over 512 bytes
+  are outside this profile.
+  The trace for a null arena must call the core without reading
+  memory and return its result. A non-null arena first reads the
+  stable 32-bit flag at offset 76. The call takes the arena and
+  the low 32 bits of the 64-bit size and alignment, in that order.
+  Only callers with suitable bounds may treat these conversions
+  as lossless. Every successful core result and every private
+  result must be returned unchanged. If the flag is set and
+  the core returns null, only the trace through the call is
+  required. No mutual exclusion, failure handling or allocation
+  behavior follows from this theorem. The fragment requires no
+  extra locals and empty operand stacks at void block boundaries.
+  It follows at most 96 instructions. Unknown events and budget
+  exhaustion cannot discharge a required read, call or return.
 - **Per-projection-class allocation strategy.** Rich → simple
   arena; chunked → arena with per-coordinatee sub-regions;
   recognition → recpool, sub-mode-typed at the declaration
@@ -342,6 +391,40 @@ handler, mutex or provider implements the corresponding transitions.
   `quarantine`, `reorganize`, `bubble`, `dissolve`, `drain` —
   all language keywords; runtime implements the actual
   effects.
+
+### Checking a linked arena reservation (GH #2555)
+
+The standalone `check_reservation` example in `hale-cli` checks one
+unstripped Linux x86-64 or macOS ARM64 executable. It selects the local text symbol
+`lotus_arena_alloc_nolock` in a single executable, non-writable
+mapping. The window stops at the section end, next symbol, declared
+symbol size or 512 bytes, whichever comes first. The checker trusts the
+native object reader, the mapping to loaded bytes and the instruction semantics.
+It assumes a valid System V AMD64 or AAPCS64 call, a live stack disjoint from data,
+defined 64-bit loads and exclusive access to the arena.
+
+The proof package contains three roots.
+
+- `arena_exit` checks that the interpreter's first open continuation
+  lies inside the window.
+- `arena_fast_path` relates interpreted register and memory operations
+  to a word-level reservation for all entry states. A null arena returns
+  zero. A missing head or capacity miss reaches that continuation with
+  no data store. A hit returns the pointer after one cursor store. Push,
+  pop and paired stack spills act on the separate stack. Returns must
+  restore the stack and nonvolatile registers. ARM64 also restores X30
+  and reserves X18. The arena and size arrive in RDI and RSI on x86-64
+  or X0 and X1 on ARM64. Alignment arrives in RDX or X2.
+- `arena_reservation` relates that computation to the arena model on a
+  valid, mapped head. It requires the chunk layout, cursor bounds,
+  power-of-two effective alignment and absence of arithmetic overflow.
+
+An open continuation records a program counter and the stores so far.
+An unsupported instruction or exhausted interpreter fuel can produce
+one. The theorem makes no claim about what happens there, whether
+growth is reached, the provider, the wrapper lock or the reader.
+The checker does not establish the premises at application call sites.
+It adds no application claim binding.
 
 ### Scheduler — multi-scheduler cooperative
 

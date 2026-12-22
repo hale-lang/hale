@@ -508,3 +508,133 @@ fn an_unplaced_server_whose_run_returns_is_served_with_its_own_address() {
     assert!(done.status.success(), "{:?}\n{}", done.status, done.stderr);
     assert!(done.stdout.contains("server started"), "{}", done.stdout);
 }
+
+/// GH #2534 (#2582 review): a list of receivers in a server another seed
+/// declares. The key keeps its author's spelling while the row type is
+/// mangled, so the binding is read by the listed receivers' type; the
+/// library's asker is answered by the list.
+const LIST_LIB: &str = r#"
+type Req { n: Int; }
+type Res { n: Int; }
+locus Worker {
+    params { base: Int = 300; }
+    fn ask(r: Req) -> Res { return Res { n: self.base + r.n }; }
+}
+api Pooled { rpc Worker::ask; }
+locus Server {
+    params {
+        worker: Worker = Worker { };
+        spare: Worker = Worker { base: 300 };
+        api: api::Exposure = api::serve(Pooled, intra_process::Rpc { }, as: "pool", receivers: { Worker: [self.worker, self.spare] }, bound: 8, on_full: wait);
+    }
+}
+locus Asker {
+    params { db: api::Client = api::client(Pooled, intra_process::Client { exposure: "pool", timeout: 5s }); }
+    run() {
+        match self.db.worker_ask(Req { n: 4 }) {
+            PooledWorkerAskOutcome::Result(r) -> println("answered " + to_string(r.n)),
+            _ -> println("not answered"),
+        }
+    }
+}
+"#;
+
+const USES_LIST_LIB: &str = r#"
+import "../lib" as lib;
+main locus App {
+    params { server: lib::Server = lib::Server { }; asker: lib::Asker = lib::Asker { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+    }
+    run() { std::time::sleep(500ms); }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn an_imported_server_binds_a_list_of_receivers() {
+    let dir = harness::unique_dir("api_exposure_imported_list");
+    std::fs::create_dir_all(dir.join("app")).expect("the app dir");
+    std::fs::create_dir_all(dir.join("lib")).expect("the lib dir");
+    std::fs::write(dir.join("lib/server.hl"), LIST_LIB).expect("write the library");
+    let entry = dir.join("app/main.hl");
+    std::fs::write(&entry, USES_LIST_LIB).expect("write the app");
+    let bin = harness::unique_bin("api_exposure_imported_list");
+    build_opts::build_seed_dir(&entry, &bin, &build_opts::options()).expect("a list in an imported server builds");
+    let out = std::process::Command::new(&bin).output().expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("answered 304"), "{stdout}");
+}
+
+/// GH #2534 (#2589 review): a service another seed ships, held twice by the
+/// importing program's main locus. Each instance serves its own exposure,
+/// named by its path, whose literal is the import's qualified one; a request
+/// of the library's, handed each instance's address, is answered by it.
+const INSTANCED_LIB: &str = r#"
+type Work { key: Int; }
+type Answer { value: Int; }
+locus Store {
+    params { tag: Int = 0; }
+    fn run_one(w: Work) -> Answer { return Answer { value: w.key + self.tag }; }
+}
+api Stored { rpc Store::run_one; }
+locus Server {
+    params {
+        tag: Int = 0;
+        store: Store = Store { tag: self.tag };
+        api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 8, on_full: wait);
+    }
+}
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        name: String = "";
+        db: api::Client = api::client(Stored, intra_process::Client { exposure: self.at, timeout: 5s });
+    }
+    run() {
+        match self.db.store_run_one(Work { key: 1 }) {
+            StoredStoreRunOneOutcome::Result(a) -> println(self.name + " answered " + to_string(a.value)),
+            _ -> println(self.name + " not answered"),
+        }
+    }
+}
+"#;
+
+const USES_INSTANCED_LIB: &str = r#"
+import "../lib" as pq;
+main locus App {
+    params {
+        live: pq::Server = pq::Server { tag: 100 };
+        admin: pq::Server = pq::Server { tag: 200 };
+        a: pq::Request = pq::Request { at: self.live.api, name: "live" };
+        b: pq::Request = pq::Request { at: self.admin.api, name: "admin" };
+    }
+    placement {
+        live: cooperative(pool = db) where async_io;
+        admin: cooperative(pool = db) where async_io;
+        a: cooperative(pool = edge) where async_io;
+        b: cooperative(pool = edge) where async_io;
+    }
+    run() { std::time::sleep(500ms); }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn an_imported_service_held_twice_serves_an_exposure_per_instance() {
+    let dir = harness::unique_dir("api_exposure_instanced");
+    std::fs::create_dir_all(dir.join("app")).expect("the app dir");
+    std::fs::create_dir_all(dir.join("lib")).expect("the lib dir");
+    std::fs::write(dir.join("lib/server.hl"), INSTANCED_LIB).expect("write the library");
+    let entry = dir.join("app/main.hl");
+    std::fs::write(&entry, USES_INSTANCED_LIB).expect("write the app");
+    let bin = harness::unique_bin("api_exposure_instanced");
+    build_opts::build_seed_dir(&entry, &bin, &build_opts::options()).expect("an imported service held twice builds");
+    let out = std::process::Command::new(&bin).output().expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("live answered 101"), "{stdout}");
+    assert!(stdout.contains("admin answered 201"), "{stdout}");
+}

@@ -25,6 +25,17 @@ fn app(e: &Expr) -> Option<(&str, &[Expr])> {
     Some((&id.name, args))
 }
 
+fn record_field(e: &Expr) -> Result<String, &'static str> {
+    if let Expr::Field { receiver, name, .. } = e {
+        if let Expr::Ident(row) = receiver.as_ref() {
+            if row.name != "result" {
+                return Ok(format!("{}.{}", row.name, name.name));
+            }
+        }
+    }
+    Err("expected a record field")
+}
+
 fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
     let next = depth
         .checked_sub(1)
@@ -33,6 +44,7 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
     Ok(match e {
         Expr::Ident(id) if id.name == "result" => Word::Arg(Reference::Result),
         Expr::Ident(id) => Word::Arg(Reference::Current(id.name.clone())),
+        Expr::Field { .. } => Word::Arg(Reference::Current(record_field(e)?)),
         Expr::Literal(Literal::Int(k), _) => Word::Lit(*k),
         Expr::Unary {
             op: UnaryOp::Neg,
@@ -53,6 +65,9 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
         _ => match app(e) {
             Some(("old", [Expr::Ident(id)])) if id.name != "result" => {
                 Word::Arg(Reference::Old(id.name.clone()))
+            }
+            Some(("old", [field @ Expr::Field { .. }])) => {
+                Word::Arg(Reference::Old(record_field(field)?))
             }
             Some(("choose", [cond, yes, no])) => {
                 Word::If(condition(cond, next)?.into(), lower(yes)?, lower(no)?)
@@ -133,7 +148,7 @@ pub fn lower(kind: &str, expr: &Expr, number: Option<i64>) -> Predicate {
             (
                 "invariant",
                 Condition::Compare(Compare::Ge, Word::Arg(Current(name)), Word::Lit(minimum)),
-            ) => return Predicate::Invariant(name.clone(), *minimum),
+            ) if !name.contains('.') => return Predicate::Invariant(name.clone(), *minimum),
             _ => {}
         }
     }

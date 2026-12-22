@@ -1832,8 +1832,36 @@ pub fn expand(
                     let params = crate::surfaces::param_types(l);
                     let mut fields: Vec<String> = Vec::new();
                     let mut ok = true;
+                    let literal_param = |f: &str| {
+                        l.members.iter().any(|m| {
+                            matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p|
+                                p.name.name == f && matches!(&p.init, ParamInit::Value(Expr::Struct { .. }))))
+                        })
+                    };
+                    // GH #2534: a list of receivers of one type (over the
+                    // in-process transport alone; the law refuses it over any
+                    // other) takes a slot per receiver, in the list's order
+                    let is_intra = site.transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)));
+                    let mut typed: Vec<String> = Vec::new();
                     for ty in &slots {
                         let bound_here = site.receivers().iter().find(|i| crate::surfaces::binds_type(i, ty, &params));
+                        if let Some(Expr::Array(items, _)) = bound_here.map(|i| &i.value) {
+                            let listed: Vec<Option<&str>> = items.iter().map(crate::surfaces::self_field).collect();
+                            let of_ty = |f: &str| params.get(f).is_some_and(|t| t == ty);
+                            if items.is_empty()
+                                || !is_intra
+                                || listed.iter().any(|f| !f.is_some_and(|f| literal_param(f) && of_ty(f)))
+                            {
+                                ok = false;
+                                break;
+                            }
+                            for f in listed.into_iter().flatten() {
+                                fields.push(f.to_string());
+                                typed.push(ty.clone());
+                            }
+                            continue;
+                        }
+                        typed.push(ty.clone());
                         let field = match bound_here {
                             Some(i) => crate::surfaces::self_field(&i.value).map(str::to_string),
                             None => {
@@ -1861,9 +1889,13 @@ pub fn expand(
                             }
                         }
                     }
-                    if !ok {
+                    if !ok || typed.len() > MAX_RECEIVERS || {
+                        let mut seen = BTreeSet::new();
+                        !fields.iter().all(|f| seen.insert(f.as_str()))
+                    } {
                         continue;
                     }
+                    let slots = typed;
                     // the exposure is born after the receivers it binds: each
                     // is a param declared before it (the law reports one after)
                     let order: Vec<&str> = params_in_order(l).into_iter().map(|(p, _)| p.name.name.as_str()).collect();
@@ -2054,6 +2086,11 @@ pub fn expand(
     }
 
     // ---- per exposure ----
+    // GH #2534: the holders the main locus holds more than once
+    let instanced: BTreeMap<String, Vec<String>> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        instanced_holders(&ro, renames)
+    };
     let mut out: Vec<Expansion> = Vec::new();
     let mut generated = String::new();
     let mut bindings: BTreeMap<String, Vec<Binding>> = BTreeMap::new();
@@ -2079,6 +2116,11 @@ pub fn expand(
             &schemas,
         ));
         for (slot, ty) in plan.slots.iter().enumerate() {
+            // a list of receivers of one type is one binding, at its first slot
+            if plan.slots[..slot].contains(ty) {
+                continue;
+            }
+            let width = plan.slots.iter().filter(|t| *t == ty).count();
             let members: Vec<(usize, &Row)> = plan
                 .rows
                 .iter()
@@ -2088,6 +2130,10 @@ pub fn expand(
             bindings.entry(ty.clone()).or_default().push(Binding {
                 exposure: id,
                 slot,
+                width,
+                instanced: instanced.contains_key(&site.serving)
+                    && site.transport.as_ref().is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)))
+                    && id < 1000,
                 members: members.iter().map(|(m, r)| (*m, (*r).clone())).collect(),
                 grpc: plan.grpc,
                 surface: site.surface.clone(),
@@ -2125,6 +2171,31 @@ pub fn expand(
         let grpc = is_grpc_site(l, transport);
         let mcp = is_mcp_site(l, transport);
         let is_main = l.is_main;
+        // GH #2534: one exposure per instance of a holder the main locus
+        // holds more than once, numbered and named by the instance
+        let instanced = instanced.contains_key(&site.serving)
+            && transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)))
+            && id < 1000;
+        if instanced {
+            let src = format!(
+                "locus __Tmp {{ params {{ __rpc_inst_{id}: Int = 0; __rpc_path_{id}: String = \"\"; }} }}\n"
+            );
+            let added: Vec<ParamDecl> = parse_members(&src)
+                .into_iter()
+                .filter_map(|m| match m {
+                    LocusMember::Params(pb) => Some(pb.params),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            if let Some(LocusMember::Params(pb)) = l.members.iter_mut().find(|m| matches!(m, LocusMember::Params(_))) {
+                for (k, a) in added.into_iter().enumerate() {
+                    if !pb.params.iter().any(|p| p.name.name == a.name.name) {
+                        pb.params.insert(k, a);
+                    }
+                }
+            }
+        }
         // A TCP listener the compiler adds (over http / mcp / grpc) states
         // the address it was bound to, its name, `host:<bound port>`, so a
         // `bind:` of port 0 is described by the port the kernel gave it. The
@@ -2139,7 +2210,9 @@ pub fn expand(
             (http_bind.is_some() && is_main).then(|| format!(", address: std::str::clone(self.__rpc_{kind}_{id}.listener)"));
         // the exposure: the param as declared, its init the exposure it builds
         let src = format!(
-            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = {literal} {{ id: {id}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = {literal} {{ id: {id_expr}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            // an instance's exposure: its own number, and its path for a name
+            id_expr = if instanced { format!("{id} + 1000 * self.__rpc_inst_{id}") } else { id.to_string() },
             // GH #2534: an in-process exposure the main locus holds is placed
             // by a row (its receivers', below), so its literal names the
             // runtime's locus, which the placement table resolves
@@ -2151,7 +2224,7 @@ pub fn expand(
             address = bound_listener.as_deref().unwrap_or(""),
             param = exposure.param,
             id = id,
-            name = q(&site.name),
+            name = if instanced { format!("self.__rpc_path_{id} + {}", q(&format!(".{}", site.name))) } else { q(&site.name) },
             surface = q(&site.surface),
             digest = q(&hale_model::surface::digest_text(plan.digest)),
             bound = site.bound,
@@ -2169,7 +2242,21 @@ pub fn expand(
                     if let Expr::Struct { path, inits, .. } = &mut e {
                         path.segments = ["std", "api", "intra_process", "Rpc"].iter().map(|n| Ident::new(*n, span)).collect();
                         inits.retain(|i| i.name.name != "name");
-                        inits.push(StructInit { name: Ident::new("name", span), value: Expr::Literal(Literal::String(site.name.clone()), span), span });
+                        let value = if instanced {
+                            Expr::Binary {
+                                op: hale_syntax::ast::BinOp::Add,
+                                left: Box::new(Expr::Field {
+                                    receiver: Box::new(Expr::KwSelf(span)),
+                                    name: Ident::new(&format!("__rpc_path_{id}"), span),
+                                    span,
+                                }),
+                                right: Box::new(Expr::Literal(Literal::String(format!(".{}", site.name)), span)),
+                                span,
+                            }
+                        } else {
+                            Expr::Literal(Literal::String(site.name.clone()), span)
+                        };
+                        inits.push(StructInit { name: Ident::new("name", span), value, span });
                     }
                     push("transport", e);
                     if site.wait_full {
@@ -2267,6 +2354,10 @@ pub fn expand(
             let key = id * SLOT_RADIX + slot as i64;
             let key_param = format!("__rpc_s_{id}");
             inject_key(l, field, &key_param, key, span);
+            // an instance's receivers key under its exposure's number
+            if instanced {
+                offset_key(l, field, &key_param, id, span);
+            }
         }
         // a holder below a main locus: each main locus that holds it gets
         // the listener, after the param the chain starts at (so its address
@@ -2336,6 +2427,66 @@ pub fn expand(
         }
     }
 
+    // ---- GH #2534: each instance of a holder held more than once, its number and path ----
+    // (a literal may build it by an import's path or a local alias)
+    let renames: Vec<(Vec<String>, String)> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        let mut r = renames.to_vec();
+        r.extend(locus_aliases(&ro));
+        r
+    };
+    let renames = renames.as_slice();
+    for (i, plan) in plans.iter().enumerate() {
+        let id = i as i64 + 1;
+        let Some(fields) = instanced.get(&plan.site.serving) else { continue };
+        if id >= 1000 || !plan.site.transport.as_ref().is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path))) {
+            continue;
+        }
+        for p in programs.iter_mut() {
+            for d in p.items.iter_mut() {
+                let TopDecl::Locus(m) = d else { continue };
+                if !m.is_main {
+                    continue;
+                }
+                for mem in m.members.iter_mut() {
+                    let LocusMember::Params(pb) = mem else { continue };
+                    for param in pb.params.iter_mut() {
+                        let Some(k) = fields.iter().position(|f| *f == param.name.name) else { continue };
+                        let field = param.name.name.clone();
+                        let ParamInit::Value(v) = &mut param.init else { continue };
+                        number_instance(v, &plan.site.serving, renames, id, k, &field);
+                    }
+                }
+            }
+        }
+        // (#2589 review) a literal of the main locus that supplies an
+        // instance in place of its default writes the instance's number and
+        // path as well
+        let serving = plan.site.serving.clone();
+        let mains: Vec<String> = programs
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .filter_map(|d| match d {
+                TopDecl::Locus(m) if m.is_main => Some(m.name.name.clone()),
+                _ => None,
+            })
+            .collect();
+        for p in programs.iter_mut() {
+            walk_items_exprs_mut(&mut p.items, &mut |e| {
+                let Expr::Struct { path, inits, .. } = e else { return };
+                // the main locus, by its name or an alias of it
+                if !path.segments.last().is_some_and(|s| mains.contains(&s.name)) && !mains.contains(&resolve_locus_path(path, renames)) {
+                    return;
+                }
+                for i in inits.iter_mut() {
+                    let Some(k) = fields.iter().position(|f| *f == i.name.name) else { continue };
+                    let field = i.name.name.clone();
+                    number_instance(&mut i.value, &serving, renames, id, k, &field);
+                }
+            });
+        }
+    }
+
     // ---- the receivers, numbered where a literal of the serving locus builds them ----
     for (i, plan) in plans.iter().enumerate() {
         let id = i as i64 + 1;
@@ -2343,7 +2494,7 @@ pub fn expand(
             let key = id * SLOT_RADIX + slot as i64;
             let key_param = format!("__rpc_s_{id}");
             for p in programs.iter_mut() {
-                number_constructions(&mut p.items, &plan.site.serving, field, &key_param, key);
+                number_constructions(&mut p.items, &plan.site.serving, renames, field, &key_param, key);
             }
         }
     }
@@ -2387,6 +2538,12 @@ pub fn expand(
 struct Binding {
     exposure: i64,
     slot: usize,
+    /// GH #2534: how many receivers of the type a list binds (1 for one
+    /// instance); in a list each reads its slot off the key it was given.
+    width: usize,
+    /// GH #2534: the exposure is an instance's, numbered by it: a receiver
+    /// reads the exposure's number and its slot off its key.
+    instanced: bool,
     /// (member index in the surface's canonical order, the row).
     members: Vec<(usize, Row)>,
     /// the exposure is served over `grpc::Rpc`: its calls may arrive as protobuf.
@@ -2727,6 +2884,46 @@ fn take_listener_row(l: &mut LocusDecl, field: &str) -> Option<hale_syntax::ast:
     None
 }
 
+/// GH #2534: the holders of an in-process exposure a main locus holds more
+/// than once, each in a param built by a literal of its own: holder ->
+/// those params, in declaration order. Each instance's exposure is its own,
+/// numbered by the instance and named by its path (`live.stored`), so a
+/// library ships a service locus that a program holds as often as it needs.
+pub(crate) fn instanced_holders(programs: &[&Program], renames: &[(Vec<String>, String)]) -> BTreeMap<String, Vec<String>> {
+    let mut holders: BTreeSet<String> = BTreeSet::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Locus(l) = d else { continue };
+            if crate::surfaces::locus_serve_sites(l)
+                .iter()
+                .any(|(_, site)| matches!(site.transport, Some(Expr::Struct { path, .. }) if is_intra_rpc(path)))
+            {
+                holders.insert(l.name.name.clone());
+            }
+        }
+    }
+    let mut renames: Vec<(Vec<String>, String)> = renames.to_vec();
+    renames.extend(locus_aliases(programs));
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Locus(m) = d else { continue };
+            if !m.is_main {
+                continue;
+            }
+            for (param, _) in params_in_order(m) {
+                let ParamInit::Value(Expr::Struct { path, .. }) = &param.init else { continue };
+                let named = resolve_locus_path(path, &renames);
+                if holders.contains(&named) {
+                    out.entry(named).or_default().push(param.name.name.clone());
+                }
+            }
+        }
+    }
+    out.retain(|_, fields| fields.len() > 1);
+    out
+}
+
 /// The thread a main locus's param runs on, by its placement row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RowThread {
@@ -2842,6 +3039,117 @@ fn find_locus_mut<'a>(items: &'a mut [TopDecl], name: &str) -> Option<&'a mut Lo
 
 /// Write `key_param: key` into the literal that builds `self.<field>`: the
 /// param's own, and the right-hand side of each `self.<field> = T { … }`.
+/// GH #2534 (#2589 review): the program's own aliases of a locus (`type
+/// LiveServer = Server;`), as renames: a literal may build a locus by an
+/// alias, and the passes that number an instance run before the aliases are
+/// resolved.
+pub(crate) fn locus_aliases(programs: &[&Program]) -> Vec<(Vec<String>, String)> {
+    let mut out = Vec::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Type(t) = d else { continue };
+            if let hale_syntax::ast::TypeDeclBody::Alias(TypeExpr::Named { path, generic_args, .. }) = &t.body {
+                if generic_args.is_empty() {
+                    let to = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+                    out.push((vec![t.name.name.clone()], to));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a literal's path names the locus declared `name`: as written
+/// (`Server`), or through an import's rename (`pq::Server`, whose
+/// declaration a merged program names by its mangled name).
+fn names_locus(path: &hale_syntax::ast::QualifiedName, name: &str, renames: &[(Vec<String>, String)]) -> bool {
+    resolve_locus_path(path, renames) == name
+}
+
+/// The declaration a written locus path names: an import's rename or a local
+/// alias followed, each in turn (`type Second = LiveServer;` and `type
+/// LiveServer = Server;` both reach `Server`), as far as one goes.
+pub(crate) fn resolve_locus_path(path: &hale_syntax::ast::QualifiedName, renames: &[(Vec<String>, String)]) -> String {
+    let mut segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+    for _ in 0..16 {
+        match renames.iter().find(|(p, _)| *p == segs) {
+            Some((_, to)) => segs = to.split("::").map(str::to_string).collect(),
+            None => break,
+        }
+    }
+    segs.join("::")
+}
+
+/// GH #2534: the instance `k` (0-based) of `holder` at the main locus's field
+/// `field`: every literal of the holder the field's value may be (the value
+/// itself, an `if`'s or a `match`'s arms) states the instance's number and
+/// path, which name its exposure.
+fn number_instance(value: &mut Expr, holder: &str, renames: &[(Vec<String>, String)], id: i64, k: usize, field: &str) {
+    walk_expr_mut(value, &mut |e| {
+        let Expr::Struct { path, inits, span, .. } = e else { return };
+        if !names_locus(path, holder, renames) {
+            return;
+        }
+        let sp = *span;
+        for (name, v) in [
+            (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
+            (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(field.to_string()), sp)),
+        ] {
+            if !inits.iter().any(|x| x.name.name == name) {
+                inits.push(StructInit { name: Ident::new(&name, sp), value: v, span: sp });
+            }
+        }
+    });
+}
+
+/// GH #2534: a receiver of an instance's exposure keys under the instance's
+/// number: `key + self.__rpc_inst_<id> * 100000` (`SLOT_RADIX` times the
+/// exposure's `1000 * inst`), in the literals of the holder that build it.
+fn offset_key(l: &mut LocusDecl, field: &str, key_param: &str, id: i64, span: Span) {
+    let offset = |inits: &mut Vec<StructInit>| {
+        for i in inits.iter_mut().filter(|i| i.name.name == key_param) {
+            if matches!(i.value, Expr::Literal(Literal::Int(_), _)) {
+                let base = i.value.clone();
+                i.value = Expr::Binary {
+                    op: hale_syntax::ast::BinOp::Add,
+                    left: Box::new(base),
+                    right: Box::new(Expr::Binary {
+                        op: hale_syntax::ast::BinOp::Mul,
+                        left: Box::new(Expr::Field {
+                            receiver: Box::new(Expr::KwSelf(span)),
+                            name: Ident::new(&format!("__rpc_inst_{id}"), span),
+                            span,
+                        }),
+                        right: Box::new(lit_int(1000 * SLOT_RADIX, span)),
+                        span,
+                    }),
+                    span,
+                };
+            }
+        }
+    };
+    // the holder's own literals of the receiver: its param's, and a
+    // replacement its bodies build (`self.store = Store { … }` in an
+    // `on_failure`: #2589 review), as `inject_key` numbers them
+    for m in &mut l.members {
+        match m {
+            LocusMember::Params(pb) => {
+                for p in &mut pb.params {
+                    if p.name.name == field {
+                        if let ParamInit::Value(Expr::Struct { inits, .. }) = &mut p.init {
+                            offset(inits);
+                        }
+                    }
+                }
+            }
+            LocusMember::Lifecycle(lc) => inject_block(&mut lc.body, field, &offset),
+            LocusMember::Failure(fd) => inject_block(&mut fd.body, field, &offset),
+            LocusMember::Fn(f) => inject_block(&mut f.body, field, &offset),
+            _ => {}
+        }
+    }
+}
+
 fn inject_key(l: &mut LocusDecl, field: &str, key_param: &str, key: i64, span: Span) {
     let init = |inits: &mut Vec<StructInit>| {
         if !inits.iter().any(|i| i.name.name == key_param) {
@@ -2882,7 +3190,23 @@ fn inject_block(b: &mut Block, field: &str, init: &dyn Fn(&mut Vec<StructInit>))
             Stmt::If(i) => inject_if(i, field, init),
             Stmt::For { body, .. } | Stmt::While { body, .. } => inject_block(body, field, init),
             Stmt::Block(b) => inject_block(b, field, init),
+            // a `match`'s arms, a statement or an expression statement's
+            // (#2589 review: a replacement built in an arm went unkeyed)
+            Stmt::Match(m) => inject_match(m, field, init),
+            Stmt::Expr(Expr::Match(m)) => inject_match(m, field, init),
+            Stmt::Expr(Expr::If(i)) => inject_if(i, field, init),
+            Stmt::Expr(Expr::Block(b)) => inject_block(b, field, init),
             _ => {}
+        }
+    }
+}
+
+fn inject_match(m: &mut hale_syntax::ast::MatchStmt, field: &str, init: &dyn Fn(&mut Vec<StructInit>)) {
+    for arm in m.arms.iter_mut() {
+        match &mut arm.body {
+            hale_syntax::ast::MatchArmBody::Block(b) => inject_block(b, field, init),
+            hale_syntax::ast::MatchArmBody::Expr(Expr::Block(b)) => inject_block(b, field, init),
+            hale_syntax::ast::MatchArmBody::Expr(_) => {}
         }
     }
 }
@@ -2948,7 +3272,23 @@ fn surface_src(
             s.push_str(&format!("        if i == {i} {{ return {slot}; }}\n"));
         }
     }
-    s.push_str("        return 0;\n    }\n    fn check(i: Int, body: String) -> String {\n");
+    // GH #2534: a list of receivers of one type is a group of slots, from
+    // the first; a call is accepted by the group and handed to a free one
+    s.push_str("        return 0;\n    }\n    fn group(slot: Int) -> Int {\n");
+    for (k, t) in slots.iter().enumerate() {
+        let base = slots.iter().position(|u| u == t).unwrap_or(k);
+        if base != k {
+            s.push_str(&format!("        if slot == {k} {{ return {base}; }}\n"));
+        }
+    }
+    s.push_str("        return slot;\n    }\n    fn width(slot: Int) -> Int {\n");
+    for (k, t) in slots.iter().enumerate() {
+        let w = slots.iter().filter(|u| *u == t).count();
+        if w > 1 && slots.iter().position(|u| u == t) == Some(k) {
+            s.push_str(&format!("        if slot == {k} {{ return {w}; }}\n"));
+        }
+    }
+    s.push_str("        return 1;\n    }\n    fn check(i: Int, body: String) -> String {\n");
     for (i, r) in rows.iter().enumerate() {
         if let Some(te) = &r.request {
             let bail = "return \"wrong_type: payload\";";
@@ -3128,16 +3468,24 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
     let mut dissolve = String::new();
     for b in bs {
         let n = b.exposure;
-        let slot = b.slot;
+        let slot = if b.instanced {
+            format!("(self.__rpc_s_{n} % {SLOT_RADIX})")
+        } else if b.width > 1 {
+            format!("(self.__rpc_s_{n} - {})", n * SLOT_RADIX)
+        } else {
+            b.slot.to_string()
+        };
+        // an instance's exposure is numbered by the instance: read off the key
+        let ex = if b.instanced { format!("(self.__rpc_s_{n} / {SLOT_RADIX})") } else { n.to_string() };
         params.push_str(&format!("__rpc_s_{n}: Int = 0;\n"));
         bus.push_str(&format!(
             "subscribe __ApiRpcCallT as __rpc_call_{n} where key == self.__rpc_s_{n};\nsubscribe __ApiRpcHelloT as __rpc_hello_{n} where key == self.__rpc_s_{n};\n"
         ));
         birth.push_str(&format!(
-            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({n}, 0, {slot}, 5, \"\"); }}\n"
+            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({ex}, 0, {slot}, 5, \"\"); }}\n"
         ));
         dissolve.push_str(&format!(
-            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({n}, 0, {slot}, 6, \"\"); }}\n"
+            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({ex}, 0, {slot}, 6, \"\"); }}\n"
         ));
         fns.push_str(&format!(
             "fn __rpc_hello_{n}(h: std::api::RpcHello) {{ self.__rpc_ev(h.exposure, 0, h.slot, 5, \"\"); }}\n"
@@ -3149,7 +3497,7 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
         // outcome: a seam through `self`, whose dispatch is the
         // generator's. A body neither codec reads ends the seam, and the
         // call is `malformed`.
-        let (src, ty) = mirror_seam(n, &l.name.name, slot, b, codec, pb);
+        let (src, ty) = mirror_seam(n, &l.name.name, &slot, b, codec, pb);
         fns.push_str(&src);
         types.push_str(&ty);
         fns.push_str(&format!(
@@ -3247,7 +3595,7 @@ const MIRROR_BASE: u32 = API_SYNTH_BASE + 0x0D00_0000;
 ///
 /// These are the generator's own forms: no description, digest, export or
 /// client names them.
-fn mirror_seam(n: i64, receiver: &str, slot: usize, b: &Binding, codec: &Codec<'_>, pb: &PbCodec<'_>) -> (String, String) {
+fn mirror_seam(n: i64, receiver: &str, slot: &str, b: &Binding, codec: &Codec<'_>, pb: &PbCodec<'_>) -> (String, String) {
     // the types are the program's, so they name the receiver as well as the exposure
     let t = format!("{n}_{receiver}");
     let pbc = PbCodec { surface: &b.surface, ..*pb };
@@ -3872,7 +4220,7 @@ pub(crate) fn main_mounts(
 // ---- the literals that build a serving locus (a construction site) ----
 
 /// Every expression of `e`, pre-order, `f` first on each.
-fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub(crate) fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     f(e);
     match e {
         Expr::Binary { left, right, .. } => {
@@ -4007,19 +4355,75 @@ fn walk_items_exprs_mut(items: &mut [TopDecl], f: &mut dyn FnMut(&mut Expr)) {
 /// builds its serving locus from another fn (`Head { commands: Commands {
 /// … } }`) overrides the param's default literal, and the instance is
 /// numbered in the one that builds it.
-fn number_constructions(items: &mut [TopDecl], serving: &str, field: &str, key_param: &str, key: i64) {
-    walk_items_exprs_mut(items, &mut |e| {
-        let Expr::Struct { path, inits, .. } = e else { return };
-        if path.segments.last().map(|s| s.name.as_str()) != Some(serving) {
-            return;
+/// The struct literals an expression's value may be: itself, or the tails
+/// of an `if`'s and a `match`'s arms and of a block, followed in turn; no
+/// literal nested inside another's fields.
+fn result_literals_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Vec<StructInit>, Span)) {
+    match e {
+        Expr::Struct { inits, span, .. } => {
+            let sp = *span;
+            f(inits, sp)
         }
-        for i in inits.iter_mut().filter(|i| i.name.name == field) {
-            if let Expr::Struct { inits: inner, span, .. } = &mut i.value {
-                if !inner.iter().any(|x| x.name.name == key_param) {
-                    let sp = *span;
-                    inner.push(StructInit { name: Ident::new(key_param, sp), value: lit_int(key, sp), span: sp });
+        Expr::Block(b) => {
+            if let Some(t) = b.tail.as_deref_mut() {
+                result_literals_mut(t, f);
+            }
+        }
+        Expr::If(i) => result_literals_if(i, f),
+        Expr::Match(m) => {
+            for arm in m.arms.iter_mut() {
+                match &mut arm.body {
+                    hale_syntax::ast::MatchArmBody::Expr(x) => result_literals_mut(x, f),
+                    hale_syntax::ast::MatchArmBody::Block(b) => {
+                        if let Some(t) = b.tail.as_deref_mut() {
+                            result_literals_mut(t, f);
+                        }
+                    }
                 }
             }
+        }
+        _ => {}
+    }
+}
+
+fn result_literals_if(i: &mut hale_syntax::ast::IfStmt, f: &mut dyn FnMut(&mut Vec<StructInit>, Span)) {
+    if let Some(t) = i.then_block.tail.as_deref_mut() {
+        result_literals_mut(t, f);
+    }
+    match i.else_block.as_deref_mut() {
+        Some(hale_syntax::ast::ElseBranch::Else(b)) => {
+            if let Some(t) = b.tail.as_deref_mut() {
+                result_literals_mut(t, f);
+            }
+        }
+        Some(hale_syntax::ast::ElseBranch::ElseIf(ei)) => result_literals_if(ei, f),
+        None => {}
+    }
+}
+
+fn number_constructions(items: &mut [TopDecl], serving: &str, renames: &[(Vec<String>, String)], field: &str, key_param: &str, key: i64) {
+    walk_items_exprs_mut(items, &mut |e| {
+        let Expr::Struct { path, inits, .. } = e else { return };
+        if path.segments.last().map(|s| s.name.as_str()) != Some(serving) && !names_locus(path, serving, renames) {
+            return;
+        }
+        // GH #2534: an instance's literal states its number (above): its
+        // receivers key under it
+        let inst = key_param.strip_prefix("__rpc_s_").and_then(|id| {
+            inits.iter().find(|i| i.name.name == format!("__rpc_inst_{id}")).and_then(|i| match i.value {
+                Expr::Literal(Literal::Int(n), _) => Some(n),
+                _ => None,
+            })
+        });
+        let key = key + inst.unwrap_or(0) * 1000 * SLOT_RADIX;
+        for i in inits.iter_mut().filter(|i| i.name.name == field) {
+            // the literal the field's value is, or each one it may end in
+            // (an `if`'s or a `match`'s arms: #2589 review)
+            result_literals_mut(&mut i.value, &mut |inner, sp| {
+                if !inner.iter().any(|x| x.name.name == key_param) {
+                    inner.push(StructInit { name: Ident::new(key_param, sp), value: lit_int(key, sp), span: sp });
+                }
+            });
         }
     });
 }

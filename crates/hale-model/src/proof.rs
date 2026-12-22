@@ -24,6 +24,8 @@ pub enum Predicate {
     Deadline(i64),
     Budget { ns: i64, step: i64, delay: i64 },
     Theorem(String),
+    /// The resolved source name of an ordinary reference definition.
+    Refines(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +100,20 @@ impl Body {
     pub fn has_projection(&self) -> bool {
         self.term.is_ok() || self.ranking.is_some() || self.dependencies.is_some()
     }
+}
+
+/// One complete method step on a signed scalar receiver. Argument slots
+/// follow the receiver fields in the same order for the state and reply.
+#[derive(Clone, Debug)]
+pub struct Method {
+    /// Receiver fields in declaration order.
+    pub fields: Vec<String>,
+    /// Explicit parameters in declaration order.
+    pub arguments: Vec<String>,
+    /// Final state after all assignments, using the state engine's term language.
+    pub after: Vec<Term>,
+    /// The returned word, or None for a unit method.
+    pub reply: Option<Term>,
 }
 
 /// One visible assignment. Inputs are the prior fields followed by parameters.
@@ -219,6 +235,9 @@ pub struct Facts {
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.
     pub states: std::collections::BTreeMap<String, Result<StateMachine, &'static str>>,
+    /// Methods asserting @idempotent, keyed by the model's resolved function id.
+    /// Each projection or refusal concerns only that method.
+    pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type
@@ -247,6 +266,7 @@ impl Predicate {
             ("step_bound", None, Some(n)) if n > 0 => StepBound(n),
             ("deadline", None, Some(n)) if n > 0 => Deadline(n),
             ("theorem", Some(x), None) => Theorem(x.into()),
+            ("refines", Some(x), None) => Refines(x.into()),
             _ => return None,
         })
     }
@@ -272,6 +292,7 @@ impl Predicate {
             StepBound(n) => ("step_bound", None, Some(*n)),
             Deadline(ns) => ("deadline", None, Some(*ns)),
             Theorem(x) => ("theorem", Some(x), None),
+            Refines(x) => ("refines", Some(x), None),
         }
     }
 

@@ -39,12 +39,10 @@ when the type-system / operational-semantics docs are drafted.
      comparison must be defined for T.
 
 3. **Refinement types for k_max bounds?**
-   **Resolved (delivery plan, commitment 3):** Deferred. k_max is
-   computed at compile time from constant params and checked at
-   runtime where dynamic. Refinement types add compile-time
-   complexity for marginal runtime benefit; runtime check is
-   sufficient given the framework discipline already enforces
-   correctness.
+   **Resolved (delivery plan, commitment 3):** Deferred. The
+   [current field](../spec/types.md#k_max-as-a-typing-rule) computes
+   a floating-point quotient on each read. The planned admission
+   checks have not shipped.
 
 4. **Decimal semantics.** **Resolved:** matches `shopspring/decimal`
    semantics for FFI compatibility with existing fixed-precision
