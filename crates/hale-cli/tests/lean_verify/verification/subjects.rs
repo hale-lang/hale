@@ -74,6 +74,9 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
     let m = verify(&source, true);
     let methods = &m["method_projections"];
     assert!(m["idempotency"].is_null());
+    assert_eq!(m["inferred_repetition"][0]["method"], "Cell::exchange");
+    assert_eq!(m["inferred_repetition"][0]["status"], "refuted");
+    assert!(methods[2]["retry"].is_null());
     assert_eq!(methods[1]["offset"], 1);
     assert_eq!(
         methods[2]["fields"],

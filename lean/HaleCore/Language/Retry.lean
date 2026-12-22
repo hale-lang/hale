@@ -61,10 +61,45 @@ example : allowed put issued 2 4 2 .lost [] := .inr ⟨rfl, .inr rfl, rfl⟩
 example : allowed put issued 2 4 4 .lost [2, 4] := .inl ⟨rfl, .inr rfl, rfl⟩
 
 -- Equal post-states cannot justify a changed reply or different effects.
-example : ¬ allowed put issued 2 4 4 (.answer 4) [2, 4] := by simp [allowed, put]
-example : ¬ allowed put issued 2 4 4 (.answer 2) [4, 2] := by simp [allowed, put, issued]
-example : ¬ allowed put issued 2 4 4 .refused [] := by simp [allowed, put]
-example : ¬ allowed put issued 2 4 7 .lost [] := by simp [allowed, put]
+example : ¬ allowed put issued 2 4 4 (.answer 4) [2, 4] := by simp [allowed, allowedWith, put]
+example : ¬ allowed put issued 2 4 4 (.answer 2) [4, 2] := by simp [allowed, allowedWith, put, issued]
+example : ¬ allowed put issued 2 4 4 .refused [] := by simp [allowed, allowedWith, put]
+example : ¬ allowed put issued 2 4 7 .lost [] := by simp [allowed, allowedWith, put]
+
+-- A pre-execution failure can be externally visible. It must leave
+-- the observed receiver alone and produce precisely the stated trace.
+private def unavailable (_ x : Nat) : List Nat := [0, x]
+example : allowedWith put issued unavailable 2 4 2 .refused [0,4] :=
+  .inr ⟨rfl, .inl rfl, rfl⟩
+example : ¬ allowedWith put issued unavailable 2 4 2 .refused [] := by
+  simp [allowedWith, unavailable]
+example : ¬ allowedWith put issued unavailable 2 4 4 .refused [0,4] := by
+  simp [allowedWith, unavailable]
+example : ¬ allowedWith put issued unavailable 2 4 2 .lost [4,0] := by
+  simp [allowedWith, unavailable, issued]
+
+-- An early typed rejection can return an answer without any committed
+-- write. Neither a fabricated rejection nor a state change qualifies.
+private def closed : Boundary Nat Nat Nat :=
+  ⟨id, fun _ _ _ _ => False⟩
+private def reject (s x : Nat) : Nat × Except Nat Nat := (s, .error x)
+private def denied (delta : Nat) : Action Nat Nat (Except Nat Nat) Nat :=
+  fun s x t reply events => t = s + delta ∧ reply = .answer (.error x) ∧ events = issued s x
+private theorem refusal : ReportsWith closed 5 (denied 0) reject issued unavailable
+    (fun _ _ => True) := by
+  rintro s x t r e ⟨rfl,rfl,rfl⟩
+  exact .inl ⟨.inr ⟨trivial, rfl⟩, .inl rfl, rfl⟩
+
+example : Simulates closed.observe (denied 0) (allowedWith reject issued unavailable) :=
+  Implements.reportsWith (by intro _ _ _ h; exact False.elim h) refusal (by intros; rfl)
+example : ¬ ReportsWith closed 5 (denied 1) reject issued unavailable (fun _ _ => True) := by
+  intro h
+  have step := h 2 4 3 (.answer (.error 4)) [2,4] ⟨rfl,rfl,rfl⟩
+  simp [closed] at step
+example : ¬ ReportsWith closed 5 (denied 0) reject issued unavailable (fun _ _ => False) := by
+  intro h
+  have step := h 2 4 2 (.answer (.error 4)) [2,4] ⟨rfl,rfl,rfl⟩
+  simp [closed] at step
 
 -- Refusal before the operation, acknowledgement loss after it, and
 -- an answer on the next execution. The reply changes on repetition.

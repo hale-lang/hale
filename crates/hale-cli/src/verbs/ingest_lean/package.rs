@@ -39,6 +39,27 @@ fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn repetition_rows(m: &Value) -> Result<Vec<&Value>, String> {
+    let mut rows = Vec::new();
+    for key in ["idempotency", "inferred_repetition"] {
+        if let Some(xs) = m.get(key) {
+            let xs = xs.as_array().ok_or("invalid repetition inventory")?;
+            if key == "inferred_repetition" {
+                for r in xs {
+                    let projection = m["method_projections"].as_array().into_iter().flatten()
+                        .find(|p| p["function"] == r["function"])
+                        .ok_or("missing method projection for inferred repetition")?;
+                    if projection["callee"] != r["callee"] {
+                        return Err("direct callee mismatch for inferred repetition".into());
+                    }
+                }
+            }
+            rows.extend(xs);
+        }
+    }
+    Ok(rows)
+}
+
 fn theorem<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
     row[key]
         .as_str()
@@ -229,6 +250,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             enclosed += 1;
         }
     }
+    let repetitions = repetition_rows(m)?;
     if let Some(projections) = m.get("method_projections") {
         let mut checked = BTreeSet::new();
         for row in projections.as_array().ok_or("invalid method projections")? {
@@ -242,7 +264,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 }
             }
             if let Some(view) = row.get("retry") {
-                let linked = m["idempotency"].as_array().into_iter().flatten()
+                let linked = repetitions.iter()
                     .find(|r| r["function"] == id && r["status"] == "proved");
                 let same = theorem(view, "agreement")?;
                 let stable = theorem(view, "theorem")?;
@@ -264,11 +286,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     // Method annotations have resolved function identities of their
     // own. Both a proof and a counterexample can supply a theorem root.
     // Neither belongs in the denominator of claims-block ordinals.
-    if let Some(methods) = m.get("idempotency") {
+    if !repetitions.is_empty() {
         let mut functions = BTreeSet::new();
         let mut proved = BTreeSet::new();
         let mut stores = BTreeMap::new();
-        for method in methods.as_array().ok_or("invalid idempotency inventory")? {
+        let mut guarded = BTreeSet::new();
+        for method in repetitions {
             let id = method["function"]
                 .as_u64()
                 .ok_or("missing method identity")?;
@@ -289,6 +312,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid failure theorem for function {id}"));
                 }
+                guarded.insert(id);
             }
             if let Some(storage) = method.get("storage") {
                 let leaf = if method["source"] == "composition" {
@@ -309,6 +333,23 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 if let Some(history) = storage.get("history") {
                     let reports = theorem(history, "reports")?;
                     let trace = theorem(history, "theorem")?;
+                    // Prior packages had no separate refusal trace. If a
+                    // route is supplied, it must follow this method and
+                    // the guard of the resolved storage operation.
+                    if history.get("events").is_some() || history.get("uncommitted_rejection").is_some() {
+                        let gate = if guarded.contains(&leaf) {
+                            json!(format!("admission_{leaf}"))
+                        } else {
+                            Value::Null
+                        };
+                        if history["events"]["completed"] != "events"
+                            || history["events"]["refused"] != "stopped"
+                            || history["events"]["route"] != format!("events_{id}")
+                            || history.get("uncommitted_rejection") != Some(&gate)
+                        {
+                            return Err(format!("invalid history evidence for function {id}"));
+                        }
+                    }
                     if history["status"] != "conditional" || reports != format!("reports_{id}")
                         || trace != format!("history_{id}") || !roots.insert(reports)
                         || !roots.insert(trace)
@@ -364,7 +405,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "idempotency":m["idempotency"],"method_projections":m["method_projections"],
+        "idempotency":m["idempotency"],"inferred_repetition":m["inferred_repetition"],
+        "method_projections":m["method_projections"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
@@ -402,10 +444,7 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
-    let Some(methods) = m["idempotency"].as_array() else {
-        return Ok(());
-    };
-    for method in methods {
+    for method in repetition_rows(m)? {
         let Some(name) = method["theorem"].as_str() else {
             continue;
         };
@@ -560,6 +599,45 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["idempotency"][1]["status"] = json!("refuted");
         m["idempotency"][0]["theorem"] = Value::Null;
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn inferred_history_uses_the_actual_route_and_leaf_guard() {
+        let mut m = json!({
+            "theorems": [], "not_emitted": [],
+            "method_projections":[
+                {"function":9, "theorem":"method_behavior_9"},
+                {"function":3, "theorem":"method_behavior_3", "callee":9, "edge_source":"slice"}
+            ],
+            "inferred_repetition":[
+                {"function":9,"status":"proved","theorem":"idempotent_9",
+                 "rejections":["Fault::Denied"], "failure_theorem":"failure_preserves_9",
+                 "storage":{"status":"conditional","operation":9,"projection":"implements_9",
+                            "theorem":"after_commit_9"}},
+                {"function":3,"status":"proved","theorem":"idempotent_3",
+                 "callee":9,"source":"composition","edge_source":"slice",
+                 "storage":{"status":"conditional","operation":9,"projection":"implements_3",
+                            "theorem":"after_commit_3","history":{
+                     "status":"conditional","reports":"reports_3","theorem":"history_3",
+                     "events":{"route":"events_3","completed":"events","refused":"stopped"},
+                     "uncommitted_rejection":"admission_9"
+                 }}}
+            ]
+        });
+        assert!(inventory(&m).unwrap().0.contains("history_3"));
+        for (pointer, value) in [
+            ("/storage/history/events/route", json!("events_9")),
+            ("/storage/history/events/refused", json!("events")),
+            ("/storage/history/uncommitted_rejection", Value::Null),
+            ("/storage/history/uncommitted_rejection", json!("admission_3")),
+            ("/callee", json!(7)),
+        ] {
+            let mut bad = m.clone();
+            *bad["inferred_repetition"][1].pointer_mut(pointer).unwrap() = value;
+            assert!(inventory(&bad).is_err(), "{pointer}");
+        }
+        m["method_projections"].as_array_mut().unwrap().pop();
         assert!(inventory(&m).is_err());
     }
 

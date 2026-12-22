@@ -517,7 +517,20 @@ unchanged. If the reply is lost, both outcomes remain possible. A
 delivered answer, even an application error, fixes the final state to
 that of one execution. The theorem keeps each attempt's actual notice
 and event sequence. It allows a changed reply on retry and needs the
-external observer to name every event it wants to track.
+external observer to name every event it wants to track. The observer
+supplies two ordered event lists per state and request. `events`
+describes execution, including typed rejection. `stopped` describes
+refusal before execution, such as a logged dispatch failure.
+Setting either to an empty list requires evidence that the selected
+events were absent on that path.
+
+The same analysis works on an ordinary call without a repository.
+In `tests/lean/verification/thermostat.hl`, the method on a dial can
+reject an adjustment or raise a running peak. The compiler finds the
+repetition proof and transfers it to the API handler. See
+`inferred_repetition` for these results. In `station.hl` the counter
+increments on every call, so the compiler refutes the inferred law
+while proving the five declared observations.
 
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The

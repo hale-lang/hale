@@ -3997,6 +3997,7 @@ fn needs_replay(em: &Emission, dir: &Path, manifest: &serde_json::Value) -> bool
     em.files.contains_key("Artifact.lean") || dir.join("Artifact.lean").exists()
         || em.files["MANIFEST.json"].contains("\"obligations\":")
         || em.idempotency.is_some() || manifest.get("idempotency").is_some()
+        || manifest.get("inferred_repetition").is_some()
         || em.files["MANIFEST.json"].contains("\"method_projections\":") || manifest.get("method_projections").is_some()
 }
 

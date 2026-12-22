@@ -78,15 +78,16 @@ pub(super) fn emit(
     rows: &mut Vec<Value>,
     derived: bool,
     proven: &mut BTreeMap<hale_model::FunctionId, Storage>,
-) -> String {
+    inferred: &[(hale_model::FunctionId, Result<Adapter, &'static str>)],
+) {
     let facts = &model.analyses.proof_bodies;
-    if facts.adapters.is_empty() {
-        return String::new();
+    let adapters = facts.adapters.iter().chain(inferred);
+    if facts.adapters.is_empty() && inferred.is_empty() {
+        return;
     }
     if !derived {
-        let edges = facts
-            .adapters
-            .iter()
+        let edges = adapters
+            .clone()
             .filter_map(|(id, a)| {
                 a.as_ref()
                     .ok()
@@ -100,8 +101,7 @@ pub(super) fn emit(
         )
         .unwrap();
     }
-    let mut count = 0;
-    for (fid, projection) in &facts.adapters {
+    for (fid, projection) in adapters {
         let id = fid.index();
         let f = &model.entities.functions[id];
         let mut row = json!({"function":id,"owner":f.owner.map(|i|i.index()),"method":f.display,
@@ -158,7 +158,6 @@ pub(super) fn emit(
                             contract: storage.contract.clone(),
                         },
                     );
-                    count += 1;
                 } else {
                     row["reason"] = json!("the selected callee has no repetition proof");
                 }
@@ -166,8 +165,4 @@ pub(super) fn emit(
         }
         rows.push(row);
     }
-    format!(
-        ". Composed callers — {count} proved, {} unresolved",
-        facts.adapters.len() - count
-    )
 }

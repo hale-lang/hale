@@ -35,28 +35,48 @@ theorem Simulates.compose {a : Action U I R E} {b : Action T I R E} {c : Action 
 /-- A refusal prevents execution. Loss may hide a completed invocation
 or one which never ran. An application-level error is an answer and
 appears in the reply type itself. -/
-def allowed (step : S → I → S × R) (emit : S → I → List E) : Action S I R E :=
+def allowedWith (step : S → I → S × R) (emit stopped : S → I → List E) : Action S I R E :=
   fun s x t reply events =>
     (t = (step s x).1 ∧ (reply = .answer (step s x).2 ∨ reply = .lost) ∧ events = emit s x) ∨
-    (t = s ∧ (reply = .refused ∨ reply = .lost) ∧ events = [])
+    (t = s ∧ (reply = .refused ∨ reply = .lost) ∧ events = stopped s x)
 
-/-- Additional physical contract for reporting the reply and effect
-sequence. The state computation on a commit is supplied separately. -/
+/-- The observer can require a silent refusal. -/
+def allowed (step : S → I → S × R) (emit : S → I → List E) : Action S I R E :=
+  allowedWith step emit (fun _ _ => [])
+
+/-- A completed operation can have a read-only admission outcome before
+any physical commit. This requires evidence of the specific rejection
+and an unchanged observation. A pre-execution refusal has a separate
+ordered trace. Loss can obscure either case. -/
+def ReportsWith (b : Boundary T I S) (f : Fn) (run : Action T I R E)
+    (step : S → I → S × R) (emit stopped : S → I → List E) (reject : S → I → Prop) : Prop :=
+  ∀ s x t reply events, run s x t reply events →
+    ((b.committed f s x t ∨ (reject (b.observe s) x ∧ b.observe t = b.observe s)) ∧
+      (reply = .answer (step (b.observe s) x).2 ∨ reply = .lost) ∧
+      events = emit (b.observe s) x) ∨
+    (b.observe t = b.observe s ∧ (reply = .refused ∨ reply = .lost) ∧
+      events = stopped (b.observe s) x)
+
 def Reports (b : Boundary T I S) (f : Fn) (run : Action T I R E)
     (step : S → I → S × R) (emit : S → I → List E) : Prop :=
-  ∀ s x t reply events, run s x t reply events →
-    (b.committed f s x t ∧ (reply = .answer (step (b.observe s) x).2 ∨ reply = .lost) ∧
-      events = emit (b.observe s) x) ∨
-    (b.observe t = b.observe s ∧ (reply = .refused ∨ reply = .lost) ∧ events = [])
+  ReportsWith b f run step emit (fun _ _ => []) (fun _ _ => False)
+
+theorem Implements.reportsWith {b : Boundary T I S} {f : Fn} {run : Action T I R E}
+    {step : S → I → S × R} {emit stopped : S → I → List E} {reject : S → I → Prop}
+    (state : Implements b f step) (info : ReportsWith b f run step emit stopped reject)
+    (kept : ∀ s x, reject s x → (step s x).1 = s) :
+    Simulates b.observe run (allowedWith step emit stopped) := by
+  intro s x t r e h
+  rcases info s x t r e h with ⟨commit | ⟨denied, same⟩, rest⟩ | skipped
+  · exact .inl ⟨state _ _ _ commit, rest⟩
+  · exact .inl ⟨same.trans (kept _ _ denied).symm, rest⟩
+  · exact .inr skipped
 
 theorem Implements.reports {b : Boundary T I S} {f : Fn} {run : Action T I R E}
     {step : S → I → S × R} {emit : S → I → List E}
     (state : Implements b f step) (info : Reports b f run step emit) :
-    Simulates b.observe run (allowed step emit) := by
-  intro s x t r e h
-  rcases info s x t r e h with ⟨commit, rest⟩ | stopped
-  · exact .inl ⟨state _ _ _ commit, rest⟩
-  · exact .inr stopped
+    Simulates b.observe run (allowed step emit) :=
+  state.reportsWith info (fun _ _ h => False.elim h)
 
 /-- A child invocation leaves its enclosing frame untouched. A lost
 reply cannot be converted to an answer by a pure result adapter. -/
@@ -70,12 +90,12 @@ def Action.localCall (run : Action T I R E) (prepare : X → I) (respond : X →
   fun s x t reply events => ∃ r, run s (prepare x) t r events ∧ reply = r.map (respond x)
 
 theorem Simulates.child {obs : T → S} {run : Action T I R E}
-    {step : S → I → S × R} {emit : S → I → List E}
-    (h : Simulates obs run (allowed step emit))
+    {step : S → I → S × R} {emit stopped : S → I → List E}
+    (h : Simulates obs run (allowedWith step emit stopped))
     (prepare : P → X → I) (respond : P → X → R → V) :
     Simulates (fun s => (s.1, obs s.2)) (Action.child run prepare respond)
-      (allowed (fun s x => throughChild prepare step (fun p => respond p x) s x)
-        (fun s x => emit s.2 (prepare s.1 x))) := by
+      (allowedWith (fun s x => throughChild prepare step (fun p => respond p x) s x)
+        (fun s x => emit s.2 (prepare s.1 x)) (fun s x => stopped s.2 (prepare s.1 x))) := by
   rintro s x t _ events ⟨frame, r, call, rfl⟩
   rcases h _ _ _ _ _ call with ⟨after, rfl | rfl, e⟩ | ⟨after, rfl | rfl, e⟩
   · exact .inl ⟨Prod.ext frame after, .inl rfl, e⟩
@@ -84,12 +104,12 @@ theorem Simulates.child {obs : T → S} {run : Action T I R E}
   · exact .inr ⟨Prod.ext frame after, .inr rfl, e⟩
 
 theorem Simulates.localCall {obs : T → S} {run : Action T I R E}
-    {step : S → I → S × R} {emit : S → I → List E}
-    (h : Simulates obs run (allowed step emit))
+    {step : S → I → S × R} {emit stopped : S → I → List E}
+    (h : Simulates obs run (allowedWith step emit stopped))
     (prepare : X → I) (respond : X → R → V) :
     Simulates obs (Action.localCall run prepare respond)
-      (allowed (fun s x => throughSelf prepare step (respond x) s x)
-        (fun s x => emit s (prepare x))) := by
+      (allowedWith (fun s x => throughSelf prepare step (respond x) s x)
+        (fun s x => emit s (prepare x)) (fun s x => stopped s (prepare x))) := by
   rintro s x t _ events ⟨r, call, rfl⟩
   rcases h _ _ _ _ _ call with ⟨after, rfl | rfl, e⟩ | ⟨after, rfl | rfl, e⟩
   · exact .inl ⟨after, .inl rfl, e⟩
@@ -119,9 +139,9 @@ def Classified (step : S → I → S × R) (x : I) (s : S)
   (t = s ∧ ∀ a ∈ log, a.1 = .refused ∨ a.1 = .lost) ∨
   (t = (step s x).1 ∧ ∃ a ∈ log, a.1 ≠ .refused)
 
-theorem History.classify {step : S → I → S × R} {emit : S → I → List E}
+theorem History.classify {step : S → I → S × R} {emit stopped : S → I → List E}
     (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1) {x : I} {s t log}
-    (path : History (allowed step emit) x s log t) : Classified step x s log t := by
+    (path : History (allowedWith step emit stopped) x s log t) : Classified step x s log t := by
   induction path with
   | start => exact .inl ⟨rfl, by simp⟩
   | @next log t u r events _ call ih =>
@@ -140,15 +160,19 @@ theorem History.classify {step : S → I → S × R} {emit : S → I → List E}
           exact skipped
       · exact .inr ⟨same, a, List.mem_append_left _ seen, ok⟩
 
+def ServiceWith (obs : T → S) (run : Action T I R E) (step : S → I → S × R)
+    (emit stopped : S → I → List E) : Prop :=
+  ∀ x s log t, History run x s log t →
+    History (allowedWith step emit stopped) x (obs s) log (obs t) ∧ Classified step x (obs s) log (obs t)
+
 def Service (obs : T → S) (run : Action T I R E) (step : S → I → S × R)
     (emit : S → I → List E) : Prop :=
-  ∀ x s log t, History run x s log t →
-    History (allowed step emit) x (obs s) log (obs t) ∧ Classified step x (obs s) log (obs t)
+  ServiceWith obs run step emit (fun _ _ => [])
 
 theorem Simulates.service {obs : T → S} {run : Action T I R E} {step : S → I → S × R}
-    {emit : S → I → List E} (h : Simulates obs run (allowed step emit))
+    {emit stopped : S → I → List E} (h : Simulates obs run (allowedWith step emit stopped))
     (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1) :
-    Service obs run step emit :=
+    ServiceWith obs run step emit stopped :=
   fun _ _ _ _ path => ⟨h.history path, (h.history path).classify stable⟩
 
 end HaleCore.Retry

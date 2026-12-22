@@ -4,6 +4,7 @@
 //! cannot make a false idempotence claim replay.
 mod adapter;
 mod call;
+mod discovery;
 pub(super) mod functional;
 use super::replay;
 use hale_model::{
@@ -80,11 +81,14 @@ pub(super) fn emit(
     std::collections::BTreeSet<hale_model::FunctionId>,
 ) {
     let facts = &model.analyses.proof_bodies;
-    let methods = &facts.methods;
-    if methods.values().any(Result::is_ok) || facts.subjects.values().any(Result::is_ok) {
+    let inferred = discovery::Discovery::collect(facts);
+    let methods = facts.methods.iter().chain(&inferred.leaves);
+    let any = methods.clone().any(|(_, m)| m.is_ok());
+    let empty = facts.methods.is_empty() && inferred.leaves.is_empty();
+    if any || facts.subjects.values().any(Result::is_ok) {
         call::emit(proofs, facts);
     }
-    if !methods.is_empty()
+    if !empty
         || facts
             .subjects
             .values()
@@ -95,12 +99,12 @@ pub(super) fn emit(
             "../../../../../../lean/Verification/Immediate.lean"
         ));
     }
-    if methods.is_empty() {
+    if empty {
         return (String::new(), None, Default::default());
     }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
-    if methods.values().any(Result::is_ok) {
+    if any {
         storage::rules(proofs);
     }
     for (fid, projection) in methods {
@@ -172,24 +176,68 @@ pub(super) fn emit(
         }
         rows.push(row);
     }
-    let count = |status: &str| rows.iter().filter(|row| row["status"] == status).count();
-    let mut summary = format!(
-        "@idempotent methods — {} proved, {} refuted, {} assumed, {} unresolved",
-        count("proved"),
-        count("refuted"),
-        count("assumed"),
-        count("unresolved")
-    );
-    summary.push_str(&adapter::emit(
+    adapter::emit(
         model,
         proofs,
         &mut rows,
         derived,
         &mut proven,
-    ));
+        &inferred.calls,
+    );
+    let (discovered, markers): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| {
+        r["function"]
+            .as_u64()
+            .is_some_and(|id| inferred.ids.contains(&(id as usize)))
+    });
+    let mut manifest = String::new();
+    let mut summaries = Vec::new();
+    for (key, title, rows) in [
+        ("idempotency", "@idempotent methods", markers),
+        (
+            "inferred_repetition",
+            "Inferred immediate repetition",
+            discovered,
+        ),
+    ] {
+        if rows.is_empty() {
+            continue;
+        }
+        let count = |status: &str| {
+            rows.iter()
+                .filter(|r| r["source"] != "composition" && r["status"] == status)
+                .count()
+        };
+        let mut summary = format!(
+            "{title} — {} proved, {} refuted, {} assumed, {} unresolved",
+            count("proved"),
+            count("refuted"),
+            count("assumed"),
+            count("unresolved")
+        );
+        let mut calls = rows
+            .iter()
+            .filter(|r| r["source"] == "composition")
+            .peekable();
+        if calls.peek().is_some() {
+            let (ok, open) = calls.fold((0, 0), |(ok, open), r| {
+                if r["status"] == "proved" {
+                    (ok + 1, open)
+                } else {
+                    (ok, open + 1)
+                }
+            });
+            write!(
+                summary,
+                ". Composed callers — {ok} proved, {open} unresolved"
+            )
+            .unwrap();
+        }
+        summaries.push(summary);
+        writeln!(manifest, "  \"{key}\": {},", json!(rows)).unwrap();
+    }
     (
-        format!("  \"idempotency\": {},\n", json!(rows)),
-        Some(summary),
+        manifest,
+        Some(summaries.join(". ")),
         proven.into_keys().collect(),
     )
 }

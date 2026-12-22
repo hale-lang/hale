@@ -599,6 +599,79 @@ fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
 }
 
 #[test]
+fn discover_service_repetition_without_a_repository_or_marker() {
+    let dir = scratch("ordinary-retry");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/thermostat.hl")).unwrap();
+    let verify = |src: &str, expected| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, expected, "{out} {err}");
+        assert!(!out.contains("@idempotent methods"), "{out}");
+        serde_json::from_slice::<Value>(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let m = verify(&source, 0);
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(m["idempotency"].is_null());
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
+    let rows = &m["inferred_repetition"];
+    assert_eq!(rows[0]["method"], "Dial::raise_to");
+    assert_eq!(rows[0]["status"], "proved");
+    assert_eq!(rows[1]["method"], "Console::adjust");
+    assert_eq!(rows[1]["status"], "proved");
+    assert_eq!(rows[1]["storage"]["operation"], rows[0]["function"]);
+    let history = &rows[1]["storage"]["history"];
+    assert_eq!(history["status"], "conditional");
+    assert_eq!(history["events"]["refused"], "stopped");
+    assert_eq!(
+        history["uncommitted_rejection"],
+        format!("admission_{}", rows[0]["function"])
+    );
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "audit",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let graph: Value =
+            serde_json::from_slice(&fs::read(dir.join("audit/coverage.json")).unwrap()).unwrap();
+        let roots = graph["roots"].as_array().unwrap();
+        assert!(roots.contains(&history["theorem"]));
+        assert!(roots.contains(&m["method_projections"][1]["retry"]["theorem"]));
+    }
+
+    let altered = source.replace("or change.fallback;", "or change.goal;");
+    let bad = verify(&altered, 1);
+    assert_eq!(bad["term_proofs"], serde_json::json!([1, 2, 3]));
+    assert_eq!(bad["inferred_repetition"][1]["status"], "proved");
+    let drift = source.replace(
+        "if self.peak < v { self.peak = v; }",
+        "self.peak = self.peak + 1;",
+    );
+    let bad = verify(&drift, 1);
+    assert_eq!(bad["inferred_repetition"][0]["status"], "refuted");
+    assert!(bad["inferred_repetition"][0]["failure_theorem"].is_string());
+    assert_eq!(bad["inferred_repetition"][1]["status"], "unresolved");
+    assert_eq!(bad["term_proofs"], serde_json::json!([0, 2]));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unit_and_returning_methods_share_the_resolved_parent_state() {
     let dir = scratch("mixed-service");
     let source = fs::read_to_string(repo().join("tests/lean/verification/station.hl")).unwrap();

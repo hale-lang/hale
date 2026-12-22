@@ -2251,8 +2251,10 @@ on itself or an owned child, including a seam after expansion. It may
 compute the request from arguments and framed fields and transform
 the returned word into an Int or a one-field record. The caller's
 other storage is preserved. The call requires explicit Int parameters
-and a total Int reply. An unmodeled call, a failure exit or an
-unresolved implementation keeps dependent comparisons open.
+and an Int reply. For a fallible callee, the caller must supply a
+pure substitute reply on rejection as described below. An unmodeled
+call, an unhandled failure exit or an unresolved implementation keeps
+dependent comparisons open.
 
 For projected frame and call subjects, a postcondition asserts the
 existence of the actual invocation outcome and the condition on that
@@ -2428,6 +2430,17 @@ ordinals, even without a claims block. The optional `idempotency`
 array in `MANIFEST.json` identifies each method by its model function
 and owning locus. `@not_idempotent` asserts no such law. The report
 leaves ordinary checking, builds and claim verdicts unchanged.
+
+A selected, successfully projected chain of ordinary method calls
+can expose the same proof opportunity without a repository. For each
+such chain with no marker the compiler checks the terminal operation
+and attempts composition through each resolved call. These results
+appear in `inferred_repetition`, separately from `idempotency`, with
+the same statuses, proof rules and conditional contracts. Discovery
+introduces no claim ordinal. A refuted leaf can still have a proved
+postcondition and independent evidence of preserved state on failure.
+The leaf counterexample does not automatically refute a caller that
+can supply only a subset of the inputs.
 
 The scalar projection uses a monomorphic repository whose state consists
 of `Int` fields. Explicit arguments and replies may be words or flat
@@ -2620,21 +2633,31 @@ answer, a refusal before execution, or loss of the reply. An answer
 can contain a source-level rejection such as a conflict. Such a
 rejection follows the guarded method and preserves the logical state.
 
-In addition to `Implements`, these roots require `Reports` at the named
-leaf. A completed invocation must account for the method's actual
-reply (unless lost) and every selected event in order. The alternative
-is a refused or lost attempt which did not run, had no selected effects
-and preserved the observation. The event projection is a parameter.
-An empty projection proves nothing about real-world effects. In
-particular the state contract alone does not account for acknowledgements
-or authorize forgetting an extra write. The runtime must also realize
-the lifted call, including its reply and the preservation of the parent
-frame.
+In addition to `Implements`, these roots require `ReportsWith` at
+the named operation. The runtime must establish which transition
+and ordered event sequence each attempt realizes.
+
+- An executed operation produces its actual reply unless the reply
+  was lost. Its physical transition must be a named commit, or an
+  admission rejection with unchanged observed state. Only the actual
+  pre-write guard named by `uncommitted_rejection` qualifies. The
+  compiler proves the read-only result from that guard. An operation
+  without a guard requires a commit for this branch.
+- An attempt stopped before execution can be refused or lost. Its
+  observed state must be unchanged.
+
+The trace functions `events` and `stopped` select the ordered events
+for these two cases. Both are routed through the same captured
+request to the operation. Choosing empty traces imposes silence on
+that observation. It makes no statement about unobserved effects.
+The runtime must realize the lifted call, including its reply and
+the preservation of the parent frame. The simpler `Reports` contract
+requires commits for all executions and silence before execution.
 
 `Simulates` is inclusion of observed actions. It composes with a further
 projection and lifts through a child or a call on the same receiver.
 It does not assert that another implementation allows all the same
-actions. For every finite history of immediate attempts, `Service`
+actions. For every finite history of immediate attempts, `ServiceWith`
 preserves the notice and event list of each attempt, with multiplicity.
 The last observed state is either the initial one (all attempts were
 refused or lost) or the single-step result (some attempt was answered

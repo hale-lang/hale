@@ -97,7 +97,21 @@ theorem after_commit_{id} {store} {requires} :
         // error variants. This is a stronger assumption than state alone.
         let run = format!("(run : HaleCore.Retry.Attempt Store Event {source})");
         let effects = format!("(events : ({state}) → ({args}) → List Event)");
-        let info = format!("(info : HaleCore.Retry.Reports b {leaf} run {source} events)");
+        let stopped = format!("(stopped : ({state}) → ({args}) → List Event)");
+        let (reject, kept) = if guarded {
+            (
+                format!("(fun s x => admission_{leaf} s x ≠ none)"),
+                format!("rw [← method_projection_{id}]\n  exact HaleRetry.guarded_rejection _ _"),
+            )
+        } else {
+            (
+                "(fun _ _ => False)".to_owned(),
+                "exact fun _ _ no => False.elim no".to_owned(),
+            )
+        };
+        let info = format!(
+            "(info : HaleCore.Retry.ReportsWith b {leaf} run {source} events stopped {reject})"
+        );
         let (actual, visible, trace) = if let Some(a) = call {
             let target = a.target.index();
             let (rule, route) = if a.child.is_some() {
@@ -114,16 +128,17 @@ theorem after_commit_{id} {store} {requires} :
             (
                 format!("HaleCore.Retry.Action.{rule} (action_{target} run) prepare_{id} reply_{id}"),
                 route,
-                format!("HaleCore.Retry.Simulates.{rule} (reports_{target} b h run events info) prepare_{id} reply_{id}"),
+                format!("HaleCore.Retry.Simulates.{rule} (reports_{target} b h run events stopped info) prepare_{id} reply_{id}"),
             )
         } else {
             (
                 "run".to_owned(),
                 "events".to_owned(),
-                format!("by\n  rw [method_projection_{id}] at info\n  exact HaleCore.Retry.Implements.reports (implements_{id} b h) info"),
+                format!("by\n  rw [method_projection_{id}] at info\n  refine HaleCore.Retry.Implements.reportsWith (implements_{id} b h) info ?_\n  {kept}"),
             )
         };
-        let signature = format!("{store} {requires} {{Event : Type}} {run} {effects} {info}");
+        let signature =
+            format!("{store} {requires} {{Event : Type}} {run} {effects} {stopped} {info}");
         writeln!(
             out,
             "
@@ -132,20 +147,22 @@ def events_{id} {{Event : Type}} {effects} := {visible}
 
 theorem reports_{id} {signature} :
     HaleCore.Retry.Simulates (boundary_{id} b).observe (action_{id} run)
-      (HaleCore.Retry.allowed method_{id} (events_{id} events)) :=
+      (HaleCore.Retry.allowedWith method_{id} (events_{id} events) (events_{id} stopped)) :=
   {trace}
 
 theorem history_{id} {signature} :
-    HaleCore.Retry.Service (boundary_{id} b).observe (action_{id} run)
-      method_{id} (events_{id} events) :=
-  HaleCore.Retry.Simulates.service (reports_{id} b h run events info) {stable}"
+    HaleCore.Retry.ServiceWith (boundary_{id} b).observe (action_{id} run)
+      method_{id} (events_{id} events) (events_{id} stopped) :=
+  HaleCore.Retry.Simulates.service (reports_{id} b h run events stopped info) {stable}"
         )
         .unwrap();
         row["storage"] = json!({
             "history":{
                 "status":"conditional",
                 "reports":format!("reports_{id}"), "theorem":format!("history_{id}"),
-                "requires":"each attempt accounts for its reply or refusal, any reply loss, and every event of the chosen observation",
+                "requires":"every attempt reports a completed operation or a refusal before execution, including possible loss and the selected ordered trace for that path",
+                "events":{"completed":"events","refused":"stopped","route":format!("events_{id}")},
+                "uncommitted_rejection":if guarded { Some(format!("admission_{leaf}")) } else { None },
                 "scope":"finite serialized attempts of the same request including the first, with no intervening writes"
             },
             "status":"conditional", "operation":leaf,

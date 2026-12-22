@@ -37,6 +37,13 @@ def guarded (reject : State → Request → Option Error)
   | some e => (s, .error e)
   | none => ((commit s x).1, .ok (commit s x).2)
 
+theorem guarded_rejection (reject : State → Request → Option Error)
+    (commit : State → Request → State × Reply) (s : State) (x : Request)
+    (refused : reject s x ≠ none) : (guarded reject commit s x).1 = s := by
+  cases h : reject s x with
+  | none => exact False.elim (refused h)
+  | some e => simp [guarded, h]
+
 def errorsPreserve (step : State → Request → State × Except Error Reply) : Prop :=
   ∀ s x e, (step s x).2 = .error e → (step s x).1 = s
 
