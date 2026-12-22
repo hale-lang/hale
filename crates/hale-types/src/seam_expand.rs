@@ -312,6 +312,11 @@ impl<'a> Index<'a> {
         if want == got {
             return true;
         }
+        // a parameter of a call's outcome takes the outcome whole, and no
+        // payload of it (an outcome is an enum, its payloads no value of it)
+        if self.outcome(want).is_some() {
+            return false;
+        }
         let ms = self.members(want);
         self.members(got).iter().all(|g| ms.contains(g))
     }
@@ -545,12 +550,7 @@ impl Gen<'_, '_> {
                     self.refuse(span, format!("`{}` takes {} parameters; a hop takes one, the value", m.label(), m.decl.params.len()));
                     return;
                 }
-                let covered = if self.index.outcome(&want).is_some() {
-                    want == ty
-                } else {
-                    self.index.members(ty).iter().all(|g| self.index.covers(&want, g))
-                };
-                if covered {
+                if self.index.covers(&want, ty) || self.index.members(ty).iter().all(|g| self.index.covers(&want, g)) {
                     // the same set, or a member, flows in as it is; another
                     // set, each of its members on its own
                     if want == ty || self.index.set(ty).is_none() {
@@ -578,10 +578,19 @@ impl Gen<'_, '_> {
                 // a method that takes a call's outcome whole takes it as
                 // it is: an outcome is an enum, its payloads no value of it
                 if self.index.outcome(ty).is_some() {
-                    if let Some(m) = methods.iter().find(|m| self.index.key(&m.decl.params[0].ty) == ty) {
-                        let m = m.clone();
-                        self.call(k, &m, var, out);
-                        return;
+                    let whole: Vec<&Method> = methods.iter().filter(|m| self.index.key(&m.decl.params[0].ty) == ty).collect();
+                    match whole.as_slice() {
+                        [one] => {
+                            let m = (*one).clone();
+                            self.call(k, &m, var, out);
+                            return;
+                        }
+                        [a, b, ..] => {
+                            let m = format!("`{}` and `{}` both take `{ty}`: a member has one eater", a.label(), b.label());
+                            self.refuse(span, m);
+                            return;
+                        }
+                        [] => {}
                     }
                 }
                 let mut eaters: Vec<(String, Method)> = Vec::new();

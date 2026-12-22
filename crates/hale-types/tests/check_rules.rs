@@ -3483,6 +3483,23 @@ fn main() {{ App {{ }}; }}
         assert_eq!(errors(&method), Vec::<String>::new(), "a method hop");
     }
 
+    /// (#2579 review) A payload is no value of the outcome: a parameter of
+    /// the outcome takes the outcome alone, at a sink too; and two methods
+    /// that take it whole are two eaters of it.
+    #[test]
+    fn an_outcome_parameter_takes_the_outcome_alone() {
+        let es = errors(&program("Nope", "fn handle(o: StoredStoreRunOneOutcome) -> Int { return 1; }").replace(
+            "seam ask(w: Work) -> Int { w -> self.db.store_run_one -> self.reply; }",
+            "fn next_answer() -> Answer { return Answer { value: 1 }; } seam ask(a: Answer) -> Int { a -> self.reply.handle; }",
+        ));
+        assert!(es.iter().any(|m| m.contains("`self.reply.handle` takes `StoredStoreRunOneOutcome`, and `Answer`")), "{es:?}");
+        let es = errors(&program(
+            "Nope",
+            "fn first(o: StoredStoreRunOneOutcome) -> Int { return 1; } fn second(o: StoredStoreRunOneOutcome) -> Int { return 2; }",
+        ));
+        assert!(es.iter().any(|m| m.contains("both take `StoredStoreRunOneOutcome`: a member has one eater")), "{es:?}");
+    }
+
     #[test]
     fn an_answer_and_an_error_of_one_type_are_refused() {
         let reply = EVERY.replace("fn nope(n: Nope) -> Int { return -1; }", "");
