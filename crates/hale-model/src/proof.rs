@@ -2,6 +2,7 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod logic;
+pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -124,8 +125,34 @@ pub struct Method {
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.
     pub after: Vec<Term>,
-    /// The returned word, or None for a unit method.
-    pub reply: Option<Term>,
+    /// Success reply in declaration order. Empty for unit.
+    pub reply: Vec<Term>,
+    /// Record layout, if the success reply is a record.
+    pub reply_fields: Option<Vec<String>>,
+    /// Typed frame instructions and return expressions before substitution.
+    pub program: MethodProgram,
+    /// First matching pre-write guard wins. Otherwise the update runs.
+    pub rejections: Vec<Rejection>,
+}
+
+/// A frame starts with fields and arguments, followed by fresh let slots.
+#[derive(Clone, Debug)]
+pub struct MethodProgram {
+    /// Number of slots, including request words and all local bindings.
+    pub width: usize,
+    /// Each destination and unmodified right hand side in program order.
+    pub writes: Vec<(usize, Term)>,
+    /// Final reply words evaluated in the last frame, empty for unit.
+    pub returns: Vec<Term>,
+}
+
+/// A typed, payload-free failure before any mutation of the receiver.
+#[derive(Clone, Debug)]
+pub struct Rejection {
+    /// Condition on the receiver and request before the first write.
+    pub guard: Condition<usize>,
+    /// Canonical error type and nullary constructor.
+    pub variant: String,
 }
 
 /// A pure request adapter followed by one resolved method and a pure
@@ -255,6 +282,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// First-order structural equations for refinement on inductive inputs.
+    pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     /// Complete command projection when every statement is supported.

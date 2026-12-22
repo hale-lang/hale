@@ -41,9 +41,9 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
         ("add", "refuted"),
         ("shift", "refuted"),
         ("rare", "unresolved"),
-        ("create", "assumed"),
-        ("put", "assumed"),
-        ("remove", "assumed"),
+        ("create", "proved"),
+        ("put", "proved"),
+        ("remove", "proved"),
         ("fail_after_write", "assumed"),
     ] {
         let r = row(&m, &format!("Slot::{name}"));
@@ -64,7 +64,11 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
             }
             _ => {
                 assert!(r["theorem"].is_null() && r["reason"].is_string());
-                assert!(!proofs.contains(&format!("def method_{id} ")));
+                if status == "assumed" {
+                    assert!(!proofs.contains(&format!("def method_{id} ")));
+                } else {
+                    assert_eq!(r["projection_theorem"], format!("method_projection_{id}"));
+                }
             }
         }
     }
@@ -73,10 +77,34 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
         serde_json::json!([1])
     );
     assert!(proofs.contains("some x2"), "the old amount is returned");
+    // Returning the new rather than the old amount leaves the same
+    // post-state and still satisfies repetition. Only the independent
+    // typed execution of the saved local detects the changed reply.
+    if let Some(lake) = lake() {
+        let package = dir.join("pkg");
+        let forged = proofs.replacen("some x2)", "some x3)", 1);
+        assert_ne!(forged, proofs);
+        fs::write(dir.join("WrongReply.lean"), forged).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "../WrongReply.lean"])
+            .current_dir(package)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "a stale reply was accepted");
+        let log = String::from_utf8_lossy(&result.stdout);
+        let id = row(&m, "Slot::replace")["function"].as_u64().unwrap();
+        let proof = format!("theorem writes_checked_{id} :");
+        let line = proofs.lines().position(|l| l.starts_with(&proof)).unwrap() + 1;
+        assert!(
+            log.lines().any(|l| l.contains("error:")
+                && (line..=line + 2).any(|n| l.contains(&format!("WrongReply.lean:{n}:")))),
+            "{log}"
+        );
+    }
     // A forged status changes only the manifest. A successful Lake
     // build of the unmodified definitions must not validate it.
     let mut forged = m.clone();
-    forged["idempotency"][0]["status"] = Value::from("proved");
+    forged["idempotency"][0]["status"] = Value::from("assumed");
     let path = dir.join("pkg/MANIFEST.json");
     let original = fs::read(&path).unwrap();
     fs::write(&path, serde_json::to_vec(&forged).unwrap()).unwrap();
@@ -94,6 +122,107 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
     let (code, _, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("stale proof inputs"), "{err}");
+}
+
+#[test]
+fn guarded_methods_keep_failure_evidence_even_when_repetition_fails() {
+    let dir = scratch("guarded-retry");
+    let fixture = fs::read_to_string(repo().join("tests/lean/regressions/repetition.hl")).unwrap();
+    let (prefix, _) = fixture.split_once("    fn replace").unwrap();
+    let prefix = prefix
+        .rsplit_once("    @effects")
+        .unwrap()
+        .0
+        .replace("locus Slot", "locus Shelf");
+    let driver = r#"    @effects(is: { mutates(Item) }) @idempotent
+    fn revise(pair: Item) -> Item fallible(Fault) {
+        if pair.id < 0 { fail Fault::Missing; }
+        if pair.value == 0 { fail Fault::Taken; }
+        let prior = self.amount;
+        self.key = pair.id;
+        self.amount = pair.value * 2;
+        return Item { value: prior, id: self.key };
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn drift(x: Int) -> Int fallible(Fault) {
+        if x == 0 { fail Fault::Missing; }
+        self.amount = self.amount + x;
+        return self.amount;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn close_once(x: Int) fallible(Fault) {
+        if self.occupied != 0 { fail Fault::Taken; }
+        self.occupied = 1;
+        self.amount = self.amount + x;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn late(x: Int) -> Int fallible(Fault) {
+        if x < 0 { fail Fault::Missing; }
+        self.amount = x;
+        if x == 0 { fail Fault::Taken; }
+        return x;
+    }
+}
+
+fn main() {
+    let shelf = Shelf { };
+    let first = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
+    let repeat = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
+    let denied = shelf.revise(Item { id: -1, value: 0 }) or Item { id: -1, value: 1 };
+    std::test::assert(first.value == 0 && repeat.value == 16, "different replies");
+    std::test::assert(denied.id == -1 && shelf.amount == 16 && shelf.key == 2, "rejection");
+    let one = shelf.drift(1) or 0;
+    let two = shelf.drift(1) or 0;
+    std::test::assert(one == 17 && two == 18, "non-idempotent update");
+}
+"#;
+    fs::write(dir.join("main.hl"), format!("{prefix}{driver}")).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = emit(&dir);
+    let r = row(&m, "Shelf::revise");
+    assert_eq!(r["status"], "proved");
+    assert_eq!(
+        r["rejections"],
+        serde_json::json!(["Fault::Missing", "Fault::Taken"])
+    );
+    assert_eq!(r["arguments"], serde_json::json!(["pair.id", "pair.value"]));
+    assert_eq!(r["reply_fields"], serde_json::json!(["id", "value"]));
+    // The update alone increments the amount. A second successful
+    // call would change state, but the admission check forbids it.
+    let gate = row(&m, "Shelf::close_once");
+    assert_eq!(gate["status"], "proved", "{gate}");
+    let bad = row(&m, "Shelf::drift");
+    assert_eq!(bad["status"], "refuted");
+    assert!(bad["failure_theorem"].is_string());
+    assert_ne!(bad["counterexample"]["arguments"], serde_json::json!([0]));
+    let late = row(&m, "Shelf::late");
+    assert_eq!(late["status"], "assumed");
+    assert!(late["failure_theorem"].is_null());
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "graph",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let graph: Value =
+            serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
+        let roots = graph["roots"].as_array().unwrap();
+        assert!(roots.contains(&bad["theorem"]));
+        assert!(roots.contains(&bad["failure_theorem"]));
+        assert!(roots.contains(&bad["projection_theorem"]));
+        assert!(roots.contains(&r["projection_theorem"]));
+    }
 }
 
 #[test]

@@ -16,7 +16,7 @@ pub(super) mod records;
 pub(super) struct Sites<'a> {
     renames: &'a [(Vec<String>, String)],
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
-    types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
+    pub(super) types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
     indirect_fields: BTreeSet<&'a str>,
     pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,

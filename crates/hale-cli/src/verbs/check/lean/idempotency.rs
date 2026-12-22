@@ -11,6 +11,7 @@ use hale_model::{
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
+mod projection;
 
 fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     let mut fields: Vec<_> = (0..n).map(item).collect();
@@ -18,15 +19,11 @@ fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     format!("({})", fields.join(", "))
 }
 
-fn step(proofs: &mut String, signature: &str, m: &Method) {
-    let ty = |n| format!("{}Unit", "BitVec 64 × ".repeat(n));
-    let state = ty(m.fields.len());
-    let args = ty(m.arguments.len());
-    writeln!(
-        proofs,
-        "def {signature} (s : {state}) (a : {args}) : ({state}) × Option (BitVec 64) :="
-    )
-    .unwrap();
+fn ty(n: usize) -> String {
+    format!("{}Unit", "BitVec 64 × ".repeat(n))
+}
+
+fn inputs(proofs: &mut String, m: &Method) {
     let mut i = 0;
     for (name, n) in [("s", m.fields.len()), ("a", m.arguments.len())] {
         for k in 0..n {
@@ -34,11 +31,30 @@ fn step(proofs: &mut String, signature: &str, m: &Method) {
             i += 1;
         }
     }
+}
+
+fn step(proofs: &mut String, signature: &str, m: &Method) {
+    let state = ty(m.fields.len());
+    let args = ty(m.arguments.len());
+    let (result, reply) = if m.reply_fields.is_some() {
+        (
+            ty(m.reply.len()),
+            tuple(m.reply.len(), |i| replay::expr(&m.reply[i], None)),
+        )
+    } else {
+        let value = m.reply.first().map_or_else(
+            || "none".into(),
+            |t| format!("some {}", replay::expr(t, None)),
+        );
+        ("Option (BitVec 64)".into(), value)
+    };
+    writeln!(
+        proofs,
+        "def {signature} (s : {state}) (a : {args}) : ({state}) × ({result}) :="
+    )
+    .unwrap();
+    inputs(proofs, m);
     let fields = tuple(m.after.len(), |i| replay::expr(&m.after[i], None));
-    let reply = m.reply.as_ref().map_or_else(
-        || "none".into(),
-        |t| format!("some {}", replay::expr(t, None)),
-    );
     writeln!(proofs, "  ({fields}, {reply})").unwrap();
 }
 
@@ -54,6 +70,11 @@ pub(super) fn emit(
     proofs.push_str(include_str!(
         "../../../../../../lean/Verification/Immediate.lean"
     ));
+    if methods.values().any(Result::is_ok) {
+        proofs.push_str(include_str!(
+            "../../../../../../lean/Verification/Writes.lean"
+        ));
+    }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
     for (fid, projection) in methods {
@@ -71,7 +92,17 @@ pub(super) fn emit(
             Ok(m) => {
                 row["fields"] = json!(m.fields);
                 row["arguments"] = json!(m.arguments);
-                match repeated(m) {
+                if !m.rejections.is_empty() {
+                    row["failure_theorem"] = json!(format!("failure_preserves_{id}"));
+                    row["rejections"] =
+                        json!(m.rejections.iter().map(|r| &r.variant).collect::<Vec<_>>());
+                }
+                if let Some(names) = &m.reply_fields {
+                    row["reply_fields"] = json!(names);
+                }
+                let verdict = repeated(m);
+                let abstracted = matches!(&verdict, Repetition::Proved { constants, .. } if !constants.is_empty());
+                match verdict {
                     Repetition::Proved {
                         symbolic,
                         constants,
@@ -86,7 +117,8 @@ pub(super) fn emit(
                         let args = tuple(m.arguments.len(), |i| {
                             format!("({} : BitVec 64)", xs[d + i])
                         });
-                        step(proofs, &format!("method_{id}"), m);
+                        step(proofs, &update(id, m), m);
+                        guard(proofs, id, m);
                         let name = format!("not_idempotent_{id}");
                         writeln!(
                             proofs,
@@ -99,10 +131,13 @@ pub(super) fn emit(
                         row["counterexample"] = json!({"state":&xs[..d], "arguments":&xs[d..]});
                     }
                     Repetition::Unresolved(reason) => {
+                        step(proofs, &update(id, m), m);
+                        guard(proofs, id, m);
                         row["status"] = json!("unresolved");
                         row["reason"] = json!(reason);
                     }
                 }
+                row["projection_theorem"] = json!(projection::emit(proofs, id, m, abstracted));
             }
         }
         rows.push(row);
@@ -124,14 +159,19 @@ pub(super) fn emit(
 
 fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> String {
     let name = format!("idempotent_{id}");
+    let step_name = update(id, m);
+    let proof = |step: &str| {
+        if m.rejections.is_empty() {
+            format!("intro s a; simp [{step}] <;> grind")
+        } else {
+            format!("apply HaleRetry.guarded_repeat; intro s a first second; simp [{step}, reject_{id}] at first second ⊢ <;> grind")
+        }
+    };
+    let statement = format!("theorem {name} : HaleRetry.idempotent method_{id} :=");
     if constants.is_empty() {
-        step(proofs, &format!("method_{id}"), m);
-        writeln!(
-            proofs,
-            "theorem {name} : HaleRetry.idempotent method_{id} := by"
-        )
-        .unwrap();
-        writeln!(proofs, "  intro s a; simp [method_{id}] <;> grind").unwrap();
+        step(proofs, &step_name, m);
+        guard(proofs, id, m);
+        writeln!(proofs, "{statement} by\n  {}", proof(&step_name)).unwrap();
     } else {
         let base = m.fields.len() + m.arguments.len();
         let vars = (base..base + constants.len())
@@ -145,22 +185,58 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
             .join(" ");
         let helper = format!("step_{id}");
         step(proofs, &format!("{helper} ({vars} : BitVec 64)"), m);
-        writeln!(proofs, "def method_{id} := {helper} {values}").unwrap();
+        writeln!(proofs, "def {step_name} := {helper} {values}").unwrap();
+        guard(proofs, id, m);
+        let mut parametric = format!("({helper} {vars})");
+        if !m.rejections.is_empty() {
+            parametric = format!("(HaleRetry.guarded reject_{id} {parametric})");
+        }
         writeln!(
             proofs,
-            "theorem {name} : HaleRetry.idempotent method_{id} :="
+            "{statement}\n  (show ∀ {vars}, HaleRetry.idempotent {parametric} from by"
         )
         .unwrap();
-        writeln!(
-            proofs,
-            "  (show ∀ {vars}, HaleRetry.idempotent ({helper} {vars}) from by"
-        )
-        .unwrap();
-        writeln!(
-            proofs,
-            "    intro {vars} s a; simp [{helper}] <;> grind) {values}"
-        )
-        .unwrap();
+        writeln!(proofs, "    intro {vars}; {}) {values}", proof(&helper)).unwrap();
     }
     name
+}
+
+fn update(id: usize, m: &Method) -> String {
+    if m.rejections.is_empty() {
+        format!("method_{id}")
+    } else {
+        format!("commit_{id}")
+    }
+}
+
+// Emit the rejection law independently of the success proof search.
+fn guard(proofs: &mut String, id: usize, m: &Method) {
+    if m.rejections.is_empty() {
+        return;
+    }
+    let state = ty(m.fields.len());
+    let args = ty(m.arguments.len());
+    writeln!(
+        proofs,
+        "def reject_{id} (s : {state}) (a : {args}) : Option String :="
+    )
+    .unwrap();
+    inputs(proofs, m);
+    for case in &m.rejections {
+        let cond = replay::condition(&case.guard, None);
+        let tag = super::lean_string(&case.variant);
+        writeln!(proofs, "  if {cond} then some {tag} else").unwrap();
+    }
+    writeln!(proofs, "  none").unwrap();
+    writeln!(
+        proofs,
+        "def method_{id} := HaleRetry.guarded reject_{id} commit_{id}"
+    )
+    .unwrap();
+    let root = format!("failure_preserves_{id}");
+    writeln!(
+        proofs,
+        "theorem {root} : HaleRetry.errorsPreserve method_{id} := HaleRetry.guarded_errors _ _"
+    )
+    .unwrap();
 }
