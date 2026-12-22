@@ -478,7 +478,21 @@ fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = emit(&dir);
-    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4]));
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
+    let state = m["saturation"]["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["locus"] == "Kiosk")
+        .unwrap();
+    assert_eq!(state["writes"], 8);
+    assert_eq!(state["commits"], 3);
+    assert!(state["inferred"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "(store.present <= capacity)"));
+    assert_eq!(m["saturation"]["strengthened"][0]["ordinal"], 5);
     let leaf = row(&m, "Vault::reserve");
     let mapped = row(&m, "Kiosk::open");
     let id = &mapped["function"];
@@ -510,9 +524,33 @@ fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
         serde_json::from_slice::<Value>(&fs::read(dir.join("alt/MANIFEST.json")).unwrap()).unwrap()
     };
     let mismatched = changed("value + 10", "value + 11");
-    assert_eq!(mismatched["term_proofs"], serde_json::json!([1, 2, 3, 4]));
+    assert_eq!(
+        mismatched["term_proofs"],
+        serde_json::json!([1, 2, 3, 4, 5])
+    );
     assert_eq!(mismatched["not_emitted"][0]["verdict"], "violated");
     assert_eq!(row(&mismatched, "Kiosk::submit")["status"], "proved");
+    // The final reservation is unchanged. A repaired intermediate
+    // write or an independently callable removal can break induction.
+    for (from, to, verdict) in [
+        (
+            "self.present = 1;\n        self.key = 7;",
+            "self.present = 9; self.present = 1; self.key = 7;",
+            "uncertified",
+        ),
+        ("self.present = 0;", "self.present = 10;", "uncertified"),
+        (
+            "let p = Kiosk { };",
+            "let p = Kiosk { capacity: -1 };",
+            "violated",
+        ),
+    ] {
+        let bad = changed(from, to);
+        assert_eq!(bad["term_proofs"], serde_json::json!([0, 1, 2, 3, 4]));
+        assert_eq!(bad["not_emitted"][0]["ordinal"], 5);
+        assert_eq!(bad["not_emitted"][0]["verdict"], verdict);
+        assert_eq!(row(&bad, "Kiosk::submit")["status"], "proved");
+    }
     let late = changed(
         "self.quantity = quantity;",
         "self.quantity = quantity; if quantity == 1 { fail Failure::Full; }",
@@ -584,7 +622,20 @@ fn retry_with_an_owned_record_and_a_bounded_list_tracks_the_whole_receiver() {
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = emit(&dir);
-    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5, 6]));
+    let state = m["saturation"]["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["locus"] == "Gauge")
+        .unwrap();
+    assert_eq!(state["writes"], 12);
+    assert!(state["inferred"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "(source.samples.count() <= limit)"));
+    assert_eq!(m["saturation"]["strengthened"][0]["ordinal"], 6);
     let leaf = row(&m, "Sensor::replace");
     let service = row(&m, "Gauge::apply");
     assert_eq!(leaf["status"], "proved");
@@ -592,10 +643,22 @@ fn retry_with_an_owned_record_and_a_bounded_list_tracks_the_whole_receiver() {
     assert_eq!(service["storage"]["operation"], leaf["function"]);
     assert_eq!(service["storage"]["history"]["status"], "conditional");
     assert_eq!(leaf["lists"][0]["count_slot"], 3);
-    assert_eq!(service["lists"][0]["count_slot"], 4);
+    // The retry pair packs the parent first. The functional state
+    // inserts the child between the two parent fields.
+    assert_eq!(service["lists"][0]["count_slot"], 5);
+    let functional = m["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"] == service["function"])
+        .unwrap();
+    assert_eq!(functional["lists"][0]["count_slot"], 4);
     assert_eq!(service["lists"][0]["path"], "source.samples");
     assert_eq!(service["lists"][0]["capacity"], 2);
-    assert_eq!(service["preserved_fields"], serde_json::json!(["bias"]));
+    assert_eq!(
+        service["preserved_fields"],
+        serde_json::json!(["bias", "limit"])
+    );
 
     let changed = |from: &str, to: &str| {
         let src = source.replace(from, to);
@@ -630,7 +693,10 @@ fn retry_with_an_owned_record_and_a_bounded_list_tracks_the_whole_receiver() {
     );
     assert_eq!(row(&bad, "Sensor::replace")["status"], "refuted");
     assert_eq!(row(&bad, "Gauge::apply")["status"], "unresolved");
-    assert_eq!(bad["term_proofs"], serde_json::json!([3, 4, 5]));
+    assert_eq!(bad["term_proofs"], serde_json::json!([3, 4, 5, 6]));
+    let bad = changed("limit: Int = 2", "limit: Int = 1");
+    assert_eq!(bad["not_emitted"][0]["ordinal"], 6);
+    assert_eq!(bad["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
     let bad = changed(
         "let change = Change",
         "g.source.samples.push(0) or discard;\n    let change = Change",

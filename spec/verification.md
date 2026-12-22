@@ -2287,8 +2287,9 @@ A direct child locus can contribute signed fields to this same
 induction. For example, `probe.peak` names a child field and
 `old(probe.peak)` its value before the current write. Every parent
 default and override must create the child with a fresh literal and
-closed inputs. The child has one to 64 signed scalar fields and the
-combined state fits the same 64-slot bound. A reference, replacement,
+closed inputs. A direct child may include flat records and bounded
+lists. Their paths carry the child's name, and the list offsets move
+with the child. The combined state fits the 64-slot bound. A reference, replacement,
 unknown alias, deeper child, or unresolved call prevents this projection.
 
 Each individual child write is a transition on the joint state,
@@ -2302,6 +2303,26 @@ bindings may depend on request words and pure calculations. Callees
 must agree with the type checker's resolved call sites. State proofs
 still quantify over individual writes. The receiver layout for a
 linked proof needs separate child storage and dispatch evidence.
+
+For an operation with a result or an explicit admission decision, the
+projector captures each visible update from the method frame described
+below. At a given write, each field already overwritten has a fresh input
+for its original value. All other fields still have their entry values.
+The write is enabled when the original inputs pass admission and the
+preceding prefix produces the current receiver. Otherwise the observation
+is unchanged. Thus local values survive writes, a rejection performs no
+writes and every intermediate value is subject to induction. One list
+operation is a single logical update. Its temporary slots are internal.
+These transitions assume serialized execution with no intervening writer.
+
+For a pure caller, the resolved call contributes the entire callee update
+to the method outcome. Its child writes already occur in the joint
+relation. The invariant proof must cover them even if no claim mentions
+the method directly. The kernel checks the property by induction
+over the supplied constructors and transitions. Enumeration of the visible
+statement boundaries and lifting those transitions into the parent are
+trusted extraction steps. An unsupported member prevents that whole
+receiver induction. Independent method observations can still be proved.
 
 A signed state can include initially empty `bounded[Int; N]` fields,
 with capacities 1 through 16 and at most 64 slots overall. Each list

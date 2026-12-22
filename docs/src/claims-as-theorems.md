@@ -575,6 +575,15 @@ ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
 
+The same induction applies to a handler using a repository. In
+`lease.hl` the compiler infers `store.present <= capacity` over all
+eight individual writes, including removal outside the handler.
+Writing an excessive value before repairing it in the same method
+can invalidate this invariant while preserving all five observations
+at return. In `catalog.hl` the inferred `source.samples.count() <= limit`
+uses the list length bound and the parent constructor. In both examples
+`saturation.strengthened` identifies the claim that needed inference.
+
 In `tests/lean/verification/lists.hl` the shelf saves its old length
 before a push. To prove `old_size <= 4`, the compiler also discovers
 the capacity bound on `items.count()`. The two-state laws include

@@ -58,7 +58,7 @@ type Change { units: Int; }
 type Receipt { previous: Int; }
 
 locus Gauge {
-    params { bias: Int = 3; source: Sensor = Sensor { }; }
+    params { bias: Int = 3; source: Sensor = Sensor { }; limit: Int = 2; }
     fn apply(change: Change) -> Receipt {
         let n = change.units + self.bias;
         let prior = self.source.replace(n);
@@ -68,6 +68,7 @@ locus Gauge {
 api Readings { rpc Gauge::apply; }
 
 group writes = { Gauge::apply };
+group gauges = { Gauge };
 claims {
     size: require ensures(all writes, source.samples.count() == 2);
     first: require ensures(all writes, (source.samples.at(0) or 0) == change.units + bias);
@@ -75,6 +76,7 @@ claims {
     stored: require ensures(all writes, source.metadata.current == change.units + bias);
     old_value: require ensures(all writes, result.previous == old(source.samples.at(0) or 0));
     kept: require ensures(all writes, bias == old(bias));
+    within_limit: require invariant(all gauges, source.samples.count() <= limit);
 }
 fn main() {
     let g = Gauge { };

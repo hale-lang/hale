@@ -20,7 +20,7 @@ pub(crate) fn derive<'a>(
     m: &mut ApplicationModel,
     function: impl Fn(NodeId) -> Option<FunctionId>,
 ) {
-    let selected: BTreeSet<_> = m
+    let mut selected: BTreeSet<_> = m
         .relations
         .group_members
         .iter()
@@ -31,10 +31,30 @@ pub(crate) fn derive<'a>(
             (m.entities.functions[id.index()].kind == FunctionKind::Method).then_some(id)
         })
         .collect();
-    if selected.is_empty() {
+    // State discovery runs before resolved function identities are
+    // available. Revisit only selected receivers where a pure caller
+    // needs the application model's checked call relation.
+    let parents: BTreeSet<_> = m
+        .relations
+        .group_members
+        .iter()
+        .filter_map(|member| {
+            let EntityRef::LocusDecl(id) = member.member else {
+                return None;
+            };
+            let name = &m.entities.loci[id.index()].name;
+            m.analyses
+                .proof_bodies
+                .states
+                .get(name)
+                .is_some_and(Result::is_err)
+                .then_some(name.as_str())
+        })
+        .collect();
+    if selected.is_empty() && parents.is_empty() {
         return;
     }
-    let sites = super::state::Sites::collect(programs, renames);
+    let mut sites = super::state::Sites::collect(programs, renames);
     let facts = &mut m.analyses.proof_bodies;
     let mut decls = std::collections::BTreeMap::new();
     for decl in programs.iter().flat_map(|p| &p.items) {
@@ -43,12 +63,18 @@ pub(crate) fn derive<'a>(
             let LocusMember::Fn(f) = member else { continue };
             let Some(id) = function(f.id) else { continue };
             decls.insert(id, (l, f));
+            if parents.contains(l.name.name.as_str()) && f.ret.is_some() {
+                selected.insert(id);
+            }
             if !selected.contains(&id) {
                 continue;
             }
             if f.ret.is_none() && f.fallible.is_none() {
                 if let Some(Ok(state)) = facts.states.get(&l.name.name) {
-                    if let Some(index) = state.updates.iter().position(|w| w.method == f.name.name)
+                    if let Some(index) = state
+                        .updates
+                        .iter()
+                        .position(|w| w.method == f.name.name && w.parameters == f.params.len())
                     {
                         let args = f.params.iter().map(|p| p.name.name.clone()).collect();
                         facts
@@ -60,6 +86,45 @@ pub(crate) fn derive<'a>(
         }
     }
     compose::derive(&sites, typed, &decls, &m.relations.calls, &selected, facts);
+    let mut retry = std::collections::BTreeMap::new();
+    for (&id, step) in &facts.subjects {
+        let Ok(method) = step else {
+            continue;
+        };
+        if !matches!(method.program, hale_model::proof::MethodSource::Call(_)) {
+            continue;
+        }
+        let (l, f) = decls[&id];
+        if !parents.contains(l.name.name.as_str()) || f.id.is_none() {
+            continue;
+        }
+        retry.insert(l.name.name.as_str(), l);
+        let operation = hale_model::proof::Write {
+            method: f.name.name.clone(),
+            parameters: method.arguments.len(),
+            after: method.after.clone(),
+        };
+        sites
+            .callers
+            .insert(f.id, (method.fields.clone(), operation));
+    }
+    if !retry.is_empty() {
+        let functions = programs
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|d| match d {
+                TopDecl::Fn(f) => Some((f.name.name.as_str(), f)),
+                _ => None,
+            })
+            .collect();
+        let mut evaluator = super::execute::Evaluator::new(functions);
+        for (name, l) in retry {
+            facts.states.insert(
+                name.to_owned(),
+                sites.project(l, &mut evaluator, Some(typed)),
+            );
+        }
+    }
 }
 
 pub(super) fn get(

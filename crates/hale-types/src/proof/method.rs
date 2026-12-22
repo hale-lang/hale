@@ -61,6 +61,18 @@ pub(crate) fn derive<'a>(
 }
 
 pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+    project_writes(sites, l, f, |_| {})
+}
+
+/// Observe logical writes at statement boundaries, before a later
+/// assignment can hide them. Temporary list slots are private to one
+/// operation, so a bounded update has one visible state.
+pub(super) fn project_writes(
+    sites: &state::Sites<'_>,
+    l: &LocusDecl,
+    f: &FnDecl,
+    mut observe: impl FnMut(&[Term]),
+) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()
@@ -126,6 +138,7 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
             &mut writes,
             &mut fuel,
         )? {
+            observe(&slots[..fields.len()]);
             continue;
         }
         if let Stmt::Let {
@@ -147,6 +160,7 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
             let (i, rhs) = state::assignment(stmt, &mut eval, &scope, &fields, &BTreeMap::new())?;
             slots[i] = apply(&rhs, &slots, &mut fuel)?;
             writes.push((i, rhs));
+            observe(&slots[..fields.len()]);
         }
     }
     let (returns, reply_fields) = match (&f.ret, reply) {

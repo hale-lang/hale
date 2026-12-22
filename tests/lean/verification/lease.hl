@@ -51,7 +51,7 @@ type Request { quantity: Int; }
 type Ticket { prior: Int; }
 
 locus Kiosk {
-    params { bias: Int = 4; store: Vault = Vault { }; }
+    params { bias: Int = 4; store: Vault = Vault { }; capacity: Int = 1; }
     fn open(quantity: Int) -> Int {
         let value = quantity + self.bias;
         let answer = self.store.reserve(value) or(value + 10);
@@ -69,6 +69,7 @@ locus Kiosk {
 api Leases { rpc Kiosk::submit; }
 
 group changes = { Kiosk::submit };
+group leases = { Kiosk };
 claims {
     answer: require ensures(
         all changes,
@@ -104,6 +105,7 @@ claims {
             7
         )
     );
+    within_limit: require invariant(all leases, store.present <= capacity);
 }
 fn main() {
     let p = Kiosk { };
