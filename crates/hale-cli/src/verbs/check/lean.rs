@@ -3878,6 +3878,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         let mut capacity = false;
         let mut output = false;
         let mut visibility = false;
+        let mut scene = false;
         for mut law in sampling {
             if sample_bounds.attach(&mut law) && !capacity {
                 pr.push_str(include_str!("../../../../../lean/Verification/Capacity.lean"));
@@ -3891,6 +3892,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
                 pr.push_str(include_str!("../../../../../lean/Verification/Visibility.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/Depth.lean"));
                 visibility = true;
+            }
+            if !scene && law.row["output"]["visibility"]["scene"]["status"] == "checked" {
+                pr.push_str(include_str!("../../../../../lean/Verification/Orthographic.lean"));
+                scene = true;
             }
             pr.push_str(&law.proof);
             rows.push(law.row);

@@ -1,5 +1,6 @@
 //! Bind a certified fold to its enclosing finite command. All geometry
 //! and call arguments are data. The Lean proof works for every sweep.
+mod orthographic;
 mod variance;
 mod visibility;
 use super::{word, Law};
@@ -89,14 +90,17 @@ theorem {certificate} (rounds : Nat) (positive : 0 < rounds) :
         }
     }
     match visibility::evaluate(d, law.spec) {
-        Ok(visibility::Counts {
-            first,
-            later,
-            missed,
-            overlap,
-            boundary,
-            cap,
-        }) => {
+        Ok((
+            visibility::Counts {
+                first,
+                later,
+                missed,
+                overlap,
+                boundary,
+                cap,
+            },
+            slices,
+        )) => {
             let theorem = format!("{name}_visibility");
             law.proof.push_str(&format!(
                 "
@@ -117,6 +121,22 @@ theorem {name}_depth : HaleIR.Sampling.Visibility.Depth.Traced {command} {refere
                 "requires":["separated_slabs","half_width_squared_at_least_gap_bound"]},
               "numerical_requires":["exact_or_error_below_abs_gap","bounded_selected_value_error","bounded_normalization_error"]
             });
+            law.row["output"]["visibility"]["scene"] = match orthographic::infer(d, &slices) {
+                Ok(camera) => {
+                    let value = camera.lean(d);
+                    let id = format!("camera_{}_{}", law.ordinal, law.slot);
+                    law.proof.push_str(&format!("
+def {id} : HaleIR.Sampling.Visibility.Orthographic.Camera :=
+  {value}
+
+theorem {name}_scene : HaleIR.Sampling.Visibility.Orthographic.Certified {id} {command} {reference} ({cap} : Nat) :=
+  HaleIR.Sampling.Visibility.Orthographic.certify {name}_output {theorem} {name}_depth
+    (by decide +kernel) (by decide +kernel)
+"));
+                    camera.report(&name)
+                }
+                Err(reason) => serde_json::json!({"status":"open","reason":reason}),
+            };
         }
         Err(reason) => {
             law.row["output"]["visibility"] = serde_json::json!({"status":"open","reason":reason});

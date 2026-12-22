@@ -15,21 +15,36 @@ pub(super) struct Counts {
     pub cap: u64,
 }
 
-fn gate(p: &Condition<usize>, args: &[i64]) -> Result<(bool, bool, u64)> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Layer {
+    pub gap: i128,
+    pub closed: bool,
+    pub value: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Slice {
+    pub layers: Vec<Layer>,
+    pub background: i64,
+}
+
+fn comparison(p: &Condition<usize>, args: &[i64]) -> Result<(i128, bool)> {
     let Condition::Compare(op, l, r) = p else {
         return Err("unsupported_comparison");
     };
-    let (x, y) = (integer(l, args)?, integer(r, args)?);
-    let hit = match op {
-        Compare::Le => x <= y,
-        Compare::Lt => x < y,
-        Compare::Ge => x >= y,
-        Compare::Gt => x > y,
-        _ => return Err("unsupported_comparison"),
-    };
-    // Only positive gaps affect the squared longitudinal distance.
-    // A signed subtraction would lose a gap from MIN to MAX.
-    Ok((hit, x == y, if hit { x.abs_diff(y) } else { 0 }))
+    // The difference of two signed words can require 65 bits.
+    let (x, y) = (i128::from(integer(l, args)?), i128::from(integer(r, args)?));
+    match op {
+        Compare::Le => Ok((y - x, true)),
+        Compare::Lt => Ok((y - x, false)),
+        Compare::Ge => Ok((x - y, true)),
+        Compare::Gt => Ok((x - y, false)),
+        _ => Err("unsupported_comparison"),
+    }
+}
+
+fn accepts((gap, closed): (i128, bool)) -> bool {
+    gap > 0 || (closed && gap == 0)
 }
 
 fn integer(t: &Term, args: &[i64]) -> Result<i64> {
@@ -42,7 +57,7 @@ fn integer(t: &Term, args: &[i64]) -> Result<i64> {
         Term::Neg(x) => integer(x, args)?.checked_neg(),
         Term::If(p, x, y) => {
             let (l, r) = (integer(x, args)?, integer(y, args)?);
-            Some(if gate(p, args)?.0 { l } else { r })
+            Some(if accepts(comparison(p, args)?) { l } else { r })
         }
         _ => return Err("unsupported_integer_operation"),
     }
@@ -50,15 +65,17 @@ fn integer(t: &Term, args: &[i64]) -> Result<i64> {
 }
 
 impl Counts {
-    fn add(&mut self, mut t: &Term, args: &[i64]) -> Result<()> {
+    fn add(&mut self, mut t: &Term, args: &[i64]) -> Result<Slice> {
+        let mut layers = Vec::new();
         let mut hits = 0;
         let mut boundary = false;
         let mut first = true;
         while let Term::If(p, yes, no) = t {
-            let (hit, tie, gap) = gate(p, args)?;
-            self.cap = self.cap.max(gap);
-            integer(yes, args)?;
-            if hit {
+            let (gap, closed) = comparison(p, args)?;
+            self.cap = self.cap.max(gap.max(0) as u64);
+            let value = integer(yes, args)?;
+            layers.push(Layer { gap, closed, value });
+            if accepts((gap, closed)) {
                 if hits == 0 {
                     if first {
                         self.first += 1
@@ -68,24 +85,25 @@ impl Counts {
                 }
                 hits += 1;
             }
-            boundary |= tie;
+            boundary |= gap == 0;
             first = false;
             t = no;
         }
         if first {
             return Err("no_priority_choices");
         }
-        integer(t, args)?;
+        let background = integer(t, args)?;
         self.missed += u64::from(hits == 0);
         self.overlap += u64::from(hits > 1);
         self.boundary += u64::from(boundary);
-        Ok(())
+        Ok(Slice { layers, background })
     }
 }
 
-pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<Counts> {
+pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<(Counts, Vec<Slice>)> {
     let cells = super::variance::cells(d, spec)?;
     let mut counts = Counts::default();
+    let mut slices = Vec::new();
     let mut args = vec![0i64; d.arguments.len()];
     for index in 0..cells {
         let mut env = super::variance::position(d, index);
@@ -95,10 +113,10 @@ pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<Counts> {
                 *v = integer(arg, &env)?;
             }
             args[d.slot] = 0;
-            counts.add(spec, &args)?;
+            slices.push(counts.add(spec, &args)?);
         }
     }
-    Ok(counts)
+    Ok((counts, slices))
 }
 
 #[cfg(test)]
@@ -136,8 +154,11 @@ mod tests {
         );
         assert_eq!(c.add(&overflow, &[0]), Err("integer_overflow"));
         let wide = Condition::Compare(Compare::Le, Term::Lit(i64::MIN), Term::Lit(i64::MAX));
-        assert_eq!(gate(&wide, &[]), Ok((true, false, u64::MAX)));
+        assert_eq!(comparison(&wide, &[]), Ok((i128::from(u64::MAX), true)));
         let reversed = Condition::Compare(Compare::Lt, Term::Lit(i64::MAX), Term::Lit(i64::MIN));
-        assert_eq!(gate(&reversed, &[]), Ok((false, false, 0)));
+        assert_eq!(
+            comparison(&reversed, &[]),
+            Ok((-i128::from(u64::MAX), false))
+        );
     }
 }

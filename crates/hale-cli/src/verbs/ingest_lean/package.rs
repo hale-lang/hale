@@ -166,8 +166,27 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                                     return Err(format!("invalid depth proof for claim {id}"));
                                 }
                             }
+                            if let Some(scene) = v.get("scene") {
+                                match scene["status"].as_str() {
+                                    Some("checked") => {
+                                        let t = theorem(scene, "theorem")?;
+                                        if t != format!("{name}_scene")
+                                            || !roots.insert(t)
+                                            || v.get("depth").is_none()
+                                            || rows(scene, "steps")?.is_empty()
+                                            || rows(scene, "objects")?.is_empty()
+                                            || scene["slab_half_width"].as_u64().is_none()
+                                            || scene["background"].as_i64().is_none()
+                                        {
+                                            return Err(format!("invalid camera for claim {id}"));
+                                        }
+                                    }
+                                    Some("open") if scene.get("theorem").is_none() => {}
+                                    _ => return Err(format!("invalid camera status for claim {id}")),
+                                }
+                            }
                         }
-                        Some("open") if v.get("theorem").is_none() && v.get("depth").is_none() => {}
+                        Some("open") if ["theorem", "depth", "scene"].iter().all(|k| v.get(*k).is_none()) => {}
                         _ => return Err(format!("invalid visibility status for claim {id}")),
                     }
                 }
@@ -514,6 +533,16 @@ mod tests {
         m["sampling"][0]["output"]["visibility"]["depth"] =
             json!({"theorem":"c_3_sampling_1_depth","gap_upper_bound":10});
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_depth"));
+        m["sampling"][0]["output"]["visibility"]["scene"] = json!({
+            "theorem":"c_3_sampling_1_scene","status":"checked","steps":[3],
+            "objects":[{"center":[1],"value":3,"squared_radius":1,"depth":5,"closed":true}],
+            "background":0,"slab_half_width":4
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_scene"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["status"] = json!("open");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"] =
+            json!({"status":"open","reason":"no_regular_grid_fit"});
         m["sampling"][0]["output"]["visibility"]["depth"]["gap_upper_bound"] = json!(-1);
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["visibility"]["status"] = json!("open");
