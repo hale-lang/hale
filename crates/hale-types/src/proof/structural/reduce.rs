@@ -408,7 +408,9 @@ pub(super) fn discover(
     // Keep all user inputs arbitrary. Additional call arguments may
     // be generalized later but can never stand for a public input.
     let arity = ir.functions[spec].inputs.len();
-    let public: Vec<_> = (1..arity).map(|i| (Sort::Word, Slot(i))).collect();
+    let public: Vec<_> = (1..arity)
+        .map(|i| (ir.functions[spec].inputs[i], Slot(i)))
+        .collect();
     let call = Apply(target, (0..arity).map(Slot).collect());
     let reference = Apply(spec, (0..arity).map(Slot).collect());
     let mut direct = Lemma {
@@ -592,12 +594,47 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         }
         render(ir, v)
     };
-    let arity = ir.functions[spec].inputs.len();
-    let mut run = |f, v: &Value, n| {
-        let mut args = vec![Lit(n); arity];
-        args[0] = v.clone();
-        reduce(ir, Apply(f, args), None, 96, &mut fuel).ok()
+    // A second inductive argument is independent of the induction
+    // spine. Use only closed values of its declared family as witnesses.
+    let inputs = &ir.functions[spec].inputs;
+    let extra = |t: Sort, n: i64| -> Option<Value> {
+        let Sort::Data(id) = t else {
+            return Some(Lit(n));
+        };
+        let rows = &ir.families[id].variants;
+        let (tag, (_, fields)) = rows
+            .iter()
+            .enumerate()
+            .find(|(_, (_, fields))| fields.iter().all(|t| *t == Sort::Word))?;
+        let leaf = Construct(id, tag, vec![Lit(n); fields.len()]);
+        if n != 0 {
+            if let Some((tag, (_, fields))) = rows
+                .iter()
+                .enumerate()
+                .find(|(_, (_, fields))| fields.contains(&Sort::Data(id)))
+            {
+                // Distinct adjacent payloads expose an implementation
+                // that rereads its initial cursor after advancing.
+                let attach = |value: i64, child: &Value| {
+                    let xs = fields
+                        .iter()
+                        .map(|t| match t {
+                            Sort::Word => Lit(value),
+                            Sort::Data(_) => child.clone(),
+                        })
+                        .collect();
+                    Construct(id, tag, xs)
+                };
+                return Some(if n == 2 {
+                    attach(n, &attach(1, &leaf))
+                } else {
+                    attach(n, &leaf)
+                });
+            }
+        }
+        Some(leaf)
     };
+    let mut run = |f, args: &[Value]| reduce(ir, Apply(f, args.to_vec()), None, 96, &mut fuel).ok();
     // Sample a second layer as well. A function dropping the tail of
     // a list can agree on every tree of depth one. Cap each frontier
     // and charge both closed executions against the same fuel budget.
@@ -618,11 +655,24 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     })
                     .collect();
                 let input = Construct(family, tag, args);
-                let samples: &[i64] = if arity == 1 { &[0] } else { &[0, 1, -1] };
+                let samples: &[i64] = if inputs.len() == 1 {
+                    &[0]
+                } else if inputs[1..].iter().any(|s| matches!(s, Sort::Data(_))) {
+                    &[0, 1, -1, 2]
+                } else {
+                    &[0, 1, -1]
+                };
                 for &n in samples {
-                    let (a, b) = (run(actual, &input, n)?, run(spec, &input, n)?);
+                    let mut args = vec![input.clone()];
+                    for &t in &inputs[1..] {
+                        args.push(extra(t, n)?);
+                    }
+                    let (a, b) = (run(actual, &args)?, run(spec, &args)?);
                     if a != b {
-                        let tail = format!(", {n}").repeat(arity - 1);
+                        let tail = args[1..]
+                            .iter()
+                            .map(|v| format!(", {}", display(v)))
+                            .collect::<String>();
                         return Some(format!(
                             "on {}{tail} `{}` returns {}, `{}` returns {}",
                             display(&input),

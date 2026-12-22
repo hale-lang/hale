@@ -388,6 +388,64 @@ fn equal_but_unbounded_projections_do_not_establish_capacity() {
 }
 
 #[test]
+fn overlapping_copies_update_the_history_and_bound_the_emitted_prefix() {
+    let dir = scratch("sequence-history");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/history.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 1);
+    assert!(proof.contains("theorem c_0_projection"));
+    let bound = proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0_capacity_arg2 :"))
+        .unwrap();
+    assert_eq!(bound.matches("≤ x2.toNat").count(), 2);
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let m = manifest();
+    assert_eq!(m["sequence_bounds"][0]["argument"], 2);
+    assert_eq!(m["sequence_bounds"][0]["theorem"], "c_0_capacity_arg2");
+    for (from, to) in [
+        ("room - 1, d", "room, d"),
+        ("room - 1, d", "room - 1, d + 1"),
+        (
+            "History { node: ByteList::Push(load(h, d), h) }, room - 1, d",
+            "h, room - 1, d",
+        ),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(bad, src);
+        let report = refuse(&dir, &bad, "violated", &[]);
+        assert!(report.contains("Push("), "{report}");
+        assert!(manifest().get("sequence_bounds").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn separate_playlists_and_requests_preserve_pauses_and_consumption() {
+    let dir = scratch("playlist");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/playlist.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 1);
+    let bound = proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0_capacity :"))
+        .unwrap();
+    assert_eq!(bound.matches("≤ x1.toNat").count(), 2);
+    for (from, to) in [
+        ("play(rest, n - 1, advance(a))", "play(rest, n - 1, a)"),
+        ("play(rest, n, a)", "play(rest, n, advance(a))"),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(bad, src);
+        let report = refuse(&dir, &bad, "violated", &[]);
+        assert!(report.contains("Track("), "{report}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn tape_stamps_generalize_separate_counts_and_sums() {
     let dir = scratch("stamped-tape");
     let source = include_str!("../fixtures/readouts/main.hl");

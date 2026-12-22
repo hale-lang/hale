@@ -142,9 +142,13 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             let id = ordinal(bound)?;
             let name = theorem(bound, "theorem")?;
             let claim = claims.get_mut(&id).ok_or("unknown sequence claim")?;
+            let expected = match bound["argument"].as_u64() {
+                Some(1) => format!("c_{id}_capacity"),
+                Some(k @ 2..=7) => format!("c_{id}_capacity_arg{k}"),
+                _ => return Err(format!("invalid capacity argument for claim {id}")),
+            };
             if !claim["model"].is_string()
-                || name != format!("c_{id}_capacity")
-                || bound["argument"] != 1
+                || name != expected
                 || bound["unit"] != "nonterminal_constructor"
                 || bound["interpretation"] != "unsigned"
                 || !roots.insert(name)
@@ -548,6 +552,14 @@ mod tests {
             bad["sequence_bounds"][0][key] = value;
             assert!(inventory(&bad).is_err());
         }
+        let mut moved = m.clone();
+        moved["sequence_bounds"][0]["argument"] = json!(2);
+        assert!(inventory(&moved).is_err());
+        moved["sequence_bounds"][0]["theorem"] = json!("c_5_capacity_arg2");
+        let (roots, _) = inventory(&moved).unwrap();
+        assert!(roots.contains("c_5_capacity_arg2"));
+        moved["sequence_bounds"][0]["argument"] = json!(3);
+        assert!(inventory(&moved).is_err());
         m["sequence_bounds"] = json!([bound, bound]);
         assert!(inventory(&m).is_err());
     }

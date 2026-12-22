@@ -2058,13 +2058,11 @@ bit whose two symbolic circuits are complements for all inputs. Lean
 checks the bit position and both expressions. Syntactically different
 circuits alone do not imply a disequality.
 
-Structural comparisons can quantify extra word inputs. The entry is
-a product of the tree and those words, with the same projections on
-both sides. A consumer applied to a conditional producer inspects only
+Structural comparisons quantify all inputs in a common product. A consumer applied to a conditional producer inspects only
 the selected value. In Lean each distribution step follows from a
-case split on the original test. For a binary specification returning
-a linear recursive type, discovery also tries a size bound on its
-second input. Each constructor with a recursive field counts as one
+case split on the original test. For a specification returning a
+linear recursive type, discovery looks for a limiting traversal whose
+second argument is a public word input. Each constructor with a recursive field counts as one
 element. Each terminal constructor contributes zero. Families with
 multiple recursive fields are outside this observation.
 
@@ -2074,9 +2072,11 @@ nonzero count and a recursive call on a child with the count decreased
 by one. A traversal without emission may pass the same count. Lean
 proves the bound on the reference by induction and transfers it to
 each implementation using the proven equality of their results.
-`c_N_capacity` quantifies over all finite inputs and interprets the
-second word as an unsigned number of slots. Its manifest entry in
-`sequence_bounds` identifies that argument, unit and interpretation.
+The bound quantifies over all finite inputs and interprets the selected
+word as an unsigned number of slots. Its entry in `sequence_bounds`
+identifies the zero-based argument, unit and interpretation. The root
+is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
+argument K. Ingestion rejects disagreement between name and position.
 Ingestion checks it as a separate root. An unbounded reference may
 still admit a refinement proof without this additional theorem.
 
@@ -2096,6 +2096,27 @@ another byte would be emitted. The reader still checks a final trailer
 when exactly enough space was supplied. The independent capacity root
 bounds the number of emitted bytes. It says nothing about the amount
 of memory allocated for constructors or machine memory accesses.
+
+An implementation may take additional inductive inputs of the same
+or different families, interspersed with word arguments. Refinement
+quantifies over their product in declaration order. The first argument
+remains the induction variable. Every other public input is generalized,
+so a recursive call can use the just-updated history or an advanced
+cursor. Its first argument must still be a proper constructor child.
+For counterexamples each input is constructed at its own declared type.
+Only evaluations of both original calls on the same closed tuple
+can refute the law.
+
+In `tests/lean/verification/history.hl` a span requests one byte per
+step from a newest-first history. Each read requires a distance from
+1 through 32768 and an existing byte. The byte becomes the newest
+history entry for the next step. The result includes the exact prefix
+and a terminal status. On a requested byte, an invalid distance takes
+precedence over a full output. The fused traversal must refine
+expansion followed by a limit for all spans, histories and word inputs.
+This covers the copy operation after parsing. Decoding the match length,
+negotiating a smaller window and refining a physical buffer are separate
+obligations.
 
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
