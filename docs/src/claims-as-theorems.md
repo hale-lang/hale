@@ -205,6 +205,23 @@ literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
 
+## Checking packed bit fields
+
+In `tests/lean/verification/lengths.hl`, one writer assembles four bytes
+and another computes the fields with word operations. They must both
+match `fields`. The layout comes from [RFC 1951 section 3.2.4](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.4).
+The low 16 bits carry the length. The high 16 bits of the pair carry
+its complement. A separate claim checks the discrepancy mask on
+arbitrary inputs, including pairs neither writer would produce.
+
+Run `hale verify tests/lean/verification/lengths.hl --lean lengths --lean-derive --check-lean lengths`.
+In `Proofs.lean`, `HaleIR.Bits.checked` checks the Boolean expression
+for each bit against the original words. Changing the complement mask
+breaks the writer comparison and the check on the generated pair.
+The other writer's recovery law and the reader comparison still hold.
+The claims cover these fields after alignment. They leave stream
+parsing, capacity checks and the surrounding zlib format open.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

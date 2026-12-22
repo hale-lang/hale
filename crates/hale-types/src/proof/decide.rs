@@ -50,7 +50,9 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
             "verification condition exceeds the projection budget".into(),
         ));
     }
-    if proves(&goal, true, &mut vec![], inputs, &mut 1024) {
+    if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
+        || proves(&goal, true, &mut vec![], inputs, &mut 1024)
+    {
         return Ok(Evidence::Universal { inputs, goal });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
@@ -261,7 +263,10 @@ fn split(t: &Term) -> Option<Goal> {
     match t {
         Term::If(p, ..) => Some(*p.clone()),
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
-        Term::Neg(x) => split(x),
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
+            split(x).or_else(|| split(y))
+        }
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => split(x).or_else(|| split(y)),
         _ => None,
     }
@@ -280,6 +285,12 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
         }
         Term::Repeat(n, x, start) => Term::Repeat(sub(n), sub(x), sub(start)),
         Term::Neg(x) => Term::Neg(sub(x)),
+        Term::BitNot(x) => Term::BitNot(sub(x)),
+        Term::Shl(x, k) => Term::Shl(sub(x), *k),
+        Term::Shr(x, k) => Term::Shr(sub(x), *k),
+        Term::BitAnd(x, y) => Term::BitAnd(sub(x), sub(y)),
+        Term::BitOr(x, y) => Term::BitOr(sub(x), sub(y)),
+        Term::BitXor(x, y) => Term::BitXor(sub(x), sub(y)),
         Term::Add(x, y) => Term::Add(sub(x), sub(y)),
         Term::Sub(x, y) => Term::Sub(sub(x), sub(y)),
         Term::Mul(x, y) => Term::Mul(sub(x), sub(y)),

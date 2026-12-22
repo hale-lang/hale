@@ -2109,6 +2109,22 @@ is the return value. `old(x)` is the value of the input at entry or a
 field just before the update in `preserves`. Invariants only name the
 current state. Group members must bind every name with the right sort.
 
+Bitwise `&`, `|`, `^` and `~` operate on all 64 bits. Both `<<` and
+`>>` fill with zero. The count must project to a constant between
+zero and 63. A body with an unsupported shift leaves its consumers
+open. The verifier never reduces a shift count modulo the word size.
+
+For an equality of bit expressions with at most 256 nodes across
+both operands, the compiler traces each output bit to a Boolean
+expression on indexed input bits. It simplifies constant inputs to
+gates and cancels equal inputs to exclusive-or. Identical routes at
+all positions suffice for equality. Unequal routes alone cannot
+refute it. A counterexample still needs an actual input assignment.
+`HaleIR.Bits.checked` proves the route semantics from `HaleIR.eval`
+and checks every position by kernel reduction. This proof does not
+depend on a native computation oracle. The source projection, including
+the width of each operand, remains trusted.
+
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
 It also closes a matrix of possible signed orderings over at most 24
