@@ -73,6 +73,39 @@ fn tally(evidence: &mut [usize; 3], record: &Value) {
     evidence[slot] += 1;
 }
 
+// Only the proof term establishes a bound. Check that the report
+// partitions the actual destination slots before exposing coverage.
+fn component_coverage(row: &Value, indices: &[u64]) -> Result<(), String> {
+    let mut reports = rows(row, "components")?.iter().peekable();
+    if reports.peek().is_none() || row["scope"] != "written_components"
+        || row.get("source_error").is_some()
+    {
+        return Err("invalid vector transfer scope".into());
+    }
+    let mut missing = Vec::new();
+    for (slot, index) in indices.iter().enumerate() {
+        let Some(entry) = reports.next_if(|r| r["slot"] == slot) else {
+            missing.push(slot);
+            continue;
+        };
+        if entry["index"] != *index {
+            return Err(format!("incorrect component destination at slot {slot}"));
+        }
+        let [lo, hi] = rows(entry, "error")? else {
+            return Err(format!("missing error interval at slot {slot}"));
+        };
+        if !matches!((lo.as_i64(), hi.as_i64()), (Some(a), Some(b)) if a <= b) {
+            return Err(format!("invalid signed error interval at slot {slot}"));
+        }
+    }
+    if reports.next().is_some() || row["complete"] != missing.is_empty()
+        || row["unresolved_slots"] != json!(missing)
+    {
+        return Err("inconsistent component coverage".into());
+    }
+    Ok(())
+}
+
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let mut roots = BTreeSet::new();
     let mut claims = BTreeMap::new();
@@ -114,6 +147,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    let mut vectors = BTreeMap::new();
     if m.get("buffers").is_some() {
         for row in rows(m, "buffers")? {
             let id = row["function"].as_u64().ok_or("invalid buffer function id")?;
@@ -122,6 +156,21 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 return Err(format!("invalid buffer root for function {id}"));
             }
             if let Some(store) = row.get("store") {
+                if store.get("words").is_some() {
+                    let mut indices = Vec::new();
+                    let mut offsets = BTreeSet::new();
+                    for (slot, word) in rows(store, "words")?.iter().enumerate() {
+                        let index = word["index"].as_u64().ok_or("invalid output index")?;
+                        if word["slot"] != slot || !offsets.insert(index.wrapping_mul(8)) {
+                            return Err(format!("invalid word {slot} for function {id}"));
+                        }
+                        indices.push(index);
+                    }
+                    if indices.len() < 2 {
+                        return Err(format!("missing output words for function {id}"));
+                    }
+                    vectors.insert(id, indices);
+                }
                 let root = theorem(store, "theorem")?;
                 if root != format!("store_{id}") || !roots.insert(root) {
                     return Err(format!("invalid store root for function {id}"));
@@ -144,6 +193,11 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 || name != format!("transfer_{id}_{member}")
                 || !roots.insert(name) {
                 return Err(format!("invalid transfer root for claim {id}"));
+            }
+            if let Some(indices) = vectors.get(&function) {
+                component_coverage(row, indices)?;
+            } else if row.get("components").is_some() || row["scope"] == "written_components" {
+                return Err(format!("missing output vector for transfer {id}"));
             }
             if let Some(written) = row.get("written") {
                 let root = theorem(written, "theorem")?;
@@ -500,6 +554,39 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["buffers"] = json!([]);
         assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn written_components_must_match_the_stores_and_report_missing_slots() {
+        let m = json!({
+            "theorems":[{"ordinal":2, "theorem":"c_2"}], "not_emitted": [],
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"},
+                    "words":[{"slot":0,"index":5}, {"slot":1,"index":3}]}}],
+            "external_transfers":[{"ordinal":2, "member":1, "function":7,
+                "theorem":"transfer_2_1", "written":{"theorem":"store_7"},
+                "little_endian":{"theorem":"bytes_7"}, "scope":"written_components",
+                "components":[{"slot":1,"index":3,"error":[-7,2]}],
+                "complete":false,"unresolved_slots":[0]}]
+        });
+        assert_eq!(inventory(&m).unwrap().1["linked_claims"], 0);
+        for (key, bad) in [
+            ("complete", json!(true)),
+            ("unresolved_slots", json!([])),
+            ("components", json!([{"slot":1,"index":5,"error":[-7,2]}])),
+            ("components", json!([{"slot":1,"index":3,"error":[2,-7]}])),
+            ("scope", json!("returned_value")),
+        ] {
+            let mut wrong = m.clone();
+            wrong["external_transfers"][0][key] = bad;
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["buffers"][0]["store"].as_object_mut().unwrap().remove("words");
+        assert!(inventory(&missing).is_err());
+        let mut duplicate = m.clone();
+        duplicate["buffers"][0]["store"]["words"][0]["index"] = json!(3);
+        assert!(inventory(&duplicate).is_err());
     }
 
     #[test]

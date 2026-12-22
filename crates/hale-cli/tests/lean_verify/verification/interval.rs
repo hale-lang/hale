@@ -326,7 +326,7 @@ fn readback_follows_the_actual_destination_and_preserves_independent_claims() {
         ("display, 2", "display, 3", "array_store"),
         ("display, 2", "display, src[0]", "array_store"),
         ("dst[cell + cell]", "dst[cell + 1]", "array_readback"),
-        ("return dst[cell", "dst[1] = 0; return dst[cell", "array_store"),
+        ("return dst[cell", "dst[2 * cell] = 0; return dst[cell", "array_store"),
         (invoke, "let y = publish_sample(display, 2, src[4]); let old = src[4]; return y;", "array_readback"),
         (invoke, "let k = src[0]; let mut n = 0; for i in 0..k { n += publish_sample(display, 2, src[4]); } return n;", "repeated_array_store"),
     ] {
@@ -372,5 +372,149 @@ fn a_sparse_sensor_drift_uses_the_same_transfer_rule() {
         m.get("external_transfers").is_none(),
         "nested residual escaped its context"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
+    use serde_json::json;
+    let dir = scratch("layer-words");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/layer.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    let row = &m["buffers"][0];
+    let store = &row["store"];
+    assert_eq!(row["loads"], 16);
+    assert_eq!(row["reads"].as_array().unwrap().len(), 6);
+    assert_eq!(store["port"], 2);
+    assert_eq!(store["distinct"], "proved");
+    assert_eq!(
+        store["words"],
+        json!([
+            {"slot":0,"index":2,"readback_count":1},
+            {"slot":1,"index":0,"readback_count":1}
+        ])
+    );
+    let transfer = &m["external_transfers"][0];
+    assert_eq!(transfer["function"], row["function"]);
+    assert_eq!(transfer["written"]["theorem"], store["theorem"]);
+    assert_eq!(
+        transfer["little_endian"]["theorem"],
+        store["little_endian"]["theorem"]
+    );
+    assert_eq!(transfer["scope"], "written_components");
+    assert_eq!(transfer["complete"], true);
+    assert_eq!(transfer["unresolved_slots"], json!([]));
+    assert_eq!(
+        transfer["components"],
+        json!([
+            {"slot":0,"index":2,"error":[-768,762]},
+            {"slot":1,"index":0,"error":[-1792,1778]}
+        ])
+    );
+    assert!(transfer.get("source_error").is_none());
+    assert_eq!(
+        transfer["device"]["requires"],
+        json!([
+            "each_declared_array_base_plus_8_times_length_le_2_pow_64",
+            "signed_error_per_observed_word"
+        ])
+    );
+    assert_eq!(
+        transfer["output_frame"]["requires"],
+        json!([
+            "layout",
+            "private_output",
+            "separate_input_allocations",
+            "writes_only_output_words"
+        ])
+    );
+    assert_eq!(transfer["failure"], "no_value_guarantee");
+    check(&dir);
+
+    // Swapping the two labels would give one component the narrower
+    // interval. A proof of the sum cannot justify that change.
+    if let Some(lake) = lake() {
+        let pkg = dir.join("pkg");
+        let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let wrong = proof.replacen("(-1792), (1778)", "(-768), (762)", 1);
+        assert_ne!(proof, wrong);
+        fs::write(pkg.join("Narrower.lean"), wrong).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "Narrower.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "a narrower component replayed");
+    }
+    // Bounds and the exact written memory survive refutation of the
+    // return contract. No transfer is attributed to that claim.
+    let tight = package(&dir, &src.replace("<= 2540", "<= 2539"), false);
+    assert_eq!(tight["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(tight["buffers"][0], *row);
+    assert!(tight.get("external_transfers").is_none());
+    for (statement, reason) in [
+        ("out[2] = first;", "array_store"),
+        ("out[3] = first;", "array_store"),
+        ("out[0] = out[2] + first;", "array_store"),
+        ("let stale = xs[0]; out[0] = first;", "array_readback"),
+    ] {
+        let bad = src.replace("out[0] = first;", statement);
+        assert_ne!(bad, src);
+        let m = package(&dir, &bad, false);
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+        assert_eq!(m["not_emitted"][0]["proof"]["unsupported"], json!([reason]));
+        assert!(m.get("buffers").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_explicit_component_differences_receive_external_contracts() {
+    use serde_json::json;
+    let dir = scratch("strided-output");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/spread.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    let t = &m["external_transfers"][0];
+    assert_eq!(t["complete"], false);
+    assert_eq!(t["unresolved_slots"], json!([0, 2]));
+    assert_eq!(t["components"], json!([{"slot":1,"index":3,"error":[0,3]}]));
+    check(&dir);
+    if let Some(lake) = lake() {
+        let pkg = dir.join("pkg");
+        let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let wrong = proof.replacen("observations_0_0 false :=", "observations_0_0 true :=", 1);
+        assert_ne!(proof, wrong);
+        fs::write(pkg.join("Complete.lean"), wrong).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "Complete.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "false coverage replayed");
+    }
+    let unrelated = src.replace("(source - dst[3]) + ", "");
+    let proved = package(&dir, &unrelated, true);
+    assert_eq!(proved["term_proofs"], json!([0]));
+    assert!(proved.get("external_transfers").is_none());
+    assert_eq!(
+        proved["buffers"][0]["store"]["words"][1]["readback_count"],
+        0
+    );
+
+    // Even when earlier stores exist, a data-dependent loop cannot
+    // silently project another by evaluating its body once.
+    let repeat = format!(
+        "fn fill(dst: [Int; 6]) -> Int {{ dst[0] = 1; return 0; }}\n{}",
+        src.replace(
+            "return (source",
+            "let mut n = 0; for j in 0..bits { n += fill(dst); } return (source"
+        )
+    );
+    let open = package(&dir, &repeat, false);
+    assert_eq!(
+        open["not_emitted"][0]["proof"]["unsupported"],
+        json!(["repeated_array_store"])
+    );
+    assert!(open.get("buffers").is_none());
     fs::remove_dir_all(dir).unwrap();
 }

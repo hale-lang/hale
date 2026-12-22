@@ -9,6 +9,12 @@ use hale_types::proof::Evidence;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
+mod scatter;
+
+pub(super) fn multiple(src: &Buffer) -> bool {
+    src.assignment.as_ref().is_some_and(|a| a.stores.len() > 1)
+}
+
 const FITS: &str = "each_declared_array_base_plus_8_times_length_le_2_pow_64";
 
 // Both the application specialization and the target decoder use
@@ -80,6 +86,11 @@ pub(in crate::verbs::check::lean) fn shapes(
             "../../../../../../../lean/Verification/BufferMemory.lean"
         ));
     }
+    if sources.values().any(|b| multiple(b)) {
+        out.push_str(include_str!(
+            "../../../../../../../lean/Verification/Scatter.lean"
+        ));
+    }
     let mut rows = Vec::new();
     for (id, b) in sources {
         let widths = b
@@ -110,12 +121,18 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
         let mut row = json!({"function":id,"theorem":format!("bounds_{id}"),"widths":b.widths,
             "reads":b.reads, "loads":b.loads.len(), "bounds":"proved", "ownership":"conditional",
             "requires":["live_layout","permission_and_loan_for_foreign_holder"]});
-        if let Some(store) = &b.assignment {
-            let port = store.port;
+        if let Some(update) = &b.assignment {
+            if multiple(b) {
+                row["store"] = scatter::shape(out, id, b, update);
+                rows.push(row);
+                continue;
+            }
+            let store = &update.stores[0];
+            let port = update.port;
             let width = b.widths[port].expect("checked array destination");
             let index = word(&store.index);
             let value = word(&store.value);
-            let post = word(&store.result);
+            let post = word(&update.result);
             let expanded = word(&b.value);
             let reads = store
                 .readback
@@ -176,10 +193,15 @@ pub(super) fn statement(
         .map(|i| format!(" (ρ ⟨{i}, by decide⟩)"))
         .collect::<String>();
     if src.assignment.is_some() {
+        let namespace = if multiple(src) {
+            "Scatter"
+        } else {
+            "Assignment"
+        };
         return (
-            format!("(HaleIR.Buffer.Assignment.Ensures assign_{id} expanded_{id} (fun x0 => {pred}))"),
+            format!("(HaleIR.Buffer.{namespace}.Ensures assign_{id} expanded_{id} (fun x0 => {pred}))"),
             format!(
-                "HaleIR.Buffer.Assignment.ensures store_{id} (by intro ρ; have h : {goal} := ({proof}); exact h{args})"
+                "HaleIR.Buffer.{namespace}.ensures store_{id} (by intro ρ; have h : {goal} := ({proof}); exact h{args})"
             ),
             adapters,
         );
@@ -207,6 +229,9 @@ pub(super) fn transfer(
     deltas: &[super::interval::Delta<'_>],
 ) -> Option<Value> {
     use hale_model::proof::Term;
+    if let Some(update) = src.assignment.as_ref().filter(|_| multiple(src)) {
+        return scatter::transfer(out, ordinal, member, id, src.reads.len(), update, deltas);
+    }
     // Only the comparison of the complete returned operands has
     // this meaning. A tightened bound buried inside a larger term
     // does not describe the return value.
@@ -223,7 +248,7 @@ pub(super) fn transfer(
     let (goal, proof) = if let Some(store) = &src.assignment {
         // An unrelated side effect provides no evidence for a written
         // approximation. Require the actual right operand.
-        if &store.value != approx.as_ref() {
+        if &store.stores[0].value != approx.as_ref() {
             return None;
         }
         (

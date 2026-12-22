@@ -282,12 +282,9 @@ impl TextOp {
     }
 }
 
-/// A write to a parameter. The written word uses pre-state slots.
-/// The final result has one extra slot, decoded from post-state memory.
+/// One independent element assignment.
 #[derive(Clone, Debug)]
-pub struct Assignment {
-    /// Zero-based position of the destination in the outer signature.
-    pub port: usize,
+pub struct WordStore {
     /// Closed word expression selecting the destination element.
     pub index: Term,
     /// Word assigned, expressed over the pre-state slots of this buffer.
@@ -295,8 +292,17 @@ pub struct Assignment {
     /// Subsequent subscript expressions, each checked against the
     /// destination index. Repeated reads remain distinct here.
     pub readback: Vec<Term>,
-    /// Return expression before substituting the shared final slot
-    /// that reads the assigned word out of the updated memory.
+}
+
+/// Terminal writes to distinct elements of a single parameter.
+#[derive(Clone, Debug)]
+pub struct Assignment {
+    /// Zero-based position of the destination in the outer signature.
+    pub port: usize,
+    /// One or more writes, in execution order.
+    pub stores: Vec<WordStore>,
+    /// Return expression before substituting the post-state slots,
+    /// one for each written word in execution order.
     pub result: Term,
 }
 
@@ -311,8 +317,8 @@ pub struct Buffer {
     /// Each load, including repeats. Parameter, closed index expression,
     /// and slot in the read footprint.
     pub loads: Vec<(usize, Term, usize)>,
-    /// One optional terminal write. The subsequent loads of that
-    /// location share the final (post-state) slot of the assignment.
+    /// Each subsequent load of a written location shares its
+    /// corresponding post-state slot.
     pub assignment: Option<Assignment>,
     /// Positional expression, with post-state reads substituted.
     pub value: Term,

@@ -2191,21 +2191,23 @@ The projection of the signature, actual expressions, calls and range
 iterations from checked syntax remains trusted. The runtime must bind
 the views, byte decoder and permissions to actual allocations.
 
-A fixed-array function may make one indexed assignment with `=` to
-an array parameter. The slot may be selected by a closed expression
-after substituting actual arguments, including across helpers. The
-destination parameter must be unread before the write. Any array
-reads after the write must use the same parameter and the same
-evaluated subscript. These restrictions avoid treating potentially
-aliased views as distinct. Additional stores and stores in a
-count-dependent loop require further evidence and leave the
-corresponding contract open. Local copies and output aliases are
-never silently substituted for the caller's array.
+A fixed-array function may assign with `=` to distinct elements of
+one array parameter. Each subscript must be closed after substituting
+actual arguments and literal range indices. The destination parameter
+must be unread before the first write. Later array reads must use that
+parameter at a previously written subscript. Every right-hand side
+must depend only on pre-state slots. These restrictions avoid treating
+potentially aliased views as distinct. Repeated destinations, stores
+in an input-dependent loop and dependencies on a prior write require
+further evidence and leave the corresponding contract open. Local
+copies and output aliases are never silently substituted for the
+caller's array.
 
 The application model records an `Assignment` with its parameter,
+ordered list of stores and raw return expression. Each store has a
 subscript expression, value over pre-state slots, subsequent read
-indices and raw return expression. All readbacks share one extra
-post-state slot. In Lean, `Assignment.run` writes eight bytes into
+indices and one extra post-state slot. For a single store the Lean
+transition `Assignment.run` writes eight bytes into
 the supplied memory and decodes that word from the resulting memory.
 `store_F` checks the slot, every later read index, and the equality
 of the interpreted return with the expression used for result
@@ -2232,12 +2234,27 @@ addresses in the target heap and proves agreement with the modular
 application addresses under that extent premise. A concrete target
 may need a tighter address limit, allocation facts and code evidence.
 
+With multiple stores, `HaleIR.Buffer.Scatter.Program` commits each
+word in source order. The proof checks the modular distances between
+word offsets in both directions, so even wraparound overlap is
+excluded. Each pair consumes a unit of projection work. Every read
+of an assigned value must select its own post-state slot. Distinctness
+ensures the value survives all later writes. The generated `store_F`
+proves all word bounds and the return expression over the final
+memory. The corresponding `bytes_F` proves the shared sequence of
+`HaleMemory.replace` updates, every decoded word and equality of
+pre- and post-state bytes outside the union of the spans, including
+gaps between words. These symbols are local to the function.
+`buffers[].store.words` lists slot numbers in write order along with
+the actual array indices and read counts.
+
 When a proved array contract uses an exact signed comparison of the
 entire returned difference, `transfer_C_M` exposes the two operands as
 `HaleIR.Expr` terms over the same input slots. It proves their signed
 integer difference lies in the discovered inclusive interval. This
 theorem cannot be obtained from two separate claims about the outputs.
-A difference nested in another expression is insufficient.
+A difference nested in another expression is insufficient to bound
+the whole return value.
 
 `HaleIR.Buffer.Transfer` gives two independent composition rules.
 For a returned word, a signed interval on the right operand minus the
@@ -2287,6 +2304,33 @@ rerunning the source.
 These little-endian observations all require the extent premise
 stated above. The manifest lists the additional ownership and
 fallback premises separately in the transfer's `little_endian` row.
+
+For multiple stores a result proof may contain independently checked
+differences between pre-state expressions and post-state words. Each
+explicit comparison needs a signed error proof for that same reference
+and assigned value. No component interval follows from an aggregate
+bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
+component intervals against decoded words of the same final heap.
+Its `device` rule substitutes one external call, with one optional
+failure reason and one post-call heap. On success it reads each
+reported destination from that heap and adds the device's own signed
+error interval for that word. Failure carries no error guarantee.
+Preservation and source fallback still require an input layout and
+a frame. The source's `externalFrame` rule can discharge the latter
+for a private, separate output under the placement premises if all
+external writes stay within the destination spans. It works on partial
+writes and failure too.
+
+A transfer with `scope: "written_components"` lists each proved
+`slot`, destination `index` and signed `error` in `components`.
+`complete` is checked against the ordered list of all written slots.
+Any missing slots appear in `unresolved_slots`. This measures coverage
+of the writes, independent of the aggregate claim and excluding gaps.
+If there are no such proofs the package omits that transfer. Ingestion
+checks that the observations and missing slots partition the listed
+writes. The kernel checks the actual bounds, coverage and memory
+transition. The binding of an external device to its post-call heap
+and the source extraction still need separate evidence.
 
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is

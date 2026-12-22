@@ -189,6 +189,8 @@ impl<'a> Evaluator<'a> {
             if self.accesses.is_some() {
                 let i = self.word(index, scope, depth)?;
                 let rhs = self.word(value, scope, depth)?;
+                // Pairwise disjointness requires one check per prior write.
+                self.charge(self.accesses.as_ref().unwrap().writes())?;
                 return self.accesses.as_mut().unwrap()
                     .store(&target.head.name, scope, i, rhs)
                     .inspect_err(|_| self.issue = Some(ProjectionIssue::Unsupported("array_store")));
@@ -304,9 +306,9 @@ impl<'a> Evaluator<'a> {
                         let start = scope.remove(x).ok_or("missing accumulator")?;
                         // Neither the induction variable nor the changing
                         // accumulator is available to the increment.
-                        let written = self.accesses.as_ref().is_some_and(buffer::Accesses::written);
+                        let before = self.accesses.as_ref().map(buffer::Accesses::writes);
                         let rate = self.word(value, &scope, next)?;
-                        if !written && self.accesses.as_ref().is_some_and(buffer::Accesses::written) {
+                        if before != self.accesses.as_ref().map(buffer::Accesses::writes) {
                             self.issue = Some(ProjectionIssue::Unsupported("repeated_array_store"));
                             return Err("a repeated update cannot be evaluated only once");
                         }
@@ -408,7 +410,7 @@ impl<'a> Evaluator<'a> {
             } if self.accesses.is_some() => {
                 let i = self.word(index, scope, next)?;
                 let a = self.accesses.as_mut().unwrap();
-                let site = if a.written() { "array_readback" } else { "array_subscript" };
+                let site = if a.writes() != 0 { "array_readback" } else { "array_subscript" };
                 a.load(receiver, scope, i).inspect_err(|_| {
                     self.issue = Some(ProjectionIssue::Unsupported(site));
                 })?

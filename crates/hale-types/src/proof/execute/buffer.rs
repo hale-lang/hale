@@ -2,14 +2,11 @@
 //! identifies the same original parameter and element across nested
 //! calls, repeated reads and local accumulator updates.
 use super::*;
-use hale_model::proof::{Assignment, Buffer};
+use hale_model::proof::{Assignment, Buffer, WordStore};
 
 struct Pending {
     port: usize,
-    index: Term,
-    item: usize,
-    value: Term,
-    readback: Vec<Term>,
+    stores: Vec<(usize, WordStore)>,
 }
 
 #[derive(Default)]
@@ -78,8 +75,8 @@ impl Accesses {
         Ok(item)
     }
 
-    pub(super) fn written(&self) -> bool {
-        self.write.is_some()
+    pub(super) fn writes(&self) -> usize {
+        self.write.as_ref().map_or(0, |w| w.stores.len())
     }
 
     pub(super) fn store(
@@ -91,16 +88,32 @@ impl Accesses {
     ) -> Result<()> {
         let port = self.named(name, scope)?;
         let item = self.subscript(port, &index)?;
-        if self.written() || self.reads.iter().any(|(p, _)| *p == port) {
-            return Err("requires one assignment to a write-only destination");
+        if self.reads.iter().any(|(p, _)| *p == port) {
+            return Err("output must be unread before the first assignment");
         }
-        self.write = Some(Pending {
+        // Every stored value is computed from the pre-state. Do not
+        // evaluate a later RHS in a fabricated immutable snapshot.
+        value.bind(&mut |i| {
+            (*i < self.reads.len())
+                .then_some(Term::Arg(*i))
+                .ok_or("assignment depends on a post-state read")
+        })?;
+        let w = self.write.get_or_insert_with(|| Pending {
             port,
-            index,
-            item,
-            value,
-            readback: Vec::new(),
+            stores: Vec::new(),
         });
+        let offset = |i: usize| (i as u64).wrapping_mul(8);
+        if w.port != port || w.stores.iter().any(|(k, _)| offset(*k) == offset(item)) {
+            return Err("requires distinct word destinations in one output array");
+        }
+        w.stores.push((
+            item,
+            WordStore {
+                index,
+                value,
+                readback: Vec::new(),
+            },
+        ));
         Ok(())
     }
 
@@ -110,11 +123,14 @@ impl Accesses {
         if let Some(w) = &mut self.write {
             // A different argument could identify the same allocation.
             // No pre-state word may be reused after the write.
-            if arg != w.port || item != w.item {
-                return Err("post-store read needs an alias and frame proof");
-            }
-            w.readback.push(index);
-            return Ok(Term::Arg(self.reads.len()));
+            let (slot, (_, cell)) = w
+                .stores
+                .iter_mut()
+                .enumerate()
+                .find(|(_, (k, _))| arg == w.port && item == *k)
+                .ok_or("post-store read needs an alias and frame proof")?;
+            cell.readback.push(index);
+            return Ok(Term::Arg(self.reads.len() + slot));
         }
         let Term::Arg(slot) = self.slot(arg, Some(item)) else {
             unreachable!("a slot is always a variable")
@@ -151,9 +167,10 @@ impl Evaluator<'_> {
         let result = value?;
         let (assignment, value) = if let Some(w) = a.write {
             let expanded = result.bind(&mut |i| {
-                if *i == a.reads.len() {
-                    self.charge(w.value.nodes())?;
-                    Ok::<_, &'static str>(w.value.clone())
+                if let Some(slot) = i.checked_sub(a.reads.len()) {
+                    let (_, cell) = w.stores.get(slot).ok_or("unknown post-state slot")?;
+                    self.charge(cell.value.nodes())?;
+                    Ok::<_, &'static str>(cell.value.clone())
                 } else {
                     Ok(Term::Arg(*i))
                 }
@@ -161,9 +178,7 @@ impl Evaluator<'_> {
             (
                 Some(Assignment {
                     port: w.port,
-                    index: w.index,
-                    value: w.value,
-                    readback: w.readback,
+                    stores: w.stores.into_iter().map(|(_, cell)| cell).collect(),
                     result,
                 }),
                 expanded,

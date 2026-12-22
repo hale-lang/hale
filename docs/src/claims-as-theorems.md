@@ -353,6 +353,41 @@ the word it writes when a round-trip codec is supplied.
 word. The claims do not assert that a particular device, mapping or
 language binding implements these contracts.
 
+## Checking a vector of written results
+
+```sh
+hale verify tests/lean/verification/layer.hl --lean layer-proof --lean-derive --check-lean layer-proof
+hale ingest-lean --fold-imports --package layer-proof -o layer-graph
+```
+
+The two channels in `layer.hl` read the same inputs and different
+weights. The result claim bounds the sum of the two errors. The
+compiler also keeps each independently proved difference and checks
+it against the actual word in the final array. Inspect the
+`external_transfers` entry in `layer-proof/MANIFEST.json`.
+
+| Write slot | Array index | High weight bits kept | Reference minus decoded word |
+| --- | --- | --- | --- |
+| 0 | 2 | 6 | [−768, 762] |
+| 1 | 0 | 5 | [−1792, 1778] |
+
+The order of the writes differs from the order of the array indices.
+The byte projection proves the middle word is untouched.
+`transfer_0_0` covers both observations under the same array extent
+condition as the single-word example. Its `device` rule uses a
+single external status and heap. On success a bound for each
+device error adds to the corresponding row. On failure a private
+output separate from the inputs and a write footprint confined to
+those words suffice, with a valid layout, to preserve the inputs
+for fallback. A host must still supply the actual device contracts.
+
+Try `tests/lean/verification/spread.hl` for a partial result. A loop
+writes three words at indices 1, 3 and 5. Only index 3 has an explicit
+comparison with the reference. Its interval is [0, 3]. The report
+lists slots 0 and 2 in `unresolved_slots` and sets `complete` to
+`false`. The aggregate result proof and all three store bounds still
+hold.
+
 ## Auditing an application with a linked record and an array result
 
 The following example combines the declarations and two claims in
