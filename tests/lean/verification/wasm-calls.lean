@@ -46,8 +46,12 @@ example : (internal (image (caller 0 2) (chooseWord 1)) [102] 3).isNone := by de
 example : (branchValue (image (caller 0 2)
   [0,2,64,32,1,32,2,83,13,0,32,0,41,3,0,33,1,11,32,1,11]) [102] 3).isNone :=
   by decide +kernel
--- The skipper can parse this call, but one arm passes a zero local
--- as the arena. Following only the arm that skips it would miss this.
-example : (branchValue (image (caller 0 2)
-  [1,1,127,2,64,32,1,32,2,83,13,0,32,3,32,1,32,2,16,0,33,1,11,32,1,11]) [102] 3).isNone :=
-  by decide +kernel
+-- When x >= y, call the subtracting callee from inside an active
+-- block. Only the choice of the hidden operand differs. Both modules
+-- terminate, but the i32 temporary is not the incoming arena.
+private def guardedCall (arena : Nat) := branchValue (image
+  [1,1,127,2,64,32,1,32,2,83,13,0,32,arena,32,1,32,2,16,0,33,1,11,32,1,11]) [102] 3
+
+example : (guardedCall 0).bind (fun e => e.eval [13,9,41]) = some 4 := by decide +kernel
+example : (guardedCall 0).bind (fun e => e.eval [9,13,41]) = some 9 := by decide +kernel
+example : (guardedCall 4).isNone := by decide +kernel
