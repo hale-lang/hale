@@ -285,37 +285,48 @@ pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BT
 pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
     let mut diags = Vec::new();
     // An address is given in the literal that builds its locus, and the
-    // check follows it from there: it is never written after, nor its name
-    // (#2581 review: a write sent calls to an exposure the check never saw).
+    // check follows it from there: it is never written after, nor its name,
+    // by the locus that holds it or through a child of another (#2581
+    // review: a write sent calls to an exposure the check never saw).
+    let mut params: BTreeMap<String, BTreeMap<String, (String, bool)>> = BTreeMap::new();
     for p in bundle.programs.values() {
         for d in &p.items {
             let TopDecl::Locus(l) = d else { continue };
-            let addresses: BTreeSet<&str> = l
-                .members
-                .iter()
-                .filter_map(|m| match m {
-                    LocusMember::Params(pb) => Some(pb.params.iter()),
-                    _ => None,
-                })
-                .flatten()
-                .filter(|p| matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
-                    if is_std_address(path)))
-                .map(|p| p.name.name.as_str())
-                .collect();
-            if addresses.is_empty() {
-                continue;
+            let ps = params.entry(l.name.name.clone()).or_default();
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for param in &pb.params {
+                    let (ty, address) = match &param.ty {
+                        Some(hale_syntax::ast::TypeExpr::Named { path, .. }) => {
+                            (path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"), is_std_address(path))
+                        }
+                        _ => (String::new(), false),
+                    };
+                    ps.insert(param.name.name.clone(), (ty, address));
+                }
             }
-            let mut written: Vec<(String, Span)> = Vec::new();
+        }
+    }
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            let mut written: Vec<(String, String, Span)> = Vec::new();
             crate::listener_window::for_each_expression_root(std::slice::from_ref(d), &mut |root| {
                 let mut look = |v: crate::listener_window::Visited<'_>| {
-                    if let crate::listener_window::Visited::Stmt(hale_syntax::ast::Stmt::Assign { target, .. }) = v {
-                        if target.head.name == "self" {
-                            if let Some(hale_syntax::ast::LValueSeg::Field(f)) = target.tail.first() {
-                                if addresses.contains(f.name.as_str()) {
-                                    written.push((f.name.clone(), target.span));
-                                }
-                            }
+                    let crate::listener_window::Visited::Stmt(hale_syntax::ast::Stmt::Assign { target, .. }) = v else { return };
+                    if target.head.name != "self" {
+                        return;
+                    }
+                    // each step's owner, from the locus that writes
+                    let mut owner = l.name.name.clone();
+                    for seg in &target.tail {
+                        let hale_syntax::ast::LValueSeg::Field(f) = seg else { return };
+                        let Some((ty, address)) = params.get(&owner).and_then(|ps| ps.get(&f.name)) else { return };
+                        if *address {
+                            written.push((owner.clone(), f.name.clone(), target.span));
+                            return;
                         }
+                        owner = ty.clone();
                     }
                 };
                 match root {
@@ -323,14 +334,13 @@ pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
                     crate::listener_window::Root::Expr(e) => crate::listener_window::visit_expr(e, &mut look),
                 }
             });
-            for (f, span) in written {
+            for (owner, f, span) in written {
                 diags.push(Diag::ty(
                     span,
                     format!(
-                        "`self.{f}` is an address: it is given in the literal that builds `{}`, and the check follows \
-                         it from there, so it is not written after; build the locus that asks with the address it \
-                         asks by",
-                        l.name.name
+                        "`{owner}.{f}` is an address: it is given in the literal that builds `{owner}`, and the check \
+                         follows it from there, so it is not written after; build the locus that asks with the \
+                         address it asks by"
                     ),
                 ));
             }
