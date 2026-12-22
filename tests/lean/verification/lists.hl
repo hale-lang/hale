@@ -1,0 +1,50 @@
+locus Shelf {
+    params {
+        items: bounded[Int; 4];
+        old_size: Int = 0;
+    }
+    fn append(x: Int) {
+        self.old_size = self.items.count();
+        self.items.push(x) or discard;
+    }
+    fn change(i: Int) {
+        self.items.set(i, self.items.at(0) or 17) or discard;
+    }
+    fn limit(n: Int) { self.items.truncate(n); }
+    fn clear() { self.items.clear(); }
+}
+group shelves = { Shelf };
+claims {
+    room: require invariant(all shelves, items.count() <= 4 && items.count() >= 0);
+    recorded: require invariant(all shelves, old_size <= 4);
+    retained: require preserves(
+        all shelves,
+        implies(
+            old(items.count()) > 0 && items.count() > 0,
+            (items.at(0) or 0) == old(items.at(0) or 0)
+        )
+    );
+    outside: require invariant(all shelves, (items.at(4) or 8) == 8);
+    progress: require preserves(all shelves, items.count() <= old(items.count()) + 1);
+}
+fn main() {
+    let s = Shelf { };
+    s.append(31);
+    s.append(10);
+    s.change(1);
+    s.change(0);
+    std::test::assert((s.items.at(1) or 0) == 31, "read before set");
+    s.append(21);
+    s.append(7);
+    s.append(99);
+    std::test::assert(s.items.count() == 4 && (s.items.at(3) or 0) == 7, "full");
+    s.change(4);
+    s.change(-1);
+    s.limit(9);
+    std::test::assert((s.items.at(0) or 0) == 31 && s.items.count() == 4, "refused writes");
+    s.limit(-2);
+    std::test::assert(s.items.count() == 0 && (s.items.at(0) or 11) == 11, "truncate");
+    s.append(77);
+    s.clear();
+    std::test::assert((s.items.at(0) or 12) == 12, "inactive");
+}

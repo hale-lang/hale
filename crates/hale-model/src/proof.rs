@@ -152,6 +152,9 @@ pub struct StateMachine {
     /// Neighboring scalar defaults (byte width, low bits). Only closed
     /// commands observe these values. Method proofs quantify over them.
     pub framed: std::collections::BTreeMap<String, (u32, u64)>,
+    /// Count slot and fixed capacity of each inline signed list. Its
+    /// elements follow the count in increasing index order.
+    pub bounded: std::collections::BTreeMap<String, (usize, usize)>,
     /// Defaults followed by all distinct constructor vectors.
     pub initial: Vec<Vec<Term>>,
     /// Complete sequential effect of each serialized method, including no-ops.

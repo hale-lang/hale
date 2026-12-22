@@ -1,3 +1,5 @@
+#[path = "verification/bounded.rs"]
+mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
 #[path = "verification/commands.rs"]

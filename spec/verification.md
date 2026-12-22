@@ -2105,6 +2105,33 @@ Every explicit constructor override is associated with the resolved
 locus name, including a qualified path through an import. A local locus
 of the same short name has its own set of initial states.
 
+A signed state can include initially empty `bounded[Int; N]` fields,
+with capacities 1 through 16 and at most 64 slots overall. Each list
+contributes the count and its indexed slots. The claim can observe
+`items.count()` and `(items.at(i) or k)` for signed literals `i` and
+`k`, including both under `old` in a two-state law. A read outside the
+live prefix yields the fallback even when the inactive slot contains
+a previous value. No law can observe that inactive value.
+
+A push writes the next slot and increases the count in one transition
+when space remains. A set replaces a live element. Both leave the whole
+list unchanged on failure with `or discard`. A clear drops the count to
+zero. Truncation clamps the new count between zero and the old count.
+All arguments and fallback reads must be pure. The projection reads
+resolved list intrinsics on the current receiver. It rejects overrides,
+unknown aliases, outside mutation and unmodeled failure dispositions.
+Physical layout, target bounds checks and atomicity during concurrent
+access remain separate obligations.
+
+A two-state claim quantifies over every input with counts in range,
+including states no constructor reaches. The package separately proves
+by induction that every constructor and write preserves that range.
+All other words, including scalar copies of lengths, still range over
+the full signed domain. The search uses capacity as a candidate bound
+and only transports signed order through offsets after excluding
+overflow at both endpoints. The package checks the original wrapping
+word conditions.
+
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to
 its value before a write in a two-state law. A quantified binder cannot

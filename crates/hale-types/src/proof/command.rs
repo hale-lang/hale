@@ -107,6 +107,9 @@ pub(super) fn project(
                 {
                     return None;
                 }
+                if !machine.bounded.is_empty() {
+                    return None;
+                }
                 let mut receiver = vec![];
                 for (field, value) in machine.fields.iter().zip(machine.initial.first()?) {
                     let slot = push(&mut c, value.clone(), &mut budget)?;

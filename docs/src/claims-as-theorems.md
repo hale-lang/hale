@@ -383,6 +383,15 @@ or how a concurrent worker would affect the output.
 
 ## Inferring supporting invariants
 
+In `tests/lean/verification/lists.hl` the shelf saves its old length
+before a push. To prove `old_size <= 4`, the compiler also discovers
+the capacity bound on `items.count()`. The two-state laws include
+a separate proof that every count stays in range. One checks that a
+change preserves the first element when it stays live. Replacing it
+with a constant breaks that claim while the capacity, fallback and
+growth proofs survive. Only the live prefix is observable. A read after
+truncation uses its fallback even when the old bytes remain in storage.
+
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
 
