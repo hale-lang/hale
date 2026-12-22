@@ -93,6 +93,16 @@ fn session_wrappers_are_followed_on_native_targets() {
             bytes[at + 42] = 0x75;
         }
         refused(&bytes);
+        // Skip the publication for a live receiver whose marker is unset:
+        // the guard's branch becomes unconditional. Nothing is published
+        // and nothing is stored, and that is not the handler in the claim.
+        let mut bytes = original.clone();
+        if arm {
+            bytes[at + 56..at + 60].copy_from_slice(&0x1400_0017u32.to_le_bytes());
+        } else {
+            bytes[at + 42] = 0xeb;
+        }
+        refused(&bytes);
         // Publish a second time on the way out, where a latched drain
         // would reclaim the receiver. A check of the live path alone
         // never reads these bytes.

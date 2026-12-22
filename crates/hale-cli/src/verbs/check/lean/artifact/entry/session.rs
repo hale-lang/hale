@@ -113,7 +113,8 @@ pub(super) fn emit(
         "lotus_set_caller_arena",
         "lotus_bus_stop_failed_self",
     ];
-    // The marker is the receiver's first field.
+    // The receiver's retired word, and the marker, its first field.
+    let retired = 32;
     let off = 8;
     for Law {
         ordinal: n,
@@ -160,7 +161,7 @@ pub(super) fn emit(
             text,
             "
 def handler_{n} : Option HaleSession.Handler :=
-  HaleTrace.{decoder} {} ⟨{dispatch},{panic},{},{}⟩ {off} {key} {}
+  HaleTrace.{decoder} {} ⟨{dispatch},{panic},{},{}⟩ {retired} {off} {key} {}
 
 theorem c_{n}_bytes : HaleTrace.live handler_{n} ({key} : BitVec 64) :=
   HaleTrace.live_checked (by decide +kernel) c_{n}.1",

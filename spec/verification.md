@@ -3243,16 +3243,21 @@ of calls. Each target has its own instruction reader. The tree and the
 check are the same. Lean then holds every path of that tree to the
 handler's rules:
 
-* The receiver's marker byte is read before any publication.
+* Every returning path is one of three. The receiver's retired word
+  read as nonzero. Or the marker byte read as set. Or the marker read
+  as unset, and then the path published, the result tested nonzero and
+  the marker was stored. A path that returns having decided none of
+  these is refused, so a wrapper that just returns, or that skips the
+  publication, is not accepted as the handler.
 * A path publishes at most once, and only where the marker test said
   unset.
 * The publication's arguments are the reply subject in a read-only
   mapping, the address of an eight-byte frame word that holds the key
-  literal, the length 8 and the key.
+  literal, the length 8, the key and a zero high half of the key.
 * The only store through a pointer is 1 to the marker, once, after a
   publication whose result tested nonzero.
 * A publication whose result tested zero ends in the root panic and
-  never reaches the return.
+  never reaches the return. The root panic is called nowhere else.
 * Every other call resolves to an arena routine, the observer note,
   the runtime's stop routine or the receiver's reclaim routine.
 * No path meets an instruction outside the interpreter's set, and each
@@ -3272,8 +3277,10 @@ routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not
 change between its read and the publication. The marker is the
-receiver's first field, the payload literal is the key, and the key
-fits in 31 bits on x86-64 and in 16 on ARM64.
+receiver's first field and the retired word is at offset 32. The
+payload literal is the key, and the key fits in 31 bits on x86-64 and
+in 16 on ARM64. No stack word of the wrapper is taken to survive a
+call, since a callee owns its incoming argument words.
 
 When a drain or a failure is latched on the receiver, the wrapper goes
 on to the runtime's stop routine or to the receiver's reclaim routine

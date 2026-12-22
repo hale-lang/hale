@@ -161,7 +161,11 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
     -- RSP is 16-byte aligned at a call. The entry RSP is 8 past that.
     guard ((s.sp - 8) % 16 == 0)
-    let args := [7,6,2,1,8,9].map s.get
+    -- Six arguments in registers and the seventh in the word at RSP.
+    let seventh := match s.frame.lookup s.sp with
+      | some (8, v) => v
+      | _ => Term.lost
+    let args := [7,6,2,1,8,9].map s.get ++ [seventh]
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let live := s.frame
@@ -171,7 +175,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       (preserved.map fun r => (r, s.get r)) ++
       ([1,2,6,7,8,9,10,11].map fun r => (r, Term.lost))
     return .emit e (pc+5)
-      {s with regs, frame := if escapes then [] else live, flags := none, site := s.site+1}
+      {s with regs, frame := [], flags := none, site := s.site+1}
   if b0 == 0xeb then
     return .go ((pc + 2 : Nat) + signed (← code[pc+1]?) 8).toNat s
   if b0 == 0x74 || b0 == 0x75 then
@@ -280,10 +284,10 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       else .stuck pc)
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
-    -- BL. X0 to X5 carry the arguments. SP is 16-byte aligned.
+    -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
     let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
     guard (s.sp % 16 == 0)
-    let args := [0,1,2,3,4,5].map s.get
+    let args := [0,1,2,3,4,5,6].map s.get
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let e := Event.call target args (if escapes then s.frame else [])
@@ -292,7 +296,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       (preserved.map fun r => (r, s.get r)) ++
       ((List.range 18).map fun i => (i+1, Term.lost)) ++ [(30, Term.lost)]
     return .emit e (pc+4)
-      {s with regs, frame := if escapes then [] else s.frame, flags := none, site := s.site+1}
+      {s with regs, frame := [], flags := none, site := s.site+1}
   if w >>> 26 == 0x05 then
     return .go ((pc : Int) + 4 * signed (w % 2^26) 26).toNat s
   if w &&& 0xff000010 == 0x54000000 then
@@ -389,57 +393,86 @@ structure Runtime where
   other : List Int
   subjects : List Int
 
-/-- The marker's offset in the receiver, the payload literal and the key. -/
+/-- The offsets of the receiver's retired word and of the marker, the
+    payload literal and the key. -/
 structure Expect where
+  retired : Int
   offset : Int
   payload : Nat
   key : Nat
   deriving DecidableEq, Repr
 
+/-- Which guard a path left the handler by. -/
+inductive Mode where
+  | undecided
+  | retired
+  | set
+  | unset
+  deriving DecidableEq, Repr
+
 /-- What a path has established so far. -/
 structure Path where
   site : Nat := 0
+  retiredRead : Option Nat := none
   flagRead : Option Nat := none
-  unseen : Bool := false
+  mode : Mode := .undecided
   sent : Option Nat := none
   delivered : Bool := false
+  failed : Bool := false
   stored : Bool := false
 
-/-- A keyed handler for a live session. On every path the receiver's
-    flag is read before any publication, a publication happens at most
-    once and only where the flag was read as unset, the flag is stored
-    only after a publication that succeeded, a failed publication never
-    reaches the return, and nothing else is written or called. -/
+/-- A keyed handler for a live session. Every returning path is one of
+    three. The receiver's retired word read as nonzero. Or the marker
+    read as set. Or the marker read as unset, and then the path
+    published exactly once, the publication's result tested nonzero and
+    1 was stored to the marker. A path that returns without having
+    decided between these is refused, so a wrapper that just returns
+    or that skips the publication is not a handler. A publication
+    whose result tested zero ends in the root panic. Nothing else is
+    written, and every other call resolves to a known routine. -/
 def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
   | .stuck _, _ => false
-  | .halt, _ => true
-  | .ret, p => p.sent.isNone || (p.delivered && p.stored)
+  | .halt, p => p.sent.isSome && p.failed && !p.stored
+  | .ret, p =>
+    match p.mode with
+    | .undecided => false
+    | .retired | .set => p.sent.isNone
+    | .unset => p.sent.isSome && p.delivered && p.stored
   | .branch c equal other, p =>
-    if p.flagRead.isSome && c == ⟨1, .read (p.flagRead.getD 0), .lit 1⟩ then
-      check rt self h equal {p with unseen := false} && check rt self h other {p with unseen := true}
+    if p.mode == .undecided && p.retiredRead.isSome &&
+        c == ⟨8, .read (p.retiredRead.getD 0), .lit 0⟩ then
+      check rt self h equal p && check rt self h other {p with mode := .retired}
+    else if p.mode == .undecided && p.flagRead.isSome &&
+        c == ⟨1, .read (p.flagRead.getD 0), .lit 1⟩ then
+      check rt self h equal {p with mode := .set} && check rt self h other {p with mode := .unset}
     else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0⟩ then
-      check rt self h equal {p with delivered := false} && check rt self h other {p with delivered := true}
+      check rt self h equal {p with failed := true} &&
+        check rt self h other {p with delivered := true}
     else check rt self h equal p && check rt self h other p
   | .step e rest, p =>
     let next := {p with site := p.site+1}
     match e with
     | .load a bytes =>
-      if a == .plus (.arg self) h.offset && bytes == 1 then
-        check rt self h rest {next with flagRead := some p.site, unseen := false}
+      if a == .plus (.arg self) h.retired && bytes == 8 then
+        check rt self h rest {next with retiredRead := some p.site}
+      else if a == .plus (.arg self) h.offset && bytes == 1 then
+        check rt self h rest {next with flagRead := some p.site}
       else check rt self h rest next
     | .store a bytes v =>
       a == .plus (.arg self) h.offset && bytes == 1 && v == .lit 1 &&
         p.sent.isSome && p.delivered && !p.stored && check rt self h rest {next with stored := true}
     | .call target args passed =>
       if target == rt.dispatch then
-        p.sent.isNone && p.unseen && !p.stored &&
+        p.mode == .unset && p.sent.isNone && !p.stored &&
+        -- The subject, the payload word, its length, the key and the
+        -- high half of the key, which is zero for an integer key.
         (match args with
-          | [_, .image subject, .frame at_, .lit 8, _, .lit key] =>
+          | [_, .image subject, .frame at_, .lit 8, _, .lit key, .lit 0] =>
             rt.subjects.contains subject && key == h.key &&
               passed.lookup at_ == some (8, .lit h.payload)
           | _ => false) &&
-        check rt self h rest {next with sent := some p.site, delivered := false}
-      else if target == rt.panic then true
+        check rt self h rest {next with sent := some p.site}
+      else if target == rt.panic then check rt self h rest next
       else rt.other.contains target && check rt self h rest next
 
 /-- The wrapper's tree on System V x86-64. The receiver arrives in RDI. -/
@@ -451,16 +484,19 @@ def decodeARM (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
   explore (Arm.step base [rt.panic] code) 256 0 {}
 
 /-- The handler of a live session, read from a wrapper's tree. The
-    marker sits at `off` in the receiver and the payload literal has to
-    be the key. -/
-def certify (rt : Runtime) (self off key : Nat) (t : Tree) : Option HaleSession.Handler :=
-  if check rt self ⟨(off : Int), key, key⟩ t {} then some ⟨BitVec.ofNat 64 key⟩ else none
+    retired word sits at `retired` in the receiver and the marker at
+    `off`, and the payload literal has to be the key. -/
+def certify (rt : Runtime) (self retired off key : Nat) (t : Tree) :
+    Option HaleSession.Handler :=
+  if check rt self ⟨(retired : Int), (off : Int), key, key⟩ t {} then
+    some ⟨BitVec.ofNat 64 key⟩
+  else none
 
-def sessionSysV (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
-  certify rt 7 off key (decodeSysV base rt code)
+def sessionSysV (base : Nat) (rt : Runtime) (retired off key : Nat) (code : List Nat) :=
+  certify rt 7 retired off key (decodeSysV base rt code)
 
-def sessionARM (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
-  certify rt 0 off key (decodeARM base rt code)
+def sessionARM (base : Nat) (rt : Runtime) (retired off key : Nat) (code : List Nat) :=
+  certify rt 0 retired off key (decodeARM base rt code)
 
 /-- What a linked wrapper adds to the session model. The wrapper
     decodes to the handler for `k`, the source rule is that handler's
