@@ -31506,6 +31506,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             Id::IoFsFileExists => {
                 self.lower_std_io_fs_file_exists(args, scope)
             }
+            Id::IoFsIsDir => {
+                self.lower_std_io_fs_predicate("is_dir", "lotus_fs_is_dir", args, scope)
+            }
+            Id::IoFsIsFile => {
+                self.lower_std_io_fs_predicate("is_file", "lotus_fs_is_file", args, scope)
+            }
             Id::IoFsExtension => {
                 self.lower_std_io_fs_extension(args, scope)
             }
@@ -32756,6 +32762,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoFileReadLineRaw
             | Id::IoFsExtension
             | Id::IoFsFileExists
+            | Id::IoFsIsDir
+            | Id::IoFsIsFile
             | Id::IoMirrorCapacityRaw
             | Id::IoMirrorCommitRaw
             | Id::IoMirrorConsumeRaw
