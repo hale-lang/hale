@@ -21,7 +21,9 @@ pub enum Error {
 }
 
 const BUDGET: usize = 4096;
-const MAX_NODES: usize = 256;
+/// Maximum number of binders, proposition nodes and expression nodes
+/// in one expanded statement. Repeated occurrences count separately.
+pub const MAX_NODES: usize = 256;
 
 #[derive(Default)]
 struct Meter(usize);
