@@ -455,7 +455,7 @@ pub fn intra_ring_laws(
         let Some(name) = &s.name else { continue };
         // one instance per construction, path and replica (the alternatives
         // of an `if` are one); a construction in a loop builds many
-        let built: BTreeSet<(String, String, Option<u32>)> = placement
+        let built: BTreeSet<(crate::placement::Origin, String, Option<u32>)> = placement
             .instances
             .iter()
             .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
@@ -463,11 +463,7 @@ pub fn intra_ring_laws(
             // as (`built_by`), counted there once
             .filter(|(_, r)| r.built_by.is_none())
             .map(|(k, _)| {
-                (
-                    format!("{:?}", k.origin),
-                    k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
-                    k.replica,
-                )
+                (k.origin, k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."), k.replica)
             })
             .collect();
         // the template an instance is built under may be built many times:
