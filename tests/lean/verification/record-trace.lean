@@ -1,0 +1,177 @@
+import Artifact
+open HaleTrace
+
+-- The record words of a `Window`: `active` behind the receiver's
+-- pointer at 8 and `backup` behind the one at 16, each with `high` at
+-- 0 and `last` at 8.
+private def scope : List Cell := [⟨8,0⟩, ⟨8,8⟩, ⟨16,0⟩, ⟨16,8⟩]
+
+private def patch (bs : List Nat) (at_ : Nat) (new : List Nat) : List Nat :=
+  bs.take at_ ++ new ++ bs.drop (at_ + new.length)
+
+-- What `record(x)` leaves: the larger of `active.high` and `x` in
+-- both words of `active`, and `backup` as it was.
+private def recorded : Option (List Pos) :=
+  some [.pick .lt (.state 0) (.arg 0) (.arg 0) (.state 0),
+        .pick .lt (.state 0) (.arg 0) (.arg 0) (.state 0), .state 2, .state 3]
+-- What `reset()` leaves.
+private def cleared : Option (List Pos) := some [.state 0, .lit 0, .state 2, .state 3]
+
+/-! The linked methods of record.hl built for Linux x86-64, and edits
+of them. The reader follows each one from its entry. None is matched
+byte for byte. -/
+
+private def recordBase := 173888
+private def resetBase := 173984
+private def record : List Nat := [65, 87, 65, 86, 65, 84, 83, 80, 73, 137, 244, 73, 137, 255, 72, 139, 63, 232, 170, 40, 0, 0, 72, 137, 195, 232, 18, 82, 2, 0, 73, 137, 198, 73, 139, 71, 8, 72, 139, 8, 76, 57, 225, 125, 10, 76, 137, 32, 73, 139, 71, 8, 72, 139, 8, 72, 137, 72, 8, 72, 137, 223, 232, 253, 44, 0, 0, 76, 137, 247, 72, 131, 196, 8, 91, 65, 92, 65, 94, 65, 95, 233, 202, 99, 3, 0]
+private def reset : List Nat := [65, 87, 65, 86, 83, 72, 137, 251, 72, 139, 63, 232, 80, 40, 0, 0, 73, 137, 198, 232, 184, 81, 2, 0, 73, 137, 199, 72, 139, 67, 8, 72, 199, 64, 8, 0, 0, 0, 0, 76, 137, 247, 232, 177, 44, 0, 0, 76, 137, 255, 91, 65, 94, 65, 95, 233, 132, 99, 3, 0]
+-- The routines a method may call, and the root panic.
+private def calls : List Int := [184320, 326000, 185472, 396128]
+private def linked : Runtime := ⟨0, 442848, [], []⟩
+private def sysv (base : Nat) (regs : List Nat) (code : List Nat) : Option (List Pos) :=
+  program 7 calls scope regs (decodeSysV base linked code)
+
+example : sysv recordBase [6] record = recorded := by decide +kernel
+example : sysv resetBase [] reset = cleared := by decide +kernel
+
+-- On every run replayed on a memory, `reset` returns and leaves the
+-- four words as the program says. The premises are separation and
+-- that the called routines keep the records.
+example (e : Env) (m0 m' : Mem) (sep : Sep (e.reg 7) m0 scope)
+    (rep : Replay (Keeps (e.reg 7) m0 scope) m0
+      ((decodeSysV resetBase linked reset).run 4 e 0 fun _ => 8).1 m') :
+    state (e.reg 7) m0 m' scope =
+      [m0.word (Cell.addr (e.reg 7) m0 ⟨8,0⟩), 0, m0.word (Cell.addr (e.reg 7) m0 ⟨16,0⟩),
+        m0.word (Cell.addr (e.reg 7) m0 ⟨16,8⟩)] :=
+  (program_runs (regs := []) (calls := calls) 4 e m0 m' sep rep (by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, List.getD, state, scope])).2
+
+-- JGE for JL: the smaller value is kept, in both words.
+example : sysv recordBase [6] (patch record 43 [0x7c]) ≠ recorded := by decide +kernel
+example : sysv recordBase [6] (patch record 43 [0x7c]) =
+    some [.pick .lt (.state 0) (.arg 0) (.state 0) (.arg 0),
+      .pick .lt (.state 0) (.arg 0) (.state 0) (.arg 0), .state 2, .state 3] := by
+  decide +kernel
+-- The pointer at 16 for the one at 8: the method writes `backup`.
+example : sysv recordBase [6] (patch (patch record 36 [16]) 51 [16]) =
+    some [.state 0, .state 1, .pick .lt (.state 2) (.arg 0) (.arg 0) (.state 2),
+      .pick .lt (.state 2) (.arg 0) (.arg 0) (.state 2)] := by decide +kernel
+-- The second store at offset 0: `active.last` is never written.
+example : sysv recordBase [6] (patch record 58 [0]) =
+    some [.pick .lt (.state 0) (.arg 0) (.arg 0) (.state 0), .state 1, .state 2, .state 3] := by
+  decide +kernel
+-- A store through RSI, which is no record's address.
+example : sysv recordBase [6] (patch record 45 [0x4c, 0x89, 0x26]) = none := by decide +kernel
+-- A store of half the word.
+example : sysv recordBase [6] (patch record 45 [0x44]) = none := by decide +kernel
+-- A store to the receiver's own pointer word.
+example : sysv recordBase [6] (patch record 45 [0x4d, 0x89, 0x27]) = none := by decide +kernel
+-- A call to a routine that is not one of the four.
+example : sysv recordBase [6] (patch record 18 [171, 40, 0, 0]) = none := by decide +kernel
+-- A word of `active` left out of the scope: the store to it is refused.
+example : program 7 calls [⟨8,0⟩, ⟨16,0⟩, ⟨16,8⟩] [6] (decodeSysV recordBase linked record) = none := by
+  decide +kernel
+-- The argument in a register the method was not said to take it in.
+example : sysv recordBase [2] record = none := by decide +kernel
+
+/-! The same methods built for macOS ARM64. -/
+
+private def armRecordBase := 4294969344
+private def armResetBase := 4294969444
+private def armRecord : List Nat := [246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 246, 3, 1, 170, 245, 3, 0, 170, 0, 0, 64, 249, 234, 12, 0, 148, 243, 3, 0, 170, 81, 139, 0, 148, 244, 3, 0, 170, 168, 6, 64, 249, 9, 1, 64, 249, 63, 1, 22, 235, 138, 0, 0, 84, 22, 1, 0, 249, 168, 6, 64, 249, 9, 1, 64, 249, 9, 5, 0, 249, 224, 3, 19, 170, 253, 13, 0, 148, 224, 3, 20, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168, 210, 209, 0, 20]
+private def armReset : List Nat := [246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 243, 3, 0, 170, 0, 0, 64, 249, 210, 12, 0, 148, 244, 3, 0, 170, 57, 139, 0, 148, 245, 3, 0, 170, 104, 6, 64, 249, 31, 5, 0, 249, 224, 3, 20, 170, 235, 13, 0, 148, 224, 3, 21, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168, 192, 209, 0, 20]
+private def armCalls : List Int := [4294982592, 4295112036, 4294983744, 4295184296]
+private def armLinked : Runtime := ⟨0, 4295219744, [], []⟩
+private def arm (base : Nat) (regs : List Nat) (code : List Nat) : Option (List Pos) :=
+  program 0 armCalls scope regs (decodeARM base armLinked code)
+
+example : arm armRecordBase [1] armRecord = recorded := by decide +kernel
+example : arm armResetBase [] armReset = cleared := by decide +kernel
+
+example (e : Env) (m0 m' : Mem) (sep : Sep (e.reg 0) m0 scope)
+    (rep : Replay (Keeps (e.reg 0) m0 scope) m0
+      ((decodeARM armResetBase armLinked armReset).run 31 e 0 fun _ => 8).1 m') :
+    state (e.reg 0) m0 m' scope =
+      [m0.word (Cell.addr (e.reg 0) m0 ⟨8,0⟩), 0, m0.word (Cell.addr (e.reg 0) m0 ⟨16,0⟩),
+        m0.word (Cell.addr (e.reg 0) m0 ⟨16,8⟩)] :=
+  (program_runs (regs := []) (calls := armCalls) 31 e m0 m' sep rep (by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, List.getD, state, scope])).2
+
+-- B.GE for B.LT: the smaller value is kept, in both words.
+example : arm armRecordBase [1] (patch armRecord 52 [0x8b]) =
+    some [.pick .lt (.state 0) (.arg 0) (.state 0) (.arg 0),
+      .pick .lt (.state 0) (.arg 0) (.state 0) (.arg 0), .state 2, .state 3] := by
+  decide +kernel
+-- The pointer at 16 for the one at 8: the method writes `backup`.
+example : arm armRecordBase [1] (patch (patch armRecord 41 [0x0a]) 61 [0x0a]) =
+    some [.state 0, .state 1, .pick .lt (.state 2) (.arg 0) (.arg 0) (.state 2),
+      .pick .lt (.state 2) (.arg 0) (.arg 0) (.state 2)] := by decide +kernel
+-- A store of half the word.
+example : arm armRecordBase [1] (patch armRecord 59 [0xb9]) = none := by decide +kernel
+-- A store to the receiver's own pointer word: STR X22,[X21,#8].
+example : arm armRecordBase [1] (patch armRecord 56 [0xb6, 0x06, 0x00, 0xf9]) = none := by
+  decide +kernel
+-- The zero register stored to `active.high` in `reset`.
+example : arm armResetBase [] (patch armReset 41 [0x01]) =
+    some [.lit 0, .state 1, .state 2, .state 3] := by decide +kernel
+
+/-! The analysis on trees written out by hand. The receiver arrives in
+register 7 and an argument in register 6. -/
+
+private def one : List Cell := [⟨8,0⟩, ⟨8,8⟩]
+private def pointer : Event := .load (.plus (.arg 7) 8) 8
+
+-- Load the record's address, store the argument to its first word.
+example : update 7 [] one (.step pointer (.step (.store (.read 0) 8 (.arg 6)) .ret)) {} =
+    some [(⟨8,0⟩, .arg 6), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+-- Copy the first word to the second.
+example : update 7 [] one
+    (.step pointer (.step (.load (.read 0) 8) (.step (.store (.plus (.read 0) 8) 8 (.read 1)) .ret)))
+    {} = some [(⟨8,0⟩, .cell ⟨8,0⟩), (⟨8,8⟩, .cell ⟨8,0⟩)] := by decide
+-- A load after a store sees the stored value.
+example : update 7 [] one
+    (.step pointer (.step (.store (.read 0) 8 (.lit 5)) (.step (.load (.read 0) 8)
+      (.step (.store (.plus (.read 0) 8) 8 (.read 2)) .ret)))) {} =
+    some [(⟨8,0⟩, .lit 5), (⟨8,8⟩, .lit 5)] := by decide
+-- A store to the receiver's pointer word is refused.
+example : update 7 [] one (.step (.store (.plus (.arg 7) 8) 8 (.arg 6)) .ret) {} = none := by
+  decide
+-- A store through an argument is refused.
+example : update 7 [] one (.step (.store (.arg 6) 8 (.lit 0)) .ret) {} = none := by decide
+-- A value loaded from anywhere else has no meaning, so storing it is refused.
+example : update 7 [] one
+    (.step pointer (.step (.load (.arg 6) 8) (.step (.store (.read 0) 8 (.read 1)) .ret))) {} =
+    none := by decide
+-- So is a test of it.
+example : update 7 [] one
+    (.step (.load (.arg 6) 8) (.branch ⟨8, .read 0, .lit 0, .eq⟩ .ret .ret)) {} = none := by decide
+-- A pointer read as four bytes is not a pointer.
+example : update 7 [] one
+    (.step (.load (.plus (.arg 7) 8) 4) (.step (.store (.read 0) 8 (.lit 0)) .ret)) {} = none := by
+  decide
+-- A four-byte store to a record word is refused.
+example : update 7 [] one (.step pointer (.step (.store (.read 0) 4 (.lit 0)) .ret)) {} = none := by
+  decide
+-- A test narrower than a word is refused.
+example : update 7 [] one
+    (.step pointer (.step (.load (.read 0) 8) (.branch ⟨4, .read 1, .lit 0, .eq⟩ .ret .ret))) {} =
+    none := by decide
+-- A call outside the list, a halt and an instruction the reader could not follow.
+example : update 7 [9] one (.step (.call 10 [] []) .ret) {} = none := by decide
+example : update 7 [9] one (.step (.call 9 [] []) .ret) {} =
+    some [(⟨8,0⟩, .cell ⟨8,0⟩), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+example : update 7 [] one .halt {} = none := by decide
+example : update 7 [] one (.stuck 0) {} = none := by decide
+-- Two sides of a test that leave different values are joined.
+example : update 7 [] one
+    (.step pointer (.step (.load (.read 0) 8)
+      (.branch ⟨8, .read 1, .arg 6, .lt⟩ (.step (.store (.read 0) 8 (.arg 6)) .ret) .ret))) {} =
+    some [(⟨8,0⟩, .pick .lt (.cell ⟨8,0⟩) (.arg 6) (.arg 6) (.cell ⟨8,0⟩)),
+      (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+
+-- Memory: a stored word is read back, and a word eight bytes away is kept.
+example (m : Mem) (a v : W) : (m.write a 8 v).word a = v := Mem.word_write m a v
+example (m : Mem) (a v : W) : (m.write a 8 v).word (a + 8) = m.word (a + 8) :=
+  Mem.word_write_apart m v ⟨by bv_omega, by bv_omega⟩

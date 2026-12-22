@@ -3447,6 +3447,84 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### Record state behind the receiver's pointers
+
+A locus whose signed slots are fields of value records keeps each
+record behind a pointer in its receiver, and the receiver decoder above
+reads only the receiver's own words. On Linux x86-64 and macOS ARM64
+the methods of such a locus are read by the instruction readers of the
+session proof below, and their entries have
+`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
+linked check refuses the claim there. A locus that mixes scalar and
+record slots is refused, and so is a `linearizable` law over record
+slots.
+
+`cells` in the entry gives, for each slot in field order, the offset
+of the receiver's pointer to the record and the offset of the word in
+the record: the header word, then one pointer for each record in the
+receiver's physical order, and in a record one word for each field in
+declaration order. A method that keeps its records anywhere else fails
+the check. Nothing else ties these offsets to the source names, so
+they are trusted in the way the receiver offsets are.
+
+`HaleTrace.update` follows a method's tree and gives the value the
+method leaves in each record word in scope, over the words at entry
+and the method's arguments:
+
+* An eight-byte load of one of the receiver's record pointers is that
+  record's address, and an eight-byte load through it is the word's
+  current value, which is the stored value after a store.
+* Any other load is not followed. A test or a store that uses its
+  value is refused.
+* A store has to be a whole word, of a followed value, to a record
+  word in scope. A store to the receiver, through an argument, or to
+  a word outside the scope is refused.
+* A test has to compare two followed values as whole words, for
+  equality or signed order. The two sides are joined word by word.
+* A call has to be to `lotus_arena_create_subregion`,
+  `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
+  `lotus_set_caller_arena`.
+* A path that halts, or that meets an instruction outside the readers'
+  set, is refused.
+
+For these methods the readers also read the signed orders on a
+whole-word compare, a compare of two registers, a store of a register
+through a pointer, the zero register as the source of a store and the
+pre- and post-indexed pair on the stack pointer on ARM64, and a jump
+out of the function as a tail call. A tail call needs the frame gone
+and the callee-saved registers as at entry.
+
+`update_runs` carries the analysis to every run. Memory is a byte at
+each address. A run supplies the registers at entry, the word each
+load returns and the result of each call, and its events are replayed
+on a memory: a load returns what the memory holds, a store changes it,
+and a call may change anything that its contract does not hold fixed.
+Every run of an accepted method, replayed on the memory it started
+with, returns and leaves each record word in scope with the value the
+analysis gives. It has two premises, which are assumed and not proved:
+
+* Separation. The record words in scope and the receiver's pointers
+  to them share no byte. Ownership of a value record is meant to
+  supply this, and the projection's refusal of a possibly borrowed
+  record is its counterpart in the source. No theorem connects the
+  two.
+* The routines a method calls leave those words unchanged.
+
+The package then proves, for each method:
+
+* `update_lL_mM`: the linked method's program, by position, is the
+  projected transition for every state and every argument.
+* `commit_lL_mM`: the same on runs and memory, from `update_runs`,
+  under the two premises.
+
+`c_N_lL_bytes` is the claim over the linked programs, in the form it
+has for a receiver's own words. What stays trusted is the readers'
+translation of each instruction, which includes that a store through
+a record's address does not write the method's own stack words, and
+the offsets in `cells`. Construction is outside these theorems, since
+the initial vectors are the model's, and so are the callers, concurrent
+observers and an interruption in the middle of a method.
+
 ### Linked session handlers
 
 For a checked `exactly_once` law with `session`, `hale-session-v1`

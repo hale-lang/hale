@@ -86,7 +86,7 @@ example : check linked 7 ⟨32, 8, 7, 7⟩
     (.step (.load (.arg 6) 1) (.step (.load (.plus (.arg 7) 8) 1) .ret)) {} = false := by decide
 example : check linked 7 ⟨32, 8, 7, 7⟩
     (.step (.load (.plus (.arg 7) 8) 1)
-      (.branch ⟨1, .read 0, .lit 1⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
+      (.branch ⟨1, .read 0, .lit 1, .eq⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
   decide
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
@@ -191,10 +191,16 @@ example : sessionARM armBase armLinked 32 8 7 (armPatch 52 0xd503201f) = none :=
 example : sessionARM armBase armLinked 32 16 7 armWrapper = none := by decide +kernel
 -- A wrapper that just returns.
 example : sessionARM armBase armLinked 32 8 7 (word 0xd65f03c0) = none := by decide +kernel
--- A branch to before the function leaves the window.
-example : leaves (decodeARM armBase armLinked (armPatch 0 0x17ffffff)) = (0,0,1) := by
+-- A branch to before the function, taken at entry with no frame, is
+-- a tail call. Its target is no routine the wrapper may call.
+example : leaves (decodeARM armBase armLinked (armPatch 0 0x17ffffff)) = (1,0,0) := by
   decide +kernel
 example : sessionARM armBase armLinked 32 8 7 (armPatch 0 0x17ffffff) = none := by decide +kernel
+-- The same branch with the frame in place is no tail call. It leaves
+-- the window and the reader stops there.
+example : leaves (decodeARM armBase armLinked (armPatch 2 0x17fffffd)) = (0,0,1) := by
+  decide +kernel
+example : sessionARM armBase armLinked 32 8 7 (armPatch 2 0x17fffffd) = none := by decide +kernel
 -- Skips the publication even when the marker is unset: B.EQ becomes B.
 example : sessionARM armBase armLinked 32 8 7 (armPatch 14 0x14000017) = none := by
   decide +kernel

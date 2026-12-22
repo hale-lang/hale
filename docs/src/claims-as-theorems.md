@@ -459,6 +459,23 @@ The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
 
+`tests/lean/verification/record.hl` keeps its state in two records,
+`active` and `backup`, and its claims name the fields by path. On
+Linux x86-64 and macOS ARM64 the same commands check them against the
+linked file. A receiver holds a pointer to each record, so Lean
+follows each method one instruction at a time, as it does for the
+session wrapper below, and works out what the method leaves in every
+record word. `cells` in the method entry gives the pointer's offset
+in the receiver and the word's offset in the record. `update_l1_m0`
+says the linked `record` method computes the transition the source
+projects, for every state and argument, and `commit_l1_m0` says the
+same of every run on a memory. That second theorem has two premises
+you should read as assumptions: the records and the receiver's
+pointers to them share no byte, and the runtime routines the method
+calls leave them alone. Edit `self.active.last = 0;` to write `backup`
+and the `frame` claim fails before any linked file is read. Wasm32 has
+no reader for these methods yet.
+
 ## Checking restart behavior
 
 Use `tests/lean/verification/session.hl` for the keyed worker. Its
