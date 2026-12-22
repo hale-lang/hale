@@ -709,6 +709,7 @@ locus Request {
 
 - **One at a time:** the owner runs one call at a time, in the order they came. No lock to write.
 - **The exposure runs with its owner:** an exposure the main locus holds takes its receivers' placement, so with `db: cooperative(pool = db) where async_io;` the calls run on pool `db`, and `main` can ask them and wait. Its receivers share one thread, and none is `pinned`.
+- **Hand a client its exposure:** a locus that asks may take an `api::Address` param and write `exposure: self.at`; whoever builds it gives an exposure, `Front { at: self.live_api }`, and passes it on in literals. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow.
 - **On the caller's own thread, the call runs inline:** when the owner and its exposure run on the caller's thread (all on `main`, or one pool), the call runs to its answer on the caller's stack, with no hand-off.
 - **Otherwise the caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
 - **`on_full: wait`:** at the bound a call waits for room instead of being refused. Only this transport has it.

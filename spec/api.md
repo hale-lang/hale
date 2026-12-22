@@ -975,11 +975,51 @@ on a thread that stops, nothing such a call needs is ever left unrun.
 
 **The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
 the `as:` of an exposure the program serves over `intra_process::Rpc`, a
-literal, and `timeout` a `Duration`, none when it is left out. A client of
+literal, or an address (below), and `timeout` a `Duration`, none when it is
+left out. A client of
 an exposure the program does not serve so is refused: "client of
 \`DatabaseApi\`: no exposure \`dbb\` serves it over \`intra_process::Rpc\` in
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
+
+**Which exposure: an address.** A client may be handed the exposure it
+asks instead of naming it: `exposure: self.at`, where `at` is an
+`api::Address` (`std::api::Address`) param of the locus that holds the
+client.
+
+```hale,fragment
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: self.at });
+    }
+}
+locus Front { params { at: api::Address = api::Address { }; } … Request { at: self.at } … }
+
+main locus App {
+    params {
+        live_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "live", …);
+        admin_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "admin", …);
+        front: Front = Front { at: self.live_api };
+    }
+}
+```
+
+An address is written from an exposure param, the holder's own or one
+reached through its children (`self.live.api`), and says which one, nothing
+more: it has no methods, so it is a value any thread may hold, where the
+exposure itself is a locus and is not (F.31). An exposure written where an
+address is taken is its address, `std::api::Address { name: "live" }`. It is
+given in a literal and passed on in literals, and the check follows those
+literals to the exposures it may be, as it follows an instance to its
+placement. A client that may reach several exposures is checked against
+each, as an edge and in the order of what calls hold. One the check cannot
+follow is refused: "client \`db\`: \`Asker.at\` is given an address the
+check cannot follow (it is read from a value, or chosen as the program
+runs); give it an exposure, or an address param, in the literal", and so is
+one no literal gives an exposure ("… is given no exposure: no literal that
+builds \`Request\` names one"). An empty `api::Address { }`, a param's
+placeholder default, names nothing.
 
 **A call is an edge.** A client's method reaches the handler of the row it
 names, for a claim and an `effects(…)` destination, as a direct call of the
@@ -4389,8 +4429,8 @@ values).
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
   PR #2536): a request passed by reference on an inline call (it crosses as
-  JSON today), an `api::Address` a client is handed
-  in place of a name, a list of receivers of one type, and outcomes as a set
+  JSON today), a holder held more than once (its exposures named by their
+  paths, `live.api`), a list of receivers of one type, and outcomes as a set
   a `seam` can route.
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,

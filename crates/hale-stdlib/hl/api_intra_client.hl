@@ -105,3 +105,10 @@ fn __api_intra_raw(t: String) -> __StdApiClientRaw {
         why: if outcome == 4 { rest } else { "" },
     };
 }
+
+/// `std::api::Address`: which exposure of this program a client asks,
+/// written from an exposure param (`Front { at: self.live.api }`) and passed
+/// on in literals. It has no methods: a value any thread may hold.
+type __StdApiAddress {
+    name: String = "";
+}

@@ -8684,6 +8684,17 @@ row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 
+== tests/hale/api/intra_process_address_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.a	Front	pool:edge	entry	off owner
+row	App@literal1.admin	Store	pool:db	entry	off owner
+row	App@literal1.b	Front	pool:edge	entry	off owner
+row	App@literal1.live	Store	pool:db	entry	off owner
+dynamic	Request	on pool:edge	in the seed
+
 == tests/hale/api/intra_process_deadline_test.hl
 root	App
 domain	pool:db	async_io

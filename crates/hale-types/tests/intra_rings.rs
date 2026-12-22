@@ -312,3 +312,86 @@ fn a_classic_pool_asking_its_own_pool_runs_inline() {
     let ds = diags_for(&src);
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
+
+/// An address a client asks by is followed through the literals that hand
+/// it on, to the exposures it may be: the check sees the calls through it
+/// as through a name, and refuses one it cannot follow.
+#[test]
+fn an_address_is_followed_to_its_exposures() {
+    // two receivers on classic pools ask each other through addresses
+    let ring = r#"
+        type Work { key: Int; }
+        type Answer { value: Int; }
+        locus Orders {
+            params {
+                at: api::Address = api::Address { };
+                stock: api::Client = api::client(Stocked, intra_process::Client { exposure: self.at });
+            }
+            fn place(w: Work) -> Answer {
+                return match self.stock.stock_count(w) { StockedStockCountOutcome::Result(a) -> a, _ -> Answer { value: 0 } };
+            }
+        }
+        locus Stock {
+            params {
+                at: api::Address = api::Address { };
+                orders: api::Client = api::client(Ordered, intra_process::Client { exposure: self.at });
+            }
+            fn count(w: Work) -> Answer {
+                return match self.orders.orders_place(w) { OrderedOrdersPlaceOutcome::Result(a) -> a, _ -> Answer { value: 0 } };
+            }
+        }
+        api Ordered { rpc Orders::place; }
+        api Stocked { rpc Stock::count; }
+        locus OrderDesk {
+            params {
+                orders: Orders = Orders { at: self.at };
+                at: api::Address = api::Address { };
+                api: api::Exposure = api::serve(Ordered, intra_process::Rpc { }, as: "orders", bound: 8, on_full: wait);
+            }
+        }
+        locus StockDesk {
+            params {
+                stock: Stock = Stock { at: self.at };
+                at: api::Address = api::Address { };
+                api: api::Exposure = api::serve(Stocked, intra_process::Rpc { }, as: "stock", bound: 8, on_full: wait);
+            }
+        }
+        main locus App {
+            params {
+                o: OrderDesk = OrderDesk { at: self.s.api };
+                s: StockDesk = StockDesk { at: self.o.api };
+            }
+            placement { o: cooperative(pool = a); s: cooperative(pool = b); }
+        }
+        fn main() { App { }; }
+    "#;
+    let ds = diags_for(ring);
+    let r = rings(&ds);
+    assert_eq!(r.len(), 1, "a ring through addresses is a ring: {ds:?}");
+    // one it cannot follow: a value chosen as the program runs
+    let src = format!(
+        r#"{SURFACE}
+        locus Asker {{
+            params {{
+                at: api::Address = api::Address {{ }};
+                db: api::Client = api::client(Stored, intra_process::Client {{ exposure: self.at }});
+            }}
+            fn pick() -> std::api::Address {{ return std::api::Address {{ name: "stored" }}; }}
+            run() {{ let r = Asker {{ at: self.pick() }}; }}
+        }}
+        main locus App {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+                a: Asker = Asker {{ at: self.api }};
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&src);
+    assert!(
+        ds.iter().any(|m| m.contains("client `db`: `Asker.at` is given an address the check cannot follow")),
+        "{ds:?}"
+    );
+}

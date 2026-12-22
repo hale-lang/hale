@@ -80,16 +80,21 @@ pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, 
                     if tp.segments.last().map(|s| s.name.as_str()) != Some("__StdApiIntraClient") {
                         continue;
                     }
-                    let named = ti.iter().find(|i| i.name.name == "exposure").and_then(|i| match &i.value {
-                        Expr::Literal(hale_syntax::ast::Literal::String(s), _) => Some(s.clone()),
-                        _ => None,
-                    });
-                    out.push((
-                        surface.to_string(),
-                        named.unwrap_or_default(),
-                        l.name.name.clone(),
-                        param.span,
-                    ));
+                    let at = ti.iter().find(|i| i.name.name == "exposure").map(|i| &i.value);
+                    let named: Vec<String> = match at {
+                        Some(Expr::Literal(hale_syntax::ast::Literal::String(s), _)) => vec![s.clone()],
+                        // GH #2534: an address (`self.at.name`): every
+                        // exposure it may be; one the check cannot follow
+                        // is refused (`address_laws`)
+                        Some(Expr::Field { receiver, name, .. }) if name.name == "name" => match crate::surfaces::self_field(receiver) {
+                            Some(f) => follow(bundle, &l.name.name, f).map(|ns| ns.into_iter().collect()).unwrap_or_default(),
+                            None => Vec::new(),
+                        },
+                        _ => vec![String::new()],
+                    };
+                    for n in named {
+                        out.push((surface.to_string(), n, l.name.name.clone(), param.span));
+                    }
                 }
             }
         }
@@ -124,6 +129,144 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
         }
     }
     out
+}
+
+/// GH #2534: the exposures the address param `field` of `locus` may name:
+/// what its default and every literal that builds the locus give it, an
+/// exposure's address (`std::api::Address { name: "db" }`, which an
+/// exposure written there became) or an address param of the locus that
+/// builds it, followed in turn. `Err` names what the check cannot follow.
+pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BTreeSet<String>, String> {
+    fn go(
+        bundle: &Bundle<'_>,
+        locus: &str,
+        field: &str,
+        seen: &mut BTreeSet<(String, String)>,
+        out: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        if !seen.insert((locus.to_string(), field.to_string())) {
+            return Ok(());
+        }
+        let is_address = |l: &hale_syntax::ast::LocusDecl, f: &str| {
+            l.members.iter().any(|m| {
+                matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == f
+                    && matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
+                        if path.segments.last().is_some_and(|s| s.name == "Address"))))
+            })
+        };
+        let mut given = false;
+        #[allow(clippy::type_complexity)]
+        let take = |at: &str, e: &Expr, out: &mut BTreeSet<String>, seen: &mut BTreeSet<(String, String)>, given: &mut bool| -> Result<(), String> {
+            match e {
+                Expr::Struct { path, inits, .. } if path.segments.last().is_some_and(|s| s.name == "Address") => {
+                    match inits.iter().find(|i| i.name.name == "name").map(|i| &i.value) {
+                        Some(Expr::Literal(hale_syntax::ast::Literal::String(n), _)) => {
+                            *given = true;
+                            out.insert(n.clone());
+                            Ok(())
+                        }
+                        // an empty address (a param's placeholder default) names nothing
+                        None => Ok(()),
+                        Some(_) => Err(format!("`{locus}.{field}` is given an address whose name is no literal")),
+                    }
+                }
+                e => match crate::surfaces::self_field(e) {
+                    Some(f) => {
+                        *given = true;
+                        let builder = bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
+                            TopDecl::Locus(l) if l.name.name == at => Some(l),
+                            _ => None,
+                        });
+                        if builder.is_some_and(|l| is_address(l, f)) {
+                            go(bundle, at, f, seen, out)
+                        } else {
+                            Err(format!("`{locus}.{field}` is given `self.{f}` in `{at}`, which is no exposure and no address"))
+                        }
+                    }
+                    None => Err(format!(
+                        "`{locus}.{field}` is given an address the check cannot follow (it is read from a value, or chosen as the program runs); give it an exposure, or an address param, in the literal"
+                    )),
+                },
+            }
+        };
+        for p in bundle.programs.values() {
+            for d in &p.items {
+                let TopDecl::Locus(l) = d else { continue };
+                // the default
+                if l.name.name == locus {
+                    for m in &l.members {
+                        let LocusMember::Params(pb) = m else { continue };
+                        for param in pb.params.iter().filter(|p| p.name.name == field) {
+                            if let ParamInit::Value(e) = &param.init {
+                                take(locus, e, out, seen, &mut given)?;
+                            }
+                        }
+                    }
+                }
+                // every literal that builds `locus`, in the locus that writes it
+                let mut found: Vec<Expr> = Vec::new();
+                crate::listener_window::for_each_expression_root(std::slice::from_ref(d), &mut |root| {
+                    let mut look = |v: crate::listener_window::Visited<'_>| {
+                        if let crate::listener_window::Visited::Expr(Expr::Struct { path, inits, .. }) = v {
+                            if path.segments.last().is_some_and(|s| s.name == locus) {
+                                if let Some(i) = inits.iter().find(|i| i.name.name == field) {
+                                    found.push(i.value.clone());
+                                }
+                            }
+                        }
+                    };
+                    match root {
+                        crate::listener_window::Root::Block(b) => crate::listener_window::visit_block(b, &mut look),
+                        crate::listener_window::Root::Expr(e) => crate::listener_window::visit_expr(e, &mut look),
+                    }
+                });
+                for e in &found {
+                    take(&l.name.name, e, out, seen, &mut given)?;
+                }
+            }
+        }
+        if !given {
+            return Err(format!("`{locus}.{field}` is given no exposure: no literal that builds `{locus}` names one"));
+        }
+        Ok(())
+    }
+    let mut out = BTreeSet::new();
+    go(bundle, locus, field, &mut BTreeSet::new(), &mut out)?;
+    Ok(out)
+}
+
+/// The refusals of an address a client asks by: one the check cannot
+/// follow to the exposures it may be.
+pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for param in &pb.params {
+                    let ParamInit::Value(Expr::Struct { path, inits, .. }) = &param.init else { continue };
+                    if !path.segments.last().is_some_and(|s| s.name.starts_with("__ApiClient_")) {
+                        continue;
+                    }
+                    let Some(t) = inits.iter().find(|i| i.name.name == "__transport") else { continue };
+                    let Expr::Struct { inits: ti, .. } = &t.value else { continue };
+                    let Some(Expr::Field { receiver, name, .. }) = ti.iter().find(|i| i.name.name == "exposure").map(|i| &i.value) else { continue };
+                    if name.name != "name" {
+                        continue;
+                    }
+                    let why = match crate::surfaces::self_field(receiver) {
+                        Some(f) => follow(bundle, &l.name.name, f).err(),
+                        None => Some("`exposure:` is an exposure's name, or an address param".to_string()),
+                    };
+                    if let Some(why) = why {
+                        diags.push(Diag::ty(param.span, format!("client `{}`: {why}", param.name.name)));
+                    }
+                }
+            }
+        }
+    }
+    diags
 }
 
 /// The domains a locus type runs in: each with its name and whether it
@@ -186,6 +329,7 @@ pub fn intra_ring_laws(
             })
         })
         .collect();
+    diags.extend(address_laws(bundle));
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;

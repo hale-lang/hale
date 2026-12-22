@@ -780,6 +780,7 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "api", "grpc", "Rpc"], "__StdApiGrpcRpc"),
     // the client binding (api_client.hl)
     (&["std", "api", "Refusal"], "__StdApiRefusal"),
+    (&["std", "api", "Address"], "__StdApiAddress"),
     (&["std", "api", "Failure"], "__StdApiFailure"),
     (&["std", "api", "ClientPrincipals"], "__StdApiClientPrincipals"),
     (&["std", "api", "NoPrincipals"], "__StdApiNoPrincipals"),
