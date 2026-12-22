@@ -46,3 +46,8 @@ example : (internal (image (caller 0 2) (chooseWord 1)) [102] 3).isNone := by de
 example : (branchValue (image (caller 0 2)
   [0,2,64,32,1,32,2,83,13,0,32,0,41,3,0,33,1,11,32,1,11]) [102] 3).isNone :=
   by decide +kernel
+-- The skipper can parse this call, but one arm passes a zero local
+-- as the arena. Following only the arm that skips it would miss this.
+example : (branchValue (image (caller 0 2)
+  [1,1,127,2,64,32,1,32,2,83,13,0,32,3,32,1,32,2,16,0,33,1,11,32,1,11]) [102] 3).isNone :=
+  by decide +kernel

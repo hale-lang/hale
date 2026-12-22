@@ -72,7 +72,7 @@ fn wasm_scratch_handle_follows_locals_and_the_actual_release_operand() {
 }
 
 #[test]
-fn wasm_branches_refine_the_method_and_its_caller() {
+fn wasm_branches_refine_the_function_and_its_caller() {
     if lake().is_none()
         || std::process::Command::new("wasm-ld")
             .arg("--version")
@@ -123,8 +123,14 @@ fn wasm_branches_refine_the_method_and_its_caller() {
     // A strict comparison changes the answer exactly at equality.
     // The advertised range still holds, so this tests refinement.
     let mut bytes = fs::read(&file).unwrap();
-    let pos = bytes.windows(3).position(|w| w == [0x57, 0x0d, 0]).unwrap();
-    bytes[pos] = 0x53;
+    let comparison = [0x20, 1, 0x20, 2, 0x57, 0x0d, 0];
+    let mut sites = bytes
+        .windows(comparison.len())
+        .enumerate()
+        .filter(|(_, w)| *w == comparison);
+    let (pos, _) = sites.next().unwrap();
+    assert!(sites.next().is_none());
+    bytes[pos + 4] = 0x53;
     fs::write(&file, bytes).unwrap();
     let (code, out, err) = verify();
     assert_ne!(code, 0, "{out} {err}");
