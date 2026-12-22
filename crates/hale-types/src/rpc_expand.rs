@@ -1847,7 +1847,11 @@ pub fn expand(
                         let bound_here = site.receivers().iter().find(|i| crate::surfaces::binds_type(i, ty, &params));
                         if let Some(Expr::Array(items, _)) = bound_here.map(|i| &i.value) {
                             let listed: Vec<Option<&str>> = items.iter().map(crate::surfaces::self_field).collect();
-                            if items.is_empty() || !is_intra || listed.iter().any(|f| !f.is_some_and(|f| literal_param(f))) {
+                            let of_ty = |f: &str| params.get(f).is_some_and(|t| t == ty);
+                            if items.is_empty()
+                                || !is_intra
+                                || listed.iter().any(|f| !f.is_some_and(|f| literal_param(f) && of_ty(f)))
+                            {
                                 ok = false;
                                 break;
                             }

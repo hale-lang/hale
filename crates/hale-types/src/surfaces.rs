@@ -2576,7 +2576,14 @@ pub(crate) fn binds_type(i: &hale_syntax::ast::StructInit, ty: &str, params: &BT
     }
     let mangled_key = ty.starts_with("__lib_")
         && (ty.ends_with(&format!("__{}", crate::mangle::name_component(tail.as_bytes()))) || ty.ends_with(&format!("_{tail}")));
-    mangled_key && self_field(&i.value).and_then(|f| params.get(f)).is_some_and(|t| t == ty)
+    // a list (GH #2534) is read by its first receiver's type, which the
+    // serve laws hold every receiver of it to
+    let field_ty = |e: &Expr| self_field(e).and_then(|f| params.get(f));
+    let typed = match &i.value {
+        Expr::Array(items, _) => items.first().and_then(field_ty),
+        v => field_ty(v),
+    };
+    mangled_key && typed.is_some_and(|t| t == ty)
 }
 
 /// The param form a serve site written in a body is (GH #1565): its `let`
@@ -3242,6 +3249,16 @@ fn serve_laws_of(
                     }
                     let mut seen: BTreeSet<&str> = BTreeSet::new();
                     for f in items.iter().filter_map(self_field) {
+                        // every receiver of a list is of the type it binds
+                        if let Some(t) = params.get(f).filter(|t| t.as_str() != ty) {
+                            diags.push(Diag::ty(
+                                at,
+                                format!(
+                                    "serve of `{surface}` as `{name}`: `self.{f}` is a `{t}`, and the list binds `{ty}`; \
+                                     a list holds receivers of the one type it binds"
+                                ),
+                            ));
+                        }
                         if !seen.insert(f) {
                             diags.push(Diag::ty(
                                 at,

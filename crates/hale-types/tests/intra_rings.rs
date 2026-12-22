@@ -347,4 +347,24 @@ fn a_list_of_receivers_is_checked() {
     assert!(ds.iter().any(|m| m.contains("`self.a` is listed twice among the receivers of `Store`")), "{ds:?}");
     let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
     assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+    // (#2582 review) a receiver of another row's type takes no slot of a list
+    let mixed = format!(
+        r#"{SURFACE}
+        locus Other {{ fn run_two(w: Work) -> Answer {{ return Answer {{ value: 2 }}; }} }}
+        api Both {{ rpc Store::run_one; rpc Other::run_two; }}
+        main locus App {{
+            params {{
+                a: Store = Store {{ }};
+                b: Other = Other {{ }};
+                c: Other = Other {{ }};
+                api: api::Exposure = api::serve(Both, intra_process::Rpc {{ }}, as: "both", receivers: {{ Store: [self.a, self.b], Other: self.c }}, bound: 8, on_full: wait);
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&mixed);
+    assert!(ds.iter().any(|m| m.contains("`self.b` is a `Other`, and the list binds `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
+    assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
 }
