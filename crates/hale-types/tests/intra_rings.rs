@@ -437,6 +437,23 @@ fn an_address_is_followed_to_its_exposures() {
     );
     let ds = diags_for(&local);
     assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "a local handle: {ds:?}");
+    // (#2581 review) nor through an alias, nor in a free fn; and a field
+    // of another type called `at` is no address
+    let alias = local.replace("f.at = std::api::Address", "let other = f; other.at = std::api::Address");
+    let ds = diags_for(&alias);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "an alias: {ds:?}");
+    let free = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "fn main() { App { }; }",
+        "fn redirect(f: Asker) { f.at = std::api::Address { name: \"stored\" }; }\n        fn main() { App { }; }",
+    );
+    let ds = diags_for(&free);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "a free fn: {ds:?}");
+    let unrelated = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "fn main() { App { }; }",
+        "type Point { at: Int; }\n        fn moved() { let mut p = Point { at: 0 }; p.at = 1; }\n        fn main() { App { }; }",
+    );
+    let ds = diags_for(&unrelated);
+    assert!(!ds.iter().any(|m| m.contains("is an address")), "a record's field called `at`: {ds:?}");
     // (#2581 review) a type of the program's own called `Address` is no address
     let own = "type Address { unit: Int; }\nmain locus App {\n    params { home: Address = Address { unit: 1 }; }\n    run() { self.home = Address { unit: 2 }; }\n}\nfn main() { App { }; }\n";
     let ds = diags_for(own);
