@@ -75,9 +75,9 @@ Every call ends in exactly one outcome, and the outcome says whether the handler
 | `HandlerError(E)` | it failed with its own error | yes |
 | `ServerError` | it violated its closure | in part, perhaps |
 | `Refusal(r)` | it was refused: the receiver was down, the time passed while it waited, the exposure was stopping, or full under `on_full: refuse` | **no** |
-| `Lost(why)` | the time passed once it had started | perhaps |
+| `Lost(why)` | no usable answer came: the time passed once it had started, or a shutdown abandoned it | perhaps: it may have taken effect |
 
-`timeout:` bounds a call from the moment it is made, the wait for room included. A call that runs out of time before its receiver started it is refused and never runs; one that had started runs on, and its answer is dropped. The caller and the receiver's thread decide between the two with one compare under a lock, so the caller is always told which.
+`timeout:` is measured from the moment a call is made, the wait for room included, and it decides two things: whether the handler may start, and whether its answer is accepted. A call whose time passes before its receiver starts it is refused and never runs. One that had started runs on, and an answer that comes after the deadline is dropped, so the caller reads `Lost`. The caller and the receiver's thread decide between the two with one compare under a lock, so the caller is always told which. A deadline interrupts nothing: an inline call's handler runs on the caller's stack to its end, and the caller reads `Lost` only after it returns. Treat `Lost` as "it may have happened": retry only what is safe to do twice.
 
 ## The Exposure Runs With Its Owner
 
