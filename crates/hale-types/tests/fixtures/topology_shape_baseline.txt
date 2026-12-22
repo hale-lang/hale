@@ -52,6 +52,7 @@ crates/hale-cli/tests/fixtures/bounded-annotation/plain.hl 819fad877628690b
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use-script.hl 4d85266ab5ef7e98
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use-stdlib.hl 69ff94eb44b66094
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use.hl f1f18f8a2ba00029
+crates/hale-cli/tests/fixtures/calibration/main.hl 560d73d286af1279
 crates/hale-cli/tests/fixtures/claims-program/policy/policy.hl 5c26d41736ae0271
 crates/hale-cli/tests/fixtures/claims-program/shout/shout.hl 33515435be967f5c
 crates/hale-cli/tests/fixtures/deploy/bare/main.hl de659712f90cbb84

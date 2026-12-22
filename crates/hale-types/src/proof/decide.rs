@@ -79,12 +79,20 @@ fn checked<'a>(
     if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
         || proves(&goal, true, &mut vec![], inputs, &mut search)
     {
-        return Ok(Evidence::Universal { inputs, goal });
+        return Ok(Evidence::Universal { inputs, goal, interval: None });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
         return Err(Violated(format!(
             "`{name}` on {xs:?} falsifies the contract"
         )));
+    }
+    if super::interval::candidate(&goal) {
+        const INTERVAL_NODES: usize = 512;
+        if goal.nodes() > INTERVAL_NODES {
+            search.record_limit(limit("interval_nodes", INTERVAL_NODES, goal.nodes()));
+        } else if let Some(certificate) = super::interval::certify(&goal) {
+            return Ok(Evidence::Universal { inputs, goal, interval: Some(Box::new(certificate)) });
+        }
     }
     Err(search.refusal(name, names))
 }

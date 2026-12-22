@@ -8,6 +8,7 @@ pub mod diagnostic;
 mod execute;
 pub mod formula;
 mod history;
+pub mod interval;
 pub mod method;
 mod progress;
 mod saturate;
@@ -554,6 +555,7 @@ pub enum Evidence<'a> {
     Universal {
         inputs: usize,
         goal: Condition<usize>,
+        interval: Option<Box<interval::Certificate>>,
     },
     Equal {
         inputs: usize,

@@ -2129,6 +2129,27 @@ including signed extremes, can refute other universal statements.
 No finite sample proves one. Lean receives the original conditional
 expressions, signed `BitVec.toInt` comparisons and explicit binders.
 
+A closed conjunction of signed inequalities can also use inclusive
+integer intervals. This search uses at most 512 nodes of the substituted
+goal. The checker takes a nonnegative literal mask as an upper bound,
+computes sums and differences, and checks all four corners of each
+product. Every arithmetic bound must fit signed 64-bit words. A mask
+observes only the selected bits of its operand, which can itself wrap.
+
+To bound a difference more tightly, the checker can pair sums or
+differences, factor out an identical multiplicand on either side,
+and cancel identical terms. For masks of the same word, a subset of
+the original mask loses exactly the bits in the set difference.
+These are word identities. Before using the tighter bound the checker
+also establishes that subtracting the two independently bounded
+results cannot wrap. The generated `signed_C_M_D` lemma for a tightened
+top-level difference states the integer bound and equality of the
+integer difference to the interpreted word subtraction. Its indices
+identify the claim ordinal, member position and distinct difference.
+Each `HaleIR.Range` application checks the original operands. The interval
+calculation and the choice of cancellation steps need no trust.
+Failure to find such a derivation gives no evidence against the claim.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

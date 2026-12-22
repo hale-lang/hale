@@ -264,6 +264,11 @@ impl Search {
             first: None,
         }
     }
+    pub fn record_limit(&mut self, budget: Budget) {
+        if let Some(leaf) = &mut self.first {
+            leaf.limits.push(budget);
+        }
+    }
     pub fn has_leaf(&self) -> bool {
         self.first.is_some()
     }

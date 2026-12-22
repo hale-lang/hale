@@ -4,6 +4,8 @@ mod build_record;
 mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
+#[path = "verification/interval.rs"]
+mod interval;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/session.rs"]

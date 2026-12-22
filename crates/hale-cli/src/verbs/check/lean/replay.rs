@@ -57,6 +57,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod structural;
+mod interval;
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -207,13 +208,17 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 ),
                 "HaleHistory.byCommit (by grind)",
             ),
-            Evidence::Universal { inputs, goal } => {
+            Evidence::Universal { inputs, goal, interval } => {
                 let names = (0..*inputs).map(|i| format!("x{i}")).collect::<Vec<_>>();
                 let vars = names.join(" ");
                 let body = condition(goal, None);
                 // Linked consumers apply each source theorem to positional
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
+                if let Some(cert) = interval {
+                    proofs.push(interval::statement(definitions, ordinal, rows.len() - goals.len(), &vars, goal, cert));
+                    continue;
+                }
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
                     if hale_types::proof::bits::agrees(x, y) {
                         let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };

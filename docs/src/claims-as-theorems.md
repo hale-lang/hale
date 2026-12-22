@@ -258,6 +258,30 @@ The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
+## Checking precision loss
+
+```sh
+hale verify tests/lean/verification/quantized.hl --lean dot-proof --lean-derive --check-lean dot-proof
+```
+
+The two functions compute a two-element dot product. Each byte represents
+its unsigned value minus 128. The reference keeps all eight bits of each
+weight. The second function clears the low three bits. The claims bound
+both accumulators and the difference between the actual computations.
+
+The checker finds a shared activation in each product. The activation
+lies between −128 and 127, and the discarded part of the weight lies
+between 0 and 7. This gives an error of −896 through 889 per term.
+The generated `signed_1_0_0` proves the signed integer error for both
+terms together lies between −1792 and 1778. The subtraction fits even
+before accounting for cancellation, so a small wrapped result cannot
+hide a large error. Both endpoints occur in `main`.
+
+The calibration fixture uses a different, noncontiguous mask and puts
+the shared gain on the right. Both examples check results of pure
+word computations. Loading the correct weights, owning the storage
+and executing external code require separate evidence.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

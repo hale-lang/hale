@@ -1,0 +1,18 @@
+// A measured channel with an irregular calibration bit mask and gain.
+// Here the shared factor is on the right.
+fn calibrated(x: Int, gain: Int) -> Int {
+    return (x & 95) * ((gain & 15) - 4);
+}
+fn retained(x: Int, gain: Int) -> Int {
+    return (x & 74) * ((gain & 15) - 4);
+}
+fn residual(x: Int, gain: Int) -> Int {
+    return calibrated(x, gain) - retained(x, gain);
+}
+group readings = { residual };
+claims {
+    range_check: require ensures(all readings, -85 < result && result < 232);
+}
+fn main() {
+    std::test::assert(residual(95, 0) == -84 && residual(95, 15) == 231, "gain");
+}
