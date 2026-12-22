@@ -2472,6 +2472,14 @@ postcondition and independent evidence of preserved state on failure.
 The leaf counterexample does not automatically refute a caller that
 can supply only a subset of the inputs.
 
+An admission test can select several post-state words, such as a
+list count and the corresponding element. When a comparison and
+one of its result branches both read words selected by the same
+condition, the existing case split resolves the shared condition
+first. Substitution then applies to the comparison and the selected
+value. This ordering also applies to ordinary scalar conditionals.
+The compiler emits the original obligation with its original guards.
+
 The scalar projection uses a monomorphic repository whose state consists
 of `Int` fields. Explicit arguments and replies may be words or flat
 records of required words. Methods may also return unit. Record paths

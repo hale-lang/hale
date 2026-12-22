@@ -302,7 +302,23 @@ fn simple(
 
 fn split(t: &Term) -> Option<Goal> {
     match t {
-        Term::If(p, ..) => Some(*p.clone()),
+        Term::If(p, x, y) => {
+            // A comparison and its result can read different words
+            // selected by the same earlier decision. Split that test
+            // first so that the premise and value use the same path.
+            if let Goal::Compare(_, a, b) = p.as_ref() {
+                for t in [a, b] {
+                    let Term::If(test, ..) = t else { continue };
+                    if [x.as_ref(), y.as_ref()]
+                        .iter()
+                        .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
+                    {
+                        return Some(*test.clone());
+                    }
+                }
+            }
+            Some(*p.clone())
+        }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
         Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
         Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
@@ -317,6 +333,15 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
     let sub = |x| Box::new(select(x, guard, yes));
     match t {
         Term::If(p, x, y) if p.as_ref() == guard => select(if yes { x } else { y }, guard, yes),
+        Term::If(p, x, y) => {
+            let p = match p.as_ref() {
+                Goal::Compare(op, a, b) => {
+                    Goal::Compare(*op, select(a, guard, yes), select(b, guard, yes)).into()
+                }
+                _ => p.clone(),
+            };
+            Term::If(p, sub(x), sub(y))
+        }
         Term::Repeat(n, x, start) if matches!(guard,Goal::Compare(Compare::Gt,a,Term::Lit(0)) if a==n.as_ref()) => {
             if yes {
                 Term::Add(start.clone(), Term::Mul(n.clone(), x.clone()).into())

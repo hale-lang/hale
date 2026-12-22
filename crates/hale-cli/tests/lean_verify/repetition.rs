@@ -749,6 +749,66 @@ fn discover_service_repetition_without_a_repository_or_marker() {
 }
 
 #[test]
+fn an_admission_test_selects_both_the_count_and_the_observed_sample() {
+    let dir = scratch("shared-decision");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/reservations.hl")).unwrap();
+    let verify = |src: &str, expected| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, expected, "{out} {err}");
+        serde_json::from_slice::<Value>(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let m = verify(&source, 0);
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
+    assert!(m["idempotency"].is_null());
+    let rows = m["inferred_repetition"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["method"], "Slot::fill");
+    assert_eq!(rows[3]["method"], "Desk::reserve");
+    for (i, method) in rows.iter().enumerate() {
+        assert_eq!(method["status"], "proved");
+        assert_eq!(method["storage"]["operation"], rows[0]["function"]);
+        assert_eq!(method["storage"]["history"]["status"], "conditional");
+        if i > 0 {
+            assert_eq!(method["callee"], rows[i - 1]["function"]);
+        }
+    }
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+
+    for (from, to, dropped) in [
+        ("self.samples.push(x + 1)", "self.samples.push(x + 2)", 2),
+        (
+            "choose(enabled <= 0, fallback",
+            "choose(enabled < 0, fallback",
+            5,
+        ),
+        ("return charge + 7;", "return charge + 8;", 0),
+    ] {
+        let altered = source.replace(from, to);
+        assert_ne!(altered, source);
+        let bad = verify(&altered, 1);
+        let kept: Vec<_> = (0..6).filter(|&i| i != dropped).collect();
+        assert_eq!(bad["term_proofs"], serde_json::json!(kept));
+        assert_eq!(bad["not_emitted"][0]["ordinal"], dropped);
+        assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+        assert_eq!(bad["inferred_repetition"][3]["status"], "proved");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unit_and_returning_methods_share_the_resolved_parent_state() {
     let dir = scratch("mixed-service");
     let source = fs::read_to_string(repo().join("tests/lean/verification/station.hl")).unwrap();

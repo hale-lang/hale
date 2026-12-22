@@ -606,6 +606,12 @@ can reject the lease. Every later retry returns that same rejection.
 The handler's own theorem records its fallback reply instead.
 The two histories agree on the final receiver.
 
+In `reservations.hl` the compiler discovers the same retry law through
+an ordinary handler, seam and fallible method without a repository
+marker. An unsuccessful call must keep the list count and its original
+sample. Changing a stored value can break the element postcondition
+while leaving the count, the handler response and repetition intact.
+
 For an external implementation, `functional_history_F` transfers
 a verified attempt to the same declaration order. Apply it to
 `reports_F b h run events stopped info` for the store contract above,
