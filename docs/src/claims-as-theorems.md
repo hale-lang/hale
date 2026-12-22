@@ -315,6 +315,23 @@ Another observation grid or a continuous scene needs its own proof.
 If a layer becomes elliptical, the spherical fit may fail while the
 image proof over ordered signed scores continues to hold.
 
+To connect a finite source of random inputs, inspect
+`c_0_sampling_0_marginal`. Give every possible seed the same weight.
+At one pixel there are 256 ordered sequences of four subpixels. If
+every sequence occurs equally often over the seeds, that pixel has
+the required distribution for one frame. Check this at each pixel.
+Different pixels may even share an entire tape. Within a pixel, using
+one draw four times gives the wrong distribution, even when each
+individual draw is uniform.
+
+For F frames the same check concerns sequences of length 4F. A fixed
+finite set of seeds cannot realize every such sequence for arbitrary
+F. The limit theorem quantifies over a family of populations. The
+concrete random source and its failure modes remain external proof
+obligations. The generated host theorem also accepts approximate
+readings whose error varies with hidden seed state. A missing reading
+fails its premise even at a pixel whose expected value is zero.
+
 For an approximate intersection test use the squared radius minus
 the squared distance as the score. Exact scores work everywhere. An
 approximate score must differ by strictly less than the absolute

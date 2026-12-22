@@ -126,6 +126,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(visible["depth"]["gap_upper_bound"], 25);
     let camera = &visible["scene"];
     assert_eq!(camera["theorem"], "c_0_sampling_0_scene");
+    assert_eq!(camera["host"]["theorem"], "c_0_sampling_0_marginal");
+    assert_eq!(camera["host"]["status"], "conditional");
     assert_eq!(camera["slab_half_width"], 5);
     assert_eq!(camera["steps"], serde_json::json!([2, 2]));
     assert_eq!(camera["background"], 16);
@@ -161,6 +163,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
                 assert!(log.contains("error"), "{log}");
             }
         };
+
+        check(include_str!("sampling/marginals.lean"), true);
 
         // Replay each changed declaration with the exact dependencies
         // from the checked package. First check all unmodified copies so
