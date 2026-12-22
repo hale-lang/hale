@@ -128,7 +128,22 @@ main locus App {
 
 An address is a plain value that says which exposure, nothing more, so any thread may hold it and pass it on in the literals it writes. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow (one read from a message or chosen by an `if`).
 
-An exposure is found by its name, so its holder is built once: a locus holding an exposure that the program builds twice is refused.
+## A Service Held More Than Once
+
+A library can ship a working service as a locus that holds its own exposure, and a program can hold as many as it needs. Each instance the main locus holds serves an exposure of its own, named by its path:
+
+```hale,fragment
+main locus App {
+    params {
+        live: pq::Server = pq::Server { url: "…" };    // serves `live.db`
+        admin: pq::Server = pq::Server { url: "…" };   // serves `admin.db`
+        front: Front = Front { at: self.live.api };   // the address of `live.db`
+        audit: api::Client = api::client(pq::Query, intra_process::Client { exposure: "admin.db" });
+    }
+}
+```
+
+An address written from `self.live.api` names that instance's exposure. The bare `as:` (`db`) names two and is refused. A holder built any other way more than once (held twice below the main locus, built in a loop or as the program runs) would be two exposures of one name, and is refused.
 
 ## No Calls Wait for One Another
 
@@ -171,7 +186,7 @@ locus Front {
 
 ## What It Costs
 
-On an Apple M1, an inline call (caller, exposure and receiver on one thread) takes about 12 µs, a call handed to another pool about 25 µs, and a call to a Postgres store measured about 40 µs over the database's own round trip.
+On an Apple M1, an inline call (caller, exposure and receiver on one thread) takes about 10 µs, a call handed to another pool about 25 µs, and a call to a Postgres store measured about 40 µs over the database's own round trip. A request crosses as JSON, about a tenth of an inline call's cost.
 
 ## Specification References
 
