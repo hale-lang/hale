@@ -146,29 +146,45 @@ pub(super) fn emit(
         let literals = command::literal_addresses(bytes, &literal)?;
         targets.insert(DISPATCH.to_owned(), dispatch);
         targets.insert(PANIC.to_owned(), panic);
-        let decoder = if target.arch == TargetArch::Aarch64 {
-            "sessionARM"
+        // The session decoder, the tree it checks, the register the
+        // receiver arrives in and the stack pointer's number.
+        let (decoder, tree, receiver, stack) = if target.arch == TargetArch::Aarch64 {
+            ("sessionARM", "decodeARM", 0, 31)
         } else {
-            "sessionSysV"
+            ("sessionSysV", "decodeSysV", 7, 4)
         };
         let info = json!({"function":index,"symbol":wrapper,"abi":"keyed-handler",
             "evidence":"instruction-semantics","subject":subject,"key":key,
             "address":entry.address,"offset":entry.offset,"window":entry.bytes.len(),
-            "runtime":{"symbol":DISPATCH,"theorem":format!("c_{n}_bytes"),"targets":targets,
-                "literals":literals},
+            "runtime":{"symbol":DISPATCH,"theorem":format!("c_{n}_bytes"),
+                "execution":format!("c_{n}_runs"),"targets":targets,"literals":literals},
             "requires":"live session, exclusive handler, stable local route, successful arena and dispatch calls"});
         writeln!(
             text,
             "
+def wrapper_{n} : List Nat := {}
+def runtime_{n} : HaleTrace.Runtime := ⟨{dispatch},{panic},{},{}⟩
+
 def handler_{n} : Option HaleSession.Handler :=
-  HaleTrace.{decoder} {} ⟨{dispatch},{panic},{},{}⟩ {retired} {off} {key} {}
+  HaleTrace.{decoder} {address} runtime_{n} {retired} {off} {key} wrapper_{n}
 
 theorem c_{n}_bytes : HaleTrace.live handler_{n} ({key} : BitVec 64) :=
-  HaleTrace.live_checked (by decide +kernel) c_{n}.1",
-            entry.address,
+  HaleTrace.live_checked (by decide +kernel) c_{n}.1
+
+/-- Every run of the linked wrapper follows the live-session protocol,
+    whatever the registers at entry and whatever each load and each
+    call returns. -/
+theorem c_{n}_runs (e : HaleTrace.Env) :
+    HaleTrace.accepts
+      (HaleTrace.spec runtime_{n} {receiver}
+        ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
+      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1
+      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 {{}} = true :=
+  HaleTrace.{decoder}_runs c_{n}_bytes.1 e",
+            lean_list(entry.bytes),
             lean_list(&other),
             lean_list(&literals),
-            lean_list(entry.bytes)
+            address = entry.address
         )
         .unwrap();
         entries.push(info);
