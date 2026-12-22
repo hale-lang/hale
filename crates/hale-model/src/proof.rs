@@ -144,6 +144,8 @@ pub struct Saturation {
 /// Closed signed state. Each constructor contributes one initial vector.
 #[derive(Clone, Debug)]
 pub struct StateMachine {
+    /// The signed paths include fields stored in separate child receivers.
+    pub composed: bool,
     /// Inferred facts and convergence information for the signed projection.
     pub saturation: Saturation,
     /// Signed fields in declaration order. Resolve the corresponding
