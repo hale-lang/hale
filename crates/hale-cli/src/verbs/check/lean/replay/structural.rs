@@ -5,6 +5,8 @@ use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::structural::Proof;
 use std::{collections::BTreeSet, fmt::Write};
 
+mod execution;
+
 fn sort(s: Sort) -> String {
     match s {
         Sort::Word => "BitVec 64".into(),
@@ -342,6 +344,7 @@ theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
     }
     writeln!(out, "end {ns}\n").unwrap();
     capacity(out, n, p, &ns);
+    execution::emit(out, p, n, &ns);
     let entries = p
         .entries
         .iter()

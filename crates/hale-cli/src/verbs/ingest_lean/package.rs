@@ -114,6 +114,29 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("structural_projections").is_some() {
+        for row in rows(m, "structural_projections")? {
+            let id = ordinal(row)?;
+            let name = theorem(row, "theorem")?;
+            let claim = claims.get_mut(&id).ok_or("unknown structural claim")?;
+            let functions = rows(row, "functions")?;
+            let mut indices = BTreeSet::new();
+            let mut names = BTreeSet::new();
+            for f in functions {
+                let i = f["index"].as_u64().ok_or("missing projection index")?;
+                let n = f["name"].as_str().ok_or("missing projection name")?;
+                if n.is_empty() || !indices.insert(i) || !names.insert(n) {
+                    return Err(format!("ambiguous projection for claim {id}"));
+                }
+            }
+            if functions.is_empty() || !claim["model"].is_string()
+                || name != format!("c_{id}_projection") || !roots.insert(name)
+            {
+                return Err(format!("invalid structural projection for claim {id}"));
+            }
+            claim["structural_projection"] = row.clone();
+        }
+    }
     if m.get("sequence_bounds").is_some() {
         for bound in rows(m, "sequence_bounds")? {
             let id = ordinal(bound)?;
@@ -481,6 +504,26 @@ mod tests {
         }
         m["idempotency"][2]["callee"] = json!(4);
         m["idempotency"][2]["edge_source"] = json!("full");
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn structural_execution_evidence_has_its_own_claim_and_dependencies() {
+        let entry = json!({"ordinal":4,"theorem":"c_4_projection",
+            "functions":[{"index":1,"name":"resolve"},{"index":5,"name":"target"}]});
+        let mut m = json!({"theorems":[{"ordinal":4,"theorem":"c_4"}],
+            "not_emitted":[{"ordinal":1,"verdict":"uncertified"}],
+            "structural_projections":[entry]});
+        let (roots, report) = inventory(&m).unwrap();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains("c_4_projection"));
+        assert_eq!(report["linked_claims"], 0);
+        for (key, val) in [("ordinal",json!(1)),("theorem",json!("c_4")),("functions",json!([]))] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0][key] = val;
+            assert!(inventory(&bad).is_err());
+        }
+        m["structural_projections"][0]["functions"][1]["index"] = json!(1);
         assert!(inventory(&m).is_err());
     }
 

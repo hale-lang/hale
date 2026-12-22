@@ -237,9 +237,20 @@ specializes the equality to the original empty context.
 Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
 `Proofs.lean`. The equality holds for all finite trees of the declared
 type. Swapping the subtraction operands gives a counterexample on two
-literal leaves. This check trusts extraction of the constructor
-equations. Proving that the linked command prints the result and exits
-successfully also requires an entry and output proof.
+literal leaves.
+
+For recursive results, look for a second root `c_N_projection`.
+It names a program of typed calls and shows that each call evaluates
+to the result used in the proof, for every input. In the expression
+compiler this covers all six functions. In particular, the nested call
+that constructs a continuation must supply the correct argument to the
+outer call. A changed subtraction in the execution alone invalidates
+the projection even when the original equations still agree.
+
+The program and equation both depend on the compiler reading the
+resolved source correctly. The proof covers pure calls and their
+return values. Linkage, storage and the actual output command have
+separate obligations.
 
 ## Checking packed bit fields
 

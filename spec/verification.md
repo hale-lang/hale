@@ -2100,8 +2100,38 @@ of memory allocated for constructors or machine memory accesses.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Signature resolution and extraction of constructor equations from the
-checked program remain trusted.
+
+Structural returns have a separate execution projection.
+`HaleIR.Structural.Code` uses the resolved typed requests in this
+claim's dependency closure. A request carries actual argument values.
+The body matches the first argument when the source inspects its tag.
+Each `bind` evaluates its left operand before passing that result to
+its continuation. Calls evaluate arguments in positional order and
+require a derivation for the requested body. A guard evaluates just
+the selected branch. Word primitives use `HaleIR.eval` on their
+evaluated operands and positive-literal remainder uses signed
+`BitVec.srem`.
+
+`c_N_projection` proves that the terminating evaluations of each
+request have exactly one result and that this result exists for every
+input. The proof relates the evaluation to its separately emitted
+equation. Self calls use induction on an immediate recursive child.
+The theorem also transfers the proved equality between each member
+and the specification to all their possible returned values.
+`Projects.substitute` permits distinct request types and bodies.
+It requires equality of the observed values. No statement about
+allocation, termination under a stack limit, elapsed time or the
+command's output follows. The projection inventory is stored in
+`structural_projections`. It records the request indices within
+this package and the resolved function names.
+
+Parsing, typing, resolution, mapping the checked declarations to the
+request signatures and extracting their match arms and expressions
+remain trusted. The structural equations still come from that same
+extraction. Replaying the projection checks the translation from the
+ordered operations to total functions, including the result on every
+constructor. It cannot detect a front-end mistake common to both
+representations.
 
 `HaleIR.RefinesBy` relates two executions under one input predicate and
 an explicit observation relation. It allows different representations of

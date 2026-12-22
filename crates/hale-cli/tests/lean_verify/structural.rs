@@ -45,7 +45,34 @@ fn continuation_and_stack_are_generalized_over_all_constructors() {
     let proof = check(&dir, &source);
     assert!(proof.contains("induction x0 generalizing x1 x2"));
     assert!(proof.contains("@HaleIR.ReturnsLike"));
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("Projects.substitute"));
+    assert!(proof.contains("↔ Runs source"));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    let row = &manifest["structural_projections"][0];
+    assert_eq!(row["theorem"], "c_0_projection");
+    assert_eq!(row["functions"].as_array().unwrap().len(), 6);
     if let Some(lake) = lake() {
+        // Change only the ordered program. Equality of the unchanged
+        // equations still holds, but the projection must now fail.
+        let bad = proof.replacen(
+            "(.sub (.lit v0) (.lit v1))",
+            "(.add (.lit v0) (.lit v1))",
+            1,
+        );
+        assert_ne!(bad, proof);
+        fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let check = Command::new(&lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            !check.status.success() && log.contains("Runs source"),
+            "{log}"
+        );
         // Alter only the machine's subtraction in the emitted equations.
         // Direct rechecking must fail even without the package digest.
         let (prefix, rest) = proof.rsplit_once(" - ").unwrap();
@@ -80,6 +107,9 @@ fn ordinary_tree_folds_share_a_reference_but_need_individual_proofs() {
     let source = include_str!("../fixtures/folds/main.hl");
     let proof = check(&dir, source);
     assert_eq!(proof.matches("theorem induction_").count(), 3);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert_eq!(proof.matches("Projects.substitute (run_").count(), 3);
     assert!(proof.contains("BitVec.add_assoc"));
     for (old, new, verdict) in [
         ("n + carry", "n - carry", "violated"),

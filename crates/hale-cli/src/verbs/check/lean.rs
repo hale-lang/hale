@@ -3227,6 +3227,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
     let mut sequence_bounds = Vec::new();
+    let mut projections = Vec::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3264,6 +3265,17 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
+                    for e in &evidence {
+                        if let hale_types::proof::Evidence::Structural(p) = e {
+                            let functions: Vec<_> = p.order.iter().map(|i| {
+                                serde_json::json!({"index":i,"name":p.program.functions[*i].name})
+                            }).collect();
+                            projections.push(serde_json::json!({
+                                "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
+                                "functions":functions
+                            }));
+                        }
+                    }
                     if evidence.iter().any(|e| matches!(e, hale_types::proof::Evidence::Structural(p) if p.capacity.is_some())) {
                         sequence_bounds.push(serde_json::json!({
                             "ordinal": row.ordinal, "theorem": format!("c_{}_capacity", row.ordinal),
@@ -3821,6 +3833,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    if !structural_definitions.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+    }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -3904,6 +3919,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !projections.is_empty() {
+        extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
     }
     if !sequence_bounds.is_empty() {
         extra.push_str(&format!("  \"sequence_bounds\": {},\n", serde_json::json!(sequence_bounds)));
