@@ -88,6 +88,16 @@ pub(super) fn select(
     Ok(laws)
 }
 
+/// The session model and the instruction readers, once in a package.
+/// The record proofs read methods with the same readers.
+pub(super) fn readers(text: &mut String) {
+    if !text.contains(TRACE) {
+        text.push_str(SPEC);
+        text.push_str(TRACE);
+        text.push_str(include_str!("../../../../../../../../lean/Verification/Abort.lean"));
+    }
+}
+
 pub(super) fn emit(
     laws: &[Law],
     target: TargetSpec,
@@ -99,8 +109,7 @@ pub(super) fn emit(
     if laws.is_empty() {
         return Ok(());
     }
-    text.push_str(SPEC);
-    text.push_str(TRACE);
+    readers(text);
     const DISPATCH: &str = "lotus_bus_dispatch_keyed_fallible_flat";
     const PANIC: &str = "lotus_root_panic";
     // What else the wrapper may call. The check resolves each call to
@@ -157,7 +166,9 @@ pub(super) fn emit(
             "evidence":"instruction-semantics","subject":subject,"key":key,
             "address":entry.address,"offset":entry.offset,"window":entry.bytes.len(),
             "runtime":{"symbol":DISPATCH,"theorem":format!("c_{n}_bytes"),
-                "execution":format!("c_{n}_runs"),"targets":targets,"literals":literals},
+                "execution":format!("c_{n}_runs"),"abort":format!("c_{n}_abort"),
+                "targets":targets,"literals":literals},
+            "abort_requires":"held receiver, marker represents the ledger, external deliveries bounded only by the supplied dispatch contract",
             "requires":"live session, exclusive handler, stable local route, successful arena and dispatch calls"});
         writeln!(
             text,
@@ -180,7 +191,19 @@ theorem c_{n}_runs (e : HaleTrace.Env) :
         ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
       ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1
       ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 {{}} = true :=
-  HaleTrace.{decoder}_runs c_{n}_bytes.1 e",
+  HaleTrace.{decoder}_runs c_{n}_bytes.1 e
+
+/-- A terminal publication failure preserves the marker. Any further
+    claim about external deliveries needs a dispatch contract. -/
+theorem c_{n}_abort (e : HaleTrace.Env)
+    (halt : ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 = .halt) :
+    HaleTrace.Stops ⟨{key}⟩
+      (HaleTrace.spec runtime_{n} {receiver}
+        ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
+      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1 := by
+  have accepted := c_{n}_runs e
+  rw [halt] at accepted
+  exact HaleTrace.run_aborts _ rfl accepted",
             lean_list(entry.bytes),
             lean_list(&other),
             lean_list(&literals),
