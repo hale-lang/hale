@@ -9630,6 +9630,10 @@ shared	Keeper@main1	Keeper #cd111409
 == tests/hale/freed_keywords_test.hl
 row	Holder@main1	Holder	main	default
 
+== tests/hale/fs_list_dir_not_a_dir_test.hl
+root	App
+row	App@literal1	App	main	default
+
 == tests/hale/fs_mktemp_absolute_test.hl
 root	App
 row	App@literal1	App	main	default
