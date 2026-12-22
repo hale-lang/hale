@@ -3460,21 +3460,21 @@ sequence needs a checked interpretation before it can pass.
 
 ### Record state behind the receiver's pointers
 
-A locus whose signed slots are fields of value records keeps each
-record behind a pointer in its receiver, and the receiver decoder above
-reads only the receiver's own words. On Linux x86-64 and macOS ARM64
-the methods of such a locus are read by the instruction readers of the
-session proof below, and their entries have
-`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
-linked check refuses the claim there. A locus that mixes scalar and
-record slots is refused, and so is a `linearizable` law over record
-slots.
+A locus with a signed slot in a value record keeps each record behind
+a pointer in its receiver, and the receiver decoder above reads only
+the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+of such a locus are read by the instruction readers of the session
+proof below, and their entries have `"abi": "hale-record-receiver"`.
+Its other signed slots can be the receiver's own words. Wasm32 has no
+reader for these methods and the linked check refuses the claim there.
+A `linearizable` law over such a locus is refused as well.
 
-`cells` in the entry gives, for each slot in field order, the offset
-of the receiver's pointer to the record and the offset of the word in
-the record: the header word, then one pointer for each record in the
-receiver's physical order, and in a record one word for each field in
-declaration order. A method that keeps its records anywhere else fails
+`cells` in the entry gives the word of each slot in field order. A
+slot of the receiver itself is one offset. A slot in a record is the
+offset of the receiver's pointer to the record and the offset of the
+word in the record. The receiver's words follow its header word in its
+physical order, a pointer for each record among them, and a record has
+one word for each field in declaration order. A method that keeps its records anywhere else fails
 the check. Nothing else ties these offsets to the source names, so
 they are trusted in the way the receiver offsets are.
 
@@ -3482,14 +3482,17 @@ they are trusted in the way the receiver offsets are.
 method leaves in each record word in scope, over the words at entry
 and the method's arguments:
 
+* An eight-byte load of a state word of the receiver itself is that
+  word's current value, which is the stored value after a store.
 * An eight-byte load of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value, which is the stored value after a store.
+  current value in the same way.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
-* A store has to be a whole word, of a followed value, to a record
-  word in scope. A store to the receiver, through an argument, or to
-  a word outside the scope is refused.
+* A store has to be a whole word, of a followed value, to a state
+  word in scope. A store to any other word of the receiver, a pointer
+  to a record among them, through an argument, or to a word outside
+  the scope is refused.
 * A test has to compare two followed values as whole words, for
   equality or signed order. The two sides are joined word by word.
 * A call has to be to `lotus_arena_create_subregion`,

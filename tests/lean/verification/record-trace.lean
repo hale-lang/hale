@@ -1,10 +1,10 @@
 import Artifact
 open HaleTrace
 
--- The record words of a `Window`: `active` behind the receiver's
--- pointer at 8 and `backup` behind the one at 16, each with `high` at
--- 0 and `last` at 8.
-private def scope : List Cell := [⟨8,0⟩, ⟨8,8⟩, ⟨16,0⟩, ⟨16,8⟩]
+-- The state words of a `Window`, all in records: `active` behind the
+-- receiver's pointer at 8 and `backup` behind the one at 16, each
+-- with `high` at 0 and `last` at 8.
+private def scope : List Cell := [(.behind 8 0), (.behind 8 8), (.behind 16 0), (.behind 16 8)]
 
 private def patch (bs : List Nat) (at_ : Nat) (new : List Nat) : List Nat :=
   bs.take at_ ++ new ++ bs.drop (at_ + new.length)
@@ -81,7 +81,7 @@ example : sysv recordBase [6] (patch record 45 [0x4d, 0x89, 0x27]) = none := by 
 -- A call to a routine that is not one of the four.
 example : sysv recordBase [6] (patch record 18 [171, 40, 0, 0]) = none := by decide +kernel
 -- A word of `active` left out of the scope: the store to it is refused.
-example : program 7 calls [⟨8,0⟩, ⟨16,0⟩, ⟨16,8⟩] [6] (decodeSysV recordBase linked record) = none := by
+example : program 7 calls [(.behind 8 0), (.behind 16 0), (.behind 16 8)] [6] (decodeSysV recordBase linked record) = none := by
   decide +kernel
 -- The argument in a register the method was not said to take it in.
 example : sysv recordBase [2] record = none := by decide +kernel
@@ -132,21 +132,21 @@ example : arm armResetBase [] (patch armReset 41 [0x01]) =
 /-! The analysis on trees written out by hand. The receiver arrives in
 register 7 and an argument in register 6. -/
 
-private def one : List Cell := [⟨8,0⟩, ⟨8,8⟩]
+private def one : List Cell := [(.behind 8 0), (.behind 8 8)]
 private def pointer : Event := .load (.plus (.arg 7) 8) 8
 
 -- Load the record's address, store the argument to its first word.
 example : update 7 [] one (.step pointer (.step (.store (.read 0) 8 (.arg 6)) .ret)) {} =
-    some [(⟨8,0⟩, .arg 6), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+    some [((.behind 8 0), .arg 6), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- Copy the first word to the second.
 example : update 7 [] one
     (.step pointer (.step (.load (.read 0) 8) (.step (.store (.plus (.read 0) 8) 8 (.read 1)) .ret)))
-    {} = some [(⟨8,0⟩, .cell ⟨8,0⟩), (⟨8,8⟩, .cell ⟨8,0⟩)] := by decide
+    {} = some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 0))] := by decide
 -- A load after a store sees the stored value.
 example : update 7 [] one
     (.step pointer (.step (.store (.read 0) 8 (.lit 5)) (.step (.load (.read 0) 8)
       (.step (.store (.plus (.read 0) 8) 8 (.read 2)) .ret)))) {} =
-    some [(⟨8,0⟩, .lit 5), (⟨8,8⟩, .lit 5)] := by decide
+    some [((.behind 8 0), .lit 5), ((.behind 8 8), .lit 5)] := by decide
 -- A store to the receiver's pointer word is refused.
 example : update 7 [] one (.step (.store (.plus (.arg 7) 8) 8 (.arg 6)) .ret) {} = none := by
   decide
@@ -173,20 +173,20 @@ example : update 7 [] one
 -- A call outside the list, a halt and an instruction the reader could not follow.
 example : update 7 [9] one (.step (.call 10 [] []) .ret) {} = none := by decide
 example : update 7 [9] one (.step (.call 9 [] []) .ret) {} =
-    some [(⟨8,0⟩, .cell ⟨8,0⟩), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+    some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 example : update 7 [] one .halt {} = none := by decide
 example : update 7 [] one (.stuck 0) {} = none := by decide
 -- Two sides of a test that leave different values are joined.
 example : update 7 [] one
     (.step pointer (.step (.load (.read 0) 8)
       (.branch ⟨8, .read 1, .arg 6, .lt⟩ (.step (.store (.read 0) 8 (.arg 6)) .ret) .ret))) {} =
-    some [(⟨8,0⟩, .pick .lt (.cell ⟨8,0⟩) (.arg 6) (.arg 6) (.cell ⟨8,0⟩)),
-      (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+    some [((.behind 8 0), .pick .lt (.cell (.behind 8 0)) (.arg 6) (.arg 6) (.cell (.behind 8 0))),
+      ((.behind 8 8), .cell (.behind 8 8))] := by decide
 
 /-! Arithmetic and conditional moves: the methods of tally.hl, whose
 record has `count` at 0, `total` at 8 and `peak` at 16. -/
 
-private def figures : List Cell := [⟨8,0⟩, ⟨8,8⟩, ⟨8,16⟩]
+private def figures : List Cell := [(.behind 8 0), (.behind 8 8), (.behind 8 16)]
 -- `add(x)`: one more in `count`, `x` more in `total`.
 private def added : Option (List Pos) :=
   some [.off (.state 0) 1, .add (.state 1) (.arg 0), .state 2]
@@ -256,7 +256,7 @@ example : armTally 4294969444 (patch armTallyRaise 53 [0x81]) = none := by decid
 example : update 7 [] one
     (.step pointer (.step (.load (.read 0) 8)
       (.step (.store (.read 0) 8 (.add (.read 1) (.arg 6))) .ret))) {} =
-    some [(⟨8,0⟩, .add (.cell ⟨8,0⟩) (.arg 6)), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+    some [((.behind 8 0), .add (.cell (.behind 8 0)) (.arg 6)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- A sum with a value that was not followed is refused.
 example : update 7 [] one
     (.step pointer (.step (.load (.arg 6) 8)
@@ -316,9 +316,38 @@ example : Sep 4096 laid scope := ⟨by decide +kernel, by decide +kernel⟩
 -- They fail when both pointers hold one address.
 private def shared : Mem := fun a => if a = 4105 then 0x20 else if a = 4113 then 0x20 else 0
 example : ¬ Sep 4096 shared scope := fun h =>
-  absurd (h.cells ⟨8,0⟩ (by decide) ⟨16,0⟩ (by decide) (by decide)) (by decide +kernel)
+  absurd (h.cells (.behind 8 0) (by decide) (.behind 16 0) (by decide) (by decide)) (by decide +kernel)
 
 -- Memory: a stored word is read back, and a word eight bytes away is kept.
 example (m : Mem) (a v : W) : (m.write a 8 v).word a = v := Mem.word_write m a v
 example (m : Mem) (a v : W) : (m.write a 8 v).word (a + 8) = m.word (a + 8) :=
   Mem.word_write_apart m v ⟨by bv_omega, by bv_omega⟩
+
+/-! State in the receiver's own words beside a record: a count at 24
+in the receiver, and a record behind the pointer at 8. -/
+
+private def mixed : List Cell := [.direct 24, .behind 8 0]
+
+-- Count up in place: a load and a store of the receiver's own word.
+example : update 7 [] mixed
+    (.step (.load (.plus (.arg 7) 24) 8)
+      (.step (.store (.plus (.arg 7) 24) 8 (.plus (.read 0) 1)) .ret)) {} =
+    some [(.direct 24, .off (.cell (.direct 24)) 1), (.behind 8 0, .cell (.behind 8 0))] := by
+  decide
+-- Copy the receiver's word into the record.
+example : update 7 [] mixed
+    (.step (.load (.plus (.arg 7) 24) 8) (.step pointer (.step (.store (.read 1) 8 (.read 0)) .ret)))
+    {} = some [(.direct 24, .cell (.direct 24)), (.behind 8 0, .cell (.direct 24))] := by decide
+-- A store to a word of the receiver that is no state word is refused,
+-- and so is one to the pointer.
+example : update 7 [] mixed (.step (.store (.plus (.arg 7) 32) 8 (.lit 0)) .ret) {} = none := by
+  decide
+example : update 7 [] mixed (.step (.store (.plus (.arg 7) 8) 8 (.lit 0)) .ret) {} = none := by
+  decide
+-- The receiver's word and the record's word, by position.
+example : program 7 [] mixed [6]
+    (.step pointer (.step (.store (.read 0) 8 (.arg 6))
+      (.step (.store (.plus (.arg 7) 24) 8 (.lit 0)) .ret))) =
+    some [.lit 0, .arg 0] := by decide
+-- Separation for the two: the receiver at 4096 with its record at 8192.
+example : Sep 4096 laid mixed := ⟨by decide +kernel, by decide +kernel⟩

@@ -19,56 +19,93 @@ const CALLS: [&str; 4] = [
 ];
 const PANIC: &str = "lotus_root_panic";
 
-/// Signed state that sits in records behind the receiver's pointers.
+/// Signed state with a field in a record behind one of the receiver's
+/// pointers. The receiver's own signed words can sit beside it.
 pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
 }
 
-/// The record word of each signed field: the offset of the receiver's
-/// pointer to the record, and the offset of the word in the record. A
+/// Where a signed field is: a word of the receiver itself, or a word
+/// of a record behind one of the receiver's pointers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Cell {
+    Direct(usize),
+    Behind(usize, usize),
+}
+
+impl Cell {
+    fn lean(self) -> String {
+        match self {
+            Cell::Direct(o) => format!(".direct {o}"),
+            Cell::Behind(p, i) => format!(".behind {p} {i}"),
+        }
+    }
+
+    fn json(self) -> serde_json::Value {
+        match self {
+            Cell::Direct(o) => json!([o]),
+            Cell::Behind(p, i) => json!([p, i]),
+        }
+    }
+}
+
+/// The word of each signed field. A field of the receiver is one of
+/// its own words. A field of a record is the offset of the receiver's
+/// pointer to the record and the offset of the word in the record: a
 /// record is a flat row of `Int` fields in declaration order and the
-/// receiver holds one pointer to it, after its header word. The linked
-/// methods are checked against these offsets, so a method that keeps
-/// its records anywhere else is refused there.
+/// receiver holds one pointer to it. The receiver's words follow its
+/// header word in its physical order. The linked methods are checked
+/// against these offsets, so a method that keeps its state anywhere
+/// else is refused there.
 pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
-) -> Result<Vec<(usize, usize)>, String> {
+) -> Result<Vec<Cell>, String> {
     let layout = model
         .analyses
         .proof_bodies
         .layouts
         .get(name)
         .ok_or("missing receiver layout")?;
-    let mut rows = vec![];
-    for field in &machine.fields {
-        let (row, _) = field.split_once('.').ok_or_else(|| {
-            format!("`{name}` mixes scalar and record state, which has no linked proof yet")
-        })?;
-        rows.push(row);
-    }
-    let pointer = |row: &str| -> Result<usize, String> {
+    // The record each dotted field is in.
+    let rows = machine
+        .fields
+        .iter()
+        .map(|f| f.split_once('.').map(|(row, _)| row))
+        .collect::<Vec<_>>();
+    // The receiver's word for a parameter: a signed word of its own, or
+    // its pointer to a record.
+    let slot = |param: &str| -> Result<usize, String> {
         let mut cursor = 8usize;
         for (key, size) in layout {
             let n = match size {
                 Some(n) => *n as usize,
-                None if rows.contains(&key.as_str()) => 8,
-                None => return Err(format!("unsupported storage before {name}.{row}")),
+                None if rows.contains(&Some(key.as_str())) => 8,
+                None => return Err(format!("unsupported storage before {name}.{param}")),
             };
             cursor = cursor.next_multiple_of(n);
-            if key == row {
+            if key == param {
+                if n != 8 {
+                    return Err(format!("{name}.{param} is not a whole word"));
+                }
                 return Ok(cursor);
             }
             cursor += n;
         }
-        Err(format!("missing receiver field {name}.{row}"))
+        Err(format!("missing receiver field {name}.{param}"))
     };
-    rows.iter()
+    machine
+        .fields
+        .iter()
+        .zip(&rows)
         .enumerate()
-        .map(|(i, row)| {
-            let inner = rows[..i].iter().filter(|r| r == &row).count();
-            Ok((pointer(row)?, 8 * inner))
+        .map(|(i, (field, row))| match row {
+            Some(row) => {
+                let inner = rows[..i].iter().filter(|r| *r == &Some(*row)).count();
+                Ok(Cell::Behind(slot(row)?, 8 * inner))
+            }
+            None => Ok(Cell::Direct(slot(field)?)),
         })
         .collect()
 }
@@ -82,7 +119,7 @@ pub(super) fn emit(
     entries: &mut Vec<serde_json::Value>,
     l: usize,
     s: &StateMachine,
-    cells: &[(usize, usize)],
+    cells: &[Cell],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
     // The decoder, the register the receiver arrives in, the stack
@@ -111,14 +148,12 @@ pub(super) fn emit(
         }
     }
     let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
-    let scope = cells
-        .iter()
-        .map(|(p, i)| format!("⟨{p}, {i}⟩"))
-        .collect::<Vec<_>>();
+    let scope = cells.iter().map(|c| c.lean()).collect::<Vec<_>>();
+    let places = cells.iter().map(|c| c.json()).collect::<Vec<_>>();
     writeln!(
         text,
         "
-/-- The record words of `{name}`'s state, in field order. -/
+/-- The words of `{name}`'s state, in field order. -/
 def scope_l{l} : List HaleTrace.Cell := {}",
         lean_list(&scope)
     )
@@ -189,7 +224,7 @@ theorem commit_{k} :
         targets.insert(PANIC.to_owned(), panic);
         entries.push(json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
-            "fields":s.fields,"cells":cells,"registers":&registers[..arity],
+            "fields":s.fields,"cells":places,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
             "address":w.address,"offset":w.offset,"window":w.bytes.len(),
