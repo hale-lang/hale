@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, fmt::Write};
 /// same-receiver adapters. Keep its type separate from the leaf state.
 pub(super) struct Storage {
     fields: Vec<String>,
+    bounded: BTreeMap<String, (usize, usize)>,
     outer: Vec<String>,
     composed: bool,
     pub(super) contract: super::storage::Contract,
@@ -19,6 +20,7 @@ impl Storage {
     pub(super) fn leaf(id: usize, m: &super::Method) -> Self {
         Self {
             fields: m.fields.clone(),
+            bounded: m.bounded.clone(),
             outer: vec![],
             composed: false,
             contract: super::storage::Contract::new(id, m),
@@ -115,6 +117,18 @@ pub(super) fn emit(
                         Some(name) => format!("{name}.{f}"),
                         None => f.clone(),
                     }));
+                    let bounded = storage
+                        .bounded
+                        .iter()
+                        .map(|(path, (base, cap))| {
+                            let path = a
+                                .child
+                                .as_ref()
+                                .map_or_else(|| path.clone(), |child| format!("{child}.{path}"));
+                            (path, (base + a.frame.len(), *cap))
+                        })
+                        .collect();
+                    super::lists(&mut row, &bounded);
                     let outer = if a.child.is_some() {
                         a.frame.clone()
                     } else {
@@ -131,6 +145,7 @@ pub(super) fn emit(
                         *fid,
                         Storage {
                             fields,
+                            bounded,
                             outer,
                             composed: true,
                             contract: storage.contract.clone(),

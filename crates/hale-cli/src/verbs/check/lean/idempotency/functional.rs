@@ -117,6 +117,7 @@ pub(in crate::verbs::check::lean) fn emit(
             let name = &model.entities.functions[id].display;
             let mut row = json!({"function":id,"method":name,"fields":m.fields,"arguments":m.arguments,
                 "reply_fields":m.reply_fields,"theorem":format!("method_behavior_{id}")});
+            super::lists(&mut row, &m.bounded);
             writeln!(out, "\nnamespace Functional").unwrap();
             step(out, &format!("method_{id}"), m);
             match &m.program {

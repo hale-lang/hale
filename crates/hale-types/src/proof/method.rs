@@ -31,6 +31,7 @@ pub(super) fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Ter
     })
 }
 
+mod layout;
 mod outcome;
 
 /// These assertions stand on their own, even without a claims block.
@@ -73,20 +74,14 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     {
         return Err("needs a local, monomorphic method");
     }
-    let mut fields = vec![];
-    let mut scope = BTreeMap::new();
-    for m in &l.members {
-        if let LocusMember::Params(b) = m {
-            for p in &b.params {
-                if !matches!(p.ty, Some(TypeExpr::Primitive(PrimType::Int, _))) || p.serve.is_some()
-                {
-                    return Err("needs an Int receiver state");
-                }
-                scope.insert(format!("self.{}", p.name.name), Term::Arg(fields.len()));
-                fields.push(p.name.name.clone());
-            }
-        }
-    }
+    let (fields, bounded, mut scope) = layout::fields(sites, l, f)?;
+    let normalized;
+    let f = if fields.iter().any(|name| name.contains('.')) {
+        normalized = state::records::write_paths(f);
+        &normalized
+    } else {
+        f
+    };
     let mut arguments = vec![];
     for p in &f.params {
         if p.default.is_some() {
@@ -121,6 +116,18 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     let (rejections, body) = outcome::prefix(sites, l, f, stmts, &mut eval, &scope)?;
     let mut writes = Vec::new();
     for stmt in body {
+        if layout::write(
+            stmt,
+            &bounded,
+            fields.len(),
+            &mut eval,
+            &scope,
+            &mut slots,
+            &mut writes,
+            &mut fuel,
+        )? {
+            continue;
+        }
         if let Stmt::Let {
             name,
             value,
@@ -166,6 +173,7 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     slots.truncate(fields.len());
     Ok(Method {
         fields,
+        bounded,
         arguments,
         after: slots,
         reply,
@@ -206,7 +214,8 @@ fn search(m: &Method, n: usize) -> Result<Option<Vec<i64>>> {
             if !m.rejections.is_empty() && decide::follows(&goal, &[], n) {
                 continue;
             }
-            if let Some(xs) = decide::counterexample(&goal, n) {
+            if let Some(xs) = decide::counterexample(&goal, n).filter(|xs| layout::canonical(m, xs))
+            {
                 return Ok(Some(xs));
             }
             open = true;
@@ -272,7 +281,13 @@ impl Parameters {
                 return None;
             }
             // A method with a loop is outside this projection.
-            Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) | Term::Repeat(..) => return None,
+            Term::BitAnd(..)
+            | Term::BitOr(..)
+            | Term::BitXor(..)
+            | Term::Shl(..)
+            | Term::Shr(..)
+            | Term::BitNot(..)
+            | Term::Repeat(..) => return None,
         };
         if u8::try_from(value).is_ok() {
             return Some(value);

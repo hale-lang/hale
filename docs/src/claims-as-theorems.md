@@ -527,6 +527,14 @@ These results assume consecutive, serialized calls on the in-memory
 receiver. Durability and externally managed transactions need their
 own contracts.
 
+`tests/lean/verification/catalog.hl`
+uses the same projections for a parent with a bias and a repository
+containing metadata and two samples. `source.samples.count()` selects
+the live length and `old(source.samples.at(0) or 0)` selects the old
+first value or zero for an empty list. The proof checks the second
+sample and the record update separately. A method can repeatedly store
+the wrong second sample yet still preserve its first post-state on retry.
+
 ### Checking a handler through a seam
 
 In the same package, follow `method_projections` from `Panel::apply`

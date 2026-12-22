@@ -16,6 +16,14 @@ use std::fmt::Write;
 mod projection;
 mod storage;
 
+fn lists(row: &mut serde_json::Value, layout: &std::collections::BTreeMap<String, (usize, usize)>) {
+    if !layout.is_empty() {
+        row["lists"] = json!(layout.iter().map(|(path, (base, capacity))|
+            json!({"path":path,"count_slot":base,"capacity":capacity,"inactive":0})
+        ).collect::<Vec<_>>());
+    }
+}
+
 fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     let mut fields: Vec<_> = (0..n).map(item).collect();
     fields.push("()".into());
@@ -96,6 +104,7 @@ pub(super) fn emit(
             }
             Ok(m) => {
                 row["fields"] = json!(m.fields);
+                lists(&mut row, &m.bounded);
                 row["arguments"] = json!(m.arguments);
                 if !m.rejections.is_empty() {
                     row["failure_theorem"] = json!(format!("failure_preserves_{id}"));

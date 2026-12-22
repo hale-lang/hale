@@ -128,12 +128,15 @@ impl Body {
     }
 }
 
-/// One complete method step on a signed scalar receiver. Argument slots
+/// One complete method step on a projected receiver. Argument slots
 /// follow the receiver fields in the same order for the state and reply.
 #[derive(Clone, Debug)]
 pub struct Method {
     /// Receiver fields in declaration order.
     pub fields: Vec<String>,
+    /// Logical list paths with count slot and capacity. Live elements
+    /// follow the count. Outside the prefix the canonical value is zero.
+    pub bounded: std::collections::BTreeMap<String, (usize, usize)>,
     /// Explicit parameters in declaration order.
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.

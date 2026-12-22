@@ -118,6 +118,11 @@ pub(super) fn contract<'a>(
         }
     }
     let checked = |inputs: usize, post: Condition<usize>| {
+        let before: Vec<_> = (0..d).map(Term::Arg).collect();
+        let post = match super::state::bounded::valid(&m.bounded, &before) {
+            Some(valid) => Condition::Implies(valid.into(), post.into()),
+            None => post,
+        };
         let mut fuel = 16384usize;
         let outputs: Vec<_> = m.after.iter().chain(&m.reply).collect();
         let goal = post.bind(&mut |i| {
@@ -155,10 +160,15 @@ pub(super) fn contract<'a>(
         return Err(Invalid("shadowed method contract binder".into()));
     }
     let inputs = arity + binders.len();
+    let after: Vec<_> = (inputs..inputs + d).map(Term::Arg).collect();
     let goal = body.bind(&mut |r| {
         let arg = match r {
-            Reference::Count(..) | Reference::Element(..) => {
-                return Err(Missing("needs projected inline list storage".into()))
+            Reference::Count(path, old) | Reference::Element(path, old, _, _) => {
+                let index = match r {
+                    Reference::Element(_, _, i, k) => Some((*i, *k)),
+                    _ => None,
+                };
+                super::state::bounded::observe(&m.bounded, path, *old, index, true, &after)?
             }
             Reference::Reply(field) => {
                 let Some(i) = m

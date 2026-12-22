@@ -2419,6 +2419,24 @@ The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
 
+A receiver can combine signed words with owned flat records and
+`bounded[Int; N]` fields of capacity 1 to 16. Each list occupies a
+count and logical elements in order. Zero represents inactive elements.
+This convention gives a unique observation and does not assert physical
+erasure. `lists` identifies each path, count slot and capacity in the
+corresponding projection. The entry count must lie between zero and
+capacity, as reflected in the postcondition's premise.
+
+The list operations use the same update terms as `invariant` and
+`preserves`. A method captures all changed words of one operation
+before installing any of them. A failed discarded push or set has
+no effect. `clear` and `truncate` retire inaccessible elements. A
+repetition proof covers the stronger step over arbitrary input slots.
+A refutation must start with valid counts and the canonical inactive
+elements. Potential aliasing between a record argument and a receiver
+record, or an external list mutation, prevents this projection.
+Logical fields must correspond to separate runtime storage.
+
 For every projected method, including a refuted or unresolved retry,
 the package also states the sequential frame program. Each
 `HaleIR.Put` evaluates its right hand side in the preceding frame.

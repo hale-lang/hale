@@ -121,8 +121,20 @@ fn instantiate(a: Adapter, target: &Method) -> Step {
     for t in &a.after {
         outer.push(method::apply(t, &outer, &mut fuel)?);
     }
+    let bounded = target
+        .bounded
+        .iter()
+        .map(|(path, (base, cap))| {
+            let path = a
+                .child
+                .as_ref()
+                .map_or_else(|| path.clone(), |child| format!("{child}.{path}"));
+            (path, (base + a.offset, *cap))
+        })
+        .collect();
     Ok(Method {
         fields,
+        bounded,
         arguments: a.arguments.clone(),
         after,
         reply: vec![method::apply(&a.response, &outer, &mut fuel)?],

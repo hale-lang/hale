@@ -26,11 +26,20 @@ fn app(e: &Expr) -> Option<(&str, &[Expr])> {
 }
 
 fn record_field(e: &Expr) -> Result<String, &'static str> {
-    if let Expr::Field { receiver, name, .. } = e {
-        if let Expr::Ident(row) = receiver.as_ref() {
-            if row.name != "result" {
-                return Ok(format!("{}.{}", row.name, name.name));
-            }
+    let mut path = Vec::new();
+    let mut base = e;
+    while let Expr::Field { receiver, name, .. } = base {
+        if path.len() == 16 {
+            return Err("field path exceeds the projection depth");
+        }
+        path.push(name.name.as_str());
+        base = receiver;
+    }
+    if let Expr::Ident(row) = base {
+        if row.name != "result" {
+            path.push(row.name.as_str());
+            path.reverse();
+            return Ok(path.join("."));
         }
     }
     Err("expected a record field")
@@ -64,14 +73,10 @@ fn observation(e: &Expr, old: bool) -> Option<Reference> {
     let Expr::Field { receiver, name, .. } = callee.as_ref() else {
         return None;
     };
-    let Expr::Ident(field) = receiver.as_ref() else {
-        return None;
-    };
+    let field = record_field(receiver).ok()?;
     match (name.name.as_str(), args.as_slice(), fallback) {
-        ("count", [], None) => Some(Reference::Count(field.name.clone(), old)),
-        ("at" | "get", [i], Some(k)) => {
-            Some(Reference::Element(field.name.clone(), old, number(i)?, k))
-        }
+        ("count", [], None) => Some(Reference::Count(field, old)),
+        ("at" | "get", [i], Some(k)) => Some(Reference::Element(field, old, number(i)?, k)),
         _ => None,
     }
 }

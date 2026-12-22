@@ -1,0 +1,88 @@
+// A serialized write replaces a pair of samples and its metadata.
+// Native memory for dead list entries is not an observation.
+type Reading { id: Int `db:"id,key"`; units: Int; }
+type Error = enum { @not_found Missing, @conflict Taken };
+type Metadata { current: Int; id: Int; }
+
+@repo(Reading)
+locus Sensor {
+    params {
+        active: Int = 0;
+        metadata: Metadata = Metadata { id: 0, current: 0 };
+        samples: bounded[Int; 2];
+    }
+
+    @effects(is: { reads(Reading) })
+    fn get(id: Int) -> Reading fallible(Error) {
+        if self.active == 0 || id != self.metadata.id { fail Error::Missing; }
+        return Reading { id: id, units: self.metadata.current };
+    }
+
+    @effects(is: { creates(Reading) }) @idempotent
+    fn create(item: Reading) -> Reading fallible(Error) {
+        if self.active != 0 { fail Error::Taken; }
+        self.metadata.id = item.id;
+        self.metadata.current = item.units;
+        self.active = 1;
+        return item;
+    }
+
+    @effects(is: { writes(Reading) }) @idempotent
+    fn put(id: Int, item: Reading) -> Reading fallible(Error) {
+        if self.active == 0 || id != self.metadata.id || id != item.id { fail Error::Missing; }
+        self.metadata.current = item.units;
+        return item;
+    }
+
+    @effects(is: { deletes(Reading) }) @idempotent
+    fn remove(id: Int) fallible(Error) {
+        if self.active == 0 || id != self.metadata.id { fail Error::Missing; }
+        self.active = 0;
+        self.samples.clear();
+    }
+
+    @effects(is: { mutates(Reading) }) @idempotent
+    fn replace(v: Int) -> Int {
+        let prior = self.samples.at(0) or 0;
+        self.metadata.id = 9;
+        self.metadata.current = v;
+        self.active = 1;
+        self.samples.clear();
+        self.samples.push(v) or discard;
+        self.samples.push(v + 1) or discard;
+        return prior;
+    }
+}
+
+type Change { units: Int; }
+type Receipt { previous: Int; }
+
+locus Gauge {
+    params { bias: Int = 3; source: Sensor = Sensor { }; }
+    fn apply(change: Change) -> Receipt {
+        let n = change.units + self.bias;
+        let prior = self.source.replace(n);
+        return Receipt { previous: prior };
+    }
+}
+api Readings { rpc Gauge::apply; }
+
+group writes = { Gauge::apply };
+claims {
+    size: require ensures(all writes, source.samples.count() == 2);
+    first: require ensures(all writes, (source.samples.at(0) or 0) == change.units + bias);
+    next: require ensures(all writes, (source.samples.at(1) or 0) == change.units + bias + 1);
+    stored: require ensures(all writes, source.metadata.current == change.units + bias);
+    old_value: require ensures(all writes, result.previous == old(source.samples.at(0) or 0));
+    kept: require ensures(all writes, bias == old(bias));
+}
+fn main() {
+    let g = Gauge { };
+    let change = Change { units: 11 };
+    let a = g.apply(change);
+    let b = g.apply(change);
+    std::test::assert(a.previous == 0 && b.previous == 14, "previous");
+    std::test::assert(g.source.samples.count() == 2, "count");
+    std::test::assert((g.source.samples.at(1) or 0) == 15, "second");
+    std::test::assert(g.source.metadata.current == 14, "metadata");
+}

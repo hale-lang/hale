@@ -471,6 +471,70 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
 }
 
 #[test]
+fn retry_with_an_owned_record_and_a_bounded_list_tracks_the_whole_receiver() {
+    let dir = scratch("collection-retry");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/catalog.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = emit(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
+    let leaf = row(&m, "Sensor::replace");
+    let service = row(&m, "Gauge::apply");
+    assert_eq!(leaf["status"], "proved");
+    assert_eq!(service["status"], "proved");
+    assert_eq!(service["storage"]["operation"], leaf["function"]);
+    assert_eq!(service["storage"]["history"]["status"], "conditional");
+    assert_eq!(leaf["lists"][0]["count_slot"], 3);
+    assert_eq!(service["lists"][0]["count_slot"], 4);
+    assert_eq!(service["lists"][0]["path"], "source.samples");
+    assert_eq!(service["lists"][0]["capacity"], 2);
+    assert_eq!(service["preserved_fields"], serde_json::json!(["bias"]));
+
+    let changed = |from: &str, to: &str| {
+        let src = source.replace(from, to);
+        assert_ne!(src, source);
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "alt"], &dir);
+        assert_ne!(code, 0, "{out} {err}");
+        serde_json::from_slice::<Value>(&fs::read(dir.join("alt/MANIFEST.json")).unwrap()).unwrap()
+    };
+    // The returned value, two sample positions and record field are
+    // independent observations. Repetition need not detect a wrong value.
+    for (from, to, ordinal) in [
+        ("self.samples.push(v + 1)", "self.samples.push(v + 2)", 2),
+        (
+            "self.metadata.current = v;",
+            "self.metadata.current = v + 1;",
+            3,
+        ),
+        ("self.samples.at(0) or 0", "self.samples.at(1) or 0", 4),
+    ] {
+        let bad = changed(from, to);
+        assert_eq!(bad["not_emitted"].as_array().unwrap().len(), 1);
+        assert_eq!(bad["not_emitted"][0]["ordinal"], ordinal);
+        assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+        assert_eq!(row(&bad, "Gauge::apply")["status"], "proved");
+    }
+    // Append instead of replacing. A second success changes the count
+    // even though the metadata stabilizes immediately.
+    let bad = changed(
+        "self.samples.clear();\n        self.samples.push(v) or discard;",
+        "",
+    );
+    assert_eq!(row(&bad, "Sensor::replace")["status"], "refuted");
+    assert_eq!(row(&bad, "Gauge::apply")["status"], "unresolved");
+    assert_eq!(bad["term_proofs"], serde_json::json!([3, 4, 5]));
+    let bad = changed(
+        "let change = Change",
+        "g.source.samples.push(0) or discard;\n    let change = Change",
+    );
+    assert_eq!(row(&bad, "Sensor::replace")["status"], "assumed");
+    assert!(row(&bad, "Gauge::apply")["storage"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn adapters_preserve_the_frame_and_reject_extra_writes_calls_and_changed_inputs() {
     let dir = scratch("framed-request");
     let base = fs::read_to_string(repo().join("tests/lean/regressions/repetition.hl")).unwrap();

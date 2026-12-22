@@ -108,6 +108,18 @@ impl<'a> Sites<'a> {
         sites
     }
 
+    pub(super) fn list(&self, name: &str, elem: &TypeExpr, cap: usize, init: &ParamInit) -> Result<(), &'static str> {
+        if !matches!(elem, TypeExpr::Primitive(PrimType::Int, _))
+            || !matches!(init, ParamInit::Inferred)
+            || !(1..=16).contains(&cap)
+            || self.outside_lists.contains(name)
+            || self.outside_lists.contains("")
+        {
+            return Err("needs an unaliased empty bounded[Int; 1..16] field");
+        }
+        Ok(())
+    }
+
     pub fn sent_fields(&self, site: hale_syntax::Span) -> Option<BTreeMap<String, i64>> {
         let mut hits = self
             .sends
@@ -158,14 +170,7 @@ impl<'a> Sites<'a> {
                         }
                         if let Some(TypeExpr::Bounded { elem, cap, .. }) = &p.ty {
                             let name = &p.name.name;
-                            if !matches!(elem.as_ref(), TypeExpr::Primitive(PrimType::Int, _))
-                                || !matches!(p.init, ParamInit::Inferred)
-                                || !(1..=16).contains(cap)
-                                || self.outside_lists.contains(name.as_str())
-                                || self.outside_lists.contains("")
-                            {
-                                return Err("needs an unaliased empty bounded[Int; 1..16] field");
-                            }
+                            self.list(name, elem, *cap as usize, &p.init)?;
                             bounded.insert(name.clone(), (fields.len(), *cap as usize));
                             fields.push(format!("{name}.count()"));
                             fields.extend((0..*cap).map(|i| format!("{name}[{i}]")));
@@ -606,7 +611,7 @@ pub(super) fn laws<'a>(
                     Reference::Element(_, _, i, k) => Some((*i, *k)),
                     _ => None,
                 };
-                let term = bounded::observe(state, name, *old, index, two_state, values)?;
+                let term = bounded::observe(&state.bounded, name, *old, index, two_state, values)?;
                 fuel = fuel
                     .checked_sub(term.nodes())
                     .ok_or_else(|| Missing("list observation exceeds projection budget".into()))?;
@@ -647,13 +652,13 @@ pub(super) fn laws<'a>(
         }
     }
     let before: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
-    let validity = bounded::valid(state, &before).filter(|_| two_state);
+    let validity = bounded::valid(&state.bounded, &before).filter(|_| two_state);
     if let Some(p) = &validity {
         for init in &state.initial {
-            decide::check(name, fields.len(), bounded::valid(state, init).unwrap())?;
+            decide::check(name, fields.len(), bounded::valid(&state.bounded, init).unwrap())?;
         }
         for w in &state.writes {
-            let post = bounded::valid(state, &w.after).unwrap();
+            let post = bounded::valid(&state.bounded, &w.after).unwrap();
             let goal = Condition::Implies(p.clone().into(), post.into());
             if !decide::follows(&goal, &[], fields.len() + w.parameters) {
                 return Err(Missing(
