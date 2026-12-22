@@ -6,12 +6,12 @@ mod commands;
 mod record;
 #[path = "verification/session.rs"]
 mod session;
+#[path = "verification/wasm_session.rs"]
+mod wasm_session;
 #[path = "verification/setter.rs"]
 mod setter;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
-#[path = "verification/wasm_session.rs"]
-mod wasm_session;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
