@@ -784,42 +784,42 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 return 2;
             }
             let label = if em.idempotency.is_some() { "claim " } else { "" };
-            println!(
+            super::lean::status(format_args!(
                 "wrote the Lean package to {}: {} {label}theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
                 dir, em.theorems, em.not_emitted
-            );
+            ));
             if artifact.is_some() {
-                println!("Artifact.lean contains candidate byte proofs. --check-lean checks them against the supplied module.");
+                super::lean::status(format_args!("Artifact.lean contains candidate byte proofs. --check-lean checks them against the supplied module."));
             }
             match &em.derivation {
                 super::lean::Derivation::Off => {}
-                super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
+                super::lean::Derivation::Skipped(reason) => super::lean::status(format_args!("derivation not stated: {}", reason)),
                 super::lean::Derivation::Emitted { rows, mismatches, runs, runs_skipped } if mismatches.is_empty() => {
-                    println!(
+                    super::lean::status(format_args!(
                         "derivation stated over {} rows; `derivation_checked` is the kernel's to prove; {} graph theorem(s) read over the executions{}",
                         rows,
                         runs.len(),
                         if runs_skipped.is_empty() { String::new() } else { format!(", {} not ({})", runs_skipped.len(), runs_skipped[0].1) }
-                    )
+                    ))
                 }
                 super::lean::Derivation::Emitted { rows, mismatches, .. } => {
-                    println!(
+                    super::lean::status(format_args!(
                         "derivation stated over {} rows, and the compiler's own comparison finds {} mismatch(es) the kernel will refuse — a soundness bug in the derivation or the projection:",
                         rows,
                         mismatches.len()
-                    );
+                    ));
                     for m in mismatches {
-                        println!("  {}", m);
+                        super::lean::status(format_args!("  {}", m));
                     }
                 }
             }
             if let Some(summary) = &em.idempotency {
-                println!("Emitted model results for {summary}. Use `--check-lean` to check their roots.");
+                super::lean::status(format_args!("Emitted model results for {summary}. Use `--check-lean` to check their roots."));
             }
         }
         if let Some(dir) = &lean_check_dir {
             match super::lean::check_emission(&em, Path::new(dir)) {
-                Ok(()) => println!("ok: {} is a fresh emission of `{}`", dir, target.display()),
+                Ok(()) => super::lean::status(format_args!("ok: {} is a fresh emission of `{}`", dir, target.display())),
                 Err(problems) => {
                     eprintln!(
                         "--lean-check: {} is not a fresh emission of `{}` — a generated package is regenerated, never edited:",
