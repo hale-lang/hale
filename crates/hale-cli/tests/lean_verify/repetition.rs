@@ -196,6 +196,33 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
         );
         assert_eq!(code, 0, "{out} {err}");
         let package = dir.join("pkg");
+        // Change only the manifest. The leaf is an earlier proof and
+        // reachable from the caller, but it is not its direct dependency.
+        let path = package.join("MANIFEST.json");
+        let original = fs::read(&path).unwrap();
+        let mut bypass = m.clone();
+        let rows = bypass["idempotency"].as_array_mut().unwrap();
+        let caller = rows
+            .iter_mut()
+            .find(|r| r["function"] == apply["function"])
+            .unwrap();
+        caller["callee"] = install["function"].clone();
+        fs::write(&path, serde_json::to_vec(&bypass).unwrap()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "audit",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("direct callee mismatch"), "{err}");
+        assert!(!dir.join("audit/coverage.json").exists());
+        fs::write(path, original).unwrap();
         let proofs = fs::read_to_string(package.join("Proofs.lean")).unwrap();
         let edge = format!(
             "⟨.calls, {}, {}, none⟩",

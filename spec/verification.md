@@ -2245,7 +2245,10 @@ callee, child field or same receiver, state paths, argument paths,
 reply field when present, and preserved outer fields. Each theorem
 checks its call edge in the projected slice or in `full.edges` when
 the derivation is present. The dependency audit requires the callee's
-proof first. The checked body, its projection and the mapping of
+proof first. Before folding imports, it also compares each reported
+callee with the direct method theorem dependency in the Lean proof
+body. A transitively reachable method cannot stand in for that callee.
+The checked body, its projection and the mapping of
 logical fields to runtime storage remain inputs. Neither a linked
 dispatch proof nor an external commit follows from the model.
 

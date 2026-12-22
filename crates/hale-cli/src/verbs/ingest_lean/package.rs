@@ -1,7 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
-use super::{lake, project, sha, DUMP, USAGE};
+use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -286,6 +286,36 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     Ok((roots, summary))
 }
 
+/// A manifest is outside Lean's kernel. Compare the immediate proof
+/// constants before walking dependencies or folding imported modules.
+/// The transitive cone of a caller can contain several valid leaves.
+fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    let Some(methods) = m["idempotency"].as_array() else {
+        return Ok(());
+    };
+    for method in methods {
+        let Some(name) = method["theorem"].as_str() else {
+            continue;
+        };
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        let expected = if method["source"] == "composition" {
+            Some(format!("idempotent_{}", method["callee"]))
+        } else {
+            None
+        };
+        let direct = proof.proof_uses.iter().filter(|dep| {
+            dep.strip_prefix("idempotent_")
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        });
+        if !direct.eq(expected.iter()) || method.get("callee").is_some() != expected.is_some() {
+            return Err(format!("direct callee mismatch for {name}"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let (dir, artifact, out) = match args {
         [dir, flag, out] if flag == "-o" => (dir, None, out),
@@ -338,12 +368,10 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     {
         return Err("could not extract all manifest theorem roots".into());
     }
-    let (src, mut coverage) = project(
-        &fs::read_to_string(dump).map_err(io)?,
-        &roots,
-        "package",
-        fold,
-    )?;
+    let input = fs::read_to_string(dump).map_err(io)?;
+    let rows = declarations(&input)?;
+    check_callees(&manifest, &rows)?;
+    let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
         coverage["reachable_symbols"],coverage["flagged"].as_array().unwrap().len());
