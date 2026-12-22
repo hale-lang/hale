@@ -2211,6 +2211,47 @@ the package, including counterexamples. Emission alone gives no kernel
 result. The source projection, exclusive access during the calls and
 the correspondence to runtime storage remain trusted.
 
+### Repetition through a method or callable seam
+
+The application model follows incoming method calls from annotated
+repository operations. It intersects the checked declaration at the
+call expression with the direct call relation. A callable seam has
+ordinary methods after expansion. Each hop must have one direct call,
+no loop or hidden default, and a complete pure projection for the
+remaining bindings, arguments and reply. An unused binding still
+executes. A failed hop leaves its dependent callers unresolved, without
+changing the evidence for its callee.
+
+A call on the same receiver can transform inputs and replies without
+reading receiver storage. A child call can also read the parent's
+other `Int` fields. Those fields form a frame, and the child supplies
+the rest of the state. An adapter takes explicit signed words or
+flat records of required signed words. Its callee takes words and
+returns one word. The adapter returns a word or a one-field record.
+The input to the callee cannot depend on mutable child storage.
+These conditions are sufficient for composition, not necessary.
+
+`HaleIR.eval` evaluates the adapters. The emitted step applies the
+selected callee's definition once, keeps its entire resulting state
+and adapts its reply. `HaleCore.Retry.throughChild_repeat` and
+`throughSelf_repeat` lift the callee's repetition theorem. With a
+nonempty parent frame the result also proves `HaleCore.Retry.frames`
+for every invocation. The frame result applies to that step only.
+It does not constrain unrelated methods of the parent.
+
+In the `idempotency` inventory a row with `source` equal to
+`composition` identifies a caller. Successful rows name the resolved
+callee, child field or same receiver, state paths, argument paths,
+reply field when present, and preserved outer fields. Each theorem
+checks its call edge in the projected slice or in `full.edges` when
+the derivation is present. The dependency audit requires the callee's
+proof first. Before folding imports, it also compares each reported
+callee with the direct method theorem dependency in the Lean proof
+body. A transitively reachable method cannot stand in for that callee.
+The checked body, its projection and the mapping of
+logical fields to runtime storage remain inputs. Neither a linked
+dispatch proof nor an external commit follows from the model.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
