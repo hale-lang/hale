@@ -2428,6 +2428,14 @@ pub fn expand(
     }
 
     // ---- GH #2534: each instance of a holder held more than once, its number and path ----
+    // (a literal may build it by an import's path or a local alias)
+    let renames: Vec<(Vec<String>, String)> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        let mut r = renames.to_vec();
+        r.extend(locus_aliases(&ro));
+        r
+    };
+    let renames = renames.as_slice();
     for (i, plan) in plans.iter().enumerate() {
         let id = i as i64 + 1;
         let Some(fields) = instanced.get(&plan.site.serving) else { continue };
@@ -2893,6 +2901,8 @@ pub(crate) fn instanced_holders(programs: &[&Program], renames: &[(Vec<String>, 
             }
         }
     }
+    let mut renames: Vec<(Vec<String>, String)> = renames.to_vec();
+    renames.extend(locus_aliases(programs));
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for p in programs {
         for d in p.items.iter() {
@@ -3029,6 +3039,26 @@ fn find_locus_mut<'a>(items: &'a mut [TopDecl], name: &str) -> Option<&'a mut Lo
 
 /// Write `key_param: key` into the literal that builds `self.<field>`: the
 /// param's own, and the right-hand side of each `self.<field> = T { … }`.
+/// GH #2534 (#2589 review): the program's own aliases of a locus (`type
+/// LiveServer = Server;`), as renames: a literal may build a locus by an
+/// alias, and the passes that number an instance run before the aliases are
+/// resolved.
+pub(crate) fn locus_aliases(programs: &[&Program]) -> Vec<(Vec<String>, String)> {
+    let mut out = Vec::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Type(t) = d else { continue };
+            if let hale_syntax::ast::TypeDeclBody::Alias(TypeExpr::Named { path, generic_args, .. }) = &t.body {
+                if generic_args.is_empty() {
+                    let to = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+                    out.push((vec![t.name.name.clone()], to));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Whether a literal's path names the locus declared `name`: as written
 /// (`Server`), or through an import's rename (`pq::Server`, whose
 /// declaration a merged program names by its mangled name).

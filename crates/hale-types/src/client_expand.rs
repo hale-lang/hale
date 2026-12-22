@@ -911,6 +911,14 @@ fn is_address_ty(te: &TypeExpr) -> bool {
 /// address may be is then a literal the check follows (`intra_rings`).
 fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
     use std::collections::BTreeMap;
+    // a locus built or typed by a local alias, as by an import's path
+    let renames: Vec<(Vec<String>, String)> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        let mut r = renames.to_vec();
+        r.extend(crate::rpc_expand::locus_aliases(&ro));
+        r
+    };
+    let renames = renames.as_slice();
     // GH #2534: a holder the main locus holds more than once: each
     // instance's exposure is named by its path (`live.stored`)
     let instanced = {
