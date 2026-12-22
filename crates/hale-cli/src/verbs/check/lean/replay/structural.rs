@@ -58,6 +58,47 @@ fn term(v: &Value) -> String {
     }
 }
 
+// Size counts nonterminal constructors, irrespective of payload.
+// The helper is selected in discovery, independently of this replay.
+fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
+    let Some(c) = &p.capacity else { return };
+    let k = c.result;
+    let f = c.limiter;
+    let reference = p.spec.1;
+    let t = c.input;
+    writeln!(out, "namespace {ns}\ndef span : D{k} → Nat").unwrap();
+    for (tag, tail) in c.tails.iter().enumerate() {
+        let args = (0..p.program.families[k].variants[tag].1.len())
+            .map(|j| if *tail == Some(j) { " rest" } else { " _" })
+            .collect::<String>();
+        let rhs = if tail.is_some() { "span rest + 1" } else { "0" };
+        writeln!(out, "  | .c{tag}{args} => {rhs}").unwrap();
+    }
+    let family = p.family;
+    writeln!(
+        out,
+        "theorem consumes (xs : D{t}) (n : BitVec 64) :
+    span (f{f} xs n) ≤ n.toNat := by
+  induction xs generalizing n <;> simp only [f{f}]
+  all_goals repeat' split
+  all_goals try simp only [span]
+  all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
+theorem referenceBound (xs : D{family}) (n : BitVec 64) :
+    span (entry{reference} (xs, n)) ≤ n.toNat := by
+  unfold entry{reference}
+  exact consumes _ n
+end {ns}"
+    )
+    .unwrap();
+    let mut goal = format!("(∀ xs n, {ns}.span ({ns}.entry{reference} (xs, n)) ≤ n.toNat)");
+    let mut proof = format!("{ns}.referenceBound");
+    for (_, i, _) in p.entries.iter().rev() {
+        goal = format!("(∀ xs n, {ns}.span ({ns}.entry{i} (xs, n)) ≤ n.toNat) ∧ {goal}");
+        proof = format!("And.intro (fun xs n => by rw [{ns}.returns_{i} (xs, n) trivial]; exact {ns}.referenceBound xs n) ({proof})");
+    }
+    writeln!(out, "theorem c_{ordinal}_capacity : {goal} := {proof}").unwrap();
+}
+
 pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
@@ -127,8 +168,82 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         .map(|i| format!("f{i}"))
         .collect::<Vec<_>>()
         .join(", ");
+    // The recursive argument of a consumer can be conditional. Keep
+    // the rewrite at that argument only. Splitting arbitrary parameters
+    // would duplicate unrelated state on both branches.
+    let mut cases = Vec::new();
+    let mut branches = String::new();
+    for &i in &p.order {
+        let f = &p.program.functions[i];
+        if !matches!(f.equations, Ok(Equations::Cases(_))) {
+            continue;
+        }
+        let ty = sort(f.inputs[0]);
+        let vars = f
+            .inputs
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
+            .collect::<String>();
+        let args = (1..f.inputs.len())
+            .map(|j| format!(" x{j}"))
+            .collect::<String>();
+        writeln!(
+            out,
+            "private theorem branch_{i} (p : Prop) [Decidable p] (a b : {ty}){vars} :
+    f{i} (if p then a else b){args} = (if p then f{i} a{args} else f{i} b{args}) := by
+  split <;> rfl"
+        )
+        .unwrap();
+        cases.push(format!("f{i}"));
+        write!(branches, ", branch_{i}").unwrap();
+    }
     let family = p.family;
     let (spec_id, reference) = p.spec;
+    let arity = p.program.functions[reference].inputs.len();
+    let mut domain = format!("{ns}.D{family}");
+    let mut intro = "intro x0 _".to_string();
+    let run = |i: usize| {
+        if arity == 1 {
+            format!("f{i}")
+        } else {
+            format!("entry{i}")
+        }
+    };
+    if arity > 1 {
+        // The observation compares functions on the same product. The
+        // structural equations stay curried for induction on the tree.
+        let fields = std::iter::once(format!("D{family}"))
+            .chain((1..arity).map(|_| "BitVec 64".to_string()))
+            .collect::<Vec<_>>();
+        domain = format!("({ns}.{})", fields.join(" × "));
+        let vars = (0..arity).map(|j| format!("x{j}")).collect::<Vec<_>>();
+        intro = format!("rintro ⟨{}⟩ _", vars.join(", "));
+        for i in std::iter::once(reference)
+            .chain(p.entries.iter().map(|(_, i, _)| *i))
+            .collect::<BTreeSet<_>>()
+        {
+            writeln!(
+                out,
+                "def entry{i} : {} → {}\n  | ⟨{}⟩ => f{i} {}",
+                fields.join(" × "),
+                sort(p.program.functions[i].result),
+                vars.join(", "),
+                vars.join(" ")
+            )
+            .unwrap();
+        }
+    }
+    // Move the consumer through guards before simplifying the guard
+    // expressions. Unfolding a helper can otherwise change the Decidable
+    // instance visible to the rewrite matcher.
+    let stage = if arity > 1 && !cases.is_empty() {
+        format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
+    } else {
+        String::new()
+    };
+    let spec_run = run(reference);
     let (relation, result) = match p.program.functions[reference].result {
         Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
         Sort::Data(k) => ("SameResult", format!("{ns}.D{k}")),
@@ -162,7 +277,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             writeln!(out,"theorem {name}{bind} : {lhs} {relation} {rhs} := by
   have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := {proof} (by decide +kernel)
   exact h (fun i => ([{env}] : List (BitVec 64)).get i)").unwrap();
-            rules.push(name);
+            rules.push((law.left.nodes(), name));
         }
         // First expose the case equations. Then try the whole word
         // before its children. A route for a payload may otherwise
@@ -171,12 +286,19 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         let route = if rules.is_empty() {
             String::new()
         } else {
-            let first = rules
-                .iter()
-                .map(|r| format!("↓{r}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("\n  all_goals simp only [{first}, {guards}, *] <;> try rfl")
+            // The generic mask of x also matches a mask of a shift.
+            // Try structurally larger routes first, in separate passes.
+            rules.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+            let mut passes = String::new();
+            for group in rules.chunk_by(|a, b| a.0 == b.0) {
+                let first = group
+                    .iter()
+                    .map(|(_, r)| format!("↓{r}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(passes, "\n  all_goals try simp only [{first}, {guards}, *]").unwrap();
+            }
+            format!("{passes}\n  all_goals try rfl")
         };
 
         let vars = lemma
@@ -201,22 +323,29 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             )
         };
         let (left, right) = (term(&lemma.left), term(&lemma.right));
-        let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}");
+        let target = run(*i);
+        let extra = if arity > 1 {
+            format!(", {target}, {spec_run}")
+        } else {
+            String::new()
+        };
+        let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
         writeln!(
             out,
             "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general} <;> simp only [{defs}, *] <;> try rfl{route}
-theorem returns_{i} : HaleIR.{relation} f{i} f{reference} := by
-  intro x0 _
-  simpa only [{defs}] using induction_{i} x0{args}"
+  induction x0{general}{stage} <;> simp only [{defs}, *] <;> try rfl{route}
+theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
+  {intro}
+  simpa only [{defs}{extra}] using induction_{i} x0{args}"
         )
         .unwrap();
     }
     writeln!(out, "end {ns}\n").unwrap();
+    capacity(out, n, p, &ns);
     let entries = p
         .entries
         .iter()
-        .map(|(id, i, _)| format!("⟨{}, {ns}.f{i}⟩", id.index()))
+        .map(|(id, i, _)| format!("⟨{}, {ns}.{}⟩", id.index(), run(*i)))
         .collect::<Vec<_>>()
         .join(", ");
     let agree = p
@@ -227,7 +356,7 @@ theorem returns_{i} : HaleIR.{relation} f{i} f{reference} := by
             format!("And.intro {ns}.returns_{i} ({rest})")
         });
     let goal = format!(
-        "(@HaleIR.ReturnsLike {ns}.D{family} {result} model {} ⟨{}, {ns}.f{reference}⟩ [{entries}])",
+        "(@HaleIR.ReturnsLike {domain} {result} model {} ⟨{}, {ns}.{spec_run}⟩ [{entries}])",
         p.group.index(),
         spec_id.index()
     );

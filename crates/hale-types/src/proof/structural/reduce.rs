@@ -161,6 +161,28 @@ fn reduce(
     let body = match f.equations.as_ref().map_err(|e| *e)? {
         Equations::Return(body) => bind(body, &args, fuel)?,
         Equations::Cases(cases) => {
+            // A consumer can inspect the result of a conditional
+            // producer. Distribute only the first (matched) argument.
+            if matches!(args.first(), Some(IfEqual(..))) {
+                let mut tail = args.into_iter();
+                let Some(IfEqual(test, yes, no)) = tail.next() else {
+                    unreachable!()
+                };
+                let mut left = vec![*yes];
+                let mut right = vec![*no];
+                for arg in tail {
+                    spend(fuel, size(&arg))?;
+                    left.push(arg.clone());
+                    right.push(arg);
+                }
+                return reduce(
+                    ir,
+                    IfEqual(test, Apply(index, left).into(), Apply(index, right).into()),
+                    hyp,
+                    d,
+                    fuel,
+                );
+            }
             let Some(Construct(_, tag, fields)) = args.first() else {
                 let residual = Apply(index, args);
                 if let Some(h) = hyp {
@@ -329,7 +351,7 @@ fn has_input(v: &Value) -> bool {
 // to the induction input. Keep the closed terms to specialize the lemma.
 fn abstract_context(ir: &Program, v: &Value, params: &mut Vec<(Sort, Value)>) -> Checked<Value> {
     match v {
-        Slot(0) => Ok(Slot(0)),
+        Slot(i) => Ok(Slot(*i)),
         Apply(f, xs) => {
             let mut terms = vec![];
             for (x, t) in xs.iter().zip(&ir.functions[*f].inputs) {
@@ -383,13 +405,17 @@ pub(super) fn discover(
     dependencies: &[usize],
 ) -> Checked<Lemma> {
     let mut fuel = 131072;
-    let call = Apply(target, vec![Slot(0)]);
-    let reference = Apply(spec, vec![Slot(0)]);
+    // Keep all user inputs arbitrary. Additional call arguments may
+    // be generalized later but can never stand for a public input.
+    let arity = ir.functions[spec].inputs.len();
+    let public: Vec<_> = (1..arity).map(|i| (Sort::Word, Slot(i))).collect();
+    let call = Apply(target, (0..arity).map(Slot).collect());
+    let reference = Apply(spec, (0..arity).map(Slot).collect());
     let mut direct = Lemma {
         bits: vec![],
         left: call.clone(),
         right: reference.clone(),
-        params: vec![],
+        params: public.clone(),
     };
     if induct(ir, family, &mut direct, &mut fuel)? {
         return Ok(direct);
@@ -398,7 +424,7 @@ pub(super) fn discover(
     let mut unfolded = Lemma {
         left: normal.clone(),
         right: reduce(ir, reference.clone(), None, 96, &mut fuel)?,
-        params: vec![],
+        params: public.clone(),
         bits: vec![],
     };
     // Wrappers over a producer and a consumer must recur on the
@@ -409,10 +435,10 @@ pub(super) fn discover(
     // Two traversals can carry additional state. Generalize corresponding
     // arguments independently, even if several start with the same value.
     // The induction hypothesis still has to match on each recursive call.
-    let mut params = vec![];
+    let mut params = public.clone();
     let left = abstract_context(ir, &normal, &mut params)?;
-    if !params.is_empty() {
-        let mut other = vec![];
+    if params.len() > public.len() {
+        let mut other = public.clone();
         if let Ok(right) = abstract_context(ir, &unfolded.right, &mut other) {
             if params == other {
                 let mut shared = Lemma {
@@ -431,8 +457,8 @@ pub(super) fn discover(
     // advance it together. Try sharing equal runs of closed arguments
     // while keeping all other arguments fixed. Equal seeds only propose
     // a relation. Every constructor must reestablish the shared slots.
-    for len in (1..=params.len() / 2).rev() {
-        for i in 0..=params.len() - 2 * len {
+    for len in (1..=(params.len() - public.len()) / 2).rev() {
+        for i in public.len()..=params.len() - 2 * len {
             for j in (i + len..=params.len() - len).rev() {
                 spend(&mut fuel, 1)?;
                 let shared = &params[i..i + len];
@@ -442,14 +468,14 @@ pub(super) fn discover(
                 let mut slots = vec![Slot(0)];
                 slots.extend(params.iter().map(|(_, v)| v.clone()));
                 for k in 0..len {
-                    slots[i + k + 1] = Slot(k + 1);
-                    slots[j + k + 1] = Slot(k + 1);
+                    slots[i + k + 1] = Slot(arity + k);
+                    slots[j + k + 1] = Slot(arity + k);
                 }
                 let mut candidate = Lemma {
                     bits: vec![],
                     left: bind(&left, &slots, &mut fuel)?,
                     right: unfolded.right.clone(),
-                    params: shared.to_vec(),
+                    params: public.iter().chain(shared).cloned().collect(),
                 };
                 if induct(ir, family, &mut candidate, &mut fuel)? {
                     return Ok(candidate);
@@ -460,7 +486,7 @@ pub(super) fn discover(
     if ir.functions[spec].result != Sort::Word {
         return Err("induction did not establish the complete returned value");
     }
-    if params.is_empty() {
+    if params.is_empty() || !public.is_empty() {
         return Err("induction does not establish all constructor cases");
     }
     if let [(Sort::Word, init)] = params.as_slice() {
@@ -566,9 +592,11 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         }
         render(ir, v)
     };
-    let mut run = |f, v: &Value| {
-        let value = reduce(ir, Apply(f, vec![v.clone()]), None, 96, &mut fuel).ok()?;
-        Some(value)
+    let arity = ir.functions[spec].inputs.len();
+    let mut run = |f, v: &Value, n| {
+        let mut args = vec![Lit(n); arity];
+        args[0] = v.clone();
+        reduce(ir, Apply(f, args), None, 96, &mut fuel).ok()
     };
     // Sample a second layer as well. A function dropping the tail of
     // a list can agree on every tree of depth one. Cap each frontier
@@ -590,16 +618,20 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
                     })
                     .collect();
                 let input = Construct(family, tag, args);
-                let (a, b) = (run(actual, &input)?, run(spec, &input)?);
-                if a != b {
-                    return Some(format!(
-                        "on {} `{}` returns {}, `{}` returns {}",
-                        display(&input),
-                        ir.functions[actual].name,
-                        display(&a),
-                        ir.functions[spec].name,
-                        display(&b)
-                    ));
+                let samples: &[i64] = if arity == 1 { &[0] } else { &[0, 1, -1] };
+                for &n in samples {
+                    let (a, b) = (run(actual, &input, n)?, run(spec, &input, n)?);
+                    if a != b {
+                        let tail = format!(", {n}").repeat(arity - 1);
+                        return Some(format!(
+                            "on {}{tail} `{}` returns {}, `{}` returns {}",
+                            display(&input),
+                            ir.functions[actual].name,
+                            display(&a),
+                            ir.functions[spec].name,
+                            display(&b)
+                        ));
+                    }
                 }
                 if fields.iter().any(|t| matches!(t, Sort::Data(_))) && next.len() < 32 {
                     next.push(input);

@@ -310,6 +310,22 @@ byte. These are interoperability tests. The proofs quantify over every
 finite payload in the constructor model. They leave fixed and dynamic
 Huffman coding, physical buffers and target execution open.
 
+The bounded reader in the same example accepts an output capacity
+as its second argument. The reference limits the result after decoding.
+The streaming version checks space before emitting each byte, so it
+can stop early. Both must return the same prefix and status on **every**
+input, including malformed or incomplete streams. A failure before the
+next payload byte takes precedence over a full buffer. The final checksum
+is still checked when the last payload byte uses the last slot.
+
+The generated `c_2_capacity` also proves that neither result contains
+more elements than the unsigned slot count. A slot holds one byte here.
+The measurement log in `crates/hale-cli/tests/fixtures/measurements`
+instead counts emitted readings and skips resets. A shared mistake in
+the two implementations can leave equality intact while losing this
+independent length bound. Physical allocation and stores require
+separate evidence.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

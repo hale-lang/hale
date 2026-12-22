@@ -158,6 +158,20 @@ def SameResult {I O : Type} (a b : I → O) : Prop :=
 /-- The special case of one signed word, for all inputs. -/
 def SameWord {I : Type} (a b : I → BitVec 64) : Prop := SameResult a b
 
+/-- Emitting an element is safe only when the remaining word is
+nonzero. The inequality is on natural counts, so wrapping a subtraction
+cannot supply a size bound. -/
+theorem boundStep {n : BitVec 64} {k : Nat} (pos : n ≠ 0#64)
+    (tail : k ≤ (n - 1#64).toNat) : k + 1 ≤ n.toNat := by
+  have nz : n.toNat ≠ 0 := by simpa [BitVec.toNat_eq] using pos
+  have h : 1#64 ≤ n := by
+    rw [BitVec.le_def]
+    change 1 ≤ n.toNat
+    omega
+  rw [BitVec.toNat_sub_of_le h] at tail
+  change k ≤ n.toNat - 1 at tail
+  omega
+
 theorem SameWord.at_input {I : Type} {a b : I → BitVec 64}
     (h : SameWord a b) (x : I) : a x = b x := h x True.intro
 

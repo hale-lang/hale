@@ -3226,6 +3226,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let mut sequence_bounds = Vec::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3263,6 +3264,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
+                    if evidence.iter().any(|e| matches!(e, hale_types::proof::Evidence::Structural(p) if p.capacity.is_some())) {
+                        sequence_bounds.push(serde_json::json!({
+                            "ordinal": row.ordinal, "theorem": format!("c_{}_capacity", row.ordinal),
+                            "argument": 1, "unit": "nonterminal_constructor", "interpretation": "unsigned"
+                        }));
+                    }
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3897,6 +3904,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !sequence_bounds.is_empty() {
+        extra.push_str(&format!("  \"sequence_bounds\": {},\n", serde_json::json!(sequence_bounds)));
     }
     if has_terms {
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();

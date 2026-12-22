@@ -38,6 +38,101 @@ pub struct Proof<'a> {
     pub spec: (FunctionId, usize),
     pub entries: Vec<(FunctionId, usize, Lemma)>,
     pub order: Vec<usize>,
+    pub capacity: Option<Capacity>,
+}
+
+/// A position in the result type contributing one element to its
+/// length, or a terminal constructor carrying no tail. Only linear
+/// result families have this sequence interpretation.
+#[derive(Debug)]
+pub struct Capacity {
+    pub limiter: usize,
+    pub input: usize,
+    pub result: usize,
+    pub tails: Vec<Option<usize>>,
+}
+
+impl Capacity {
+    pub(super) fn discover(ir: &Program, reference: usize) -> Option<Self> {
+        let f = &ir.functions[reference];
+        let [Sort::Data(_), Sort::Word] = f.inputs[..] else {
+            return None;
+        };
+        let Sort::Data(result) = f.result else {
+            return None;
+        };
+        // A specification may bound the output of another traversal.
+        // The traversal itself need not have any size invariant.
+        let limiter = match f.equations.as_ref().ok()? {
+            Equations::Cases(_) => reference,
+            Equations::Return(Value::Apply(g, args))
+                if matches!(args.as_slice(), [_, Value::Slot(1)]) =>
+            {
+                *g
+            }
+            _ => return None,
+        };
+        let g = &ir.functions[limiter];
+        let [Sort::Data(input), Sort::Word] = g.inputs[..] else {
+            return None;
+        };
+        let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
+            return None;
+        };
+        let mut tails = Vec::new();
+        for (_, fields) in &ir.families[result].variants {
+            let mut more = fields
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| **t == Sort::Data(result))
+                .map(|(i, _)| i);
+            tails.push(more.next());
+            if more.next().is_some() {
+                return None;
+            }
+        }
+        let c = Self {
+            limiter,
+            input,
+            result,
+            tails,
+        };
+        let mut spends = false;
+        for v in rows {
+            if !c.bound(v, false, &mut spends) {
+                return None;
+            }
+        }
+        spends.then_some(c)
+    }
+
+    // A recursive emission needs an available slot and must pass one
+    // less to a child. Traversing without emitting may reuse the budget.
+    fn bound(&self, v: &Value, positive: bool, spends: &mut bool) -> bool {
+        use Value::*;
+        match v {
+            IfEqual(test, yes, no) => {
+                let check = matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
+                self.bound(yes, positive, spends) && self.bound(no, positive || check, spends)
+            }
+            Apply(i, args) => *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1)]),
+            Construct(t, k, fields) if *t == self.result => {
+                let Some(index) = self.tails[*k] else {
+                    return true;
+                };
+                let Apply(i, args) = &fields[index] else {
+                    return false;
+                };
+                if !positive || *i != self.limiter {
+                    return false;
+                }
+                *spends = true;
+                matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y)]
+                    if **x == Slot(1) && **y == Lit(1))
+            }
+            _ => false,
+        }
+    }
 }
 
 fn callees(v: &Value, out: &mut BTreeSet<usize>) {
@@ -111,9 +206,12 @@ pub(super) fn try_refinement<'a>(
     };
     let spec = key(reference)?;
     let decl = &ir.functions[spec];
-    let [Sort::Data(family)] = &decl.inputs[..] else {
+    let [Sort::Data(family), rest @ ..] = &decl.inputs[..] else {
         return None;
     };
+    if !rest.iter().all(|t| *t == Sort::Word) {
+        return None;
+    }
     let mut proof = Proof {
         program: ir,
         family: *family,
@@ -121,6 +219,7 @@ pub(super) fn try_refinement<'a>(
         spec: (reference, spec),
         entries: vec![],
         order: vec![],
+        capacity: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -152,6 +251,7 @@ pub(super) fn try_refinement<'a>(
             })?;
             proof.entries.push((id, f, lemma));
         }
+        proof.capacity = Capacity::discover(ir, spec);
         Ok(Evidence::Structural(Box::new(proof)))
     })())
 }

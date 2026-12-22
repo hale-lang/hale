@@ -244,8 +244,9 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
     let dir = scratch("stored-stream");
     let source = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let proof = check(&dir, &source);
-    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 2);
-    assert_eq!(proof.matches("induction x0 generalizing x1 x2").count(), 2);
+    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
+    assert_eq!(proof.matches("induction x0 generalizing x1 x2").count(), 3);
+    assert!(proof.contains("theorem c_2_capacity"));
     assert!(proof.contains("HaleIR.Bits.different 0"));
     assert!(proof.contains("BitVec.srem"));
     if let Some(lake) = lake() {
@@ -266,15 +267,32 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
             "blocks(xs, 1, 0, 1)",
             "blocks(xs, 1, 0, 0)",
             "violated",
-            vec![1],
+            vec![1, 2],
         ),
         (
             "blocks(xs, 1, 0, 0)",
             "blocks(xs, 1, 1, 0)",
             "violated",
-            vec![0],
+            vec![0, 2],
         ),
-        ("put(254, put(255,", "put(253, put(255,", "violated", vec![]),
+        (
+            "put(254, put(255,",
+            "put(253, put(255,",
+            "violated",
+            vec![2],
+        ),
+        (
+            "high(count) ^ 255",
+            "high(count) ^ 254",
+            "uncertified",
+            vec![0, 1],
+        ),
+        (
+            "nextB(b, a, x), room - 1",
+            "nextB(b, a, x), room",
+            "uncertified",
+            vec![0, 1],
+        ),
         (
             "(a + low(x)) % 65521",
             "(a + low(x)) % x",
@@ -287,10 +305,39 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
         refuse(&dir, &bad, verdict, &remaining);
     }
     let drift = source.replace("count - 1, nextA(a, x)", "count - 1, a");
-    refuse(&dir, &drift, "uncertified", &[]);
+    refuse(&dir, &drift, "uncertified", &[2]);
     let m: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn equal_but_unbounded_projections_do_not_establish_capacity() {
+    let dir = scratch("output-capacity");
+    let source = include_str!("../fixtures/measurements/main.hl");
+    let proof = check(&dir, source);
+    assert!(proof.contains("theorem c_0_capacity"));
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    assert_eq!(manifest()["sequence_bounds"][0]["argument"], 1);
+    for (from, to) in [
+        ("project(rest, n - 1)", "project(rest, n)"),
+        ("project(rest, n),", "project(rest, n - 1),"),
+        ("if n != 0", "if n == 0"),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(source, bad);
+        refuse(&dir, &bad, "violated", &[]);
+        assert!(manifest().get("sequence_bounds").is_none());
+    }
+    // Removing both decrements preserves equality. The reference now
+    // emits arbitrarily many values even when the capacity is one.
+    let equal = check(&dir, &source.replace("n - 1", "n"));
+    assert!(equal.contains("theorem c_0 :"));
+    assert!(!equal.contains("theorem c_0_capacity"));
+    assert!(manifest().get("sequence_bounds").is_none());
     fs::remove_dir_all(dir).unwrap();
 }
 

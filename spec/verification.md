@@ -2058,6 +2058,28 @@ bit whose two symbolic circuits are complements for all inputs. Lean
 checks the bit position and both expressions. Syntactically different
 circuits alone do not imply a disequality.
 
+Structural comparisons can quantify extra word inputs. The entry is
+a product of the tree and those words, with the same projections on
+both sides. A consumer applied to a conditional producer inspects only
+the selected value. In Lean each distribution step follows from a
+case split on the original test. For a binary specification returning
+a linear recursive type, discovery also tries a size bound on its
+second input. Each constructor with a recursive field counts as one
+element. Each terminal constructor contributes zero. Families with
+multiple recursive fields are outside this observation.
+
+The bound may come from the reference or its final traversal.
+Discovery follows every branch. Emitting one element requires a
+nonzero count and a recursive call on a child with the count decreased
+by one. A traversal without emission may pass the same count. Lean
+proves the bound on the reference by induction and transfers it to
+each implementation using the proven equality of their results.
+`c_N_capacity` quantifies over all finite inputs and interprets the
+second word as an unsigned number of slots. Its manifest entry in
+`sequence_bounds` identifies that argument, unit and interpretation.
+Ingestion checks it as a separate root. An unbounded reference may
+still admit a refinement proof without this additional theorem.
+
 `tests/lean/verification/stored.hl` instantiates these rules for a
 zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
 of low bytes followed by a status. The writer emits one block per
@@ -2067,8 +2089,13 @@ Flipping bit zero of the last checksum byte instead yields the same
 prefix followed by a checksum error. Neither result alone proves
 interoperability. The reader also accepts multi-byte stored blocks.
 Other compression modes, dictionaries, invalid lengths, trailing input
-and premature end have explicit outcomes. These two claims leave
-those general input cases and storage capacity open.
+and premature end have explicit outcomes. A third claim compares
+a streaming implementation with the limited scalar result on every
+input, including arbitrary malformed input. The limit is reached when
+another byte would be emitted. The reader still checks a final trailer
+when exactly enough space was supplied. The independent capacity root
+bounds the number of emitted bytes. It says nothing about the amount
+of memory allocated for constructors or machine memory accesses.
 
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed

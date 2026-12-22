@@ -6,7 +6,7 @@ type Cell = enum { End, Next(Int, Octets) };
 type Output { node: ResultNode = ResultNode::End; }
 type ResultNode = enum {
     End, More(Int, Output), BadHeader, Dictionary, Reserved, Compressed,
-    BadLength, Truncated, BadChecksum, Trailing
+    BadLength, Truncated, BadChecksum, Trailing, Full
 };
 
 fn low(x: Int) -> Int { return x & 255; }
@@ -120,11 +120,88 @@ fn rejected(xs: Octets) -> Output {
         Cell::Next(x, rest) -> Output { node: ResultNode::More(low(x), rejected(rest)) },
     };
 }
+// The reference first reads the stream, then limits the returned prefix.
+// An output slot is needed only when the next event is a payload byte.
+fn limit(xs: Output, room: Int) -> Output {
+    return match xs.node {
+        ResultNode::More(x, rest) -> if room == 0 { Output { node: ResultNode::Full } }
+        else { Output { node: ResultNode::More(x, limit(rest, room - 1)) } },
+        ResultNode::End -> Output { node: ResultNode::End },
+        ResultNode::BadHeader -> Output { node: ResultNode::BadHeader },
+        ResultNode::Dictionary -> Output { node: ResultNode::Dictionary },
+        ResultNode::Reserved -> Output { node: ResultNode::Reserved },
+        ResultNode::Compressed -> Output { node: ResultNode::Compressed },
+        ResultNode::BadLength -> Output { node: ResultNode::BadLength },
+        ResultNode::Truncated -> Output { node: ResultNode::Truncated },
+        ResultNode::BadChecksum -> Output { node: ResultNode::BadChecksum },
+        ResultNode::Trailing -> Output { node: ResultNode::Trailing },
+        ResultNode::Full -> Output { node: ResultNode::Full },
+    };
+}
+fn reference(xs: Octets, room: Int) -> Output { return limit(read(xs), room); }
+
+// Fuse the bound with the reader. Stop before producing a byte without
+// a slot. All other phases, including checksum checks, consume no slots.
+fn stream(xs: Octets, phase: Int, last: Int, count: Int, a: Int, b: Int, room: Int) -> Output {
+    return match xs.node {
+        Cell::End -> if phase == 12 {
+            Output { node: ResultNode::End }
+        } else { Output { node: ResultNode::Truncated } },
+        Cell::Next(x, rest) ->
+            if phase == 0 {
+                if (x & 143) == 8 { stream(rest, 1, 0, low(x), a, b, room) }
+                else { Output { node: ResultNode::BadHeader } }
+            } else { if phase == 1 {
+                if ((count * 256 + low(x)) % 31) != 0 { Output { node: ResultNode::BadHeader } }
+                else { if (x & 32) == 0 { stream(rest, 2, 0, 0, a, b, room) }
+                    else { Output { node: ResultNode::Dictionary } }
+                }
+            } else { if phase == 2 {
+                if (x & 6) == 0 { stream(rest, 3, x & 1, 0, a, b, room) }
+                else { if (x & 6) == 6 { Output { node: ResultNode::Reserved } }
+                    else { Output { node: ResultNode::Compressed } }
+                }
+            } else { if phase == 3 {
+                stream(rest, 4, last, low(x), a, b, room)
+            } else { if phase == 4 {
+                stream(rest, 5, last, count | (low(x) << 8), a, b, room)
+            } else { if phase == 5 {
+                if low(x) != (low(count) ^ 255) { Output { node: ResultNode::BadLength } }
+                else { stream(rest, 6, last, count, a, b, room) }
+            } else { if phase == 6 {
+                if low(x) != (high(count) ^ 255) { Output { node: ResultNode::BadLength } }
+                else { if count == 0 { stream(rest, after(last), 0, 0, a, b, room) }
+                    else { stream(rest, 7, last, count, a, b, room) }
+                }
+            } else { if phase == 7 {
+                if room == 0 { Output { node: ResultNode::Full } } else {
+                    Output { node: ResultNode::More(low(x), stream(rest, advance(count, last),
+                        carry(count, last), count - 1, nextA(a, x), nextB(b, a, x), room - 1)) } }
+            } else { if phase == 8 {
+                if low(x) == high(b) { stream(rest, 9, 0, 0, a, b, room) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 9 {
+                if low(x) == low(b) { stream(rest, 10, 0, 0, a, b, room) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 10 {
+                if low(x) == high(a) { stream(rest, 11, 0, 0, a, b, room) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 11 {
+                if low(x) == low(a) { stream(rest, 12, 0, 0, a, b, room) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { Output { node: ResultNode::Trailing } }
+            } } } } } } } } } } },
+    };
+}
+
+fn streaming(xs: Octets, room: Int) -> Output { return stream(xs, 0, 0, 0, 1, 0, room); }
+group boundedReaders = { streaming };
 group damaged = { corrupt };
 group paths = { direct };
 claims {
     detects: require refines(all damaged, rejected);
     roundtrip: require refines(all paths, normalized);
+    bounded: require refines(all boundedReaders, reference);
 }
 
 fn status(xs: Output) -> Int {
@@ -139,6 +216,7 @@ fn status(xs: Output) -> Int {
         ResultNode::Truncated -> 6,
         ResultNode::BadChecksum -> 7,
         ResultNode::Trailing -> 8,
+        ResultNode::Full -> 9,
     };
 }
 
@@ -157,6 +235,11 @@ fn main() {
     // The level-zero reference encoder emits a single three-byte block.
     let check = put(2, put(77, put(1, put(39, end))));
     let external = header(put(1, put(3, put(0, put(252, put(255, abc(check)))))));
+    std::test::assert(status(streaming(external, 0)) == 9, "no slots");
+    std::test::assert(status(streaming(external, 2)) == 9, "short");
+    std::test::assert(data(streaming(external, 2)) == 25185, "two-byte prefix");
+    std::test::assert(status(streaming(external, 3)) == 0, "exact size");
+    std::test::assert(status(streaming(encode(end), 0)) == 0, "empty output fits");
     let emptyBlock = put(1, put(0, put(0, put(255, put(255, trailer(1, 0, 0))))));
     std::test::assert(status(read(external)) == 0, "multi-byte status");
     std::test::assert(data(read(external)) == 6513249, "multi-byte contents");

@@ -114,6 +114,23 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("sequence_bounds").is_some() {
+        for bound in rows(m, "sequence_bounds")? {
+            let id = ordinal(bound)?;
+            let name = theorem(bound, "theorem")?;
+            let claim = claims.get_mut(&id).ok_or("unknown sequence claim")?;
+            if !claim["model"].is_string()
+                || name != format!("c_{id}_capacity")
+                || bound["argument"] != 1
+                || bound["unit"] != "nonterminal_constructor"
+                || bound["interpretation"] != "unsigned"
+                || !roots.insert(name)
+            {
+                return Err(format!("invalid sequence bound for claim {id}"));
+            }
+            claim["sequence_bound"] = bound.clone();
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {
@@ -464,6 +481,31 @@ mod tests {
         }
         m["idempotency"][2]["callee"] = json!(4);
         m["idempotency"][2]["edge_source"] = json!("full");
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn sequence_bounds_are_optional_and_keep_their_own_root() {
+        let mut m = json!({"theorems":[{"ordinal":5,"theorem":"c_5"}],"not_emitted":[]});
+        assert_eq!(inventory(&m).unwrap().0.len(), 1);
+        let bound = json!({"ordinal":5,"theorem":"c_5_capacity","argument":1,
+            "unit":"nonterminal_constructor","interpretation":"unsigned"});
+        m["sequence_bounds"] = json!([bound]);
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("c_5_capacity"));
+        assert_eq!(report["claim_rows"][0]["sequence_bound"], bound);
+        for (key, value) in [
+            ("ordinal", json!(6)),
+            ("theorem", json!("c_5")),
+            ("argument", json!(0)),
+            ("unit", json!("byte")),
+            ("interpretation", json!("signed")),
+        ] {
+            let mut bad = m.clone();
+            bad["sequence_bounds"][0][key] = value;
+            assert!(inventory(&bad).is_err());
+        }
+        m["sequence_bounds"] = json!([bound, bound]);
         assert!(inventory(&m).is_err());
     }
 
