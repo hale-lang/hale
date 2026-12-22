@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, fmt::Write};
 
 mod scatter;
 
-pub(super) fn multiple(src: &Buffer) -> bool {
+pub(in crate::verbs::check::lean) fn multiple(src: &Buffer) -> bool {
     src.assignment.as_ref().is_some_and(|a| a.stores.len() > 1)
 }
 
@@ -69,6 +69,7 @@ fn index(x: Option<usize>) -> String {
 pub(in crate::verbs::check::lean) fn shapes(
     out: &mut String,
     sources: BTreeMap<usize, &Buffer>,
+    transfers: &mut Vec<Value>,
 ) -> Vec<Value> {
     ownership(out);
     out.push_str(include_str!(
@@ -124,6 +125,7 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
         if let Some(update) = &b.assignment {
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
+                transfers.extend(scatter::transfer(out, id, b.reads.len(), update));
                 rows.push(row);
                 continue;
             }
@@ -229,8 +231,10 @@ pub(super) fn transfer(
     deltas: &[super::interval::Delta<'_>],
 ) -> Option<Value> {
     use hale_model::proof::Term;
-    if let Some(update) = src.assignment.as_ref().filter(|_| multiple(src)) {
-        return scatter::transfer(out, ordinal, member, id, src.reads.len(), update, deltas);
+    if multiple(src) {
+        // The function's component comparisons are independent of a
+        // successful scalar claim and emitted with the shape.
+        return None;
     }
     // Only the comparison of the complete returned operands has
     // this meaning. A tightened bound buried inside a larger term

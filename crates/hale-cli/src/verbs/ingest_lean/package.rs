@@ -109,6 +109,7 @@ fn component_coverage(row: &Value, indices: &[u64]) -> Result<(), String> {
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let mut roots = BTreeSet::new();
     let mut claims = BTreeMap::new();
+    let mut vectors = BTreeMap::new();
     let mut linked = BTreeSet::new();
     for (key, emitted) in [("theorems", true), ("not_emitted", false)] {
         for row in rows(m, key)? {
@@ -147,7 +148,6 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
-    let mut vectors = BTreeMap::new();
     if m.get("buffers").is_some() {
         for row in rows(m, "buffers")? {
             let id = row["function"].as_u64().ok_or("invalid buffer function id")?;
@@ -184,34 +184,41 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     }
     if m.get("external_transfers").is_some() {
         for row in rows(m, "external_transfers")? {
-            let id = ordinal(row)?;
             let function = row["function"].as_u64().ok_or("invalid transfer function")?;
-            let member = row["member"].as_u64().ok_or("invalid transfer member")?;
             let name = theorem(row, "theorem")?;
-            if !claims.get(&id).is_some_and(|c| !c["model"].is_null())
-                || !roots.contains(format!("bounds_{function}").as_str())
-                || name != format!("transfer_{id}_{member}")
-                || !roots.insert(name) {
-                return Err(format!("invalid transfer root for claim {id}"));
+            if !roots.contains(format!("bounds_{function}").as_str()) || !roots.insert(name) {
+                return Err(format!("invalid transfer root for function {function}"));
             }
             if let Some(indices) = vectors.get(&function) {
+                if row["origin"] != "buffer" || row.get("ordinal").is_some()
+                    || row.get("member").is_some() || name != format!("transfer_buffer_{function}")
+                {
+                    return Err(format!("invalid component transfer for function {function}"));
+                }
                 component_coverage(row, indices)?;
-            } else if row.get("components").is_some() || row["scope"] == "written_components" {
-                return Err(format!("missing output vector for transfer {id}"));
+            } else {
+                let id = ordinal(row)?;
+                let member = row["member"].as_u64().ok_or("invalid transfer member")?;
+                if !claims.get(&id).is_some_and(|c| !c["model"].is_null())
+                    || name != format!("transfer_{id}_{member}") || row.get("components").is_some()
+                    || row["scope"] == "written_components" || row.get("origin").is_some()
+                {
+                    return Err(format!("invalid transfer root for claim {id}"));
+                }
             }
             if let Some(written) = row.get("written") {
                 let root = theorem(written, "theorem")?;
                 if root != format!("store_{function}") || !roots.contains(root) {
-                    return Err(format!("missing store evidence for transfer {id}"));
+                    return Err(format!("missing store evidence for transfer {name}"));
                 }
                 let bytes = theorem(&row["little_endian"], "theorem")?;
                 if bytes != format!("bytes_{function}") || !roots.contains(bytes) {
-                    return Err(format!("missing byte projection for transfer {id}"));
+                    return Err(format!("missing byte projection for transfer {name}"));
                 }
             } else if row.get("little_endian").is_some()
                 || roots.contains(format!("store_{function}").as_str())
             {
-                return Err(format!("missing written result for transfer {id}"));
+                return Err(format!("missing written result for transfer {name}"));
             }
         }
     }
@@ -563,14 +570,16 @@ mod tests {
             "buffers":[{"function":7, "theorem":"bounds_7",
                 "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"},
                     "words":[{"slot":0,"index":5}, {"slot":1,"index":3}]}}],
-            "external_transfers":[{"ordinal":2, "member":1, "function":7,
-                "theorem":"transfer_2_1", "written":{"theorem":"store_7"},
+            "external_transfers":[{"origin":"buffer", "function":7,
+                "theorem":"transfer_buffer_7", "written":{"theorem":"store_7"},
                 "little_endian":{"theorem":"bytes_7"}, "scope":"written_components",
                 "components":[{"slot":1,"index":3,"error":[-7,2]}],
                 "complete":false,"unresolved_slots":[0]}]
         });
         assert_eq!(inventory(&m).unwrap().1["linked_claims"], 0);
         for (key, bad) in [
+            ("ordinal", json!(2)),
+            ("origin", json!("claim")),
             ("complete", json!(true)),
             ("unresolved_slots", json!([])),
             ("components", json!([{"slot":1,"index":5,"error":[-7,2]}])),

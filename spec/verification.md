@@ -2305,8 +2305,8 @@ These little-endian observations all require the extent premise
 stated above. The manifest lists the additional ownership and
 fallback premises separately in the transfer's `little_endian` row.
 
-For multiple stores a result proof may contain independently checked
-differences between pre-state expressions and post-state words. Each
+For multiple stores the compiler separately checks differences between
+pre-state expressions and post-state words in the return expression. Each
 explicit comparison needs a signed error proof for that same reference
 and assigned value. No component interval follows from an aggregate
 bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
@@ -2321,7 +2321,10 @@ for a private, separate output under the placement premises if all
 external writes stay within the destination spans. It works on partial
 writes and failure too.
 
-A transfer with `scope: "written_components"` lists each proved
+The `transfer_buffer_F` root is attached to the function. It remains
+available if an aggregate return contract is unresolved or refuted.
+It carries `origin: "buffer"` and has no claim ordinal. A transfer
+with `scope: "written_components"` lists each proved
 `slot`, destination `index` and signed `error` in `components`.
 `complete` is checked against the ordered list of all written slots.
 Any missing slots appear in `unresolved_slots`. This measures coverage

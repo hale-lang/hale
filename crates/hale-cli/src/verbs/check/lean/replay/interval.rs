@@ -57,32 +57,12 @@ struct Output<'a, 'w> {
     prefix: String,
     vars: &'w str,
     emitted: Vec<Delta<'a>>,
-    components: bool,
 }
 
 impl<'a> Output<'a, '_> {
     // Give consumers the integer comparison as well as the word claim.
     // Reuse a shared difference for the two sides of a range contract.
     fn endpoint(&mut self, t: &'a Term, b: &Bound) -> String {
-        if self.components {
-            // Retain the checked differences used by the arithmetic
-            // proof, including terms inside a combined result.
-            let op = match (t, b.rule.as_ref()) {
-                (Term::Add(a, b), Rule::Add(x, y)) => Some(("add", a, b, x, y)),
-                (Term::Sub(a, b), Rule::Sub(x, y)) => Some(("sub", a, b, x, y)),
-                (Term::Mul(a, b), Rule::Mul(x, y)) => Some(("mul", a, b, x, y)),
-                _ => None,
-            };
-            if let Some((rule, a, c, x, y)) = op {
-                let (l, r) = (self.endpoint(a, x), self.endpoint(c, y));
-                let side = if rule == "mul" {
-                    format!("({}) ({}) {CHECK} {CHECK}", b.lo, b.hi)
-                } else {
-                    CHECK.to_owned()
-                };
-                return format!("HaleIR.Range.{rule} ({l}) ({r}) {side}");
-            }
-        }
         let (Term::Sub(x, y), Rule::Exact { left, right, tight }) = (t, b.rule.as_ref()) else {
             return derive(b);
         };
@@ -141,6 +121,30 @@ impl<'a> Output<'a, '_> {
     }
 }
 
+// Each entry has a distinct destination slot. Identical arithmetic
+// may reuse a lemma, independently of whether any claim succeeded.
+pub(super) fn written<'a>(
+    definitions: &mut String,
+    id: usize,
+    inputs: usize,
+    observations: &'a [Option<(Term, Bound)>],
+) -> Vec<Delta<'a>> {
+    let vars = (0..inputs)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut output = Output {
+        definitions,
+        prefix: format!("signed_word_{id}"),
+        vars: &vars,
+        emitted: Vec::new(),
+    };
+    for (term, bound) in observations.iter().flatten() {
+        output.endpoint(term, bound);
+    }
+    output.emitted
+}
+
 pub(super) fn statement<'a>(
     definitions: &mut String,
     ordinal: u32,
@@ -148,14 +152,12 @@ pub(super) fn statement<'a>(
     vars: &str,
     goal: &'a Condition<usize>,
     c: &Certificate,
-    components: bool,
 ) -> (String, Vec<Delta<'a>>) {
     let mut out = Output {
         definitions,
         prefix: format!("signed_{ordinal}_{member}"),
         vars,
         emitted: Vec::new(),
-        components,
     };
     let proof = out.prove(goal, c);
     let theorem = if vars.is_empty() {

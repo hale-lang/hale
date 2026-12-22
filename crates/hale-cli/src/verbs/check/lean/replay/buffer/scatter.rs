@@ -1,6 +1,6 @@
 //! A post-state slot is attached to the element that produced it.
 //! Keep the scalar contract and the per-element observations distinct.
-use super::super::interval::Delta;
+use super::super::interval;
 use super::{word, Buffer, FITS};
 use hale_model::proof::{Assignment, Term, WordStore};
 use serde_json::{json, Value};
@@ -80,38 +80,14 @@ theorem bytes_{id} : HaleIR.Buffer.Scatter.Projected assign_{id} expanded_{id} :
     })
 }
 
-// Discover only explicit comparisons to a post-state slot. Correlation
-// of two independently bounded expressions would be insufficient.
-fn comparisons<'a>(t: &'a Term, inputs: usize, refs: &mut [Vec<&'a Term>]) {
-    if let Term::Sub(left, right) = t {
-        if let Term::Arg(i) = **right {
-            if let Some(slot) = i.checked_sub(inputs) {
-                if left
-                    .bind(&mut |j| (*j < inputs).then_some(Term::Arg(*j)).ok_or(()))
-                    .is_ok()
-                {
-                    refs[slot].push(left);
-                }
-            }
-        }
-    }
-    if let Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) = t {
-        comparisons(a, inputs, refs);
-        comparisons(b, inputs, refs);
-    }
-}
-
 pub(super) fn transfer(
     out: &mut String,
-    ordinal: u32,
-    member: usize,
     id: usize,
     inputs: usize,
     update: &Assignment,
-    deltas: &[Delta<'_>],
 ) -> Option<Value> {
-    let mut refs = vec![Vec::new(); update.stores.len()];
-    comparisons(&update.result, inputs, &mut refs);
+    let observations = hale_types::proof::interval::written(update, inputs);
+    let deltas = interval::written(out, id, inputs, &observations);
     let actual = (0..inputs)
         .map(|j| format!(" (ρ ⟨{j}, by decide⟩)"))
         .collect::<String>();
@@ -120,16 +96,17 @@ pub(super) fn transfer(
     let mut rows = Vec::new();
     let mut unresolved = Vec::new();
     for (i, cell) in update.stores.iter().enumerate() {
-        let comparison = deltas.iter().find_map(|d| {
-            let Term::Sub(left, right) = &d.term else {
-                return None;
-            };
-            (&cell.value == right.as_ref() && refs[i].contains(&left.as_ref())).then_some((left, d))
-        });
-        let Some((left, d)) = comparison else {
+        let Some((term, _)) = &observations[i] else {
             unresolved.push(i);
             continue;
         };
+        let Term::Sub(left, _) = term else {
+            unreachable!("checked difference")
+        };
+        let d = deltas
+            .iter()
+            .find(|d| d.term == term)
+            .expect("emitted component");
         let (reference, name, lo, hi) = (word(left), &d.name, d.lo, d.hi);
         entries.push(format!("⟨⟨{i}, by decide⟩, {reference}, ({lo}), ({hi})⟩"));
         proofs.push(format!("(fun ρ => ({name}{actual}).2.2)"));
@@ -139,8 +116,8 @@ pub(super) fn transfer(
         return None;
     }
     let complete = unresolved.is_empty();
-    let root = format!("transfer_{ordinal}_{member}");
-    let reports = format!("observations_{ordinal}_{member}");
+    let root = format!("transfer_buffer_{id}");
+    let reports = format!("observations_{id}");
     let entries = entries.join(", ");
     let proofs = all(proofs);
     writeln!(
@@ -152,7 +129,7 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
     )
     .unwrap();
     Some(json!({
-        "ordinal":ordinal,"member":member,"function":id,"theorem":root,
+        "origin":"buffer","function":id,"theorem":root,
         "scope":"written_components","components":rows,"complete":complete,
         "unresolved_slots":unresolved,"source":"proved",
         "success":{"status":"conditional","requires":["signed_error_per_observed_word"]},

@@ -241,8 +241,7 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Some(cert) = interval {
                     let member = first + rows.len() - goals.len();
-                    let components = array.is_some_and(|(_, body)| buffer::multiple(body));
-                    let (proof, exact) = interval::statement(definitions, ordinal, member, &vars, goal, cert, components);
+                    let (proof, exact) = interval::statement(definitions, ordinal, member, &vars, goal, cert);
                     proofs.push(proof);
                     if let Some((id, src)) = array {
                         adapters.extend(buffer::transfer(definitions, ordinal, member, id, src, &exact));

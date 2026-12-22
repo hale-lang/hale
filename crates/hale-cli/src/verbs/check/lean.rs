@@ -3787,6 +3787,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     pr.push_str("open HaleCore\n\n");
     let arrays = replay::buffer::selected(model);
     has_refinement |= !arrays.is_empty();
+    has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     if has_terms || !restarts.is_empty() || adapters || !arrays.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
         c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
@@ -3824,7 +3825,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push('\n');
     }
     let buffers = if arrays.is_empty() { Vec::new() } else {
-        replay::buffer::shapes(&mut pr, arrays)
+        replay::buffer::shapes(&mut pr, arrays, &mut transfers)
     };
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();

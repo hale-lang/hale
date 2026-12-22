@@ -373,13 +373,15 @@ it against the actual word in the final array. Inspect the
 
 The order of the writes differs from the order of the array indices.
 The byte projection proves the middle word is untouched.
-`transfer_0_0` covers both observations under the same array extent
+`transfer_buffer_1` covers both observations under the same array extent
 condition as the single-word example. Its `device` rule uses a
 single external status and heap. On success a bound for each
 device error adds to the corresponding row. On failure a private
 output separate from the inputs and a write footprint confined to
 those words suffice, with a valid layout, to preserve the inputs
 for fallback. A host must still supply the actual device contracts.
+Tightening the aggregate limit from 2540 to 2539 refutes the claim.
+Both component proofs and the footprint still replay independently.
 
 Try `tests/lean/verification/spread.hl` for a partial result. A loop
 writes three words at indices 1, 3 and 5. Only index 3 has an explicit

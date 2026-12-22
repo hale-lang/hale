@@ -402,6 +402,12 @@ fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
         store["little_endian"]["theorem"]
     );
     assert_eq!(transfer["scope"], "written_components");
+    assert_eq!(transfer["origin"], "buffer");
+    assert!(transfer.get("ordinal").is_none());
+    assert_eq!(
+        transfer["theorem"],
+        format!("transfer_buffer_{}", row["function"])
+    );
     assert_eq!(transfer["complete"], true);
     assert_eq!(transfer["unresolved_slots"], json!([]));
     assert_eq!(
@@ -451,7 +457,8 @@ fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
     let tight = package(&dir, &src.replace("<= 2540", "<= 2539"), false);
     assert_eq!(tight["not_emitted"][0]["verdict"], "violated");
     assert_eq!(tight["buffers"][0], *row);
-    assert!(tight.get("external_transfers").is_none());
+    assert_eq!(tight["external_transfers"][0], *transfer);
+    assert!(tight.get("term_proofs").is_none());
     for (statement, reason) in [
         ("out[2] = first;", "array_store"),
         ("out[3] = first;", "array_store"),
@@ -482,7 +489,7 @@ fn only_explicit_component_differences_receive_external_contracts() {
     if let Some(lake) = lake() {
         let pkg = dir.join("pkg");
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
-        let wrong = proof.replacen("observations_0_0 false :=", "observations_0_0 true :=", 1);
+        let wrong = proof.replacen("observations_0 false :=", "observations_0 true :=", 1);
         assert_ne!(proof, wrong);
         fs::write(pkg.join("Complete.lean"), wrong).unwrap();
         let result = std::process::Command::new(lake)
@@ -492,6 +499,14 @@ fn only_explicit_component_differences_receive_external_contracts() {
             .unwrap();
         assert!(!result.status.success(), "false coverage replayed");
     }
+    // An unbounded second difference can refute the scalar claim.
+    // It has no signed comparison certificate of its own. Keep the
+    // proved middle component and report both other slots as open.
+    let wide = src.replace("+ dst[1] + dst[5]", "+ (bits - dst[1]) + dst[5]");
+    let failed = package(&dir, &wide, false);
+    assert_eq!(failed["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(failed["external_transfers"][0], *t);
+
     let unrelated = src.replace("(source - dst[3]) + ", "");
     let proved = package(&dir, &unrelated, true);
     assert_eq!(proved["term_proofs"], json!([0]));

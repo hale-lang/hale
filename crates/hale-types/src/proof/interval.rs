@@ -1,7 +1,7 @@
 //! Synthesize signed interval proofs over the already substituted goal.
 //! All bounds are inclusive. Correlation improves the bound on a
 //! subtraction only after the uncorrelated range excludes signed wrap.
-use hale_model::proof::{Compare, Condition, Term};
+use hale_model::proof::{Assignment, Compare, Condition, Term};
 
 #[derive(Debug)]
 pub enum Certificate {
@@ -114,6 +114,40 @@ fn product(x: Bound, y: Bound) -> Option<Bound> {
         *corners.iter().max()?,
         Rule::Mul(x, y),
     ))
+}
+
+/// Certify explicit reference-minus-output observations independently
+/// of any enclosing scalar predicate. A refuted aggregate cannot justify
+/// an observation or invalidate a separate arithmetic derivation.
+pub fn written(update: &Assignment, inputs: usize) -> Vec<Option<(Term, Bound)>> {
+    let mut entries = update.stores.iter().map(|_| None).collect::<Vec<_>>();
+    let mut work = vec![&update.result];
+    while let Some(term) = work.pop() {
+        if let Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) = term {
+            work.extend([b.as_ref(), a.as_ref()]);
+        }
+        let Term::Sub(left, right) = term else {
+            continue;
+        };
+        let Term::Arg(i) = **right else { continue };
+        let Some(slot) = i.checked_sub(inputs).filter(|&j| j < entries.len()) else {
+            continue;
+        };
+        if entries[slot].is_some()
+            || left
+                .bind(&mut |j| (*j < inputs).then_some(Term::Arg(*j)).ok_or(()))
+                .is_err()
+        {
+            continue;
+        }
+        let value = &update.stores[slot].value;
+        let diff = Term::Sub(left.clone(), Box::new(value.clone()));
+        let Some(cert) = bound(&diff) else { continue };
+        if matches!(cert.rule.as_ref(), Rule::Exact { .. }) {
+            entries[slot] = Some((diff, cert));
+        }
+    }
+    entries
 }
 
 fn mask(t: &Term) -> Option<(&Term, i64)> {
