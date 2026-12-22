@@ -560,7 +560,7 @@ pub fn expand(
     renames: &[(Vec<String>, String)],
     default_surface: &str,
 ) {
-    addresses(programs);
+    addresses(programs, renames);
     if programs.is_empty() || !client_params(programs) {
         return;
     }
@@ -909,8 +909,30 @@ fn is_address_ty(te: &TypeExpr) -> bool {
 /// built or a path through its children to one) is the address of that
 /// exposure, its `as:`: `std::api::Address { name: "db" }`. What an
 /// address may be is then a literal the check follows (`intra_rings`).
-fn addresses(programs: &mut [&mut Program]) {
+fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
     use std::collections::BTreeMap;
+    // a locus built or typed by a local alias, as by an import's path
+    let renames: Vec<(Vec<String>, String)> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        let mut r = renames.to_vec();
+        r.extend(crate::rpc_expand::locus_aliases(&ro));
+        r
+    };
+    let renames = renames.as_slice();
+    // GH #2534: a holder the main locus holds more than once: each
+    // instance's exposure is named by its path (`live.stored`)
+    let instanced = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        crate::rpc_expand::instanced_holders(&ro, renames)
+    };
+    let mains: BTreeSet<String> = programs
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Locus(l) if l.is_main => Some(l.name.name.clone()),
+            _ => None,
+        })
+        .collect();
     // locus -> param -> (its type's last name, the `as:` when it is an exposure)
     let mut loci: BTreeMap<String, BTreeMap<String, (String, Option<String>)>> = BTreeMap::new();
     let mut any = false;
@@ -922,8 +944,19 @@ fn addresses(programs: &mut [&mut Program]) {
                 let LocusMember::Params(pb) = m else { continue };
                 for param in &pb.params {
                     any |= param.ty.as_ref().is_some_and(is_address_ty);
+                    // the declaration the type names, through an import's
+                    // rename (`pq::Server`) as the merged program names it
                     let ty = match &param.ty {
-                        Some(TypeExpr::Named { path, .. }) => path.segments.last().map(|s| s.name.clone()).unwrap_or_default(),
+                        Some(TypeExpr::Named { path, .. }) => {
+                            let resolved = crate::rpc_expand::resolve_locus_path(path, renames);
+                            if path.segments.len() == 1 && resolved == path.segments[0].name {
+                                resolved
+                            } else if resolved != path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::") {
+                                resolved
+                            } else {
+                                path.segments.last().map(|s| s.name.clone()).unwrap_or_default()
+                            }
+                        }
                         _ => String::new(),
                     };
                     let name = crate::surfaces::param_serve_site(param).and_then(|site| match site.option("as") {
@@ -972,6 +1005,10 @@ fn addresses(programs: &mut [&mut Program]) {
         for (i, f) in path.iter().enumerate() {
             let (ty, name) = loci.get(&locus)?.get(*f)?;
             if i + 1 == path.len() {
+                // an instance's exposure, from the main locus that holds it
+                if i == 1 && mains.contains(at) && instanced.get(&locus).is_some_and(|fs| fs.iter().any(|x| x == path[0])) {
+                    return name.as_ref().map(|n| format!("{}.{n}", path[0]));
+                }
                 return name.clone();
             }
             locus = ty.clone();
@@ -988,7 +1025,17 @@ fn addresses(programs: &mut [&mut Program]) {
                     let span = path.span;
                     path.segments = ["std", "api", "Address"].iter().map(|n| Ident::new(*n, span)).collect();
                 }
-                let Some(built) = path.segments.last().map(|s| s.name.clone()) else { return };
+                // the locus the literal builds, through an import's rename
+                // (`pq::Request`) as the merged program declares it
+                let built = crate::rpc_expand::resolve_locus_path(path, renames);
+                let built = if takes.contains_key(&built) {
+                    built
+                } else {
+                    match path.segments.last() {
+                        Some(s) => s.name.clone(),
+                        None => return,
+                    }
+                };
                 let Some(fields) = takes.get(&built) else { return };
                 for i in inits.iter_mut().filter(|i| fields.contains(&i.name.name)) {
                     if let Some(name) = resolve(&at, &i.value) {
