@@ -2214,6 +2214,8 @@ impl Snapshot {
                 let entry = self.demand_entry().map_err(Clone::clone)?;
                 let effects = || self.demand_effects().ok();
                 diags.extend(hale_types::surfaces::serve_laws(&self.bundle(), surfaces, entry, &effects, typed, self.demand_placement().map_err(Clone::clone)?));
+                // GH #2534: an address is not written after its literal gives it
+                diags.extend(hale_types::intra_rings::address_write_laws(&self.bundle(), typed));
                 // So does the closures' reach law: whether a recovery
                 // reaches a locus is the typed receivers' answer.
                 diags.extend(hale_types::closure_events::unreached_event_laws(&self.bundle(), handlers, entry, typed));
