@@ -121,12 +121,17 @@ pub struct Method {
 /// The selected child's storage is opaque to the adapters.
 #[derive(Clone, Debug)]
 pub struct Adapter {
+    /// Resolved identity of the direct callee.
     pub target: crate::FunctionId,
     /// None for a call on the same receiver.
     pub child: Option<String>,
+    /// Outer receiver fields preserved across the child update.
     pub frame: Vec<String>,
+    /// Caller request paths in declaration order, after the frame slots.
     pub arguments: Vec<String>,
+    /// Actual inputs to the callee over the frame and request slots.
     pub prepare: Vec<Term>,
+    /// Caller reply over the same slots followed by the callee's result.
     pub response: Term,
     /// A single-field record result retains its field name.
     pub result_field: Option<String>,
