@@ -1,4 +1,6 @@
 //! Structural induction, including an accumulator unrelated to code generation.
+#[path = "structural/choice.rs"]
+mod choice;
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 

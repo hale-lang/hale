@@ -1999,6 +1999,12 @@ declares a function of the same name.
 
 The implementation group in `refines` must be nonempty.
 The scalar fragment has positional `Int` inputs and an `Int` result.
+A value-level `if` can appear inside a word expression. Its condition
+and its two value arms may use locals, literals, supported primitive
+operators and nested choices. Each arm must contain exactly one value.
+Calls, memory operations and statements inside a choice need separate
+evidence of their control flow and remain unsupported here. This keeps
+conditional work out of the sequence of unconditional actions.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
