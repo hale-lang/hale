@@ -24,7 +24,7 @@ pub(in crate::verbs::check::lean) fn word(t: &Term) -> String {
     }
 }
 
-fn flag(p: &Condition<usize>) -> String {
+pub(in crate::verbs::check::lean) fn flag(p: &Condition<usize>) -> String {
     match p {
         Condition::Bool(b) => format!("(.flag {b})"),
         Condition::Compare(op, a, b) => {

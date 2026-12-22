@@ -3227,7 +3227,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
-    let mut has_refinement = false;
+    let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
+    let mut has_refinement = method_programs;
     let mut has_bits = false;
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
@@ -3786,6 +3787,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         if has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
         }
+        pr.push('\n');
+    } else if method_programs {
+        // A standalone method has a typed frame, but no history claim.
+        pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
+        pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         pr.push('\n');
     }
     // A negative witness can be replayed even when no positive law
