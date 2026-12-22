@@ -3570,9 +3570,17 @@ fixture across a list of target CPUs.
   depends on retained, trustworthy names. Public entry resolution uses
   the export section. It checks the presence and type of `_hale_start`
   and assumes successful initialization. The accepted public body has
-  optimized away the unused arena access. A command wrapper must forward
-  every argument in order to a matching implementation. Its per-call
-  initializer is checked over a finite tree of void calls, blocks,
+  optimized away the unused arena access. A direct word call resolves
+  the defined function index and signature, pops the actual arguments
+  in Wasm order, and starts a fresh frame. The callee receives up to
+  32 words, optionally preceded by the original parent arena. Its one
+  word result goes back on the saved caller stack. Local moves preserve
+  the distinction between words, comparisons and arena handles. Each
+  frame admits up to 64 extra locals in at most 64 groups. The whole
+  straight-line path has a 4096-instruction decoding limit including
+  nested calls and returns. Progress assumes sufficient engine call
+  stack for those activations. The public wrapper's optional leading void
+  initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
 * `Word.lean` defines a common expression semantics. Lean reduces the
@@ -3833,10 +3841,10 @@ sequence needs a checked interpretation before it can pass.
   reference, respects real time and leaves disjoint bytes unchanged.
   Exclusive access and the serial runtime contract remain assumptions.
 * A private value entry with a counted loop can lower to arithmetic
-  around a subregion. On Wasm32 the decoder matches the calls to
-  `lotus_arena_create_subregion` and `lotus_arena_destroy` at the start
-  of the body, checks their target identities and the transfer of the
-  child handle, and interprets the rest of the body. `scope_F` composes
+  around a subregion. On Wasm32 the interpreter resolves the names and
+  signatures of `lotus_arena_create_subregion` and `lotus_arena_destroy`.
+  It follows the parent and child through locals and the operand stack,
+  requiring one creation from the parent and one release of that child. `scope_F` composes
   evaluation with a fresh child and its matching release. It restores
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
