@@ -11,6 +11,14 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def parse(line):
+    def unique(items):
+        obj = dict(items)
+        require(len(obj) == len(items), "duplicate JSON key in declaration")
+        return obj
+    return json.loads(line, object_pairs_hook=unique)
+
+
 def inventory(dump, source, root):
     modules = {".".join(p.relative_to(source).with_suffix("").parts)
                for p in source.rglob("*.lean")}
@@ -24,7 +32,7 @@ def inventory(dump, source, root):
             line = f.readline()
             if not line:
                 break
-            r = json.loads(line)
+            r = parse(line)
             name = r["name"]
             require(name not in offsets, "duplicate declaration " + name)
             offsets[name] = pos
@@ -35,7 +43,7 @@ def inventory(dump, source, root):
             name = work.pop()
             require(name in offsets, "unresolved declaration " + name)
             f.seek(offsets[name])
-            r = json.loads(f.readline())
+            r = parse(f.readline())
             require(r["name"] == name, "changed declaration dump")
             if r["module"] in modules:
                 selected[name] = (r["kind"], r["module"])
@@ -89,7 +97,7 @@ def main():
         expected = set(batch)
         with temp.open("rb") as f:
             for line in f:
-                row = json.loads(line)
+                row = parse(line)
                 n = row["name"]
                 require(n in expected and targets[n] == (row["kind"], row["module"]),
                         "incorrect extracted declaration " + n)

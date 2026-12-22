@@ -33,6 +33,55 @@ def digest(raw):
     return hashlib.sha256(raw.rstrip(b"\r\n")).hexdigest()
 
 
+def file_digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def survey_input(run, binary_sha, chunk, dest, reuse):
+    # Reuse is a local optimization for trusted runs, never evidence of a proof.
+    stats = dest.with_suffix(".stats")
+    if reuse:
+        binding = parse(stats.read_bytes())
+        require(binding["binary_sha256"] == binary_sha and
+                binding["survey_sha256"] == file_digest(dest), f"stale survey for {chunk.name}")
+    else:
+        subprocess.run(run + ["--survey-kernel", chunk, "-o", dest], check=True)
+        binding = dict(binary_sha256=binary_sha, survey_sha256=file_digest(dest))
+        stats.write_text(json.dumps(binding, sort_keys=True) + "\n")
+
+
+def validate_row(expr, r):
+    name = r["name"]
+    require(all(expr[k] == r[k] for k in ("name", "module", "kind", "syntax_nodes")) and
+            r["occurrences"] == len(expr["occurrences"]), f"incorrect survey identity or totals for {name}")
+    annotated = "kernel_error" not in expr
+    require(r["structural_roundtrip"] is True and r["correspondence"] == "unchecked" and
+            r["representation"] == ("typed" if annotated else "syntax"), f"invalid survey for {name}")
+    if "projected" in r:
+        require(annotated and r["kind"] == "theorem" and r["projected"] is True and
+                "failure_stage" not in r and "reason" not in r, f"invalid projection for {name}")
+        if "candidate" in r:
+            require(r["candidate"] is True and "independent_proof" not in r, f"invalid candidate for {name}")
+        else:
+            proof = r["independent_proof"]
+            require(proof["verdict"] == "uncertified" and proof["diagnostic"]["kind"] in
+                    ("unsupported", "exhausted", "unresolved", "counterexample"),
+                    f"unverified verdict for {name}")
+    else:
+        require("candidate" not in r and "independent_proof" not in r, f"unprojected proof for {name}")
+        if not annotated or r["kind"] == "theorem":
+            stage = "projection" if annotated else "annotation"
+            require(r.get("failure_stage") == stage and isinstance(r.get("reason"), str) and
+                    r["reason"] and (annotated or r["reason"] == expr["kernel_error"]),
+                    f"invalid {stage} refusal for {name}")
+        else:
+            require("failure_stage" not in r and "reason" not in r, f"unexpected refusal for {name}")
+
+
 def read_survey(inventory, pairs):
     rows = {}
     for chunk, survey in pairs:
@@ -44,16 +93,7 @@ def read_survey(inventory, pairs):
                 require(name not in rows, f"duplicate root {name}")
                 require(inventory.get(name) == [r["kind"], r["module"]], f"unexpected root {name}")
                 require(digest(expr) == r["expression_sha256"], f"extraction mismatch for {name}")
-                require(r["structural_roundtrip"] is True and r["correspondence"] == "unchecked"
-                        and r["representation"] in ("syntax", "typed"), f"invalid survey for {name}")
-                require("independent_proof" not in r or
-                        r["independent_proof"]["verdict"] == "uncertified", f"unverified verdict for {name}")
-                if r["kind"] == "theorem":
-                    if r["representation"] == "syntax":
-                        require(r.get("failure_stage") == "annotation" and not r.get("projected"),
-                                f"lost annotation error for {name}")
-                    elif not r.get("projected"):
-                        require(r.get("failure_stage") == "projection", f"missing refusal for {name}")
+                validate_row(parse(expr), r)
                 rows[name] = r
     require(rows.keys() == inventory.keys() and rows, "missing selected roots")
     return rows
@@ -137,7 +177,8 @@ def summarize(rows):
                 diagnostic = proof.get("diagnostic", {})
                 status = diagnostic.get("kind", proof["verdict"])
                 recovery[status] += 1
-                refusals["discovery", status] += 1
+                reason = diagnostic.get("reason")
+                refusals["discovery", f"{status}: {reason}" if reason else status] += 1
     selected = kinds["theorem"]["selected"]
     require(sum(representations.values()) == sum(correspondence.values()) ==
             sum(recovery.values()) == selected and sum(refusals.values()) + len(names) == selected,
@@ -169,7 +210,7 @@ def main():
     parser.add_argument("--chunks", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--reuse-survey", type=Path,
-                        help="Reuse this trusted survey run after checking the input line digests")
+                        help="Reuse trusted .jsonl and .stats pairs from a run of the same Hale binary")
     parser.add_argument("--batch-size", type=int, default=64)
     args = parser.parse_args()
     require(args.batch_size > 0, "invalid proof batch size")
@@ -178,13 +219,14 @@ def main():
     if not args.reuse_survey:
         survey.mkdir()
     run = [str(args.hale.resolve()), "ingest-lean"]
+    binary_sha = file_digest(Path(run[0]))
+    inventory = args.inventory.read_bytes()
     pairs = []
     for chunk in sorted(args.chunks.glob("chunk-*.jsonl")):
         dest = survey / chunk.name
-        if not args.reuse_survey:
-            subprocess.run(run + ["--survey-kernel", chunk, "-o", dest], check=True)
+        survey_input(run, binary_sha, chunk, dest, bool(args.reuse_survey))
         pairs.append((chunk, dest))
-    rows = read_survey(parse(args.inventory.read_bytes()), pairs)
+    rows = read_survey(parse(inventory), pairs)
     projected = sorted(n for n, r in rows.items() if r.get("projected"))
     for i in range(0, len(projected), args.batch_size):
         batch = projected[i:i + args.batch_size]
@@ -194,7 +236,9 @@ def main():
         subprocess.run(run + ["--check-kernel", package, *selection], check=True)
         checked_batch(rows, batch, package)
     summary = summarize(rows)
-    summary["inventory_sha256"] = hashlib.sha256(args.inventory.read_bytes()).hexdigest()
+    require(binary_sha == file_digest(Path(run[0])), "Hale binary changed during the run")
+    summary["binary_sha256"] = binary_sha
+    summary["inventory_sha256"] = hashlib.sha256(inventory).hexdigest()
     with (args.out / "declarations.jsonl").open("w", encoding="utf-8") as f:
         for n in sorted(rows):
             print(json.dumps(rows[n], ensure_ascii=False, sort_keys=True), file=f)

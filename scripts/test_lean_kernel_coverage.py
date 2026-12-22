@@ -35,6 +35,13 @@ class Selection(unittest.TestCase):
                 extraction.inventory(dump, d, "R")
 
 
+def expression(n):
+    row = dict(name=n, module="M", kind="theorem", syntax_nodes=1, occurrences=[0])
+    if n == "a":
+        row["kernel_error"] = "scope"
+    return json.dumps(row)
+
+
 class Accounting(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -46,7 +53,7 @@ class Accounting(unittest.TestCase):
         self.rows = {}
         expr = []
         for n in self.inventory:
-            line = json.dumps(dict(name=n))
+            line = expression(n)
             expr.append(line)
             self.rows[n] = dict(name=n, module="M", kind="theorem",
                                 representation="typed", structural_roundtrip=True, syntax_nodes=1, occurrences=1,
@@ -69,7 +76,7 @@ class Accounting(unittest.TestCase):
         declarations = []
         with (batch / "expressions.jsonl").open("w") as f:
             for n in reversed(names):
-                print(json.dumps(dict(name=n)), file=f)
+                print(expression(n), file=f)
                 record = dict(name=n, status="typed", kind="theorem", module="M",
                               correspondence=dict(name=n, candidate=n, corresponds=(n == "g")))
                 if n == "g":
@@ -90,6 +97,16 @@ class Accounting(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool.checked_batch(rows, names, batch)
 
+    def test_survey_binding(self):
+        binding = dict(binary_sha256="current", survey_sha256=tool.file_digest(self.survey))
+        self.survey.with_suffix(".stats").write_text(json.dumps(binding))
+        tool.survey_input([], "current", self.chunk, self.survey, True)
+        with self.assertRaises(ValueError):
+            tool.survey_input([], "different", self.chunk, self.survey, True)
+        self.survey.write_text("changed")
+        with self.assertRaises(ValueError):
+            tool.survey_input([], "current", self.chunk, self.survey, True)
+
     def test_incomplete_duplicate_or_forged(self):
         pair = (self.chunk, self.survey)
         with self.assertRaises(ValueError):
@@ -98,7 +115,10 @@ class Accounting(unittest.TestCase):
             tool.read_survey({**self.inventory, "z":["theorem","M"]}, [pair])
         fresh = self.survey.read_text()
         for bad in (fresh.splitlines()[0], fresh.replace('"unchecked"', '"matched"'),
-                    fresh.replace('"uncertified"', '"holds"')):
+                    fresh.replace('"uncertified"', '"holds"'),
+                    fresh.replace('"name": "a"', '"name": "b"', 1),
+                    fresh.replace('"reason": "term"', '"candidate": true'),
+                    fresh.replace('"reason": "term"', '"reason": ""')):
             self.survey.write_text(bad)
             with self.assertRaises(ValueError):
                 tool.read_survey(self.inventory, [pair])
