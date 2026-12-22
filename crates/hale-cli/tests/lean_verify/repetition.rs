@@ -418,6 +418,82 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
         assert!(!dir.join("audit/coverage.json").exists());
         fs::write(path, original).unwrap();
         let proofs = fs::read_to_string(package.join("Proofs.lean")).unwrap();
+        let id = &apply["function"];
+        let observation = m["method_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["function"] == *id)
+            .unwrap();
+        let view = &observation["retry"];
+        let expected = format!("lost_retry_{id}");
+        assert_eq!(view["lost_retry"], expected);
+        let private = &view["history"]["internal"];
+        assert_eq!(private["status"], "conditional");
+        assert_eq!(private["theorem"], format!("private_history_{id}"));
+        assert!(observation["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f != "journal_cursor"));
+        // A lost acknowledgement does not license the old receipt on
+        // the retry. Change only the visible answer in the model witness.
+        let retry = format!("(Functional.method_{id} (Functional.method_{id} s x).1 x).2");
+        let stale = format!("(Functional.method_{id} s x).2");
+        let altered = proofs.replacen(&retry, &stale, 1);
+        assert_ne!(proofs, altered);
+        fs::write(package.join("StaleReceipt.lean"), &altered).unwrap();
+        let check = std::process::Command::new(&lake)
+            .args(["env", "lean", "StaleReceipt.lean"])
+            .current_dir(&package)
+            .output()
+            .unwrap();
+        assert!(
+            !check.status.success(),
+            "the prior answer was accepted on retry"
+        );
+        let message = String::from_utf8_lossy(&check.stdout);
+        let line = proofs.lines().position(|l| l.contains(&retry)).unwrap() + 2;
+        assert!(
+            message.contains(&format!("StaleReceipt.lean:{line}:")),
+            "{message}"
+        );
+
+        // Move the refusal trace to the completed branch of only the
+        // private-history theorem. The same frame proof still has to
+        // preserve each ordered event.
+        let start = proofs
+            .find(&format!("theorem private_history_{id} "))
+            .unwrap();
+        let (before, body) = proofs.split_at(start);
+        let altered = body.replacen(
+            &format!("(emit ∘ pack_{id})"),
+            &format!("(stopped ∘ pack_{id})"),
+            1,
+        );
+        assert_ne!(body, altered);
+        fs::write(
+            package.join("ChangedEvents.lean"),
+            format!("{before}{altered}"),
+        )
+        .unwrap();
+        let check = std::process::Command::new(&lake)
+            .args(["env", "lean", "ChangedEvents.lean"])
+            .current_dir(&package)
+            .output()
+            .unwrap();
+        assert!(!check.status.success(), "a wrong event route was accepted");
+        let message = String::from_utf8_lossy(&check.stdout);
+        let line = before.lines().count()
+            + body
+                .lines()
+                .position(|l| l.contains("exact h.reindex"))
+                .unwrap()
+            + 1;
+        assert!(
+            message.contains(&format!("ChangedEvents.lean:{line}:")),
+            "{message}"
+        );
         let edge = format!(
             "⟨.calls, {}, {}, none⟩",
             apply["function"], commit["function"]

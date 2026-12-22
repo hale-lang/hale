@@ -2742,6 +2742,45 @@ or lost). An answer forces the single-step result. Loss alone does not.
 These results include the empty history and assume no intervening
 operation. They impose no progress or eventual delivery condition.
 
+### Private steps in one service history
+
+The additional `method_projections[].retry.lost_retry` root
+`lost_retry_F` uses the actual `Functional.invoke_F` twice. In the
+model, the first call executes, its acknowledgement is lost, the
+private journal changes, and the retry produces the receipt at the
+first post-state. For every journal type and every two journal
+values, both this concrete history and its visible history exist.
+The hidden value never occurs in the method signature or the
+author's claims. The journal projection `Prod.fst` already determines
+the abstract state at each step. The proof needs no search over
+relations between private and abstract states.
+
+The additional conditional root `private_history_F` is named in
+`method_projections[].retry.history.internal`. It accepts the same
+visible simulation as `functional_history_F`, including `reports_F`
+under the store contract. It also requires `Silent observe inner`.
+For every internal transition the state observation must remain
+equal and the selected ordered event list must be empty.
+
+The backend supplies a history of `HaleCore.Retry.steps run inner`
+on the same serialized request. Each visible attempt is tagged
+`some` with its actual notice. In particular `some .lost` is distinct
+from `none`, the absence of any notice on an internal transition.
+The binding must preserve the tags as well as the state and event
+observations. Reclassifying an attempted dispatch as internal requires
+evidence that no specified observation, including loss, occurred.
+
+`Simulates.explain` extends one abstract history by induction. Each
+visible step starts at the abstract post-state of its predecessor,
+transported across any private steps by the very same projection.
+`PrivateService` keeps the notice and event sequence per attempt,
+checks equality of the concatenated traces and classifies the final
+state. No observation may be discarded solely because the state was
+unchanged. This result does not prove that a particular runtime
+identifies all attempts correctly, that a private write never aliases
+observed storage, or that a store committed merely because a request
+lost its acknowledgement.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:

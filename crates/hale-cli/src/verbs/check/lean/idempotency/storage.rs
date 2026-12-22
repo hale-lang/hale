@@ -25,6 +25,8 @@ pub(super) fn rules(out: &mut String) {
     );
     let attempts = include_str!("../../../../../../../lean/HaleCore/Language/Attempt.lean");
     out.push_str(attempts.strip_prefix("import Language.Boundary\n").unwrap());
+    let private = include_str!("../../../../../../../lean/HaleCore/Language/Private.lean");
+    out.push_str(private.strip_prefix("import Language.Attempt\n").unwrap());
 }
 
 impl Contract {

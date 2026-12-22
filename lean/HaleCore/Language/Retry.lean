@@ -1,4 +1,4 @@
-import Language.Attempt
+import Language.Private
 
 namespace HaleCore.Retry
 
@@ -101,6 +101,24 @@ example : ¬ ReportsWith closed 5 (denied 0) reject issued unavailable (fun _ _ 
   have step := h 2 4 2 (.answer (.error 4)) [2,4] ⟨rfl,rfl,rfl⟩
   simp [closed] at step
 
+-- A private step cannot erase a notice, change an observed word,
+-- or issue even one event in the selected trace.
+example : visible ([(some (.lost : Notice Nat), []), (none, []),
+    (some .refused, [4]), (some (.answer 7), [1,2])] : List (_ × List Nat)) =
+    [(.lost, []), (.refused, [4]), (.answer 7, [1,2])] := rfl
+
+example : ¬ Silent (id : Nat → Nat) (fun s (_ : Nat) t (events : List Nat) =>
+    t = s + 1 ∧ events = []) := by
+  intro h
+  have bad : (1 : Nat) = 0 := (h 0 0 1 [] ⟨rfl,rfl⟩).1
+  contradiction
+
+example : ¬ Silent (id : Nat → Nat) (fun s (_ : Nat) t (events : List Nat) =>
+    t = s ∧ events = [3]) := by
+  intro h
+  have bad : [3] = ([] : List Nat) := (h 0 0 0 [3] ⟨rfl,rfl⟩).2
+  contradiction
+
 -- Refusal before the operation, acknowledgement loss after it, and
 -- an answer on the next execution. The reply changes on repetition.
 example : History (allowed put issued) 4 2
@@ -108,7 +126,7 @@ example : History (allowed put issued) 4 2
   have a : History (allowed put issued) 4 2 [(.refused, [])] 2 :=
     .next (log := []) .start (.inr ⟨rfl, .inl rfl, rfl⟩)
   have b : History (allowed put issued) 4 2 [(.refused, []), (.lost, [2,4])] 4 :=
-    .next (log := [(.refused, [])]) a (.inl ⟨rfl, .inr rfl, rfl⟩)
-  exact .next (log := [(.refused, []), (.lost, [2,4])]) b (.inl ⟨rfl, .inl rfl, rfl⟩)
+    .next a (.inl ⟨rfl, .inr rfl, rfl⟩)
+  exact .next b (.inl ⟨rfl, .inl rfl, rfl⟩)
 
 end HaleCore.Retry

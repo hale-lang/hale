@@ -278,10 +278,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid retry correspondence for method {id}"));
                 }
-                if view.get("invocations").is_some() {
-                    let runs = theorem(view, "invocations")?;
-                    if runs != format!("invocations_{id}") || !roots.insert(runs) {
-                        return Err(format!("invalid invocation history for method {id}"));
+                for key in ["invocations", "lost_retry"] {
+                    if view.get(key).is_some() {
+                        let runs = theorem(view, key)?;
+                        if runs != format!("{key}_{id}") || !roots.insert(runs) {
+                            return Err(format!("invalid invocation history for method {id}"));
+                        }
                     }
                 }
                 if let Some(history) = view.get("history") {
@@ -292,6 +294,14 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                         || trace != format!("functional_history_{id}") || !roots.insert(trace)
                     {
                         return Err(format!("invalid functional history for method {id}"));
+                    }
+                    if let Some(inner) = history.get("internal") {
+                        let hidden = theorem(inner, "theorem")?;
+                        if inner["status"] != "conditional"
+                            || hidden != format!("private_history_{id}") || !roots.insert(hidden)
+                        {
+                            return Err(format!("invalid private history for method {id}"));
+                        }
                     }
                 }
             }
@@ -494,18 +504,23 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             {
                 return Err(format!("retry correspondence dependency mismatch for {name}"));
             }
-            if view.get("invocations").is_some() {
-                let runs = theorem(view, "invocations")?;
+            for key in ["invocations", "lost_retry"] {
+                if view.get(key).is_none() {
+                    continue;
+                }
+                let runs = theorem(view, key)?;
                 let terms = declarations.get(runs).ok_or_else(|| format!("missing theorem `{runs}`"))?;
                 if !terms.proof_uses.contains(name) || !terms.proof_uses.contains(stable) {
                     return Err(format!("invocation history dependency mismatch for {name}"));
                 }
             }
             if let Some(history) = view.get("history") {
-                let trace = theorem(history, "theorem")?;
-                let terms = declarations.get(trace).ok_or_else(|| format!("missing theorem `{trace}`"))?;
-                if !terms.proof_uses.contains(same) || !terms.proof_uses.contains(stable) {
-                    return Err(format!("functional history dependency mismatch for {name}"));
+                for part in std::iter::once(history).chain(history.get("internal")) {
+                    let trace = theorem(part, "theorem")?;
+                    let terms = declarations.get(trace).ok_or_else(|| format!("missing theorem `{trace}`"))?;
+                    if !terms.proof_uses.contains(same) || !terms.proof_uses.contains(stable) {
+                        return Err(format!("functional history dependency mismatch for {name}"));
+                    }
                 }
             }
         }

@@ -121,7 +121,25 @@ theorem functional_history_{id} {{Store Event : Type}}
       (emit ∘ pack_{id}) (stopped ∘ pack_{id}) := by
   refine HaleCore.Retry.Simulates.service ?_ ?_
   · exact h.reindex retry_view_{id}.repack retry_view_{id}.observation
-  · exact fun s x => functional_retry_{id}.1 s x"
+  · exact fun s x => functional_retry_{id}.1 s x
+
+theorem private_history_{id} {{Store Event : Type}}
+    {{observe : Store → ({nested})}}
+    {{run : HaleCore.Retry.Attempt Store Event method_{id}}}
+    {{inner : HaleCore.Retry.Internal Store ({args}) Event}}
+    {{emit stopped : ({nested}) → ({args}) → List Event}}
+    (h : HaleCore.Retry.Simulates observe run (HaleCore.Retry.allowedWith method_{id} emit stopped))
+    (quiet : HaleCore.Retry.Silent observe inner) :
+    HaleCore.Retry.PrivateService (unpack_{id} ∘ observe) run inner
+      (fun s x => ((Functional.method_{id} s x).1, {encode} (Functional.method_{id} s x).2))
+      (emit ∘ pack_{id}) (stopped ∘ pack_{id}) := by
+  refine HaleCore.Retry.Simulates.privateService ?_ (quiet.map unpack_{id}) ?_
+  · exact h.reindex retry_view_{id}.repack retry_view_{id}.observation
+  · exact fun s x => functional_retry_{id}.1 s x
+
+theorem lost_retry_{id} : HaleCore.Retry.LostRetry Functional.invoke_{id} Functional.method_{id}
+    (fun s x => (Functional.method_{id} (Functional.method_{id} s x).1 x).2) :=
+  HaleCore.Retry.lostRetry (HaleIR.ReturnsStep.at_call {behavior}) functional_retry_{id}.1"
         )
         .unwrap();
         self.0.insert(fid, layout);
@@ -129,11 +147,16 @@ theorem functional_history_{id} {{Store Event : Type}}
             "agreement":format!("retry_view_{id}"),
             "theorem":format!("functional_retry_{id}"),
             "invocations":format!("invocations_{id}"),
+            "lost_retry":format!("lost_retry_{id}"),
             "pack":format!("pack_{id}"), "unpack":format!("unpack_{id}"),
             "history":{
                 "status":"conditional", "theorem":format!("functional_history_{id}"),
                 "requires":"the physical action simulates the retry step with both selected event traces",
-                "provider":format!("reports_{id}")
+                "provider":format!("reports_{id}"),
+                "internal":{
+                    "status":"conditional", "theorem":format!("private_history_{id}"),
+                    "requires":"every internal step preserves the state observation, emits no notice and has an empty selected event trace"
+                }
             }
         });
     }

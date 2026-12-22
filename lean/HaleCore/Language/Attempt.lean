@@ -133,9 +133,11 @@ theorem Simulates.reindex {Store T S I R E : Type}
   rcases h _ _ _ _ _ called with ⟨state, reply, events⟩ | ⟨state, reply, events⟩
   · exact .inl ⟨congrArg unpack state, reply, events⟩
   · exact .inr ⟨congrArg unpack state, reply, events⟩
-/-- One entry per attempt, in client order, including identical repeats. -/
-inductive History (run : Action S I R E) (x : I) (s : S) :
-    List (Notice R × List E) → S → Prop
+
+/-- One entry per step in client order. Ordinary attempts use
+`Notice R`. Private steps require a separate absence of notice. -/
+inductive History {N : Type} (run : S → I → S → N → List E → Prop) (x : I) (s : S) :
+    List (N × List E) → S → Prop
   | start : History run x s [] s
   | next {log t u r events} : History run x s log t → run t x u r events →
       History run x s (log ++ [(r, events)]) u

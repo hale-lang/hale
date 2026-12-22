@@ -71,7 +71,7 @@ group commits = { Panel::commit };
 group changes = { Panel::apply };
 group panels = { Panel };
 main locus Device {
-    params { panel: Panel = Panel { }; }
+    params { panel: Panel = Panel { }; journal_cursor: Int = 0; }
     claims {
         no_removal: forbid reaches(panels, effects(deletes(Setting)));
         no_insert: forbid reaches(panels, effects(creates(Setting)));
@@ -96,6 +96,15 @@ main locus Device {
         let late = self.panel.apply(request);
         std::test::assert(reset.previous == 18 && late.previous == 0, "intervening write");
         std::test::assert(self.panel.store.level == 18, "late retry reapplied");
+
+        // Drop the acknowledgement, advance only the host's private
+        // journal, and retry the identical request on the same panel.
+        let update = Change { level: 27 };
+        let _ = self.panel.apply(update);
+        self.journal_cursor = self.journal_cursor + 1;
+        let receipt = self.panel.apply(update);
+        std::test::assert(self.journal_cursor == 1, "private journal");
+        std::test::assert(receipt.previous == 27 && self.panel.store.level == 27, "retry receipt");
     }
 }
 

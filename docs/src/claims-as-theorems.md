@@ -539,6 +539,24 @@ refusal before execution, such as a logged dispatch failure.
 Setting either to an empty list requires evidence that the selected
 events were absent on that path.
 
+The final request in `settings.hl` changes level 18 to 27, drops the
+acknowledgement, advances a private journal cursor, then retries.
+The retry reports 27. Reusing the first receipt, 18, would violate
+the history even though both calls leave the stored level at 27.
+
+Look up `Panel::apply` in `method_projections`. The generated
+`lost_retry_F` proof uses the real invocation twice with a private
+journal change in between. The observer sees the loss and the reply
+in order. The proof quantifies over all journal values. It does not
+require the author to name the journal in any claim.
+
+A backend applies `private_history_F` to an attempt simulation and
+evidence that every private step preserves the observed state, carries
+no notice and emits no selected events. The implementation must
+account for the concrete delivery and journal steps. Running the
+example with an ignored return value exercises the application logic
+without proving physical delivery or durable storage.
+
 The same analysis works on an ordinary call without a repository.
 In `tests/lean/verification/thermostat.hl`, the method on a dial can
 reject an adjustment or raise a running peak. The compiler finds the
