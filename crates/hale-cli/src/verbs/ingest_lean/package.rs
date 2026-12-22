@@ -1,7 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
-use super::{lake, project, sha, DUMP, USAGE};
+use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -224,6 +224,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     // Neither belongs in the denominator of claims-block ordinals.
     if let Some(methods) = m.get("idempotency") {
         let mut functions = BTreeSet::new();
+        let mut proved = BTreeSet::new();
         for method in methods.as_array().ok_or("invalid idempotency inventory")? {
             let id = method["function"]
                 .as_u64()
@@ -233,6 +234,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             match method["status"].as_str() {
                 Some(status @ ("proved" | "refuted")) => {
+                    if method["source"] == "composition" {
+                        let target = method["callee"].as_u64().ok_or("missing callee")?;
+                        let source = if d["theorem"].is_null() { "slice" } else { "full" };
+                        if status != "proved" || !proved.contains(&target) || method["edge_source"] != source {
+                            return Err(format!("invalid repetition dependency {id} -> {target}"));
+                        }
+                    }
+                    if status == "proved" {
+                        proved.insert(id);
+                    }
                     let name = theorem(method, "theorem")?;
                     let prefix = if status == "proved" {
                         "idempotent"
@@ -273,6 +284,36 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
     Ok((roots, summary))
+}
+
+/// A manifest is outside Lean's kernel. Compare the immediate proof
+/// constants before walking dependencies or folding imported modules.
+/// The transitive cone of a caller can contain several valid leaves.
+fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    let Some(methods) = m["idempotency"].as_array() else {
+        return Ok(());
+    };
+    for method in methods {
+        let Some(name) = method["theorem"].as_str() else {
+            continue;
+        };
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        let expected = if method["source"] == "composition" {
+            Some(format!("idempotent_{}", method["callee"]))
+        } else {
+            None
+        };
+        let direct = proof.proof_uses.iter().filter(|dep| {
+            dep.strip_prefix("idempotent_")
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        });
+        if !direct.eq(expected.iter()) || method.get("callee").is_some() != expected.is_some() {
+            return Err(format!("direct callee mismatch for {name}"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
@@ -327,12 +368,10 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     {
         return Err("could not extract all manifest theorem roots".into());
     }
-    let (src, mut coverage) = project(
-        &fs::read_to_string(dump).map_err(io)?,
-        &roots,
-        "package",
-        fold,
-    )?;
+    let input = fs::read_to_string(dump).map_err(io)?;
+    let rows = declarations(&input)?;
+    check_callees(&manifest, &rows)?;
+    let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
         coverage["reachable_symbols"],coverage["flagged"].as_array().unwrap().len());
@@ -369,6 +408,27 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["idempotency"][1]["status"] = json!("refuted");
         m["idempotency"][0]["theorem"] = Value::Null;
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn a_caller_needs_an_earlier_proof_of_its_resolved_callee() {
+        let mut m = json!({
+            "theorems": [], "not_emitted": [],
+            "idempotency": [
+                {"function":4,"status":"proved","theorem":"idempotent_4"},
+                {"function":7,"status":"refuted","theorem":"not_idempotent_7"},
+                {"function":2,"status":"proved","theorem":"idempotent_2",
+                 "source":"composition","callee":4,"edge_source":"slice"}
+            ]
+        });
+        assert_eq!(inventory(&m).unwrap().0.len(), 3);
+        for target in [2, 7, 99] {
+            m["idempotency"][2]["callee"] = json!(target);
+            assert!(inventory(&m).is_err());
+        }
+        m["idempotency"][2]["callee"] = json!(4);
+        m["idempotency"][2]["edge_source"] = json!("full");
         assert!(inventory(&m).is_err());
     }
 

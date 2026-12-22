@@ -4458,6 +4458,9 @@ pub fn derive_application_model_over(
     crate::proof::method::derive(&programs, &mut model.analyses.proof_bodies, |id| {
         site_of(id).and_then(|s| fn_of_site.get(&s).copied())
     });
+    crate::proof::method::adapter::derive(&programs, &bundle.import_renames, inputs.typed_bodies,
+        &model.relations.calls, &mut model.analyses.proof_bodies,
+        |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()));
     // F.69 (LN4; F.41's second phase): the transition each step is,
     // read off the model's own relations.
     {

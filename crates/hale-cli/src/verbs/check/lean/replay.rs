@@ -3,7 +3,7 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
-mod refinement;
+pub(super) mod refinement;
 
 pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
     let child = |x| expr(x, changed);
