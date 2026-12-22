@@ -232,6 +232,9 @@ def update (b : Bytes) (name offs : List Nat) (arity : Nat) : Update := do
   updateCode block b (if block then start+2 else start) (if block then s.hi-1 else s.hi)
     (args ++ List.replicate n (.lit 0)) [] (← Cells.initial offs) (s.hi-start)
 
+-- The caller-arena setter and its execution theorem are included only
+-- for packages with state claims, from WasmSetter.lean.
+
 -- The initializer receives local zero, the parent arena. Its result
 -- is the one and only argument to destroy. The tail is word code.
 def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : Option Entry := do
