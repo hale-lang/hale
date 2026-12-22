@@ -137,7 +137,9 @@ theorem quotient_bounds {u : Rat} {rn : Rat → Rat} (r : Rounds u rn) {p : Para
 
 /-- A whole count at or below the machine quotient fits a budget that
     is larger by the rounding. It need not fit the budget itself:
-    `edge` below is ten children against a limit of nine. -/
+    `edge` below is ten children against a limit of nine. The
+    comparison here is of the exact count. Hale's own `n <= k_max`
+    converts an `Int` count to a `Float` first: `admitted_widened`. -/
 theorem admitted {u : Rat} {rn : Rat → Rat} (r : Rounds u rn) {p : Params} (v : Valid p)
     (n : Nat) (h : (n : Rat) ≤ quotient rn p) :
     (n : Rat) * ((1 - u) * ((1 - u) * ((1 - u) * charge p))) ≤ (1 + u) * p.B := by
@@ -147,6 +149,27 @@ theorem admitted {u : Rat} {rn : Rat → Rat} (r : Rounds u rn) {p : Params} (v 
   have pos : 0 < (1 - u) * ((1 - u) * ((1 - u) * charge p)) :=
     Rat.mul_pos hLp (Rat.mul_pos hLp (Rat.mul_pos hLp v.2.2.2.2.2))
   exact Rat.le_trans (Rat.mul_le_mul_of_nonneg_right h (Rat.le_of_lt pos)) (quotient_bounds r v).2
+
+/-- The comparison Hale makes. An `Int` count is converted to a `Float`
+    before it is compared with the read, and the conversion rounds a
+    count above 2^53. A count whose conversion is at or below the read
+    fits a budget larger by one more rounding than `admitted` gives.
+    `wide` below is a count the conversion rounds down to the read. -/
+theorem admitted_widened {u : Rat} {rn : Rat → Rat} (r : Rounds u rn) {p : Params}
+    (v : Valid p) (n : Nat) (h : rn (n : Rat) ≤ quotient rn p) :
+    (n : Rat) * ((1 - u) * ((1 - u) * ((1 - u) * ((1 - u) * charge p)))) ≤ (1 + u) * p.B := by
+  have hlow := r.low
+  have hhigh := r.high
+  have hLp : 0 < 1 - u := by grind
+  have pos : 0 < (1 - u) * ((1 - u) * ((1 - u) * charge p)) :=
+    Rat.mul_pos hLp (Rat.mul_pos hLp (Rat.mul_pos hLp v.2.2.2.2.2))
+  have conv : (1 - u) * (n : Rat) ≤ quotient rn p :=
+    Rat.le_trans (r.below _ Rat.natCast_nonneg) h
+  have step := Rat.mul_le_mul_of_nonneg_right conv (Rat.le_of_lt pos)
+  have shape : (n : Rat) * ((1 - u) * ((1 - u) * ((1 - u) * ((1 - u) * charge p)))) =
+      (1 - u) * (n : Rat) * ((1 - u) * ((1 - u) * ((1 - u) * charge p))) := by grind
+  rw [shape]
+  exact Rat.le_trans step (quotient_bounds r v).2
 
 /-- Where the exact quotient is clear of `k` and of `k + 1` by more
     than the rounding, the whole part of the machine quotient is `k`,
@@ -290,6 +313,25 @@ example : rn64 (2^53 + 3) = 2^53 + 4 := by decide +kernel
 example : rn64 3 = 3 := by decide +kernel
 -- An `Int` parameter above 2^53 does not survive its conversion.
 example : rn64 9007199254740993 = 9007199254740992 := by decide +kernel
+
+/-- A count above 2^53 that Hale's comparison admits and an exact one
+    does not. Its conversion to a `Float` rounds it down by two, onto
+    the read. The exact count exceeds what `admitted` allows, and is
+    inside what `admitted_widened` allows. -/
+def wide : Params :=
+  ⟨18014399348342788, 4503599660924927 / 2251799813685248, 1 / 4503599627370496,
+    9007199120523263 / 18014398509481984⟩
+def wideCount : Nat := 18014398945689602
+example : Valid wide := by decide +kernel
+example : quotient rn64 wide = 18014398945689600 := by decide +kernel
+example : rn64 wideCount = quotient rn64 wide := by decide +kernel
+example : ¬ ((wideCount : Rat) ≤ quotient rn64 wide) := by decide +kernel
+example : ¬ ((wideCount : Rat) * ((1 - 1/2^53) * ((1 - 1/2^53) * ((1 - 1/2^53) * charge wide))) ≤
+    (1 + 1/2^53) * wide.B) := by decide +kernel
+example : (wideCount : Rat) *
+    ((1 - 1/2^53) * ((1 - 1/2^53) * ((1 - 1/2^53) * ((1 - 1/2^53) * charge wide)))) ≤
+    (1 + 1/2^53) * wide.B :=
+  admitted_widened rn64_rounds (by decide +kernel) wideCount (by decide +kernel)
 
 -- The F.16 example is clear of both neighbours, so its whole part is exact.
 private def mixed' : Params := ⟨100, 10, 1, 1/2⟩

@@ -1953,15 +1953,23 @@ of a whole number the two can differ by one. Take `B = 1`, `c = 0`,
 tenth. Nine children fit and ten cost more than the budget. The read
 gives exactly 10: in the model (`rounds_to_ten`) and on both native
 targets (`k_max_at_a_boundary_is_one_more_than_the_accounting_limit`).
-A count admitted by `n <= k_max` fits a budget larger by the rounding
-(`admitted`), and need not fit the budget. `same_limit` states the
-margin under which the whole part of the read is the limit: the F.16
-example above gives 18 under every such rounding. An admission that
-has to respect the budget exactly compares in exact arithmetic or
-keeps that margin.
+A whole count that is at most the read, compared exactly, fits a
+budget larger by the rounding (`admitted`), and need not fit the
+budget. Hale's own comparison is not exact for every count:
+`n <= self.k_max` converts an `Int` count to a `Float` first, which
+rounds a count above 2^53. A count whose conversion is at most the
+read fits a budget larger by one more rounding (`admitted_widened`),
+and can exceed what `admitted` allows: `wide` is such a count, two
+above a read of 18014398945689600, which the compiled comparison
+admits (`k_max_admits_a_count_its_conversion_rounds_down`).
+`same_limit` states the margin under which the whole part of the read
+is the limit: the F.16 example above gives 18 under every such
+rounding. An admission that has to respect the budget exactly compares
+in exact arithmetic or keeps that margin.
 
-Assumed and not proved: that each processor operation is correctly
-rounded and neither overflows nor falls below the normal range, and
+Assumed and not proved: that each processor operation, the conversion
+of an `Int` among them, is correctly rounded and neither overflows nor
+falls below the normal range, and
 that the compiler emits these five operations and does not fuse a
 product into the sum. The linked code of both native targets was read
 and does not, and no reader checks it. An `Int` input above 2^53 is

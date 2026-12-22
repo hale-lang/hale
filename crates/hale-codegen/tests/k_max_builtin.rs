@@ -177,3 +177,61 @@ fn k_max_takes_any_inputs_without_a_guard() {
         stdout
     );
 }
+
+/// `n <= self.k_max` converts an `Int` count to a `Float` before it
+/// compares. Above 2^53 the conversion rounds, so a count can be
+/// admitted that is larger than the read. Here the read is
+/// 18014398945689600 and the count two more: the conversion rounds it
+/// down onto the read and the comparison holds, and the next
+/// representable count is refused. `HaleCore.Budget.wide` is these
+/// parameters, and `admitted_widened` is the bound that covers the
+/// comparison as Hale makes it.
+#[test]
+fn k_max_admits_a_count_its_conversion_rounds_down() {
+    let src = r#"
+        locus CapL {
+            params {
+                B: Int = 1;
+                c: Float = 1.0;
+                sigma: Float = 1.0;
+                phi: Float = 0.5;
+            }
+            fn admit(n: Int) {
+                if n <= self.k_max {
+                    println("admitted;");
+                } else {
+                    println("refused;");
+                }
+                println("k_max=", self.k_max, ";");
+            }
+        }
+
+        fn main() {
+            let l = CapL {
+                B: 18014399348342788,
+                c: 2.0000000149011607,
+                sigma: 0.0000000000000002220446049250313,
+                phi: 0.49999999254941935
+            };
+            l.admit(18014398945689602);
+            l.admit(18014398945689604);
+        }
+    "#;
+    let bin = build("widened", src);
+    let out = Command::new(&bin).output().expect("run");
+    let _ = std::fs::remove_file(&bin);
+    assert!(out.status.success(), "non-zero: {:?}", out.status);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines = stdout.lines().collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            "admitted;",
+            "k_max=18014398945689600;",
+            "refused;",
+            "k_max=18014398945689600;"
+        ],
+        "got: {:?}",
+        stdout
+    );
+}
