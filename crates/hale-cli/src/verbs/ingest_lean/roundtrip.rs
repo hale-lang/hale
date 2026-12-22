@@ -70,19 +70,27 @@ fn method_matches(f: &FnDecl, name: &str, b: &Binding) -> bool {
     }
 }
 
-pub(super) fn check(src: &str, app: &Application) -> Result<BTreeMap<String, Value>, String> {
+pub(super) fn load_seed(src: &str, entry: &str, error: &str) -> Result<Snapshot, String> {
     // Load the complete one-file seed through the production frontend.
     // The source stays in memory until all correspondence checks pass.
-    let entry = PathBuf::from("/hale-translation/main.hl");
+    let entry = PathBuf::from(entry);
     let buffers = BTreeMap::from([(entry.clone(), src.to_owned())]);
-    let snapshot = Snapshot::load(
+    Ok(Snapshot::load(
         &entry,
         LoadMode::WholeSeed,
         &Overlay::new(&buffers),
         Config::check(true, false),
     )
-    .map_err(|_| "cannot load translated Hale")?
-    .settled();
+    .map_err(|_| error)?
+    .settled())
+}
+
+pub(super) fn check(src: &str, app: &Application) -> Result<BTreeMap<String, Value>, String> {
+    let snapshot = load_seed(
+        src,
+        "/hale-translation/main.hl",
+        "cannot load translated Hale",
+    )?;
     let blocked = |e: &hale_frontend::snapshot::Blocked| format!("translation blocked: {e:?}");
     let entry = snapshot.demand_entry().map_err(blocked)?;
     if entry.fn_main.is_none() || entry.entry().map(|m| m.name.as_str()) != Some("LeanTranslation")
