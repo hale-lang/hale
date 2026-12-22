@@ -2050,6 +2050,35 @@ increasing the number of claims or the linked count.
   absolute error tends to zero too. A fixed positive tolerance gives
   only the finite error bound.
 
+**Checked chunk capacity.** For a scalar sampling proof, discovery can
+use a second proved claim with one universal result and a pair of
+inclusive comparisons against signed constants. The comparisons must
+bound exactly the same word from below and above. The compiler sets
+the accumulator of a selected member to zero and removes additions
+and subtractions of zero. It matches the remaining word to the bounded
+term by positional renaming, preserving repeated arguments. This can
+match a call whose parameters were reordered during projection.
+
+A match emits `c_N_sampling_i_capacity` and records the proof, source
+range ordinal, member, endpoints and `max_chunk` in the sampling row's
+`capacity` field. Lean checks the selected member against the model and
+the refinement, applies the independent bound theorem, and checks both
+endpoint products. For a signed lower bound L and upper bound U, the
+chosen limit K satisfies
+
+```text
+-2^63 <= K * min(L, 0)
+          K * max(U, 0) < 2^63
+```
+
+The count is capped at 2^64 - 1 even if every contribution is zero.
+Every zero-seeded batch of length at most K has a representable signed
+sum. The same holds for each prefix. A segmentation with this length
+bound and a permutation of all samples satisfies the exact partition
+requirement. The caller still must establish the segmentation, its
+lengths and exact widening. An unavailable or unrelated bound leaves
+the original fold and expectation proofs intact.
+
 Source extraction, scene selection, actual sampling, target arithmetic,
 the batch driver, image encoding and the link to the backend remain
 outside this model theorem. The typed expression, the folded calls and

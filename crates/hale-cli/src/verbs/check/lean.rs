@@ -3223,6 +3223,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         p.sys = Some((sys, names));
     }
     let mut sampling = Vec::new();
+    let mut sample_bounds = replay::sampling::capacity::Index::default();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
@@ -3257,6 +3258,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let reason = match hale_types::proof::evaluate(&table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
+                        sample_bounds.record(&evidence, row.ordinal);
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
                     for (member, ev) in evidence.iter().enumerate() {
@@ -3873,7 +3875,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     if with_derivation && !sampling.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
         let mut rows = Vec::new();
-        for law in sampling {
+        let mut capacity = false;
+        for mut law in sampling {
+            if sample_bounds.attach(&mut law) && !capacity {
+                pr.push_str(include_str!("../../../../../lean/Verification/Capacity.lean"));
+                capacity = true;
+            }
             pr.push_str(&law.proof);
             rows.push(law.row);
         }

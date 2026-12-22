@@ -250,6 +250,14 @@ exact combination of signed chunk sums, the expected estimate equals
 the target. Its mean squared error is the population variance divided
 by the number of rays. Expected absolute error converges to zero.
 
+Here the compiler can discharge the signed-sum condition from
+`exposure`. Look for `c_0_sampling_0_capacity` in the package. It
+connects the intensity expression to the member selected by the
+refinement and uses the independently checked range 16 through 224.
+A zero-seeded chunk may contain up to 41,175,768,021,673,106 rays,
+which covers the four-ray preview. The runtime still needs to show
+which rays it actually processes and how it combines chunks.
+
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
 prove `HaleIR.Sampling.Close` for its pixel observations. The theorem

@@ -126,6 +126,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             {
                 return Err(format!("invalid sampling proof for claim {id}"));
             }
+            if let Some(cap) = row.get("capacity") {
+                let t = theorem(cap, "theorem")?;
+                let range = cap["range_ordinal"].as_u64().ok_or("missing range claim")?;
+                if t != format!("{name}_capacity") || range == id
+                    || !claims.get(&range).is_some_and(|c| c["model"].is_string())
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid chunk proof for claim {id}"));
+                }
+            }
         }
     }
     let d = &m["derivation"];
@@ -436,6 +446,14 @@ mod tests {
         assert_eq!(summary["model_theorems"], 1);
         assert_eq!(summary["sampling"], m["sampling"]);
         let valid = m["sampling"][0].clone();
+        m["sampling"][0]["capacity"] =
+            json!({"range_ordinal":0,"theorem":"c_3_sampling_1_capacity"});
+        assert!(inventory(&m).is_err());
+        m["theorems"].as_array_mut().unwrap().push(json!({"ordinal":5,"name":"range","theorem":"c_5"}));
+        m["sampling"][0]["capacity"]["range_ordinal"] = json!(5);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_capacity"));
+        m["sampling"][0]["capacity"]["theorem"] = json!("c_3_sampling_2_capacity");
+        assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid, valid]);
         assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid]);

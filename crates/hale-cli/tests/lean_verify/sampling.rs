@@ -39,6 +39,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(row["theorem"], "c_0_sampling_0");
     assert_eq!(row["backend"]["requires"], "HaleIR.Sampling.Allowed");
     assert_eq!(row["slot"], 0);
+    assert_eq!(row["capacity"]["range_ordinal"], 1);
+    assert_eq!(row["capacity"]["max_chunk"], i64::MAX / 224);
     replay(&dir);
 
     if let Some(lake) = lake() {
@@ -80,6 +82,7 @@ fn negative_contributions_and_a_nonleading_running_total() {
     let dir = scratch("signed-readings");
     let m = emit(&dir, RESERVE, true, true);
     assert_eq!(m["sampling"][0]["theorem"], "c_0_sampling_1");
+    assert!(m["sampling"][0].get("capacity").is_none());
     replay(&dir);
     for (a, b) in [
         ("reserve + reserve", "total + total"),
@@ -99,5 +102,63 @@ fn negative_contributions_and_a_nonleading_running_total() {
         .replace("level >= threshold", "total >= threshold");
     let m = emit(&dir, &bad, true, true);
     assert!(m.get("sampling").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_range_must_bound_the_actual_contribution() {
+    let source = include_str!("../fixtures/corrections/main.hl");
+    let dir = scratch("sample-capacity");
+    let m = emit(&dir, source, true, true);
+    let row = &m["sampling"][0];
+    assert_eq!(row["slot"], 1);
+    let bound = &row["capacity"];
+    assert_eq!(bound["theorem"], "c_1_sampling_1_capacity");
+    assert_eq!(bound["range_ordinal"], 0);
+    assert_eq!(bound["minimum"], -2);
+    assert_eq!(bound["maximum"], 3);
+    assert_eq!(bound["max_chunk"], i64::MAX / 3);
+    replay(&dir);
+    if let Some(lake) = lake() {
+        // Even with valid pointwise laws, the kernel must refuse one
+        // more contribution than the signed endpoint allows.
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        let bad = proof.replace(&(i64::MAX / 3).to_string(), &(i64::MAX / 3 + 1).to_string());
+        assert_ne!(bad, proof);
+        fs::write(dir.join("TooLong.lean"), bad).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../TooLong.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success() && log.contains("false"), "{log}");
+    }
+    // A compound guard projects to Boolean IR but its independent
+    // range theorem uses propositions.
+    let guarded = source
+        .replace("sensor > center", "sensor > center && sensor != 100")
+        .replace(
+            "r <= p { return a - 2; }",
+            "r > p && r != 100 { return a + 3; }",
+        )
+        .replace("\n    return a + 3;", "\n    return a - 2;");
+    let m = emit(&dir, &guarded, true, true);
+    assert_eq!(m["sampling"][0]["capacity"]["max_chunk"], i64::MAX / 3);
+    replay(&dir);
+    // A failed bound must leave the independent fold law available.
+    let bad = source.replace("result <= 3", "result <= 2");
+    let m = emit(&dir, &bad, true, false);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["sampling"][0]["theorem"], "c_1_sampling_1");
+    assert!(m["sampling"][0].get("capacity").is_none());
+
+    // An equal range on an unrelated implementation cannot become
+    // evidence for this one. Both declared claims still hold.
+    let unrelated = source.replace("group corrections = { correction };",
+        "fn other(x: Int, y: Int) -> Int { if x >= y { return 3; } return -2; }\ngroup corrections = { other };");
+    let m = emit(&dir, &unrelated, true, true);
+    assert_eq!(m["sampling"][0]["theorem"], "c_1_sampling_1");
+    assert!(m["sampling"][0].get("capacity").is_none());
     fs::remove_dir_all(dir).unwrap();
 }

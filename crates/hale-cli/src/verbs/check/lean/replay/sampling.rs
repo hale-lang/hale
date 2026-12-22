@@ -1,11 +1,17 @@
 //! Additional laws of a certified pure refinement. Find an additive
 //! input of the reference, then ask Lean to check the operational
 //! equation itself. No result of search is trusted by the theorem.
+pub(in crate::verbs::check::lean) mod capacity;
 use super::refinement::word;
 use hale_model::proof::Term;
 use hale_types::proof::Evidence;
 
-pub(in crate::verbs::check::lean) struct Law {
+pub(in crate::verbs::check::lean) struct Law<'a> {
+    ordinal: u32,
+    slot: usize,
+    inputs: usize,
+    members: Vec<(usize, &'a Term)>,
+    reference: String,
     pub proof: String,
     pub row: serde_json::Value,
 }
@@ -34,7 +40,10 @@ fn additive(t: &Term, slot: usize) -> Option<bool> {
     }
 }
 
-pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal: u32) -> Vec<Law> {
+pub(in crate::verbs::check::lean) fn discover<'a>(
+    evidence: &[Evidence<'a>],
+    ordinal: u32,
+) -> Vec<Law<'a>> {
     let [Evidence::Refinement {
         group,
         inputs,
@@ -74,7 +83,15 @@ theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code
                 "convergence_requires": "vanishing_absolute_tolerance"
             }
         });
-        laws.push(Law { proof, row });
+        laws.push(Law {
+            ordinal,
+            slot,
+            inputs: *inputs,
+            members: entries.iter().map(|(id, t)| (id.index(), *t)).collect(),
+            reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
+            proof,
+            row,
+        });
     }
     laws
 }
