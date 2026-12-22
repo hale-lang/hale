@@ -253,6 +253,9 @@ fn callees(v: &Value, out: &mut BTreeSet<usize>) {
     }
 }
 
+#[cfg(test)]
+mod limits;
+
 // Reject mutual recursion, incomplete arms and unsupported callees
 // before attempting a single reduction. Constructors bound self calls.
 fn visit(
@@ -265,11 +268,16 @@ fn visit(
     if order.contains(&f) {
         return Ok(());
     }
-    if active.len() + order.len() >= 64 || !active.insert(f) {
-        return Err(Missing(
-            "cyclic or oversized structural dependency graph".into(),
-        ));
+    if active.contains(&f) {
+        return Err(Missing("cyclic structural dependency graph".into()));
     }
+    if active.len() >= 64 {
+        return Err(Missing("structural dependency depth exceeds 64".into()));
+    }
+    if active.len() + order.len() >= 128 {
+        return Err(Missing("structural dependency count exceeds 128".into()));
+    }
+    active.insert(f);
     let decl = &ir.functions[f];
     let mut needs = BTreeSet::new();
     match decl
