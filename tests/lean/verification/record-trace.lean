@@ -351,3 +351,13 @@ example : program 7 [] mixed [6]
     some [.lit 0, .arg 0] := by decide
 -- Separation for the two: the receiver at 4096 with its record at 8192.
 example : Sep 4096 laid mixed := ⟨by decide +kernel, by decide +kernel⟩
+
+-- ARM64. LDP X8,X9,[X0,#8] then STR X9,[X8]: a pair loaded through a
+-- register is two loads, the first at the lower address.
+example : stores (decodeARM 0 bare (words [0xa940a408, 0xf9000109, 0xd65f03c0])) =
+    [(.read 0, .read 1)] := by decide +kernel
+-- The same pair into the record behind the pointer at 8, from the
+-- receiver's word at 16: the receiver's word is copied to the record.
+example : program 0 [] [.direct 16, .behind 8 0] []
+    (decodeARM 0 bare (words [0xa940a408, 0xf9000109, 0xd65f03c0])) =
+    some [.state 0, .state 0] := by decide +kernel
