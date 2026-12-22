@@ -3528,6 +3528,40 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### The parts of a linked proof
+
+The two linked proofs below, of record state and of a session handler,
+have four parts, and each is named apart from the others.
+
+* The **reference** is a term of the application model. It comes from
+  the source and is the same for every artifact built from it:
+  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
+  keyed handler.
+* The **obligation** is a statement that relates a run of the linked
+  code to the reference: `HaleTrace.Realizes` for a method, and
+  `HaleTrace.accepts` with `run_serves` for a handler. It names no
+  instruction, no analysis and no target, and it covers what a run
+  does that an observer can tell: the state it leaves, the calls it
+  makes with their arguments, their order, and whether it returns.
+* The **discharge** proves the obligation for one artifact. Today it
+  is an instruction reader and an analysis with a soundness theorem,
+  evaluated by the kernel on the linked bytes.
+* The **trusted base** is what the obligation takes without proof: the
+  reader's translation of each instruction, and the representation,
+  which says where the model's state and arguments are in the machine.
+
+Another compiler, another optimization or another target changes the
+bytes the discharge is run on and nothing else. Two artifacts that
+share no instruction meet one obligation or are refused, and the tests
+hold x86-64 and ARM64 builds of one method to one transition. Checking
+an artifact that some other tool produced needs its symbols and a
+representation for it. The compiler supplies the representation today,
+from its own layout and calling convention.
+
+What the obligations do not yet cover is failure in a method, since
+`Realizes` requires the run to return, and anything the model has no
+term for, such as a failed publication in `HaleSession`.
+
 ### Record state behind the receiver's pointers
 
 A locus with a signed slot in a value record keeps each record behind
