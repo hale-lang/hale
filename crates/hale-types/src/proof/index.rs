@@ -5,6 +5,7 @@ use hale_model::proof::index::{Binder, Expr, Proposition, Statement};
 use linear::Row;
 
 mod linear;
+pub mod word;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Candidate {

@@ -536,6 +536,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Position(Box<index::word::Proof>),
     Refinement {
         group: GroupId,
         inputs: usize,

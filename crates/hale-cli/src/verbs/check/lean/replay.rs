@@ -50,6 +50,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
     }
 }
 
+mod position;
 mod structural;
 
 fn control(p: &Condition<usize>) -> String {
@@ -164,6 +165,13 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Position(p) => {
+                let member = rows.len() - goals.len() - 1;
+                let (goal, proof) = position::statement(definitions, ordinal, member, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Structural(p) => {
                 let (goal, proof) = structural::statement(definitions, ordinal, p);
                 goals.push(goal);

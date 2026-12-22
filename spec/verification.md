@@ -2039,6 +2039,19 @@ proposition using Lean natural numbers and finite indices. The kernel
 must check it independently. A client using the candidate on another
 statement must also establish their correspondence.
 
+For a guarded position contract, discovery can use this judgment for
+a conjunction of signed strict or nonstrict inequalities. Its guard
+compares arguments and nonnegative literals. Every used argument must
+have a nonnegative lower bound, directly or by transitivity. Each
+addition and each multiplication by a nonnegative literal generates a
+separate natural bound below 2^63. The final comparisons have their
+own proofs. `HaleIR.Position.Fits` relates every mathematical value to
+the signed interpretation of the corresponding original word.
+An out-of-range intermediate defeats this proof even if the final
+comparison would hide the wrap. The guard restricts the statement
+alone. Execution has no inserted test. A position bound alone says
+nothing about allocation, ownership or the success of an access.
+
 For structural `refines`, the package reifies the typed equations before
 simplification. Lean checks their termination, the constructor cases
 and any specialization to the original inputs. Discovery can abstract

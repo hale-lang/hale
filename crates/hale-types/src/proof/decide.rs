@@ -54,6 +54,9 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
+    if let Some(proof) = super::index::word::prove(inputs, &goal) {
+        return Ok(Evidence::Position(Box::new(proof)));
+    }
     Err(Missing(format!(
         "`{name}` could not be established within the arithmetic and case-split budgets"
     )))
