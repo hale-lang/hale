@@ -22,7 +22,13 @@ api Stored { rpc Store::run_one; rpc Store::slow; }
 locus Server {
     params {
         store: Store = Store { };
-        api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 8, on_full: wait);
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
     }
 }
 
@@ -36,15 +42,25 @@ locus Reply {
 
 locus Front {
     params {
-        db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 2s });
-        hurried: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 50ms });
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 2s },
+        );
+        hurried: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 50ms },
+        );
         reply: Reply = Reply { };
     }
     seam ask(w: Work) -> Int {
-        w -> self.db.store_run_one -> self.reply;
+        w
+            -> self.db.store_run_one
+            -> self.reply;
     }
     seam ask_slow(w: Work) -> Int {
-        w -> self.hurried.store_slow -> self.reply;
+        w
+            -> self.hurried.store_slow
+            -> self.reply;
     }
 }
 
@@ -52,9 +68,21 @@ main locus App {
     params { server: Server = Server { }; front: Front = Front { }; }
     placement { server: cooperative(pool = db) where async_io; }
     run() {
-        std::test::assert_eq_int(self.front.ask(Work { key: 21 }), 42, "the answer goes to `answer`");
-        std::test::assert_eq_int(self.front.ask(Work { key: -1 }), -1, "the handler's error goes to `nope`");
-        std::test::assert_eq_int(self.front.ask_slow(Work { key: 1 }), -4, "a call lost to its timeout goes to `lost`");
+        std::test::assert_eq_int(
+            self.front.ask(Work { key: 21 }),
+            42,
+            "the answer goes to `answer`",
+        );
+        std::test::assert_eq_int(
+            self.front.ask(Work { key: -1 }),
+                -1,
+            "the handler's error goes to `nope`",
+        );
+        std::test::assert_eq_int(
+            self.front.ask_slow(Work { key: 1 }),
+                -4,
+            "a call lost to its timeout goes to `lost`",
+        );
     }
 }
 

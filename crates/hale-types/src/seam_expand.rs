@@ -545,7 +545,12 @@ impl Gen<'_, '_> {
                     self.refuse(span, format!("`{}` takes {} parameters; a hop takes one, the value", m.label(), m.decl.params.len()));
                     return;
                 }
-                if self.index.members(ty).iter().all(|g| self.index.covers(&want, g)) {
+                let covered = if self.index.outcome(&want).is_some() {
+                    want == ty
+                } else {
+                    self.index.members(ty).iter().all(|g| self.index.covers(&want, g))
+                };
+                if covered {
                     // the same set, or a member, flows in as it is; another
                     // set, each of its members on its own
                     if want == ty || self.index.set(ty).is_none() {
@@ -570,11 +575,23 @@ impl Gen<'_, '_> {
             }
             Hop::Locus { label, methods } => {
                 let (label, methods) = (label.clone(), methods.clone());
+                // a method that takes a call's outcome whole takes it as
+                // it is: an outcome is an enum, its payloads no value of it
+                if self.index.outcome(ty).is_some() {
+                    if let Some(m) = methods.iter().find(|m| self.index.key(&m.decl.params[0].ty) == ty) {
+                        let m = m.clone();
+                        self.call(k, &m, var, out);
+                        return;
+                    }
+                }
                 let mut eaters: Vec<(String, Method)> = Vec::new();
                 for got in self.index.members(ty) {
                     let takes: Vec<&Method> = methods
                         .iter()
-                        .filter(|m| self.index.members(&self.index.key(&m.decl.params[0].ty)).contains(&got))
+                        .filter(|m| {
+                            let want = self.index.key(&m.decl.params[0].ty);
+                            self.index.outcome(&want).is_none() && self.index.members(&want).contains(&got)
+                        })
                         .collect();
                     match takes.as_slice() {
                         [one] => eaters.push((got, (*one).clone())),

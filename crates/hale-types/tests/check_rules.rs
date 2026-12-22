@@ -3472,6 +3472,17 @@ fn main() {{ App {{ }}; }}
         );
     }
 
+    /// A method that takes the outcome whole gets it whole, at a locus hop
+    /// as at a method hop (#2579 review: the locus hop split it, and passed
+    /// each payload to a parameter of the enum).
+    #[test]
+    fn a_method_taking_the_whole_outcome_gets_it_whole() {
+        let whole = "fn handle(o: StoredStoreRunOneOutcome) -> Int { return 1; }";
+        assert_eq!(errors(&program("Nope", whole)), Vec::<String>::new(), "a locus hop");
+        let method = program("Nope", whole).replace("-> self.reply; }", "-> self.reply.handle; }");
+        assert_eq!(errors(&method), Vec::<String>::new(), "a method hop");
+    }
+
     #[test]
     fn an_answer_and_an_error_of_one_type_are_refused() {
         let reply = EVERY.replace("fn nope(n: Nope) -> Int { return -1; }", "");
