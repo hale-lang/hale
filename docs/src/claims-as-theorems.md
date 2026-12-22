@@ -269,6 +269,26 @@ The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
+## Checking a decoder with a finite input field
+
+In [the fixed Huffman alphabet](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6),
+a decoder may need up to nine bits. Shorter codes leave bits belonging
+to the next symbol. `tests/lean/verification/fixed_codes.hl` compares
+the readers for every prefix, including all possible suffix bits.
+A successful physical read reports both the symbol and how many bits
+it consumed. Reserved codes yield a negative result. The example
+separately checks the canonical code round trip and reversal of the
+nine wire bits. These are component results for the fixed alphabet.
+They assume a full lookahead and leave stream truncation, length and
+distance expansion and dynamic trees to the enclosing codec.
+
+Run `hale verify tests/lean/verification/tariff.hl --lean tariff --lean-derive --check-lean tariff`
+to see the same proof on a capped charge. Both implementations use
+`(a - b) & 63`. The generated `HaleIR.Bits.masked` proof checks
+64 possible field values and substitutes the original subtraction
+back into both expressions. The comparison covers every pair of
+64-bit inputs, including those where subtraction wraps.
+
 ## Checking complete recursive results
 
 ```sh

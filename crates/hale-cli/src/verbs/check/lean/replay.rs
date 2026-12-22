@@ -169,12 +169,12 @@ fn induction(
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
-    use hale_types::proof::bits::agrees;
+    use hale_types::proof::bits::certifies;
     match ev {
         Evidence::Structural(p) => p.entries.iter().any(|(_,_,lemma)| !lemma.bits.is_empty()),
-        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
-            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+            entries.iter().any(|(_,t)| certifies(t, reference.1)),
         _ => false,
     }
 }
@@ -220,12 +220,10 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
-                    if hale_types::proof::bits::agrees(x, y) {
+                    if let Some(theorem) = refinement::bit_equality(*inputs, x, y) {
                         let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
-                        let a = refinement::word(x);
-                        let b = refinement::word(y);
                         let args = names.join(", ");
-                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        proofs.push(format!("{intro}by have h := {theorem} (fun i => ([{args}] : List (BitVec 64)).get i); first | exact h | simpa [HaleIR.subst, HaleIR.eval] using h"));
                         continue;
                     }
                 }

@@ -3,6 +3,14 @@
 //! recomputes the routing from the original typed expressions.
 use hale_model::proof::Term;
 
+mod window;
+pub use window::{window, Window};
+pub(super) use window::{search, Outcome};
+
+pub fn certifies(x: &Term, y: &Term) -> bool {
+    agrees(x, y) || window(x, y).is_some()
+}
+
 #[derive(PartialEq, Eq)]
 enum Wire {
     Fixed(bool),
@@ -62,7 +70,7 @@ fn route(t: &Term, i: u8) -> Wire {
 /// equality. Ordinary arithmetic keeps its own discovery and replay.
 pub fn agrees(x: &Term, y: &Term) -> bool {
     x != y
-        && x.nodes() + y.nodes() <= 256
+        && x.nodes() + y.nodes() <= 512
         && supported(x)
         && supported(y)
         && (0..64).all(|i| route(x, i) == route(y, i))

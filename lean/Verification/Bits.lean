@@ -119,4 +119,27 @@ theorem different {x y : Expr n .word} (i : Nat) (h : separates x y i = true)
     rw [read_parity, read_route ρ x hx, read_route ρ y hy, eq] at bad <;>
     simp [read] at bad
 
+
+-- A masked expression defines a finite range regardless of the size
+-- and number of its arguments. The comparison table may cover a strict
+-- superset of that range. No unmasked input can occur in its bodies.
+def table (x y : Expr 1 .word) (count : Nat) : Bool :=
+  (List.range count).all fun i =>
+    decide (eval (fun _ => BitVec.ofNat 64 i) x = eval (fun _ => BitVec.ofNat 64 i) y)
+
+theorem masked (source : Expr n .word) (m : BitVec 64) (x y : Expr 1 .word)
+    (ok : table x y (m.toNat+1) = true) (ρ : Inputs n) :
+    eval ρ (subst (fun _ => Expr.band source (.lit m)) x) =
+    eval ρ (subst (fun _ => Expr.band source (.lit m)) y) := by
+  rw [eval_subst, eval_subst]
+  simp only [table, List.all_eq_true, List.mem_range, decide_eq_true_eq] at ok
+  let v := (eval ρ source : BitVec 64) &&& m
+  have h : v.toNat < m.toNat + 1 := by
+    unfold v
+    rw [BitVec.toNat_and]
+    exact Nat.lt_succ_of_le Nat.and_le_right
+  have claim := ok v.toNat h
+  rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at claim
+  exact claim
+
 end HaleIR.Bits

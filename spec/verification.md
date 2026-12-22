@@ -2210,7 +2210,7 @@ Bitwise `&`, `|`, `^` and `~` operate on all 64 bits. Both `<<` and
 zero and 63. A body with an unsupported shift leaves its consumers
 open. The verifier never reduces a shift count modulo the word size.
 
-For an equality of bit expressions with at most 256 nodes across
+For an equality of bit expressions with at most 512 nodes across
 both operands, the compiler traces each output bit to a Boolean
 expression on indexed input bits. It simplifies constant inputs to
 gates and cancels equal inputs to exclusive-or. Identical routes at
@@ -2220,6 +2220,24 @@ refute it. A counterexample still needs an actual input assignment.
 and checks every position by kernel reduction. This proof does not
 depend on a native computation oracle. The source projection, including
 the width of each operand, remains trusted.
+
+An equality can also factor both operands through one common subterm
+`source & mask`, where the mask is a nonnegative literal. Replacing
+every copy of that subterm, including occurrences in guards, must
+leave no free inputs besides the replacement variable. The source
+itself may depend on several words. `HaleIR.Bits.masked` uses the
+typed substitution theorem and the upper bound on bitwise AND.
+The kernel compares the two residual expressions on **every** word
+from zero through the mask, inclusive. This is sufficient even if
+some words in that interval cannot occur. A disagreement refutes a
+claim only with a concrete assignment that fails the original goal.
+
+Search considers at most eight candidate masks, at most 1024 values
+per table and 524288 node visits charged by the sizes of both
+residual terms per row. Refusing an oversized table consumes no
+rows of that table. An exhausted search records the limit if the
+other rules also fail. The bounds limit discovery only. They impose
+no restriction on the original inputs.
 
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.

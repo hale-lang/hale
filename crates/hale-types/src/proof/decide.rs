@@ -76,15 +76,37 @@ fn checked<'a>(
         ));
     }
     let mut search = Search::new(true);
-    if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
-        || proves(&goal, true, &mut vec![], inputs, &mut search)
-    {
+    let mut window_limit = None;
+    if let Goal::Compare(Compare::Eq, x, y) = &goal {
+        use super::bits::{self, Outcome};
+        if bits::agrees(x, y) {
+            return Ok(Evidence::Universal { inputs, goal });
+        }
+        match bits::search(x, y) {
+            Outcome::Certified(_) => return Ok(Evidence::Universal { inputs, goal }),
+            Outcome::Witness(i, value) => {
+                let mut xs = vec![0; inputs];
+                xs[i] = value;
+                if !goal.eval(&|i| xs[*i]) {
+                    return Err(Violated(format!(
+                        "`{name}` on {xs:?} falsifies the contract"
+                    )));
+                }
+            }
+            Outcome::Exhausted(limit) => window_limit = Some(limit),
+            Outcome::Unknown => {}
+        }
+    }
+    if proves(&goal, true, &mut vec![], inputs, &mut search) {
         return Ok(Evidence::Universal { inputs, goal });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
         return Err(Violated(format!(
             "`{name}` on {xs:?} falsifies the contract"
         )));
+    }
+    if let Some(limit) = window_limit {
+        search.record_limit(limit);
     }
     Err(search.refusal(name, names))
 }
