@@ -607,6 +607,21 @@ termination. `tests/lean/verification/recurrence.hl` exercises the same
 inductive sum with a nonzero starting value and a tail call. These work
 with ordinary Hale functions and compiler-generated proofs.
 
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.
+
 ## Checking control flow and field loads
 
 Try `tests/lean/verification/progress.hl` with the artifact commands
