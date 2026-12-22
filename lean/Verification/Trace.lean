@@ -95,8 +95,8 @@ inductive Operand where
 
 /-- ModRM at `p`, with `tail` immediate bytes after the operand. Gives
     the register field, the operand and the position after it. Forms:
-    register, [base], [base+disp8], [base+disp32], [RSP+disp] and
-    [RIP+disp32]. An index register is refused. -/
+    register, [base], [base+disp8], [base+disp32], [RSP+disp],
+    [R12+disp] and [RIP+disp32]. An index register is refused. -/
 def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
     Option (Nat × Operand × Nat) := do
   let m ← code[p]?
@@ -105,8 +105,14 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
   let rm := m % 8
   if mode == 3 then return (reg, .reg (rm + 8 * (rex % 2)), p+1)
   if rm == 4 then
-    -- Only the stack pointer with no index.
-    guard (code[p+1]? == some 0x24 && rex % 2 == 0 && rex / 2 % 2 == 0)
+    -- A SIB byte with no index names the stack pointer, or R12 with
+    -- REX.B.
+    guard (code[p+1]? == some 0x24 && rex / 2 % 2 == 0)
+    if rex % 2 == 1 then
+      let b := s.get 12
+      if mode == 0 then return (reg, .mem b, p+2)
+      if mode == 1 then return (reg, .mem (b.offset (signed (← code[p+2]?) 8)), p+3)
+      return (reg, .mem (b.offset (signed (← le32 code (p+2)) 32)), p+6)
     if mode == 0 then return (reg, .mem (.frame s.sp), p+2)
     if mode == 1 then return (reg, .mem (.frame (s.sp + signed (← code[p+2]?) 8)), p+3)
     return (reg, .mem (.frame (s.sp + signed (← le32 code (p+2)) 32)), p+6)
@@ -175,6 +181,17 @@ def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Opt
     guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
     return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
   | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
+
+/-- A compare of a word in memory with a register. `c` makes the test
+    from the word. -/
+def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option Next :=
+  match a with
+  | .frame o => do
+    let (n,v) ← s.frame.lookup o
+    guard (n == 8)
+    return .go pc {s with flags := some (c v)}
+  | a => some (.emit (.load a 8) pc
+      {s with site := s.site+1, widths := (s.site,8) :: s.widths, flags := some (c (.read s.site))})
 
 /-- A whole word of memory read, changed and written back by one
     instruction. The stack is not changed this way. -/
@@ -377,6 +394,13 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
   | 0x2b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next {s.put reg (.sub (s.get reg) (s.get r)) with flags := none}
+  | 0x39, .mem a =>
+    -- CMP of a word in memory with a register, and the reverse.
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, v, s.get reg, .eq⟩) next
+  | 0x3b, .mem a =>
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, s.get reg, v, .eq⟩) next
   | 0x01, .mem a =>
     guard (reg != 4)
     return ← s.modify a (.add · (s.get reg)) next

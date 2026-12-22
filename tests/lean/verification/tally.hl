@@ -15,6 +15,9 @@ locus Meter {
     fn raise(x: Int) { self.row.peak = larger(self.row.peak, x); }
     fn undo(x: Int) { self.row.total -= x; }
     fn clear() { self.row.count = 0; self.row.total = 0; }
+    fn back() { self.row.count = self.row.count - 1; }
+    fn twice(x: Int) { self.row.total = self.row.total + x + x; }
+    fn cap(x: Int) { if self.row.total > x { self.row.total = x; } }
 }
 group meters = { Meter };
 main locus Panel {
@@ -23,7 +26,10 @@ main locus Panel {
         kept: require preserves(all meters, row.peak >= old(row.peak));
         steps: require preserves(
             all meters,
-            row.count == old(row.count) || row.count == old(row.count) + 1 || row.count == 0
+            row.count == old(row.count)
+                || row.count == old(row.count) + 1
+                || row.count == old(row.count) - 1
+                || row.count == 0
         );
     }
     run() {

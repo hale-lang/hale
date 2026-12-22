@@ -478,7 +478,8 @@ no reader for these methods yet.
 
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
-two values, `undo` subtracts. The linked code adds to a word in place
+two values, `undo` subtracts, `cap` stores only past a limit. The
+linked code adds to a word in place
 and picks the larger value with a conditional move, and the proof
 follows both. Sums wrap, in the source's transition and in the linked
 method alike, which is why the fixture claims nothing about a sign.

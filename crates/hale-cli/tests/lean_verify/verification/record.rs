@@ -174,7 +174,15 @@ fn record_methods_that_compute_are_followed_on_native_targets() {
         .collect::<Vec<_>>();
     assert_eq!(
         symbols,
-        ["Meter.add", "Meter.raise", "Meter.undo", "Meter.clear"]
+        [
+            "Meter.add",
+            "Meter.raise",
+            "Meter.undo",
+            "Meter.clear",
+            "Meter.back",
+            "Meter.twice",
+            "Meter.cap"
+        ]
     );
     for entry in entries {
         assert_eq!(entry["abi"], "hale-record-receiver");

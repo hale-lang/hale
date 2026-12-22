@@ -3504,6 +3504,8 @@ subtraction of two whole registers and of a small literal, and a
 conditional move or select on equality or a signed order. On x86-64 an
 addition, a subtraction, an increment or a decrement can be of a word
 in memory: that is a load and a store of the same word, in that order.
+A compare there can be of a word in memory with a register, which is a
+load.
 
 `update_runs` carries the analysis to every run. Memory is a byte at
 each address. A run supplies the registers at entry, the word each
