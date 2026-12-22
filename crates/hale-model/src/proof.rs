@@ -284,6 +284,11 @@ pub struct Facts {
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
+    /// Selected method steps outside the retry table. An unsupported
+    /// outcome can also block a functional claim independently of retry.
+    pub subjects: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
+    /// Unit method to receiver, complete update index and input names.
+    pub unit_steps: std::collections::BTreeMap<crate::FunctionId, (String, usize, Vec<String>)>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
     /// Checked Boolean functions over positional inputs and the return word.

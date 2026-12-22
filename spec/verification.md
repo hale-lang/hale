@@ -208,7 +208,7 @@ main locus Org {
 ```
 
 - **Groups are declared vocabulary, never patterns.** A `group` names
-  a set of declared program elements (loci, free fns, imported
+  a set of declared program elements (loci, methods, free fns, imported
   decls). An unknown member is an **error, not an empty set** — the
   misspelt-effect-class lesson applied at the group layer — with a
   did-you-mean. An empty group is a **vacuity error** unless it opts
@@ -220,6 +220,12 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+  `Owner::method` selects one method of a declared locus.
+  `alias::Owner::method` resolves the complete receiver path first.
+  A two-segment imported declaration retains its existing meaning.
+  Missing owners, undeclared methods and lifecycle hooks cannot supply
+  method subjects. A missing local owner remains unresolved when
+  another seed imports the group.
   A bare member must name a locus or free function of the seed
   declaring the group. Its files share a namespace. An importer
   cannot supply a missing member, even for a group marked
@@ -2134,6 +2140,29 @@ that every address reachable by any sequence of calls denotes a known
 nonblocking row. Recursive cycles are admissible here. They need a
 separate termination argument. This check gives no progress result for
 waiting threads, lock ordering or channel scheduling.
+
+A method can be the subject of `ensures` and `refines`. The input
+vector is the receiver fields in declaration order followed by the
+explicit arguments in declaration order. A functional reference is
+an ordinary free function over this vector. For each member the checker
+compares its return on every such input against the reference result.
+There is no implicit assumption that a receiver invariant holds.
+
+In a method postcondition, an unqualified field denotes its final
+value and `old(field)` the value at entry. Arguments keep their entry
+values. `result` denotes the returned word and is unavailable on a unit
+method. Field, argument and quantified names must be unambiguous. The
+checker uses the complete method step shared with retry checking.
+For a unit method on a projected state machine, it uses the composed
+update from entry through the final statement. This lets the claim
+observe the live prefix of a bounded list. The machine still checks
+receiver invariants at every individual write. List validity is a
+separately proved premise of the postcondition.
+No retry annotation or retry proof is needed for these claims.
+A method with unsupported effects, an unprojected call or an unhandled
+failure leaves dependent functional obligations open. Selection and
+effect reachability still use the resolved method identity.
+The projection from checked statements to symbolic updates is trusted.
 
 A signed state machine admits closed non-exported loci with one to 64
 `Int` fields, closed defaults and constructor overrides, and ordinary

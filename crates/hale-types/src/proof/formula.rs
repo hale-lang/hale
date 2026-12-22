@@ -112,7 +112,7 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
             Some(("old", [field @ Expr::Field { .. }])) => {
                 Word::Arg(Reference::Old(record_field(field)?))
             }
-            Some(("old", [x])) => {
+            Some(("old", [x @ (Expr::Call { .. } | Expr::Or { .. })])) => {
                 Word::Arg(observation(x, true).ok_or("unsupported old observation")?)
             }
             Some(("choose", [cond, yes, no])) => {
