@@ -77,6 +77,13 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
     assert_eq!(m["inferred_repetition"][0]["method"], "Cell::exchange");
     assert_eq!(m["inferred_repetition"][0]["status"], "refuted");
     assert!(methods[2]["retry"].is_null());
+    for caller in [&methods[1], &methods[2]] {
+        assert_eq!(caller["direct_repetition"]["status"], "refuted");
+        assert_eq!(
+            caller["direct_repetition"]["theorem"],
+            format!("retry_witness_{}", caller["function"])
+        );
+    }
     assert_eq!(methods[1]["offset"], 1);
     assert_eq!(
         methods[2]["fields"],

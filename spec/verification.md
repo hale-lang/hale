@@ -2472,6 +2472,18 @@ postcondition and independent evidence of preserved state on failure.
 The leaf counterexample does not automatically refute a caller that
 can supply only a subset of the inputs.
 
+When the callee proof is unavailable, the compiler still checks
+repetition on the complete argument substitution and post-state
+of each selected caller. `method_projections[].direct_repetition`
+reports this result separately from the unresolved composition.
+A positive result gives `invocations_F` on the functional caller.
+A counterexample gives `retry_witness_F`, a theorem that the two
+actual invocations on a concrete state and request have distinct
+post-states. Its arguments appear on the theorem itself. The
+application-level result supplies no store simulation or history
+contract. This check reuses the same repetition search, including
+the preconditions on admissible list counterexamples.
+
 An admission test can select several post-state words, such as a
 list count and the corresponding element. When a comparison and
 one of its result branches both read words selected by the same

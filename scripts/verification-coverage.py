@@ -142,7 +142,9 @@ def summarize(results, backend):
     # Physical storage and event delivery each require their own
     # contract. Neither adds a claim or a linked proof to the totals.
     stores = [m["storage"] for m in retries + inferred if m.get("storage")]
-    views = [m for r in rows for m in (r.get("method_projections") or []) if m.get("retry")]
+    projected = [m for r in rows for m in (r.get("method_projections") or [])]
+    views = [m for m in projected if m.get("retry")]
+    direct = [m["direct_repetition"] for m in projected if m.get("direct_repetition")]
     # A template proof recognizes a fixed instruction sequence. An
     # interpreted one derives its model from the instructions.
     evidence = {k: sum(r.get("evidence", {}).get(k, 0) for r in rows)
@@ -160,7 +162,9 @@ def summarize(results, backend):
                 inferred_repetition=counts(inferred),
                 inferred_callers=counts(inferred, callers=True),
                 retry_correspondences=len(views),
-                invocation_histories=sum(bool(m["retry"].get("invocations")) for m in views),
+                direct_caller_checks=counts(direct),
+                invocation_histories=(sum(bool(m["retry"].get("invocations")) for m in views)
+                                      + sum(r["status"] == "proved" for r in direct)),
                 conditional_functional_histories=sum(
                     m["retry"].get("history", {}).get("status") == "conditional" for m in views),
                 conditional_stores=sum(s["status"] == "conditional" for s in stores),

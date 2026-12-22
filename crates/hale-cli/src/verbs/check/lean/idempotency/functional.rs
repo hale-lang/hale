@@ -102,6 +102,7 @@ pub(in crate::verbs::check::lean) fn emit(
     out: &mut String,
     derived: bool,
     stable: &BTreeSet<FunctionId>,
+    summary: &mut Option<String>,
 ) -> String {
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.subjects;
@@ -197,9 +198,30 @@ theorem method_behavior_{id} :
             }
             if stable.contains(&fid) {
                 views.emit(out, &mut row, fid, m);
+            } else if matches!(m.program, MethodSource::Call(_)) {
+                super::direct::emit(out, &mut row, id, m);
             }
             rows.push(row);
         }
+    }
+    let direct: Vec<_> = rows
+        .iter()
+        .filter_map(|r| r.get("direct_repetition"))
+        .collect();
+    if !direct.is_empty() {
+        let count = |status: &str| direct.iter().filter(|r| r["status"] == status).count();
+        let text = summary.get_or_insert_with(String::new);
+        if !text.is_empty() {
+            text.push_str(". ");
+        }
+        write!(
+            text,
+            "Direct caller checks — {} proved, {} refuted, {} unresolved",
+            count("proved"),
+            count("refuted"),
+            count("unresolved")
+        )
+        .unwrap();
     }
     format!("  \"method_projections\": {},\n", json!(rows))
 }

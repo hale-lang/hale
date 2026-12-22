@@ -199,6 +199,17 @@ theorem invocations {invoke : S → I → Option (S × R)} {step : S → I → S
       rw [List.replicate_succ', ← List.cons_append]
       exact .next ih again
 
+/-- Two concrete calls witnessing a change on immediate repetition.
+A different reply alone is insufficient. -/
+def ChangesOnRetry (invoke : S → I → Option (S × R)) (s : S) (x : I) : Prop :=
+  ∃ t r u q, invoke s x = some (t, r) ∧ invoke t x = some (u, q) ∧ u ≠ t
+
+theorem changesOnRetry {invoke : S → I → Option (S × R)} {step : S → I → S × R}
+    (total : ∀ s x, invoke s x = some (step s x))
+    (s : S) (x : I) (different : (step (step s x).1 x).1 ≠ (step s x).1) :
+    ChangesOnRetry invoke s x :=
+  ⟨_, _, _, _, total s x, total _ x, different⟩
+
 /-- The empty execution and a series of refusals leave the observation
 unchanged. An answer guarantees the single-step state. Loss alone leaves
 both possibilities open. -/

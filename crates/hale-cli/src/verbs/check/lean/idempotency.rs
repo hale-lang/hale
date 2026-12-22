@@ -4,6 +4,7 @@
 //! cannot make a false idempotence claim replay.
 mod adapter;
 mod call;
+mod direct;
 mod discovery;
 pub(super) mod functional;
 use super::replay;
@@ -139,7 +140,7 @@ pub(super) fn emit(
                         constants,
                     } => {
                         row["status"] = json!("proved");
-                        row["theorem"] = json!(positive(proofs, id, &symbolic, &constants));
+                        row["theorem"] = json!(positive(proofs, id, &symbolic, &constants, true));
                         proven.insert(*fid, adapter::Storage::leaf(id, m));
                     }
                     Repetition::Refuted(xs) => {
@@ -242,7 +243,15 @@ pub(super) fn emit(
     )
 }
 
-fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> String {
+// A functional projection already defines its step. It can still
+// use the same proof and constant abstraction as a newly emitted leaf.
+fn positive(
+    proofs: &mut String,
+    id: usize,
+    m: &Method,
+    constants: &[Term],
+    declare: bool,
+) -> String {
     let name = format!("idempotent_{id}");
     let step_name = update(id, m);
     let proof = |step: &str| {
@@ -254,8 +263,10 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
     };
     let statement = format!("theorem {name} : HaleRetry.idempotent method_{id} :=");
     if constants.is_empty() {
-        step(proofs, &step_name, m);
-        guard(proofs, id, m);
+        if declare {
+            step(proofs, &step_name, m);
+            guard(proofs, id, m);
+        }
         writeln!(proofs, "{statement} by\n  {}", proof(&step_name)).unwrap();
     } else {
         let base = m.fields.len() + m.arguments.len();
@@ -270,8 +281,10 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
             .join(" ");
         let helper = format!("step_{id}");
         step(proofs, &format!("{helper} ({vars} : BitVec 64)"), m);
-        writeln!(proofs, "def {step_name} := {helper} {values}").unwrap();
-        guard(proofs, id, m);
+        if declare {
+            writeln!(proofs, "def {step_name} := {helper} {values}").unwrap();
+            guard(proofs, id, m);
+        }
         let mut parametric = format!("({helper} {vars})");
         if !m.rejections.is_empty() {
             parametric = format!("(HaleRetry.guarded reject_{id} {parametric})");

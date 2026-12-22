@@ -852,6 +852,103 @@ claims {
 }
 
 #[test]
+fn a_restricted_request_can_repeat_even_when_the_operation_cannot() {
+    let dir = scratch("restricted-request");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/holder.hl")).unwrap();
+    let restricted = source
+        .replace("self.take(q) or 2", "self.take(q - q) or 4096")
+        .replace("choose(q == 0, 2, old(number) + q)", "4096")
+        .replace("number == old(number) + q", "number == old(number)")
+        .replace(
+            "z == 2 && x == 7 && h.number == 7",
+            "z == 4096 && x == 4096 && h.number == 4",
+        );
+    for (src, expected) in [(source, "refuted"), (restricted, "proved")] {
+        let dir = dir.join(expected);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(&["run", "main.hl"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        assert!(out.contains("Direct caller checks"), "{out}");
+        let pkg = dir.join("pkg");
+        let m: Value =
+            serde_json::from_slice(&fs::read(pkg.join("MANIFEST.json")).unwrap()).unwrap();
+        assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
+        assert_eq!(m["inferred_repetition"][0]["status"], "refuted");
+        let caller = &m["inferred_repetition"][1];
+        assert_eq!(caller["status"], "unresolved");
+        assert!(caller["storage"].is_null());
+        let method = &m["method_projections"][1];
+        assert!(method["retry"].is_null());
+        let direct = &method["direct_repetition"];
+        assert_eq!(direct["status"], expected);
+        if let Some(lake) = lake() {
+            let (code, out, err) = run(
+                &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            let (code, out, err) = run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    expected,
+                ],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            let graph: Value = serde_json::from_slice(
+                &fs::read(dir.join(expected).join("coverage.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(graph["roots"]
+                .as_array()
+                .unwrap()
+                .contains(&direct["theorem"]));
+            if expected == "refuted" {
+                // Calling take(0) fails before the write. The invocation
+                // theorem must reject this substituted witness.
+                let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+                let name = direct["theorem"].as_str().unwrap();
+                let start = proof.find(&format!("theorem {name} :")).unwrap();
+                let (before, body) = proof.split_at(start);
+                let q = direct["counterexample"]["arguments"][0].as_i64().unwrap();
+                assert_ne!(q, 0);
+                let false_body = body.replacen(
+                    &format!("(({q} : BitVec 64), ())"),
+                    "((0 : BitVec 64), ())",
+                    2,
+                );
+                assert_ne!(body, false_body);
+                fs::write(
+                    pkg.join("FalseWitness.lean"),
+                    format!("{before}{false_body}"),
+                )
+                .unwrap();
+                let check = std::process::Command::new(&lake)
+                    .args(["env", "lean", "FalseWitness.lean"])
+                    .current_dir(&pkg)
+                    .output()
+                    .unwrap();
+                assert!(!check.status.success(), "zero changed the receiver");
+                let log = String::from_utf8_lossy(&check.stdout);
+                let line = before.lines().count() + 2;
+                assert!(log.contains(&format!("FalseWitness.lean:{line}:")), "{log}");
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn fallback_on_the_same_receiver_needs_no_marker_and_does_not_certify_a_bare_failure() {
     let dir = scratch("handled-self");
     let source = fs::read_to_string(repo().join("tests/lean/verification/holder.hl")).unwrap();

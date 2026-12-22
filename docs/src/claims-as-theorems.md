@@ -606,6 +606,14 @@ can reject the lease. Every later retry returns that same rejection.
 The handler's own theorem records its fallback reply instead.
 The two histories agree on the final receiver.
 
+A caller can restrict a non-idempotent operation to a stable input.
+For example, in `holder.hl`, `take(q)` adds `q` unless it is zero.
+Two calls to `read(1)` can change the state twice. A caller supplying
+`q - q` instead will always take the read-only rejection branch.
+Inspect `direct_repetition` for the caller's own proof or concrete
+refutation. Composition through the unrestricted operation remains
+open in both cases.
+
 In `reservations.hl` the compiler discovers the same retry law through
 an ordinary handler, seam and fallible method without a repository
 marker. An unsuccessful call must keep the list count and its original

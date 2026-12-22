@@ -295,6 +295,35 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     }
                 }
             }
+            if let Some(direct) = row.get("direct_repetition") {
+                let pending = repetitions.iter().any(|r| r["function"] == id &&
+                    r["callee"] == row["callee"] && r["source"] == "composition" &&
+                    r["status"] == "unresolved");
+                if row.get("retry").is_some() || row.get("callee").is_none() || !pending {
+                    return Err(format!("invalid direct repetition for method {id}"));
+                }
+                let name = match direct["status"].as_str() {
+                    Some("proved") => Some(format!("invocations_{id}")),
+                    Some("refuted") => {
+                        let witness = &direct["counterexample"];
+                        for (key, fields) in [("state", "fields"), ("arguments", "arguments")] {
+                            let values = rows(witness, key)?;
+                            if values.len() != rows(row, fields)?.len() || values.iter().any(|x| !x.is_i64()) {
+                                return Err(format!("invalid retry witness for method {id}"));
+                            }
+                        }
+                        Some(format!("retry_witness_{id}"))
+                    }
+                    Some("unresolved") if direct["theorem"].is_null() => None,
+                    _ => return Err(format!("invalid direct repetition for method {id}")),
+                };
+                if let Some(expected) = name {
+                    let t = theorem(direct, "theorem")?;
+                    if t != expected || !roots.insert(t) {
+                        return Err(format!("invalid direct repetition theorem for method {id}"));
+                    }
+                }
+            }
             if !checked.insert(id) || root != format!("method_behavior_{id}") || !roots.insert(root) {
                 return Err(format!("invalid method projection {id}"));
             }
@@ -443,6 +472,12 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             .is_some_and(|id| id.parse::<u64>().is_ok()));
         if !direct.eq(expected.iter()) {
             return Err(format!("direct callee mismatch for {name}"));
+        }
+        if let Some(direct) = row["direct_repetition"]["theorem"].as_str() {
+            let uses = &declarations.get(direct).ok_or_else(|| format!("missing theorem `{direct}`"))?.proof_uses;
+            if !uses.contains(name) {
+                return Err(format!("direct repetition dependency mismatch for {name}"));
+            }
         }
         if let Some(view) = row.get("retry") {
             let same = theorem(view, "agreement")?;
