@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#a881197a
+== crates/hale-stdlib/hl/api_rpc.hl#f967195e
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -8770,21 +8770,38 @@ row	~	Front	main	default
 row	~.inner	__ApiClient_Stored	main	inherited
 row	~.inner.__transport	__StdApiIntraClient	main	inherited
 
+== tests/hale/api/intra_process_list_failure_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+-- App@literal1.ask	__ApiClient_Conns
+row	~	__ApiClient_Conns	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.a	Conn	pool:db	inherited
+row	~.b	Conn	pool:db	inherited
+
+== tests/hale/api/intra_process_list_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.a	Conn	pool:db	entry	off owner
+row	App@literal1.b	Conn	pool:db	entry	off owner
+row	App@literal1.c	Conn	pool:db	entry	off owner
+shared	App@literal1.api	__StdApiExposure #f57eacac
+shared	App@literal1.x	Asker #92dad0c7
+shared	App@literal1.y	Asker #92dad0c7
+shared	App@literal1.z	Asker #92dad0c7
+
 == tests/hale/api/intra_process_placed_test.hl
 root	App
 domain	pool:db	async_io
 domain	pool:edge	async_io
 row	App@literal1	App	main	default
 row	App@literal1.store	Store	pool:db	entry	off owner
--- App@literal1.api	__StdApiExposure
-row	~	__StdApiExposure	pool:db	entry	off owner
-row	~.bearer	__StdApiNoBearer	pool:db	inherited
-row	~.entries	__StdApiRpcEntries	pool:db	inherited
-row	~.expiring	__StdApiNoExpiry	pool:db	inherited
-row	~.revised	__StdApiNoRevision	pool:db	inherited
-row	~.roles	__StdApiNoRoles	pool:db	inherited
-row	~.rows	__RpcSurface_1	pool:db	inherited
-row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
+shared	App@literal1.api	__StdApiExposure #f57eacac
 shared	App@literal1.asker	Asker #43ea0aa1
 shared	App@literal1.db	__ApiClient_Stored #389c4415
 
@@ -19518,6 +19535,11 @@ row	~	Asker	pool:edge	entry	off owner
 row	~.db	__ApiClient_Stored	pool:edge	inherited
 row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
 
+== shared Asker #92dad0c7
+row	~	Asker	pool:edge	entry	off owner
+row	~.db	__ApiClient_Conns	pool:edge	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
+
 == shared Asker #f31c8cbb
 row	~	Asker	pool:db	entry	off owner
 row	~.db	__ApiClient_Stored	pool:db	inherited
@@ -19889,6 +19911,16 @@ row	~.t	Table	pool:io	inherited
 == shared __ApiClient_Stored #389c4415
 row	~	__ApiClient_Stored	main	default
 row	~.__transport	__StdApiIntraClient	main	inherited
+
+== shared __StdApiExposure #f57eacac
+row	~	__StdApiExposure	pool:db	entry	off owner
+row	~.bearer	__StdApiNoBearer	pool:db	inherited
+row	~.entries	__StdApiRpcEntries	pool:db	inherited
+row	~.expiring	__StdApiNoExpiry	pool:db	inherited
+row	~.revised	__StdApiNoRevision	pool:db	inherited
+row	~.roles	__StdApiNoRoles	pool:db	inherited
+row	~.rows	__RpcSurface_1	pool:db	inherited
+row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
 
 == shared __StdApiHttpListener #80abdd5b
 row	~	__StdApiHttpListener	pool:__api_http	entry	off owner

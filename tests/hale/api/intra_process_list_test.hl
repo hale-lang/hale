@@ -1,0 +1,73 @@
+// GH #2534: a list of receivers of one type. Three connections on one
+// `async_io` pool serve one exposure; each call parks for 100 ms in its
+// handler. Three callers ask four times each: one receiver would take the
+// twelve calls one after another (1.2 s for each caller), and three take
+// them three at a time, so each caller is done in about 0.4 s. A call
+// stays with the receiver that started it.
+
+type Work { key: Int; }
+type Answer { value: Int; conn: String; }
+
+locus Conn {
+    params { name: String = ""; served: Int = 0; }
+    fn run_one(w: Work) -> Answer {
+        self.served = self.served + 1;
+        std::time::sleep(100ms);
+        return Answer { value: w.key * 2, conn: self.name };
+    }
+}
+api Conns { rpc Conn::run_one; }
+
+locus Asker {
+    params {
+        db: api::Client = api::client(Conns, intra_process::Client { exposure: "conns", timeout: 10s });
+        base: Int = 0;
+    }
+    run() {
+        let t0 = std::time::monotonic_ns();
+        let mut i = 0;
+        while i < 4 {
+            match self.db.conn_run_one(Work { key: self.base + i }) {
+                ConnsConnRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                    a.value,
+                    (self.base + i) * 2,
+                    "each call is answered by the receiver that ran it",
+                ),
+                _ -> std::test::assert(false, "a call to the list is answered"),
+            }
+            i = i + 1;
+        }
+        let ms = (std::time::monotonic_ns() - t0) / 1000000;
+        std::test::assert(ms < 1000, "three receivers run three calls at once");
+    }
+}
+
+main locus App {
+    params {
+        a: Conn = Conn { name: "a" };
+        b: Conn = Conn { name: "b" };
+        c: Conn = Conn { name: "c" };
+        api: api::Exposure = api::serve(
+            Conns,
+            intra_process::Rpc { },
+            as: "conns",
+            receivers: { Conn: [self.a, self.b, self.c] },
+            bound: 16,
+            on_full: wait
+        );
+        x: Asker = Asker { base: 0 };
+        y: Asker = Asker { base: 100 };
+        z: Asker = Asker { base: 200 };
+    }
+    placement {
+        a: cooperative(pool = db) where async_io;
+        b: cooperative(pool = db) where async_io;
+        c: cooperative(pool = db) where async_io;
+        x: cooperative(pool = edge) where async_io;
+        y: cooperative(pool = edge) where async_io;
+        z: cooperative(pool = edge) where async_io;
+    }
+    run() { std::time::sleep(3s); }
+}
+
+fn main() { App { }; }
