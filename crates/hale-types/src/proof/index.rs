@@ -5,6 +5,7 @@ use hale_model::proof::index::{Binder, Expr, Proposition, Statement};
 use linear::Row;
 
 mod linear;
+pub mod word;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -21,7 +22,9 @@ pub enum Error {
 }
 
 const BUDGET: usize = 4096;
-const MAX_NODES: usize = 256;
+/// Maximum number of binders, proposition nodes and expression nodes
+/// in one expanded statement. Repeated occurrences count separately.
+pub const MAX_NODES: usize = 256;
 
 #[derive(Default)]
 struct Meter(usize);

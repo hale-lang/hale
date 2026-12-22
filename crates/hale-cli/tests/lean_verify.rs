@@ -13,6 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "lean_verify/indices.rs"]
+mod indices;
+
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 

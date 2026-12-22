@@ -320,6 +320,18 @@ The shared index checker returns a proposed closed proposition and
 a proof separately. Replay checks the proposition over the full
 natural domain. It does not read a source theorem body.
 
+```sh
+hale verify tests/lean/verification/positions.hl --lean offsets --lean-derive --check-lean offsets
+```
+
+Here the number of four-byte records is only a proof parameter.
+Both ordinary functions compute a byte position. Under the declared
+bounds on record, lane and count the result lies in the buffer, and
+the capacity itself fits a signed word. The checker proves the bounds
+of intermediate operations before using the final inequality. The
+stride example under `crates/hale-cli/tests/fixtures` applies the
+same rule to interleaved channels after a header.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.
