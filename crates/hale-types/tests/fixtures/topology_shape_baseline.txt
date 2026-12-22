@@ -108,6 +108,7 @@ crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/tests/both_test.hl 7b
 crates/hale-cli/tests/fixtures/imported-main-world/lib/himpl/himpl.hl a8c860bfb012d64c
 crates/hale-cli/tests/fixtures/imported-main-world/lib/i/i.hl b5ed039eb3ef2ce9
 crates/hale-cli/tests/fixtures/imported-main-world/lib/x/x.hl 487522b76a299855
+crates/hale-cli/tests/fixtures/measurements/main.hl ba9b70dbd27e3b86
 crates/hale-cli/tests/fixtures/p3-namespace-method-app/main.hl 4de89c1d8997d172
 crates/hale-cli/tests/fixtures/p3-namespace-method-lib/grid.hl 83dd3572f7c59f69
 crates/hale-cli/tests/fixtures/qualified-type-fwd-app/main.hl cacd1cb351f514df
