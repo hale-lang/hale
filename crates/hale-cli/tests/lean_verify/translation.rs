@@ -123,28 +123,56 @@ fn translate_keeps_overloaded_operations_out_of_the_target() {
         return;
     };
     let dir = project("translate-overrides");
-    // Negative control: the imported notation resolves to subtraction.
-    fs::write(dir.join("Overrides.lean"),"instance (priority := high) : Add (BitVec 64) := ⟨BitVec.sub⟩\ndef swapped (a b : BitVec 64) := a + b\n").unwrap();
-    assert!(std::process::Command::new(lake)
-        .args(["build", "Overrides"])
-        .current_dir(&dir)
-        .status()
-        .unwrap()
-        .success());
-    let (code, out, err) = run(
-        &[
-            "ingest-lean",
-            "--translate",
-            "--module",
-            "Overrides",
-            "swapped",
-            "Int64.add",
-            "-o",
-            "app",
-        ],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
+    let lake_ok = |args: &[&str]| {
+        assert!(std::process::Command::new(&lake)
+            .args(args)
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success());
+    };
+    let translate = |out_dir: &str| {
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--translate",
+                "--module",
+                "Overrides",
+                "swapped",
+                "Int64.add",
+                "-o",
+                out_dir,
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    };
+    // Leave a compiled, older target on Lake's workspace search path.
+    // Its stable symbol returns subtraction, so it would mask the error.
+    fs::write(
+        dir.join("Overrides.lean"),
+        "def swapped (a b : BitVec 64) := a - b\n",
+    )
+    .unwrap();
+    lake_ok(&["build", "Overrides"]);
+    translate("old");
+    assert!(read(&dir, "old/main.hl").contains("p0 - p1"));
+    lake_ok(&[
+        "env",
+        "lean",
+        "-R",
+        "old",
+        "-o",
+        ".lake/build/lib/lean/HaleTranslationWords.olean",
+        "old/HaleTranslationWords.lean",
+    ]);
+
+    // The new target adds. The source still subtracts via its instance.
+    fs::write(dir.join("Overrides.lean"),
+        "instance (priority := high) : Add (BitVec 64) := ⟨BitVec.sub⟩\ndef swapped (a b : BitVec 64) := a + b\n"
+    ).unwrap();
+    lake_ok(&["build", "Overrides"]);
+    translate("app");
     let report = report(&dir);
     assert_eq!(row(&report, "swapped")["status"], "unsupported");
     assert_eq!(row(&report, "Int64.add")["status"], "translated");

@@ -199,16 +199,13 @@ fn check_lean(dir: &Path, file: &Path, words: &str) -> Result<std::process::Outp
         if !compiled.success() {
             return Err("cannot compile Lane A replay expressions".into());
         }
-        let mut paths = vec![build.clone()];
-        if let Some(path) = std::env::var_os("LEAN_PATH") {
-            paths.extend(std::env::split_paths(&path));
-        }
+        // Apply the search path after Lake installs its workspace roots.
+        // The helper and the object are both fresh, including during replay.
         Command::new(lake)
-            .env(
-                "LEAN_PATH",
-                std::env::join_paths(paths).map_err(|e| e.to_string())?,
-            )
-            .args(["env", "lean", "--json"])
+            .args(["env", "lean", "--run"])
+            .arg(dir.join("Expressions.lean"))
+            .arg("--replay")
+            .arg(&build)
             .arg(file)
             .output()
             .map_err(io)

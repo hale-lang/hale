@@ -103,7 +103,24 @@ private def canonical (s : String) : IO Name := do
     throw (IO.userError s!"expected a canonical Lean name, got '{s}'")
   return n
 
+-- Lake prepends workspace libraries to the inherited LEAN_PATH. Put the
+-- fresh object first *inside* that environment, then run this same Lean.
+private def replay (build file : String) : IO Unit := do
+  let paths := System.SearchPath.parse ((← IO.getEnv "LEAN_PATH").getD "")
+  let fresh := System.FilePath.mk build
+  let path := System.SearchPath.toString (fresh :: paths)
+  unless (System.SearchPath.parse path).head? == some fresh do
+    throw (IO.userError "cannot put replay directory first on Lean search path")
+  let child ← IO.Process.spawn {
+    cmd := (← IO.appPath).toString
+    args := #["--json", file]
+    env := #[("LEAN_PATH", some path)]
+  }
+  unless (← child.wait) == 0 do IO.Process.exit 1
+
 def main (args : List String) : IO Unit := do
+  if let ["--replay", build, file] := args then
+    return ← replay build file
   let mod :: path :: names := args
     | throw (IO.userError "usage: Expressions.lean Module out.jsonl Root [Root ...]")
   if names.isEmpty then throw (IO.userError "expected at least one Lean declaration")
