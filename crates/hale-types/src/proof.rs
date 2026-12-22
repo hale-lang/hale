@@ -137,7 +137,7 @@ pub(crate) fn derive(
                 }
                 facts
                     .states
-                    .insert(l.name.name.clone(), sites.project(l, &mut evaluator));
+                    .insert(l.name.name.clone(), sites.project(l, &mut evaluator, Some(typed)));
                 let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
@@ -256,7 +256,9 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    if !state.composed {
+                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    }
                 }
             }
             continue;
@@ -767,7 +769,7 @@ pub fn evaluate<'a>(
                         "`{name}` needs a unique linearization point"
                     )));
                 };
-                if machine.updates.len() != 1 || machine.fields.len() != 1 || write.parameters != 1
+                if machine.composed || machine.updates.len() != 1 || machine.fields.len() != 1 || write.parameters != 1
                 {
                     return Err(Missing("linearization needs one serialized single-field unit update with one argument".into()));
                 }

@@ -190,9 +190,20 @@ macro_rules! walk {
                     | TopDecl::Target(_)
                     | TopDecl::Role(_)
                     | TopDecl::Principal(_)
-                    | TopDecl::Api(_)
-                    | TopDecl::Claims(_)
-                    | TopDecl::Constitution(_) => {}
+                    | TopDecl::Api(_) => {}
+                    TopDecl::Claims(c) => claims(& $($m)? c.entries, f),
+                    TopDecl::Constitution(c) => claims(& $($m)? c.entries, f),
+                }
+            }
+
+            // Proof clauses carry ordinary expression sites. Give them
+            // identities in both walks. This is a syntax walk only, so
+            // these calls do not become executable roots or call edges.
+            fn claims(entries: & $($m)? [ClaimDecl], f: &mut Visit<'_>) {
+                for entry in entries {
+                    if let ClaimForm::Proof { formula: Some(e), .. } = & $($m)? entry.form {
+                        expr(e, f);
+                    }
                 }
             }
 
@@ -283,7 +294,8 @@ macro_rules! walk {
                     // nothing lowers it, and only its head is an expression.
                     LocusMember::Seam(sd) => expr(& $($m)? sd.head, f),
                     // No identity and no expression inside.
-                    LocusMember::Topology(_) | LocusMember::Claims(_) => {}
+                    LocusMember::Topology(_) => {}
+                    LocusMember::Claims(c) => claims(& $($m)? c.entries, f),
                 }
             }
 
