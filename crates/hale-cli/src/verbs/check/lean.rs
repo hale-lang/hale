@@ -3785,6 +3785,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         }
+        if has_refinement {
+            pr.push_str(include_str!("../../../../../lean/Verification/Program.lean"));
+        }
         if has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
         }

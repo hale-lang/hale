@@ -7,6 +7,8 @@ use hale_syntax::ast::{
 };
 use std::collections::BTreeMap;
 
+mod program;
+
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -16,6 +18,7 @@ pub(super) struct Evaluator<'a> {
     stack: Vec<String>,
     remaining: usize,
     pub scratch: bool,
+    recording: Option<program::Calls>,
     ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
 
@@ -26,6 +29,7 @@ impl<'a> Evaluator<'a> {
             stack: Vec::new(),
             remaining: 0,
             scratch: false,
+            recording: None,
             ranked: None,
         }
     }
@@ -449,7 +453,7 @@ impl<'a> Evaluator<'a> {
                     _ => return Err("unsupported arithmetic operator"),
                 }
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { id, callee, args, .. } => {
                 let Expr::Ident(c) = callee.as_ref() else {
                     return Err("requires a statically resolved callee");
                 };
@@ -464,7 +468,16 @@ impl<'a> Evaluator<'a> {
                     .iter()
                     .map(|a| self.word(a, scope, next))
                     .collect::<Result<Vec<_>>>()?;
-                self.call(decl, values, next)?
+                if let Some(rec) = &mut self.recording {
+                    if values.len() != decl.params.len() {
+                        return Err("missing or extra call argument");
+                    }
+                    let slot = rec.base + rec.pending.len();
+                    rec.pending.push((*id, decl.id, c.name.clone(), values));
+                    Term::Arg(slot)
+                } else {
+                    self.call(decl, values, next)?
+                }
             }
             _ => return Err("unmodeled word expression"),
         })

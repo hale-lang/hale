@@ -6,6 +6,8 @@ mod build_record;
 mod bits;
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/projection.rs"]
+mod projection;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/setter.rs"]
@@ -451,7 +453,10 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         .find(|s| s.starts_with("theorem c_0 :"))
         .unwrap();
     assert!(law.contains("@HaleIR.Refines 1 model") && law.contains("HaleIR.checked"));
-    assert_eq!(law.matches("And.intro").count(), 2);
+    let (_,member_proofs)=law.split_once("HaleIR.checked").unwrap();
+    assert_eq!(member_proofs.matches("And.intro").count(), 2);
+    assert!(law.contains("HaleIR.SameWord"));
+    assert!(law.contains("HaleIR.Projects"));
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out} {err}");
@@ -461,7 +466,7 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         let (head, tail) = law.split_once("]) := ").unwrap();
         let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
         let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
-        let subset = format!("{one}⟩]) := {proof_head}trivial))");
+        let subset = format!("{one}⟩]) := {proof_head}trivial)))");
         for bad in [law.replace(".lit (3 :", ".lit (4 :"), subset] {
             assert_ne!(bad, law);
             fs::write(

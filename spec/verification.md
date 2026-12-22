@@ -2054,6 +2054,25 @@ under its own explicit precondition, decoded stdout equal to the signed
 decimal word followed by a newline, and a successful exit with status
 zero. A failed or nonreturning command cannot count as success.
 
+For eligible free functions in a word refinement, the application model
+also retains a routine with saved locals, ordered calls, returns and
+conditional exits. Each write introduces a fresh slot. A direct call
+needs one typed target and all its positional arguments. Its callee
+executes on those arguments before the continuation observes the
+reply. This fragment covers acyclic call graphs and branches where
+both paths yield a result. General joins and loops may retain only
+their separate expression-level guarantees.
+
+`HaleIR.Program.correct` proves by induction that substituting bindings
+and call arguments preserves execution. `HaleIR.Projects` checks the
+function identity and agreement with a separately projected expression.
+When both routines qualify, `HaleIR.Projects.transfer` compares their
+executions using the proven result equality. The routines and all
+available projection theorems are explicit conjuncts of the claim.
+Parsing, typing, the mapping to resolved IDs and extraction of the
+sequenced program remain trusted. The checked substitution step makes
+no assertion about target effects, allocation or finite stack depth.
+
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
 model's `Word` and `Condition`. A word argument is a position below the

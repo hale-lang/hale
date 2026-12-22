@@ -12,6 +12,7 @@ mod progress;
 pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod projection;
 pub mod structural;
 mod text;
 use crate::{
@@ -106,6 +107,11 @@ pub(crate) fn derive(
                 let term = evaluator.function(f);
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
+                if terms && term.is_ok() && !scratch {
+                    if let Some(code) = evaluator.routine(f, typed) {
+                        facts.routines.insert(f.name.name.clone(), code);
+                    }
+                }
                 let ranked_value = if terms && term.is_err() && !scratch {
                     evaluator.ranked_value(f)
                 } else {
@@ -538,6 +544,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Projection(Box<projection::Projection<'a>>),
     /// Projected outcome variables follow the entry words and binders.
     Invocation {
         function: hale_model::FunctionId,
@@ -731,6 +738,10 @@ pub fn evaluate<'a>(
             // The group table in the package is in FunctionId order.
             entries.sort_by_key(|(f, _)| f.index());
             entries.dedup_by_key(|(f, _)| f.index());
+            let roots = std::iter::once(id).chain(entries.iter().map(|(f,_)| *f));
+            if let Some(p) = projection::collect(m, roots) {
+                evidence.push(Evidence::Projection(Box::new(p)));
+            }
             evidence.push(Evidence::Refinement {
                 group: q.groups[0].group.expect("resolved before evaluation"),
                 inputs,

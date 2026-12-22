@@ -45,6 +45,14 @@ pub(in crate::verbs::check::lean) fn flag(p: &Condition<usize>) -> String {
     }
 }
 
+pub(super) fn agreement(actual: &Term, expected: &Term) -> &'static str {
+    if hale_types::proof::bits::agrees(actual, expected) {
+        "HaleIR.Bits.checked (by decide +kernel)"
+    } else {
+        "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]"
+    }
+}
+
 pub(super) fn statement(
     group: GroupId,
     inputs: usize,
@@ -64,11 +72,7 @@ pub(super) fn statement(
         body(reference)
     );
     let proof = entries.iter().rev().fold("trivial".to_string(), |rest, (_, actual)| {
-        let proof = if hale_types::proof::bits::agrees(actual, reference.1) {
-            "HaleIR.Bits.checked (by decide +kernel)"
-        } else {
-            "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]"
-        };
+        let proof = agreement(actual, reference.1);
         format!("And.intro ({proof}) ({rest})")
     });
     (

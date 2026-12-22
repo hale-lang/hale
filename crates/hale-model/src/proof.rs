@@ -75,6 +75,19 @@ pub struct RankedValue {
     pub result: Term,
 }
 
+/// Pure evaluation order, before elimination of local slots or calls.
+#[derive(Clone, Debug)]
+pub enum Routine {
+    /// Return a word in the current frame.
+    Result(Term),
+    /// Bind the evaluated word to a fresh slot for the continuation.
+    Save(Term, Box<Routine>),
+    /// Canonical callee, ordered arguments and continuation with the reply appended.
+    Call(String, Vec<Term>, Box<Routine>),
+    /// Exactly one arm executes in the incoming frame.
+    Branch(Condition<usize>, Box<Routine>, Box<Routine>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Body {
     /// A countdown relation inferred from the complete control path.
@@ -286,6 +299,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Sequenced bodies over the same slots and expressions as the word model.
+    pub routines: std::collections::BTreeMap<String, Routine>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.

@@ -205,6 +205,21 @@ literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
 
+## Checking the inlining of a call
+
+Run `hale verify tests/lean/verification/routines.hl --lean routines --lean-derive --check-lean routines`.
+The example passes its arguments in reverse order, saves an intermediate
+value, updates a local and checks an early return. In `Proofs.lean`,
+`r` definitions retain the order of the operations. The corresponding
+`b` definitions are word expressions over the original parameters.
+Each `projection_` theorem checks the return for every input. Each
+`execution_` theorem compares the two routines on that observation.
+
+An expression-level comparison can survive a gap in execution coverage.
+Look for both projections and the specific execution comparison before
+using it as a result guarantee for the two routines. Calls to the same
+helper alone imply no such agreement.
+
 ## Checking packed bit fields
 
 In `tests/lean/verification/lengths.hl`, one writer assembles four bytes
