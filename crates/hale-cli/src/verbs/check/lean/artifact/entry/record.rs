@@ -20,7 +20,9 @@ const CALLS: [&str; 4] = [
 const PANIC: &str = "lotus_root_panic";
 
 /// Signed state with a field in a record behind one of the receiver's
-/// pointers. The receiver's own signed words can sit beside it.
+/// pointers. The receiver's own signed words can sit beside it. A
+/// child locus's field has a dotted name as well, so this is also true
+/// of a locus with a child, which `cells` refuses.
 pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
 }
@@ -57,11 +59,20 @@ impl Cell {
 /// header word in its physical order. The linked methods are checked
 /// against these offsets, so a method that keeps its state anywhere
 /// else is refused there.
+///
+/// A child locus is not a record. Its words follow its own header, its
+/// methods are reached by dispatch, and nothing here says where either
+/// is. A locus whose signed state includes a child's is refused before
+/// any offset is assigned: a method that leaves a mistaken word alone
+/// would otherwise pass against it.
 pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
 ) -> Result<Vec<Cell>, String> {
+    if machine.composed {
+        return Err("child receiver offsets require a linked storage proof".into());
+    }
     let layout = model
         .analyses
         .proof_bodies
