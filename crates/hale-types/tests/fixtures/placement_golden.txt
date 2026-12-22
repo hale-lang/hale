@@ -8797,6 +8797,19 @@ row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
 shared	App@literal1.asker	Asker #43ea0aa1
 shared	App@literal1.db	__ApiClient_Stored #389c4415
 
+== tests/hale/api/intra_process_seam_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+-- App@literal1.front	Front
+row	~	Front	main	default
+row	~.db	__ApiClient_Stored	main	inherited
+row	~.db.__transport	__StdApiIntraClient	main	inherited
+row	~.hurried	__ApiClient_Stored	main	inherited
+row	~.hurried.__transport	__StdApiIntraClient	main	inherited
+row	~.reply	Reply	main	inherited
+shared	App@literal1.server	Server #b6b50467
+
 == tests/hale/api/intra_process_test.hl
 root	App
 domain	pool:db	async_io
