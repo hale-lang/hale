@@ -3,6 +3,7 @@
 mod form;
 pub(super) mod prove;
 mod scope;
+pub(super) mod structure;
 pub(super) mod survey;
 
 use super::{

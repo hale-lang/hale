@@ -26,6 +26,8 @@ hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
 hale ingest-lean --kernel [--prove] --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-kernel DIR [--prove] --module MODULE ROOT [ROOT ...]
 hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE
+hale ingest-lean --plan-structural EXPRESSIONS.jsonl [...] -o NEW_FILE
+  --plan-structural proposes proof terms over the original dependent telescope.
   --survey-kernel checks record roundtrips and reports discovery candidates only.
   --kernel projects scoped expression graphs as ordinary Hale data.
   --prove asks the shared verifier about exact index obligations.
@@ -336,6 +338,11 @@ fn project(
 }
 
 fn ingest(args: &[String]) -> Result<(), String> {
+    if let [mode, inputs @ .., out, output] = args {
+        if mode == "--plan-structural" && out == "-o" {
+            return kernel::structure::run(inputs, Path::new(output));
+        }
+    }
     if let [mode, input, out, output] = args {
         if mode == "--survey-kernel" && out == "-o" {
             return kernel::survey::run(Path::new(input), Path::new(output));

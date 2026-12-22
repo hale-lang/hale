@@ -6635,3 +6635,39 @@ per call, and their aggregate growth is intended" — a cache insert per
 call is exactly that shape. The two decorators measure different
 things (per call vs. in aggregate), which is why only the zero case
 collides.
+
+### Structural kernel proof requests
+
+`--plan-structural INPUT... -o OUTPUT` streams scoped kernel graphs.
+Repeated root names are errors, including across files. Every theorem
+contributes one request. Definition bodies and original proof edges
+are unavailable to proof construction. Every input occurrence is
+checked against its syntax node and context before plan generation.
+An annotation failure has no proposed proof. The planner walks
+dependent products and lets by occurrence, retaining the entire
+statement syntax DAG in the request. A fully applied Lean equality
+permits a reflexivity attempt in the equality's own universe.
+
+The structural verifier is separate from the index verifier. It
+decodes graph data, checks postorder, level declarations, scope and
+module ownership, and requires the reconstructed type to be the same
+kernel expression as the original theorem type after erasing metadata.
+It uses the pinned environment for definitional equality. It interprets
+only fixed instructions. An introduction preserves the exact type,
+binder information and de Bruijn depth. A let retains its definition.
+Reflexivity applies `Eq.refl` to the original type and left operand.
+A successful term must be closed except for declared level parameters,
+free of unsafe and sorry references and the target theorem itself.
+Its only new constant is the reflexivity constructor. No source theorem
+proof or proof-dependency relation supplies a step. A theorem constant
+already inside the statement can occur in the copied arguments. Such
+references are reported separately.
+
+Kernel type inference on the complete term and kernel equality of
+the inferred proposition to the source are mandatory. A negative
+equality test refuses that attempt. A kernel failure produces an
+explicit failure or aborts replay. Neither proves the negation.
+Evidence consists of the statement and the accepted instruction with
+a separate theorem inventory. Replay reconstructs and rechecks every
+term using the verifier from the trusted checkout. Removing a theorem
+from the evidence without updating the inventory fails.

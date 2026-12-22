@@ -657,3 +657,78 @@ fn recover_real_finite_index_statements() {
     assert!(!source.contains("import Main") && !source.contains("BitVec"));
     assert_eq!(source.matches("theorem proof_").count(), 3);
 }
+
+#[test]
+fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
+    let Some(lake) = lake() else { return };
+    let dir = project("structural-plans");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--kernel",
+            "--module",
+            "Init",
+            "List.nil_append",
+            "List.append_nil",
+            "Nat.add_zero",
+            "Nat.zero_add",
+            "Nat.le_refl",
+            "-o",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--plan-structural",
+            "app/expressions.jsonl",
+            "-o",
+            "plans.jsonl",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let replay = |file: &str| {
+        std::process::Command::new(&lake)
+            .current_dir(&dir)
+            .args(["env", "lean", "--run"])
+            .arg(repo().join("lean/Verification/StructuralReplay.lean"))
+            .args(["Init", file, "results.jsonl"])
+            .output()
+            .unwrap()
+    };
+    let res = replay("plans.jsonl");
+    assert!(res.status.success(), "{res:?}");
+    let rows = |file: &str| {
+        read(&dir, file)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let checked = rows("results.jsonl");
+    assert_eq!(checked.len(), 5);
+    for r in &checked {
+        assert_eq!(r["correspondence"], true);
+        let name = r["name"].as_str().unwrap();
+        let holds = matches!(name, "List.nil_append" | "Nat.add_zero");
+        assert_eq!(r["recovery"]["status"] == "holds", holds, "{r}");
+    }
+    let plans = rows("plans.jsonl");
+    let original = plans
+        .iter()
+        .find(|r| r["name"] == "List.nil_append")
+        .unwrap();
+    assert!(!original["level_params"].as_array().unwrap().is_empty());
+    let mut bad = original.clone();
+    bad["plan"]["attempts"] = serde_json::json!([{"op":"constant","name":"List.nil_append"}]);
+    fs::write(dir.join("wrong.jsonl"), bad.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
+    let mut changed = original.clone();
+    let root = changed["type"].as_u64().unwrap() as usize;
+    changed["nodes"][root]["name"] = serde_json::json!("different");
+    changed["nodes"][root]["components"] = serde_json::json!(["different"]);
+    fs::write(dir.join("wrong.jsonl"), changed.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
+}

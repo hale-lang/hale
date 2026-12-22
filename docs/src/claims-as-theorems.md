@@ -204,6 +204,46 @@ keeps every selected theorem in the denominator. Private names and
 helper spellings remain in the count. These scripts require Python
 3.10 or newer and a project with Lean's native compiler available.
 
+### Structural proof plans
+
+A dependent statement can support an independent proof even when it
+has no executable or arithmetic projection. In a trusted compiled
+project, run these commands with the Hale checkout in `HALE` and a
+release build on PATH. The inventory is the one emitted by
+`extract-lean-kernel.py`. For a single `--kernel` package use its
+`expressions.jsonl` file and omit the first `--inventory` argument.
+
+```sh
+hale ingest-lean --plan-structural inputs/chunk-*.jsonl -o plans.jsonl
+python3 "$HALE/scripts/check-lean-structure.py" --module Main \
+  --plans plans.jsonl --inventory inputs/inventory.json --out checked
+python3 "$HALE/scripts/check-lean-structure.py" --module Main \
+  --plans checked/proofs.jsonl --inventory checked/proofs.json \
+  --require-all --out replay
+cmp checked/proofs.jsonl replay/proofs.jsonl
+```
+
+Use new output locations and the original Lean toolchain. The planner
+walks the checked occurrence graph. It retains each theorem's complete
+type, including abstract domains and universe parameters, and proposes
+reflexivity on equality conclusions. A plan makes no proof claim.
+
+The checker rebuilds each statement from the graph and compares it to
+the original signature, including binder and level names. It checks
+the proposed proof term in the project kernel and tests definitional
+equality of its inferred type with the statement. Equalities requiring
+other reasoning remain open. The checker uses the project's definitions
+and declarations for conversion. It never reads the source theorem's
+proof. The report lists theorem constants appearing inside statement
+arguments carried into the term. Such constants remain part of the
+trusted statement context.
+
+`results.jsonl` records every statement check. `proofs.jsonl` contains
+only successful instructions with their complete input statements.
+`--require-all` checks this smaller file against its exact inventory.
+Run the full command to audit completeness and refusal counts. Count
+overlapping successes with the index projection only once by Lean name.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
