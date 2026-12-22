@@ -1,0 +1,67 @@
+//! Reify both original model terms. Normalization and sample inputs are
+//! discovery tools only. The kernel reduces a typed interpreter independently.
+use hale_model::{
+    proof::{Compare, Condition, Term},
+    FunctionId, GroupId,
+};
+
+fn word(t: &Term) -> String {
+    match t {
+        Term::Arg(i) => format!("(.arg ⟨{i}, by decide⟩)"),
+        Term::Lit(k) => format!("(.lit ({k} : BitVec 64))"),
+        Term::Neg(x) => format!("(.neg {})", word(x)),
+        Term::Add(a, b) => format!("(.add {} {})", word(a), word(b)),
+        Term::Sub(a, b) => format!("(.sub {} {})", word(a), word(b)),
+        Term::Mul(a, b) => format!("(.mul {} {})", word(a), word(b)),
+        Term::If(p, x, y) => format!("(.choose {} {} {})", flag(p), word(x), word(y)),
+        Term::Repeat(k, x, s) => format!("(.repeatAdd {} {} {})", word(k), word(x), word(s)),
+    }
+}
+
+fn flag(p: &Condition<usize>) -> String {
+    match p {
+        Condition::Bool(b) => format!("(.flag {b})"),
+        Condition::Compare(op, a, b) => {
+            let (x, y) = (word(a), word(b));
+            match op {
+                Compare::Eq => format!("(.eq {x} {y})"),
+                Compare::Ne => format!("(.negated (.eq {x} {y}))"),
+                Compare::Lt => format!("(.lt {x} {y})"),
+                Compare::Le => format!("(.le {x} {y})"),
+                Compare::Gt => format!("(.lt {y} {x})"),
+                Compare::Ge => format!("(.le {y} {x})"),
+            }
+        }
+        Condition::Not(x) => format!("(.negated {})", flag(x)),
+        Condition::And(a, b) => format!("(.both {} {})", flag(a), flag(b)),
+        Condition::Or(a, b) => format!("(.either {} {})", flag(a), flag(b)),
+        Condition::Implies(a, b) => format!("(.either (.negated {}) {})", flag(a), flag(b)),
+    }
+}
+
+pub(super) fn statement(
+    group: GroupId,
+    inputs: usize,
+    reference: (FunctionId, &Term),
+    entries: &[(FunctionId, &Term)],
+) -> (String, String) {
+    let body = |(id, t): (FunctionId, &Term)| format!("⟨{}, {}⟩", id.index(), word(t));
+    let members = entries
+        .iter()
+        .copied()
+        .map(body)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let goal = format!(
+        "(@HaleIR.Refines {inputs} model {} {} [{members}])",
+        group.index(),
+        body(reference)
+    );
+    let proof = entries.iter().fold("trivial".to_string(), |rest, _| {
+        format!("And.intro (by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]) ({rest})")
+    });
+    (
+        goal,
+        format!("HaleIR.checked (by decide +kernel) ({proof})"),
+    )
+}

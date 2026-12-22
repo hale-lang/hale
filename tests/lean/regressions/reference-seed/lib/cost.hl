@@ -1,0 +1,12 @@
+fn scale(x: Int) -> Int { return x + x; }
+locus Account {
+    params { balance: Int = 0; }
+    fn deposit(amount: Int) { self.balance += amount; }
+}
+group accounts = { Account };
+group scales = { scale };
+claims {
+    agreed: require refines(all scales, twice);
+    serial: require linearizable(all accounts, next_balance);
+    named: require theorem(all scales, doubled_law);
+}

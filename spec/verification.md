@@ -1888,6 +1888,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 |---|---|
 | `require ensures(all G, P)` | Each result and its inputs satisfy the Boolean formula P. |
 | `require equivalent(G, H)` | Two singleton groups return the same value for every positional input of the same arity. |
+| `require refines(all G, spec)` | Every selected implementation returns the result of the named Hale definition on every input of the same signature. |
 | `require noninterference(all G, secret)` | Any two inputs differing only at the named parameter give equal returns. This observation excludes time, memory traffic and other traces. |
 | `require invariant(all G, P)` | The formula holds at initialization and is preserved by every write. A primitive unsigned field proves a nonpositive lower bound by its range. |
 | `require preserves(all G, P)` | Every assignment satisfies P over the states immediately before and after it. |
@@ -1985,6 +1986,40 @@ operand produces `invalid`, a separating input produces `violated`, and
 missing evidence produces `uncertified`. All three fail verification.
 An empty selection cannot prove a universal requirement. Every member
 must be covered, including members with no supported body.
+
+For `refines`, the reference operand names an ordinary free function
+in the declaring seed. The same binding rule applies to the sequential
+body in `linearizable` and the predicate in `theorem`. Importing a seed
+cannot supply a missing definition, even when the importing program
+declares a function of the same name.
+
+The implementation group in `refines` must be nonempty.
+The admitted fragment has positional `Int` inputs and an `Int` result.
+Different arities are invalid. A missing body, an unresolved reference
+or an unsupported operation leaves that claim uncertified. A differing
+result on even one input violates the law. There is one verdict for
+the whole group.
+
+`lean/Verification/Refinement.lean` gives the typed execution semantics
+of the projected expression trees. The two sorts correspond to the
+model's `Word` and `Condition`. A word argument is a position below the
+common arity. Arithmetic wraps at 64 bits, comparisons use signed order,
+and only a Boolean expression can select an arm. A counted addition
+iterates the update from its initial accumulator for the nonnegative
+part of the signed count. These expressions are pure and total.
+The only observation here is the returned word. The claim says nothing
+about intermediate writes, effects, execution cost or target code.
+
+`HaleIR.checked` verifies the ordered list of implementation identities
+against `model.groupFns` and requires agreement on every input of every
+member. Both operand bodies are reified before the equality search's
+normalization. Resolution of the reference and the projection of source
+constructs into these terms, including local substitution, call expansion
+and loop recognition, remain trusted. The package checks the reified
+terms independently of the compiler's decision procedure.
+`HaleIR.eval_subst` proves that substitution of pure arguments preserves
+evaluation. `HaleIR.Refines.at_call` uses it to transfer agreement to
+any such call of a selected member.
 
 The value and control fragment admits monomorphic, non-fallible free
 functions with explicit `Int` arguments and `Int` return. The compiler

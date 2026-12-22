@@ -24,6 +24,8 @@ pub enum Predicate {
     Deadline(i64),
     Budget { ns: i64, step: i64, delay: i64 },
     Theorem(String),
+    /// The resolved source name of an ordinary reference definition.
+    Refines(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -264,6 +266,7 @@ impl Predicate {
             ("step_bound", None, Some(n)) if n > 0 => StepBound(n),
             ("deadline", None, Some(n)) if n > 0 => Deadline(n),
             ("theorem", Some(x), None) => Theorem(x.into()),
+            ("refines", Some(x), None) => Refines(x.into()),
             _ => return None,
         })
     }
@@ -289,6 +292,7 @@ impl Predicate {
             StepBound(n) => ("step_bound", None, Some(*n)),
             Deadline(ns) => ("deadline", None, Some(*ns)),
             Theorem(x) => ("theorem", Some(x), None),
+            Refines(x) => ("refines", Some(x), None),
         }
     }
 

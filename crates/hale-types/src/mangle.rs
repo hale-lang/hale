@@ -256,7 +256,8 @@ pub fn mangle_with_renames_in_seed(
     path_heads: &HashSet<String>,
     seed: SeedBinding<'_>,
 ) {
-    if renames.is_empty() {
+    // Even a claims-only seed can contain an unresolved reference.
+    if renames.is_empty() && seed.seed_id.is_empty() {
         return;
     }
     // GH #714: this file's import aliases, minus any that a type
@@ -1987,8 +1988,14 @@ impl<'a> Mangler<'a> {
                         }
                     }
                     ClaimForm::Proof { predicate, groups, topics, operand, .. } => {
-                        if matches!(predicate.name.as_str(), "linearizable" | "theorem") {
-                            if let Some(id) = operand { self.rewrite_ident(&mut id.name); }
+                        if matches!(predicate.name.as_str(), "linearizable" | "theorem" | "refines") {
+                            // The operand names a function in this seed,
+                            // even when its spelling is an implicit group.
+                            // A policy's groups can come from its adopter,
+                            // but its proof definitions cannot.
+                            if let Some(id) = operand {
+                                self.rewrite_claim_decl(&mut id.name, true);
+                            }
                         }
                         for g in groups { self.rewrite_group_ident(&mut g.name, bind); }
                         for t in topics {

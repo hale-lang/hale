@@ -3,6 +3,8 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod refinement;
+
 pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
     let child = |x| expr(x, changed);
     match t {
@@ -160,6 +162,17 @@ pub(super) fn statement(rows: &[Evidence<'_>]) -> (String, String) {
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Refinement {
+                group,
+                inputs,
+                reference,
+                entries,
+            } => {
+                let (goal, proof) = refinement::statement(*group, *inputs, *reference, entries);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Linear { update, spec } => (
                 format!(
                     "(HaleHistory.linearizable (fun x0 x1 => {}) (fun x0 x1 => {}))",

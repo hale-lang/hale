@@ -150,6 +150,25 @@ The compiler supplies the inputs followed by the return value and
 proves the Boolean expression universally. Hale generates all proof
 terms, including the theorem for a linked function.
 
+If the specification computes the expected result, use `refines`.
+The reference takes the same arguments as each implementation.
+
+```hale
+fn triple(x: Int) -> Int { return x * 3; }
+fn scale(v: Int) -> Int { return v + v + v; }
+group scales = { scale };
+main locus Calibration {
+    claims { agreed: require refines(all scales, triple); }
+}
+fn main() { Calibration { }; }
+```
+
+This checks all signed inputs, including overflow. Add a second
+implementation to `scales` and it must agree too. A function returning
+`v + v` would already disagree at `1`. This form currently compares
+results of pure `Int` functions. The supported branch, call and loop
+forms are illustrated in `tests/lean/verification/refinement.hl`.
+
 `tests/lean/verification/linear.hl` compares a serialized account update
 to a sequential function of the prior balance and the deposit. The
 compiler uses the single field assignment as the linearization point
@@ -227,7 +246,7 @@ proof_requirement = "require" , (
     ("ensures" | "invariant" | "preserves") , "(" , "all" , group_operand , "," , expression , ")"
   | "exactly_once" , "(" , "topic" , topic_ref , "," , "topic" , topic_ref , "," , IDENTIFIER , [ "," , "session" ] , ")"
   | "equivalent" , "(" , group_operand , "," , group_operand , ")"
-  | ("noninterference" | "constant_time" | "linearizable" | "theorem") ,
+  | ("noninterference" | "constant_time" | "linearizable" | "theorem" | "refines") ,
       "(" , "all" , group_operand , "," , IDENTIFIER , ")"
   | ("terminates" | "deadlock_free") , "(" , "all" , group_operand , ")"
   | "deadline" , "(" , "all" , group_operand , "," , INT_LIT , "ns" , ")" ) ;
