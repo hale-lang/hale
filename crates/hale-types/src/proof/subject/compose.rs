@@ -5,7 +5,7 @@ use crate::{
     typed_bodies::TypedBodies,
 };
 use hale_model::{
-    proof::{Adapter, Facts, Method, MethodSource, Term},
+    proof::{Adapter, Condition, Facts, Method, MethodSource, Term},
     Call, DispatchKind, FunctionId,
 };
 use hale_syntax::ast::{FnDecl, LocusDecl};
@@ -37,9 +37,7 @@ pub(super) fn derive(
             if !seen.insert(id) || chain.len() == 16 {
                 break;
             }
-            let direct = if f.fallible.is_some() {
-                Err("a total method observation needs a failure-free interface")
-            } else if let Some(leaf) = facts.methods.get(&id) {
+            let direct = if let Some(leaf) = facts.methods.get(&id) {
                 leaf.clone()
             } else {
                 method::project(sites, l, f)
@@ -83,11 +81,11 @@ fn instantiate(a: Adapter, target: &Method) -> Step {
     let [result] = target.reply.as_slice() else {
         return Err("expected a single return value");
     };
-    if !target.rejections.is_empty()
+    if a.fallback.is_some() == target.rejections.is_empty()
         || target.reply_fields.is_some()
         || a.prepare.len() != target.arguments.len()
     {
-        return Err("needs a total signed callee with matching parameters");
+        return Err("needs a handled signed result with matching parameters");
     }
     let width = target.fields.len();
     let d = width + a.frame.len();
@@ -117,7 +115,36 @@ fn instantiate(a: Adapter, target: &Method) -> Step {
     for (i, t) in target.after.iter().enumerate() {
         after[a.offset + i] = method::apply(t, &input, &mut fuel)?;
     }
-    outer.push(method::apply(result, &input, &mut fuel)?);
+    let mut reply = method::apply(result, &input, &mut fuel)?;
+    if let Some(fallback) = &a.fallback {
+        // All typed failures select the same expression. The executable
+        // leaf retains the first matching tag for its own observers.
+        let mut tests = Vec::new();
+        for case in &target.rejections {
+            let test = case
+                .guard
+                .bind(&mut |i| method::apply(&Term::Arg(*i), &input, &mut fuel))?;
+            tests.push(test);
+        }
+        let rejected = tests
+            .into_iter()
+            .reduce(|a, b| Condition::Or(a.into(), b.into()))
+            .ok_or("missing admission condition")?;
+        let fail = method::apply(fallback, &outer, &mut fuel)?;
+        let mut select = |no: Term, yes: Term| {
+            fuel = fuel
+                .checked_sub(rejected.nodes() + 1)
+                .ok_or("guarded projection budget exhausted")?;
+            Ok::<_, &'static str>(Term::If(rejected.clone().into(), no.into(), yes.into()))
+        };
+        for (i, word) in after.iter_mut().enumerate().skip(a.offset).take(width) {
+            if *word != Term::Arg(i) {
+                *word = select(Term::Arg(i), word.clone())?;
+            }
+        }
+        reply = select(fail, reply)?;
+    }
+    outer.push(reply);
     for t in &a.after {
         outer.push(method::apply(t, &outer, &mut fuel)?);
     }

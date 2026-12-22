@@ -1,0 +1,117 @@
+// A request can succeed once, then receive a typed rejection on retry.
+// The handler returns the captured fallback after either rejection.
+type Lease { key: Int `db:"key,key"`; quantity: Int; }
+type Failure = enum { @not_found Missing, @conflict Full };
+
+@repo(Lease)
+locus Vault {
+    params { present: Int = 0; key: Int = 0; quantity: Int = 0; }
+
+    @effects(is: { reads(Lease) })
+    fn get(key: Int) -> Lease fallible(Failure) {
+        if self.present == 0 || self.key != key { fail Failure::Missing; }
+        return Lease { key: key, quantity: self.quantity };
+    }
+
+    @effects(is: { creates(Lease) }) @idempotent
+    fn create(row: Lease) -> Lease fallible(Failure) {
+        if self.present != 0 { fail Failure::Full; }
+        self.key = row.key;
+        self.quantity = row.quantity;
+        self.present = 1;
+        return row;
+    }
+
+    @effects(is: { writes(Lease) }) @idempotent
+    fn put(key: Int, row: Lease) -> Lease fallible(Failure) {
+        if self.present == 0 || self.key != key || key != row.key { fail Failure::Missing; }
+        self.quantity = row.quantity;
+        return row;
+    }
+
+    @effects(is: { deletes(Lease) }) @idempotent
+    fn remove(key: Int) fallible(Failure) {
+        if self.present == 0 || self.key != key { fail Failure::Missing; }
+        self.present = 0;
+    }
+
+    @effects(is: { mutates(Lease) }) @idempotent
+    fn reserve(quantity: Int) -> Int fallible(Failure) {
+        if self.present != 0 { fail Failure::Full; }
+        if quantity < 0 { fail Failure::Missing; }
+        let prior = self.quantity;
+        self.present = 1;
+        self.key = 7;
+        self.quantity = quantity;
+        return prior;
+    }
+}
+
+type Request { quantity: Int; }
+type Ticket { prior: Int; }
+
+locus Kiosk {
+    params { bias: Int = 4; store: Vault = Vault { }; }
+    fn open(quantity: Int) -> Int {
+        let value = quantity + self.bias;
+        let answer = self.store.reserve(value) or(value + 10);
+        return answer + 1;
+    }
+    seam forward(quantity: Int) -> Int {
+        quantity
+            -> self.open;
+    }
+    fn submit(change: Request) -> Ticket {
+        let prior = self.forward(change.quantity);
+        return Ticket { prior: prior };
+    }
+}
+api Leases { rpc Kiosk::submit; }
+
+group changes = { Kiosk::submit };
+claims {
+    answer: require ensures(
+        all changes,
+        result.prior == choose(
+            old(store.present) != 0 || change.quantity + bias < 0,
+            change.quantity + bias + 10,
+            old(store.quantity)
+        )
+            + 1
+    );
+    flag: require ensures(
+        all changes,
+        store.present == choose(
+            old(store.present) != 0 || change.quantity + bias < 0,
+            old(store.present),
+            1
+        )
+    );
+    value: require ensures(
+        all changes,
+        store.quantity == choose(
+            old(store.present) != 0 || change.quantity + bias < 0,
+            old(store.quantity),
+            change.quantity + bias
+        )
+    );
+    kept: require ensures(all changes, bias == old(bias));
+    key: require ensures(
+        all changes,
+        store.key == choose(
+            old(store.present) != 0 || change.quantity + bias < 0,
+            old(store.key),
+            7
+        )
+    );
+}
+fn main() {
+    let p = Kiosk { };
+    let denied = p.submit(Request { quantity: -6 });
+    std::test::assert(denied.prior == 9 && p.store.present == 0, "rejected");
+    let request = Request { quantity: 18 };
+    let first = p.submit(request);
+    let retry = p.submit(request);
+    std::test::assert(first.prior == 1 && retry.prior == 33, "two replies");
+    std::test::assert(p.store.quantity == 22 && p.store.key == 7 && p.store.present == 1, "stable");
+}

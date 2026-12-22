@@ -76,6 +76,10 @@ pub(super) fn get(
     let facts = &m.analyses.proof_bodies;
     let step = facts.subjects.get(&id).or_else(|| facts.methods.get(&id));
     Some(match step {
+        Some(Ok(method)) if !method.rejections.is_empty() => Err(Missing(format!(
+            "`{}`: a total method observation needs a failure-free interface",
+            f.display
+        ))),
         Some(Ok(method)) => Ok((&f.display, method)),
         Some(Err(why)) => Err(Missing(format!("`{}`: {why}", f.display))),
         None => Err(Missing(format!(

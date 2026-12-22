@@ -200,6 +200,8 @@ pub struct Adapter {
     pub before: Vec<Term>,
     /// Actual inputs to the callee over the captured frame.
     pub prepare: Vec<Term>,
+    /// Expression to evaluate on a typed rejection, using only captured slots.
+    pub fallback: Option<Term>,
     /// Ordered locals evaluated after binding the returned word.
     pub after: Vec<Term>,
     /// Caller reply over the completed frame.

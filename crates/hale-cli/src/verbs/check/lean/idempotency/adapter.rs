@@ -37,11 +37,15 @@ fn emit_step(out: &mut String, id: usize, a: &Adapter, derived: bool, nested: bo
     };
     let bind = format!("{bind} (a : {})", ty(a.arguments.len()));
     writeln!(out, "def prepare_{id}{bind} := request_{id} {parent} a").unwrap();
-    writeln!(
-        out,
-        "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (resume_{id} {parent} a)"
-    )
-    .unwrap();
+    if a.fallback.is_some() {
+        writeln!(out, "def reply_{id}{bind} := adapt_{id} {parent} a").unwrap();
+    } else {
+        writeln!(
+            out,
+            "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (resume_{id} {parent} a)"
+        )
+        .unwrap();
+    }
     let (rule, respond) = if a.child.is_some() {
         ("throughChild", format!("(fun p => reply_{id} p a)"))
     } else {
@@ -111,6 +115,9 @@ pub(super) fn emit(
                 row["frame"] = json!(a.frame);
                 row["arguments"] = json!(a.arguments);
                 row["reply_field"] = json!(a.result_field);
+                if a.fallback.is_some() {
+                    row["rejection_handler"] = json!(format!("adapt_{id}"));
+                }
                 if let Some(storage) = proven.get(&a.target) {
                     let mut fields = a.frame.clone();
                     fields.extend(storage.fields.iter().map(|f| match &a.child {

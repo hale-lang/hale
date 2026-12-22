@@ -27,13 +27,28 @@ fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, e
             slot("s", i)
         }
     });
-    let result = format!("(resume_{id} {parent} a v)");
+    let target = a.target.index();
+    let frame = format!("Functional.method_{id}, request_{id}, resume_{id}, capture_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval");
+    let (read, result, check) = if a.fallback.is_some() {
+        (
+            format!("adapt_{id} {parent} a o.2"),
+            "v".to_owned(),
+            format!("simp only [Functional.method_{target}, HaleRetry.guarded]
+  cases rejected : Functional.reject_{target} {before} {request}
+  all_goals simp [{frame}, adapt_{id}, Functional.reject_{target}, Functional.commit_{target}] at rejected ⊢ <;> grind"),
+        )
+    } else {
+        (
+            "o.2".to_owned(),
+            format!("(resume_{id} {parent} a v)"),
+            format!("first | rfl | simp [Functional.method_{target}, {frame}] <;> grind"),
+        )
+    };
     let (rt, reply) = if a.result_field.is_some() {
         (ty(1), format!("({result}, ())"))
     } else {
         ("Option (BitVec 64)".to_string(), format!("some {result}"))
     };
-    let target = a.target.index();
     let s = ty(m.fields.len());
     let args = ty(m.arguments.len());
     let law = if matches!(callee.program, MethodSource::Call(_)) {
@@ -45,7 +60,7 @@ fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, e
         out,
         "def Functional.invoke_{id} (s : {s}) (a : {args}) : Option (({s}) × ({rt})) := do
   let o ← Functional.invoke_{target} {before} {request}
-  let v ← o.2
+  let v ← {read}
   pure ({after}, {reply})
 
 theorem method_behavior_{id} :
@@ -56,7 +71,7 @@ theorem method_behavior_{id} :
   change Functional.invoke_{id} s a = some (Functional.method_{id} s a)
   unfold Functional.invoke_{id}
   rw [HaleIR.ReturnsStep.at_call {law}]
-  first | rfl | simp [Functional.method_{target}, Functional.method_{id}, request_{id}, resume_{id}, capture_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval] <;> grind"
+  {check}"
     )
     .unwrap();
 }
@@ -119,19 +134,27 @@ pub(in crate::verbs::check::lean) fn emit(
                 "reply_fields":m.reply_fields,"theorem":format!("method_behavior_{id}")});
             super::lists(&mut row, &m.bounded);
             writeln!(out, "\nnamespace Functional").unwrap();
-            step(out, &format!("method_{id}"), m);
+            step(out, &super::update(id, m), m);
             match &m.program {
                 MethodSource::Frame(_) => {
+                    let execution = if m.rejections.is_empty() {
+                        format!("execute_{id}")
+                    } else {
+                        row["rejections"] =
+                            json!(m.rejections.iter().map(|r| &r.variant).collect::<Vec<_>>());
+                        super::guard(out, id, m);
+                        format!("(HaleRetry.guarded admission_{id} execute_{id})")
+                    };
                     projection::emit(out, id, m, false);
                     writeln!(
                         out,
-                        "def invoke_{id} s a := some (execute_{id} s a)
+                        "def invoke_{id} s a := some ({execution} s a)
 end Functional
 
 theorem method_behavior_{id} :
     HaleIR.ReturnsStep Functional.invoke_{id} Functional.method_{id} := by
   rintro ⟨s,a⟩ _
-  change some (Functional.execute_{id} s a) = some (Functional.method_{id} s a)
+  unfold Functional.invoke_{id}
   rw [Functional.method_projection_{id}]"
                     )
                     .unwrap();
@@ -141,6 +164,9 @@ theorem method_behavior_{id} :
                     let callee = methods[&a.target].as_ref().expect("checked callee");
                     call(out, id, m, a, callee, edges);
                     row["callee"] = json!(a.target.index());
+                    if a.fallback.is_some() {
+                        row["rejection_handler"] = json!(format!("adapt_{id}"));
+                    }
                     row["child"] = json!(a.child);
                     row["offset"] = json!(a.offset);
                     row["edge_source"] = Value::from(if derived { "full" } else { "slice" });

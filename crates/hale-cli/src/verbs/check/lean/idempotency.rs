@@ -79,12 +79,20 @@ pub(super) fn emit(
     if methods.values().any(Result::is_ok) || facts.subjects.values().any(Result::is_ok) {
         call::emit(proofs, facts);
     }
+    if !methods.is_empty()
+        || facts
+            .subjects
+            .values()
+            .flatten()
+            .any(|m| !m.rejections.is_empty())
+    {
+        proofs.push_str(include_str!(
+            "../../../../../../lean/Verification/Immediate.lean"
+        ));
+    }
     if methods.is_empty() {
         return (String::new(), None);
     }
-    proofs.push_str(include_str!(
-        "../../../../../../lean/Verification/Immediate.lean"
-    ));
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
     if methods.values().any(Result::is_ok) {

@@ -2475,7 +2475,7 @@ original step and a concrete state and request.
 |---|---|
 | `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
 | `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
-| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and collections require further evidence. |
+| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and unsupported collections require further evidence. |
 | `unresolved` | A projected step with no proof or counterexample within the search budget. |
 
 Only the first two statuses name repetition roots in `Proofs.lean`. The kernel
@@ -2503,6 +2503,15 @@ flat records of required signed words. Its callee takes words and
 returns one word. The adapter returns a word or a one-field record.
 The input to the callee cannot depend on mutable child storage.
 These conditions are sufficient for composition, not necessary.
+
+A fallible callee must have a substitute reply in the caller, written
+`or expression`. It may use the captured inputs and preceding locals.
+The emitted `adapt_F` selects the success word or evaluates the
+substitute on a typed rejection, then passes that word to `resume_F`.
+The manifest names this choice in `rejection_handler`. The caller
+postcondition covers both branches. A direct scalar observation of
+the fallible callee remains open. A refusal to execute and a lost
+reply are separate observations in the storage contract.
 
 `capture_F` runs the request-side bindings in order with
 `HaleIR.runWrites`. `request_F` reads the callee inputs from that

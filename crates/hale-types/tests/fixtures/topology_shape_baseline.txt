@@ -183,6 +183,7 @@ crates/hale-cli/tests/lean_verify.rs#2 8f23bea741f2db19
 crates/hale-cli/tests/lean_verify.rs#3 795f3b6b6db0f13e
 crates/hale-cli/tests/lean_verify.rs#4 d5ee5c29eaa589fc
 crates/hale-cli/tests/lean_verify.rs#5 3cfb004f7161afe7
+crates/hale-cli/tests/lean_verify/repetition.rs#2 6f4e0c6c14fc261c
 crates/hale-cli/tests/lean_verify/verification.rs#0 e9ce7d3687045310
 crates/hale-cli/tests/lean_verify/verification/bits.rs#0 97a0dad4f6c8767d
 crates/hale-cli/tests/lsp.rs#0 3dfd2e1f39d86dec

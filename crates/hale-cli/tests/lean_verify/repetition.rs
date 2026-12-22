@@ -471,6 +471,112 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
 }
 
 #[test]
+fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
+    let dir = scratch("guarded-handler");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/lease.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = emit(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4]));
+    let leaf = row(&m, "Vault::reserve");
+    let mapped = row(&m, "Kiosk::open");
+    let id = &mapped["function"];
+    assert_eq!(
+        leaf["rejections"],
+        serde_json::json!(["Failure::Full", "Failure::Missing"])
+    );
+    assert_eq!(mapped["rejection_handler"], format!("adapt_{id}"));
+    for method in ["Kiosk::open", "Kiosk::forward", "Kiosk::submit"] {
+        let r = row(&m, method);
+        assert_eq!(r["storage"]["operation"], leaf["function"]);
+        assert_eq!(r["storage"]["history"]["status"], "conditional");
+        assert_eq!(r["status"], "proved");
+    }
+    let checked = m["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["function"] == *id)
+        .unwrap();
+    assert_eq!(checked["rejection_handler"], mapped["rejection_handler"]);
+
+    let changed = |from: &str, to: &str| {
+        let src = source.replace(from, to);
+        assert_ne!(src, source);
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "alt"], &dir);
+        assert_ne!(code, 0, "{out} {err}");
+        serde_json::from_slice::<Value>(&fs::read(dir.join("alt/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let mismatched = changed("value + 10", "value + 11");
+    assert_eq!(mismatched["term_proofs"], serde_json::json!([1, 2, 3, 4]));
+    assert_eq!(mismatched["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(row(&mismatched, "Kiosk::submit")["status"], "proved");
+    let late = changed(
+        "self.quantity = quantity;",
+        "self.quantity = quantity; if quantity == 1 { fail Failure::Full; }",
+    );
+    assert_eq!(row(&late, "Vault::reserve")["status"], "assumed");
+    assert_eq!(row(&late, "Kiosk::submit")["status"], "unresolved");
+    assert!(row(&late, "Kiosk::submit")["storage"].is_null());
+    assert_eq!(row(&late, "Vault::create")["status"], "proved");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fallback_on_the_same_receiver_needs_no_marker_and_does_not_certify_a_bare_failure() {
+    let dir = scratch("handled-self");
+    let source = r#"type Fault = enum { Absent };
+locus Holder {
+    params { number: Int = 4; }
+    fn take(q: Int) -> Int fallible(Fault) {
+        if q == 0 { fail Fault::Absent; }
+        self.number = self.number + q;
+        return self.number;
+    }
+    fn read(q: Int) -> Int { return self.take(q) or 2; }
+}
+group safe = { Holder::read };
+group bare = { Holder::take };
+claims {
+    fallback: require ensures(all safe, result == choose(q == 0, 2, old(number) + q));
+    state: require ensures(all safe, number == old(number) + q);
+}
+fn main() {
+    let h = Holder { };
+    let z = h.read(0);
+    let x = h.read(3);
+    std::test::assert(z == 2 && x == 7 && h.number == 7, "substitute");
+}
+"#;
+    fs::write(dir.join("main.hl"), source).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    fs::write(
+        dir.join("main.hl"),
+        source.replace(
+            "claims {",
+            "claims { direct: require ensures(all bare, result == old(number) + q);",
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "alt"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("alt/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["term_proofs"], serde_json::json!([1, 2]));
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn retry_with_an_owned_record_and_a_bounded_list_tracks_the_whole_receiver() {
     let dir = scratch("collection-retry");
     let source = fs::read_to_string(repo().join("tests/lean/verification/catalog.hl")).unwrap();

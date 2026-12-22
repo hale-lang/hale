@@ -54,6 +54,18 @@ def resume_{id} {args} (v : BitVec 64) : BitVec 64 :=
   HaleIR.eval finish {result}"
     )
     .unwrap();
+    if let Some(fallback) = &a.fallback {
+        let other = word(fallback);
+        writeln!(
+            out,
+            "
+def adapt_{id} {args} (r : Except String (Option (BitVec 64))) : Option (BitVec 64) :=
+  match r with
+  | .ok x => x.map (resume_{id} p a)
+  | .error _ => some (resume_{id} p a (HaleIR.eval (capture_{id} p a) {other}))"
+        )
+        .unwrap();
+    }
 }
 
 pub(super) fn emit(out: &mut String, facts: &Facts) {

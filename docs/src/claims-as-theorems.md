@@ -535,6 +535,13 @@ first value or zero for an empty list. The proof checks the second
 sample and the record update separately. A method can repeatedly store
 the wrong second sample yet still preserve its first post-state on retry.
 
+In `tests/lean/verification/lease.hl` the first successful reservation
+fills the slot. A retry reaches the full-slot guard. Look for
+`rejection_handler` to see how the caller produces a substitute reply
+from a saved input and then resumes the handler. The claims check
+the reply and each field on both paths. A lost acknowledgement or a
+refusal by an external store still needs the separate history contract.
+
 ### Checking a handler through a seam
 
 In the same package, follow `method_projections` from `Panel::apply`
