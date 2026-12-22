@@ -2474,7 +2474,8 @@ pub fn expand(
         for p in programs.iter_mut() {
             walk_items_exprs_mut(&mut p.items, &mut |e| {
                 let Expr::Struct { path, inits, .. } = e else { return };
-                if !path.segments.last().is_some_and(|s| mains.contains(&s.name)) {
+                // the main locus, by its name or an alias of it
+                if !path.segments.last().is_some_and(|s| mains.contains(&s.name)) && !mains.contains(&resolve_locus_path(path, renames)) {
                     return;
                 }
                 for i in inits.iter_mut() {
@@ -2912,8 +2913,7 @@ pub(crate) fn instanced_holders(programs: &[&Program], renames: &[(Vec<String>, 
             }
             for (param, _) in params_in_order(m) {
                 let ParamInit::Value(Expr::Struct { path, .. }) = &param.init else { continue };
-                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
-                let named = renames.iter().find(|(p, _)| *p == segs).map(|(_, to)| to.clone()).unwrap_or_else(|| segs.join("::"));
+                let named = resolve_locus_path(path, &renames);
                 if holders.contains(&named) {
                     out.entry(named).or_default().push(param.name.name.clone());
                 }
@@ -3063,8 +3063,21 @@ pub(crate) fn locus_aliases(programs: &[&Program]) -> Vec<(Vec<String>, String)>
 /// (`Server`), or through an import's rename (`pq::Server`, whose
 /// declaration a merged program names by its mangled name).
 fn names_locus(path: &hale_syntax::ast::QualifiedName, name: &str, renames: &[(Vec<String>, String)]) -> bool {
-    let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
-    segs.join("::") == name || renames.iter().any(|(p, to)| *p == segs && to == name)
+    resolve_locus_path(path, renames) == name
+}
+
+/// The declaration a written locus path names: an import's rename or a local
+/// alias followed, each in turn (`type Second = LiveServer;` and `type
+/// LiveServer = Server;` both reach `Server`), as far as one goes.
+pub(crate) fn resolve_locus_path(path: &hale_syntax::ast::QualifiedName, renames: &[(Vec<String>, String)]) -> String {
+    let mut segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+    for _ in 0..16 {
+        match renames.iter().find(|(p, _)| *p == segs) {
+            Some((_, to)) => segs = to.split("::").map(str::to_string).collect(),
+            None => break,
+        }
+    }
+    segs.join("::")
 }
 
 /// GH #2534: the instance `k` (0-based) of `holder` at the main locus's field

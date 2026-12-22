@@ -79,7 +79,10 @@ main locus App {
 }
 
 // `live` is supplied by the entry, in place of its default and by an alias
-// of its type, and is an instance as the default would be
+// of an alias of its type, in a literal of the main locus by an alias of
+// it, and is an instance as the default would be
 type LiveServer = Server;
+type Second = LiveServer;
+type Root = App;
 
-fn main() { App { live: LiveServer { tag: 100 } }; }
+fn main() { Root { live: Second { tag: 100 } }; }

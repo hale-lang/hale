@@ -948,12 +948,14 @@ fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
                     // rename (`pq::Server`) as the merged program names it
                     let ty = match &param.ty {
                         Some(TypeExpr::Named { path, .. }) => {
-                            let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
-                            renames
-                                .iter()
-                                .find(|(p, _)| *p == segs)
-                                .map(|(_, to)| to.clone())
-                                .unwrap_or_else(|| path.segments.last().map(|s| s.name.clone()).unwrap_or_default())
+                            let resolved = crate::rpc_expand::resolve_locus_path(path, renames);
+                            if path.segments.len() == 1 && resolved == path.segments[0].name {
+                                resolved
+                            } else if resolved != path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::") {
+                                resolved
+                            } else {
+                                path.segments.last().map(|s| s.name.clone()).unwrap_or_default()
+                            }
                         }
                         _ => String::new(),
                     };
@@ -1025,14 +1027,14 @@ fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
                 }
                 // the locus the literal builds, through an import's rename
                 // (`pq::Request`) as the merged program declares it
-                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
-                let Some(built) = renames
-                    .iter()
-                    .find(|(p, _)| *p == segs)
-                    .map(|(_, to)| to.clone())
-                    .or_else(|| path.segments.last().map(|s| s.name.clone()))
-                else {
-                    return;
+                let built = crate::rpc_expand::resolve_locus_path(path, renames);
+                let built = if takes.contains_key(&built) {
+                    built
+                } else {
+                    match path.segments.last() {
+                        Some(s) => s.name.clone(),
+                        None => return,
+                    }
                 };
                 let Some(fields) = takes.get(&built) else { return };
                 for i in inits.iter_mut().filter(|i| fields.contains(&i.name.name)) {
