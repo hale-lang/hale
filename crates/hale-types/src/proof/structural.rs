@@ -10,7 +10,7 @@ use hale_model::{
 };
 use std::collections::BTreeSet;
 
-use hale_model::proof::Term;
+use hale_model::proof::{Compare, Condition, Term};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct BitLaw {
@@ -111,8 +111,9 @@ impl Capacity {
     fn bound(&self, v: &Value, positive: bool, spends: &mut bool) -> bool {
         use Value::*;
         match v {
-            IfEqual(test, yes, no) => {
-                let check = matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
+            Branch(op, test, yes, no) => {
+                let check =
+                    *op == Compare::Eq && matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
                 self.bound(yes, positive, spends) && self.bound(no, positive || check, spends)
             }
             Apply(i, args) => *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1)]),
@@ -142,7 +143,7 @@ fn callees(v: &Value, out: &mut BTreeSet<usize>) {
     }
     match v {
         Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| callees(x, out)),
-        IfEqual(test, yes, no) => {
+        Branch(_, test, yes, no) => {
             test.iter().for_each(|x| callees(x, out));
             callees(yes, out);
             callees(no, out);

@@ -43,8 +43,8 @@ pub enum Value {
     Slot(usize),
     Lit(i64),
     Binary(Op, Box<Value>, Box<Value>),
-    /// Compare two word expressions and evaluate just the selected arm.
-    IfEqual(Box<[Value; 2]>, Box<Value>, Box<Value>),
+    /// Compare two words in source order, then evaluate the selected arm.
+    Branch(super::Compare, Box<[Value; 2]>, Box<Value>, Box<Value>),
     Construct(usize, usize, Vec<Value>),
     Apply(usize, Vec<Value>),
 }

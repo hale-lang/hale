@@ -2101,6 +2101,15 @@ The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
 
+Ordered guards in constructor equations compare signed 64-bit words
+after evaluating both operands in source order. The execution trace
+evaluates only the chosen arm. Constructor induction can discharge a
+residual word equality with the same masked-input proof as scalar
+refinement. The quantified payload variables include occurrences in
+guards. Replay proves the equality over the original typed expressions
+before using it to rewrite an induction case. The bound on table size
+does not restrict recursion depth or the length of a stream.
+
 Structural returns have a separate execution projection.
 `HaleIR.Structural.Code` uses the resolved typed requests in this
 claim's dependency closure. A request carries actual argument values.

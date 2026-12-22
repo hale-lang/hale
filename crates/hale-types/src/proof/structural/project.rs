@@ -274,12 +274,13 @@ impl Reader<'_, '_> {
         else {
             return Err("expected a word comparison");
         };
-        let (same, different) = match op {
-            BinOp::Eq => (yes, no),
-            BinOp::NotEq => (no, yes),
-            _ => return Err("expected word equality or disequality"),
+        use hale_model::proof::Compare;
+        let (op, same, different) = match crate::proof::formula::comparison(*op)? {
+            Compare::Ne => (Compare::Eq, no, yes),
+            other => (other, yes, no),
         };
-        Ok(Value::IfEqual(
+        Ok(Value::Branch(
+            op,
             Box::new([
                 self.expr(left, Sort::Word, scope, d)?,
                 self.expr(right, Sort::Word, scope, d)?,

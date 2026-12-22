@@ -9,7 +9,7 @@ fn size(v: &Value) -> usize {
     match v {
         Slot(_) | Lit(_) => 1,
         Binary(_, x, y) => 1 + size(x) + size(y),
-        IfEqual(test, yes, no) => 1 + size(&test[0]) + size(&test[1]) + size(yes) + size(no),
+        Branch(_, test, yes, no) => 1 + size(&test[0]) + size(&test[1]) + size(yes) + size(no),
         Apply(_, xs) | Construct(_, _, xs) => 1 + xs.iter().map(size).sum::<usize>(),
     }
 }
@@ -19,6 +19,14 @@ fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
         .checked_sub(n)
         .ok_or("structural normalization budget exceeded")?;
     Ok(())
+}
+
+fn decision(op: Compare, a: &Value, b: &Value) -> Option<bool> {
+    match (a, b) {
+        (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
+        _ if a == b => Some(op.holds(0, 0)),
+        _ => None,
+    }
 }
 
 fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
@@ -32,17 +40,15 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
         }
         Lit(k) => Lit(*k),
         Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
-        IfEqual(test, yes, no) => {
+        Branch(op, test, yes, no) => {
             // State-machine steps often select a single arm as soon
             // as the phase is bound. Avoid copying the other arms.
             let x = sub(&test[0])?;
             let y = sub(&test[1])?;
-            if x == y {
-                sub(yes)?
-            } else if matches!((&x, &y), (Lit(_), Lit(_))) {
-                sub(no)?
-            } else {
-                IfEqual(Box::new([x, y]), sub(yes)?.into(), sub(no)?.into())
+            match decision(*op, &x, &y) {
+                Some(true) => sub(yes)?,
+                Some(false) => sub(no)?,
+                None => Branch(*op, Box::new([x, y]), sub(yes)?.into(), sub(no)?.into()),
             }
         }
         Apply(i, xs) => Apply(*i, xs.iter().map(sub).collect::<Checked<_>>()?),
@@ -122,16 +128,14 @@ fn reduce(
                 xs.into_iter().map(sub).collect::<Checked<_>>()?,
             ))
         }
-        IfEqual(test, yes, no) => {
+        Branch(op, test, yes, no) => {
             let [a, b] = *test;
             let (x, y) = (sub(a)?, sub(b)?);
-            if x == y {
-                return sub(*yes);
+            if let Some(taken) = decision(op, &x, &y) {
+                return sub(if taken { *yes } else { *no });
             }
-            if matches!((&x, &y), (Lit(_), Lit(_))) {
-                return sub(*no);
-            }
-            return Ok(IfEqual(
+            return Ok(Branch(
+                op,
                 Box::new([x, y]),
                 sub(*yes)?.into(),
                 sub(*no)?.into(),
@@ -163,9 +167,9 @@ fn reduce(
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
-            if matches!(args.first(), Some(IfEqual(..))) {
+            if matches!(args.first(), Some(Branch(..))) {
                 let mut tail = args.into_iter();
-                let Some(IfEqual(test, yes, no)) = tail.next() else {
+                let Some(Branch(op, test, yes, no)) = tail.next() else {
                     unreachable!()
                 };
                 let mut left = vec![*yes];
@@ -177,7 +181,12 @@ fn reduce(
                 }
                 return reduce(
                     ir,
-                    IfEqual(test, Apply(index, left).into(), Apply(index, right).into()),
+                    Branch(
+                        op,
+                        test,
+                        Apply(index, left).into(),
+                        Apply(index, right).into(),
+                    ),
                     hyp,
                     d,
                     fuel,
@@ -223,10 +232,18 @@ fn word(v: &Value, names: &mut Vec<usize>) -> Option<Term> {
             Term::Arg(pos)
         }
         Lit(x) => Term::Lit(*x),
+        Branch(op, test, yes, no) => Term::If(
+            Condition::Compare(*op, word(&test[0], names)?, word(&test[1], names)?).into(),
+            word(yes, names)?.into(),
+            word(no, names)?.into(),
+        ),
         Binary(op, a, b) => {
             let x = Box::new(word(a, names)?);
             let y = Box::new(word(b, names)?);
             match op {
+                Op::Add => Term::Add(x, y),
+                Op::Sub => Term::Sub(x, y),
+                Op::Mul => Term::Mul(x, y),
                 Op::BitAnd => Term::BitAnd(x, y),
                 Op::BitOr => Term::BitOr(x, y),
                 Op::BitXor => Term::BitXor(x, y),
@@ -258,16 +275,24 @@ fn equal(x: &Value, y: &Value, laws: &mut Vec<BitLaw>) -> bool {
             && xs.iter().zip(ys).all(|(a, b)| equal(a, b, laws));
     }
     match (x, y) {
-        (IfEqual(a, left, right), IfEqual(b, yes, no)) => {
-            return equal(&a[0], &b[0], laws)
+        (Branch(op, a, left, right), Branch(other, b, yes, no)) => {
+            if bit_law(x, y, false, laws) {
+                return true;
+            }
+            return op == other
+                && equal(&a[0], &b[0], laws)
                 && equal(&a[1], &b[1], laws)
                 && equal(left, yes, laws)
                 && equal(right, no, laws);
         }
         // A guard known true for every assignment can be removed.
         // Prove the comparison in the same environment as its branch.
-        (IfEqual(a, yes, no), _) => return selected(a, yes, no, y, laws),
-        (_, IfEqual(b, yes, no)) => return selected(b, yes, no, x, laws),
+        (Branch(Compare::Eq, a, yes, no), _) if !bit_law(x, y, false, laws) => {
+            return selected(a, yes, no, y, laws)
+        }
+        (_, Branch(Compare::Eq, b, yes, no)) if !bit_law(x, y, false, laws) => {
+            return selected(b, yes, no, x, laws)
+        }
         _ => {}
     }
     bit_law(x, y, false, laws)
@@ -297,7 +322,7 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
             return false;
         };
         Some(i)
-    } else if crate::proof::bits::agrees(&left, &right) {
+    } else if crate::proof::bits::certifies(&left, &right) {
         None
     } else {
         return false;
@@ -342,7 +367,7 @@ fn has_input(v: &Value) -> bool {
         Slot(_) => true,
         Lit(_) => false,
         Binary(_, x, y) => has_input(x) || has_input(y),
-        IfEqual(test, yes, no) => test.iter().any(has_input) || has_input(yes) || has_input(no),
+        Branch(_, test, yes, no) => test.iter().any(has_input) || has_input(yes) || has_input(no),
         Apply(_, xs) | Construct(_, _, xs) => xs.iter().any(has_input),
     }
 }

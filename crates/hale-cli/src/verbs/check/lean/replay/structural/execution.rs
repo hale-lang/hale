@@ -56,11 +56,16 @@ impl Evaluation {
                 ))
                 .args(&[a, b], owner)
             }
-            Value::IfEqual(test, yes, no) => {
+            Value::Branch(op, test, yes, no) => {
                 let a = Self::lower(yes, owner);
                 let b = Self::lower(no, owner);
                 Self {
-                    code: format!("(.guard v0 v1 {} {})", a.code, b.code),
+                    code: format!(
+                        "(.guard {} {} {})",
+                        super::comparison(*op, "v0", "v1"),
+                        a.code,
+                        b.code
+                    ),
                     evidence: format!("(.select {} {})", a.evidence, b.evidence),
                 }
                 .args(&[&test[0], &test[1]], owner)

@@ -20,6 +20,15 @@ fn literal(x: i64) -> String {
     format!("({}#64)", x as u64)
 }
 
+fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
+    use hale_model::proof::Compare;
+    match op {
+        Compare::Eq => format!("({a} = {b})"),
+        Compare::Ne => format!("({a} ≠ {b})"),
+        c => format!("(({a}).toInt {} ({b}).toInt)", c.symbol()),
+    }
+}
+
 fn term(v: &Value) -> String {
     let args = |xs: &[Value]| {
         xs.iter()
@@ -29,10 +38,9 @@ fn term(v: &Value) -> String {
     match v {
         Value::Slot(i) => format!("x{i}"),
         Value::Lit(x) => literal(*x),
-        Value::IfEqual(test, yes, no) => format!(
-            "(if {} = {} then {} else {})",
-            term(&test[0]),
-            term(&test[1]),
+        Value::Branch(op, test, yes, no) => format!(
+            "(if {} then {} else {})",
+            comparison(*op, &term(&test[0]), &term(&test[1])),
             term(yes),
             term(no)
         ),
@@ -273,12 +281,24 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             let a = super::refinement::word(&law.left);
             let b = super::refinement::word(&law.right);
             let (relation, proof) = match law.different_at {
-                None => ("=", "HaleIR.Bits.checked".to_owned()),
-                Some(bit) => ("≠", format!("HaleIR.Bits.different {bit}")),
+                None => (
+                    "=",
+                    super::refinement::bit_equality(width, &law.left, &law.right)
+                        .expect("discovered word equality"),
+                ),
+                Some(bit) => (
+                    "≠",
+                    format!(
+                        "HaleIR.Bits.different {bit} (n := {width}) (x := {a}) (y := {b}) (by decide +kernel)"
+                    ),
+                ),
             };
             writeln!(out,"theorem {name}{bind} : {lhs} {relation} {rhs} := by
-  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := {proof} (by decide +kernel)
-  exact h (fun i => ([{env}] : List (BitVec 64)).get i)").unwrap();
+  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := by
+    have checked := {proof}
+    exact checked
+  have result := h (fun i => ([{env}] : List (BitVec 64)).get i)
+  first | exact result | simpa [HaleIR.eval] using result").unwrap();
             rules.push((law.left.nodes(), name));
         }
         // First expose the case equations. Then try the whole word

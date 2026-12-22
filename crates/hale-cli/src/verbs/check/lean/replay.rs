@@ -26,7 +26,7 @@ fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> 
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
             "(if {} then {} else {})",
-            condition(p, changed),
+            render_condition(p, changed, literal),
             child(x),
             child(y)
         ),
@@ -41,12 +41,18 @@ fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> 
 }
 
 pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    let sub = |p| condition(p, changed);
+    render_condition(c, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+// Keep the word representation the same inside and outside guards.
+// Structural rewrites need exact literal syntax on both sides.
+fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let sub = |p| render_condition(p, changed, literal);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
         Condition::Compare(op, a, b) => {
-            let x = expr(a, changed);
-            let y = expr(b, changed);
+            let x = render_expr(a, changed, literal);
+            let y = render_expr(b, changed, literal);
             match op {
                 Compare::Eq => format!("({x} = {y})"),
                 Compare::Ne => format!("({x} ≠ {y})"),

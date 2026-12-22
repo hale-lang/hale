@@ -289,6 +289,21 @@ to see the same proof on a capped charge. Both implementations use
 back into both expressions. The comparison covers every pair of
 64-bit inputs, including those where subtraction wraps.
 
+## Checking coded streams
+
+`tests/lean/verification/fixed_stream.hl` compares readers on arbitrary
+finite sequences of aligned nine-bit lookaheads. Each result contains
+the decoded token and the number of bits it consumes. In this stream
+representation, 512 with width zero marks a reserved prefix. A second
+claim passes every finite literal sequence through the encoder and both
+readers, including the end marker. Establishing alignment from a raw
+bitstream is a separate step.
+
+`tests/lean/verification/signed_samples.hl` uses the same induction and
+finite field comparison for biased sensor readings. The sign test runs
+on the recovered signed value. The proof checks the complete stream,
+including the recursive tail.
+
 ## Checking complete recursive results
 
 ```sh

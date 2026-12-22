@@ -223,6 +223,44 @@ fn unrelated_tagged_streams_preserve_the_error_and_distinct_payloads() {
 }
 
 #[test]
+fn finite_word_laws_rewrite_whole_recursive_payloads() {
+    let dir = scratch("fixed-prefixes");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_stream.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert_eq!(proof.matches("theorem induction_").count(), 3);
+    assert!(proof.contains("@HaleIR.Bits.masked"));
+    assert!(proof.contains("theorem c_1_projection"));
+    for (from, to, verdict) in [
+        ("b + 256", "b + 257", "violated"),
+        ("b < 144", "b <= 144", "uncertified"),
+        ("(256, 7,", "(256, 8,", "violated"),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(src, bad);
+        refuse(&dir, &bad, verdict, &[0]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn signed_guards_and_tails_must_both_be_preserved() {
+    let dir = scratch("sign-interleaving");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/signed_samples.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert!(proof.contains("@HaleIR.Bits.masked"));
+    assert!(proof.contains("theorem c_0_projection"));
+    for (from, to) in [
+        ("x < 0", "x > 0"),
+        ("receive(rest)", "Readings { node: Sample::End }"),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(src, bad);
+        refuse(&dir, &bad, "violated", &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn guarded_streams_compare_all_errors_and_the_whole_prefix() {
     let source =
         fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();

@@ -7,7 +7,7 @@ inductive Code (Req : Type → Type) : Type → Type 1 where
   | ret {A : Type} (a : A) : Code Req A
   | call {A : Type} (r : Req A) : Code Req A
   | bind {A B : Type} (code : Code Req A) (k : A → Code Req B) : Code Req B
-  | guard {A : Type} (x y : BitVec 64) (yes no : Code Req A) : Code Req A
+  | guard {A : Type} (p : Prop) (yes no : Code Req A) : Code Req A
 
 variable {Req : Type → Type}
 abbrev Bodies (Req : Type → Type) := (A : Type) → Req A → Code Req A
@@ -21,16 +21,16 @@ inductive Runs (body : Bodies Req) : {A : Type} → Code Req A → A → Prop wh
   | bind {A B} {c : Code Req A} {k : A → Code Req B} {x y}
       (first : Runs body c x) (next : Runs body (k x) y) :
       Runs body (.bind c k) y
-  | yes {A} {x y : BitVec 64} {a b : Code Req A} {v}
-      (eq : x = y) (run : Runs body a v) : Runs body (.guard x y a b) v
-  | no {A} {x y : BitVec 64} {a b : Code Req A} {v}
-      (ne : x ≠ y) (run : Runs body b v) : Runs body (.guard x y a b) v
+  | yes {A} {p : Prop} {a b : Code Req A} {v}
+      (test : p) (run : Runs body a v) : Runs body (.guard p a b) v
+  | no {A} {p : Prop} {a b : Code Req A} {v}
+      (test : ¬ p) (run : Runs body b v) : Runs body (.guard p a b) v
 
 variable {body : Bodies Req} {A : Type}
 
-theorem Runs.select {x y : BitVec 64} {a b : Code Req A} {v w : A}
+theorem Runs.select {p : Prop} [Decidable p] {a b : Code Req A} {v w : A}
     (left : Runs body a v) (right : Runs body b w) :
-    Runs body (.guard x y a b) (if x = y then v else w) := by
+    Runs body (.guard p a b) (if p then v else w) := by
   split
   · exact .yes ‹_› left
   · exact .no ‹_› right
