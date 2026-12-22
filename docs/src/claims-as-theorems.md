@@ -611,6 +611,32 @@ that a claim holding on such a slice holds on the whole. That is what
 lets a kernel check a reachability claim over a program with sixteen
 thousand call edges in seconds.
 
+## Checking the Wasm allocator call
+
+Build a module that retains the allocator. From the repository root
+with the pinned Lean toolchain and Wasm linker on your path, run
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/linear.hl --target wasm32 -o target/linear.wasm
+scripts/check-wasm-allocator.sh target/linear.wasm target/wasm-allocation
+```
+
+Use a fresh output directory. The proof checks which flag the wrapper
+reads, which private function it calls and how it passes the low
+32 bits of size and alignment. It assumes a validated module, a
+trustworthy linker name map, unshared memory and a readable, stable
+flag. A failed allocation with the flag set leaves the continuation
+open. The private allocator's capacity and storage effects need
+separate proofs.
+
+The script writes `MANIFEST.json` only after kernel replay. Copy
+`Artifact.lean` and `lean-toolchain` into an empty directory and run
+`lean -DwarningAsError=true Artifact.lean` there to repeat the check.
+The embedded module is a little-endian integer with a high sentinel
+byte. Compare `input.wasm` with the executable you intended to check.
+The candidate generator is unnecessary for replay.
+
 ## What is covered today
 
 The projection (RFC #2332, LN1 and LN2) carries the reachability forms
@@ -664,6 +690,33 @@ under fair(G) decreases V` is a theorem about every run fair to `G`'s
 steps, proved from a ranking certificate, and `require conserves(C) across
 G` from each step's least and most move of `C`.
 
+## Checking the runtime reservation in one executable
+
+An allocator can reserve space in its current chunk or leave that
+path for more work. On Linux x86-64 or macOS ARM64, check the first part on an ordinary
+unstripped build. Run these commands at the repository root with the
+pinned Lean toolchain on your path and a fresh output directory.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl --target-cpu portable -o target/app
+cargo run --release -p hale-cli --example check_reservation -- target/app target/reservation
+```
+
+The checker writes `MANIFEST.json` only after Lean accepts the package.
+It records the file and source digests, the selected window, the
+premises and the open work. A hit must return the aligned address after
+exactly one cursor store. On a miss the proof stops at the first
+uninterpreted instruction with no data store. It cannot establish what
+the rest of the allocator does.
+
+For independent kernel replay, copy `lean-toolchain` and `Artifact.lean`
+to an empty directory and run `lean -DwarningAsError=true Artifact.lean`
+there. This checks the propositions about the embedded bytes. Binding
+those bytes to a given file also requires checking the executable digest
+and the symbol mapping. Run the checker again against that file in a
+fresh directory and compare the two sources and manifests.
+
 ## The derivation, re-derived
 
 Everything above takes the model's rows as given: `check_sound` says a
@@ -684,6 +737,38 @@ DNA tree's take about a minute) and runs over the whole corpus nightly,
 where a generated program's claims are also held to three readers at
 once: the generator's own oracle, the compiler and the kernel
 (`crates/hale-cli/tests/lean_differential.rs`).
+
+## Checking the allocator's mutex calls
+
+Use an unstripped Linux x86-64 or macOS ARM64 executable and a
+fresh directory. With the pinned Lean toolchain on your path, run
+these commands at the repository root.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl -o target/app
+cargo run --release -p hale-cli --example check_allocator_lock -- target/app target/lock
+```
+
+The checker resolves the public allocator, its private core and both
+mutex imports in that file. Lean checks that the wrapper passes the
+original arguments to the core. With a null arena, the wrapper must
+consistently delegate or consistently return zero without calling
+anyone. To see which case the proof checks, evaluate
+`HaleLock.returnsNull lockABI wrapper` in the package. A true value
+means a direct zero return. A shared allocation must call lock
+and unlock on the same mutex around that call and return any non-null
+result unchanged. A null result leaves the error handling after
+unlock open. The proof assumes returning calls that follow the ABI.
+It cannot tell you whether the lock succeeded or the core reserved
+valid storage.
+
+After success, `MANIFEST.json` names the file and source digests,
+addresses, assumptions and remaining work. To replay just the proof,
+copy `Artifact.lean` and `lean-toolchain` into an empty directory and
+run `lean -DwarningAsError=true Artifact.lean` there. To check the
+binding to the file as well, repeat extraction in another fresh
+directory and compare the sources and manifests.
 
 ## What a verdict means
 
