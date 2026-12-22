@@ -652,7 +652,55 @@ fn discover_service_repetition_without_a_repository_or_marker() {
             serde_json::from_slice(&fs::read(dir.join("audit/coverage.json")).unwrap()).unwrap();
         let roots = graph["roots"].as_array().unwrap();
         assert!(roots.contains(&history["theorem"]));
-        assert!(roots.contains(&m["method_projections"][1]["retry"]["theorem"]));
+        let retry = &m["method_projections"][1]["retry"];
+        assert!(roots.contains(&retry["theorem"]));
+        assert!(roots.contains(&retry["history"]["theorem"]));
+        assert_eq!(retry["history"]["status"], "conditional");
+        assert_eq!(retry["history"]["provider"], history["reports"]);
+
+        // A simulation of ordered effects cannot substitute the completed
+        // trace for the refused trace, even if the receiver never changed.
+        let pkg = dir.join("pkg");
+        let code = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let id = &rows[1]["function"];
+        let altered = code.replacen(
+            &format!("(stopped ∘ pack_{id})"),
+            &format!("(emit ∘ pack_{id})"),
+            1,
+        );
+        assert_ne!(code, altered);
+        fs::write(pkg.join("WrongTrace.lean"), altered).unwrap();
+        let check = std::process::Command::new(lake().unwrap())
+            .args(["env", "lean", "WrongTrace.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            !check.status.success(),
+            "an arbitrary refusal trace was accepted"
+        );
+        let failure = String::from_utf8_lossy(&check.stdout);
+        let proof = format!("exact h.reindex retry_view_{id}.repack");
+        let line = code.lines().position(|l| l.contains(&proof)).unwrap() + 1;
+        assert!(
+            failure.contains(&format!("WrongTrace.lean:{line}:")),
+            "{failure}"
+        );
+
+        let mut wrong = m.clone();
+        wrong["method_projections"][1]["retry"]["history"]["provider"] =
+            rows[0]["storage"]["history"]["reports"].clone();
+        fs::write(
+            pkg.join("MANIFEST.json"),
+            serde_json::to_vec(&wrong).unwrap(),
+        )
+        .unwrap();
+        let (code, out, err) = run(
+            &["ingest-lean", "--package", "pkg", "-o", "wrong-provider"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("invalid functional history"), "{err}");
     }
 
     let altered = source.replace("or change.fallback;", "or change.goal;");

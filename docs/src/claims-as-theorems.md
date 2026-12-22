@@ -599,6 +599,14 @@ whole state and reply with the retry operation and transfers its
 repetition law. A list count can therefore have different slot
 numbers in the two views.
 
+For an external implementation, `functional_history_F` transfers
+a verified attempt to the same declaration order. Apply it to
+`reports_F b h run events stopped info` for the store contract above,
+or supply an independent simulation for the same observations.
+The complete sequence retains each notice and ordered event list.
+A lost acknowledgement stays lost, even when the method can
+supply a fallback on a typed rejection.
+
 ## Inferring supporting invariants
 
 A parent can refer to a direct child's fields. If a meter only raises

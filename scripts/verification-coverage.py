@@ -160,6 +160,8 @@ def summarize(results, backend):
                 inferred_repetition=counts(inferred),
                 inferred_callers=counts(inferred, callers=True),
                 retry_correspondences=len(views),
+                conditional_functional_histories=sum(
+                    m["retry"].get("history", {}).get("status") == "conditional" for m in views),
                 conditional_stores=sum(s["status"] == "conditional" for s in stores),
                 conditional_histories=sum(s.get("history", {}).get("status") == "conditional"
                                           for s in stores),

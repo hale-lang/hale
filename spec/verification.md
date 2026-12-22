@@ -2603,6 +2603,18 @@ gives no evidence about external events. The store and history
 contracts below remain separate obligations. Two isolated proofs of
 repetition alone could not establish this correspondence.
 
+The conditional `method_projections[].retry.history` theorem
+`functional_history_F` consumes a simulation of every attempt. Its
+`provider` names a sufficient theorem, `reports_F`, under the store
+contract below. A different implementation may supply the simulation
+directly. The theorem uses `Simulates.reindex` to transport the whole
+history and state classification through the checked conversion.
+It observes the functional post-state in declaration order and the
+specified reply encoding. Both event functions compose with `pack_F`,
+including the refusal trace. Every notice keeps its position. The
+simulation premise supplies the event and failure guarantees. It does
+not follow from matching return values or retry laws.
+
 `HaleIR.eval` evaluates the adapters. The emitted step applies the
 selected callee's definition once, keeps its entire resulting state
 and adapts its reply. `HaleCore.Retry.throughChild_repeat` and

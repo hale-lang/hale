@@ -26,6 +26,14 @@ theorem Agrees.repetition {S T A R O : Type} {pack : S → T} {unpack : T → S}
     rw [state, state, stable]
   simpa only [same.restore] using congrArg unpack post
 
+theorem Agrees.observation {S T A R O : Type} {pack : S → T} {unpack : T → S}
+    {reply : R → O} {run : S → A → S × R} {spec : T → A → T × O}
+    (same : Agrees pack unpack reply run spec) (t : T) (x : A) :
+    ((run (unpack t) x).1, reply (run (unpack t) x).2) =
+      (unpack (spec t x).1, (spec t x).2) := by
+  have h := same.step (unpack t) x
+  rw [same.repack] at h
+  rw [← h, same.restore]
 variable {State Request Reply Error : Type}
 
 /-- Admission precedes the storage operation. An explicit refusal

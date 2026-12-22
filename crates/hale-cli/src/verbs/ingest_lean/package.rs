@@ -265,10 +265,11 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             if let Some(view) = row.get("retry") {
                 let linked = repetitions.iter()
-                    .find(|r| r["function"] == id && r["status"] == "proved");
+                    .find(|r| r["function"] == id && r["status"] == "proved")
+                    .ok_or_else(|| format!("missing repetition proof for method {id}"))?;
                 let same = theorem(view, "agreement")?;
                 let stable = theorem(view, "theorem")?;
-                if linked.is_none_or(|s| s["callee"] != row["callee"]) {
+                if linked["callee"] != row["callee"] {
                     return Err(format!("direct callee mismatch for retry correspondence {id}"));
                 }
                 if same != format!("retry_view_{id}") || !roots.insert(same)
@@ -276,6 +277,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     || view["pack"] != format!("pack_{id}") || view["unpack"] != format!("unpack_{id}")
                 {
                     return Err(format!("invalid retry correspondence for method {id}"));
+                }
+                if let Some(history) = view.get("history") {
+                    let trace = theorem(history, "theorem")?;
+                    if history["status"] != "conditional"
+                        || history["provider"] != format!("reports_{id}")
+                        || history["provider"] != linked["storage"]["history"]["reports"]
+                        || trace != format!("functional_history_{id}") || !roots.insert(trace)
+                    {
+                        return Err(format!("invalid functional history for method {id}"));
+                    }
                 }
             }
             if !checked.insert(id) || root != format!("method_behavior_{id}") || !roots.insert(root) {
@@ -441,6 +452,13 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
                 || !law.proof_uses.iter().any(|dep| dep == name)
             {
                 return Err(format!("retry correspondence dependency mismatch for {name}"));
+            }
+            if let Some(history) = view.get("history") {
+                let trace = theorem(history, "theorem")?;
+                let terms = declarations.get(trace).ok_or_else(|| format!("missing theorem `{trace}`"))?;
+                if !terms.proof_uses.contains(same) || !terms.proof_uses.contains(stable) {
+                    return Err(format!("functional history dependency mismatch for {name}"));
+                }
             }
         }
     }

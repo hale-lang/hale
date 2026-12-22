@@ -117,6 +117,22 @@ theorem Simulates.localCall {obs : T → S} {run : Action T I R E}
   · exact .inr ⟨after, .inl rfl, e⟩
   · exact .inr ⟨after, .inr rfl, e⟩
 
+/-- Transfer attempts to a different representation of the same state.
+The two event functions are pulled back along the inverse map. The
+notice, including a possible failure, is kept exactly. -/
+theorem Simulates.reindex {Store T S I R E : Type}
+    {obs : Store → T} {run : Action Store I R E} {step : T → I → T × R}
+    {emit stopped : T → I → List E} {pack : S → T} {unpack : T → S}
+    {view : S → I → S × R}
+    (h : Simulates obs run (allowedWith step emit stopped))
+    (inverse : ∀ t, pack (unpack t) = t)
+    (agree : ∀ t x, view (unpack t) x = (unpack (step t x).1, (step t x).2)) :
+    Simulates (unpack ∘ obs) run (allowedWith view (emit ∘ pack) (stopped ∘ pack)) := by
+  intro s x t r e called
+  simp only [allowedWith, Function.comp_apply, agree, inverse]
+  rcases h _ _ _ _ _ called with ⟨state, reply, events⟩ | ⟨state, reply, events⟩
+  · exact .inl ⟨congrArg unpack state, reply, events⟩
+  · exact .inr ⟨congrArg unpack state, reply, events⟩
 /-- One entry per attempt, in client order, including identical repeats. -/
 inductive History (run : Action S I R E) (x : I) (s : S) :
     List (Notice R × List E) → S → Prop

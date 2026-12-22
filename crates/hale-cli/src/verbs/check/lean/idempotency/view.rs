@@ -80,6 +80,7 @@ impl Views {
             }
         };
         let nested = &layout.ty;
+        let args = ty(m.arguments.len());
         let behavior = if matches!(m.program, MethodSource::Call(_)) {
             format!("method_behavior_{id}.1")
         } else {
@@ -105,14 +106,31 @@ theorem functional_retry_{id} :
   refine ⟨retry_view_{id}.repetition {stable}, ?_⟩
   intro s a
   rw [HaleIR.ReturnsStep.at_call {behavior}]
-  exact congrArg some (retry_view_{id}.step s a)"
+  exact congrArg some (retry_view_{id}.step s a)
+
+theorem functional_history_{id} {{Store Event : Type}}
+    {{observe : Store → ({nested})}}
+    {{run : HaleCore.Retry.Attempt Store Event method_{id}}}
+    {{emit stopped : ({nested}) → ({args}) → List Event}}
+    (h : HaleCore.Retry.Simulates observe run (HaleCore.Retry.allowedWith method_{id} emit stopped)) :
+    HaleCore.Retry.ServiceWith (unpack_{id} ∘ observe) run
+      (fun s x => ((Functional.method_{id} s x).1, {encode} (Functional.method_{id} s x).2))
+      (emit ∘ pack_{id}) (stopped ∘ pack_{id}) := by
+  refine HaleCore.Retry.Simulates.service ?_ ?_
+  · exact h.reindex retry_view_{id}.repack retry_view_{id}.observation
+  · exact fun s x => functional_retry_{id}.1 s x"
         )
         .unwrap();
         self.0.insert(fid, layout);
         row["retry"] = json!({
             "agreement":format!("retry_view_{id}"),
             "theorem":format!("functional_retry_{id}"),
-            "pack":format!("pack_{id}"), "unpack":format!("unpack_{id}")
+            "pack":format!("pack_{id}"), "unpack":format!("unpack_{id}"),
+            "history":{
+                "status":"conditional", "theorem":format!("functional_history_{id}"),
+                "requires":"the physical action simulates the retry step with both selected event traces",
+                "provider":format!("reports_{id}")
+            }
         });
     }
 }
