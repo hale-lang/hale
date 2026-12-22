@@ -49,12 +49,20 @@ fn handler(source: &str, tag: &str, changed: bool) {
     } else {
         "replies"
     };
+    let request = if changed {
+        "invoice.created"
+    } else {
+        "requests"
+    };
     if changed {
         let original = fs::read_to_string(&path).unwrap();
         fs::write(
             &path,
             original
                 .replace("Worker", "Clerk")
+                .replace("Gateway", "Counter")
+                .replace("retry", "submit")
+                .replace("requests", request)
                 .replace("7", "29")
                 .replace("replies", subject),
         )
@@ -84,8 +92,15 @@ fn handler(source: &str, tag: &str, changed: bool) {
     if source == "retry.hl" {
         assert_eq!(senders.len(), 1);
         let sender = senders[0];
-        assert_eq!(sender["symbol"], "Gateway.retry");
-        assert_eq!(sender["subject"], "requests");
+        assert_eq!(
+            sender["symbol"],
+            if changed {
+                "Counter.submit"
+            } else {
+                "Gateway.retry"
+            }
+        );
+        assert_eq!(sender["subject"], request);
         assert_eq!(sender["key"], key);
         let name = format!("c_0_s{}", sender["function"].as_u64().unwrap());
         assert_eq!(sender["execution"], format!("{name}_paired"));
@@ -101,13 +116,13 @@ fn handler(source: &str, tag: &str, changed: bool) {
     }
     let module = dir.join("app.wasm");
     let original = fs::read(&module).unwrap();
-    let refused = |needle: &[u8], index: usize, b: u8| {
+    let refuse_edit = |needle: &[u8], index: usize, edit: &[u8]| {
         let mut bytes = original.clone();
         let at = bytes
             .windows(needle.len())
             .position(|bs| bs == needle)
             .unwrap();
-        bytes[at + index] = b;
+        bytes[at + index..at + index + edit.len()].copy_from_slice(edit);
         fs::write(&module, bytes).unwrap();
         let (code, out, err) = verify();
         assert_ne!(code, 0, "{out} {err}");
@@ -116,7 +131,20 @@ fn handler(source: &str, tag: &str, changed: bool) {
             "{out} {err}"
         );
     };
+    let refused = |needle: &[u8], index: usize, byte: u8| refuse_edit(needle, index, &[byte]);
     if source == "retry.hl" {
+        // The sender branches on the dispatch result directly. Change
+        // the key alone, then use one padding byte of the call index
+        // for i32.eqz. Both edits leave the worker and queue intact.
+        let calls: Vec<_> = original
+            .windows(12)
+            .filter(|b| {
+                b[..5] == [0x42, 7, 0x42, 0, 0x10] && b[6..] == [0x80, 0x80, 0x80, 0, 0x0d, 0]
+            })
+            .collect();
+        assert_eq!(calls.len(), 1);
+        refused(calls[0], 1, 8);
+        refuse_edit(calls[0], 8, &[0, 0x45]);
         // Only the request route changes. The independent worker
         // still uses the original reply subject.
         refused(b"requests\0", 0, b'x');
@@ -148,6 +176,11 @@ fn wasm_handler_checks_the_guard_subject_dispatch_and_commit() {
 #[test]
 fn wasm_retry_checks_the_sender_and_worker_separately() {
     handler("retry.hl", "wasm-retry", false);
+}
+
+#[test]
+fn wasm_retries_resolve_another_sender_worker_key_and_route() {
+    handler("retry.hl", "wasm-new-sender", true);
 }
 
 #[test]
