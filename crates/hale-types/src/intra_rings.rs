@@ -208,10 +208,14 @@ pub fn intra_ring_laws(
                 )
             })
             .collect();
+        // the template an instance is built under may be built many times:
+        // a root constructed in a loop (or by a fn called in one), a
+        // template `fn main` builds in a loop
+        let templates = placement.templates();
         let looped = placement.instances.iter().any(|(k, r)| {
             r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
-                && matches!(k.origin, crate::placement::Origin::Construction(site)
-                    if placement.entry_literals.iter().any(|c| c.literal == site && !matches!(c.bound, crate::placement::Bound::Once)))
+                && r.built_by.is_none()
+                && templates.iter().any(|(t, b)| t.origin == k.origin && !matches!(b, crate::placement::Bound::Once))
         });
         // a locus built as the program runs builds what its defaults build,
         // which the table does not expand: followed here

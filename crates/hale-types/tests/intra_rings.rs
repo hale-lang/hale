@@ -361,4 +361,12 @@ fn an_in_process_exposures_holder_is_built_once() {
     let arrayed = wrapped.replace("params { server: Server = Server { }; }", "params { servers: [Server; 2] = [Server { }, Server { }]; }");
     let ds = diags_for(&arrayed);
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) a root built by a factory called in a loop builds its
+    // one default holder each time
+    let factory = src("live: Server = Server { };").replace(
+        "fn main() { App { }; }",
+        "fn build() { App { }; }\n        fn main() { let mut i = 0; while i < 2 { build(); i = i + 1; } }",
+    );
+    let ds = diags_for(&factory);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
 }
