@@ -26,11 +26,20 @@ inductive Event where
   | call (target : Int) (args : List Term) (passed : List (Int × Nat × Term))
   deriving DecidableEq, Repr
 
-/-- `a` and `b` compared for equality as `bytes`-wide values. -/
+/-- How two values are compared: equal, signed less, or signed at most. -/
+inductive Rel where
+  | eq
+  | lt
+  | le
+  deriving DecidableEq, Repr
+
+/-- `a` and `b` compared as `bytes`-wide values. The signed orders are
+    read only on whole words. -/
 structure Test where
   bytes : Nat
   a : Term
   b : Term
+  rel : Rel
   deriving DecidableEq, Repr
 
 inductive Tree where
@@ -128,16 +137,17 @@ def State.compare (s : State) (bytes : Nat) (a : Term) (imm : Nat) : Test :=
   match a with
   | .read site =>
     match s.widths.lookup site with
-    | some n => if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm⟩ else ⟨bytes, a, .lit imm⟩
-    | none => ⟨bytes, a, .lit imm⟩
-  | a => ⟨bytes, a, .lit imm⟩
+    | some n =>
+      if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm, .eq⟩ else ⟨bytes, a, .lit imm, .eq⟩
+    | none => ⟨bytes, a, .lit imm, .eq⟩
+  | a => ⟨bytes, a, .lit imm, .eq⟩
 
 /-- A compare of memory with an immediate. -/
 def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Next :=
   match a with
   | .frame _ => none
   | a => some (.emit (.load a bytes) pc
-      {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm⟩})
+      {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm, .eq⟩})
 
 /-- What a store of `bytes` bytes keeps of a value. A literal is
     truncated to those bytes. Any other value narrower than a word is
@@ -193,10 +203,24 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       {s with regs, frame := [], flags := none, site := s.site+1}
   if b0 == 0xeb then
     return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
-  if b0 == 0x74 || b0 == 0x75 then
+  if b0 == 0xe9 then
+    let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
+    let near : Int := target - (base : Int)
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A jump out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && preserved.all fun r => s.get r == .arg r)
+    let args := [7,6,2,1,8,9].map s.get ++ [Term.fresh (64 * s.site + 40)]
+    return .done (.step (.call target args []) (if noreturn.contains target then .halt else .ret))
+  if b0 == 0x74 || b0 == 0x75 || (0x7c ≤ b0 && b0 ≤ 0x7f) then
     let c ← s.flags
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
-    return if b0 == 0x74 then .fork c target (pc+2) s else .fork c (pc+2) target s
+    -- JE and JNE test equality. JL, JGE, JLE and JG test the signed
+    -- order of a whole-word compare.
+    let rel ← if b0 < 0x76 then some Rel.eq else
+      if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
+    let c := {c with rel}
+    return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
   let p := if rex == 0 then pc else pc+1
   let op ← code[p]?
@@ -228,7 +252,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let (reg,operand,next) ← modrm base code (p+1) rex 0 s
     let .reg r := operand | none
     guard (r == reg)
-    return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0⟩}
+    return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0, .eq⟩}
   if op == 0x80 || op == 0xc6 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let .mem a := operand | none
@@ -249,7 +273,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       return ← s.probe a bytes imm (next+1)
     | .reg r, 7 =>
       guard (r != 4 && imm < 128)
-      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm⟩}
+      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm, .eq⟩}
     | .reg 4, 5 =>
       guard (wide && imm < 128 && imm % 8 == 0)
       return .go (next+1) {s with sp := s.sp - imm, flags := none}
@@ -271,6 +295,16 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
   | 0x89, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next (s.put r (s.get reg))
+  | 0x89, .mem a =>
+    guard (reg != 4)
+    return ← s.store a 8 (s.get reg) next
+  | 0x39, .reg r =>
+    -- CMP r/m64,r64 compares the first operand with the second.
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get r, s.get reg, .eq⟩}
+  | 0x3b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get reg, s.get r, .eq⟩}
   | 0x8b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next (s.put reg (s.get r))
@@ -317,15 +351,50 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     return .emit e (pc+4)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if w >>> 26 == 0x05 then
-    return .go (← inside code ((pc : Int) + 4 * signed (w % 2^26) 26)) s
+    let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A branch out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
+    let target : Int := ((base : Nat) : Int) + near
+    let args := [0,1,2,3,4,5,6].map s.get
+    return .done (.step (.call target args []) (if noreturn.contains target then .halt else .ret))
   if w &&& 0xff000010 == 0x54000000 then
-    -- B.EQ and B.NE on the recorded comparison.
+    -- B.EQ and B.NE test equality. B.GE, B.LT, B.GT and B.LE test the
+    -- signed order of a whole-word compare.
     let c ← s.flags
     let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    match w % 16 with
-    | 0 => return .fork c target (pc+4) s
-    | 1 => return .fork c (pc+4) target s
+    let cond := w % 16
+    if cond == 0 then return .fork c target (pc+4) s
+    if cond == 1 then return .fork c (pc+4) target s
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .fork {c with rel := .lt} (pc+4) target s
+    | 11 => return .fork {c with rel := .lt} target (pc+4) s
+    | 12 => return .fork {c with rel := .le} (pc+4) target s
+    | 13 => return .fork {c with rel := .le} target (pc+4) s
     | _ => none
+  if w &&& 0xffe0fc1f == 0xeb00001f then
+    -- CMP Xn,Xm.
+    let rm := (w >>> 16) % 32
+    guard (rn != 31 && rm != 31)
+    return .go (pc+4) {s with flags := some ⟨8, s.get rn, s.get rm, .eq⟩}
+  if w >>> 22 == 0x2a6 then
+    -- STP Xt1,Xt2,[SP,#imm]!: lower SP, then save the pair there.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let o := s.sp + 8 * field w 15 7
+    guard (o + 16 ≤ s.sp && o ≥ -4096 && o % 16 == 0)
+    return .go (pc+4) {s with sp := o, saved := (o, s.get rd) :: (o+8, s.get rt2) :: s.saved}
+  if w >>> 22 == 0x2a3 then
+    -- LDP Xt1,Xt2,[SP],#imm: restore the pair at SP, then raise SP.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let a ← s.saved.lookup s.sp
+    let b ← s.saved.lookup (s.sp+8)
+    let o := s.sp + 8 * field w 15 7
+    guard (o ≥ s.sp + 16 && o ≤ 0 && o % 16 == 0)
+    return .go (pc+4) (((s.put rd a).put rt2 b).raise o)
   if w &&& 0x7e000000 == 0x34000000 then
     -- CBZ and CBNZ compare a register with zero.
     guard (rd != 31)
@@ -379,12 +448,15 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     -- LDRB, LDR, STRB and STR with an unsigned scaled offset.
     let size := w >>> 30
     let opc := (w >>> 22) % 4
-    guard (rd != 31 && (size == 0 || size == 2 || size == 3) && opc ≤ 1)
+    guard ((size == 0 || size == 2 || size == 3) && opc ≤ 1)
     let bytes := 2^size
     let d : Int := (((w >>> 10) % 4096) * bytes : Nat)
     let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
-    if opc == 1 then return ← s.load a bytes rd (pc+4)
-    return ← s.store a bytes (s.get rd) (pc+4)
+    if opc == 1 then
+      guard (rd != 31)
+      return ← s.load a bytes rd (pc+4)
+    -- Register 31 as the source of a store is the zero register.
+    return ← s.store a bytes (if rd == 31 then .lit 0 else s.get rd) (pc+4)
   none
 
 end Arm
@@ -467,12 +539,12 @@ def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
     | .unset => p.sent.isSome && p.delivered && p.stored
   | .branch c equal other, p =>
     if p.mode == .undecided && p.retiredRead.isSome &&
-        c == ⟨8, .read (p.retiredRead.getD 0), .lit 0⟩ then
+        c == ⟨8, .read (p.retiredRead.getD 0), .lit 0, .eq⟩ then
       check rt self h equal p && check rt self h other {p with mode := .retired}
     else if p.mode == .undecided && p.flagRead.isSome &&
-        c == ⟨1, .read (p.flagRead.getD 0), .lit 1⟩ then
+        c == ⟨1, .read (p.flagRead.getD 0), .lit 1, .eq⟩ then
       check rt self h equal {p with mode := .set} && check rt self h other {p with mode := .unset}
-    else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0⟩ then
+    else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0, .eq⟩ then
       check rt self h equal {p with failed := true} &&
         check rt self h other {p with delivered := true}
     else check rt self h equal p && check rt self h other p
@@ -543,7 +615,10 @@ def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
   | .fresh n => e.fresh n
 
 def Test.holds (sp : Nat) (w : Nat → Nat) (e : Env) (c : Test) : Bool :=
-  (c.a.eval sp w e &&& mask c.bytes) == (c.b.eval sp w e &&& mask c.bytes)
+  match c.rel with
+  | .eq => (c.a.eval sp w e &&& mask c.bytes) == (c.b.eval sp w e &&& mask c.bytes)
+  | .lt => (c.a.eval sp w e).slt (c.b.eval sp w e)
+  | .le => (c.a.eval sp w e).sle (c.b.eval sp w e)
 
 /-- One thing the wrapper did, with the words involved. -/
 inductive Did where
@@ -889,11 +964,11 @@ theorem Agree.commit {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agre
     base.sent, ag.sent0, ag.delivered, ag.failed, rfl, ag.calm⟩
 
 theorem holds_read (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
-    Test.holds sp w e ⟨bytes, .read s, .lit n⟩ =
+    Test.holds sp w e ⟨bytes, .read s, .lit n, .eq⟩ =
       (low bytes (low (w s) (e.oracle s)) == low bytes (BitVec.ofNat 64 n)) := rfl
 
 theorem holds_result (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
-    Test.holds sp w e ⟨bytes, .result s, .lit n⟩ =
+    Test.holds sp w e ⟨bytes, .result s, .lit n, .eq⟩ =
       (low bytes (e.oracle s) == low bytes (BitVec.ofNat 64 n)) := rfl
 
 theorem step_retired {c : Spec} {m : Mon} (hc : m.panicked = false) (hn : m.rv = none)
