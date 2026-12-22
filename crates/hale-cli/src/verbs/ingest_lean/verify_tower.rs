@@ -1,7 +1,7 @@
 //! Verify a closed, unfolded audit without materializing a whole-file AST.
 //! A fresh, source-bound package is always checked, even on replay.
 use super::{frontend, lake, packed, EFFECTS};
-use crate::verbs::check::lean::HALECORE;
+use crate::verbs::check::lean::{core_semantics_version, HALECORE};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -65,6 +65,9 @@ fn hex(hash: [u8; 32]) -> String {
 // from its umbrella import. Compile only in a fresh directory with no
 // imports from a user Lake project or an existing proof package.
 fn check(dir: &Path) -> Result<(), String> {
+    let dir = dir.canonicalize().map_err(ioerr)?;
+    let search =
+        std::env::join_paths([&dir]).map_err(|e| format!("invalid Lean search path: {e}"))?;
     let lake = lake().ok_or("lake not found")?;
     let lean = lake.with_file_name(format!("lean{}", std::env::consts::EXE_SUFFIX));
     let core = HALECORE
@@ -85,11 +88,11 @@ fn check(dir: &Path) -> Result<(), String> {
             cmd.arg("-DwarningAsError=true");
         }
         let output = cmd
-            .current_dir(dir)
+            .current_dir(&dir)
             .env_remove("ELAN_TOOLCHAIN")
             .env_remove("LEAN_SRC_PATH")
             .env_remove("LEAN_SYSROOT")
-            .env("LEAN_PATH", dir)
+            .env("LEAN_PATH", &search)
             .env("LEAN_NUM_THREADS", "1")
             .args(["-j1", "-o"])
             .arg(Path::new(file).with_extension("olean"))
@@ -171,6 +174,9 @@ fn verify(dir: &Path, app: &Path, root: &str, package: &Path, replay: bool) -> R
 }
 
 pub(super) fn run(app: &str, root: &str, package: &str, replay: bool) -> Result<(), String> {
+    if core_semantics_version() != Some(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION) {
+        return Err("embedded HaleCore does not match the compiler's analysis semantics".into());
+    }
     let package = Path::new(package);
     if !replay && package.exists() {
         return Err("expected a new proof directory".into());

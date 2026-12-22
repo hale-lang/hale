@@ -636,8 +636,15 @@ fn unfolded_replay_checks_all_sites_and_rejects_altered_inputs() {
     assert_eq!(manifest["execution_theorems"].as_array().unwrap().len(), 8);
     assert_eq!(manifest["statement_edges"], 1);
     assert_eq!(manifest["proof_edges"], 3);
-    let (code, out, err) = run(&check, &dir);
-    assert_eq!(code, 0, "{out} {err}");
+    // The temporary path must still resolve after Lean changes working directory.
+    fs::create_dir(dir.join("relative-tmp")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_hale"))
+        .args(check)
+        .current_dir(&dir)
+        .env("TMPDIR", "relative-tmp")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
     for name in [
         "Data.lean",
         "TowerData.lean",

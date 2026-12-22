@@ -61,18 +61,26 @@ def renames(ordinary, coverage):
     return names
 
 
+def require(condition, problem):
+    if not condition:
+        raise ValueError(problem)
+
+
 def compare(work):
     std, packed = work / "standard", work / "packed"
     report = json.loads((std / "MANIFEST.json").read_text())
     compact = json.loads((packed / "MANIFEST.json").read_text())
     derivation = report["derivation"]
-    assert not report["not_emitted"] and not derivation["mismatches"] and not derivation["runs_skipped"]
-    assert derivation["theorem"] == compact["derivation"] == "derivation_checked"
-    assert report["atoms"] == ["alloc", "lean_custom_axiom", "lean_hole", "lean_native_decide",
-                               "lean_sorry", "lean_unsafe"]
+    require(not report["not_emitted"] and not derivation["mismatches"] and not derivation["runs_skipped"],
+            "incomplete ordinary verification")
+    require(derivation["theorem"] == compact["derivation"] == "derivation_checked",
+            "derivation mismatch")
+    require(report["atoms"] == ["alloc", "lean_custom_axiom", "lean_hole", "lean_native_decide",
+                                "lean_sorry", "lean_unsafe"], "effect atom mismatch")
     claims = {t["ordinal"]: t["name"] for t in report["theorems"]}
-    assert list(claims.values()) == compact["claims"]
-    assert [claims[t["ordinal"]] + "_runs" for t in derivation["runs"]] == compact["execution_theorems"]
+    require(list(claims.values()) == compact["claims"], "claim mismatch")
+    require([claims[t["ordinal"]] + "_runs" for t in derivation["runs"]] == compact["execution_theorems"],
+            "execution theorem mismatch")
     names = renames((std / "Lower.lean").read_text() + (std / "Model.lean").read_text(),
                     json.loads((work / "app/coverage.json").read_text()))
     lib = std / ".lake/build/lib/lean"
@@ -85,7 +93,8 @@ def compare(work):
     left, right = text.split("---\n")
     expected = Counter(re.sub(r"\b[FGL]\d+\b", lambda m: names[m[0]], left).splitlines())
     actual = Counter(right.splitlines())
-    assert expected == actual, (expected - actual, actual - expected)
+    if expected != actual:
+        raise ValueError(f"missing {expected - actual}, extra {actual - expected}")
     print(work.name, "matched", sum(actual.values()), "rows", flush=True)
 
 
