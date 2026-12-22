@@ -1,0 +1,704 @@
+// One dynamic DEFLATE block. The first three bits contain BFINAL
+// and BTYPE. Canonical prefixes are most significant bit first.
+// Extra fields and bytes use low bits first.
+type Octets { node: Item = Item::End; }
+type Item = enum { End, More(Int, Octets) };
+type Tape { node: Bit = Bit::End; }
+type Bit = enum { End, Next(Int, Tape) };
+type Plan { node: Action = Action::End; }
+type Action = enum { End, Short, Header, Reserved, Literal(Int, Plan), Copy(Int, Plan) };
+type Output { node: ResultCode = ResultCode::End; }
+type ResultCode = enum { End, Short, Header, Reserved, Distance, Full, Byte(Int, Output) };
+
+fn put(x: Int, t: Octets) -> Octets { return Octets { node: Item::More(x, t) }; }
+fn bit(x: Int, t: Tape) -> Tape { return Tape { node: Bit::Next(x & 1, t) }; }
+fn bits(xs: Octets) -> Tape {
+    return match xs.node {
+        Item::End -> Tape { node: Bit::End },
+        Item::More(x, t) -> bit(x, bit(x >> 1, bit(x >> 2, bit(x >> 3,
+            bit(x >> 4, bit(x >> 5, bit(x >> 6, bit(x >> 7, bits(t))))))))),
+    };
+}
+
+// Match lengths fit in nine bits. Appending a power of two copies
+// uses the same distance for each byte, with a fresh lookup each time.
+fn span1(d: Int, t: Plan) -> Plan { return Plan { node: Action::Copy(d, t) }; }
+fn span2(d: Int, t: Plan) -> Plan { return span1(d, span1(d, t)); }
+fn span4(d: Int, t: Plan) -> Plan { return span2(d, span2(d, t)); }
+fn span8(d: Int, t: Plan) -> Plan { return span4(d, span4(d, t)); }
+fn span16(d: Int, t: Plan) -> Plan { return span8(d, span8(d, t)); }
+fn span32(d: Int, t: Plan) -> Plan { return span16(d, span16(d, t)); }
+fn span64(d: Int, t: Plan) -> Plan { return span32(d, span32(d, t)); }
+fn span128(d: Int, t: Plan) -> Plan { return span64(d, span64(d, t)); }
+fn span256(d: Int, t: Plan) -> Plan { return span128(d, span128(d, t)); }
+
+fn add1(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 1) == 0 { t } else { span1(d, t) };
+}
+fn add2(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 2) == 0 { t } else { span2(d, t) };
+}
+fn add4(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 4) == 0 { t } else { span4(d, t) };
+}
+fn add8(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 8) == 0 { t } else { span8(d, t) };
+}
+fn add16(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 16) == 0 { t } else { span16(d, t) };
+}
+fn add32(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 32) == 0 { t } else { span32(d, t) };
+}
+fn add64(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 64) == 0 { t } else { span64(d, t) };
+}
+fn add128(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 128) == 0 { t } else { span128(d, t) };
+}
+fn add256(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 256) == 0 { t } else { span256(d, t) };
+}
+fn copies(n: Int, d: Int, t: Plan) -> Plan {
+    return add256(
+        n,
+        d,
+        add128(
+            n,
+            d,
+            add64(
+                n,
+                d,
+                add32(n, d, add16(n, d, add8(n, d, add4(n, d, add2(n, d, add1(n, d, t)))))),
+            ),
+        ),
+    );
+}
+
+fn extra(c: Int) -> Int {
+    return if c < 265 { 0 } else { if c == 285 { 0 } else { 1 + ((c - 265) >> 2) } };
+}
+fn lengthBase(c: Int) -> Int {
+    return if c < 265 { c - 254 }
+    else { if c < 269 { 11 + (c - 265) * 2 }
+        else { if c < 273 { 19 + (c - 269) * 4 }
+            else { if c < 277 { 35 + (c - 273) * 8 }
+                else { if c < 281 { 67 + (c - 277) * 16 }
+                    else { if c < 285 { 131 + (c - 281) * 32 }
+                        else { 258 } } } } } };
+}
+fn distanceExtra(c: Int) -> Int {
+    return if c < 4 { 0 } else { (c >> 1) - 1 };
+}
+fn power(e: Int) -> Int {
+    return (if (e & 1) == 0 { 1 } else { 2 })
+        * ((if (e & 2) == 0 { 1 } else { 4 })
+                * ((if (e & 4) == 0 { 1 } else { 16 })
+                        * (if (e & 8) == 0 { 1 } else { 256 })));
+}
+fn distanceBase(c: Int) -> Int {
+    return if c < 4 { c + 1 } else { (2 + (c & 1)) * power(distanceExtra(c)) + 1 };
+}
+
+// The leading prefix of a canonical code of width n occupies a run
+// of 2^(15-n) adjacent entries in a 15-bit dictionary. The codebook
+// stores the left edge of the run; no 32768-element array is needed.
+type Book { node: Cell = Cell::End; }
+type Cell = enum { End, Code(Int, Int, Int, Book) };
+fn widthArea(n: Int, area: Int) -> Int {
+    return if n == 0 { 0 } else { if n < 1 { 32769 } else {
+        if n > 15 { 32769 } else { area }
+    } };
+}
+fn slots(n: Int) -> Int { return widthArea(n, power(15 - n)); }
+// Every length on the wire fits in four bits. Compare the product
+// used by the reader to each of the sixteen dictionary areas.
+fn wireArea(x: Int) -> Int { return slots(x & 15); }
+fn region(raw: Int) -> Int {
+    let w = raw & 15;
+    if w == 0 { return 0; }
+    if w == 1 { return 16384; }
+    if w == 2 { return 8192; }
+    if w == 3 { return 4096; }
+    if w == 4 { return 2048; }
+    if w == 5 { return 1024; }
+    if w == 6 { return 512; }
+    if w == 7 { return 256; }
+    if w == 8 { return 128; }
+    if w == 9 { return 64; }
+    if w == 10 { return 32; }
+    if w == 11 { return 16; }
+    if w == 12 { return 8; }
+    if w == 13 { return 4; }
+    if w == 14 { return 2; }
+    if w == 15 { return 1; }
+    return 32769;
+}
+group units = { wireArea };
+claims {
+    contribution: require refines(all units, region);
+}
+fn before(xs: Octets, width: Int) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> (if w < width { slots(w) } else { 0 }) + before(t, width),
+    };
+}
+fn rank(xs: Octets, width: Int) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> (if w == width { 1 } else { 0 }) + rank(t, width),
+    };
+}
+// Empty distance alphabets describe blocks with no matches. Single
+// one-bit symbols are permitted only outside the code-length tree.
+// Mode 0 is the code-length tree, 1 literals, and 2 distances.
+fn shape(used: Int, shortCount: Int, mode: Int) -> Int {
+    return if used > 32768 { 1 } else { if used == 32768 { 0 }
+        else { if mode == 0 { 2 } else { if used == 0 {
+            if mode == 2 { 0 } else { 2 }
+        } else { if used == 16384 { if shortCount == 1 { 0 } else { 2 } }
+            else { 2 } } } } };
+}
+fn usage(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> slots(w) + usage(t),
+    };
+}
+fn grade(xs: Octets, mode: Int) -> Int {
+    return shape(used(xs), rank(xs, 1), mode);
+}
+fn assign(xs: Octets, allWidths: Octets, seen: Octets, index: Int) -> Book {
+    return match xs.node {
+        Item::End -> Book { node: Cell::End },
+        Item::More(w, t) -> if w == 0 { assign(t, allWidths, put(w, seen), index + 1) }
+        else { Book { node: Cell::Code(
+            index, w, before(allWidths, w) + rank(seen, w) * slots(w),
+            assign(t, allWidths, put(w, seen), index + 1),
+        ) } },
+    };
+}
+fn table(xs: Octets) -> Book {
+    return assign(xs, xs, Octets { node: Item::End }, 0);
+}
+// 512 means more bits may follow, 513 is an invalid code.
+fn pending(next: Int) -> Int { return if next == 513 { 512 } else { next }; }
+fn search(xs: Book, n: Int, left: Int) -> Int {
+    return match xs.node {
+        Cell::End -> 513,
+        Cell::Code(c, w, start, t) -> if w == n {
+            if start == left { c } else { search(t, n, left) }
+        } else { if w > n { pending(search(t, n, left)) } else { search(t, n, left) } },
+    };
+}
+fn readCode(xs: Book, n: Int, p: Int) -> Int {
+    return search(xs, n, p * slots(n));
+}
+fn advance(xs: Book, n: Int, p: Int, x: Int) -> Int {
+    return readCode(xs, n + 1, p * 2 + x);
+}
+
+// Stages 1, 2, 3 and 4 read a literal/length prefix, its extension,
+// a distance prefix and its extension. Each transition takes one bit.
+fn body(xs: Tape, l: Book, d: Book, stage: Int, n: Int, p: Int, len: Int, weight: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if stage == 1 {
+            if advance(l, n, p, x) == 512 { body(t, l, d, 1, n + 1, p * 2 + x, 0, 1) }
+            else { if advance(l, n, p, x) < 256 {
+                Plan { node: Action::Literal(advance(l, n, p, x), body(t, l, d, 1, 0, 0, 0, 1)) }
+            } else { if advance(l, n, p, x) == 256 { Plan { node: Action::End } }
+                else { if advance(l, n, p, x) > 285 { Plan { node: Action::Reserved } }
+                    else { if extra(advance(l, n, p, x)) == 0 {
+                        body(t, l, d, 3, 0, 0, lengthBase(advance(l, n, p, x)), 1)
+                    } else {
+                        body(
+                            t,
+                            l,
+                            d,
+                            2,
+                            extra(advance(l, n, p, x)),
+                            0,
+                            lengthBase(advance(l, n, p, x)),
+                            1,
+                        )
+                    } } } } }
+        } else { if stage == 2 {
+            if n == 1 { body(t, l, d, 3, 0, 0, len + p + x * weight, 1) }
+            else { body(t, l, d, 2, n - 1, p + x * weight, len, weight * 2) }
+        } else { if stage == 3 {
+            if advance(d, n, p, x) == 512 { body(t, l, d, 3, n + 1, p * 2 + x, len, 1) }
+            else { if advance(d, n, p, x) > 29 { Plan { node: Action::Reserved } }
+                else { if distanceExtra(advance(d, n, p, x)) == 0 {
+                    copies(len, distanceBase(advance(d, n, p, x)), body(t, l, d, 1, 0, 0, 0, 1))
+                } else {
+                    body(
+                        t,
+                        l,
+                        d,
+                        4,
+                        distanceExtra(advance(d, n, p, x)),
+                        distanceBase(advance(d, n, p, x)),
+                        len,
+                        1,
+                    )
+                } } }
+        } else {
+            if n == 1 { copies(len, p + x * weight, body(t, l, d, 1, 0, 0, 0, 1)) }
+            else { body(t, l, d, 4, n - 1, p + x * weight, len, weight * 2) }
+        } } },
+    };
+}
+
+fn at(h: Octets, d: Int) -> Int {
+    return match h.node {
+        Item::End -> 256,
+        Item::More(b, t) -> if d == 1 { b & 255 } else { at(t, d - 1) },
+    };
+}
+
+// Validate both alphabets before building a dictionary. The end
+// marker must exist even when the literal alphabet has one entry.
+fn begin(xs: Tape, lit: Octets, dist: Octets) -> Plan {
+    return if at(lit, 257) == 0 { Plan { node: Action::Header } }
+    else { if grade(lit, 1) == 0 { if grade(dist, 2) == 0 {
+        body(xs, table(lit), table(dist), 1, 0, 0, 0, 1)
+    } else { Plan { node: Action::Header } } } else { Plan { node: Action::Header } } };
+}
+fn reverse(xs: Octets, acc: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> acc,
+        Item::More(w, t) -> reverse(t, put(w, acc)),
+    };
+}
+fn take(xs: Octets, n: Int) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(w, t) -> if n != 0 {
+            put(w, take(t, n - 1))
+        } else {
+            Octets { node: Item::End }
+        },
+    };
+}
+fn drop(xs: Octets, n: Int) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(w, t) -> if n == 0 { put(w, t) } else { drop(t, n - 1) },
+    };
+}
+fn split(xs: Tape, widths: Octets, nl: Int) -> Plan {
+    return begin(xs, take(widths, nl), drop(widths, nl));
+}
+fn finish(xs: Tape, rev: Octets, nl: Int) -> Plan {
+    return split(xs, reverse(rev, Octets { node: Item::End }), nl);
+}
+
+// A checked run is encoded as count * 16 + width. Zero is failure.
+// Check remaining capacity before allocating any cell. The previous
+// width comes from the entire list, including the literal/distance seam.
+fn extension(c: Int) -> Int {
+    return if c == 16 { 2 } else { if c == 17 { 3 } else { 7 } };
+}
+fn repeated(c: Int, raw: Int, prev: Int, room: Int) -> Int {
+    return if raw < 0 { 0 } else {
+        if c == 18 {
+            if raw < 128 { if raw + 11 <= room { (raw + 11) * 16 } else { 0 } }
+            else { 0 }
+        } else { if raw + 3 > room { 0 } else {
+            if c == 17 { if raw < 8 { (raw + 3) * 16 } else { 0 } }
+            else { if c == 16 {
+                if raw < 4 { if prev < 0 { 0 }
+                    else { if prev < 16 { ((raw + 3) * 16) + prev } else { 0 } } }
+                else { 0 }
+            } else { 0 } }
+        } }
+    };
+}
+fn extraValue(p: Int, n: Int, x: Int) -> Int { return p + x * power(n); }
+fn batch(rev: Octets, tag: Int, room: Int, p: Int, n: Int, x: Int) -> Int {
+    return repeated(tag, extraValue(p, n, x), at(rev, 1), room);
+}
+fn row1(w: Int, t: Octets) -> Octets { return put(w, t); }
+fn row2(w: Int, t: Octets) -> Octets { return row1(w, row1(w, t)); }
+fn row4(w: Int, t: Octets) -> Octets { return row2(w, row2(w, t)); }
+fn row8(w: Int, t: Octets) -> Octets { return row4(w, row4(w, t)); }
+fn row16(w: Int, t: Octets) -> Octets { return row8(w, row8(w, t)); }
+fn row32(w: Int, t: Octets) -> Octets { return row16(w, row16(w, t)); }
+fn row64(w: Int, t: Octets) -> Octets { return row32(w, row32(w, t)); }
+fn row128(w: Int, t: Octets) -> Octets { return row64(w, row64(w, t)); }
+fn emit1(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 1) == 0 { t } else { row1(w, t) };
+}
+fn emit2(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 2) == 0 { t } else { row2(w, t) };
+}
+fn emit4(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 4) == 0 { t } else { row4(w, t) };
+}
+fn emit8(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 8) == 0 { t } else { row8(w, t) };
+}
+fn emit16(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 16) == 0 { t } else { row16(w, t) };
+}
+fn emit32(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 32) == 0 { t } else { row32(w, t) };
+}
+fn emit64(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 64) == 0 { t } else { row64(w, t) };
+}
+fn emit128(n: Int, w: Int, t: Octets) -> Octets {
+    return if (n & 128) == 0 { t } else { row128(w, t) };
+}
+fn copiesOf(n: Int, w: Int, t: Octets) -> Octets {
+    return emit128(n, w, emit64(n, w, emit32(n, w, emit16(n, w,
+        emit8(n, w, emit4(n, w, emit2(n, w, emit1(n, w, t))))))));
+}
+fn prepend(t: Octets, cmd: Int) -> Octets { return copiesOf(cmd >> 4, cmd & 15, t); }
+
+// Tag zero reads a new code. Tags 16, 17 and 18 collect the extra
+// bits, in low-bit order. The whole header has at most 318 lengths.
+fn lengths(
+    xs: Tape,
+    book: Book,
+    nl: Int,
+    room: Int,
+    rev: Octets,
+    tag: Int,
+    n: Int,
+    p: Int
+) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if tag == 0 {
+            if advance(book, n, p, x) == 512 {
+                if n == 6 { Plan { node: Action::Header } }
+                else { lengths(t, book, nl, room, rev, 0, n + 1, p * 2 + x) }
+            } else { if advance(book, n, p, x) < 16 {
+                if room == 1 { finish(t, put(advance(book, n, p, x), rev), nl) }
+                else { lengths(t, book, nl, room - 1, put(advance(book, n, p, x), rev), 0, 0, 0) }
+            } else { if advance(book, n, p, x) > 18 { Plan { node: Action::Header } }
+                else { lengths(t, book, nl, room, rev, advance(book, n, p, x), 0, 0) } } }
+        } else { if n + 1 < extension(tag) {
+            lengths(t, book, nl, room, rev, tag, n + 1, extraValue(p, n, x))
+        } else { if batch(rev, tag, room, p, n, x) == 0 { Plan { node: Action::Header } }
+            else { if batch(rev, tag, room, p, n, x) >> 4 == room {
+                finish(t, prepend(rev, batch(rev, tag, room, p, n, x)), nl)
+            } else {
+                lengths(t, book, nl, room - (batch(rev, tag, room, p, n, x) >> 4),
+                    prepend(rev, batch(rev, tag, room, p, n, x)), 0, 0, 0)
+            } } } },
+    };
+}
+
+// The outer code-length alphabet has a prescribed transmission
+// order. Trailing fields that were not transmitted have width zero.
+fn outerWidth(raw: Octets, i: Int) -> Int {
+    return if at(raw, i) == 256 { 0 } else { at(raw, i) };
+}
+fn reorder(raw: Octets) -> Octets {
+    return put(outerWidth(raw, 4), put(outerWidth(raw, 18), put(outerWidth(raw, 16),
+        put(outerWidth(raw, 14), put(outerWidth(raw, 12), put(outerWidth(raw, 10),
+            put(outerWidth(raw, 8), put(outerWidth(raw, 6), put(outerWidth(raw, 5),
+                put(outerWidth(raw, 7), put(outerWidth(raw, 9), put(outerWidth(raw, 11),
+                    put(outerWidth(raw, 13), put(outerWidth(raw, 15), put(outerWidth(raw, 17),
+                        put(outerWidth(raw, 19), put(outerWidth(raw, 1), put(outerWidth(raw, 2),
+                            put(outerWidth(raw, 3), Octets { node: Item::End })))))))))))))))))));
+}
+fn start(xs: Tape, cl: Octets, nl: Int, nd: Int) -> Plan {
+    return if grade(cl, 0) == 0 {
+        lengths(xs, table(cl), nl, nl + nd, Octets { node: Item::End }, 0, 0, 0)
+    } else { Plan { node: Action::Header } };
+}
+fn outer(xs: Tape, nl: Int, nd: Int, remain: Int, rev: Octets, n: Int, p: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if n < 2 {
+            outer(t, nl, nd, remain, rev, n + 1, extraValue(p, n, x))
+        } else { if remain == 1 {
+            start(t, reorder(reverse(put(p + 4 * x, rev), Octets { node: Item::End })), nl, nd)
+        } else { outer(t, nl, nd, remain - 1, put(p + 4 * x, rev), 0, 0) } },
+    };
+}
+// Repack the count fields into fourteen bits. Check both counts
+// before reading either alphabet.
+fn sizes(word: Int) -> Int { return (word >> 3) & 16383; }
+fn countFields(word: Int) -> Int {
+    let literals = (word >> 3) & 31;
+    let distances = (word >> 8) & 31;
+    let outerCount = (word >> 13) & 15;
+    return literals | (distances << 5) | (outerCount << 10);
+}
+fn available(s: Int, cap: Int) -> Int {
+    return if (s & 31) > 29 { 0 } else {
+        if 1 + ((s >> 5) & 31) > cap { 0 } else { 1 }
+    };
+}
+fn validFields(s: Int, cap: Int) -> Int {
+    if cap < 1 + ((s >> 5) & 31) { return 0; }
+    if (s & 31) <= 29 { return 1; }
+    return 0;
+}
+fn enter(xs: Tape, s: Int, cap: Int) -> Plan {
+    return if available(s, cap) == 0 { Plan { node: Action::Header } }
+    else { outer(xs, 257 + (s & 31), 1 + ((s >> 5) & 31), 4 + (s >> 10),
+        Octets { node: Item::End }, 0, 0) };
+}
+
+// Read the first 17 bits including BFINAL, BTYPE, HLIT, HDIST
+// and HCLEN. Preserve an explicit short-input outcome.
+fn header(xs: Tape, n: Int, p: Int, w: Int, maxDist: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if n < 16 {
+            if n == 2 { if ((p + w * x) & 6) == 4 {
+                header(t, 3, p + w * x, 8, maxDist)
+            } else { Plan { node: Action::Header } } }
+            else { header(t, n + 1, p + w * x, w * 2, maxDist) }
+        } else { enter(t, sizes(p + x * 65536), maxDist) }
+    };
+}
+fn dynamic(xs: Tape) -> Plan { return header(xs, 0, 0, 1, 32); }
+fn block(xs: Octets) -> Plan { return dynamic(bits(xs)); }
+fn strict(xs: Octets) -> Plan { return header(bits(xs), 0, 0, 1, 30); }
+fn load(h: Octets, d: Int) -> Int {
+    return if ((d - 1) & 32767) == d - 1 { at(h, d) } else { 256 };
+}
+fn expand(s: Plan, h: Octets) -> Output {
+    return match s.node {
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Literal(x, t) -> Output { node: ResultCode::Byte(x, expand(t, put(x, h))) },
+        Action::Copy(d, t) -> if load(h, d) == 256 {
+            Output { node: ResultCode::Distance }
+        } else {
+            Output { node: ResultCode::Byte(load(h, d), expand(t, put(load(h, d), h))) }
+        },
+    };
+}
+fn limit(xs: Output, room: Int) -> Output {
+    return match xs.node {
+        ResultCode::End -> Output { node: ResultCode::End },
+        ResultCode::Short -> Output { node: ResultCode::Short },
+        ResultCode::Header -> Output { node: ResultCode::Header },
+        ResultCode::Reserved -> Output { node: ResultCode::Reserved },
+        ResultCode::Distance -> Output { node: ResultCode::Distance },
+        ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Byte(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(x, limit(t, room - 1)) } },
+    };
+}
+
+// Fuse the output check into expansion, updating the history on
+// success only. A bad distance must be reported before a full buffer.
+fn stream(s: Plan, room: Int, h: Octets) -> Output {
+    return match s.node {
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Literal(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(x, stream(t, room - 1, put(x, h))) } },
+        Action::Copy(d, t) -> if load(h, d) == 256 {
+            Output { node: ResultCode::Distance }
+        } else { if room == 0 { Output { node: ResultCode::Full } }
+            else { Output { node: ResultCode::Byte(load(h, d),
+                stream(t, room - 1, put(load(h, d), h))) } } },
+    };
+}
+fn expected(s: Plan, n: Int) -> Output { return limit(expand(s, Octets { node: Item::End }), n); }
+fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }); }
+fn scalar(xs: Octets, n: Int) -> Output { return expected(block(xs), n); }
+fn decode(xs: Octets, n: Int) -> Output { return fused(block(xs), n); }
+group readers = { decode };
+claims {
+    bounded: require refines(all readers, scalar);
+}
+
+fn status(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::End -> 0,
+        ResultCode::Short -> 1,
+        ResultCode::Header -> 2,
+        ResultCode::Reserved -> 3,
+        ResultCode::Distance -> 4,
+        ResultCode::Full -> 5,
+        ResultCode::Byte(x, t) -> status(t),
+    };
+}
+fn totalBytes(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> x + totalBytes(t),
+        _ -> 0,
+    };
+}
+
+// The accounting pass traverses the lengths once with a running
+// total. Compare it with the sum of the dictionary areas.
+fn charge(n: Int, area: Int) -> Int { return n + area; }
+fn scan(xs: Octets, occupied: Int) -> Int {
+    return match xs.node {
+        Item::End -> occupied,
+        Item::More(w, t) -> scan(t, charge(occupied, slots(w))),
+    };
+}
+fn used(xs: Octets) -> Int { return scan(xs, 0); }
+
+fn legalArea(n: Int, ones: Int, kind: Int) -> Int {
+    if n == 32768 { return 0; }
+    if n > 32768 { return 1; }
+    if kind == 0 { return 2; }
+    if n == 16384 {
+        if ones == 1 { return 0; }
+        return 2;
+    }
+    if kind == 2 {
+        if n == 0 { return 0; }
+        return 2;
+    }
+    return 2;
+}
+
+fn runField(c: Int, raw: Int, last: Int, left: Int) -> Int {
+    if raw < 0 { return 0; }
+    if c == 16 {
+        if raw >= 4 { return 0; }
+        if last < 0 { return 0; }
+        if last >= 16 { return 0; }
+        if left < raw + 3 { return 0; }
+        return 16 * (raw + 3) + last;
+    }
+    if c == 17 {
+        if raw >= 8 { return 0; }
+        if left < raw + 3 { return 0; }
+        return 16 * (raw + 3);
+    }
+    if c == 18 {
+        if raw >= 128 { return 0; }
+        if left < raw + 11 { return 0; }
+        return 16 * (raw + 11);
+    }
+    return 0;
+}
+
+// The canonical dictionary orders shorter words first and symbols of
+// equal width by their positions. A zero length contributes no entry.
+fn includeCode(w: Int, i: Int, start: Int, rest: Book) -> Book {
+    return if w == 0 { rest } else { Book { node: Cell::Code(i, w, start, rest) } };
+}
+fn dictionary(xs: Octets, alphabet: Octets, prior: Octets, i: Int) -> Book {
+    return match xs.node {
+        Item::End -> Book { node: Cell::End },
+        Item::More(w, t) -> includeCode(w, i, before(alphabet, w) + rank(prior, w) * slots(w),
+            dictionary(t, alphabet, put(w, prior), i + 1)),
+    };
+}
+fn prefixOf(xs: Book, n: Int, offset: Int) -> Int {
+    return match xs.node {
+        Cell::End -> 513,
+        Cell::Code(c, w, start, t) -> if w != n {
+            if w > n { pending(prefixOf(t, n, offset)) } else { prefixOf(t, n, offset) }
+        } else { if start != offset { prefixOf(t, n, offset) } else { c } },
+    };
+}
+group budgets = { used };
+group classifiers = { shape };
+group repeats = { repeated };
+group builders = { assign };
+group finders = { search };
+claims {
+    kraft: require refines(all budgets, usage);
+    malformed: require refines(all classifiers, legalArea);
+    checked_runs: require refines(all repeats, runField);
+    canonical_entries: require refines(all builders, dictionary);
+    matched: require refines(all finders, prefixOf);
+}
+fn prefixLimit(xs: Octets, room: Int) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(w, t) -> if room == 0 { Octets { node: Item::End } }
+        else { Octets { node: Item::More(w, prefixLimit(t, room - 1)) } },
+    };
+}
+
+group checks = { available };
+group sizeReaders = { sizes };
+group widthPrefixes = { take };
+claims {
+    limits: require refines(all checks, validFields);
+    counts: require refines(all sizeReaders, countFields);
+    width_limit: require refines(all widthPrefixes, prefixLimit);
+}
+fn main() {
+    let end = Octets { };
+    std::test::assert(status(decode(put(5, end), 0)) == 1, "short header");
+    std::test::assert(status(decode(put(3, end), 0)) == 2, "fixed header");
+    let empty = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(0, end)))))))))))));
+    std::test::assert(status(decode(empty, 4)) == 0, "empty EOB only");
+    let copy = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(219, put(248,
+            put(255, put(83, put(18, put(45, end)))))))))))))));
+    std::test::assert(status(decode(copy, 4)) == 0, "overlapping distance one");
+    std::test::assert(totalBytes(decode(copy, 4)) == 260, "AAAA");
+    std::test::assert(status(decode(copy, 3)) == 5, "stop inside the copy");
+    std::test::assert(totalBytes(decode(copy, 3)) == 195, "AAA");
+    let across = put(5, put(195, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(143,
+            put(86, put(23, put(3, end))))))))))))));
+    std::test::assert(status(decode(across, 4)) == 0, "repeat 16 crosses alphabets");
+    std::test::assert(totalBytes(decode(across, 4)) == 253, "one literal");
+    let zeroes = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(79,
+            put(30, put(9, end)))))))))))));
+    std::test::assert(status(decode(zeroes, 4)) == 0, "short zero repeat");
+    let tooMany = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(255,
+            put(7, end))))))))))));
+    std::test::assert(status(decode(tooMany, 4)) == 2, "repeat past the distance alphabet");
+    let first = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(2, end))))))))));
+    std::test::assert(status(decode(first, 4)) == 2, "repeat before first length");
+    let noEnd = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(48, put(242, put(255,
+            put(171, put(1, end)))))))))))));
+    std::test::assert(status(decode(noEnd, 4)) == 2, "missing end symbol");
+    let over = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(159,
+            put(38, put(9, end)))))))))))));
+    std::test::assert(status(decode(over, 4)) == 2, "oversubscribed literal tree");
+    let incomplete = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(22, put(0, end)))))))))))));
+    std::test::assert(status(decode(incomplete, 4)) == 2, "incomplete literal tree");
+    let badDist = put(5, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(166, put(0, end)))))))))))));
+    std::test::assert(status(decode(badDist, 4)) == 2, "incomplete distance tree");
+    let overIndex = put(5, put(0, put(146, put(0, end))));
+    std::test::assert(status(decode(overIndex, 4)) == 2, "oversubscribed outer tree");
+    let incompleteIndex = put(5, put(0, put(0, put(4, end))));
+    std::test::assert(status(decode(incompleteIndex, 4)) == 2, "incomplete outer tree");
+    let reserved = put(13, put(222, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(63, put(97, end))))))))))))));
+    std::test::assert(status(decode(reserved, 4)) == 3, "reserved distance 30");
+    let noHistory = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(25, end)))))))))))));
+    std::test::assert(status(decode(noHistory, 4)) == 4, "missing history");
+    let emptyDist = put(13, put(192, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(38, put(17, end)))))))))))));
+    std::test::assert(status(decode(emptyDist, 4)) == 3, "match in literal-only block");
+    let odd = put(5, put(223, put(183, put(13, put(0,
+        put(0, put(12, put(195, put(176, put(255, put(191,
+            put(230, put(43, put(0, end))))))))))))));
+    std::test::assert(status(decode(odd, 4)) == 0, "RFC distance count 32");
+    std::test::assert(status(fused(strict(odd), 4)) == 2, "zlib distance count limit");
+}
