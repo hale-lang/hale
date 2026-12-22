@@ -3473,7 +3473,8 @@ handler's rules:
 * The only store through a pointer is 1 to the marker, once, after a
   publication whose result tested nonzero.
 * A publication whose result tested zero ends in the root panic and
-  never reaches the return. The root panic is called nowhere else.
+  never reaches the return. The root panic is called nowhere else, and
+  nothing follows it on its path.
 * Every other call resolves to an arena routine, the observer note,
   the runtime's stop routine or the receiver's reclaim routine.
 * No path meets an instruction outside the interpreter's set or a
@@ -3492,12 +3493,32 @@ run. A run supplies the registers at entry, the word each load returns
 and the result of each call. `check_sound` proves, once, that a tree
 the check accepts follows the live-session protocol on every run, and
 `c_N_runs` states that for the linked wrapper. The protocol is the
-inductive `HaleTrace.Accepts`: loads and calls to the known routines
-pass, the first loads of the retired word and of the marker are noted,
-a publication needs a marker read as unset and well-formed arguments,
-the store needs a publication whose result was nonzero, and a run ends
-by returning in one of the three ways above or in the root panic after
-a failed publication. What stays trusted is the reader: its
+function `HaleTrace.accepts`, a monitor that takes a run's events in
+order and refuses the run at the first one it does not allow:
+
+* The first eight-byte load at the retired word's address is the
+  retired read, and the first one-byte load at the marker's address is
+  the marker read. Neither can be passed over, and a later load of the
+  same word does not replace it. Every other load passes.
+* A publication needs a marker read as unset, well-formed arguments,
+  no earlier publication and no store before it.
+* The one store is 1 to the marker, after a publication whose result
+  was nonzero.
+* The root panic needs a publication whose result was zero and no
+  store, and no event follows it.
+* Any other call is to one of the known routines.
+* A run that returns called no panic and returned in one of the three
+  ways above. A run that halts halted in the root panic. No run ends
+  at an instruction the reader could not follow.
+
+A run names addresses as machine words, so two terms of the tree can
+name one address. Until the retired read has happened, the check
+refuses an eight-byte load at any address it cannot show to differ
+from the retired word's, and it does the same for one-byte loads and
+the marker. The only addresses it takes as different are the
+receiver's own plus another offset below 4096.
+
+What stays trusted is the reader: its
 translation of each instruction into the tree. The premises are
 these. The arena and observer
 routines neither publish nor write the receiver. A call that receives

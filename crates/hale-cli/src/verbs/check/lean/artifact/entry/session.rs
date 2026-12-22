@@ -175,11 +175,11 @@ theorem c_{n}_bytes : HaleTrace.live handler_{n} ({key} : BitVec 64) :=
     whatever the registers at entry and whatever each load and each
     call returns. -/
 theorem c_{n}_runs (e : HaleTrace.Env) :
-    HaleTrace.Accepts
+    HaleTrace.accepts
       (HaleTrace.spec runtime_{n} {receiver}
-        ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e) {{}}
+        ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
       ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1
-      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 :=
+      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 {{}} = true :=
   HaleTrace.{decoder}_runs c_{n}_bytes.1 e",
             lean_list(entry.bytes),
             lean_list(&other),

@@ -32,10 +32,62 @@ example : sessionSysV wrapperBase linked 32 8 7 wrapper = some ⟨7⟩ := by dec
 -- Every run of the linked wrapper follows the live-session protocol,
 -- whatever the registers at entry and whatever each load and call returns.
 example (e : Env) :
-    Accepts (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e) {}
+    accepts (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e)
       ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).1
-      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 :=
+      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 {} = true :=
   sessionSysV_runs (k := ⟨7⟩) (by decide +kernel) e
+
+-- The protocol on its own, on runs written out by hand. The receiver
+-- is at 4096, its retired word at +32 and its marker at +8.
+private def proto : Spec :=
+  ⟨4096, 32, 8, 100, 200, [300], [5000], 7, 7⟩
+private def publication (result : W) : Did :=
+  .call 100 [0, 5000, 9000, 8, 0, 7, 0] [(9000, 8, 7)] result
+
+-- A run that reads nothing and returns is refused.
+example : accepts proto [] .ret {} = false := by decide
+-- Retired. Already set. Unset, published, delivered and stored.
+example : accepts proto [.load 4128 8 1] .ret {} = true := by decide
+example : accepts proto [.load 4128 8 0, .load 4104 1 1] .ret {} = true := by decide
+example : accepts proto [.load 4128 8 0, .load 4104 1 0, publication 1, .store 4104 1 1] .ret {}
+    = true := by decide
+-- A publication that failed, and then the root panic.
+example : accepts proto [.load 4104 1 0, publication 0, .call 200 [] [] 0] .halt {} = true := by
+  decide
+
+-- The first read of the marker is the one that counts. A run that
+-- reads it as unset, reads it again as set and returns without
+-- publishing is refused.
+example : accepts proto [.load 4104 1 0, .load 4104 1 1] .ret {} = false := by decide
+-- The same for the retired word.
+example : accepts proto [.load 4128 8 0, .load 4128 8 1] .ret {} = false := by decide
+-- The root panic with no failed publication, and a return after it.
+example : accepts proto [.load 4104 1 1, .call 200 [] [] 0] .ret {} = false := by decide
+example : accepts proto [.load 4104 1 1, .call 200 [] [] 0] .halt {} = false := by decide
+-- Anything after the root panic.
+example : accepts proto [.load 4104 1 0, publication 0, .call 200 [] [] 0, .call 300 [] [] 0]
+    .halt {} = false := by decide
+-- A halt that the root panic did not cause.
+example : accepts proto [.load 4104 1 0, publication 0] .halt {} = false := by decide
+-- Published though the marker read as set, twice, with the wrong key,
+-- or stored without a delivery.
+example : accepts proto [.load 4104 1 1, publication 1, .store 4104 1 1] .ret {} = false := by
+  decide
+example : accepts proto [.load 4104 1 0, publication 1, publication 1, .store 4104 1 1] .ret {}
+    = false := by decide
+example : accepts proto [.load 4104 1 0, .call 100 [0, 5000, 9000, 8, 0, 8, 0] [(9000, 8, 7)] 1,
+    .store 4104 1 1] .ret {} = false := by decide
+example : accepts proto [.load 4104 1 0, publication 0, .store 4104 1 1] .ret {} = false := by
+  decide
+
+-- The check refuses a tree whose first byte load could be the marker
+-- under another name, and one that calls the root panic and goes on.
+example : check linked 7 ⟨32, 8, 7, 7⟩
+    (.step (.load (.arg 6) 1) (.step (.load (.plus (.arg 7) 8) 1) .ret)) {} = false := by decide
+example : check linked 7 ⟨32, 8, 7, 7⟩
+    (.step (.load (.plus (.arg 7) 8) 1)
+      (.branch ⟨1, .read 0, .lit 1⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
+  decide
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
 example : sessionSysV wrapperBase linked 32 8 7 (patch wrapper 42 [0x75]) = none := by decide +kernel
@@ -108,9 +160,9 @@ example : leaves (decodeARM armBase armLinked armWrapper) = (20,2,0) := by decid
 example : sessionARM armBase armLinked 32 8 7 armWrapper = some ⟨7⟩ := by decide +kernel
 
 example (e : Env) :
-    Accepts (spec armLinked 0 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e) {}
+    accepts (spec armLinked 0 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e)
       ((decodeARM armBase armLinked armWrapper).run 31 e 0 fun _ => 8).1
-      ((decodeARM armBase armLinked armWrapper).run 31 e 0 fun _ => 8).2 :=
+      ((decodeARM armBase armLinked armWrapper).run 31 e 0 fun _ => 8).2 {} = true :=
   sessionARM_runs (k := ⟨7⟩) (by decide +kernel) e
 
 private def armPatch (index w : Nat) : List Nat :=
