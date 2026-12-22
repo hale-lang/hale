@@ -8,7 +8,7 @@ private def sizedBytes (xs : List Nat) := xs.length :: xs
 private def image (caller : List Nat) (callee : List Nat := [0,32,1,32,2,125,11]) : Bytes :=
   let bs := [0,97,115,109,1,0,0,0,1] ++ sizedBytes
     [2,96,3,127,126,126,1,126,96,4,127,126,126,126,1,126] ++
-    [3,3,2,0,1,7,1,0,10] ++ sizedBytes ([2] ++ sizedBytes callee ++ sizedBytes caller) ++
+    [3,3,2,0,1,5,3,1,0,1,7,1,0,10] ++ sizedBytes ([2] ++ sizedBytes callee ++ sizedBytes caller) ++
     [0,11,4,110,97,109,101,1,4,1,1,1,102]
   ⟨bs.length, bs.foldr (fun x n => x + 256*n) 1⟩
 

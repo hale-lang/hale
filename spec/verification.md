@@ -3423,7 +3423,8 @@ fixture across a list of target CPUs.
   the distinction between words, comparisons and arena handles. Each
   frame admits up to 64 extra locals in at most 64 groups. The whole
   straight-line path has a 4096-instruction decoding limit including
-  nested calls and returns. The public wrapper's optional leading void
+  nested calls and returns. Progress assumes sufficient engine call
+  stack for those activations. The public wrapper's optional leading void
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
