@@ -148,7 +148,7 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
                 name(b, f);
             }
             for m in members.iter().chain(except.iter()) {
-                let GroupMember { segments, glob: _, role: _, span: _ } = m;
+                let GroupMember { segments, glob: _, role: _, head: _, span: _ } = m;
                 names(segments, f);
             }
         }

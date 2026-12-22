@@ -535,6 +535,21 @@ ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
 
+In `tests/lean/verification/lists.hl` the shelf saves its old length
+before a push. To prove `old_size <= 4`, the compiler also discovers
+the capacity bound on `items.count()`. The two-state laws include
+a separate proof that every count stays in range. One checks that a
+change preserves the first element when it stays live. Replacing it
+with a constant breaks that claim while the capacity, fallback and
+growth proofs survive. Only the live prefix is observable. A read after
+truncation uses its fallback even when the old bytes remain in storage.
+
+The group `appends` selects `Shelf::append`. Its two postconditions
+observe one call from entry to return. If the shelf was empty the
+first item must now equal the argument. The saved size must equal
+the entry count, even if the shelf was full. Pushing `x + 1` instead
+of `x` breaks only the first of these two obligations.
+
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
 
@@ -578,6 +593,21 @@ local, a serialized counter, two arithmetic laws, syscall isolation and
 termination. `tests/lean/verification/recurrence.hl` exercises the same
 inductive sum with a nonzero starting value and a tail call. These work
 with ordinary Hale functions and compiler-generated proofs.
+
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.
 
 ## Checking control flow and field loads
 

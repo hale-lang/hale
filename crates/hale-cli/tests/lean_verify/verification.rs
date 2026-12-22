@@ -1,3 +1,5 @@
+#[path = "verification/bounded.rs"]
+mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
 #[path = "verification/diagnostics.rs"]
@@ -10,6 +12,8 @@ mod record;
 mod session;
 #[path = "verification/setter.rs"]
 mod setter;
+#[path = "verification/subjects.rs"]
+mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
 #[path = "verification/wasm_calls.rs"]
