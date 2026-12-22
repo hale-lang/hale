@@ -424,3 +424,45 @@ fn an_address_is_followed_to_its_exposures() {
     let ds = diags_for(&write);
     assert!(ds.iter().any(|m| m.contains("`self.at` is an address: it is given in the literal that builds `Asker`")), "{ds:?}");
 }
+
+/// An in-process exposure is found by its name, which its serve site
+/// writes, so a holder built twice would be two exposures of one name, each
+/// taking the other's calls (it checked, and a call went unanswered).
+#[test]
+fn an_in_process_exposures_holder_is_built_once() {
+    let src = |main: &str| {
+        format!(
+            r#"{SURFACE}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        main locus App {{
+            params {{ {main} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&src("live: Server = Server { }; admin: Server = Server { };"));
+    assert!(
+        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`admin`, `live`)")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&src("live: Server = Server { };"));
+    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "built once: {ds:?}");
+    // (#2583 review) a holder built by the defaults of a locus the program
+    // builds as it runs, and two constructions in the entry
+    let wrapped = src("live: Server = Server { };")
+        .replace("main locus App {", "locus Wrapper { params { server: Server = Server { }; } }\n        main locus App {")
+        .replace("params { live: Server = Server { }; }", "params { } run() { let a = Wrapper { }; let b = Wrapper { }; }");
+    let ds = diags_for(&wrapped);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    let entry = src("live: Server = Server { };")
+        .replace("params { live: Server = Server { }; }", "params { }")
+        .replace("fn main() { App { }; }", "fn main() { let a = Server { }; let b = Server { }; App { }; }");
+    let ds = diags_for(&entry);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
+}

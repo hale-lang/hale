@@ -1022,6 +1022,14 @@ builds \`Request\` names one"). An empty `api::Address { }`, a param's
 placeholder default, names nothing, and a literal that leaves the address
 out gives its default. An address param is not written after its literal
 gives it (nor its `name`): the check follows it from that literal.
+**A holder is built once.** A client finds its exposure by the name its
+serve site writes, so an in-process exposure's holder is built once: two
+instances would be two exposures of one name, each taking the other's calls.
+A program that builds the holder twice, or as it runs, is refused
+("exposure \`stored\` over \`intra_process::Rpc\` is held by \`Server\`,
+and the program builds it 2 times (\`admin\`, \`live\`): an exposure is
+found by its name, so its holder is built once; hold \`Server\` once, or
+serve the surface from the main locus with an \`as:\` per instance").
 
 **A call is an edge.** A client's method reaches the handler of the row it
 names, for a claim and an `effects(…)` destination, as a direct call of the

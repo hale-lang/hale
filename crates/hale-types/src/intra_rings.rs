@@ -356,6 +356,34 @@ pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
     diags
 }
 
+/// Whether a literal of `locus` builds `holder`: it is the holder, or a
+/// param of it is built by default (a literal in its declaration) as a
+/// locus that does.
+fn builds_by_default(bundle: &Bundle<'_>, locus: &str, holder: &str, seen: &mut BTreeSet<String>) -> bool {
+    if locus == holder {
+        return true;
+    }
+    if !seen.insert(locus.to_string()) {
+        return false;
+    }
+    let Some(l) = bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
+        TopDecl::Locus(l) if l.name.name == locus => Some(l),
+        _ => None,
+    }) else {
+        return false;
+    };
+    l.members.iter().any(|m| {
+        let LocusMember::Params(pb) = m else { return false };
+        pb.params.iter().any(|p| match &p.init {
+            ParamInit::Value(Expr::Struct { path, .. }) => {
+                let ty = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+                builds_by_default(bundle, &ty, holder, seen)
+            }
+            _ => false,
+        })
+    })
+}
+
 /// The domains a locus type runs in: each with its name and whether it
 /// waits by stopping. A type the table cannot place is taken as main, the
 /// thread every program has.
@@ -417,6 +445,60 @@ pub fn intra_ring_laws(
         })
         .collect();
     diags.extend(address_laws(bundle));
+    // GH #2534: an in-process exposure is found by its name, which its
+    // serve site writes, so its holder is built once: two instances would
+    // be two exposures of one name, each taking the other's calls
+    for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+        let Some(name) = &s.name else { continue };
+        // one instance per construction, path and replica (the alternatives
+        // of an `if` are one); a construction in a loop builds many
+        let built: BTreeSet<(String, String, Option<u32>)> = placement
+            .instances
+            .iter()
+            .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
+            .map(|(k, _)| {
+                (
+                    format!("{:?}", k.origin),
+                    k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
+                    k.replica,
+                )
+            })
+            .collect();
+        let looped = placement.instances.iter().any(|(k, r)| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
+                && matches!(k.origin, crate::placement::Origin::Construction(site)
+                    if placement.entry_literals.iter().any(|c| c.literal == site && !matches!(c.bound, crate::placement::Bound::Once)))
+        });
+        // a locus built as the program runs builds what its defaults build,
+        // which the table does not expand: followed here
+        let dynamic = placement.dynamic.iter().any(|d| {
+            d.realizes.as_ref().is_some_and(|r| builds_by_default(bundle, &r.lowered, &s.serving_locus, &mut BTreeSet::new()))
+        });
+        if built.len() > 1 || dynamic || looped {
+            let how = if dynamic || looped {
+                "builds it as the program runs, so it may be built more than once".to_string()
+            } else {
+                let paths: Vec<String> = built
+                    .iter()
+                    .map(|(_, p, r)| (if p.is_empty() { "the entry".to_string() } else { p.clone() }, r))
+                    .map(|(p, r)| match r {
+                        Some(r) => format!("`{p}` (replica {r})"),
+                        None => format!("`{p}`"),
+                    })
+                    .collect();
+                format!("builds it {} times ({})", built.len(), paths.join(", "))
+            };
+            diags.push(Diag::ty(
+                s.span,
+                format!(
+                    "exposure `{name}` over `intra_process::Rpc` is held by `{}`, and the program {how}: an \
+                     exposure is found by its name, so its holder is built once; hold `{}` once, or serve the \
+                     surface from the main locus with an `as:` per instance",
+                    s.serving_locus, s.serving_locus
+                ),
+            ));
+        }
+    }
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;
