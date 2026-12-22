@@ -345,7 +345,7 @@ fn build_help_says_where_the_binary_lands() {
          directory's own name — the part no flag reveals: {}",
         out
     );
-    for flag in ["--target", "--target-cpu", "--link", "--csrc", "--dev"]
+    for flag in ["--target", "--target-cpu", "--link", "--csrc", "--dev", "--build-record"]
     {
         assert!(
             out.contains(flag),
@@ -420,6 +420,8 @@ fn build_takes_flags_on_either_side_of_the_target() {
     let bin = path.with_extension("");
 
     for args in [
+        vec!["build".into(), "--build-record".into(), path.display().to_string()],
+        vec!["build".into(), path.display().to_string(), "--build-record".into()],
         vec!["build".to_string(), "--dev".into(), path.display().to_string()],
         vec!["build".to_string(), path.display().to_string(), "--dev".into()],
         // A value-taking flag must not donate its value to the
@@ -437,6 +439,9 @@ fn build_takes_flags_on_either_side_of_the_target() {
             args.iter().map(|a| a.as_ref()).collect();
         let (out, code) = hale(&owned);
         assert_eq!(code, 0, "`hale {}` must build: {}", args.join(" "), out);
+        let record = bin.with_extension("build.json");
+        assert_eq!(record.is_file(), args.iter().any(|a| a == "--build-record"));
+        let _ = std::fs::remove_file(record);
         assert!(
             !out.contains("not a file or directory"),
             "the flag was read as the target: {}",
@@ -485,14 +490,11 @@ fn run_takes_the_build_options_and_names_the_rest() {
 
     // A `hale build` flag that reports ON a build rather than
     // changing it: refused by name, not accepted and dropped.
-    let (out, code) =
-        hale(&["run".as_ref(), "--strict".as_ref(), path.as_os_str()]);
-    assert_eq!(code, 2, "a build-only flag is a usage error: {}", out);
-    assert!(
-        out.contains("--strict") && out.contains("`hale build` flag"),
-        "say whose flag it is: {}",
-        out
-    );
+    for flag in ["--strict", "--build-record"] {
+        let (out, code) = hale(&["run".as_ref(), flag.as_ref(), path.as_os_str()]);
+        assert_eq!(code, 2, "a build-only flag is a usage error: {}", out);
+        assert!(out.contains(flag) && out.contains("`hale build` flag"), "say whose flag it is: {}", out);
+    }
 
     // `run` execs what it builds, so a target it cannot exec is a
     // refusal rather than an artifact it then fails to run.

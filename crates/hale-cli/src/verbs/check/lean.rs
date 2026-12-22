@@ -106,7 +106,8 @@ pub(crate) const RUNS_DEFAULT_BUDGET: usize = 1_000_000;
 /// check sorts every edge of the program in the kernel, a few seconds per
 /// thousand, which the nightly corpus run pays and a build does not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LeanOptions {
+pub(crate) struct LeanOptions<'a> {
+    pub artifact: Option<&'a Path>,
     pub derive: Option<Option<usize>>,
     /// `--lean-runs-budget <n>`: the most edges-times-closure a `forbid
     /// reaches` theorem's reading over the executions may cost the kernel.
@@ -2050,6 +2051,7 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 
 // ---------------------------------------------------------- claims and certs
 
+mod artifact;
 mod expanded;
 mod replay;
 
@@ -2075,7 +2077,7 @@ struct Theorem {
 /// The operands of a `forbid reaches` theorem's reading over the executions.
 enum Destination {
     Group(usize),
-    Effects { atoms: Vec<usize> },
+    Effects { class: String, atoms: Vec<usize> },
 }
 
 struct RunsOperands {
@@ -3095,7 +3097,7 @@ fn json_str(s: &str) -> String {
 
 /// Emit the package for the checked program: the model, one theorem per
 /// certified row the projection carries, and the manifest.
-pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<Emission, String> {
+pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Result<Emission, String> {
     let compiler_semantics = hale_types::evidence::ANALYSIS_SEMANTICS_VERSION;
     match core_semantics_version() {
         Some(v) if v == compiler_semantics => {}
@@ -3317,8 +3319,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                     Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => {
                         Some(RunsOperands { s: *s, d: Destination::Group(*d), via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
                     }
-                    Lowered::ForbidReachesEffects { s, atoms, via, avoid, during, closure, .. } => {
-                        Some(RunsOperands { s: *s, d: Destination::Effects { atoms: atoms.clone() }, via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
+                    Lowered::ForbidReachesEffects { s, class, atoms, via, avoid, during, closure, .. } => {
+                        Some(RunsOperands { s: *s, d: Destination::Effects { class: class.clone(), atoms: atoms.clone() }, via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
                     }
                     _ => None,
                 };
@@ -3367,7 +3369,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
             } else {
                 "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\""
             },
-            ""
+            if opts.artifact.is_some() { ", \"Artifact\"" } else { "" }
         ),
     );
     // Model.lean: the projection's rows, in the model's canonical order.
@@ -3844,6 +3846,13 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
+    if let Some(path) = opts.artifact {
+        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of)?;
+        files.insert("Artifact.lean".into(), module);
+        files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
+        extra.push_str(&meta);
+        extra.push_str(&crate::verbs::build::build_record::manifest_field(path, &meta));
+    }
     let not: Vec<String> = not_emitted
         .iter()
         .map(|n| format!("    {{\"ordinal\": {}, \"name\": {}, \"verdict\": \"{}\", \"reason\": {}}}", n.ordinal, json_str(&n.name), n.verdict, json_str(&n.reason)))
@@ -3989,20 +3998,22 @@ fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// `MANIFEST.json` less its `toolchain` object: what a fresh-emission
-/// comparison reads. The object names the compiler that wrote the package
+/// A fresh-emission comparison skips build provenance but keeps the
+/// artifact digest. It also skips `toolchain`, which names the compiler
 /// and the digest of everything that compiler's analysis took in (the whole
 /// bundled stdlib among it), which moves with every toolchain change
 /// whether or not the program's model does; `--check-lean` binds a package
 /// to its program through it, a fresh-emission gate does not.
 pub(crate) fn manifest_sans_toolchain(text: &[u8]) -> Option<serde_json::Value> {
     let mut v: serde_json::Value = serde_json::from_slice(text).ok()?;
-    v.as_object_mut()?.remove("toolchain");
+    let manifest = v.as_object_mut()?;
+    manifest.remove("toolchain");
+    manifest.remove("build");
     Some(v)
 }
 
 /// `--lean-check <dir>`: the directory equals a fresh emission, byte for byte
-/// (`MANIFEST.json` less its `toolchain` object), with no file a fresh
+/// (`MANIFEST.json` less `toolchain` and `build`), with no file a fresh
 /// emission does not write.
 pub(crate) fn check_emission(em: &Emission, dir: &Path) -> Result<(), Vec<String>> {
     let disk = on_disk(dir);
@@ -4190,6 +4201,7 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     }
     if manifest.get("artifact").is_some() && text.contains("Artifact.lean:") {
         eprintln!("artifact proof refused. Check the target profile, linked entry, returned value and reachable calls.");
+        crate::verbs::build::build_record::report(&manifest);
     }
     // Map each Lean error back to the claim it refused.
     let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();

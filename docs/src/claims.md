@@ -148,7 +148,7 @@ named: require theorem(all quotes, doubled_law);
 
 The compiler supplies the inputs followed by the return value and
 proves the Boolean expression universally. Hale generates all proof
-terms.
+terms, including the theorem for a linked function.
 
 `tests/lean/verification/linear.hl` compares a serialized account update
 to a sequential function of the prior balance and the deposit. The
@@ -158,13 +158,16 @@ and proves agreement for all completed histories in commit order.
 A straight-line integer function supports `constant_time(all quotes, x)`
 under a control and address trace model. To set a budget without timing
 assumptions, write `require step_bound(all quotes, 64)`. The compiler
-checks the expression's node count.
+checks the expression's node count. Linked verification also counts
+decoded instructions, including the return and any Wasm wrapper.
+Ordinary functions keep their hidden caller arena. Use `@export` only
+when the function should also be a public callback.
 
 Add an explicit cost model to
 check a conditional deadline, for example
 `deadline(all quotes, 500 ns, cost(2, 10))`. The bounds are 2 ns per
-step and 10 ns of total scheduling delay. The check counts source
-steps under that model.
+step and 10 ns of total scheduling delay. Use `--lean-artifact` and
+`--check-lean` to check these obligations on linked instructions.
 
 `tests/lean/verification/session.hl` has a keyed worker with a private
 `sent` flag. The claim
@@ -192,7 +195,7 @@ See `tests/lean/verification/obligations.hl` for a negative example.
 | `require theorem(all views, PriceLaw)` | A pure Hale predicate taking the inputs followed by the result |
 
 [Check the Lean package](./claims-as-theorems.md#value-and-control-proofs)
-to see which statements receive theorems.
+to see which statements receive theorems and how to check a linked export.
 
 ## Formal Grammar
 

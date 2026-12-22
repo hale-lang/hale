@@ -157,8 +157,59 @@ pub struct Ledger {
     pub fields: std::collections::BTreeMap<String, i64>,
 }
 
+/// A closed command with private, stack-resident receivers. Each term
+/// may refer only to earlier slots. A commit appends all fields at once.
+#[derive(Clone, Debug, Default)]
+pub struct Command {
+    /// Canonical name of the command's eager entry locus.
+    pub root: String,
+    /// Locus names in private receiver construction order.
+    pub owners: Vec<String>,
+    /// Initializers and computed values in evaluation order.
+    pub slots: Vec<Term>,
+    /// Final slots in receiver creation order, then field declaration order.
+    pub receivers: Vec<Vec<usize>>,
+    /// Number of modeled method commits before printing.
+    pub commits: usize,
+    /// The print operation selected by the final statement.
+    pub output: Print,
+}
+
+#[derive(Clone, Debug)]
+pub enum Print {
+    Signed(usize),
+    Text { input: String, ops: Vec<TextOp> },
+}
+
+impl Default for Print {
+    fn default() -> Self {
+        Self::Signed(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOp {
+    Trim,
+    Lower,
+    Upper,
+}
+
+impl TextOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Trim => "trim",
+            Self::Lower => "lower",
+            Self::Upper => "upper",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Unary string primitives in evaluation order.
+    pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
+    /// Complete command projection when every statement is supported.
+    pub command: Option<Command>,
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
@@ -173,6 +224,9 @@ pub struct Facts {
     /// Only primitive annotations supply range facts. A printed type
     /// name cannot distinguish a named type from a primitive.
     pub unsigned: std::collections::BTreeMap<(String, String), u8>,
+    /// Param names and ABI byte widths in physical order. Unknown storage
+    /// ends the prefix that can be reconstructed independently of LLVM.
+    pub layouts: std::collections::BTreeMap<String, Vec<(String, Option<u32>)>>,
 }
 
 impl Predicate {
