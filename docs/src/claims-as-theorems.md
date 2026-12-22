@@ -383,6 +383,17 @@ or how a concurrent worker would affect the output.
 
 ## Inferring supporting invariants
 
+A parent can refer to a direct child's fields. If a meter only raises
+its peak, a gauge can call it through a seam and then copy
+`self.probe.peak` into `self.observed`. For the claim
+`require invariant(all gauges, observed >= 0)`, the compiler can infer
+both `0 <= probe.peak` and `observed <= probe.peak`. The package checks
+the supporting bounds together over every constructor and write.
+Adding a child method that resets the peak to zero can break the
+ordering even when the parent never calls it. The lower bound can
+still hold. This reasoning assumes fresh child instances and leaves
+the linked layout open.
+
 In `tests/lean/verification/lists.hl` the shelf saves its old length
 before a push. To prove `old_size <= 4`, the compiler also discovers
 the capacity bound on `items.count()`. The two-state laws include
