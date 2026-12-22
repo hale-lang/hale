@@ -45,6 +45,30 @@ claims {
     restored: require refines(all streams, field);
 }
 
+fn mark(xs: Readings, n: Int) -> Int {
+    return match xs.node {
+        Sample::End -> n,
+        Sample::Invalid -> 0 - 1,
+        Sample::Next(x, tail) -> if n == 0 { x } else { mark(tail, n - 1) },
+    };
+}
+fn monitor(xs: Packets, n: Int) -> Int {
+    return match xs.node {
+        Packet::End -> n,
+        Packet::Missing -> 0 - 1,
+        Packet::Even(x, tail) -> if x > 30 { 0 - 1 }
+        else { if n == 0 { x >> 1 } else { monitor(tail, n - 1) } },
+        Packet::Upper(x, tail) -> if x >= 16 { 0 - 1 }
+        else { if n == 0 { x + 16 } else { monitor(tail, n - 1) } },
+    };
+}
+fn sample(xs: Readings, n: Int) -> Int { return monitor(pack(xs), n); }
+fn reading(xs: Readings, n: Int) -> Int { return mark(field(xs), n); }
+group recording = { sample };
+claims {
+    recall: require refines(all recording, reading);
+}
+
 fn total(xs: Readings) -> Int {
     return match xs.node {
         Sample::End -> 0,
@@ -57,6 +81,7 @@ fn main() {
     let high = Readings { node: Sample::Next(16, end) };
     let xs = Readings { node: Sample::Next(15, high) };
     std::test::assert(total(recover(xs)) == 31, "both formats");
+    std::test::assert(sample(xs, 1) == 16, "second reading");
     let bad = Packets { node: Packet::Upper(16, Packets { }) };
     std::test::assert(total(unpack(bad)) == -1, "outside range");
 }

@@ -2161,6 +2161,24 @@ by the end marker. Its proof needs to exclude the length, reserved
 and truncated outcomes on the writer's image. The bounded reader
 comparison covers all tapes independently of this round trip.
 
+**Composition of pure calls.** For a comparison of `h(p(x), y)` with
+`k(q(x), y)`, the compiler may propose a unary function `m` whose input
+and result types connect the two intermediate values. The remaining
+arguments `y` are the same arbitrary inputs in positional order. Two
+independent inductions must establish
+
+- `h(z, y) = k(m(z), y)` for every intermediate value `z` and every `y`
+- `m(p(x)) = q(x)` for every input `x`
+
+Replay specializes the first theorem at `p(x)` and transports the
+second through `k` with the **same** `y`. The kernel checks the resulting
+equality against the ordinary entry points. Matching types only guide
+discovery. The compiler checks the entire dependency closure of each
+candidate and includes the successful candidate in the execution
+projection. No other claim becomes a premise. Direct induction runs
+first. When that fails, at most eight typed candidates are considered,
+starting with the functions already needed by the comparison.
+
 Structural returns have a separate execution projection.
 `HaleIR.Structural.Code` uses the resolved typed requests in this
 claim's dependency closure. A request carries actual argument values.

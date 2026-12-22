@@ -324,11 +324,21 @@ marker. Run both checks with
 hale verify tests/lean/verification/literal_run.hl --lean run-proof --lean-derive --check-lean run-proof
 ```
 
+The third claim asks what an optimized reader returns after encoding
+the input, for any output capacity. One induction proves the reader
+agrees with decoding followed by limiting on every tape. Another proves
+that decoding an encoded input recovers all its low bytes. Substitution
+through the limit gives the exact prefix and terminal status. There is
+a separate bound on the length of that prefix.
+
 For another use of this reasoning, see
 `tests/lean/verification/telemetry.hl`. Two packet formats carry
 different parts of a sample range. The reader can reject malformed
 payloads. The round trip must show that neither rejection is possible
-for the packets the writer actually produces. Replacing the upper
+for the packets the writer actually produces. A second claim uses
+the same composition to check a lookup that consumes packets directly.
+It ranges over every position, including positions after the last
+sample. Replacing the upper
 range test with a stricter one loses that guarantee.
 
 ## Checking complete recursive results
@@ -365,8 +375,10 @@ The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.
 
 The stored-block example adds a zlib header, payload processing and a
-four-byte Adler-32 trailer. Its two claims compare the complete returned
-sequences including the final status. The compiler discovers that the
+four-byte Adler-32 trailer. Its four claims check checksum
+rejection, a complete round trip, bounded decoding of arbitrary input
+and the result of bounded decoding after encoding. Each comparison
+includes the terminal status. The compiler discovers that the
 two running sums must agree at a block boundary. For the damaged stream
 it proves the final comparison fails by identifying an inverted bit.
 The register tape in `tests/lean/verification/readouts.hl`

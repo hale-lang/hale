@@ -251,20 +251,37 @@ fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem guarded_"));
     assert!(proof.contains("@HaleIR.Bits.masked"));
+    assert!(proof.contains("theorem induction_outer_"));
+    assert!(proof.contains("theorem induction_inner_"));
+    assert!(proof.contains("theorem c_1_projection"));
     if let Some(lake) = lake() {
         // A zero indicator suffices only on an unreachable branch.
         // Try suppressing an equality check on a reachable payload.
         let bad = proof.replacen("(.words _ _)", "(.skip _ _)", 1);
         assert_ne!(proof, bad);
         fs::write(dir.join("Tamper.lean"), bad).unwrap();
-        let out = Command::new(lake)
+        let out = Command::new(&lake)
             .args(["env", "lean", "../Tamper.lean"])
             .current_dir(dir.join("pkg"))
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&out.stdout);
         assert!(!out.status.success() && log.contains("Certified"), "{log}");
+        // The outer and inner proofs still check separately. Changing
+        // which observation is transported must break their composition.
+        let bad = proof.replacen(" z x1) second", " z (x1 + 1)) second", 1);
+        assert_ne!(proof, bad);
+        fs::write(dir.join("Tamper.lean"), bad).unwrap();
+        let out = Command::new(&lake)
+            .args(["env", "lean", "../Tamper.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success() && log.contains("mismatch"), "{log}");
     }
+    let drift = source.replace("monitor(tail, n - 1)", "monitor(tail, n)");
+    refuse(&dir, &drift, "violated", &[0]);
     for (from, to, verdict) in [
         ("x > 30", "x >= 30", "uncertified"),
         ("x >= 16", "x >= 15", "violated"),
@@ -283,7 +300,13 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     let dir = scratch("literal-run");
     let src = fs::read_to_string(repo().join("tests/lean/verification/literal_run.hl")).unwrap();
     let proof = check(&dir, &src);
-    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 1);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 2);
+    assert!(proof.contains("theorem induction_outer_"));
+    assert!(proof.contains("theorem induction_inner_"));
+    assert!(proof.contains("theorem c_2_projection"));
+    assert!(proof.contains("theorem c_2_capacity"));
+    let changed = src.replace("run(encode(xs), n)", "run(encode(xs), 0)");
+    refuse(&dir, &changed, "violated", &[0, 1]);
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem c_0_capacity"));
     assert!(proof.contains("@HaleIR.Bits.checked"));
@@ -427,9 +450,11 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
     let dir = scratch("stored-stream");
     let source = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let proof = check(&dir, &source);
-    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
-    assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 3);
+    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 4);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 4);
     assert!(proof.contains("theorem c_2_capacity"));
+    assert!(proof.contains("theorem c_3_capacity"));
+    assert!(proof.contains("theorem c_3_projection"));
     assert!(proof.contains("HaleIR.Bits.different 0"));
     assert!(proof.contains("BitVec.srem"));
     if let Some(lake) = lake() {
@@ -450,7 +475,7 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
             "blocks(xs, 1, 0, 1)",
             "blocks(xs, 1, 0, 0)",
             "violated",
-            vec![1, 2],
+            vec![1, 2, 3],
         ),
         (
             "blocks(xs, 1, 0, 0)",

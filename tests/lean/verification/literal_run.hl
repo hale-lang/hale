@@ -42,7 +42,8 @@ fn limit(xs: Output, n: Int) -> Output {
         else { Output { node: Status::Byte(b, limit(rest, n - 1)) } },
     };
 }
-fn expected(xs: Tape, n: Int) -> Output { return limit(read(xs, 0, 0), n); }
+fn decode(xs: Tape) -> Output { return read(xs, 0, 0); }
+fn expected(xs: Tape, n: Int) -> Output { return limit(decode(xs), n); }
 
 // Fold the capacity test into decoding, and insert each new bit by
 // toggling the low position cleared by the shift.
@@ -100,10 +101,14 @@ fn normalized(xs: Octets) -> Output {
         Data::Next(b, rest) -> Output { node: Status::Byte(b & 255, normalized(rest)) },
     };
 }
-fn roundtrip(xs: Octets) -> Output { return read(encode(xs), 0, 0); }
+fn roundtrip(xs: Octets) -> Output { return decode(encode(xs)); }
+fn transmit(xs: Octets, n: Int) -> Output { return run(encode(xs), n); }
+fn receive(xs: Octets, n: Int) -> Output { return limit(normalized(xs), n); }
+group wires = { transmit };
 group loops = { roundtrip };
 claims {
     recovered: require refines(all loops, normalized);
+    boundedRecovery: require refines(all wires, receive);
 }
 
 fn number(xs: Output) -> Int {
@@ -120,6 +125,7 @@ fn main() {
     let tail = Octets { node: Data::Next(144, Octets { }) };
     let xs = Octets { node: Data::Next(143, tail) };
     std::test::assert(number(roundtrip(xs)) == 144143, "bitstream round trip");
+    std::test::assert(number(transmit(xs, 1)) == 302143, "bounded round trip");
     let end = Tape { };
     let stop = seven(0, end);
     let stream = eight(191, nine(400, stop));

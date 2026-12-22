@@ -435,22 +435,40 @@ fn tuples(
     Ok(partial)
 }
 
+mod chain;
+
 pub(super) fn discover(
     ir: &Program,
-    family: usize,
     target: usize,
     spec: usize,
+    dependencies: &mut Vec<usize>,
+) -> Checked<Derivation> {
+    let arity = ir.functions[target].inputs.len();
+    let call = |f| Apply(f, (0..arity).map(Slot).collect());
+    match equation(ir, target, call(target), call(spec), dependencies) {
+        Ok(l) => Ok(Derivation::Direct(l)),
+        Err(why) => chain::compose(ir, target, spec, dependencies)
+            .map(|c| Derivation::Compose(Box::new(c)))
+            .ok_or(why),
+    }
+}
+
+fn equation(
+    ir: &Program,
+    inputs: usize,
+    call: Value,
+    reference: Value,
     dependencies: &[usize],
 ) -> Checked<Lemma> {
     let mut fuel = 131072;
     // Keep all user inputs arbitrary. Additional call arguments may
     // be generalized later but can never stand for a public input.
-    let arity = ir.functions[spec].inputs.len();
-    let public: Vec<_> = (1..arity)
-        .map(|i| (ir.functions[spec].inputs[i], Slot(i)))
-        .collect();
-    let call = Apply(target, (0..arity).map(Slot).collect());
-    let reference = Apply(spec, (0..arity).map(Slot).collect());
+    let signature = &ir.functions[inputs].inputs;
+    let Some(Sort::Data(family)) = signature.first().copied() else {
+        return Err("expected constructor input");
+    };
+    let arity = signature.len();
+    let public: Vec<_> = (1..arity).map(|i| (signature[i], Slot(i))).collect();
     let mut direct = Lemma {
         bits: vec![],
         guarded: vec![],
@@ -471,7 +489,9 @@ pub(super) fn discover(
     };
     // Wrappers over a producer and a consumer must recur on the
     // composition. The recursive call need not mention the wrapper.
-    if unfolded.left != direct.left && induct(ir, family, &mut unfolded, &mut fuel)? {
+    if (unfolded.left != direct.left || unfolded.right != direct.right)
+        && induct(ir, family, &mut unfolded, &mut fuel)?
+    {
         return Ok(unfolded);
     }
     // Two traversals can carry additional state. Generalize corresponding
@@ -527,7 +547,7 @@ pub(super) fn discover(
             }
         }
     }
-    if ir.functions[spec].result != Sort::Word {
+    if !matches!(&reference, Apply(f,_) if ir.functions[*f].result == Sort::Word) {
         return Err("induction did not establish the complete returned value");
     }
     if params.is_empty() || !public.is_empty() {

@@ -195,6 +195,9 @@ fn stream(xs: Octets, phase: Int, last: Int, count: Int, a: Int, b: Int, room: I
 }
 
 fn streaming(xs: Octets, room: Int) -> Output { return stream(xs, 0, 0, 0, 1, 0, room); }
+fn transcode(xs: Octets, room: Int) -> Output { return streaming(encode(xs), room); }
+fn prefix(xs: Octets, room: Int) -> Output { return limit(normalized(xs), room); }
+group transactions = { transcode };
 group boundedReaders = { streaming };
 group damaged = { corrupt };
 group paths = { direct };
@@ -202,6 +205,7 @@ claims {
     detects: require refines(all damaged, rejected);
     roundtrip: require refines(all paths, normalized);
     bounded: require refines(all boundedReaders, reference);
+    delivered: require refines(all transactions, prefix);
 }
 
 fn status(xs: Output) -> Int {

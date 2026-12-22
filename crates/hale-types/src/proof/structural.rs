@@ -53,13 +53,44 @@ pub struct Lemma {
     pub guarded: Vec<Guarded>,
 }
 
+/// A direct induction, or two independent inductions with the same
+/// intermediate function. Neither assumes the other's conclusion.
+#[derive(Debug)]
+pub enum Derivation {
+    Direct(Lemma),
+    Compose(Box<Composition>),
+}
+
+impl Derivation {
+    pub fn uses_bits(&self) -> bool {
+        let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
+        match self {
+            Self::Direct(l) => uses(l),
+            Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
+        }
+    }
+}
+
+/// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)
+/// for every z and m(p(x)) = q(x) for every x.
+#[derive(Debug)]
+pub struct Composition {
+    pub producer: usize,
+    pub consumer: usize,
+    pub intermediate: usize,
+    pub reference_producer: usize,
+    pub reference_consumer: usize,
+    pub outer: Lemma,
+    pub inner: Lemma,
+}
+
 #[derive(Debug)]
 pub struct Proof<'a> {
     pub program: &'a Program,
     pub family: usize,
     pub group: GroupId,
     pub spec: (FunctionId, usize),
-    pub entries: Vec<(FunctionId, usize, Lemma)>,
+    pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
 }
@@ -278,12 +309,13 @@ pub(super) fn try_refinement<'a>(
                 )));
             }
             visit(ir, f, &mut proof.order, &mut active)?;
-            let lemma = reduce::discover(ir, *family, f, spec, &proof.order).map_err(|why| {
-                match reduce::witness(ir, *family, f, spec) {
-                    Some(example) => Refusal::Violated(example),
-                    None => Missing(format!("`{}`: {why}", imp.name)),
-                }
-            })?;
+            let lemma =
+                reduce::discover(ir, f, spec, &mut proof.order).map_err(
+                    |why| match reduce::witness(ir, *family, f, spec) {
+                        Some(example) => Refusal::Violated(example),
+                        None => Missing(format!("`{}`: {why}", imp.name)),
+                    },
+                )?;
             proof.entries.push((id, f, lemma));
         }
         proof.capacity = Capacity::discover(ir, spec);

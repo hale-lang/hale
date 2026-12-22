@@ -177,7 +177,7 @@ fn induction(
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
     use hale_types::proof::bits::certifies;
     match ev {
-        Evidence::Structural(p) => p.entries.iter().any(|(_,_,lemma)| !lemma.bits.is_empty() || !lemma.guarded.is_empty()),
+        Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
         Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
             entries.iter().any(|(_,t)| certifies(t, reference.1)),
