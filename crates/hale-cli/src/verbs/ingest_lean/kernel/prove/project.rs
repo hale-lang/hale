@@ -157,7 +157,13 @@ impl<'a> Projection<'a> {
 
     fn prop(&mut self, o: usize) -> Option<Proposition> {
         self.visit()?;
-        self.at = Some(("proposition", o));
+        let previous=self.at.replace(("proposition",o));
+        let result=self.proposition_at(o)?;
+        self.at=previous;
+        Some(result)
+    }
+
+    fn proposition_at(&mut self, o: usize) -> Option<Proposition> {
         self.is_prop(o)?;
         let (h, args) = self.spine(o)?;
         use Proposition::*;
@@ -193,7 +199,15 @@ impl<'a> Projection<'a> {
 
     fn term(&mut self, o: usize, sort: &Binder) -> Option<Expr> {
         self.visit()?;
-        self.at = Some(("term", o));
+        // A successful operand returns to the enclosing occurrence.
+        // A refusal propagates before restoring, retaining its own head.
+        let previous=self.at.replace(("term",o));
+        let result=self.term_at(o,sort)?;
+        self.at=previous;
+        Some(result)
+    }
+
+    fn term_at(&mut self, o: usize, sort: &Binder) -> Option<Expr> {
         (&self.domain(self.ty(o)?)? == sort).then_some(())?;
         let node = self.node(o)?;
         if let Some((index, ty)) = self.variable(node) {

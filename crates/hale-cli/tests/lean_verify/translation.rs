@@ -575,6 +575,9 @@ fn exact_index_proofs_do_not_consume_word_projections_or_input_proofs() {
         assert_eq!(r["representation"], "typed");
         if r["name"] == names[2] {
             assert_eq!(r["failure_stage"], "projection");
+            // Both factors of n * (m + k) are supported. The refusal
+            // belongs to multiplication itself, including after the sum.
+            assert_eq!(r["reason"], "unsupported term: HMul.hMul");
             assert_eq!(r["reason"], row(&report, names[2])["reason"]);
         } else {
             assert_eq!(r["candidate"], true);
