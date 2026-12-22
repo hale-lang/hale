@@ -157,7 +157,9 @@ supply one such argument to another theorem. In `Nat.le_of_succ_le`
 from the pinned Lean library, `Nat.le_succ` supplies slot 3 of
 `Nat.le_trans`. The latter remains independent of that particular
 choice. The original argument types live in Lean, where positions
-include implicit parameters. A preview can be truncated.
+include implicit parameters. A preview can be truncated. On large
+shared terms, `signature_omitted` means the display was skipped to
+avoid expanding the term into a tree. Both edge lists are still read.
 
 Both Lake modes execute project code. To work from supplied rows without
 running Lean, use
