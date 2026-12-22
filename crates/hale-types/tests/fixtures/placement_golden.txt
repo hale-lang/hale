@@ -8731,6 +8731,7 @@ shared	App@literal1.a7	Asker #43ea0aa1
 shared	App@literal1.a8	Asker #43ea0aa1
 shared	App@literal1.a9	Asker #43ea0aa1
 shared	App@literal1.api	__StdApiExposure #f57eacac
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
 
 == tests/hale/api/intra_process_deadline_test.hl
 root	App

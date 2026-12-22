@@ -8,7 +8,9 @@ type Answer { value: Int; }
 
 locus Store {
     fn run_one(w: Work) -> Answer {
-        std::time::sleep(50ms);
+        // the burst's calls hold their slots while one receiver takes them
+        // in turn; the calls after it are answered at once
+        if w.key < 1000 { std::time::sleep(50ms); }
         return Answer { value: w.key };
     }
 }
@@ -46,6 +48,10 @@ main locus App {
     params {
         before: Int = open_fds();
         store: Store = Store { };
+        ask: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 10s },
+        );
         api: api::Exposure = api::serve(
             Stored,
             intra_process::Rpc { },
@@ -147,6 +153,21 @@ main locus App {
             after - self.before <= 2 * 16 + 8,
             "no more than sixteen idle pipes stay open after a burst",
         );
+        // calls one after another after the burst take a wake a freed slot
+        // gave back, and are answered: the count does not grow
+        let mut i = 0;
+        while i < 100 {
+            match self.ask.store_run_one(Work { key: 1000 + i }) {
+                StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                    a.value,
+                    1000 + i,
+                    "a call after the burst is answered",
+                ),
+                _ -> std::test::assert(false, "a call after the burst is admitted"),
+            }
+            i = i + 1;
+        }
+        std::test::assert(open_fds() <= after, "calls after the burst reuse the wakes they find")
     }
 }
 
