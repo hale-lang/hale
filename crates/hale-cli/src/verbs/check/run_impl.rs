@@ -796,7 +796,7 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
                 super::lean::Derivation::Emitted { rows, mismatches, runs, runs_skipped } if mismatches.is_empty() => {
                     println!(
-                        "derivation stated over {} rows; `derivation_checked` is the kernel's to prove; {} forbid-reaches theorem(s) read over the executions{}",
+                        "derivation stated over {} rows; `derivation_checked` is the kernel's to prove; {} graph theorem(s) read over the executions{}",
                         rows,
                         runs.len(),
                         if runs_skipped.is_empty() { String::new() } else { format!(", {} not ({})", runs_skipped.len(), runs_skipped[0].1) }

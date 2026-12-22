@@ -495,7 +495,9 @@ Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
 and only when it is unset, store the marker only after a publication
-that succeeded. The manifest entry has `"abi": "keyed-handler"` and
+that succeeded. `c_0_runs` states that for every run: whatever the
+registers hold at entry and whatever each load and call returns. The
+manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
 receiver and the runtime contracts the specification lists. Wasm32
@@ -707,10 +709,19 @@ A recorder writes through the standard logger. The claims ask whether
 the program can bypass that logger, whether the recorder can reach
 HTTP and whether it can use secrets. Open `Model.lean` and follow
 the `expanded_` edges into the library and back to the channel.
-Each call site has its own interior vertices. Lean checks the
-reachability claim over those edges. The execution model still
-contracts library bodies, so `runs_skipped` explains why the expanded
-proof has no corresponding execution theorem.
+Each call site has its own interior vertices. The execution model
+also has a direct delivery from the recorder to the channel.
+In `Derivation.lean`, `c_2_combined` checks both ways to reach the
+channel. `c_2_runs` applies the result to running frames, queued
+senders and the projected paths starting at those frames. The
+empty path tests the frame itself.
+
+To see why the extra check matters, change the first claim's source
+from `program` to `writers` and add `println(0);` inside `Channel::send`.
+The library path passes through the avoided logger, but the direct
+delivery bypasses it. The package keeps all three model theorems.
+Only the first execution result moves to `runs_skipped`. The other
+two still check. This example uses a native transport and clock.
 
 A certified row outside the projection appears in `MANIFEST.json`
 under `not_emitted` with its reason. Examples include a built-in
@@ -832,6 +843,16 @@ following any outgoing edge. Regenerate older packages with
 with a check the kernel decides. What the theorem does not say is said
 too: a chain through a lifecycle hook or a failure handler is not an edge
 of the model, and the lowering and the runtime are outside the semantics.
+
+For `only edges` and `@effects(causes: …)`, `--lean-derive` also
+checks the law on the full graph. The resulting `c_<ordinal>_runs`
+covers the history of each running frame or queued sender. Each
+matching crossing has a grant for every possible topic label. Each
+delivery from the named publisher or its descendants has a handler
+whose known effects belong to the allowed set. These readings assume
+faithful group and effect rows. See `derivation.runs_skipped` for
+cases where the additional check exceeded its budget or the full
+graph could not establish the law.
 
 ## The transition system
 
