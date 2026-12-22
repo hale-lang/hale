@@ -75,8 +75,20 @@ pub struct RankedValue {
     pub result: Term,
 }
 
+/// Where scalar projection stopped, recorded before any further attempt
+/// to project a ranking or another property of the same body.
+#[derive(Clone, Debug)]
+pub enum ProjectionIssue {
+    /// The current fragment has no execution rule for this operation.
+    Unsupported(&'static str),
+    /// Resource, configured allowance, consumed work and first request refused.
+    Limit(&'static str, usize, usize, usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct Body {
+    /// Optional diagnostic metadata, never used to discharge a claim.
+    pub projection_issue: Option<ProjectionIssue>,
     /// A countdown relation inferred from the complete control path.
     pub ranking: Option<Ranking>,
     /// Value expression with ranked calls retained as explicit bindings.
