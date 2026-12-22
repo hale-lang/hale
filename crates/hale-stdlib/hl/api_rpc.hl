@@ -717,6 +717,12 @@ locus __StdApiExposure {
         slot_gen: [Int; 100] = [0; 100];
         slot_busy: [Int; 100] = [0; 100];
         hello_sent: [Int; 100] = [0; 100];
+        // GH #2534: a list of receivers of one type is a group of slots,
+        // read off the rows once at birth (a call of the rows is a method
+        // of another locus, which a path the exposure's stop reaches may not
+        // make from another pool): each slot's first, each first's count
+        slot_base: [Int; 100] = [0; 100];
+        slot_width: [Int; 100] = [0; 100];
         probe_ok: Bool = true;
         // how long a shutdown waits for the calls executing: stop() waits
         // for them (a handler may take a while); a teardown, which may be
@@ -734,6 +740,12 @@ locus __StdApiExposure {
     birth() {
         self.via = self.transport.attach(self.id);
         let n = self.rows.slots();
+        let mut g = 0;
+        while g < n {
+            self.slot_base[g] = self.rows.group(g);
+            self.slot_width[g] = self.rows.width(g);
+            g = g + 1;
+        }
         let mut s = 0;
         while s < n {
             self.hello(s);
@@ -1265,7 +1277,7 @@ locus __StdApiExposure {
     /// of a list that is not known gone takes it, and only a list whose
     /// every receiver went is asked again, as one receiver is.
     fn ready_group(base: Int) -> Bool {
-        let w = self.rows.width(base);
+        let w = self.slot_width[base];
         if w <= 1 { return self.ready_slot(base); }
         let mut s = base;
         while s < base + w {
@@ -1305,7 +1317,7 @@ locus __StdApiExposure {
     }
     fn gone(slot: Int) {
         self.slot_state[slot] = 2;
-        if self.rows.width(self.rows.group(slot)) > 1 {
+        if self.slot_width[self.slot_base[slot]] > 1 {
             // one of a list: the others take what is queued
             self.pump(slot);
             return;
@@ -1317,8 +1329,8 @@ locus __StdApiExposure {
     // the drain reaches it (a signal, or its tree's teardown), nothing new
     // is handed over, and its shutdown refuses what is still queued.
     fn pump(slot: Int) {
-        let base = self.rows.group(slot);
-        if self.rows.width(base) > 1 {
+        let base = self.slot_base[slot];
+        if self.slot_width[base] > 1 {
             self.pump_group(base);
             return;
         }
@@ -1376,7 +1388,7 @@ locus __StdApiExposure {
     // when every one has gone, what is queued did not run.
     fn pump_group(base: Int) {
         if self.draining { return; }
-        let w = self.rows.width(base);
+        let w = self.slot_width[base];
         let mut more = true;
         while more {
             more = false;
@@ -1438,7 +1450,7 @@ locus __StdApiExposure {
         self.slot_state[slot] = 2;
         self.settle_slot(slot, 2);
         // one of a list: the others take what is queued (the caller loops)
-        if self.rows.width(self.rows.group(slot)) > 1 { return; }
+        if self.slot_width[self.slot_base[slot]] > 1 { return; }
         self.settle_slot(slot, 1);
     }
     fn on_event(ev: __StdApiRpcEvent) {
@@ -1512,7 +1524,7 @@ locus __StdApiExposure {
             }
             self.slot_state[ev.slot] = 2;
             self.settle_slot(ev.slot, 2);
-            if self.rows.width(self.rows.group(ev.slot)) > 1 {
+            if self.slot_width[self.slot_base[ev.slot]] > 1 {
                 // one of a list: the others take what is queued
                 self.pump(ev.slot);
                 return;
