@@ -304,6 +304,16 @@ finite field comparison for biased sensor readings. The sign test runs
 on the recovered signed value. The proof checks the complete stream,
 including the recursive tail.
 
+The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
+starts at the first code of a block and takes one bit from each input
+cell. It handles adjacent 8- and 9-bit literals without byte alignment.
+The scalar reader stops at the end marker, a length code, a reserved
+code or a truncated prefix. The streaming reader also enforces the
+output budget. Its proof covers the exact returned bytes and status for
+every tape, including malformed input. The separate capacity root counts
+bytes. This reader returns the first length symbol to the caller. It
+does not consume the extra length bits or a distance.
+
 ## Checking complete recursive results
 
 ```sh

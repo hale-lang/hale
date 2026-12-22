@@ -244,6 +244,38 @@ fn finite_word_laws_rewrite_whole_recursive_payloads() {
 }
 
 #[test]
+fn literal_runs_preserve_boundaries_and_error_precedence() {
+    let dir = scratch("literal-run");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/literal_run.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 1);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_0_capacity"));
+    assert!(proof.contains("@HaleIR.Bits.checked"));
+    for (from, to) in [
+        ("(x & 1) ^ (p << 1)", "(x & 1) ^ (p << 2)"),
+        ("insert(p, x) < 198", "insert(p, x) < 199"),
+        (
+            "scan(rest, n, 8, insert(p, x))",
+            "scan(rest, n, 7, insert(p, x))",
+        ),
+        ("scan(rest, n - 1, 0, 0)", "scan(rest, n, 0, 0)"),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(src, bad);
+        refuse(&dir, &bad, "uncertified", &[]);
+    }
+    let bad = src.replacen(
+        "Bit::End -> Output { node: Status::Truncated }",
+        "Bit::End -> Output { node: Status::EndBlock }",
+        1,
+    );
+    let report = refuse(&dir, &bad, "violated", &[]);
+    assert!(report.contains("Truncated") && report.contains("EndBlock"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn signed_guards_and_tails_must_both_be_preserved() {
     let dir = scratch("sign-interleaving");
     let src = fs::read_to_string(repo().join("tests/lean/verification/signed_samples.hl")).unwrap();

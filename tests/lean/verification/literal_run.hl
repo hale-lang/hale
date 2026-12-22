@@ -1,0 +1,106 @@
+// Consume a fixed-code literal run starting at a block's first code.
+// Each input cell supplies its low bit in wire order. Stop at the end
+// marker or the first length code. A length requires a distance reader.
+type Tape { node: Bit = Bit::End; }
+type Bit = enum { End, Next(Int, Tape) };
+type Output { node: Status = Status::Truncated; }
+type Status = enum {
+    Truncated, EndBlock, Match(Int), Reserved, Full, Byte(Int, Output)
+};
+
+fn join(p: Int, x: Int) -> Int { return (p << 1) | (x & 1); }
+fn read(xs: Tape, bits: Int, p: Int) -> Output {
+    return match xs.node {
+        Bit::End -> Output { node: Status::Truncated },
+        Bit::Next(x, rest) -> if bits == 6 {
+            if join(p, x) < 24 {
+                if join(p, x) == 0 { Output { node: Status::EndBlock } }
+                else { Output { node: Status::Match(256 + join(p, x)) } }
+            } else { read(rest, 7, join(p, x)) }
+        } else { if bits == 7 {
+            if join(p, x) < 192 {
+                Output { node: Status::Byte(join(p, x) - 48, read(rest, 0, 0)) }
+            } else { if join(p, x) < 198 {
+                Output { node: Status::Match(88 + join(p, x)) }
+            } else { if join(p, x) < 200 {
+                Output { node: Status::Reserved }
+            } else { read(rest, 8, join(p, x)) } } }
+        } else { if bits == 8 {
+            Output { node: Status::Byte(join(p, x) - 256, read(rest, 0, 0)) }
+        } else { read(rest, bits + 1, join(p, x)) } } },
+    };
+}
+
+fn limit(xs: Output, n: Int) -> Output {
+    return match xs.node {
+        Status::Truncated -> Output { node: Status::Truncated },
+        Status::EndBlock -> Output { node: Status::EndBlock },
+        Status::Reserved -> Output { node: Status::Reserved },
+        Status::Match(s) -> Output { node: Status::Match(s) },
+        Status::Full -> Output { node: Status::Full },
+        Status::Byte(b, rest) -> if n == 0 { Output { node: Status::Full } }
+        else { Output { node: Status::Byte(b, limit(rest, n - 1)) } },
+    };
+}
+fn expected(xs: Tape, n: Int) -> Output { return limit(read(xs, 0, 0), n); }
+
+// Fold the capacity test into decoding, and insert each new bit by
+// toggling the low position cleared by the shift.
+fn insert(p: Int, x: Int) -> Int { return (x & 1) ^ (p << 1); }
+fn scan(xs: Tape, n: Int, bits: Int, p: Int) -> Output {
+    return match xs.node {
+        Bit::End -> Output { node: Status::Truncated },
+        Bit::Next(x, rest) -> if bits == 6 {
+            if insert(p, x) < 24 {
+                if insert(p, x) == 0 { Output { node: Status::EndBlock } }
+                else { Output { node: Status::Match(256 + insert(p, x)) } }
+            } else { scan(rest, n, 7, insert(p, x)) }
+        } else { if bits == 7 {
+            if insert(p, x) < 192 {
+                if n == 0 { Output { node: Status::Full } }
+                else { Output { node: Status::Byte(insert(p, x) - 48, scan(rest, n - 1, 0, 0)) } }
+            } else { if insert(p, x) < 198 {
+                Output { node: Status::Match(88 + insert(p, x)) }
+            } else { if insert(p, x) < 200 {
+                Output { node: Status::Reserved }
+            } else { scan(rest, n, 8, insert(p, x)) } } }
+        } else { if bits == 8 {
+            if n == 0 { Output { node: Status::Full } }
+            else { Output { node: Status::Byte(insert(p, x) - 256, scan(rest, n - 1, 0, 0)) } }
+        } else { scan(rest, n, bits + 1, insert(p, x)) } } },
+    };
+}
+fn run(xs: Tape, n: Int) -> Output { return scan(xs, n, 0, 0); }
+group decoders = { run };
+claims {
+    bounded: require refines(all decoders, expected);
+}
+
+fn bit(x: Int, xs: Tape) -> Tape { return Tape { node: Bit::Next(x, xs) }; }
+fn seven(x: Int, xs: Tape) -> Tape {
+    return bit(x >> 6, bit(x >> 5, bit(x >> 4, bit(x >> 3,
+        bit(x >> 2, bit(x >> 1, bit(x, xs)))))));
+}
+fn eight(x: Int, xs: Tape) -> Tape { return bit(x >> 7, seven(x, xs)); }
+fn nine(x: Int, xs: Tape) -> Tape { return bit(x >> 8, eight(x, xs)); }
+fn number(xs: Output) -> Int {
+    return match xs.node {
+        Status::Truncated -> 300,
+        Status::EndBlock -> 0,
+        Status::Reserved -> 301,
+        Status::Match(s) -> s,
+        Status::Full -> 302,
+        Status::Byte(b, rest) -> b + 1000 * number(rest),
+    };
+}
+fn main() {
+    let end = Tape { };
+    let stop = seven(0, end);
+    let stream = eight(191, nine(400, stop));
+    std::test::assert(number(run(stream, 2)) == 144143, "unaligned literals");
+    std::test::assert(number(run(stream, 1)) == 302143, "prefix full");
+    std::test::assert(number(run(eight(200, end), 1)) == 300, "short nine-bit code");
+    std::test::assert(number(run(eight(199, end), 0)) == 301, "reserved before full");
+    std::test::assert(number(run(seven(1, end), 0)) == 257, "length follows");
+    std::test::assert(number(run(eight(197, end), 0)) == 285, "last length");
+}

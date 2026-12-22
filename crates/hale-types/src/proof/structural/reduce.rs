@@ -274,28 +274,31 @@ fn equal(x: &Value, y: &Value, laws: &mut Vec<BitLaw>) -> bool {
             && xs.len() == ys.len()
             && xs.iter().zip(ys).all(|(a, b)| equal(a, b, laws));
     }
+    if let (Apply(f, xs), Apply(g, ys)) = (x, y) {
+        // Two residual calls must name the same resolved function.
+        // Compare every argument, including updated cursors.
+        return f == g && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| equal(a, b, laws));
+    }
+    if bit_law(x, y, false, laws) {
+        return true;
+    }
     match (x, y) {
+        (Binary(op, a, b), Binary(other, c, d)) => {
+            op == other && equal(a, c, laws) && equal(b, d, laws)
+        }
         (Branch(op, a, left, right), Branch(other, b, yes, no)) => {
-            if bit_law(x, y, false, laws) {
-                return true;
-            }
-            return op == other
+            op == other
                 && equal(&a[0], &b[0], laws)
                 && equal(&a[1], &b[1], laws)
                 && equal(left, yes, laws)
-                && equal(right, no, laws);
+                && equal(right, no, laws)
         }
         // A guard known true for every assignment can be removed.
         // Prove the comparison in the same environment as its branch.
-        (Branch(Compare::Eq, a, yes, no), _) if !bit_law(x, y, false, laws) => {
-            return selected(a, yes, no, y, laws)
-        }
-        (_, Branch(Compare::Eq, b, yes, no)) if !bit_law(x, y, false, laws) => {
-            return selected(b, yes, no, x, laws)
-        }
-        _ => {}
+        (Branch(Compare::Eq, a, yes, no), _) => selected(a, yes, no, y, laws),
+        (_, Branch(Compare::Eq, b, yes, no)) => selected(b, yes, no, x, laws),
+        _ => false,
     }
-    bit_law(x, y, false, laws)
 }
 
 fn selected(

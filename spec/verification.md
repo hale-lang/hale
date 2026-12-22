@@ -2131,6 +2131,18 @@ guards. Replay proves the equality over the original typed expressions
 before using it to rewrite an induction case. The bound on table size
 does not restrict recursion depth or the length of a stream.
 
+The recursive comparison may use congruence for the same resolved
+callee on pointwise equal arguments. In particular, the accumulator
+passed through a recursive call can use an equivalent bit expression.
+Each such equality needs its own proof. The rule never infers equal
+behavior from matching signatures or common claims.
+`tests/lean/verification/literal_run.hl` compares a scalar fixed-code
+literal reader followed by a limit with a fused reader for arbitrary
+sequences of wire bits. The result is the literal prefix followed by
+truncation, end of block, a length symbol, rejection of a reserved code
+or buffer exhaustion. It assumes the initial cursor is at a code
+boundary and stops before length extensions and distances.
+
 Structural returns have a separate execution projection.
 `HaleIR.Structural.Code` uses the resolved typed requests in this
 claim's dependency closure. A request carries actual argument values.
