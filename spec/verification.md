@@ -2191,6 +2191,36 @@ The projection of the signature, actual expressions, calls and range
 iterations from checked syntax remains trusted. The runtime must bind
 the views, byte decoder and permissions to actual allocations.
 
+When a proved array contract uses an exact signed comparison of the
+entire returned difference, `transfer_C_M` exposes the two operands as
+`HaleIR.Expr` terms over the same input slots. It proves their signed
+integer difference lies in the discovered inclusive interval. This
+theorem cannot be obtained from two separate claims about the outputs.
+A difference nested in another expression is insufficient.
+
+`HaleIR.Buffer.Transfer` gives two independent composition rules.
+For a returned word, a signed interval on the right operand minus the
+reported result adds to the source interval on left minus right.
+A failed outcome has a reason and gives no numeric guarantee.
+For a call with a byte write footprint excluding the input allocations,
+the layout establishes preservation of all declared input bytes and
+equality of the input environments even on failure. Scratch and output
+bytes may have changed. The preservation rule needs no value contract.
+Even after a failed call, rerunning the right operand in post-call memory
+returns a value within the original interval relative to the pre-call
+reference. This fallback theorem requires only layout and preservation.
+The value rule needs no write permission. `Store` discharges the frame
+premise for a single word destination with a valid output index, a
+private live slot, an allocation distinct from each input, permission
+and a write bound on its eight bytes. The host must identify any
+externally returned result with its actual observation, such as
+`Output.word` decoded after the call.
+
+`MANIFEST.json.external_transfers` records the source interval,
+the conditional result and preservation assumptions and the absence
+of a failure value guarantee. Ingestion audits the roots without
+crediting an external implementation or target binding.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

@@ -3233,6 +3233,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut has_refinement = method_programs;
     let mut has_bits = false;
     let mut has_interval = false;
+    let mut transfers = Vec::new();
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
     for row in &law_rows {
@@ -3265,7 +3266,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
+                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
+                    transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
                         provenance: row.provenance.clone(), runs: None });
@@ -3907,6 +3909,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !transfers.is_empty() {
+        extra.push_str(&format!("  \"external_transfers\": {},\n", serde_json::Value::Array(transfers)));
     }
     if !buffers.is_empty() {
         extra.push_str(&format!("  \"buffers\": {},\n", serde_json::Value::Array(buffers)));

@@ -304,6 +304,32 @@ A change to the arithmetic bound can break the result claim while the
 load proofs still replay. A data-dependent subscript needs further
 evidence and leaves the affected function open.
 
+## Checking an external computation
+
+```sh
+hale verify tests/lean/verification/weights.hl --lean weights --lean-derive --check-lean weights
+hale ingest-lean --fold-imports --package weights -o weights-audit
+```
+
+Two four-element arrays hold signed offset-binary inputs and weights.
+A loop computes a full-precision dot product. A second loop keeps the
+five high bits of each weight. A third function subtracts their actual
+results. The compiler proves the signed difference is between −3584
+and 3556. This holds for every pair of arrays. The endpoints occur
+in the sample program.
+
+The generated `transfer_1_0` gives a caller a way to substitute an
+external result. For example, if the five-bit product minus a device's
+returned result lies in [−2, 2], the eight-bit product minus that
+result lies in [−3586, 3558]. A failure has no numerical guarantee.
+The host can separately show that writes stay outside the input
+allocations, which preserves the inputs on success and failure.
+With that guarantee a fallback evaluation of the five-bit product
+after failure still meets the original [−3584, 3556] bound.
+`HaleIR.Buffer.Store` gives one way to prove this for a single output
+word. The claims do not assert that a particular device, mapping or
+language binding implements these contracts.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

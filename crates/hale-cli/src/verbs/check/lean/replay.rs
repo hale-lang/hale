@@ -187,11 +187,13 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
-    statements(rows, ordinal, 0, definitions)
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String, Vec<serde_json::Value>) {
+    statements(rows, ordinal, 0, definitions, None)
 }
 
-fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &mut String) -> (String, String) {
+fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &mut String,
+    array: Option<(usize, &hale_model::proof::Buffer)>) -> (String, String, Vec<serde_json::Value>) {
+    let mut adapters = Vec::new();
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
@@ -199,7 +201,8 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
         let (goal, tactic) = match row {
             Evidence::Buffer {function, source, post, scalar} => {
                 let member = first + rows.len() - goals.len() - 1;
-                let (goal, proof) = buffer::statement(definitions, ordinal, member, function.index(), source, post, scalar);
+                let (goal, proof, extra) = buffer::statement(definitions, ordinal, member, function.index(), source, post, scalar);
+                adapters.extend(extra);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;
@@ -237,7 +240,12 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Some(cert) = interval {
-                    proofs.push(interval::statement(definitions, ordinal, first + rows.len() - goals.len(), &vars, goal, cert));
+                    let member = first + rows.len() - goals.len();
+                    let (proof, exact) = interval::statement(definitions, ordinal, member, &vars, goal, cert);
+                    proofs.push(proof);
+                    if let Some((id, src)) = array {
+                        adapters.extend(buffer::transfer(definitions, ordinal, member, id, src, &exact));
+                    }
                     continue;
                 }
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
@@ -360,7 +368,7 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
         .reduce(|rest, p| format!("And.intro ({p}) ({rest})"))
         .unwrap();
     goals.reverse();
-    (goals.join(" ∧ "), proof)
+    (goals.join(" ∧ "), proof, adapters)
 }
 
 pub(super) fn restart(ordinal: u32, key: i64) -> String {

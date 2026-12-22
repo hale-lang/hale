@@ -136,3 +136,105 @@ fn strided_reads_follow_the_actual_index_and_callee_arguments() {
     assert_eq!(m["buffers"].as_array().unwrap().len(), 3);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn array_comparison_composes_external_error_and_write_contracts() {
+    let dir = scratch("external-buffer");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/weights.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    check(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
+    let rows = m["buffers"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows
+        .iter()
+        .all(|r| r["reads"].as_array().unwrap().len() == 8));
+    let combined = rows.iter().find(|r| r["loads"] == 16).unwrap();
+    let binding = &m["external_transfers"][0];
+    assert_eq!(binding["function"], combined["function"]);
+    assert_eq!(binding["source_error"], serde_json::json!([-3584, 3556]));
+    assert_eq!(binding["success"]["status"], "conditional");
+    assert_eq!(binding["preservation"]["status"], "conditional");
+    assert_eq!(binding["failure"], "no_value_guarantee");
+    assert_eq!(binding["fallback"]["error"], binding["source_error"]);
+    assert_eq!(
+        binding["fallback"]["requires"],
+        binding["preservation"]["requires"]
+    );
+    let pkg = dir.join("pkg");
+    let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    assert!(proof.contains("theorem transfer_1_0 : HaleIR.Buffer.Transfer"));
+    if let Some(lake) = lake() {
+        // Corrupt only the advertised integer guarantee. The source
+        // result proof remains unchanged.
+        let bad = proof.replacen("(-3584) (3556) :=", "(-3584) (3555) :=", 1);
+        assert_ne!(proof, bad);
+        fs::write(pkg.join("Narrower.lean"), bad).unwrap();
+        let result = std::process::Command::new(&lake)
+            .args(["env", "lean", "Narrower.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            !result.status.success(),
+            "weaker evidence replayed against a stricter claim"
+        );
+        let control = include_str!("../../../../../tests/lean/verification/external.lean");
+        fs::write(pkg.join("Controls.lean"), control).unwrap();
+        let result = std::process::Command::new(&lake)
+            .args(["env", "lean", "Controls.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+    let opaque = src.replace(
+        "return reference(xs, weights)",
+        "println(xs[0]); return reference(xs, weights)",
+    );
+    let open = package(&dir, &opaque, false);
+    assert_eq!(open["not_emitted"][0]["verdict"], "uncertified");
+    assert_eq!(open["term_proofs"], serde_json::json!([0]));
+    assert_eq!(open["buffers"].as_array().unwrap().len(), 2);
+    assert!(open.get("external_transfers").is_none());
+    for (from, to) in [
+        ("<= 3556", "<= 3555"),
+        ("signed5(weights[i])", "signed5(weights[0])"),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(bad, src);
+        let m = package(&dir, &bad, false);
+        assert_eq!(m["term_proofs"], serde_json::json!([0]));
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        assert!(m.get("external_transfers").is_none());
+        assert_eq!(m["buffers"].as_array().unwrap().len(), 3);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_sparse_sensor_drift_uses_the_same_transfer_rule() {
+    let dir = scratch("external-drift");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/drift.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    let binding = &m["external_transfers"][0];
+    assert_eq!(binding["source_error"], serde_json::json!([-84, 231]));
+    assert_eq!(binding["theorem"], "transfer_0_0");
+    assert_eq!(
+        m["buffers"][0]["reads"],
+        serde_json::json!([[0, 2], [0, 0]])
+    );
+    check(&dir);
+    let shifted = src.replace("retained(samples);", "retained(samples) + 1;");
+    let relaxed = shifted.replace("< 232", "< 233");
+    let m = package(&dir, &relaxed, true);
+    assert!(
+        m.get("external_transfers").is_none(),
+        "nested residual escaped its context"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

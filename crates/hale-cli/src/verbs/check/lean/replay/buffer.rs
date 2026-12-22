@@ -52,6 +52,9 @@ pub(in crate::verbs::check::lean) fn shapes(
     out.push_str(include_str!(
         "../../../../../../../lean/Verification/Buffer.lean"
     ));
+    out.push_str(include_str!(
+        "../../../../../../../lean/Verification/External.lean"
+    ));
     let mut rows = Vec::new();
     for (id, b) in sources {
         let widths = b
@@ -96,8 +99,14 @@ pub(super) fn statement(
     src: &Buffer,
     post: &Condition<usize>,
     scalar: &Evidence<'_>,
-) -> (String, String) {
-    let (goal, proof) = super::statements(std::slice::from_ref(scalar), ordinal, member, out);
+) -> (String, String, Vec<Value>) {
+    let (goal, proof, adapters) = super::statements(
+        std::slice::from_ref(scalar),
+        ordinal,
+        member,
+        out,
+        Some((id, src)),
+    );
     let name = format!("compute_{ordinal}_{member}");
     let e = word(&src.value);
     let pred = condition(post, None);
@@ -114,5 +123,45 @@ pub(super) fn statement(
         format!(
             "HaleIR.Buffer.ensures bounds_{id} (by intro ρ; have h : {goal} := ({proof}); exact h{args})"
         ),
+        adapters,
     )
+}
+
+pub(super) fn transfer(
+    out: &mut String,
+    ordinal: u32,
+    member: usize,
+    id: usize,
+    src: &Buffer,
+    deltas: &[super::interval::Delta<'_>],
+) -> Option<Value> {
+    use hale_model::proof::Term;
+    // Only the comparison of the complete returned operands has
+    // this meaning. A tightened bound buried inside a larger term
+    // does not describe the return value.
+    let Term::Sub(reference, approx) = &src.value else {
+        return None;
+    };
+    let delta = deltas.iter().find(|d| d.term == &src.value)?;
+    let (name, lo, hi) = (&delta.name, delta.lo, delta.hi);
+    let (left, right) = (word(reference), word(approx));
+    let actual = (0..src.reads.len())
+        .map(|j| format!(" (ρ ⟨{j}, by decide⟩)"))
+        .collect::<String>();
+    let root = format!("transfer_{ordinal}_{member}");
+    writeln!(
+        out,
+        "
+theorem {root} : HaleIR.Buffer.Transfer shape_{id} {left} {right} ({lo}) ({hi}) :=
+  HaleIR.Buffer.compose bounds_{id} (fun ρ => ({name}{actual}).2.2)"
+    )
+    .unwrap();
+    Some(json!({
+        "ordinal":ordinal, "member":member, "function":id, "theorem":root,
+        "source_error":[lo,hi], "source":"proved",
+        "success":{"status":"conditional", "requires":["signed_error_relative_to_right_operand"]},
+        "preservation":{"status":"conditional", "requires":["layout","writes_exclude_input_allocations"]},
+        "failure":"no_value_guarantee",
+        "fallback":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"],"error":[lo,hi]}
+    }))
 }

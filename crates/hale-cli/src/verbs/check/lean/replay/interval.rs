@@ -45,14 +45,21 @@ fn exact(left: &Bound, right: &Bound, tight: &Bound) -> String {
     )
 }
 
-struct Output<'a> {
-    definitions: &'a mut String,
-    prefix: String,
-    vars: &'a str,
-    emitted: Vec<(&'a Term, String)>,
+pub(super) struct Delta<'a> {
+    pub term: &'a Term,
+    pub name: String,
+    pub lo: i64,
+    pub hi: i64,
 }
 
-impl<'a> Output<'a> {
+struct Output<'a, 'w> {
+    definitions: &'w mut String,
+    prefix: String,
+    vars: &'w str,
+    emitted: Vec<Delta<'a>>,
+}
+
+impl<'a> Output<'a, '_> {
     // Give consumers the integer comparison as well as the word claim.
     // Reuse a shared difference for the two sides of a range contract.
     fn endpoint(&mut self, t: &'a Term, b: &Bound) -> String {
@@ -60,7 +67,7 @@ impl<'a> Output<'a> {
             return derive(b);
         };
         let vars = self.vars;
-        if let Some((_, id)) = self.emitted.iter().find(|(u, _)| *u == t) {
+        if let Some(Delta { name: id, .. }) = self.emitted.iter().find(|d| d.term == t) {
             return format!("({id} {vars}).1");
         }
         let id = format!("{}_{}", self.prefix, self.emitted.len());
@@ -75,7 +82,12 @@ impl<'a> Output<'a> {
         let proof = exact(left, right, tight);
         writeln!(self.definitions, "\ntheorem {id}{binder} :\n    HaleIR.Range.Between ({x} - {y}) ({lo}) ({hi}) ∧\n    ({x} - {y}).toInt = {delta} ∧\n    ({lo} : Int) ≤ {delta} ∧ {delta} ≤ ({hi} : Int) :=\n  {proof}\n").unwrap();
         let application = format!("({id} {vars}).1");
-        self.emitted.push((t, id));
+        self.emitted.push(Delta {
+            term: t,
+            name: id,
+            lo,
+            hi,
+        });
         application
     }
 
@@ -109,14 +121,14 @@ impl<'a> Output<'a> {
     }
 }
 
-pub(super) fn statement(
+pub(super) fn statement<'a>(
     definitions: &mut String,
     ordinal: u32,
     member: usize,
     vars: &str,
-    goal: &Condition<usize>,
+    goal: &'a Condition<usize>,
     c: &Certificate,
-) -> String {
+) -> (String, Vec<Delta<'a>>) {
     let mut out = Output {
         definitions,
         prefix: format!("signed_{ordinal}_{member}"),
@@ -124,9 +136,10 @@ pub(super) fn statement(
         emitted: Vec::new(),
     };
     let proof = out.prove(goal, c);
-    if vars.is_empty() {
+    let theorem = if vars.is_empty() {
         proof
     } else {
         format!("fun {vars} => {proof}")
-    }
+    };
+    (theorem, out.emitted)
 }

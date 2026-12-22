@@ -123,6 +123,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("external_transfers").is_some() {
+        for row in rows(m, "external_transfers")? {
+            let id = ordinal(row)?;
+            let function = row["function"].as_u64().ok_or("invalid transfer function")?;
+            let member = row["member"].as_u64().ok_or("invalid transfer member")?;
+            let name = theorem(row, "theorem")?;
+            if !claims.get(&id).is_some_and(|c| !c["model"].is_null())
+                || !roots.contains(format!("bounds_{function}").as_str())
+                || name != format!("transfer_{id}_{member}")
+                || !roots.insert(name) {
+                return Err(format!("invalid transfer root for claim {id}"));
+            }
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {
@@ -315,6 +329,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
+        "buffers":m["buffers"],"external_transfers":m["external_transfers"],
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
@@ -425,6 +440,27 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn array_safety_and_transfer_are_independent_of_target_evidence() {
+        let mut m = json!({
+            "theorems":[{"ordinal":2, "theorem":"c_2"}], "not_emitted": [],
+            "buffers":[{"function":7, "theorem":"bounds_7"}],
+            "external_transfers":[{"ordinal":2, "member":1, "function":7,
+                "theorem":"transfer_2_1", "success":{"status":"conditional"}}]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["bounds_7", "c_2", "transfer_2_1"]));
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["external_transfers"], m["external_transfers"]);
+        for key in ["ordinal", "member", "function"] {
+            let mut wrong = m.clone();
+            wrong["external_transfers"][0][key] = json!(9);
+            assert!(inventory(&wrong).is_err());
+        }
+        m["buffers"] = json!([]);
+        assert!(inventory(&m).is_err());
+    }
 
     #[test]
     fn method_proofs_and_refutations_are_roots_but_never_claim_ordinals() {

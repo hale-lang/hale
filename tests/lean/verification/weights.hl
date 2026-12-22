@@ -1,0 +1,41 @@
+// A signed offset-binary activation and weight vector.
+// Each implementation takes the same two immutable buffers.
+fn signed8(x: Int) -> Int { return (x & 255) - 128; }
+fn signed5(x: Int) -> Int { return (x & 248) - 128; }
+
+fn reference(xs: [Int; 4], weights: [Int; 4]) -> Int {
+    let mut sum = 0;
+    for i in 0..4 {
+        sum += signed8(xs[i]) * signed8(weights[i]);
+    }
+    return sum;
+}
+
+fn packed(xs: [Int; 4], weights: [Int; 4]) -> Int {
+    let mut sum = 0;
+    for i in 0..4 {
+        sum += signed8(xs[i]) * signed5(weights[i]);
+    }
+    return sum;
+}
+
+fn residual(xs: [Int; 4], weights: [Int; 4]) -> Int {
+    return reference(xs, weights) - packed(xs, weights);
+}
+
+group kernels = { reference, packed };
+group errors = { residual };
+claims {
+    width: require ensures(all kernels, result >= -65024 && result <= 65536);
+    precision: require ensures(all errors, result >= -3584 && result <= 3556);
+}
+
+fn main() {
+    let zeros = [0, 0, 0, 0];
+    let high = [255, 255, 255, 255];
+    std::test::assert(reference(zeros, zeros) == 65536, "largest result");
+    std::test::assert(packed(high, zeros) == -65024, "smallest result");
+    std::test::assert(residual(high, high) == 3556, "largest difference");
+    std::test::assert(residual(zeros, [7, 7, 7, 7]) == -3584, "smallest difference");
+    std::test::assert(high[3] == 255 && zeros[2] == 0, "preserved");
+}
