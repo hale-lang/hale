@@ -1,0 +1,70 @@
+//! First-order, total constructor equations over signed words and
+//! inductive payloads. A rejected equation affects only its callers.
+use std::collections::BTreeMap;
+
+/// Input, result or pattern-slot type in a checked equation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sort {
+    Word,
+    Data(usize),
+}
+
+/// A single-field wrapper with an exhaustive tagged payload.
+#[derive(Clone, Debug)]
+pub struct Family {
+    /// Canonical record type.
+    pub record: String,
+    /// Canonical field containing the tag and payload.
+    pub field: String,
+    /// Enumeration declaration supplying the constructors.
+    pub tags: String,
+    /// Constructor names and field types, in declaration order.
+    pub variants: Vec<(String, Vec<Sort>)>,
+}
+
+/// Binary word instructions use the scalar IR's wrapping semantics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+}
+
+/// Parameters have the first slots, then the bound payload fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Slot(usize),
+    Lit(i64),
+    Binary(Op, Box<Value>, Box<Value>),
+    Construct(usize, usize, Vec<Value>),
+    Apply(usize, Vec<Value>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Equations {
+    Return(Value),
+    /// Exactly one arm per constructor of input zero, in tag order.
+    Cases(Vec<Value>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Function {
+    /// Canonical name of the resolved free function.
+    pub name: String,
+    /// Positional argument types.
+    pub inputs: Vec<Sort>,
+    /// Successful return type.
+    pub result: Sort,
+    /// Full typed definition, or the unsupported projection reason.
+    pub equations: Result<Equations, &'static str>,
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct Program {
+    /// Self-recursive or nonrecursive wrapper types.
+    pub families: Vec<Family>,
+    /// Canonical declaration names mapped to function indices.
+    pub symbols: BTreeMap<String, usize>,
+    /// Calls index this table even in a partially supported program.
+    pub functions: Vec<Function>,
+}

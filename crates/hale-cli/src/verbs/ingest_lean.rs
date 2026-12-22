@@ -169,12 +169,7 @@ fn sha(data: &[u8]) -> String {
         .collect()
 }
 
-fn project(
-    input: &str,
-    roots: &[&str],
-    mode: &str,
-    fold: bool,
-) -> Result<(String, serde_json::Value), String> {
+fn declarations(input: &str) -> Result<BTreeMap<String, Decl>, String> {
     let mut rows = BTreeMap::new();
     for (line, raw) in input.lines().enumerate() {
         if raw.trim().is_empty() {
@@ -192,6 +187,16 @@ fn project(
             return Err(format!("duplicate declaration at row {}", line + 1));
         }
     }
+    Ok(rows)
+}
+
+fn project(
+    input: &str,
+    rows: &BTreeMap<String, Decl>,
+    roots: &[&str],
+    mode: &str,
+    fold: bool,
+) -> Result<(String, serde_json::Value), String> {
     let root = *roots.first().ok_or("empty proof selection")?;
     for &root in roots {
         let start = rows
@@ -365,11 +370,11 @@ fn ingest(args: &[String]) -> Result<(), String> {
             return Err("failed to read the compiled Lean environment".into());
         }
         let dump = fs::read_to_string(dest).map_err(ioerr)?;
-        let (src, coverage) = project(&dump, &[root], mode, fold)?;
+        let (src, coverage) = project(&dump, &declarations(&dump)?, &[root], mode, fold)?;
         (None, src, coverage)
     } else {
         let dump = fs::read_to_string(input).map_err(ioerr)?;
-        let (src, coverage) = project(&dump, &[root], mode, fold)?;
+        let (src, coverage) = project(&dump, &declarations(&dump)?, &[root], mode, fold)?;
         fs::create_dir(path).map_err(ioerr)?;
         (Some(dump), src, coverage)
     };
