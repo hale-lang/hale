@@ -3260,9 +3260,10 @@ handler's rules:
   never reaches the return. The root panic is called nowhere else.
 * Every other call resolves to an arena routine, the observer note,
   the runtime's stop routine or the receiver's reclaim routine.
-* No path meets an instruction outside the interpreter's set, and each
-  return finds the stack pointer and the callee-saved registers as at
-  entry: RBX, RBP and R12 to R15 on x86-64, X19 to X30 on ARM64.
+* No path meets an instruction outside the interpreter's set or a
+  branch out of the function's window, and each return finds the stack
+  pointer and the callee-saved registers as at entry: RBX, RBP and R12
+  to R15 on x86-64, X19 to X30 on ARM64.
 
 No fixed byte sequence is compared, so the proof does not depend on
 the target CPU's instruction scheduling. The tested tunings are

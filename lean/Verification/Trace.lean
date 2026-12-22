@@ -70,6 +70,10 @@ def signed (n bits : Nat) : Int :=
 def le32 (code : List Nat) (p : Nat) : Option Nat := do
   return (← code[p]?) + 256 * (← code[p+1]?) + 65536 * (← code[p+2]?) + 16777216 * (← code[p+3]?)
 
+/-- A branch target has to lie in the function's window. -/
+def inside (code : List Nat) (t : Int) : Option Nat :=
+  if 0 ≤ t && t < code.length then some t.toNat else none
+
 inductive Operand where
   | reg (r : Nat)
   | mem (address : Term)
@@ -188,10 +192,10 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     return .emit e (pc+5)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if b0 == 0xeb then
-    return .go ((pc + 2 : Nat) + signed (← code[pc+1]?) 8).toNat s
+    return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
   if b0 == 0x74 || b0 == 0x75 then
     let c ← s.flags
-    let target := ((pc + 2 : Nat) + signed (← code[pc+1]?) 8).toNat
+    let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
     return if b0 == 0x74 then .fork c target (pc+2) s else .fork c (pc+2) target s
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
   let p := if rex == 0 then pc else pc+1
@@ -239,9 +243,12 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let imm ← code[next]?
     let bytes := if wide then 8 else 4
     match operand, reg % 8 with
-    | .mem a, 7 => return ← s.probe a bytes imm (next+1)
+    | .mem a, 7 =>
+      -- CMP sign-extends imm8. Only a non-negative literal is read.
+      guard (imm < 128)
+      return ← s.probe a bytes imm (next+1)
     | .reg r, 7 =>
-      guard (r != 4)
+      guard (r != 4 && imm < 128)
       return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm⟩}
     | .reg 4, 5 =>
       guard (wide && imm < 128 && imm % 8 == 0)
@@ -309,11 +316,11 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     return .emit e (pc+4)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if w >>> 26 == 0x05 then
-    return .go ((pc : Int) + 4 * signed (w % 2^26) 26).toNat s
+    return .go (← inside code ((pc : Int) + 4 * signed (w % 2^26) 26)) s
   if w &&& 0xff000010 == 0x54000000 then
     -- B.EQ and B.NE on the recorded comparison.
     let c ← s.flags
-    let target := ((pc : Int) + 4 * field w 5 19).toNat
+    let target ← inside code ((pc : Int) + 4 * field w 5 19)
     match w % 16 with
     | 0 => return .fork c target (pc+4) s
     | 1 => return .fork c (pc+4) target s
@@ -322,7 +329,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     -- CBZ and CBNZ compare a register with zero.
     guard (rd != 31)
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
-    let target := ((pc : Int) + 4 * field w 5 19).toNat
+    let target ← inside code ((pc : Int) + 4 * field w 5 19)
     return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
   if w &&& 0x7fc0001f == 0x7100001f then
     -- CMP Rn,#imm12.

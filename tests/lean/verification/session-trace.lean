@@ -75,6 +75,15 @@ example : sessionSysV wrapperBase linked 32 8 7 (patch wrapper 84 [1]) = none :=
   decide +kernel
 -- The retired word at another offset.
 example : sessionSysV wrapperBase linked 40 8 7 wrapper = none := by decide +kernel
+-- A jump to before the function leaves the window. It is not read as
+-- a jump to the first instruction.
+example : leaves (decodeSysV wrapperBase linked (patch wrapper 36 [0xeb,0x80])) = (0,0,1) := by
+  decide +kernel
+example : sessionSysV wrapperBase linked 32 8 7 (patch wrapper 36 [0xeb,0x80]) = none := by
+  decide +kernel
+-- A compare with a negative imm8 is not read as a compare with the byte.
+example : sessionSysV wrapperBase linked 32 8 7 (patch wrapper 35 [0xff]) = none := by
+  decide +kernel
 
 -- The same wrapper linked for macOS ARM64.
 private def armBase := 4294972404
@@ -116,6 +125,10 @@ example : sessionARM armBase armLinked 32 8 7 (armPatch 52 0xd503201f) = none :=
 example : sessionARM armBase armLinked 32 16 7 armWrapper = none := by decide +kernel
 -- A wrapper that just returns.
 example : sessionARM armBase armLinked 32 8 7 (word 0xd65f03c0) = none := by decide +kernel
+-- A branch to before the function leaves the window.
+example : leaves (decodeARM armBase armLinked (armPatch 0 0x17ffffff)) = (0,0,1) := by
+  decide +kernel
+example : sessionARM armBase armLinked 32 8 7 (armPatch 0 0x17ffffff) = none := by decide +kernel
 -- Skips the publication even when the marker is unset: B.EQ becomes B.
 example : sessionARM armBase armLinked 32 8 7 (armPatch 14 0x14000017) = none := by
   decide +kernel
