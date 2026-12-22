@@ -2500,6 +2500,75 @@ the theorem's line in `Proofs.lean`, and the row's provenance (source
 path, byte span, line and column), which is how a refusal is reported
 at the claim. `files` carries a SHA-256 per emitted file but itself.
 
+### Translating Lean declarations
+
+`hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY`
+imports named declarations from a trusted, built Lake project in the
+current directory. It runs project code. Root order is immaterial.
+Duplicate, missing or noncanonical names fail extraction. The dependency
+audit, supplied JSONL and package modes are separate.
+
+`Expressions.lean` reads the imported kernel environment. Each row of
+`expressions.jsonl` (schema 1) identifies the declaration and its module,
+Lean version and revision, kind, safety, universe parameters, root status,
+type and definition value when present. Its postorder expression graph
+retains applications, binder names, kinds and domains, de Bruijn indices,
+lets, projections, universe levels, literals and structured name components.
+Metadata annotations and theorem proofs are omitted. The extractor also
+follows up to 512 safe monomorphic word helper definitions across imported
+modules. Other dependencies remain named references.
+
+`main.hl` is one ordinary seed. The translation uses the application
+model's word terms, conditions and formulas. It expands pure first-order
+calls and lets, then emits exported functions and named `require ensures`
+claims. The singleton subject is a total nullary function. Its unused
+return value adds no variable or precondition to the statement. The
+translator checks the generated source again through the ordinary
+frontend, matching function parameters and terms, claim subjects,
+binders and formulas. It never asks the proof search to accept a claim
+on the strength of a source theorem.
+
+* Each `Int64`, `UInt64` or `BitVec 64` value uses the same 64 bits in
+  Hale `Int`. Supported word operations include literals through 64 bits,
+  sign negation, addition, subtraction, multiplication, bit-preserving
+  conversions, equality and disequality. Signed comparisons also accept
+  explicit signed views of words. Unsigned order and arbitrary-precision
+  arithmetic stay unsupported.
+* Theorem parameters of type `Bool` decode a word as true exactly when
+  it equals one. The correspondence file uses the checked surjectivity of
+  this representation, including a preimage of false. Boolean expressions
+  support and, or, not and equality to a Boolean literal.
+* Outer word quantifiers, nondependent hypotheses, negation, conjunction,
+  disjunction and biconditionals lower to ordinary claims. Proof binders
+  still shift variable indices. Using proof values in computations,
+  higher-order arguments, polymorphic inputs, recursion outside the
+  expansion budget and opaque definitions cannot earn correspondence.
+  The translator allows at most 32 parameters and 120 expanded term nodes.
+* `HaleTranslationWords.lean` replays the same expressions used by
+  ordinary proof packages. It is compiled before importing the source
+  module, so local arithmetic instances cannot redefine the target.
+  `Correspondence.lean` checks pointwise word equality with the original
+  function or equivalence to the actual kernel type of the original
+  theorem. This checks the translation under the declared representations.
+  The compiled module, toolchain, extractor and frontend projection remain
+  trusted. Neither source proof integrity nor linked execution follows.
+
+`coverage.json` distinguishes explicitly selected roots from helpers.
+Each row gives either a translated symbol with parameter positions, names
+and type mappings, or an unsupported reason and no symbol. Unsupported
+roots contribute to the denominator even when nothing translates. A
+symbol is `lean_d_` followed by the lowercase hex of the UTF-8 canonical
+name. Parameter `pN` is local to that declaration and zero-based position.
+The mapping is stable when roots move or unrelated declarations are added.
+Names that cannot be rendered unambiguously remain unsupported.
+
+`hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]`
+regenerates the selection in a fresh directory, runs the same checks and
+compares all six files byte for byte. It does not execute supplied replay
+files. Run this in the original trusted project. A successful check
+preserves the unsupported rows and says nothing about whether Hale's
+ordinary verifier can establish the emitted claims.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
