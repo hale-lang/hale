@@ -243,6 +243,43 @@ example : update 7 [] one
 example : program 7 [] one [6]
     (.step pointer (.step (.store (.read 0) 8 (.plus (.arg 7) 8)) .ret)) = none := by decide
 
+/-! The readers on a few instructions written out by hand. -/
+
+private def words (ws : List Nat) : List Nat :=
+  ws.flatMap fun w => [w % 256, w / 256 % 256, w / 65536 % 256, w / 16777216]
+private def stores : Tree → List (Term × Term)
+  | .step (.store a _ v) rest => (a, v) :: stores rest
+  | .step _ rest => stores rest
+  | _ => []
+private def ends : Tree → Nat × Nat
+  | .step _ rest => ends rest
+  | .branch _ a b => ((ends a).1 + (ends b).1, (ends a).2 + (ends b).2)
+  | .ret => (1, 0)
+  | _ => (0, 1)
+private def bare : Runtime := ⟨0, 0, [], []⟩
+
+-- ARM64. ADD X9,X1,X2,LSL #1 then STR X9,[X0]: a register shifted left
+-- by one is that register added to itself.
+example : stores (decodeARM 0 bare (words [0x8b020429, 0xf9000009, 0xd65f03c0])) =
+    [(.arg 0, .add (.arg 1) (.add (.arg 2) (.arg 2)))] := by decide +kernel
+-- A shift by two is not read.
+example : ends (decodeARM 0 bare (words [0x8b020829, 0xf9000009, 0xd65f03c0])) = (0, 1) := by
+  decide +kernel
+-- CMP X1,X2 then CSEL X9,X1,X2,GT: the larger of the two.
+example : stores (decodeARM 0 bare (words [0xeb02003f, 0x9a82c029, 0xf9000009, 0xd65f03c0])) =
+    [(.arg 0, .pick 8 .le (.arg 1) (.arg 2) (.arg 2) (.arg 1))] := by decide +kernel
+-- x86-64. MOV RAX,[R12+8] then ADD [RAX],RSI: R12 is a base register,
+-- and an addition to a word in memory is a load and a store of it.
+example : stores (decodeSysV 0 bare [0x49, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x01, 0x30, 0xc3]) =
+    [(.read 0, .add (.read 1) (.arg 6))] := by decide +kernel
+-- CMP [RDI],RSI then CMOVG RSI,RDX and a store of RSI: the word in
+-- memory is loaded for the compare.
+example : stores (decodeSysV 0 bare
+    [0x48, 0x39, 0x37, 0x48, 0x0f, 0x4f, 0xf2, 0x48, 0x89, 0x37, 0xc3]) =
+    [(.arg 7, .pick 8 .le (.read 0) (.arg 6) (.arg 6) (.arg 2))] := by decide +kernel
+-- IMUL RSI,RDX is not read.
+example : ends (decodeSysV 0 bare [0x48, 0x0f, 0xaf, 0xf2, 0xc3]) = (0, 1) := by decide +kernel
+
 -- The premises can hold. A receiver at 4096 whose pointers at 8 and 16
 -- hold 8192 and 12288: the four record words and the two pointer words
 -- share no byte.
