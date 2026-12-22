@@ -241,6 +241,9 @@ pub struct Facts {
     /// Methods asserting @idempotent, keyed by the model's resolved function id.
     /// Each projection or refusal concerns only that method.
     pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
+    /// Selected method steps outside the retry table. An unsupported
+    /// outcome can also block a functional claim independently of retry.
+    pub subjects: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type

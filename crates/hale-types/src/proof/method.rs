@@ -52,7 +52,7 @@ pub(crate) fn derive(
     }
 }
 
-fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+pub(super) fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()

@@ -8,6 +8,8 @@ mod commands;
 mod session;
 #[path = "verification/setter.rs"]
 mod setter;
+#[path = "verification/subjects.rs"]
+mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
 use super::{lake, repo, run, scratch};

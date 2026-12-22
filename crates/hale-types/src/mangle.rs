@@ -239,6 +239,8 @@ pub struct SeedBinding<'a> {
     /// makes its constitution's group vocabulary the adopting
     /// entrypoint's to declare, and binding it would break that.
     pub declares_main: bool,
+    /// Import aliases visible to group members in this seed.
+    pub aliases: &'a [String],
 }
 
 /// `mangle_with_renames` with the seed's path heads supplied by the
@@ -1020,13 +1022,17 @@ impl<'a> QualifiedRenameApplier<'a> {
                         .iter()
                         .map(|s| s.name.clone())
                         .collect();
-                    for (key, mangled) in self.renames {
-                        if key.len() == segs.len()
-                            && key.iter().zip(segs.iter()).all(|(k, p)| k == p)
+                    let span = m.segments[0].span;
+                    if let Some((_, raw)) = self.renames.iter().find(|(key,_)| key == &segs) {
+                        m.segments = vec![Ident::new(raw.clone(), span)];
+                    } else if segs.len() > 2 {
+                        // Resolve the whole path to the receiver. The last
+                        // segment belongs to that receiver's method table.
+                        if let Some((_, raw)) = self.renames.iter().find(|(key,_)|
+                            key.as_slice() == &segs[..segs.len()-1])
                         {
-                            let span = m.segments[0].span;
-                            m.segments = vec![Ident::new(mangled.clone(), span)];
-                            break;
+                            let method = m.segments.pop().unwrap();
+                            m.segments = vec![Ident::new(raw.clone(), span), method];
                         }
                     }
                 }
@@ -1791,7 +1797,13 @@ impl<'a> Mangler<'a> {
                     if m.role {
                         continue;
                     }
-                    if m.segments.len() == 1 && !m.glob {
+                    if self.mangling && !m.glob && m.segments.len() == 2
+                        && !self.seed.aliases.contains(&m.segments[0].name)
+                    {
+                        // A local Owner::method binds the receiver in this
+                        // seed. Keep an absent owner absent across imports.
+                        self.rewrite_claim_decl(&mut m.segments[0].name, true);
+                    } else if m.segments.len() == 1 && !m.glob {
                         // Both a member and an exclusion name a declaration
                         // of this seed. Even `program` here names a declaration.
                         // An importer cannot supply a missing one.
