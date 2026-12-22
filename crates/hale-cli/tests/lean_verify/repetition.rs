@@ -521,6 +521,25 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
             "{result:?}"
         );
     }
+    // A wrong receipt in ordinary Hale violates only its own contract.
+    // The request and actual writes still repeat and the effect claims hold.
+    let changed_reply = source.replace("previous: prior }", "previous: prior + 1 }");
+    fs::write(dir.join("main.hl"), changed_reply).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean", "bad-reply"],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(dir.join("bad-reply/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(receipt["theorems"].as_array().unwrap().len(), 5);
+    assert_eq!(receipt["not_emitted"][0]["ordinal"], 3);
+    assert_eq!(receipt["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(receipt["term_proofs"], serde_json::json!([2, 4, 5]));
+    for name in ["Register::install", "Panel::commit", "Panel::apply"] {
+        assert_eq!(row(&receipt, name)["status"], "proved");
+    }
+
     // Recompute on the same request with a changing key. The old
     // theorem, the annotation, and the two graph claims cannot rescue it.
     let broken = source.replace("self.key = 7;", "self.key = self.key + 1;");
