@@ -1,22 +1,36 @@
 //! Check what the ordinary frontend read back from the emitted Hale.
 //! This is structural correspondence, independent of proof discovery.
-use hale_frontend::snapshot::{Config, Snapshot};
+use hale_frontend::{
+    frontend::LoadMode,
+    snapshot::{Config, Snapshot},
+    source::Overlay,
+};
 use hale_model::{
     proof::{Formula, Predicate, Term},
     ClaimIr, ClaimOrigin, EntityRef, FunctionKind, GroupSelection,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 pub(super) fn check(
     src: &str,
     functions: &BTreeMap<String, (Vec<String>, Term)>,
     claims: &BTreeMap<String, Formula>,
 ) -> Result<(), String> {
-    let program = hale_syntax::parse_source(src)
-        .map_err(|e| format!("cannot parse translated Hale: {e:?}"))?;
-    let snapshot = Snapshot::from_program(program, Default::default(), Config::check(true, false))
-        .map_err(|_| "cannot load translated Hale")?
-        .settled();
+    // Load the complete one-file seed through the production frontend.
+    // The source stays in memory until all correspondence checks pass.
+    let entry = PathBuf::from("/hale-translation/main.hl");
+    let buffers = BTreeMap::from([(entry.clone(), src.to_owned())]);
+    let snapshot = Snapshot::load(
+        &entry,
+        LoadMode::WholeSeed,
+        &Overlay::new(&buffers),
+        Config::check(true, false),
+    )
+    .map_err(|_| "cannot load translated Hale")?
+    .settled();
     let blocked = |e: &hale_frontend::snapshot::Blocked| format!("translation blocked: {e:?}");
     let entry = snapshot.demand_entry().map_err(blocked)?;
     if entry.fn_main.is_none() || entry.entry().map(|m| m.name.as_str()) != Some("LeanTranslation")
