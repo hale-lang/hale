@@ -291,6 +291,25 @@ leave block framing, payload processing and buffer capacity open.
 The change counter in `crates/hale-cli/tests/fixtures/samples/main.hl`
 uses the same reasoning with a previous value and a running count.
 
+The stored-block example adds a zlib header, payload processing and a
+four-byte Adler-32 trailer. Its two claims compare the complete returned
+sequences including the final status. The compiler discovers that the
+two running sums must agree at a block boundary. For the damaged stream
+it proves the final comparison fails by identifying an inverted bit.
+The register tape in `crates/hale-cli/tests/fixtures/readouts/main.hl`
+uses the same discovery with three shared arguments and a different bit.
+
+```sh
+hale verify tests/lean/verification/stored.hl --lean stored --lean-derive --check-lean stored
+python3 scripts/check-stored-stream.py
+```
+
+The script tests the emitted octets against the host zlib on native and
+Wasm, including a checksum wrap and a block with a nonzero high length
+byte. These are interoperability tests. The proofs quantify over every
+finite payload in the constructor model. They leave fixed and dynamic
+Huffman coding, physical buffers and target execution open.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

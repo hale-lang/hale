@@ -2034,7 +2034,7 @@ induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares
 constructors positionally. A residual bit equality uses the same
 checked observation as a scalar claim. Each distinct word slot has
-its own input. At most 32 distinct bit equalities per lemma are
+its own input. At most 32 distinct bit comparisons per lemma are
 attempted. A mismatch in a constructor, field or tail needs its own
 resolution. Checking a prefix cannot establish the whole result.
 For a pair of recursive calls with equal initial word arguments, discovery
@@ -2044,6 +2044,31 @@ passed to each child. For a test of equality or disequality the two
 programs can use opposite branches. The proof must justify agreement
 of their tests after accounting for polarity, then prove both outcomes.
 Even when both tests are false, both selected results remain observable.
+
+A composition can carry shared state at different argument positions.
+Discovery proposes a common tuple for two equal, nonoverlapping runs
+of closed arguments. Other arguments keep their initial values. Lean
+checks the specialization and requires every recursive step to produce
+the same new tuple on both sides. Matching initial values alone cannot
+discharge this obligation. There are at most 16 closed arguments in
+this search. The separate enumeration of linear contexts uses at most
+four. A signed remainder requires a positive literal divisor and uses
+`BitVec.srem`. An equality guard can be proved false by exhibiting one
+bit whose two symbolic circuits are complements for all inputs. Lean
+checks the bit position and both expressions. Syntactically different
+circuits alone do not imply a disequality.
+
+`tests/lean/verification/stored.hl` instantiates these rules for a
+zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
+of low bytes followed by a status. The writer emits one block per
+payload byte and ends with an empty final block. For arbitrary finite
+inputs the reader recovers the normalized bytes and ends successfully.
+Flipping bit zero of the last checksum byte instead yields the same
+prefix followed by a checksum error. Neither result alone proves
+interoperability. The reader also accepts multi-byte stored blocks.
+Other compression modes, dictionaries, invalid lengths, trailing input
+and premature end have explicit outcomes. These two claims leave
+those general input cases and storage capacity open.
 
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed

@@ -1,0 +1,178 @@
+// RFC 1950 framing, stored DEFLATE blocks and Adler-32. Each word
+// contributes one low byte. A result preserves the complete decoded
+// prefix and the terminal status, including late checksum failure.
+type Octets { node: Cell = Cell::End; }
+type Cell = enum { End, Next(Int, Octets) };
+type Output { node: ResultNode = ResultNode::End; }
+type ResultNode = enum {
+    End, More(Int, Output), BadHeader, Dictionary, Reserved, Compressed,
+    BadLength, Truncated, BadChecksum, Trailing
+};
+
+fn low(x: Int) -> Int { return x & 255; }
+fn high(x: Int) -> Int { return (x >> 8) & 255; }
+fn put(x: Int, xs: Octets) -> Octets { return Octets { node: Cell::Next(x, xs) }; }
+
+fn nextA(a: Int, x: Int) -> Int { return (a + low(x)) % 65521; }
+fn nextB(b: Int, a: Int, x: Int) -> Int { return (b + nextA(a, x)) % 65521; }
+
+fn trailer(a: Int, b: Int, flip: Int) -> Octets {
+    return put(
+        high(b),
+        put(
+            low(b),
+            put(
+                high(a),
+                put(if flip == 0 { low(a) } else { low(a) ^ flip }, Octets { node: Cell::End }),
+            ),
+        ),
+    );
+}
+
+// Each payload octet gets a non-final stored block. Terminate with
+// an empty final block. The reader also accepts multi-octet blocks.
+fn blocks(xs: Octets, a: Int, b: Int, flip: Int) -> Octets {
+    return match xs.node {
+        Cell::End -> put(1, put(0, put(0, put(255, put(255, trailer(a, b, flip)))))),
+        Cell::Next(x, rest) -> put(0, put(1, put(0, put(254, put(255,
+            put(low(x), blocks(rest, nextA(a, x), nextB(b, a, x), flip))))))),
+    };
+}
+fn encode(xs: Octets) -> Octets { return put(120, put(1, blocks(xs, 1, 0, 0))); }
+
+fn after(last: Int) -> Int { return if last == 1 { 8 } else { 2 }; }
+fn advance(count: Int, last: Int) -> Int {
+    return if count == 1 { after(last) } else { 7 };
+}
+fn carry(count: Int, last: Int) -> Int { return if count == 1 { 0 } else { last }; }
+
+// Phase 0 and 1 check CMF and FLG. Phase 2 starts a block. Phases
+// 3 through 6 read LEN and NLEN. Phase 7 emits the payload. Phases
+// 8 through 11 compare the big-endian checksum, then require EOF.
+fn scan(xs: Octets, phase: Int, last: Int, count: Int, a: Int, b: Int) -> Output {
+    return match xs.node {
+        Cell::End -> if phase == 12 {
+            Output { node: ResultNode::End }
+        } else { Output { node: ResultNode::Truncated } },
+        Cell::Next(x, rest) ->
+            if phase == 0 {
+                if (x & 143) == 8 { scan(rest, 1, 0, low(x), a, b) }
+                else { Output { node: ResultNode::BadHeader } }
+            } else { if phase == 1 {
+                if ((count * 256 + low(x)) % 31) != 0 { Output { node: ResultNode::BadHeader } }
+                else { if (x & 32) == 0 { scan(rest, 2, 0, 0, a, b) }
+                    else { Output { node: ResultNode::Dictionary } }
+                }
+            } else { if phase == 2 {
+                if (x & 6) == 0 { scan(rest, 3, x & 1, 0, a, b) }
+                else { if (x & 6) == 6 { Output { node: ResultNode::Reserved } }
+                    else { Output { node: ResultNode::Compressed } }
+                }
+            } else { if phase == 3 {
+                scan(rest, 4, last, low(x), a, b)
+            } else { if phase == 4 {
+                scan(rest, 5, last, count | (low(x) << 8), a, b)
+            } else { if phase == 5 {
+                if low(x) != low(~count) { Output { node: ResultNode::BadLength } }
+                else { scan(rest, 6, last, count, a, b) }
+            } else { if phase == 6 {
+                if low(x) != high(~count) { Output { node: ResultNode::BadLength } }
+                else { if count == 0 { scan(rest, after(last), 0, 0, a, b) }
+                    else { scan(rest, 7, last, count, a, b) }
+                }
+            } else { if phase == 7 {
+                Output { node: ResultNode::More(low(x), scan(rest, advance(count, last),
+                    carry(count, last), count - 1, nextA(a, x), nextB(b, a, x))) }
+            } else { if phase == 8 {
+                if low(x) == high(b) { scan(rest, 9, 0, 0, a, b) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 9 {
+                if low(x) == low(b) { scan(rest, 10, 0, 0, a, b) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 10 {
+                if low(x) == high(a) { scan(rest, 11, 0, 0, a, b) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { if phase == 11 {
+                if low(x) == low(a) { scan(rest, 12, 0, 0, a, b) }
+                else { Output { node: ResultNode::BadChecksum } }
+            } else { Output { node: ResultNode::Trailing } }
+            } } } } } } } } } } },
+    };
+}
+fn read(xs: Octets) -> Output { return scan(xs, 0, 0, 0, 1, 0); }
+
+fn normalized(xs: Octets) -> Output {
+    return match xs.node {
+        Cell::End -> Output { node: ResultNode::End },
+        Cell::Next(x, rest) -> Output { node: ResultNode::More(low(x), normalized(rest)) },
+    };
+}
+
+fn direct(xs: Octets) -> Output { return read(encode(xs)); }
+// Inject a single flipped bit into the serialized trailer. Compare
+// the entire prefix and failure status for every finite payload.
+fn corrupt(xs: Octets) -> Output {
+    return read(put(120, put(1, blocks(xs, 1, 0, 1))));
+}
+fn rejected(xs: Octets) -> Output {
+    return match xs.node {
+        Cell::End -> Output { node: ResultNode::BadChecksum },
+        Cell::Next(x, rest) -> Output { node: ResultNode::More(low(x), rejected(rest)) },
+    };
+}
+group damaged = { corrupt };
+group paths = { direct };
+claims {
+    detects: require refines(all damaged, rejected);
+    roundtrip: require refines(all paths, normalized);
+}
+
+fn status(xs: Output) -> Int {
+    return match xs.node {
+        ResultNode::End -> 0,
+        ResultNode::More(x, rest) -> status(rest),
+        ResultNode::BadHeader -> 1,
+        ResultNode::Dictionary -> 2,
+        ResultNode::Reserved -> 3,
+        ResultNode::Compressed -> 4,
+        ResultNode::BadLength -> 5,
+        ResultNode::Truncated -> 6,
+        ResultNode::BadChecksum -> 7,
+        ResultNode::Trailing -> 8,
+    };
+}
+
+fn data(xs: Output) -> Int {
+    return match xs.node {
+        ResultNode::More(x, rest) -> x + 256 * data(rest),
+        _ -> 0,
+    };
+}
+
+fn header(xs: Octets) -> Octets { return put(120, put(1, xs)); }
+fn abc(xs: Octets) -> Octets { return put(97, put(98, put(99, xs))); }
+
+fn main() {
+    let end = Octets { };
+    // The level-zero reference encoder emits a single three-byte block.
+    let check = put(2, put(77, put(1, put(39, end))));
+    let external = header(put(1, put(3, put(0, put(252, put(255, abc(check)))))));
+    let emptyBlock = put(1, put(0, put(0, put(255, put(255, trailer(1, 0, 0))))));
+    std::test::assert(status(read(external)) == 0, "multi-byte status");
+    std::test::assert(data(read(external)) == 6513249, "multi-byte contents");
+    std::test::assert(status(direct(end)) == 0, "empty");
+    std::test::assert(status(direct(abc(end))) == 0, "round trip");
+    std::test::assert(data(direct(abc(end))) == 6513249, "contents");
+    std::test::assert(status(corrupt(abc(end))) == 7, "corrupted trailer");
+    std::test::assert(data(corrupt(abc(end))) == 6513249, "prefix");
+    std::test::assert(status(read(put(120, put(0, end)))) == 1, "bad FCHECK");
+    std::test::assert(status(read(put(120, put(32, end)))) == 2, "preset dictionary");
+    std::test::assert(status(read(header(put(7, end)))) == 3, "reserved");
+    std::test::assert(status(read(header(put(3, end)))) == 4, "fixed");
+    std::test::assert(status(read(header(put(5, end)))) == 4, "dynamic");
+    std::test::assert(status(read(header(put(1, put(0, put(0, put(0, end))))))) == 5, "NLEN");
+    std::test::assert(status(read(header(put(1, end)))) == 6, "truncated");
+    std::test::assert(status(read(header(emptyBlock))) == 0, "empty stored");
+    std::test::assert(status(read(header(put(1, put(0, put(0, put(255, put(255, put(0, put(0,
+        put(0, put(1, put(2, end))))))))))))) == 8, "trailing byte");
+}

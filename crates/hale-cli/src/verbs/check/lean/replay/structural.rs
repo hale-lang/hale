@@ -39,6 +39,7 @@ fn term(v: &Value) -> String {
                 Op::Add => "+",
                 Op::Sub => "-",
                 Op::Mul => "*",
+                Op::Rem => return format!("(BitVec.srem {} {})", term(a), term(b)),
                 Op::BitAnd => "&&&",
                 Op::BitOr => "|||",
                 Op::BitXor => "^^^",
@@ -59,7 +60,9 @@ fn term(v: &Value) -> String {
 
 pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
     let ns = format!("HaleIR.Equations{n}");
-    writeln!(out, "\nnamespace {ns}").unwrap();
+    // Keep this local to the emitted equations. A single constructor
+    // can expose several layers of recursive conditionals.
+    writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
     let mut sorts = BTreeSet::new();
     for &i in &p.order {
         let f = &p.program.functions[i];
@@ -130,6 +133,12 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
         Sort::Data(k) => ("SameResult", format!("{ns}.D{k}")),
     };
+    writeln!(
+        out,
+        "private theorem maskAgain (x m : BitVec 64) : (x &&& m) &&& m = x &&& m := by
+  rw [BitVec.and_assoc, BitVec.and_self]"
+    )
+    .unwrap();
     for (_, i, lemma) in &p.entries {
         let mut rules = Vec::new();
         for (k, law) in lemma.bits.iter().enumerate() {
@@ -146,15 +155,19 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             let rhs = super::render_expr(&law.right, None, literal);
             let a = super::refinement::word(&law.left);
             let b = super::refinement::word(&law.right);
-            writeln!(out,"theorem {name}{bind} : {lhs} = {rhs} := by
-  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) = (@HaleIR.eval {width} ρ .word {b}) := HaleIR.Bits.checked (by decide +kernel)
+            let (relation, proof) = match law.different_at {
+                None => ("=", "HaleIR.Bits.checked".to_owned()),
+                Some(bit) => ("≠", format!("HaleIR.Bits.different {bit}")),
+            };
+            writeln!(out,"theorem {name}{bind} : {lhs} {relation} {rhs} := by
+  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := {proof} (by decide +kernel)
   exact h (fun i => ([{env}] : List (BitVec 64)).get i)").unwrap();
             rules.push(name);
         }
         // First expose the case equations. Then try the whole word
         // before its children. A route for a payload may otherwise
         // rewrite part of the guard before the guard's own rule fires.
-        let guards = "eq_self, BitVec.reduceEq, ite_true, ite_false";
+        let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
         let route = if rules.is_empty() {
             String::new()
         } else {

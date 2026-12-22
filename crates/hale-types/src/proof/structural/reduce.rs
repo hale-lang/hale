@@ -32,11 +32,19 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
         }
         Lit(k) => Lit(*k),
         Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
-        IfEqual(test, yes, no) => IfEqual(
-            Box::new([sub(&test[0])?, sub(&test[1])?]),
-            sub(yes)?.into(),
-            sub(no)?.into(),
-        ),
+        IfEqual(test, yes, no) => {
+            // State-machine steps often select a single arm as soon
+            // as the phase is bound. Avoid copying the other arms.
+            let x = sub(&test[0])?;
+            let y = sub(&test[1])?;
+            if x == y {
+                sub(yes)?
+            } else if matches!((&x, &y), (Lit(_), Lit(_))) {
+                sub(no)?
+            } else {
+                IfEqual(Box::new([x, y]), sub(yes)?.into(), sub(no)?.into())
+            }
+        }
         Apply(i, xs) => Apply(*i, xs.iter().map(sub).collect::<Checked<_>>()?),
         Construct(t, i, xs) => Construct(*t, *i, xs.iter().map(sub).collect::<Checked<_>>()?),
     })
@@ -72,6 +80,9 @@ struct Hypothesis<'a> {
 // order of operands. The emitted proof invokes the corresponding
 // bit-vector laws, independently of this search.
 fn combine(op: Op, mut x: Value, mut y: Value, fuel: &mut usize) -> Checked<Value> {
+    if op == Op::BitAnd && matches!(&x, Binary(Op::BitAnd, _, mask) if **mask == y) {
+        return Ok(x);
+    }
     if matches!(op, Op::Add | Op::Mul) {
         let unit = Lit(if op == Op::Add { 0 } else { 1 });
         if x == unit {
@@ -133,6 +144,8 @@ fn reduce(
                     Op::Add => a.wrapping_add(*b),
                     Op::Sub => a.wrapping_sub(*b),
                     Op::Mul => a.wrapping_mul(*b),
+                    Op::Rem if *b > 0 => a.wrapping_rem(*b),
+                    Op::Rem => return Err("expected a positive literal modulus"),
                     Op::BitAnd => a & b,
                     Op::BitOr => a | b,
                     Op::BitXor => a ^ b,
@@ -231,18 +244,44 @@ fn equal(x: &Value, y: &Value, laws: &mut Vec<BitLaw>) -> bool {
         }
         // A guard known true for every assignment can be removed.
         // Prove the comparison in the same environment as its branch.
-        (IfEqual(a, yes, _), _) => return equal(&a[0], &a[1], laws) && equal(yes, y, laws),
-        (_, IfEqual(b, yes, _)) => return equal(&b[0], &b[1], laws) && equal(x, yes, laws),
+        (IfEqual(a, yes, no), _) => return selected(a, yes, no, y, laws),
+        (_, IfEqual(b, yes, no)) => return selected(b, yes, no, x, laws),
         _ => {}
     }
+    bit_law(x, y, false, laws)
+}
+
+fn selected(
+    test: &[Value; 2],
+    yes: &Value,
+    no: &Value,
+    other: &Value,
+    laws: &mut Vec<BitLaw>,
+) -> bool {
+    if equal(&test[0], &test[1], laws) {
+        equal(yes, other, laws)
+    } else {
+        bit_law(&test[0], &test[1], true, laws) && equal(no, other, laws)
+    }
+}
+
+fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool {
     let mut inputs = vec![];
     let (Some(left), Some(right)) = (word(x, &mut inputs), word(y, &mut inputs)) else {
         return false;
     };
-    if !crate::proof::bits::agrees(&left, &right) {
+    let different_at = if inverted {
+        let Some(i) = crate::proof::bits::separates(&left, &right) else {
+            return false;
+        };
+        Some(i)
+    } else if crate::proof::bits::agrees(&left, &right) {
+        None
+    } else {
         return false;
-    }
+    };
     let law = BitLaw {
+        different_at,
         inputs: inputs.len(),
         left,
         right,
@@ -297,7 +336,7 @@ fn abstract_context(ir: &Program, v: &Value, params: &mut Vec<(Sort, Value)>) ->
                 terms.push(if has_input(x) {
                     abstract_context(ir, x, params)?
                 } else {
-                    if params.len() >= 4 {
+                    if params.len() >= 16 {
                         return Err("too many context variables");
                     }
                     params.push((*t, x.clone()));
@@ -388,6 +427,36 @@ pub(super) fn discover(
             }
         }
     }
+    // A producer and its consumer can start with the same state and
+    // advance it together. Try sharing equal runs of closed arguments
+    // while keeping all other arguments fixed. Equal seeds only propose
+    // a relation. Every constructor must reestablish the shared slots.
+    for len in (1..=params.len() / 2).rev() {
+        for i in 0..=params.len() - 2 * len {
+            for j in (i + len..=params.len() - len).rev() {
+                spend(&mut fuel, 1)?;
+                let shared = &params[i..i + len];
+                if shared != &params[j..j + len] {
+                    continue;
+                }
+                let mut slots = vec![Slot(0)];
+                slots.extend(params.iter().map(|(_, v)| v.clone()));
+                for k in 0..len {
+                    slots[i + k + 1] = Slot(k + 1);
+                    slots[j + k + 1] = Slot(k + 1);
+                }
+                let mut candidate = Lemma {
+                    bits: vec![],
+                    left: bind(&left, &slots, &mut fuel)?,
+                    right: unfolded.right.clone(),
+                    params: shared.to_vec(),
+                };
+                if induct(ir, family, &mut candidate, &mut fuel)? {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
     if ir.functions[spec].result != Sort::Word {
         return Err("induction did not establish the complete returned value");
     }
@@ -413,6 +482,10 @@ pub(super) fn discover(
                 }
             }
         }
+    }
+    // Bound the separate search for linear contexts and its use mask.
+    if params.len() > 4 {
+        return Err("too many arguments for linear context search");
     }
     let mut pool = vec![(Sort::Word, reference.clone(), 1u8)];
     for (i, (t, _)) in params.iter().enumerate() {

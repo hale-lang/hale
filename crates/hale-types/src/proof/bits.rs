@@ -67,3 +67,15 @@ pub fn agrees(x: &Term, y: &Term) -> bool {
         && supported(y)
         && (0..64).all(|i| route(x, i) == route(y, i))
 }
+
+/// Return a bit whose values must be opposite. A mere mismatch of
+/// circuit shapes is insufficient to prove a comparison false.
+pub(super) fn separates(x: &Term, y: &Term) -> Option<u8> {
+    if x.nodes() + y.nodes() > 256 || !supported(x) || !supported(y) {
+        return None;
+    }
+    (0..64).find(|&i| {
+        route(x, i) == parity(route(y, i), Fixed(true))
+            || route(y, i) == parity(route(x, i), Fixed(true))
+    })
+}

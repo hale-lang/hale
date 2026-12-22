@@ -330,6 +330,9 @@ impl Reader<'_, '_> {
                     BinOp::Add => Op::Add,
                     BinOp::Sub => Op::Sub,
                     BinOp::Mul => Op::Mul,
+                    BinOp::Mod if matches!(right.as_ref(), Expr::Literal(Literal::Int(1..), _)) => {
+                        Op::Rem
+                    }
                     BinOp::BitAnd => Op::BitAnd,
                     BinOp::BitOr => Op::BitOr,
                     BinOp::BitXor => Op::BitXor,

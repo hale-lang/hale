@@ -17,6 +17,8 @@ pub struct BitLaw {
     pub inputs: usize,
     pub left: Term,
     pub right: Term,
+    /// A universally inverted output bit, or None for word equality.
+    pub different_at: Option<u8>,
 }
 
 /// The arguments abstracted by the proof and their original specializations.

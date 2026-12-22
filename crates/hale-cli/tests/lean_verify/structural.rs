@@ -238,3 +238,78 @@ fn shared_initial_values_do_not_identify_distinct_accumulators() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
+    let dir = scratch("stored-stream");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 2);
+    assert_eq!(proof.matches("induction x0 generalizing x1 x2").count(), 2);
+    assert!(proof.contains("HaleIR.Bits.different 0"));
+    assert!(proof.contains("BitVec.srem"));
+    if let Some(lake) = lake() {
+        // The higher bits agree. The checker must inspect the actual
+        // witness before it can select the failure arm.
+        let bad = proof.replace("HaleIR.Bits.different 0", "HaleIR.Bits.different 1");
+        fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let check = Command::new(lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&check.stdout);
+        assert!(!check.status.success() && log.contains("decide"), "{log}");
+    }
+    for (from, to, verdict, remaining) in [
+        (
+            "blocks(xs, 1, 0, 1)",
+            "blocks(xs, 1, 0, 0)",
+            "violated",
+            vec![1],
+        ),
+        (
+            "blocks(xs, 1, 0, 0)",
+            "blocks(xs, 1, 1, 0)",
+            "violated",
+            vec![0],
+        ),
+        ("put(254, put(255,", "put(253, put(255,", "violated", vec![]),
+        (
+            "(a + low(x)) % 65521",
+            "(a + low(x)) % x",
+            "uncertified",
+            vec![],
+        ),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(bad, source, "{from}");
+        refuse(&dir, &bad, verdict, &remaining);
+    }
+    let drift = source.replace("count - 1, nextA(a, x)", "count - 1, a");
+    refuse(&dir, &drift, "uncertified", &[]);
+    let m: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tape_stamps_generalize_separate_counts_and_sums() {
+    let dir = scratch("stamped-tape");
+    let source = include_str!("../fixtures/readouts/main.hl");
+    let proof = check(&dir, source);
+    assert_eq!(proof.matches("generalizing x1 x2 x3").count(), 2);
+    assert!(proof.contains("HaleIR.Bits.different 10"));
+    for (from, to, result, remaining) in [
+        ("1024", "0", "violated", vec![0]),
+        ("n + 1, v)", "n, v)", "violated", vec![]),
+        ("n + 1, v)", "n + 1, n)", "violated", vec![]),
+        ("(b + v) % 37", "(b + v) % b", "uncertified", vec![]),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(bad, source);
+        refuse(&dir, &bad, result, &remaining);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

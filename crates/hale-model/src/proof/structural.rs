@@ -28,6 +28,8 @@ pub enum Op {
     Add,
     Sub,
     Mul,
+    /// Signed remainder with a strictly positive literal divisor.
+    Rem,
     BitAnd,
     BitOr,
     BitXor,

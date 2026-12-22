@@ -104,4 +104,19 @@ theorem checked {x y : Expr n .word} (h : agrees x y = true) (ρ : Inputs n) :
   exact (read_route ρ x h.1.1 i).symm.trans
     ((congrArg (read ρ) (h.2 i hi)).trans (read_route ρ y h.1.2 i))
 
+-- A single inverted output bit proves a guard false on every input.
+def separates (x y : Expr n .word) (i : Nat) : Bool :=
+  accepts x && accepts y &&
+    (decide (route x i = parity (route y i) (.fixed true)) ||
+     decide (route y i = parity (route x i) (.fixed true)))
+
+theorem different {x y : Expr n .word} (i : Nat) (h : separates x y i = true)
+    (ρ : Inputs n) : eval ρ x ≠ eval ρ y := by
+  simp only [separates, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  intro eq
+  rcases h with ⟨⟨hx, hy⟩, h | h⟩ <;>
+    have bad := congrArg (read ρ) h <;>
+    rw [read_parity, read_route ρ x hx, read_route ρ y hy, eq] at bad <;>
+    simp [read] at bad
+
 end HaleIR.Bits
