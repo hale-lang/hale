@@ -4,6 +4,8 @@ mod build_record;
 mod commands;
 #[path = "verification/record.rs"]
 mod record;
+#[path = "verification/wasm_record.rs"]
+mod wasm_record;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/setter.rs"]

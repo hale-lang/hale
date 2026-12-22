@@ -831,6 +831,16 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .unwrap();
         bindings.push(record);
     }
+    // The record reader also consumes the session reader's event
+    // semantics. Include that interpreter only once in a mixed package.
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
     heap::emit(
         &states,
         model,
@@ -841,14 +851,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    session::emit(
-        &sessions,
-        target,
-        &bytes,
-        &mut text,
-        &mut entries,
-        &mut bindings,
-    )?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
