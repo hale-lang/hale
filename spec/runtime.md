@@ -107,6 +107,37 @@ the model: runtime is automatic; stdlib is explicit.
   `summary_only` "no child arena allocation" type-system rule
   are separate work).
 
+#### Runtime model theorems (GH #2555)
+
+The standalone Lean package built by `scripts/check-runtime-models.sh`
+has no artifact input and adds no claim bindings. Its roots quantify
+over mathematical states and transitions.
+
+- `HaleArena.reservations_checked` compares a masked word-sized bump
+  with division on the absolute address. It requires a live, mapped
+  chunk, a cursor within capacity, a power-of-two effective alignment
+  and representable arithmetic. Zero size consumes one byte and zero
+  alignment selects eight.
+- `HaleArena.growth_checked` compares the fixed-size and budget decisions
+  with unbounded accounting when the sum fits. A successful provider
+  must supply an empty mapped chunk of the requested capacity disjoint
+  from all live chunks, including their headers.
+- `HaleArena.serialized_checked` relates admitted schedules to serial
+  grants, preserving resident spans and, from a sound initial pool,
+  accounting. The gate assumes mutual exclusion or one non-reentrant
+  agent. `HaleArena.readers_checked` permits a reader to retain an
+  acquired view while the chain grows. Published links and capacities
+  remain immutable. Reset and reclamation are outside the epoch.
+- `HaleSession.once_live` projects a single live receiver's schedules
+  onto the delivery history. The first successful local publication
+  counts before the marker store. The receiver remains exclusive
+  through that store. A lost acknowledgement permits retry. The
+  result gives no guarantee of delivery, durable recovery or atomic
+  commitment with an external system.
+
+These statements do not establish that a particular allocator, reader,
+handler, mutex or provider implements the corresponding transitions.
+
 ### Lifecycle
 
 - **Lifecycle dispatcher.** Invokes `birth → run → drain →
