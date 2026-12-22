@@ -6,7 +6,7 @@ open HaleCore HaleCore.Ownership
 -- In Wasm32 two pointers may occupy one eight-byte word. Name each
 -- record by the byte offset of its pointer plus one. Allocation zero
 -- belongs to the receiver.
-private def member (r : Arena) : Cell → Slot
+private def member (r : Arena) : Cell → HaleCore.Ownership.Slot
   | .direct off => ⟨⟨r,0⟩,off.toNat / 8⟩
   | .behind field off => ⟨⟨r,field.toNat + 1⟩,off.toNat / 8⟩
 
