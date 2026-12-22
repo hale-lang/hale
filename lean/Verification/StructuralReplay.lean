@@ -222,9 +222,9 @@ private partial def build (target : Expr) (roles : List String) (step : Json) (c
   match target, roles with
   | .forallE n t b bi, role :: more =>
     unless role == "hyp" || role == "arg" do throw "missing introduction"
-    return .lam n t (← build b more step (ctx.push (some t))) bi
+    return .lam n t (← build b more step (ctx.push (if role == "hyp" then some t else none))) bi
   | .letE n t v b nd, "let" :: more =>
-    return .letE n t v (← build b more step (ctx.push (some t))) nd
+    return .letE n t v (← build b more step (ctx.push none)) nd
   | _, [] => emit target ctx step
   | _, _ => throw "unmatched introduction"
 
