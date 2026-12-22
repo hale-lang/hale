@@ -77,43 +77,7 @@ fn continuation_and_stack_are_generalized_over_all_constructors() {
 #[test]
 fn ordinary_tree_folds_share_a_reference_but_need_individual_proofs() {
     let dir = scratch("structural-folds");
-    let source = r#"type Load { part: Batch = Batch::Each(0); }
-type Batch = enum { Wrap(Load), Split(Load, Load), Each(Int) };
-
-fn total(t: Load) -> Int {
-    return match t.part {
-        Batch::Each(n) -> n,
-        Batch::Wrap(inner) -> total(inner),
-        Batch::Split(a, b) -> total(a) + total(b),
-    };
-}
-fn accumulate(t: Load, carry: Int) -> Int {
-    return match t.part {
-        Batch::Split(a, b) -> accumulate(a, accumulate(b, carry)),
-        Batch::Each(n) -> n + carry,
-        Batch::Wrap(inner) -> accumulate(inner, carry),
-    };
-}
-fn collected(t: Load) -> Int { return accumulate(t, 0); }
-fn combine(x: Int, y: Int) -> Int { return x + y; }
-fn recursive(t: Load) -> Int {
-    return match t.part {
-        Batch::Each(n) -> n,
-        Batch::Split(a, b) -> combine(recursive(a), recursive(b)),
-        Batch::Wrap(inner) -> recursive(inner),
-    };
-}
-group totals = { collected, recursive };
-group singles = { recursive };
-claims {
-    same: require refines(all totals, total);
-    direct: require refines(all singles, total);
-}
-fn main() {
-    let row = Load { part: Batch::Wrap(Load { part: Batch::Split(Load { part: Batch::Each(5) }, Load { part: Batch::Each(6) }) }) };
-    std::test::assert(collected(row) == 11 && recursive(row) == total(row), "total");
-}
-"#;
+    let source = include_str!("../fixtures/folds/main.hl");
     let proof = check(&dir, source);
     assert_eq!(proof.matches("theorem induction_").count(), 3);
     assert!(proof.contains("BitVec.add_assoc"));
