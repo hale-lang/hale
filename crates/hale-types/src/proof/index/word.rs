@@ -1,6 +1,7 @@
 //! Transfer nonnegative, guarded affine word calculations to exact
 //! natural arithmetic. Every node gets its own checked range fact.
-use super::{discover, Binder, Candidate, Expr, Proposition, Statement};
+use super::{discover, Binder, Candidate, Error, Expr, Proposition, Statement};
+use crate::proof::diagnostic::{limit, Search};
 use hale_model::proof::{Compare, Condition, Term};
 use std::collections::BTreeSet;
 
@@ -45,7 +46,8 @@ pub enum Operation {
     ScaleRight,
 }
 
-struct Context {
+struct Context<'a> {
+    search: &'a mut Search,
     binders: Vec<Binder>,
     obligations: Vec<Candidate>,
     constants: BTreeSet<u64>,
@@ -73,7 +75,7 @@ fn comparison(strict: bool, x: Expr, y: Expr) -> Proposition {
     }
 }
 
-impl Context {
+impl Context<'_> {
     fn atom(&mut self, t: &Term) -> Option<Expr> {
         match t {
             Term::Arg(i) => {
@@ -128,7 +130,23 @@ impl Context {
             binders: self.binders.clone(),
             conclusion,
         };
-        let candidate = discover(&s).ok()?;
+        let candidate = match discover(&s) {
+            Ok(candidate) => candidate,
+            Err(Error::Limit {
+                configured,
+                consumed,
+            }) => {
+                let resource = if configured == super::MAX_NODES {
+                    "index_statement_nodes"
+                } else {
+                    "index_row_operations"
+                };
+                self.search
+                    .record_limit(limit(resource, configured, consumed + 1));
+                return None;
+            }
+            Err(_) => return None,
+        };
         let i = self.obligations.len();
         self.obligations.push(candidate);
         Some(i)
@@ -187,14 +205,24 @@ impl Context {
     }
 }
 
-pub(in crate::proof) fn prove(inputs: usize, goal: &Goal) -> Option<Proof> {
+pub(in crate::proof) fn prove(inputs: usize, goal: &Goal, search: &mut Search) -> Option<Proof> {
     let Condition::Implies(guard, post) = goal else {
         return None;
     };
-    if goal.nodes() > super::MAX_NODES || inputs > super::MAX_NODES {
-        return None;
+    for (name, requested) in [
+        ("index_projection_nodes", goal.nodes()),
+        ("index_inputs", inputs),
+    ] {
+        if requested > super::MAX_NODES {
+            let mut budget = limit(name, super::MAX_NODES, requested);
+            // The admission check rejects the request before projection.
+            budget.consumed = 0;
+            search.record_limit(budget);
+            return None;
+        }
     }
     let mut c = Context {
+        search,
         binders: vec![Binder::Nat; inputs],
         obligations: vec![],
         constants: BTreeSet::new(),

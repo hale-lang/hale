@@ -84,7 +84,7 @@ fn checked<'a>(
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
-    if let Some(proof) = super::index::word::prove(inputs, &goal) {
+    if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
         return Ok(Evidence::Position(Box::new(proof)));
     }
     Err(search.refusal(name, names))
