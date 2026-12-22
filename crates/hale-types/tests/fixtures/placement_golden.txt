@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#a881197a
+== crates/hale-stdlib/hl/api_rpc.hl#f967195e
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -1549,6 +1549,14 @@ dynamic	__StdIoTcpStream	on pool:__api_grpc|pool:__api_http|pool:__api_unix
 
 == crates/hale-codegen/tests/api_exposure_param.rs#6dac29a7
 root	App
+hole	the entry	entry decides nothing (`server`)
+row	App@literal1	App	main	default
+
+== crates/hale-codegen/tests/api_exposure_param.rs#96d53adb
+
+== crates/hale-codegen/tests/api_exposure_param.rs#02d3e905
+root	App
+hole	the entry	entry decides nothing (`asker`)
 hole	the entry	entry decides nothing (`server`)
 row	App@literal1	App	main	default
 
@@ -8790,6 +8798,31 @@ row	~.__transport	__StdApiIntraClient	main	inherited
 row	~	Front	main	default
 row	~.inner	__ApiClient_Stored	main	inherited
 row	~.inner.__transport	__StdApiIntraClient	main	inherited
+
+== tests/hale/api/intra_process_list_failure_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+-- App@literal1.ask	__ApiClient_Conns
+row	~	__ApiClient_Conns	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.a	Conn	pool:db	inherited
+row	~.b	Conn	pool:db	inherited
+
+== tests/hale/api/intra_process_list_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.a	Conn	pool:db	entry	off owner
+row	App@literal1.b	Conn	pool:db	entry	off owner
+row	App@literal1.c	Conn	pool:db	entry	off owner
+shared	App@literal1.api	__StdApiExposure #f57eacac
+shared	App@literal1.x	Asker #92dad0c7
+shared	App@literal1.y	Asker #92dad0c7
+shared	App@literal1.z	Asker #92dad0c7
 
 == tests/hale/api/intra_process_placed_test.hl
 root	App
@@ -19529,6 +19562,11 @@ row	~.journal.record.rows	__lib_dna__core___journal__EventRows	main	inherited
 == shared Asker #43ea0aa1
 row	~	Asker	pool:edge	entry	off owner
 row	~.db	__ApiClient_Stored	pool:edge	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
+
+== shared Asker #92dad0c7
+row	~	Asker	pool:edge	entry	off owner
+row	~.db	__ApiClient_Conns	pool:edge	inherited
 row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
 
 == shared Asker #f31c8cbb

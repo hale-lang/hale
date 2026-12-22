@@ -478,3 +478,59 @@ fn an_in_process_exposures_holder_is_built_once() {
     let ds = diags_for(&arrayed);
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
 }
+
+/// A list of receivers of one type: over the in-process transport alone,
+/// never empty, each listed once, and (held by the main locus) all on the
+/// exposure's one thread.
+#[test]
+fn a_list_of_receivers_is_checked() {
+    let site = |receivers: &str, transport: &str, placement: &str| {
+        format!(
+            r#"{SURFACE}
+        main locus App {{
+            params {{
+                a: Store = Store {{ }};
+                b: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, {transport}, as: "stored", receivers: {{ Store: {receivers} }}, bound: 8, on_full: refuse);
+            }}
+            placement {{ {placement} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let intra = "intra_process::Rpc { }";
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = db) where async_io;"));
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a list on one pool: {ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", "unix::Rpc { path: \"/tmp/hale-list.sock\" }", ""));
+    assert!(
+        ds.iter().any(|m| m.contains("`receivers:` binds a list of `Store`, and only an exposure over `intra_process::Rpc` hands calls to a list")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&site("[]", intra, ""));
+    assert!(ds.iter().any(|m| m.contains("`receivers:` binds an empty list of `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.a]", intra, ""));
+    assert!(ds.iter().any(|m| m.contains("`self.a` is listed twice among the receivers of `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
+    assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+    // (#2582 review) a receiver of another row's type takes no slot of a list
+    let mixed = format!(
+        r#"{SURFACE}
+        locus Other {{ fn run_two(w: Work) -> Answer {{ return Answer {{ value: 2 }}; }} }}
+        api Both {{ rpc Store::run_one; rpc Other::run_two; }}
+        main locus App {{
+            params {{
+                a: Store = Store {{ }};
+                b: Other = Other {{ }};
+                c: Other = Other {{ }};
+                api: api::Exposure = api::serve(Both, intra_process::Rpc {{ }}, as: "both", receivers: {{ Store: [self.a, self.b], Other: self.c }}, bound: 8, on_full: wait);
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&mixed);
+    assert!(ds.iter().any(|m| m.contains("`self.b` is a `Other`, and the list binds `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
+    assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+}

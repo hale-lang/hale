@@ -1,0 +1,70 @@
+// GH #2534: a receiver of a list fails, and the list goes on. Two
+// connections serve one exposure; `a` violates on the call it is handed
+// first, its owner absorbs the failure, and `a` takes nothing more. The
+// call it was running is answered `ServerError`, as any is; every call
+// after it goes to `b`. With one receiver, those calls would be refused
+// `unavailable`.
+
+type Work { key: Int; }
+type Answer { value: Int; conn: String; }
+
+locus Conn {
+    params { name: String = ""; seen: Int = 0; }
+    closure bad { captures: seen; epoch inline; }
+    fn run_one(w: Work) -> Answer fallible(ClosureViolation) {
+        self.seen = self.seen + 1;
+        if self.name == "a" { violate bad; }
+        return Answer { value: w.key * 2, conn: self.name };
+    }
+}
+api Conns { rpc Conn::run_one; }
+
+locus Server {
+    params {
+        failures: Int = 0;
+        a: Conn = Conn { name: "a" };
+        b: Conn = Conn { name: "b" };
+        api: api::Exposure = api::serve(
+            Conns,
+            intra_process::Rpc { },
+            as: "conns",
+            receivers: { Conn: [self.a, self.b] },
+            bound: 8,
+            on_full: wait
+        );
+    }
+    on_failure(c: Conn, e: ClosureViolation) { self.failures = self.failures + 1; }
+}
+
+main locus App {
+    params {
+        server: Server = Server { };
+        ask: api::Client = api::client(
+            Conns,
+            intra_process::Client { exposure: "conns", timeout: 5s },
+        );
+    }
+    placement { server: cooperative(pool = db) where async_io; }
+    run() {
+        match self.ask.conn_run_one(Work { key: 1 }) {
+            ConnsConnRunOneOutcome::ServerError -> std::test::assert(
+                true,
+                "the failed call is a server error",
+            ),
+            _ -> std::test::assert(false, "the call `a` failed in is answered `ServerError`"),
+        }
+        let mut i = 2;
+        while i <= 10 {
+            match self.ask.conn_run_one(Work { key: i }) {
+                ConnsConnRunOneOutcome::Result(r) -> {
+                    std::test::assert_eq_int(r.value, i * 2, "the list's other receiver answers");
+                    std::test::assert(r.conn == "b", "a receiver that failed takes nothing more");
+                },
+                _ -> std::test::assert(false, "a call after one receiver failed goes to the other"),
+            }
+            i = i + 1;
+        }
+    }
+}
+
+fn main() { App { }; }
