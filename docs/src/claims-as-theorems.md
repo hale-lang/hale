@@ -334,7 +334,7 @@ checks that each reader recovers the original low 16 bits from every
 encoded sequence. These checks cover the length fields alone. They
 leave block framing, payload processing and buffer capacity open.
 
-The change counter in `crates/hale-cli/tests/fixtures/samples/main.hl`
+The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.
 
 The stored-block example adds a zlib header, payload processing and a
@@ -342,7 +342,7 @@ four-byte Adler-32 trailer. Its two claims compare the complete returned
 sequences including the final status. The compiler discovers that the
 two running sums must agree at a block boundary. For the damaged stream
 it proves the final comparison fails by identifying an inverted bit.
-The register tape in `crates/hale-cli/tests/fixtures/readouts/main.hl`
+The register tape in `tests/lean/verification/readouts.hl`
 uses the same discovery with three shared arguments and a different bit.
 
 ```sh
@@ -371,6 +371,25 @@ instead counts emitted readings and skips resets. A shared mistake in
 the two implementations can leave equality intact while losing this
 independent length bound. Physical allocation and stores require
 separate evidence.
+
+## Checking overlapping copies
+
+In `tests/lean/verification/history.hl`, copying three bytes at a distance
+of two from the history `AB` produces `ABA`. The third read uses the
+first byte emitted by this same copy. With only two available slots the
+result is `AB` followed by `Full`. A missing source byte or a distance
+outside 1 through 32768 gives `BadDistance`.
+
+The reference expands the match and then limits the result. The fused
+copy stops early. The proof compares the entire prefix and the final
+status for every history and requested span. The capacity argument
+has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
+This operation assumes a parsed match and a 32 KiB window.
+
+The same rule checks `tests/lean/verification/playlist.hl`. Its two
+independent inputs are a stream of actions and an album. Pausing keeps
+the next track in place. Advancing on pause gives a concrete failing
+request sequence and album.
 
 ## Checking the result and effects of the same function
 

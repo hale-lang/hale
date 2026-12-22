@@ -1,0 +1,89 @@
+// One LZ77 match. The span supplies one tick per requested byte.
+// The most recent byte comes first. After each emission the next
+// read may reach a byte produced by the same match.
+type History { node: ByteList = ByteList::Empty; }
+type ByteList = enum { Empty, Push(Int, History) };
+type Span { node: Steps = Steps::End; }
+type Steps = enum { End, Next(Span) };
+type Reply { node: Chunk = Chunk::Done; }
+type Chunk = enum { Done, Byte(Int, Reply), BadDistance, Full };
+
+fn at(h: History, d: Int) -> Int {
+    return match h.node {
+        ByteList::Empty -> 256,
+        ByteList::Push(b, tail) -> if d == 1 { b & 255 } else { at(tail, d - 1) },
+    };
+}
+fn load(h: History, d: Int) -> Int {
+    return if ((d - 1) & 32767) == (d - 1) { at(h, d) } else { 256 };
+}
+fn push(h: History, d: Int) -> History {
+    return History { node: ByteList::Push(load(h, d), h) };
+}
+
+fn expand(n: Span, h: History, d: Int) -> Reply {
+    return match n.node {
+        Steps::End -> Reply { node: Chunk::Done },
+        Steps::Next(rest) -> if load(h, d) == 256 {
+            Reply { node: Chunk::BadDistance }
+        } else {
+            Reply { node: Chunk::Byte(load(h, d), expand(rest, push(h, d), d)) }
+        },
+    };
+}
+fn limit(r: Reply, room: Int) -> Reply {
+    return match r.node {
+        Chunk::Done -> Reply { node: Chunk::Done },
+        Chunk::BadDistance -> Reply { node: Chunk::BadDistance },
+        Chunk::Full -> Reply { node: Chunk::Full },
+        Chunk::Byte(b, rest) -> if room == 0 {
+            Reply { node: Chunk::Full }
+        } else {
+            Reply { node: Chunk::Byte(b, limit(rest, room - 1)) }
+        },
+    };
+}
+fn expected(n: Span, h: History, room: Int, d: Int) -> Reply {
+    return limit(expand(n, h, d), room);
+}
+
+// Fuse expansion and the limit traversal. The distance error takes
+// precedence on a requested byte, even if the output buffer is full.
+fn copy(n: Span, h: History, room: Int, d: Int) -> Reply {
+    return match n.node {
+        Steps::End -> Reply { node: Chunk::Done },
+        Steps::Next(rest) -> if load(h, d) == 256 {
+            Reply { node: Chunk::BadDistance }
+        } else { if room == 0 {
+            Reply { node: Chunk::Full }
+        } else {
+            Reply { node: Chunk::Byte(load(h, d),
+                copy(rest, History { node: ByteList::Push(load(h, d), h) }, room - 1, d)) }
+        } },
+    };
+}
+group copies = { copy };
+claims {
+    history: require refines(all copies, expected);
+}
+
+fn tick(n: Span) -> Span { return Span { node: Steps::Next(n) }; }
+fn number(r: Reply) -> Int {
+    return match r.node {
+        Chunk::Done -> 0,
+        Chunk::BadDistance -> 256,
+        Chunk::Full -> 257,
+        Chunk::Byte(b, rest) -> b + 1000 * number(rest),
+    };
+}
+fn main() {
+    let a = History { node: ByteList::Push(65, History { }) };
+    let h = History { node: ByteList::Push(66, a) };
+    let n = tick(tick(tick(Span { })));
+    std::test::assert(number(copy(n, h, 3, 2)) == 65066065, "overlap");
+    std::test::assert(number(copy(n, h, 3, 1)) == 66066066, "repeat");
+    std::test::assert(number(copy(n, h, 2, 2)) == 257066065, "prefix");
+    std::test::assert(number(copy(n, h, 3, 0)) == 256, "zero distance");
+    std::test::assert(number(copy(n, h, 0, 3)) == 256, "short history");
+    std::test::assert(number(copy(n, h, 3, 32769)) == 256, "outside window");
+}

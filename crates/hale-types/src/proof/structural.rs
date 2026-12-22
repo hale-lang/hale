@@ -47,31 +47,44 @@ pub struct Proof<'a> {
 #[derive(Debug)]
 pub struct Capacity {
     pub limiter: usize,
+    /// The public word passed through to the limiting traversal.
+    pub budget: usize,
     pub input: usize,
     pub result: usize,
     pub tails: Vec<Option<usize>>,
 }
 
 impl Capacity {
+    /// Bind the position to the replay root. Preserve the original
+    /// two-input name for a bound on argument one.
+    pub fn theorem(&self, ordinal: u32) -> String {
+        if self.budget == 1 {
+            format!("c_{ordinal}_capacity")
+        } else {
+            format!("c_{ordinal}_capacity_arg{}", self.budget)
+        }
+    }
+
     pub(super) fn discover(ir: &Program, reference: usize) -> Option<Self> {
         let f = &ir.functions[reference];
-        let [Sort::Data(_), Sort::Word] = f.inputs[..] else {
-            return None;
-        };
         let Sort::Data(result) = f.result else {
             return None;
         };
         // A specification may bound the output of another traversal.
         // The traversal itself need not have any size invariant.
-        let limiter = match f.equations.as_ref().ok()? {
-            Equations::Cases(_) => reference,
-            Equations::Return(Value::Apply(g, args))
-                if matches!(args.as_slice(), [_, Value::Slot(1)]) =>
-            {
-                *g
+        let (limiter, budget) = match f.equations.as_ref().ok()? {
+            Equations::Cases(_) => (reference, 1),
+            Equations::Return(Value::Apply(g, args)) => {
+                let [_, Value::Slot(slot)] = args.as_slice() else {
+                    return None;
+                };
+                (*g, *slot)
             }
             _ => return None,
         };
+        if f.inputs.get(budget) != Some(&Sort::Word) {
+            return None;
+        }
         let g = &ir.functions[limiter];
         let [Sort::Data(input), Sort::Word] = g.inputs[..] else {
             return None;
@@ -93,6 +106,7 @@ impl Capacity {
         }
         let c = Self {
             limiter,
+            budget,
             input,
             result,
             tails,
@@ -207,12 +221,9 @@ pub(super) fn try_refinement<'a>(
     };
     let spec = key(reference)?;
     let decl = &ir.functions[spec];
-    let [Sort::Data(family), rest @ ..] = &decl.inputs[..] else {
+    let [Sort::Data(family), ..] = &decl.inputs[..] else {
         return None;
     };
-    if !rest.iter().all(|t| *t == Sort::Word) {
-        return None;
-    }
     let mut proof = Proof {
         program: ir,
         family: *family,

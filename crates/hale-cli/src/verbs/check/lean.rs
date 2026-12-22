@@ -3274,13 +3274,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                 "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
                                 "functions":functions
                             }));
+                            if let Some(bound) = &p.capacity {
+                                sequence_bounds.push(serde_json::json!({
+                                    "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
+                                    "argument": bound.budget, "unit": "nonterminal_constructor",
+                                    "interpretation": "unsigned"
+                                }));
+                            }
                         }
-                    }
-                    if evidence.iter().any(|e| matches!(e, hale_types::proof::Evidence::Structural(p) if p.capacity.is_some())) {
-                        sequence_bounds.push(serde_json::json!({
-                            "ordinal": row.ordinal, "theorem": format!("c_{}_capacity", row.ordinal),
-                            "argument": 1, "unit": "nonterminal_constructor", "interpretation": "unsigned"
-                        }));
                     }
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),

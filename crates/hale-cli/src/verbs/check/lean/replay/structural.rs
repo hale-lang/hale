@@ -84,7 +84,19 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         let rhs = if tail.is_some() { "span rest + 1" } else { "0" };
         writeln!(out, "  | .c{tag}{args} => {rhs}").unwrap();
     }
-    let family = p.family;
+    let inputs = &p.program.functions[reference].inputs;
+    let vars = (0..inputs.len())
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>();
+    let binders = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| format!("(x{i} : {})", sort(s)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let tuple = vars.join(", ");
+    let args = vars.join(" ");
+    let n = c.budget;
     writeln!(
         out,
         "theorem consumes (xs : D{t}) (n : BitVec 64) :
@@ -93,20 +105,21 @@ fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
   all_goals repeat' split
   all_goals try simp only [span]
   all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
-theorem referenceBound (xs : D{family}) (n : BitVec 64) :
-    span (entry{reference} (xs, n)) ≤ n.toNat := by
+theorem referenceBound {binders} :
+    span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
   unfold entry{reference}
-  exact consumes _ n
+  exact consumes _ x{n}
 end {ns}"
     )
     .unwrap();
-    let mut goal = format!("(∀ xs n, {ns}.span ({ns}.entry{reference} (xs, n)) ≤ n.toNat)");
+    let bound = |i| format!("(∀ {args}, {ns}.span ({ns}.entry{i} ({tuple})) ≤ x{n}.toNat)");
+    let mut goal = bound(reference);
     let mut proof = format!("{ns}.referenceBound");
     for (_, i, _) in p.entries.iter().rev() {
-        goal = format!("(∀ xs n, {ns}.span ({ns}.entry{i} (xs, n)) ≤ n.toNat) ∧ {goal}");
-        proof = format!("And.intro (fun xs n => by rw [{ns}.returns_{i} (xs, n) trivial]; exact {ns}.referenceBound xs n) ({proof})");
+        goal = format!("{} ∧ {goal}", bound(*i));
+        proof = format!("And.intro (fun {args} => by rw [{ns}.returns_{i} ({tuple}) trivial]; exact {ns}.referenceBound {args}) ({proof})");
     }
-    writeln!(out, "theorem c_{ordinal}_capacity : {goal} := {proof}").unwrap();
+    writeln!(out, "theorem {} : {goal} := {proof}", c.theorem(ordinal)).unwrap();
 }
 
 pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
@@ -206,7 +219,11 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
   split <;> rfl"
         )
         .unwrap();
-        cases.push(format!("f{i}"));
+        // Keep word-valued lookups opaque until the surrounding
+        // producer and consumer have distributed over each guard.
+        if matches!(f.result, Sort::Data(_)) {
+            cases.push(format!("f{i}"));
+        }
         write!(branches, ", branch_{i}").unwrap();
     }
     let family = p.family;
@@ -224,10 +241,16 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     if arity > 1 {
         // The observation compares functions on the same product. The
         // structural equations stay curried for induction on the tree.
-        let fields = std::iter::once(format!("D{family}"))
-            .chain((1..arity).map(|_| "BitVec 64".to_string()))
+        let inputs = &p.program.functions[reference].inputs;
+        let fields = inputs.iter().copied().map(sort).collect::<Vec<_>>();
+        let qualified = inputs
+            .iter()
+            .map(|t| match t {
+                Sort::Word => sort(*t),
+                Sort::Data(i) => format!("{ns}.D{i}"),
+            })
             .collect::<Vec<_>>();
-        domain = format!("({ns}.{})", fields.join(" × "));
+        domain = format!("({})", qualified.join(" × "));
         let vars = (0..arity).map(|j| format!("x{j}")).collect::<Vec<_>>();
         intro = format!("rintro ⟨{}⟩ _", vars.join(", "));
         for i in std::iter::once(reference)
@@ -248,7 +271,14 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // Move the consumer through guards before simplifying the guard
     // expressions. Unfolding a helper can otherwise change the Decidable
     // instance visible to the rewrite matcher.
-    let stage = if arity > 1 && !cases.is_empty() {
+    // The public definition can wrap the consumer. Expose that
+    // application before simplifying predicates buried in its input.
+    for i in std::iter::once(reference).chain(p.entries.iter().map(|(_, i, _)| *i)) {
+        if matches!(p.program.functions[i].equations, Ok(Equations::Return(_))) {
+            cases.push(format!("f{i}"));
+        }
+    }
+    let stage = if arity > 1 && !branches.is_empty() && !cases.is_empty() {
         format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
     } else {
         String::new()
