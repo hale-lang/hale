@@ -27,7 +27,7 @@ The book has a new chapter, "Requests & Replies Inside a Program", and `AGENTS.m
 **Things to check when you upgrade** (each is under Breaking below, with its migration):
 
 - an in-process exposure the main locus holds is refused when its receivers are on two threads, `pinned`, or its role source runs elsewhere, and its handlers now run on the receivers' pool;
-- a holder of an in-process exposure built twice below the main locus, in a loop, or as the program runs is refused (the main locus holding it more than once is what is allowed now);
+- a holder of an in-process exposure built twice below the main locus, in a loop, or as the program runs is refused; the main locus may hold it more than once, and then a client names an instance by its path (`admin.stored`), not the bare `as:`;
 - `k_max` reads, parameter defaults that read later parameters, library `theorem`/`linearizable` claims, imported groups and state claims over constructor overrides are checked more strictly.
 
 ### Breaking
