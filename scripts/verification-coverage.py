@@ -92,7 +92,13 @@ def measure(src, backend, root, hale, cpu, check_terms):
                      "--lean-derive", "--check-lean", "replay")
         if replay:
             graph_manifest = json.loads((work / "replay/MANIFEST.json").read_text())
-            replay = len(graph_manifest["theorems"]) == 5 and not graph_manifest["not_emitted"]
+            policies = {"no_sorry", "no_custom_axiom", "no_native_decide", "no_unsafe", "no_hole",
+                        "theories_are_sealed", "horizon_is_quarantined"}
+            policies.update(f"layer_{i}_no_upward"
+                            for i in range(max(locus["layer"] for locus in report["loci"])))
+            names = [row["name"] for row in graph_manifest["theorems"]]
+            replay = (set(names) == policies and len(names) == len(policies)
+                      and not graph_manifest["not_emitted"])
         terms = replay_terms(work / label, report["roots"]) if check_terms else None
         return dict(report["package"], dependency_policies_checked=replay,
                     replayed_term_roots=terms,
