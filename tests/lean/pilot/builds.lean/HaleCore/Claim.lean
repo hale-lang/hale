@@ -223,14 +223,11 @@ deriving DecidableEq, Repr
 compiler lowers a law row to one of these (or to nothing, when the row
 is not certified). -/
 inductive Claim where
-  /-- `forbid reaches(SRC, DST) [via { … }] [during P] [avoiding G]`: no path
-  of one or more selected edges from a root of `src` (its functions, in
-  phase `during` when one is named) to a function of `dst` that steps
-  into a function of `avoiding`. -/
+  /-- No selected path from an unmasked, phase-selected source to a
+  destination. A shared root is a path of length zero. -/
   | forbidReaches (src dst : Group) (via : Via) (avoiding : List Fn) (during : Option Phase)
   /-- `forbid reaches(SRC, effects(C)) [via { … }] [during P] [avoiding G]`:
-  no root of `src` outside `avoiding` performs one of the class's atoms
-  itself, and no such path leads from a root to a function that does. -/
+  no such path ends at a function performing one of the class's atoms. -/
   | forbidReachesEffects (src : Group) (atoms : List Atom) (via : Via) (avoiding : List Fn) (during : Option Phase)
   /-- `only edges A -> B { … }`: every edge from a function of `src` to a
   function of `dst` is one of the grants. -/
@@ -312,6 +309,11 @@ inductive Claim where
   taken from a reachable state leaves `C` where it was. -/
   | conserves (C : Lin) (G : List Nat)
 deriving DecidableEq, Repr
+
+/-- The walk masks vertices before testing or traversing them, including
+the starting vertices. Only the starting vertices are phase-filtered. -/
+def Model.reachRoots (m : Model) (g : Group) (during : Option Phase) (avoid : List Fn) : List Fn :=
+  (m.roots g during).filter (fun a => !avoid.contains a)
 
 /-- One step of the reachability graph: a selected edge from `a` to `b`
 whose target is not avoided. -/
@@ -428,10 +430,9 @@ def foldOk (m : Model) (atoms : List Atom) (roots : List Fn) (W : List (Vertex �
 /-- What a claim says about a model. -/
 def Claim.holds (m : Model) : Claim → Prop
   | .forbidReaches s d v av during =>
-      ∀ a ∈ m.roots s during, ∀ b ∈ m.groupFns d, ¬ ReachPos m v av a b
+      ∀ a ∈ m.reachRoots s during av, ∀ b ∈ m.groupFns d, ¬ Reach m v av a b
   | .forbidReachesEffects s atoms v av during =>
-      (∀ a ∈ m.roots s during, av.contains a = false → m.carriesAny a atoms = false)
-      ∧ ∀ a ∈ m.roots s during, ∀ b, m.carriesAny b atoms = true → ¬ ReachPos m v av a b
+      ∀ a ∈ m.reachRoots s during av, ∀ b, m.carriesAny b atoms = true → ¬ Reach m v av a b
   | .onlyEdges s d grants =>
       ∀ e ∈ m.edges, e.src ∈ m.groupFns s → e.dst ∈ m.groupFns d →
         (⟨e.kind, e.topic⟩ : Grant) ∈ grants
