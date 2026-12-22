@@ -34,18 +34,29 @@ private def sysv (base : Nat) (regs : List Nat) (code : List Nat) : Option (List
 example : sysv recordBase [6] record = recorded := by decide +kernel
 example : sysv resetBase [] reset = cleared := by decide +kernel
 
--- On every run replayed on a memory, `reset` returns and leaves the
--- four words as the program says. The premises are separation and
--- that the called routines keep the records.
-example (e : Env) (m0 m' : Mem) (sep : Sep (e.reg 7) m0 scope)
-    (rep : Replay (Keeps (e.reg 7) m0 scope) m0
-      ((decodeSysV resetBase linked reset).run 4 e 0 fun _ => 8).1 m') :
-    state (e.reg 7) m0 m' scope =
-      [m0.word (Cell.addr (e.reg 7) m0 ⟨8,0⟩), 0, m0.word (Cell.addr (e.reg 7) m0 ⟨16,0⟩),
-        m0.word (Cell.addr (e.reg 7) m0 ⟨16,8⟩)] :=
-  (program_runs (regs := []) (calls := calls) 4 e m0 m' sep rep (by
+-- One obligation, whatever the instructions. These two transitions
+-- are the source's: `reset` clears `active.last`, and `record` keeps
+-- the larger of `active.high` and its argument in both words of
+-- `active`. Each linked method realizes its transition on every run
+-- replayed on a memory, under separation and the called routines'
+-- contract.
+private def clears (all : List W) : List W :=
+  match all with
+  | [x0, _, x2, x3] => [x0, 0, x2, x3]
+  | _ => []
+private def keepsLarger (all : List W) : List W :=
+  match all with
+  | [x0, _, x2, x3, x4] => [if x0.slt x4 then x4 else x0, if x0.slt x4 then x4 else x0, x2, x3]
+  | _ => []
+
+example : Realizes 7 4 scope [] (decodeSysV resetBase linked reset) clears :=
+  realizes_of_program (calls := calls) 4 fun _ _ => by
     conv => lhs; arg 2; cbv
-    simp [run, Pos.eval, List.getD, state, scope])).2
+    simp [run, Pos.eval, List.getD, state, scope, clears]
+example : Realizes 7 4 scope [6] (decodeSysV recordBase linked record) keepsLarger :=
+  realizes_of_program (calls := calls) 4 fun _ _ => by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, Rel.holds, List.getD, state, scope, keepsLarger]
 
 -- JGE for JL: the smaller value is kept, in both words.
 example : sysv recordBase [6] (patch record 43 [0x7c]) ≠ recorded := by decide +kernel
@@ -89,15 +100,16 @@ private def arm (base : Nat) (regs : List Nat) (code : List Nat) : Option (List 
 example : arm armRecordBase [1] armRecord = recorded := by decide +kernel
 example : arm armResetBase [] armReset = cleared := by decide +kernel
 
-example (e : Env) (m0 m' : Mem) (sep : Sep (e.reg 0) m0 scope)
-    (rep : Replay (Keeps (e.reg 0) m0 scope) m0
-      ((decodeARM armResetBase armLinked armReset).run 31 e 0 fun _ => 8).1 m') :
-    state (e.reg 0) m0 m' scope =
-      [m0.word (Cell.addr (e.reg 0) m0 ⟨8,0⟩), 0, m0.word (Cell.addr (e.reg 0) m0 ⟨16,0⟩),
-        m0.word (Cell.addr (e.reg 0) m0 ⟨16,8⟩)] :=
-  (program_runs (regs := []) (calls := armCalls) 31 e m0 m' sep rep (by
+-- The same two transitions, met by methods that share no instruction
+-- with the x86-64 ones.
+example : Realizes 0 31 scope [] (decodeARM armResetBase armLinked armReset) clears :=
+  realizes_of_program (calls := armCalls) 31 fun _ _ => by
     conv => lhs; arg 2; cbv
-    simp [run, Pos.eval, List.getD, state, scope])).2
+    simp [run, Pos.eval, List.getD, state, scope, clears]
+example : Realizes 0 31 scope [1] (decodeARM armRecordBase armLinked armRecord) keepsLarger :=
+  realizes_of_program (calls := armCalls) 31 fun _ _ => by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, Rel.holds, List.getD, state, scope, keepsLarger]
 
 -- B.GE for B.LT: the smaller value is kept, in both words.
 example : arm armRecordBase [1] (patch armRecord 52 [0x8b]) =
@@ -192,6 +204,17 @@ private def tally (base : Nat) (code : List Nat) : Option (List Pos) :=
 -- ADD of a register to a word, INC of a word, and CMOVG.
 example : tally 173696 tallyAdd = added := by decide +kernel
 example : tally 173776 tallyRaise = raised := by decide +kernel
+-- `raise` keeps the larger of `peak` and its argument. The x86-64
+-- method chooses with a conditional move and has no branch. It meets
+-- the same kind of obligation as the branching `record` above.
+private def raises (all : List W) : List W :=
+  match all with
+  | [x0, x1, x2, x3] => [x0, x1, if x2.sle x3 then x3 else x2]
+  | _ => []
+example : Realizes 7 4 figures [6] (decodeSysV 173776 tallyLinked tallyRaise) raises :=
+  realizes_of_program (calls := tallyCalls) 4 fun _ _ => by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, Rel.holds, List.getD, state, figures, raises]
 -- DEC for INC: `count` goes down.
 example : tally 173696 (patch tallyAdd 47 [0x08]) =
     some [.off (.state 0) (-1), .add (.state 1) (.arg 0), .state 2] := by decide +kernel
@@ -215,6 +238,10 @@ private def armTally (base : Nat) (code : List Nat) : Option (List Pos) :=
 -- ADD of two registers, ADD of a literal, and CSEL.
 example : armTally 4294969344 armTallyAdd = added := by decide +kernel
 example : armTally 4294969444 armTallyRaise = raised := by decide +kernel
+example : Realizes 0 31 figures [1] (decodeARM 4294969444 armTallyLinked armTallyRaise) raises :=
+  realizes_of_program (calls := armTallyCalls) 31 fun _ _ => by
+    conv => lhs; arg 2; cbv
+    simp [run, Pos.eval, Rel.holds, List.getD, state, figures, raises]
 -- SUB for the ADD of 1.
 example : armTally 4294969344 (patch armTallyAdd 67 [0xd1]) =
     some [.off (.state 0) (-1), .add (.state 1) (.arg 0), .state 2] := by decide +kernel

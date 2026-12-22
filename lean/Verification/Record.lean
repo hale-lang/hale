@@ -860,4 +860,38 @@ theorem program_runs {self : Nat} {calls : List Int} {scope : List Cell} {regs :
       exact List.map_congr_left fun c hin => hcells c hin
   · cases h
 
+/-! ### The obligation
+
+`Realizes` is what a linked method has to meet. It names no
+instruction, no analysis and no target: a method that branches and one
+that selects, one that adds in place and one that loads, adds and
+stores, a build for another processor, each realizes the same `f` or
+does not. `f` is the transition the source projects, a function of the
+state words at entry followed by the arguments, and it is the same for
+every artifact built from that source.
+
+What the statement does depend on is the representation, which is part
+of it: `scope` says where each state word is and `regs` where each
+argument arrives. `program` is one way to meet the obligation, and
+`realizes_of_program` is the step from one to the other. -/
+
+/-- On every run replayed on the memory it started with, under
+    separation and the called routines' contract, the method returns
+    and leaves the state words as `f` gives them. -/
+def Realizes (self sp : Nat) (scope : List Cell) (regs : List Nat) (t : Tree)
+    (f : List W → List W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep (e.reg self) m0 scope →
+    Replay (Keeps (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state (e.reg self) m0 m' scope = f (state (e.reg self) m0 m0 scope ++ regs.map e.reg)
+
+theorem realizes_of_program {self : Nat} {calls : List Int} {scope : List Cell}
+    {regs : List Nat} {t : Tree} {f : List W → List W} (sp : Nat)
+    (h : ∀ (e : Env) (m0 : Mem),
+      run scope.length (program self calls scope regs t)
+          (state (e.reg self) m0 m0 scope ++ regs.map e.reg) =
+        some (f (state (e.reg self) m0 m0 scope ++ regs.map e.reg))) :
+    Realizes self sp scope regs t f :=
+  fun e m0 m' sep rep => program_runs sp e m0 m' sep rep (h e m0)
+
 end HaleTrace

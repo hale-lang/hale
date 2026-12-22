@@ -3536,12 +3536,34 @@ analysis gives. It has two premises, which are assumed and not proved:
   two.
 * The routines a method calls leave those words unchanged.
 
+The obligation is separate from the way it is met.
+`transition_lL_mM` is the projected transition as a function of the
+state words at entry followed by the arguments. It comes from the
+source alone and is the same for every artifact built from it.
+`HaleTrace.Realizes` is what a linked method owes it: on every run
+replayed on the memory it started with, under the two premises, the
+method returns and leaves the state words as the transition gives
+them. The statement names no instruction, no analysis and no target. A
+method that branches and one that selects, one that adds in place and
+one that loads, adds and stores, and a build for another processor
+each meet the same statement or are refused. `update` and `program`
+are one way to meet it.
+
+The representation is part of the statement: `cells`, and `registers`,
+where the arguments arrive. Today the compiler supplies both from its
+own layout and calling convention, and they are trusted. An artifact
+that keeps its records elsewhere would need its own, and nothing reads
+one from an artifact yet.
+
 The package then proves, for each method:
 
 * `update_lL_mM`: the linked method's program, by position, is the
   projected transition for every state and every argument.
-* `commit_lL_mM`: the same on runs and memory, from `update_runs`,
-  under the two premises.
+* `commit_lL_mM`: `Realizes` for the linked method and
+  `transition_lL_mM`, from `update_runs`.
+
+A method that can fail is outside the obligation, which requires the
+run to return. The analysis refuses a path that halts.
 
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'

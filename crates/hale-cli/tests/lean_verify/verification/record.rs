@@ -66,13 +66,22 @@ fn record_state_methods_are_followed_on_native_targets() {
         entry["cells"],
         serde_json::json!([[8, 0], [8, 8], [16, 0], [16, 8]])
     );
+    // The transition is the source's. The obligation names it, the
+    // representation and the method, and no instruction.
+    assert_eq!(entry["transition"], "transition_l1_m0");
+    assert_eq!(entry["registers"], serde_json::json!([if arm { 1 } else { 6 }]));
     assert_eq!(entry["update"], "update_l1_m0");
     assert_eq!(entry["execution"], "commit_l1_m0");
     assert!(entry["requires"].as_str().unwrap().contains("share no byte"));
     assert_eq!(entries[1]["symbol"], "Window.reset");
     assert_eq!(entries[1]["execution"], "commit_l1_m1");
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
-    assert!(artifact.contains("HaleTrace.program_runs"), "{artifact}");
+    assert!(
+        artifact.contains(
+            "theorem commit_l1_m0 :\n    HaleTrace.Realizes"
+        ),
+        "{artifact}"
+    );
     // Both targets' methods and their edits, whichever host runs this.
     check_examples(&dir, "record-trace");
 

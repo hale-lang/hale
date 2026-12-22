@@ -472,13 +472,15 @@ linked file. A receiver holds a pointer to each record, so Lean
 follows each method one instruction at a time, as it does for the
 session wrapper below, and works out what the method leaves in every
 record word. `cells` in the method entry gives the pointer's offset
-in the receiver and the word's offset in the record. `update_l1_m0`
-says the linked `record` method computes the transition the source
-projects, for every state and argument, and `commit_l1_m0` says the
-same of every run on a memory. That second theorem has two premises
-you should read as assumptions: the records and the receiver's
-pointers to them share no byte, and the runtime routines the method
-calls leave them alone. Edit `self.active.last = 0;` to write `backup`
+in the receiver and the word's offset in the record.
+`transition_l1_m0` is what the source says `record` does to the four
+state words. `update_l1_m0` says the linked method computes it, for
+every state and argument, and `commit_l1_m0` says the method realizes
+it on every run on a memory. That statement names no instruction: the
+x86-64 build branches where another build might select, and each owes
+the same transition. It has two premises you should read as
+assumptions: the records and the receiver's pointers to them share no
+byte, and the runtime routines the method calls leave them alone. Edit `self.active.last = 0;` to write `backup`
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 

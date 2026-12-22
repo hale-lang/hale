@@ -147,14 +147,6 @@ def scope_l{l} : List HaleTrace.Cell := {}",
         let list = lean_list(&args);
         let expected = heap::words(&u.after);
         let regs = lean_list(&registers[..arity]);
-        let actual = cells
-            .iter()
-            .map(|(p, i)| {
-                format!("(m0.word (HaleTrace.Cell.addr (e.reg {receiver}) m0 ⟨{p}, {i}⟩))")
-            })
-            .chain(registers[..arity].iter().map(|r| format!("(e.reg {r})")))
-            .collect::<Vec<_>>()
-            .join(" ");
         let holes = vec!["_"; d + arity].join(" ");
         writeln!(
             text,
@@ -164,6 +156,15 @@ def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ 
 def code_{k} : Option (List HaleTrace.Pos) :=
   HaleTrace.program {receiver} {calls} scope_l{l} {regs} tree_{k}
 
+/-- The projected transition of `{symbol}`: the state words after it,
+    from the state words at entry followed by the arguments. It comes
+    from the source alone and is the same for every artifact built
+    from it. -/
+def transition_{k} (all : List W) : List W :=
+  match all with
+  | {list} => {expected}
+  | _ => []
+
 /-- What the linked method leaves in the state words is the projected
     transition, for every state and every argument. -/
 theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expected} := by
@@ -171,20 +172,16 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
   simp [HaleTrace.run, HaleTrace.Pos.eval, HaleTrace.Rel.holds, List.getD, BitVec.slt, BitVec.sle] <;>
     (repeat' split) <;> (try simp_all) <;> first | (apply BitVec.eq_of_toInt_eq; omega) | grind
 
-/-- Every run of the linked method, replayed on the memory it started
-    with, returns and leaves the state words as the projected
-    transition gives them: whatever the registers at entry and whatever
-    each untracked load and each call returns. The premises are that
-    the record words and the receiver's pointers to them share no byte,
-    and that the called routines leave them unchanged. -/
-theorem commit_{k} (e : HaleTrace.Env) (m0 m' : HaleTrace.Mem)
-    (sep : HaleTrace.Sep (e.reg {receiver}) m0 scope_l{l})
-    (rep : HaleTrace.Replay (HaleTrace.Keeps (e.reg {receiver}) m0 scope_l{l}) m0
-      (tree_{k}.run {stack} e 0 fun _ => 8).1 m') :
-    (tree_{k}.run {stack} e 0 fun _ => 8).2 = .ret ∧
-    HaleTrace.state (e.reg {receiver}) m0 m' scope_l{l} =
-      (fun {vars} : W => {expected}) {actual} :=
-  HaleTrace.program_runs {stack} e m0 m' sep rep (update_{k} {holes})",
+/-- The linked method realizes the projected transition. Every run of
+    it, replayed on the memory it started with, returns and leaves the
+    state words as the transition gives them: whatever the registers
+    at entry and whatever each untracked load and each call returns.
+    The premises are in `HaleTrace.Realizes`: the record words and the
+    receiver's pointers to them share no byte, and the called routines
+    leave them unchanged. The statement names no instruction. -/
+theorem commit_{k} :
+    HaleTrace.Realizes {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+  HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}",
             lean_list(w.bytes),
             w.address,
         )
@@ -192,7 +189,8 @@ theorem commit_{k} (e : HaleTrace.Env) (m0 m' : HaleTrace.Mem)
         targets.insert(PANIC.to_owned(), panic);
         entries.push(json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
-            "fields":s.fields,"cells":cells,"update":format!("update_{k}"),
+            "fields":s.fields,"cells":cells,"registers":&registers[..arity],
+            "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
             "address":w.address,"offset":w.offset,"window":w.bytes.len(),
             "runtime":{"targets":targets},
