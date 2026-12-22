@@ -21,6 +21,28 @@ pub struct BitLaw {
     pub different_at: Option<u8>,
 }
 
+/// Evidence for a constructor comparison that needs a word-level
+/// condition to show that some of its arms cannot be reached.
+#[derive(Debug)]
+pub struct Guarded {
+    pub slots: Vec<(usize, Sort)>,
+    pub left: Value,
+    pub right: Value,
+    pub names: Vec<usize>,
+    pub indicator: Term,
+    pub structure: Comparison,
+}
+
+#[derive(Debug)]
+pub enum Comparison {
+    Same,
+    Impossible,
+    Words,
+    Left(Box<Self>, Box<Self>),
+    Right(Box<Self>, Box<Self>),
+    Apply(Box<Self>, Box<Self>),
+}
+
 /// The arguments abstracted by the proof and their original specializations.
 #[derive(Debug)]
 pub struct Lemma {
@@ -28,6 +50,7 @@ pub struct Lemma {
     pub left: Value,
     pub right: Value,
     pub bits: Vec<BitLaw>,
+    pub guarded: Vec<Guarded>,
 }
 
 #[derive(Debug)]

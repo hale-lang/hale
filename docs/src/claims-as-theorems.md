@@ -314,6 +314,23 @@ every tape, including malformed input. The separate capacity root counts
 bytes. This reader returns the first length symbol to the caller. It
 does not consume the extra length bits or a distance.
 
+The second claim starts with arbitrary octets, writes their 8- or
+9-bit codes and a seven-bit end marker, and reads the resulting tape
+back. The proof recovers every low byte in order, including the suffix
+after a change in code width. It does not assume padding after the end
+marker. Run both checks with
+
+```sh
+hale verify tests/lean/verification/literal_run.hl --lean run-proof --lean-derive --check-lean run-proof
+```
+
+For another use of this reasoning, see
+`tests/lean/verification/telemetry.hl`. Two packet formats carry
+different parts of a sample range. The reader can reject malformed
+payloads. The round trip must show that neither rejection is possible
+for the packets the writer actually produces. Replacing the upper
+range test with a stricter one loses that guarantee.
+
 ## Checking complete recursive results
 
 ```sh

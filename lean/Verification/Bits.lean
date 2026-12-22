@@ -142,4 +142,26 @@ theorem masked (source : Expr n .word) (m : BitVec 64) (x y : Expr 1 .word)
   rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at claim
   exact claim
 
+-- Preserve the branches exactly, including their orientation. Unfolding
+-- the whole evaluator here would also simplify arithmetic under guards.
+namespace Choice
+variable {n : Nat} (ρ : Inputs n) (x y a b : Expr n .word)
+theorem if_eq : eval ρ (.choose (.eq x y) a b) =
+    (if (eval ρ x : BitVec 64) = eval ρ y then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_ne : eval ρ (.choose (.negated (.eq x y)) a b) =
+    (if (eval ρ x : BitVec 64) ≠ eval ρ y then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_lt : eval ρ (.choose (.lt x y) a b) =
+    (if (eval ρ x : BitVec 64).toInt < (eval ρ y : BitVec 64).toInt then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_le : eval ρ (.choose (.le x y) a b) =
+    (if (eval ρ x : BitVec 64).toInt ≤ (eval ρ y : BitVec 64).toInt then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+end Choice
+
 end HaleIR.Bits

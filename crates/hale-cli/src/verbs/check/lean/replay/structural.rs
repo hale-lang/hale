@@ -6,6 +6,7 @@ use hale_types::proof::structural::Proof;
 use std::{collections::BTreeSet, fmt::Write};
 
 mod execution;
+mod guarded;
 
 fn sort(s: Sort) -> String {
     match s {
@@ -296,6 +297,15 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     .unwrap();
     for (_, i, lemma) in &p.entries {
         let mut rules = Vec::new();
+        let mut branches_checked = String::new();
+        for (k, law) in lemma.guarded.iter().enumerate() {
+            let name = format!("guarded_{i}_{k}");
+            guarded::emit(out, &name, law);
+            // Match the entire residual equation, before rewriting any of
+            // its subexpressions. An induction may have several cases.
+            let args = " _".repeat(law.slots.len());
+            write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
+        }
         for (k, law) in lemma.bits.iter().enumerate() {
             let width = law.inputs;
             let name = format!("route_{i}_{k}");
@@ -385,7 +395,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         writeln!(
             out,
             "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general}{stage} <;> simp only [{defs}, *] <;> try rfl{route}
+  induction x0{general}{stage} <;> simp only [{defs}, *] <;> try rfl{branches_checked}{route}
 theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
   {intro}
   simpa only [{defs}{extra}] using induction_{i} x0{args}"

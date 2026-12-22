@@ -244,6 +244,41 @@ fn finite_word_laws_rewrite_whole_recursive_payloads() {
 }
 
 #[test]
+fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
+    let dir = scratch("packet-discovery");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/telemetry.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem guarded_"));
+    assert!(proof.contains("@HaleIR.Bits.masked"));
+    if let Some(lake) = lake() {
+        // A zero indicator suffices only on an unreachable branch.
+        // Try suppressing an equality check on a reachable payload.
+        let bad = proof.replacen("(.words _ _)", "(.skip _ _)", 1);
+        assert_ne!(proof, bad);
+        fs::write(dir.join("Tamper.lean"), bad).unwrap();
+        let out = Command::new(lake)
+            .args(["env", "lean", "../Tamper.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success() && log.contains("Certified"), "{log}");
+    }
+    for (from, to, verdict) in [
+        ("x > 30", "x >= 30", "uncertified"),
+        ("x >= 16", "x >= 15", "violated"),
+        ("x + 16", "x + 17", "violated"),
+        ("x > 30", "x != 30", "violated"),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(bad, source);
+        refuse(&dir, &bad, verdict, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn literal_runs_preserve_boundaries_and_error_precedence() {
     let dir = scratch("literal-run");
     let src = fs::read_to_string(repo().join("tests/lean/verification/literal_run.hl")).unwrap();
@@ -252,6 +287,9 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem c_0_capacity"));
     assert!(proof.contains("@HaleIR.Bits.checked"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem guarded_"));
+    assert!(proof.contains("@HaleIR.Bits.masked"));
     for (from, to) in [
         ("(x & 1) ^ (p << 1)", "(x & 1) ^ (p << 2)"),
         ("insert(p, x) < 198", "insert(p, x) < 199"),
@@ -263,14 +301,28 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     ] {
         let bad = src.replace(from, to);
         assert_ne!(src, bad);
-        refuse(&dir, &bad, "uncertified", &[]);
+        refuse(&dir, &bad, "uncertified", &[1]);
+    }
+    for (from, to, verdict) in [
+        ("(b & 255) < 144", "(b & 255) < 145", "uncertified"),
+        ("seven(0, Tape", "seven(1, Tape", "violated"),
+        ("+ 256, encode(rest)", "+ 255, encode(rest)", "violated"),
+        (
+            "+ 48, encode(rest)",
+            "+ 48, seven(0, Tape { })",
+            "uncertified",
+        ),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(src, bad);
+        refuse(&dir, &bad, verdict, &[0]);
     }
     let bad = src.replacen(
         "Bit::End -> Output { node: Status::Truncated }",
         "Bit::End -> Output { node: Status::EndBlock }",
         1,
     );
-    let report = refuse(&dir, &bad, "violated", &[]);
+    let report = refuse(&dir, &bad, "violated", &[1]);
     assert!(report.contains("Truncated") && report.contains("EndBlock"));
     fs::remove_dir_all(dir).unwrap();
 }

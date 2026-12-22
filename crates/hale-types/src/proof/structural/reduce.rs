@@ -3,6 +3,8 @@
 use super::*;
 use Value::*;
 
+mod guarded;
+
 type Checked<T> = Result<T, &'static str>;
 
 fn size(v: &Value) -> usize {
@@ -344,6 +346,7 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
 
 fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
     let mut laws = Vec::new();
+    let mut branches = Vec::new();
     let n = lemma.params.len() + 1;
     for (tag, (_, fields)) in ir.families[family].variants.iter().enumerate() {
         let args = (0..fields.len()).map(|i| Slot(n + i)).collect();
@@ -357,10 +360,17 @@ fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> C
             .collect();
         let h = Hypothesis { lemma, children };
         let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
-        if !equal(&eval(&lemma.left)?, &eval(&lemma.right)?, &mut laws) {
-            return Ok(false);
+        let (left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
+        let checkpoint = laws.len();
+        if !equal(&left, &right, &mut laws) {
+            laws.truncate(checkpoint);
+            let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel) else {
+                return Ok(false);
+            };
+            branches.push(check);
         }
     }
+    lemma.guarded = branches;
     lemma.bits = laws;
     Ok(true)
 }
@@ -443,6 +453,7 @@ pub(super) fn discover(
     let reference = Apply(spec, (0..arity).map(Slot).collect());
     let mut direct = Lemma {
         bits: vec![],
+        guarded: vec![],
         left: call.clone(),
         right: reference.clone(),
         params: public.clone(),
@@ -456,6 +467,7 @@ pub(super) fn discover(
         right: reduce(ir, reference.clone(), None, 96, &mut fuel)?,
         params: public.clone(),
         bits: vec![],
+        guarded: vec![],
     };
     // Wrappers over a producer and a consumer must recur on the
     // composition. The recursive call need not mention the wrapper.
@@ -473,6 +485,7 @@ pub(super) fn discover(
             if params == other {
                 let mut shared = Lemma {
                     bits: vec![],
+                    guarded: vec![],
                     left: left.clone(),
                     right,
                     params: params.clone(),
@@ -503,6 +516,7 @@ pub(super) fn discover(
                 }
                 let mut candidate = Lemma {
                     bits: vec![],
+                    guarded: vec![],
                     left: bind(&left, &slots, &mut fuel)?,
                     right: unfolded.right.clone(),
                     params: public.iter().chain(shared).cloned().collect(),
@@ -529,6 +543,7 @@ pub(super) fn discover(
             for (a, b) in [(reference.clone(), Slot(1)), (Slot(1), reference.clone())] {
                 let mut candidate = Lemma {
                     bits: vec![],
+                    guarded: vec![],
                     left: left.clone(),
                     right: Binary(op, a.into(), b.into()),
                     params: params.clone(),
@@ -580,6 +595,7 @@ pub(super) fn discover(
             }
             let mut lemma = Lemma {
                 bits: vec![],
+                guarded: vec![],
                 left: left.clone(),
                 right,
                 params: params.clone(),

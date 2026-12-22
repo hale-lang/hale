@@ -1,0 +1,62 @@
+// A recorder uses two payload formats. Both low and high samples
+// can occur, but a well-formed packet never trips a range check.
+type Readings { node: Sample = Sample::End; }
+type Sample = enum { End, Next(Int, Readings), Invalid };
+type Packets { node: Packet = Packet::End; }
+type Packet = enum { End, Even(Int, Packets), Upper(Int, Packets), Missing };
+
+fn pack(xs: Readings) -> Packets {
+    return match xs.node {
+        Sample::End -> Packets { node: Packet::End },
+        Sample::Invalid -> Packets { node: Packet::Missing },
+        Sample::Next(x, tail) -> if (x & 31) < 16 {
+            Packets { node: Packet::Even((x & 31) * 2, pack(tail)) }
+        } else {
+            Packets { node: Packet::Upper((x & 31) - 16, pack(tail)) }
+        },
+    };
+}
+fn unpack(xs: Packets) -> Readings {
+    return match xs.node {
+        Packet::End -> Readings { node: Sample::End },
+        Packet::Missing -> Readings { node: Sample::Invalid },
+        Packet::Even(x, tail) -> if x > 30 {
+            Readings { node: Sample::Invalid }
+        } else {
+            Readings { node: Sample::Next(x >> 1, unpack(tail)) }
+        },
+        Packet::Upper(x, tail) -> if x >= 16 {
+            Readings { node: Sample::Invalid }
+        } else {
+            Readings { node: Sample::Next(x + 16, unpack(tail)) }
+        },
+    };
+}
+fn field(xs: Readings) -> Readings {
+    return match xs.node {
+        Sample::End -> Readings { node: Sample::End },
+        Sample::Invalid -> Readings { node: Sample::Invalid },
+        Sample::Next(x, tail) -> Readings { node: Sample::Next(x & 31, field(tail)) },
+    };
+}
+fn recover(xs: Readings) -> Readings { return unpack(pack(xs)); }
+group streams = { recover };
+claims {
+    restored: require refines(all streams, field);
+}
+
+fn total(xs: Readings) -> Int {
+    return match xs.node {
+        Sample::End -> 0,
+        Sample::Invalid -> -1,
+        Sample::Next(x, rest) -> x + total(rest),
+    };
+}
+fn main() {
+    let end = Readings { };
+    let high = Readings { node: Sample::Next(16, end) };
+    let xs = Readings { node: Sample::Next(15, high) };
+    std::test::assert(total(recover(xs)) == 31, "both formats");
+    let bad = Packets { node: Packet::Upper(16, Packets { }) };
+    std::test::assert(total(unpack(bad)) == -1, "outside range");
+}

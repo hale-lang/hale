@@ -72,4 +72,51 @@ theorem Projects.substitute {Other : Type → Type} {other : Bodies Other}
     Runs body (.call r) x ↔ Runs other (.call s) x := by
   rw [impl x, spec x, equal]
 
+/-- A one-valued indicator suffices for equality. A zero indicator
+makes no claim about the two results. In particular, an incompatible
+constructor can be ignored only on a proved unreachable path. -/
+def Certified (x y : A) (ok : BitVec 64) : Prop := ok = 1#64 → x = y
+
+namespace Certified
+
+theorem same (x : A) : Certified x x 1#64 := fun _ => rfl
+
+theorem skip (x y : A) : Certified x y 0#64 := by
+  intro impossible
+  contradiction
+
+theorem words (x y : BitVec 64) :
+    Certified x y (if x = y then 1#64 else 0#64) := by
+  unfold Certified
+  split <;> simp_all
+
+theorem left {p : Prop} [Decidable p] {x y z : A} {a b : BitVec 64}
+    (t : Certified x z a) (f : Certified y z b) :
+    Certified (if p then x else y) z (if p then a else b) := by
+  by_cases h : p
+  · simpa [h] using t
+  · simpa [h] using f
+
+theorem right {p : Prop} [Decidable p] {x y z : A} {a b : BitVec 64}
+    (t : Certified z x a) (f : Certified z y b) :
+    Certified z (if p then x else y) (if p then a else b) := by
+  by_cases h : p
+  · simpa [h] using t
+  · simpa [h] using f
+
+theorem app {B : Type} {f g : A → B} {x y : A} {a b : BitVec 64}
+    (hf : Certified f g a) (hx : Certified x y b) :
+    Certified (f x) (g y) (if a = 1#64 then b else 0#64) := by
+  unfold Certified
+  split
+  · intro hb
+    exact congr (hf ‹_›) (hx hb)
+  · intro impossible
+    contradiction
+
+theorem checked {x y : A} {a : BitVec 64} (one : a = 1#64) (proof : Certified x y a) :
+    x = y := proof one
+
+end Certified
+
 end HaleIR.Structural

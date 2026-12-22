@@ -2143,6 +2143,24 @@ truncation, end of block, a length symbol, rejection of a reserved code
 or buffer exhaustion. It assumes the initial cursor is at a code
 boundary and stops before length extensions and distances.
 
+A residual constructor equation may depend on guards that differ
+between the two sides. Discovery builds a word expression sufficient
+for equality. Identical terms yield one. Unequal constructor tags
+yield zero. Word comparisons, application congruence and the original
+branch predicates combine these indicators. An unknown comparison
+may contribute zero but cannot establish equality. Replay proves
+`HaleIR.Structural.Certified` for both complete terms and proves the
+indicator is one on every input. Both are required. This permits
+unreachable error arms without discarding them or assuming input
+validity. A failed sufficient condition does not refute the original
+claim. Refutation still requires a disagreement on actual inputs.
+
+For example, the second claim in `literal_run.hl` recovers the low
+eight bits of every input cell after variable-width encoding, followed
+by the end marker. Its proof needs to exclude the length, reserved
+and truncated outcomes on the writer's image. The bounded reader
+comparison covers all tapes independently of this round trip.
+
 Structural returns have a separate execution projection.
 `HaleIR.Structural.Code` uses the resolved typed requests in this
 claim's dependency closure. A request carries actual argument values.
