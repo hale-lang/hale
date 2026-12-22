@@ -1,0 +1,18 @@
+// Byte position in a sequence of aligned four-byte length fields.
+// The number of fields is a proof parameter, absent from execution.
+fn byte_position(field: Int, lane: Int) -> Int { return field * 4 + lane; }
+fn grouped(field: Int, lane: Int) -> Int { return lane + 4 * field; }
+group positions = { byte_position, grouped };
+claims {
+    within: require ensures(
+        all positions,
+        forall(n, implies(
+            field >= 0 && field < n && n <= 2305843009213693951 && lane >= 0 && lane < 4,
+            result >= 0 && result < 4 * n
+        ))
+    );
+}
+fn main() {
+    std::test::assert(byte_position(0, 0) == 0 && grouped(3, 3) == 15, "edges");
+    std::test::assert(byte_position(2305843009213693950, 3) == 9223372036854775803, "last");
+}
