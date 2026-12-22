@@ -1,0 +1,3 @@
+fn twice(x: Int) -> Int { return x * 2; }
+fn next_balance(s: Int, amount: Int) -> Int { return amount + s; }
+fn doubled_law(x: Int, r: Int) -> Bool { return r == x * 2; }

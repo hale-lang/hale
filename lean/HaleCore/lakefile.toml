@@ -5,7 +5,13 @@
 # these modules and only ever evaluates `check` by `decide`.
 name = "HaleCore"
 version = "0.1.0"
-defaultTargets = ["HaleCore"]
+defaultTargets = ["HaleCore", "Language"]
 
 [[lean_lib]]
 name = "HaleCore"
+
+# Check language guarantees separately from the modules embedded in
+# generated proof packages.
+[[lean_lib]]
+name = "Language"
+globs = ["Language.+"]

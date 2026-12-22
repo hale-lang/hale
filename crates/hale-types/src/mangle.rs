@@ -256,7 +256,8 @@ pub fn mangle_with_renames_in_seed(
     path_heads: &HashSet<String>,
     seed: SeedBinding<'_>,
 ) {
-    if renames.is_empty() {
+    // Even a claims-only seed can contain an unresolved reference.
+    if renames.is_empty() && seed.seed_id.is_empty() {
         return;
     }
     // GH #714: this file's import aliases, minus any that a type
@@ -1553,6 +1554,12 @@ impl<'a> Mangler<'a> {
         if self.is_shadowed(n) || hale_syntax::ast::is_implicit_group_name(n) {
             return;
         }
+        self.rewrite_claim_decl(n, bind);
+    }
+
+    // Groups and proof functions share the same seed-local lookup.
+    // Keep unknown declarations unresolvable after the program merge.
+    fn rewrite_claim_decl(&self, n: &mut String, bind: bool) {
         if let Some(new_name) = self.renames.get(n) {
             *n = new_name.clone();
             return;
@@ -1776,25 +1783,19 @@ impl<'a> Mangler<'a> {
                 // in for the one the difference was written against. A
                 // base this seed does not declare is bound to it, as a
                 // claim's group reference is (GH #774).
-                // An exclusion this seed cannot answer is bound the same
-                // way: an importer that declares the name must not supply
-                // it, turning the seed's unknown-member error into a
-                // subtraction the seed never wrote.
                 if let hale_syntax::ast::GroupBase::Group(b) = &mut g.base {
                     self.rewrite_group_ident(&mut b.name, true);
                 }
-                let members = g.members.len();
-                for (i, m) in g.members.iter_mut().chain(g.except.iter_mut()).enumerate() {
+                for m in g.members.iter_mut().chain(&mut g.except) {
                     // A role is seed-global, never mangled.
                     if m.role {
                         continue;
                     }
                     if m.segments.len() == 1 && !m.glob {
-                        if i >= members {
-                            self.rewrite_group_ident(&mut m.segments[0].name, true);
-                        } else {
-                            self.rewrite_ident(&mut m.segments[0].name);
-                        }
+                        // Both a member and an exclusion name a declaration
+                        // of this seed. Even `program` here names a declaration.
+                        // An importer cannot supply a missing one.
+                        self.rewrite_claim_decl(&mut m.segments[0].name, true);
                     } else {
                         // GH #746: `alias::Name` and the glob
                         // `alias::*` (one segment, glob set) are both
@@ -1987,8 +1988,14 @@ impl<'a> Mangler<'a> {
                         }
                     }
                     ClaimForm::Proof { predicate, groups, topics, operand, .. } => {
-                        if matches!(predicate.name.as_str(), "linearizable" | "theorem") {
-                            if let Some(id) = operand { self.rewrite_ident(&mut id.name); }
+                        if matches!(predicate.name.as_str(), "linearizable" | "theorem" | "refines") {
+                            // The operand names a function in this seed,
+                            // even when its spelling is an implicit group.
+                            // A policy's groups can come from its adopter,
+                            // but its proof definitions cannot.
+                            if let Some(id) = operand {
+                                self.rewrite_claim_decl(&mut id.name, true);
+                            }
                         }
                         for g in groups { self.rewrite_group_ident(&mut g.name, bind); }
                         for t in topics {

@@ -49,7 +49,7 @@ fn method_to_fn_ty(m: &MethodInfo) -> Ty {
 /// with the phrase that explains each one in a diagnostic.
 ///
 /// `self.children` (the accept'd-child collection), `self.k_max`
-/// (F.1 displacement bound) and `self.draining` (F.27 drain flag)
+/// (F.16 budget quotient) and `self.draining` (F.27 drain flag)
 /// are resolved before any declared member of the same name, in
 /// both `field_ty` here and the field lowering in codegen. A locus
 /// that declares one of these spellings therefore has a member it
@@ -68,7 +68,7 @@ const SYNTHETIC_LOCUS_MEMBERS: [(&str, &str); 3] = [
     ),
     (
         "k_max",
-        "the F.1 displacement bound every locus carries \
+        "the F.16 budget quotient \
          (`self.k_max`)",
     ),
     (
@@ -15713,8 +15713,13 @@ impl<'a> Checker<'a> {
                     // reads `self.<param>` of a param declared before it
                     // only; the build refused a later one (or its own)
                     // with no location.
-                    let at = pb.params.iter().position(|q| std::ptr::eq(q, p)).unwrap_or(0);
-                    let unready: BTreeSet<String> = pb.params[at..].iter().map(|q| q.name.name.clone()).collect();
+                    // The locus's declaration order spans all its params
+                    // blocks. A later block's inputs are uninitialized too.
+                    let unready = self.current_locus.into_iter()
+                        .flat_map(|l| &l.params)
+                        .skip_while(|q| q.name != p.name.name)
+                        .map(|q| q.name.clone())
+                        .collect();
                     let prev_default = self.params_default.replace((p.name.name.clone(), unready));
                     let got = self.check_expr(init);
                     self.params_default = prev_default;
@@ -17978,7 +17983,7 @@ impl<'a> Checker<'a> {
                                     .map(|f| f.name.name.clone());
                                 let field = if form.is_none() { self.field_ty(&recv_ty, &fname.name) } else { None };
                                 if let Some(ft) = field {
-                                    self.record_param_access(&recv_ty, fname, *fspan, crate::typed_bodies::AccessKind::Read);
+                                    self.record_param_access(&recv_ty, &fname.name, *fspan, crate::typed_bodies::AccessKind::Read);
                                     real_field = Some(self.note_expr_ty(iter, ft));
                                 } else {
                                     handled = true;
@@ -19332,7 +19337,17 @@ impl<'a> Checker<'a> {
                             return Ty::Unknown;
                         }
                     }
-                    self.record_param_access(&ty, f, f.span, crate::typed_bodies::AccessKind::Write);
+                    if f.name == "k_max"
+                        && self.scope_name_of(&self.through_aliases(ty.clone()))
+                            .is_some_and(|n| matches!(self.top.lookup(&n), Some(TopSymbol::Locus(_))))
+                    {
+                        self.push_or_keep(Diag::ty(
+                            f.span,
+                            "`k_max` is computed on each read — update its inputs instead".to_string(),
+                        ));
+                        return Ty::Unknown;
+                    }
+                    self.record_param_access(&ty, &f.name, f.span, crate::typed_bodies::AccessKind::Write);
                     let owner = ty.clone();
                     let found = self.field_ty(&ty, &f.name);
                     if found.is_none() {
@@ -19893,7 +19908,7 @@ impl<'a> Checker<'a> {
     fn record_param_access(
         &mut self,
         rt: &Ty,
-        name: &Ident,
+        name: &str,
         span: Span,
         kind: crate::typed_bodies::AccessKind,
     ) {
@@ -19903,7 +19918,7 @@ impl<'a> Checker<'a> {
         let Some(TopSymbol::Locus(li)) = self.top.symbols.get(&locus_name) else {
             return;
         };
-        if !li.params.iter().any(|p| p.name == name.name) {
+        if !li.params.iter().any(|p| p.name == name) {
             return;
         }
         let Some(receiver) = self.locus_ref(&li.name) else { return };
@@ -19912,7 +19927,7 @@ impl<'a> Checker<'a> {
             reader,
             receiver,
             locus: li.name.clone(),
-            param: name.name.clone(),
+            param: name.to_string(),
             kind,
             span,
             evaluation: self.default_evaluation.clone(),
@@ -20271,6 +20286,61 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// F.16: `k_max` has no storage. Reading it loads the current four
+    /// inputs, including when a parameter default reads it through `self`.
+    /// Check only locus reads: a record's `k_max` is an ordinary field.
+    fn check_k_max_read(&mut self, receiver: &Expr, rt: &Ty, at: Span, span: Span) {
+        let rt = self.through_aliases(rt.clone());
+        let Some(owner) = self.scope_name_of(&rt) else { return };
+        let Some(TopSymbol::Locus(locus)) = self.top.lookup(&owner) else { return };
+        let owner = crate::sealed_access::shown_name(&owner);
+        for field in ["B", "c", "sigma", "phi"] {
+            let need = if field == "phi" { "`Float`" } else { "`Int` or `Float`" };
+            // A method cannot supply the parameter. Resolve its type
+            // through field_ty so concrete generic arguments are applied.
+            let Some(input) = locus.params.iter().find(|p| p.name == field) else {
+                self.push_or_keep(Diag::ty(
+                    at,
+                    format!("`k_max` requires param `{field}` on locus `{owner}` — declare it as {need}"),
+                ));
+                return;
+            };
+            if let (Expr::KwSelf(_), Some((param, unready))) = (receiver, &self.params_default) {
+                if unready.contains(field) {
+                    self.push_or_keep(Diag::ty(
+                        at,
+                        format!(
+                            "param `{param}`'s default `self.k_max` reads `{field}` before it is initialized — \
+                             declare the four inputs before using `self.k_max` or pass the value at the creation site"
+                        ),
+                    ));
+                    return;
+                }
+            }
+            self.record_param_access(&rt, field, span, crate::typed_bodies::AccessKind::Read);
+            // A generic parameter with an unannotated literal default
+            // has an inferred type on the declaration alone.
+            let ty = self.field_ty(&rt, field)
+                .filter(|t| !matches!(t, Ty::Unknown))
+                .unwrap_or_else(|| input.ty.clone());
+            let repr = self.scalars.representation(&self.through_aliases(ty.clone()));
+            // An unbound type parameter is checked in the specialization.
+            if matches!(repr, Ty::Unknown | Ty::Prim(PrimType::Float))
+                || (field != "phi" && matches!(repr, Ty::Prim(PrimType::Int)))
+            {
+                continue;
+            }
+            self.push_or_keep(Diag::ty(
+                at,
+                format!(
+                    "`k_max` requires param `{field}` on locus `{owner}` to have {need} representation, got `{}`",
+                    ty.display()
+                ),
+            ));
+            return;
+        }
+    }
+
     fn field_ty(&self, ty: &Ty, name: &str) -> Option<Ty> {
         match ty {
             // a cell's field is its element's (F.22, v1.x-2)
@@ -20369,7 +20439,7 @@ impl<'a> Checker<'a> {
                         });
                     }
                     if name == "k_max" {
-                        // F.1: k_max = B / [(1-phi)c + phi*sigma].
+                        // F.16: k_max = B / [(1-phi)c + phi*sigma].
                         // Fractional in general; Float regardless of
                         // whether B/c/sigma are Int (the divisor is
                         // a phi-weighted blend).
@@ -27527,7 +27597,11 @@ impl<'a> Checker<'a> {
                     return Ty::Unknown;
                 }
                 let rt = self.check_expr(receiver);
-                self.record_param_access(&rt, name, *span, crate::typed_bodies::AccessKind::Read);
+                if name.name == "k_max" {
+                    self.check_k_max_read(receiver, &rt, name.span, *span);
+                } else {
+                    self.record_param_access(&rt, &name.name, *span, crate::typed_bodies::AccessKind::Read);
+                }
                 // GH #2111: a call names a method, which answers before a
                 // param of the same name (`self.w.restart()` beside
                 // `params { restart: Int }`), as the call's callee row

@@ -3,7 +3,7 @@
 The testing pipeline is part of the language toolchain, not an
 add-on. `hale test` ships in the same binary as `hale build`.
 Test infrastructure exists from day 1 because the language's
-discipline (closure tests, k_max bounds, projection-class
+discipline (closure tests, `k_max` accounting, projection-class
 invariants) needs
 testing infrastructure to be enforced.
 
@@ -50,10 +50,12 @@ The language's job is not just "compile the source" — it's
 "refuse to compile a program that violates framework discipline."
 The framework's commitments need test infrastructure:
 
-- **k_max bound verification.** For every locus, the compiler
-  computes `k_max = B / [(1 − phi) * c + phi * sigma]` and
-  checks that no `accept` call site can exceed it. Tests assert
-  the compiler rejects over-budget call sites.
+- **`k_max` accounting.** Code generation tests check the fractional
+  value and changes after a parameter write. Run `lake build` in
+  `lean/HaleCore` for the exact [budget rule](./types.md#k_max-as-a-typing-rule).
+  Its controls include a zero charge, invalid weights and a weakened
+  transition guard that breaks the count certificate. The rule does
+  not enforce a limit at `accept`.
 - **Closure-test existence.** For every `closure name { ... }`
   block, the compiler verifies the cycle exists (both sides of
   `~~` reference defined values within the same scope). Tests
@@ -69,7 +71,7 @@ The framework's commitments need test infrastructure:
   loci are compile-time rejected. Tests assert the compiler
   rejects sibling-to-sibling access.
 
-These tests are written in Hale itself. The standard library
+The program tests are written in Hale itself. The standard library
 provides `assert(...)`, `assert_rejects(...)`, `assert_closure(...)`
 and similar primitives. Test programs are valid Hale programs;
 the framework discipline applies to them too.

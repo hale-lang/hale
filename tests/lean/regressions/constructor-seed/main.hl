@@ -1,0 +1,12 @@
+import "./lib" as cost;
+locus Counter { params { high: Int = 11; } }
+group locals = { Counter };
+main locus Sampler {
+    params {
+        live: cost::Window = cost::Window { active: cost::Mark { last: 1, high: 5 } };
+        other: cost::Counter = cost::Counter { high: 8 };
+        local: Counter = Counter { };
+    }
+    claims { separate: require invariant(all locals, high >= 10); }
+}
+fn main() { Sampler { }; }

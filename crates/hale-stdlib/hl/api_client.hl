@@ -692,3 +692,13 @@ fn __api_client_mcp_outcome(reply: String) -> __StdApiClientRaw {
     }
     return __StdApiClientRaw { outcome: 0, body: __api_client_mcp_value(result) };
 }
+
+/// GH #2534: what a `seam` routes a call's outcome as, beside its answer,
+/// its handler's error and a `std::api::Refusal`: the call failed with a
+/// `ClosureViolation`; it may have run and its answer is lost (`why`); it
+/// answered, and a row that answers nothing answers this.
+type __StdApiServerError { }
+type __StdApiLost {
+    why: String = "";
+}
+type __StdApiDone { }

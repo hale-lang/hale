@@ -1,0 +1,18 @@
+fn normalize(input: String) -> String {
+    return std::str::lower(std::str::trim(input));
+}
+
+group transforms = { normalize };
+group network = { std::http::* };
+
+main locus Main {
+    claims {
+        offline: forbid reaches(transforms, network);
+        private_data: forbid reaches(transforms, effects(secret_use));
+    }
+}
+
+fn main() {
+    Main { };
+    println(normalize("  TEST  "));
+}

@@ -63,6 +63,37 @@ Every `@repo(T)` locus must implement the four standard CRUD methods (`get`, `cr
 
 Every method with a write-family effect (`creates(T)`, `writes(T)`, `deletes(T)`, or `mutates(T)`) **must** carry either `@idempotent` or `@not_idempotent`. The compiler never infers idempotency automatically; omitting the annotation on a write method is a compile error.
 
+## Checking immediate retries
+
+Run `hale verify main.hl --lean proof --check-lean proof`. The
+`idempotency` array in `proof/MANIFEST.json` reports each resolved
+`@idempotent` method, including when the program has no claims block.
+
+Consider an extra method on a repository with an `Int` amount.
+
+```hale,fragment
+@effects(is: { mutates(Item) }) @idempotent
+fn replace(x: Int) -> Int {
+    let old = self.amount;
+    self.amount = x;
+    return old;
+}
+```
+
+Starting at 10, two calls to `replace(20)` reply 10 and 20. Both
+leave the amount at 20. The proof checks that **every field** stays
+the same on the second call for every starting state and request.
+Incrementing the amount instead would fail this test even if both
+calls replied with the same value. An intervening write changes the
+question. This proof gives no exactly-once delivery guarantee.
+
+A `proved` or `refuted` row names a theorem over the projected method.
+Check the package before relying on that theorem. An `assumed` row
+retains the declaration on trust. This includes fallible CRUD methods,
+records, collections and calls into external stores. An `unresolved`
+row means the search found neither a proof nor a counterexample. This
+report does not change the program's build or the verdict on its claims.
+
 ## Effect Propagation, `claims { }`, and Atomicity
 
 Repository effect classes participate in Hale's transitive effect system:
@@ -77,6 +108,58 @@ Repository effect classes participate in Hale's transitive effect system:
 - **Read-only classification**: A method that reaches no write-family effect (`writes`, `creates`, `deletes`, `mutates`) on any `@repo` locus is classified as read-only with respect to authoritative domain state, even if it mutates local scratch buffers or caches.
 - **Per-operation atomicity**: Atomicity is scoped to a single repository method call. A handler that calls `get` followed by `put` performs two separate operations, and no multi-repository transactions are implied.
 - **Separating validation from storage**: Keep `@repo(T)` loci focused on storage driver mechanics. Put domain validation rules in a wrapper locus that exposes the same method signatures and delegates inward to the `@repo(T)` driver.
+
+## Retrying a setting change
+
+[The settings example](https://github.com/hale-lang/hale/blob/main/tests/lean/verification/settings.hl)
+declares an API and calls its handler directly. `Panel::apply` passes a
+request through the `commit` seam to its child, an in-memory repository
+with one slot. `install` sets the key to 7, clamps the level at zero and
+returns the previous level. No network or external store is needed.
+
+| Request | Previous level returned | Level after the write |
+|---|---:|---:|
+| Set 18 | 0 | 18 |
+| Repeat immediately | 18 | 18 |
+| Set −9 | 18 | 0 |
+| Replay the original request | 0 | 18 |
+
+The second response differs even though the retry leaves all three
+stored fields unchanged. The last row shows why an immediate retry
+guarantee alone cannot protect a newer write.
+
+Run the example from the repository root with the native driver or
+the generated Wasm loader.
+
+```sh
+f=tests/lean/verification/settings.hl
+hale run "$f"
+hale build "$f" --target wasm32 --wrap-main -o retry.wasm
+node retry.mjs
+hale verify "$f" --lean retry-proof --lean-derive --check-lean retry-proof
+```
+
+The two graph claims exclude the declared `creates` and `deletes`
+effects. They do allow `mutates`. Changing either exclusion to
+`mutates(Setting)` exposes the call from the seam to `install`.
+A graph verdict alone cannot establish the state update or the reply.
+Only a separately checked method theorem can justify a retry law.
+
+### Replacing the in-memory store
+
+The generic rules in `lean/HaleCore/Language/Retry.lean` spell out the
+contract that a replacement driver would need. Identify the resolved
+method, its committed operations and the logical state visible to
+readers. Each commit must implement the specified state update.
+The parent must preserve its other fields and map a repeated request
+to the same child input. Under those conditions two consecutive
+commits of an idempotent update leave the same observable state.
+Physical details such as a journal may change.
+
+These rules require evidence for the driver and for the handler's
+projection. Declaring a repository does not supply either. Failure
+before commit, retries across intervening writes and recovery after a
+restart require additional evidence.
 
 ### Further Reading
 

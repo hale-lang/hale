@@ -925,7 +925,8 @@ source a surface whose rows write `requires` needs, as over the Unix
 transport; the compiler adds its `name`, the exposure's `as:`. A call's
 caller is the principal `{mode: "intra_process", name: <as>}`. A call's
 payload and its answer's body are the Unix transport's JSON, carried in
-memory.
+memory, an inline call's as well: there the JSON is about a tenth of the
+call's cost, and a request is not passed by reference.
 
 **The exposure runs on its receivers' thread**, not its holder's. A locus
 below the main locus runs where its holder does, so there the two are one;
@@ -4016,6 +4017,12 @@ locus Desk {
 }
 ```
 
+A `seam` routes the outcome as a set, a method of the client being a hop:
+its answer, its handler's error, `std::api::Refusal`,
+`std::api::ServerError`, `std::api::Lost` and, for a row that answers
+nothing, `std::api::Done`, each to the method that takes it
+(spec/semantics.md § Seams).
+
 **The site.** `NAME: api::Client = api::client(SURFACE, TRANSPORT);` in
 the params of its holder. The **surface** is one the program consumes
 (§ Imported surfaces) or a Hale surface whose rows the program declares
@@ -4362,6 +4369,13 @@ no default, so the question is asked at every write. `creates` is honestly
 idempotent only when the caller supplies the key. The spelling of the
 markers is a placeholder.
 
+For an immediate retry, `@idempotent` says that a second call with
+the same arguments preserves the state left by the first. Its reply
+can differ. A retry after another write requires separate evidence.
+`hale verify --lean` reports model proofs, counterexamples and open or
+assumed markers per method (see `verification.md`, “Immediate repetition
+of a repository method”). The marker remains required on writes.
+
 **Extra methods.** A method beyond the four (`find_by_customer`) is allowed
 and carries a class like any other; a transport cannot render it from its
 shape alone.
@@ -4500,9 +4514,6 @@ values).
   connection): the rpcs are carried (§ Rpcs on a hub), but the hub's
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
-- **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): a request passed by reference on an inline call (it crosses as
-  JSON today), and outcomes as a set a `seam` can route.
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed
