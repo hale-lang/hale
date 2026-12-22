@@ -8799,6 +8799,17 @@ row	~	Front	main	default
 row	~.inner	__ApiClient_Stored	main	inherited
 row	~.inner.__transport	__StdApiIntraClient	main	inherited
 
+== tests/hale/api/intra_process_instances_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+shared	App@literal1.a	Request #be64d009
+shared	App@literal1.admin	Server #b6b50467
+shared	App@literal1.b	Request #be64d009
+shared	App@literal1.by_path	__ApiClient_Stored #389c4415
+shared	App@literal1.live	Server #b6b50467
+
 == tests/hale/api/intra_process_list_failure_test.hl
 root	App
 domain	pool:db	async_io
@@ -19846,6 +19857,11 @@ row	~.j.rows	Rows	main	inherited
 == shared Registry #35bd84dc
 row	~	Registry	main	default
 row	~.entries	EntryList	main	inherited
+
+== shared Request #be64d009
+row	~	Request	pool:edge	entry	off owner
+row	~.db	__ApiClient_Stored	pool:edge	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
 
 == shared Ring #711a93c5
 row	~	Ring	main	default
