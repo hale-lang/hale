@@ -394,4 +394,26 @@ fn an_address_is_followed_to_its_exposures() {
         ds.iter().any(|m| m.contains("client `db`: `Asker.at` is given an address the check cannot follow")),
         "{ds:?}"
     );
+    // (#2581 review) a literal in a free fn is one of them: an address it
+    // takes as an argument is one the check cannot follow
+    let free = src.replace("run() {{ let r = Asker {{ at: self.pick() }}; }}", "").replace(
+        "fn main() { App { }; }",
+        "fn ask_at(a: std::api::Address) { let r = Asker { at: a }; }\n        fn main() { App { }; }",
+    );
+    let free = free.replace("run() { let r = Asker { at: self.pick() }; }", "");
+    let ds = diags_for(&free);
+    assert!(
+        ds.iter().any(|m| m.contains("client `db`: `Asker.at` is given an address the check cannot follow")),
+        "a free fn's literal: {ds:?}"
+    );
+    // (#2581 review) a construction that leaves the address out, or hands
+    // its own empty one on, names no exposure, whatever another gives
+    let empty = src
+        .replace("run() { let r = Asker { at: self.pick() }; }", "run() { let r = Asker { at: self.at }; }")
+        .replace("a: Asker = Asker { at: self.api };", "a: Asker = Asker { }; b: Asker = Asker { at: self.api };");
+    let ds = diags_for(&empty);
+    assert!(
+        ds.iter().any(|m| m.contains("`App` builds `Asker` without `at`, and its default names no exposure")),
+        "an omitted address: {ds:?}"
+    );
 }

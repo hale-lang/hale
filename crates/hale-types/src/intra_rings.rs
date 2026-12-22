@@ -137,6 +137,48 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
 /// exposure written there became) or an address param of the locus that
 /// builds it, followed in turn. `Err` names what the check cannot follow.
 pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BTreeSet<String>, String> {
+    use hale_syntax::ast::Literal;
+    // what an address expression names, in the locus `at` that writes it
+    // (`None` in a free fn): an exposure's name, a forwarded address param,
+    // or what the check cannot follow
+    enum Given {
+        Name(String),
+        Empty,
+        Forward(String, String),
+    }
+    fn locus_decl<'b>(bundle: &'b Bundle<'_>, name: &str) -> Option<&'b hale_syntax::ast::LocusDecl> {
+        bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
+            TopDecl::Locus(l) if l.name.name == name => Some(l),
+            _ => None,
+        })
+    }
+    fn address_param(l: &hale_syntax::ast::LocusDecl, f: &str) -> bool {
+        l.members.iter().any(|m| {
+            matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == f
+                && matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
+                    if path.segments.last().is_some_and(|s| s.name == "Address"))))
+        })
+    }
+    fn given(bundle: &Bundle<'_>, at: Option<&str>, locus: &str, field: &str, e: &Expr) -> Result<Given, String> {
+        match e {
+            Expr::Struct { path, inits, .. } if path.segments.last().is_some_and(|s| s.name == "Address") => {
+                match inits.iter().find(|i| i.name.name == "name").map(|i| &i.value) {
+                    Some(Expr::Literal(Literal::String(n), _)) => Ok(Given::Name(n.clone())),
+                    None => Ok(Given::Empty),
+                    Some(_) => Err(format!("`{locus}.{field}` is given an address whose name is no literal")),
+                }
+            }
+            e => match (crate::surfaces::self_field(e), at) {
+                (Some(f), Some(at)) if locus_decl(bundle, at).is_some_and(|l| address_param(l, f)) => {
+                    Ok(Given::Forward(at.to_string(), f.to_string()))
+                }
+                (Some(f), Some(at)) => Err(format!("`{locus}.{field}` is given `self.{f}` in `{at}`, which is no exposure and no address")),
+                _ => Err(format!(
+                    "`{locus}.{field}` is given an address the check cannot follow (it is read from a value, or chosen as the program runs); give it an exposure, or an address param, in the literal"
+                )),
+            },
+        }
+    }
     fn go(
         bundle: &Bundle<'_>,
         locus: &str,
@@ -147,71 +189,46 @@ pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BT
         if !seen.insert((locus.to_string(), field.to_string())) {
             return Ok(());
         }
-        let is_address = |l: &hale_syntax::ast::LocusDecl, f: &str| {
-            l.members.iter().any(|m| {
-                matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == f
-                    && matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
-                        if path.segments.last().is_some_and(|s| s.name == "Address"))))
+        // the param's default: what a literal that leaves the field out gives
+        let default = locus_decl(bundle, locus).and_then(|l| {
+            l.members.iter().find_map(|m| match m {
+                LocusMember::Params(pb) => pb.params.iter().find(|p| p.name.name == field).and_then(|p| match &p.init {
+                    ParamInit::Value(e) => Some(e.clone()),
+                    _ => None,
+                }),
+                _ => None,
             })
-        };
-        let mut given = false;
-        #[allow(clippy::type_complexity)]
-        let take = |at: &str, e: &Expr, out: &mut BTreeSet<String>, seen: &mut BTreeSet<(String, String)>, given: &mut bool| -> Result<(), String> {
-            match e {
-                Expr::Struct { path, inits, .. } if path.segments.last().is_some_and(|s| s.name == "Address") => {
-                    match inits.iter().find(|i| i.name.name == "name").map(|i| &i.value) {
-                        Some(Expr::Literal(hale_syntax::ast::Literal::String(n), _)) => {
-                            *given = true;
-                            out.insert(n.clone());
-                            Ok(())
-                        }
-                        // an empty address (a param's placeholder default) names nothing
-                        None => Ok(()),
-                        Some(_) => Err(format!("`{locus}.{field}` is given an address whose name is no literal")),
-                    }
+        });
+        let mut take = |g: Given, seen: &mut BTreeSet<(String, String)>, out: &mut BTreeSet<String>, why_empty: String| -> Result<(), String> {
+            match g {
+                Given::Name(n) => {
+                    out.insert(n);
+                    Ok(())
                 }
-                e => match crate::surfaces::self_field(e) {
-                    Some(f) => {
-                        *given = true;
-                        let builder = bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
-                            TopDecl::Locus(l) if l.name.name == at => Some(l),
-                            _ => None,
-                        });
-                        if builder.is_some_and(|l| is_address(l, f)) {
-                            go(bundle, at, f, seen, out)
-                        } else {
-                            Err(format!("`{locus}.{field}` is given `self.{f}` in `{at}`, which is no exposure and no address"))
-                        }
-                    }
-                    None => Err(format!(
-                        "`{locus}.{field}` is given an address the check cannot follow (it is read from a value, or chosen as the program runs); give it an exposure, or an address param, in the literal"
-                    )),
-                },
+                Given::Empty => Err(why_empty),
+                Given::Forward(at, f) => go(bundle, &at, &f, seen, out),
             }
         };
+        // every literal that builds `locus`, in every declaration (a free
+        // fn's included), each in the locus that writes it
+        let mut built = 0usize;
         for p in bundle.programs.values() {
             for d in &p.items {
-                let TopDecl::Locus(l) = d else { continue };
-                // the default
-                if l.name.name == locus {
-                    for m in &l.members {
-                        let LocusMember::Params(pb) = m else { continue };
-                        for param in pb.params.iter().filter(|p| p.name.name == field) {
-                            if let ParamInit::Value(e) = &param.init {
-                                take(locus, e, out, seen, &mut given)?;
-                            }
-                        }
-                    }
-                }
-                // every literal that builds `locus`, in the locus that writes it
-                let mut found: Vec<Expr> = Vec::new();
+                let at = match d {
+                    TopDecl::Locus(l) => Some(l.name.name.clone()),
+                    _ => None,
+                };
+                let mut found: Vec<Option<Expr>> = Vec::new();
                 crate::listener_window::for_each_expression_root(std::slice::from_ref(d), &mut |root| {
                     let mut look = |v: crate::listener_window::Visited<'_>| {
                         if let crate::listener_window::Visited::Expr(Expr::Struct { path, inits, .. }) = v {
-                            if path.segments.last().is_some_and(|s| s.name == locus) {
-                                if let Some(i) = inits.iter().find(|i| i.name.name == field) {
-                                    found.push(i.value.clone());
-                                }
+                            // the locus by its whole path: as declared, or
+                            // through an import's rename
+                            let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                            let names = segs.join("::") == locus
+                                || bundle.import_renames.iter().any(|(p, to)| *p == segs && to == locus);
+                            if names {
+                                found.push(inits.iter().find(|i| i.name.name == field).map(|i| i.value.clone()));
                             }
                         }
                     };
@@ -220,18 +237,36 @@ pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BT
                         crate::listener_window::Root::Expr(e) => crate::listener_window::visit_expr(e, &mut look),
                     }
                 });
-                for e in &found {
-                    take(&l.name.name, e, out, seen, &mut given)?;
+                for v in found {
+                    built += 1;
+                    let builder = at.clone().unwrap_or_else(|| "a free fn".to_string());
+                    match v {
+                        Some(e) => {
+                            let g = given(bundle, at.as_deref(), locus, field, &e)?;
+                            take(g, seen, out, format!("`{builder}` builds `{locus}` with an empty `{field}`, which names no exposure"))?;
+                        }
+                        // left out: the default stands for it
+                        None => {
+                            let g = match &default {
+                                Some(e) => given(bundle, Some(locus), locus, field, e)?,
+                                None => Given::Empty,
+                            };
+                            take(g, seen, out, format!("`{builder}` builds `{locus}` without `{field}`, and its default names no exposure"))?;
+                        }
+                    }
                 }
             }
         }
-        if !given {
-            return Err(format!("`{locus}.{field}` is given no exposure: no literal that builds `{locus}` names one"));
+        if built == 0 {
+            return Err(format!("`{locus}.{field}` is given no exposure: no literal builds `{locus}`"));
         }
         Ok(())
     }
     let mut out = BTreeSet::new();
     go(bundle, locus, field, &mut BTreeSet::new(), &mut out)?;
+    if out.is_empty() {
+        return Err(format!("`{locus}.{field}` is given no exposure: no literal that builds `{locus}` names one"));
+    }
     Ok(out)
 }
 
