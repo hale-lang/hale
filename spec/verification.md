@@ -2007,11 +2007,52 @@ cannot supply a missing definition, even when the importing program
 declares a function of the same name.
 
 The implementation group in `refines` must be nonempty.
-The admitted fragment has positional `Int` inputs and an `Int` result.
+The scalar fragment has positional `Int` inputs and an `Int` result.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
 the whole group.
+
+The structural fragment accepts one inductive argument and an `Int`
+result. A family is a monomorphic record wrapping one nonoptional enum
+field. A variant carries signed words or direct subtrees of that family.
+At least one variant has no recursive fields. Interpret values as finite
+trees. Each function returns a pure expression or matches the first
+argument's payload. Every constructor has exactly one explicit unguarded
+arm. Field bindings are positional. Constructors supply the payload
+explicitly. A call resolves to a single typed declaration and supplies all
+arguments. Self calls descend to immediate children of the first input.
+Other dependencies form an acyclic graph. Words wrap at 64 bits on
+addition, subtraction and multiplication. This semantics abstracts from
+sharing, allocation limits and the target call stack.
+
+For structural `refines`, the package reifies the typed equations before
+simplification. Lean checks their termination, the constructor cases
+and any specialization to the original inputs. Discovery can abstract
+closed call arguments, then try well-typed arrangements of these values
+and the reference result, or an accumulator with an identity element.
+The induction hypotheses quantify over the abstracted arguments.
+The search budget limits expressions and candidate lemmas, never the trees
+quantified over by an accepted law. Two unequal evaluations on a closed
+tree refute the claim. Lack of a lemma or unsupported code leaves it open.
+Signature resolution and extraction of constructor equations from the
+checked program remain trusted.
+
+`HaleIR.RefinesBy` relates two executions under one input predicate and
+an explicit observation relation. It allows different representations of
+the two outcomes. Composition requires a proof that the observations
+compose. Two implementations satisfying common predicates can still
+disagree on an outcome. A comparison of state, events or failures must
+specify which observations matter and justify that comparison separately.
+
+`HaleIR.SameWord` observes just the return on all inputs. Both
+`Refines.sameWord` and `ReturnsLike.member` expose this relation for a
+selected function in the model. The latter checks the ordered group
+against the reified entries for the structural fragment. To transport
+an output proof, `PrintsWord.transfer` also requires a target execution
+under its own explicit precondition, decoded stdout equal to the signed
+decimal word followed by a newline, and a successful exit with status
+zero. A failed or nonreturning command cannot count as success.
 
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
@@ -2136,6 +2177,26 @@ Each write represents a transition with arbitrary method inputs.
 Every explicit constructor override is associated with the resolved
 locus name, including a qualified path through an import. A local locus
 of the same short name has its own set of initial states.
+
+A direct child locus can contribute signed fields to this same
+induction. For example, `probe.peak` names a child field and
+`old(probe.peak)` its value before the current write. Every parent
+default and override must create the child with a fresh literal and
+closed inputs. The child has one to 64 signed scalar fields and the
+combined state fits the same 64-slot bound. A reference, replacement,
+unknown alias, deeper child, or unresolved call prevents this projection.
+
+Each individual child write is a transition on the joint state,
+framing the other fields. Induction includes every child method with
+arbitrary inputs, even methods the parent never calls. This can leave
+an invariant open if it needs a call-site precondition. The checker
+also composes direct unit calls and acyclic same-receiver forwarding
+in dependency order, including expanded seams. Each call captures its
+arguments before applying the callee's sequential update. Immutable
+bindings may depend on request words and pure calculations. Callees
+must agree with the type checker's resolved call sites. State proofs
+still quantify over individual writes. The receiver layout for a
+linked proof needs separate child storage and dispatch evidence.
 
 A signed state can include initially empty `bounded[Int; N]` fields,
 with capacities 1 through 16 and at most 64 slots overall. Each list

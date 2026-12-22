@@ -2,6 +2,7 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod logic;
+pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -191,6 +192,8 @@ pub struct Saturation {
 /// Closed signed state. Each constructor contributes one initial vector.
 #[derive(Clone, Debug)]
 pub struct StateMachine {
+    /// The signed paths include fields stored in separate child receivers.
+    pub composed: bool,
     /// Inferred facts and convergence information for the signed projection.
     pub saturation: Saturation,
     /// Signed fields in declaration order. Resolve the corresponding
@@ -272,6 +275,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// First-order structural equations for refinement on inductive inputs.
+    pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     /// Complete command projection when every statement is supported.

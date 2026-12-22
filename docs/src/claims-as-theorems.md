@@ -183,6 +183,28 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+For an example over recursive data, run
+
+```sh
+hale verify tests/lean/verification/expression.hl --lean expr-proof --lean-derive --check-lean expr-proof
+```
+
+The ordinary Hale definition `interpret` gives the result to compare
+against. The implementation `compiled` builds instructions and executes
+them. A proof restricted to the initial empty stack would say too little
+about recursive calls. The compiler discovers an equality for every
+expression, continuation and stack. Executing the generated instructions
+has the same result as resuming the continuation with the interpreted
+value pushed onto the stack. It proves each constructor case and
+specializes the equality to the original empty context.
+
+Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
+`Proofs.lean`. The equality holds for all finite trees of the declared
+type. Swapping the subtraction operands gives a counterexample on two
+literal leaves. This check trusts extraction of the constructor
+equations. Proving that the linked command prints the result and exits
+successfully also requires an entry and output proof.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.
@@ -420,6 +442,17 @@ receiver. Durability and externally managed transactions need their
 own contracts.
 
 ## Inferring supporting invariants
+
+A parent can refer to a direct child's fields. If a meter only raises
+its peak, a gauge can call it through a seam and then copy
+`self.probe.peak` into `self.observed`. For the claim
+`require invariant(all gauges, observed >= 0)`, the compiler can infer
+both `0 <= probe.peak` and `observed <= probe.peak`. The package checks
+the supporting bounds together over every constructor and write.
+Adding a child method that resets the peak to zero can break the
+ordering even when the parent never calls it. The lower bound can
+still hold. This reasoning assumes fresh child instances and leaves
+the linked layout open.
 
 In `tests/lean/verification/lists.hl` the shelf saves its old length
 before a push. To prove `old_size <= 4`, the compiler also discovers

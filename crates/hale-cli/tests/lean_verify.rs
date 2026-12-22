@@ -16,6 +16,9 @@ use std::process::Command;
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 
+#[path = "lean_verify/structural.rs"]
+mod structural;
+
 fn hale() -> Command {
     Command::new(env!("CARGO_BIN_EXE_hale"))
 }

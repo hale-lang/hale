@@ -11,6 +11,7 @@ mod progress;
 pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod structural;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -80,6 +81,7 @@ pub(crate) fn derive(
     );
     let sites = if terms {
         let s = state::Sites::collect(programs, renames);
+        facts.structural = structural::project(programs, &s, typed);
         for (id, span) in publication_spans {
             if let Some(fields) = s.sent_fields(*span) {
                 facts.published.insert(*id, fields);
@@ -136,7 +138,7 @@ pub(crate) fn derive(
                 }
                 facts
                     .states
-                    .insert(l.name.name.clone(), sites.project(l, &mut evaluator));
+                    .insert(l.name.name.clone(), sites.project(l, &mut evaluator, Some(typed)));
                 let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
@@ -255,7 +257,9 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    if !state.composed {
+                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    }
                 }
             }
             continue;
@@ -531,6 +535,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Structural(Box<structural::Proof<'a>>),
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -687,6 +692,9 @@ pub fn evaluate<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
+            if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
+                return result.map(|e| vec![e]);
+            }
             let expected = value(label, reference)?;
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
@@ -767,7 +775,7 @@ pub fn evaluate<'a>(
                         "`{name}` needs a unique linearization point"
                     )));
                 };
-                if machine.updates.len() != 1 || machine.fields.len() != 1 || write.parameters != 1
+                if machine.composed || machine.updates.len() != 1 || machine.fields.len() != 1 || write.parameters != 1
                 {
                     return Err(Missing("linearization needs one serialized single-field unit update with one argument".into()));
                 }

@@ -101,7 +101,8 @@ pub(super) fn project(
                     return None;
                 };
                 let machine = facts.states.get(&ty.name)?.as_ref().ok()?;
-                if !inits.is_empty()
+                if machine.composed
+                    || !inits.is_empty()
                     || scope.contains_key(&name.name)
                     || locs.contains_key(&name.name)
                 {
