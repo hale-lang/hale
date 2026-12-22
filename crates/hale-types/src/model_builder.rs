@@ -4458,9 +4458,6 @@ pub fn derive_application_model_over(
     crate::proof::method::derive(&programs, &mut model.analyses.proof_bodies, |id| {
         site_of(id).and_then(|s| fn_of_site.get(&s).copied())
     });
-    crate::proof::subject::derive(&programs, &mut model, |id| {
-        site_of(id).and_then(|s| fn_of_site.get(&s).copied())
-    });
     // F.69 (LN4; F.41's second phase): the transition each step is,
     // read off the model's own relations.
     {
@@ -4487,6 +4484,9 @@ pub fn derive_application_model_over(
             }
         }
     }
+    crate::proof::subject::derive(&programs, &mut model, |id| {
+        site_of(id).and_then(|s| fn_of_site.get(&s).copied())
+    });
     debug_assert_eq!(model.validate(), Ok(()));
     model
 }

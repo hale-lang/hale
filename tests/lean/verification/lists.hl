@@ -14,6 +14,7 @@ locus Shelf {
     fn clear() { self.items.clear(); }
 }
 group shelves = { Shelf };
+group appends = { Shelf::append };
 claims {
     room: require invariant(all shelves, items.count() <= 4 && items.count() >= 0);
     recorded: require invariant(all shelves, old_size <= 4);
@@ -26,6 +27,11 @@ claims {
     );
     outside: require invariant(all shelves, (items.at(4) or 8) == 8);
     progress: require preserves(all shelves, items.count() <= old(items.count()) + 1);
+    installed: require ensures(
+        all appends,
+        implies(old(items.count()) == 0, (items.at(0) or 0) == x)
+    );
+    saved: require ensures(all appends, old_size == old(items.count()));
 }
 fn main() {
     let s = Shelf { };

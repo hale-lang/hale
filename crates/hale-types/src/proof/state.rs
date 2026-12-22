@@ -484,10 +484,29 @@ pub(super) fn obligations<'a>(
     two_state: bool,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
     let (name, state) = machine(m, member)?;
+    laws(name, state, spec, two_state, None)
+}
+
+/// A receiver law quantifies over each write. A method contract sees
+/// only that method's composed update from entry to normal return.
+pub(super) fn laws<'a>(
+    name: &str,
+    state: &'a StateMachine,
+    spec: &Formula,
+    two_state: bool,
+    method: Option<(&'a Write, &[String])>,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let params = method.map_or(&[][..], |(_, names)| names);
+    if params
+        .iter()
+        .any(|p| p == "result" || spec.binders.contains(p))
+    {
+        return Err(Invalid("shadowed method parameter".into()));
+    }
     let fields = &state.fields;
     if fields.iter().any(|x| {
         let base = x.split('.').next().unwrap_or(x);
-        base == "result" || spec.binders.iter().any(|b| b == base)
+        base == "result" || spec.binders.iter().chain(params).any(|b| b == base)
     }) {
         return Err(Invalid("shadowed field in invariant".into()));
     }
@@ -506,6 +525,9 @@ pub(super) fn obligations<'a>(
                     .ok_or_else(|| Missing("list observation exceeds projection budget".into()))?;
                 Ok(term)
             }
+            Reference::Current(x) | Reference::Old(x) if params.contains(x) => Ok(Term::Arg(
+                fields.len() + params.iter().position(|s| s == x).unwrap(),
+            )),
             Reference::Current(x) => {
                 if let Some(i) = fields.iter().position(|s| s == x) {
                     fuel = fuel.checked_sub(values[i].nodes()).ok_or_else(|| {
@@ -560,7 +582,10 @@ pub(super) fn obligations<'a>(
         });
     }
     let mut strengthened = false;
-    for w in &state.writes {
+    let steps = method.map_or(state.writes.as_slice(), |(step, _)| {
+        std::slice::from_ref(step)
+    });
+    for w in steps {
         let after = bind(&w.after, w.parameters)?;
         let goal = if let Some(p) = &validity {
             Condition::Implies(p.clone().into(), after.into())
@@ -591,7 +616,7 @@ pub(super) fn obligations<'a>(
             row => rows.push(row?),
         }
     }
-    if rows.is_empty() || (two_state && state.writes.is_empty()) {
+    if rows.is_empty() || (two_state && steps.is_empty()) {
         return Err(Missing("preserves needs at least one checked write".into()));
     }
     if two_state {

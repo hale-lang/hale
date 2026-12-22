@@ -407,6 +407,12 @@ with a constant breaks that claim while the capacity, fallback and
 growth proofs survive. Only the live prefix is observable. A read after
 truncation uses its fallback even when the old bytes remain in storage.
 
+The group `appends` selects `Shelf::append`. Its two postconditions
+observe one call from entry to return. If the shelf was empty the
+first item must now equal the argument. The saved size must equal
+the entry count, even if the shelf was full. Pushing `x + 1` instead
+of `x` breaks only the first of these two obligations.
+
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
 

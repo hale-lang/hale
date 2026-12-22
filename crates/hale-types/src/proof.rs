@@ -879,6 +879,15 @@ pub fn evaluate<'a>(
         }
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if let Some((owner, index, params)) = facts.unit_steps.get(&id) {
+                        let state = facts.states[owner].as_ref().expect("checked receiver update");
+                        let update = &state.updates[*index];
+                        evidence.extend(state::laws(owner, state, spec, true, Some((update, params)))?);
+                        continue;
+                    }
+                }
                 if let Some(step) = subject::get(m, *x) {
                     let (name, step) = step?;
                     evidence.push(subject::contract(name, step, &q.predicate)?);

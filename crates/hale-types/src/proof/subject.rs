@@ -39,6 +39,17 @@ pub(crate) fn derive(
             let Some(id) = function(f.id).filter(|i| selected.contains(i)) else {
                 continue;
             };
+            if f.ret.is_none() && f.fallible.is_none() {
+                if let Some(Ok(state)) = facts.states.get(&l.name.name) {
+                    if let Some(index) = state.updates.iter().position(|w| w.method == f.name.name)
+                    {
+                        let args = f.params.iter().map(|p| p.name.name.clone()).collect();
+                        facts
+                            .unit_steps
+                            .insert(id, (l.name.name.clone(), index, args));
+                    }
+                }
+            }
             if f.fallible.is_some()
                 || !matches!(&f.ret, None | Some(TypeExpr::Primitive(PrimType::Int, _)))
             {
@@ -119,6 +130,9 @@ pub(super) fn contract<'a>(
     let mut remaining = 16384usize;
     let goal = body.bind(&mut |r| {
         let arg = match r {
+            Reference::Count(..) | Reference::Element(..) => {
+                return Err(Missing("needs projected inline list storage".into()))
+            }
             Reference::Result => reply(name, m)?.clone(),
             Reference::Current(s) | Reference::Old(s) => {
                 if let Some(i) = m.fields.iter().position(|x| x == s) {

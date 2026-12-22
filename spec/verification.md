@@ -2111,7 +2111,12 @@ In a method postcondition, an unqualified field denotes its final
 value and `old(field)` the value at entry. Arguments keep their entry
 values. `result` denotes the returned word and is unavailable on a unit
 method. Field, argument and quantified names must be unambiguous. The
-complete step uses the method projection shared with retry checking.
+checker uses the complete method step shared with retry checking.
+For a unit method on a projected state machine, it uses the composed
+update from entry through the final statement. This lets the claim
+observe the live prefix of a bounded list. The machine still checks
+receiver invariants at every individual write. List validity is a
+separately proved premise of the postcondition.
 No retry annotation or retry proof is needed for these claims.
 A method with unsupported effects, an unprojected call or an unhandled
 failure leaves dependent functional obligations open. Selection and

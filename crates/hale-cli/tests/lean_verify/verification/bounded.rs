@@ -14,7 +14,7 @@ fn bounded_lists_keep_the_live_prefix_and_prove_the_length_premise() {
         manifest(&dir)
     };
     let m = verify_source(&source, true);
-    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4]));
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5, 6]));
     if lake().is_some() {
         let (code, out, err) = run(
             &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
@@ -24,6 +24,12 @@ fn bounded_lists_keep_the_live_prefix_and_prove_the_length_premise() {
     }
 
     for (old, new, missing, verdict) in [
+        (
+            "self.items.push(x)",
+            "self.items.push(x + 1)",
+            5,
+            "violated",
+        ),
         // The old first element need not be 43.
         (
             "self.items.set(i, self.items.at(0) or 17)",
@@ -47,7 +53,7 @@ fn bounded_lists_keep_the_live_prefix_and_prove_the_length_premise() {
         let m = verify_source(&changed, false);
         assert_eq!(m["not_emitted"][0]["verdict"], verdict, "{m}");
         assert_eq!(m["not_emitted"][0]["ordinal"], missing, "{m}");
-        let expected: Vec<_> = (0..5).filter(|&x| x != missing).collect();
+        let expected: Vec<_> = (0..7).filter(|&x| x != missing).collect();
         assert_eq!(m["term_proofs"], serde_json::json!(expected), "{m}");
     }
 
