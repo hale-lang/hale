@@ -172,7 +172,8 @@ cell that is full. The runtime's rings have at least 64.
 This is a theorem about the algorithm and not about the linked code.
 Nothing checks that the compiled routines take these steps and no
 others on a cell. The consumer's cursor is its own, so its update is
-folded into the release. Positions are unbounded in the model. The
+folded into the release. Positions are unbounded in the model, where
+the runtime's are 64-bit. The ring's creation and its teardown, the
 bytes a cell points at, the spill queue behind a full ring and main's
 queue, which is under a mutex, are not modelled.
 

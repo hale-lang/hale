@@ -25,8 +25,10 @@ a release store and an acquire load give. The cursors need only be
 atomic. Assumed and not proved: that the compiled routines take these
 steps and no others on a cell, that a cell is the bytes of one slot,
 and that the ring has at least two slots, which the proof needs and
-the runtime's floor of 64 supplies. The spill queue behind a full
-ring and main's queue are under a mutex and are not modelled here.
+the runtime's floor of 64 supplies. The ring's creation and teardown
+are not modelled, nor the bytes a cell points at. The spill queue
+behind a full ring and main's queue are under a mutex and are not
+modelled here either.
 -/
 
 namespace HaleCore.Ring
