@@ -19,11 +19,18 @@ fn packed(xs: [Int; 4], weights: [Int; 4]) -> Int {
     return sum;
 }
 
-fn residual(xs: [Int; 4], weights: [Int; 4]) -> Int {
-    return reference(xs, weights) - packed(xs, weights);
+fn inference(out: [Int; 3], xs: [Int; 4], weights: [Int; 4]) -> Int {
+    out[1] = packed(xs, weights);
+    return out[1];
 }
 
-group kernels = { reference, packed };
+fn residual(xs: [Int; 4], weights: [Int; 4], dest: [Int; 3]) -> Int {
+    let expected = reference(xs, weights);
+    let written = inference(dest, xs, weights);
+    return expected - written;
+}
+
+group kernels = { reference, packed, inference };
 group errors = { residual };
 claims {
     width: require ensures(all kernels, result >= -65024 && result <= 65536);
@@ -35,7 +42,17 @@ fn main() {
     let high = [255, 255, 255, 255];
     std::test::assert(reference(zeros, zeros) == 65536, "largest result");
     std::test::assert(packed(high, zeros) == -65024, "smallest result");
-    std::test::assert(residual(high, high) == 3556, "largest difference");
-    std::test::assert(residual(zeros, [7, 7, 7, 7]) == -3584, "smallest difference");
+    let mut output = [19, 0, 31];
+    std::test::assert(residual(high, high, output) == 3556, "largest difference");
+    std::test::assert(output[1] == 60960, "written approximation");
+    std::test::assert(residual(zeros, [7, 7, 7, 7], output) == -3584, "smallest difference");
+    std::test::assert(output[1] == 65536, "overwritten approximation");
+    let sample = [254, 2, 131, 199];
+    let filter = [250, 130, 6, 29];
+    std::test::assert(reference(sample, filter) == 7725, "mixed full precision");
+    std::test::assert(residual(sample, filter, output) == 373, "mixed signed difference");
+    std::test::assert(output[1] == 7352, "mixed written result");
+    std::test::assert(sample[0] == 254 && filter[3] == 29, "separate inputs");
+    std::test::assert(output[0] == 19 && output[2] == 31, "framed output");
     std::test::assert(high[3] == 255 && zeros[2] == 0, "preserved");
 }

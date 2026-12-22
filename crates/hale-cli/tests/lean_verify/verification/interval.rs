@@ -145,25 +145,86 @@ fn array_comparison_composes_external_error_and_write_contracts() {
     check(&dir);
     assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
     let rows = m["buffers"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert!(rows
         .iter()
         .all(|r| r["reads"].as_array().unwrap().len() == 8));
     let combined = rows.iter().find(|r| r["loads"] == 16).unwrap();
     let binding = &m["external_transfers"][0];
     assert_eq!(binding["function"], combined["function"]);
+    let stored = &combined["store"];
+    assert_eq!(stored["port"], 2);
+    assert_eq!(stored["index"], 1);
+    assert_eq!(stored["readback_count"], 1);
+    assert_eq!(stored["bounds"], "proved");
+    assert_eq!(
+        stored["little_endian"]["theorem"],
+        format!("bytes_{}", combined["function"])
+    );
+    assert_eq!(
+        stored["little_endian"]["requires"],
+        serde_json::json!(["each_declared_array_base_plus_8_times_length_le_2_pow_64"])
+    );
+    assert_eq!(
+        stored["written"]["requires"],
+        serde_json::json!(["round_trip_codec"])
+    );
+    assert_eq!(stored["preservation"]["status"], "conditional");
+    assert_eq!(binding["written"]["theorem"], stored["theorem"]);
+    assert_eq!(binding["written"]["error"], binding["source_error"]);
+    let callee = rows.iter().find(|b| b["store"]["port"] == 0).unwrap();
+    assert_eq!(callee["store"]["index"], 1);
+    assert_ne!(callee["store"]["theorem"], stored["theorem"]);
     assert_eq!(binding["source_error"], serde_json::json!([-3584, 3556]));
     assert_eq!(binding["success"]["status"], "conditional");
     assert_eq!(binding["preservation"]["status"], "conditional");
     assert_eq!(binding["failure"], "no_value_guarantee");
+    assert_eq!(
+        binding["single_word_frame"]["requires"],
+        serde_json::json!([
+            "layout",
+            "index_in_bounds",
+            "allocated_word",
+            "permission",
+            "private_output",
+            "separate_input_allocations",
+            "writes_only_output_word"
+        ])
+    );
     assert_eq!(binding["fallback"]["error"], binding["source_error"]);
     assert_eq!(
         binding["fallback"]["requires"],
         binding["preservation"]["requires"]
     );
+    assert_eq!(
+        binding["written"]["fallback"]["requires"],
+        serde_json::json!([
+            "layout",
+            "writes_exclude_input_allocations",
+            "round_trip_codec"
+        ])
+    );
     let pkg = dir.join("pkg");
     let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
-    assert!(proof.contains("theorem transfer_1_0 : HaleIR.Buffer.Transfer"));
+    assert!(proof.contains("theorem transfer_1_0 : HaleIR.Buffer.LittleEndian.Transfer"));
+    assert_eq!(binding["little_endian"]["error"], binding["source_error"]);
+    assert_eq!(
+        binding["little_endian"]["theorem"],
+        stored["little_endian"]["theorem"]
+    );
+    assert_eq!(
+        binding["little_endian"]["requires"],
+        stored["little_endian"]["requires"]
+    );
+    assert_eq!(
+        binding["little_endian"]["observation"],
+        "decoded_destination_word"
+    );
+    assert_eq!(
+        binding["little_endian"]["fallback_requires"],
+        binding["preservation"]["requires"]
+    );
+    assert_eq!(proof.matches("def readLE (m : Bytes)").count(), 1);
     if let Some(lake) = lake() {
         // Corrupt only the advertised integer guarantee. The source
         // result proof remains unchanged.
@@ -192,14 +253,22 @@ fn array_comparison_composes_external_error_and_write_contracts() {
             String::from_utf8_lossy(&result.stdout)
         );
     }
+    let unrelated = src.replace(
+        "out[1] = packed(xs, weights);\n    return out[1];",
+        "let y = packed(xs, weights); out[1] = y + 1; return y;",
+    );
+    assert_ne!(src, unrelated);
+    let held = package(&dir, &unrelated, true);
+    assert_eq!(held["term_proofs"], serde_json::json!([0, 1]));
+    assert!(held.get("external_transfers").is_none());
     let opaque = src.replace(
-        "return reference(xs, weights)",
-        "println(xs[0]); return reference(xs, weights)",
+        "let expected = reference(xs, weights)",
+        "println(xs[0]); let expected = reference(xs, weights)",
     );
     let open = package(&dir, &opaque, false);
     assert_eq!(open["not_emitted"][0]["verdict"], "uncertified");
     assert_eq!(open["term_proofs"], serde_json::json!([0]));
-    assert_eq!(open["buffers"].as_array().unwrap().len(), 2);
+    assert_eq!(open["buffers"].as_array().unwrap().len(), 3);
     assert!(open.get("external_transfers").is_none());
     for (from, to) in [
         ("<= 3556", "<= 3555"),
@@ -211,8 +280,68 @@ fn array_comparison_composes_external_error_and_write_contracts() {
         assert_eq!(m["term_proofs"], serde_json::json!([0]));
         assert_eq!(m["not_emitted"][0]["verdict"], "violated");
         assert!(m.get("external_transfers").is_none());
-        assert_eq!(m["buffers"].as_array().unwrap().len(), 3);
+        assert_eq!(m["buffers"].as_array().unwrap().len(), 4);
+        assert!(m["buffers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["store"].is_object()));
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn readback_follows_the_actual_destination_and_preserves_independent_claims() {
+    let dir = scratch("written-observation");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/word_copy.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    check(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
+    let shape = &m["buffers"][0];
+    assert_eq!(shape["store"]["port"], 1);
+    assert_eq!(shape["store"]["index"], 4);
+    assert_eq!(shape["store"]["readback_count"], 2);
+    assert_eq!(shape["reads"], serde_json::json!([[0, 4]]));
+    if let Some(lake) = lake() {
+        let pkg = dir.join("pkg");
+        let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        // Keep the scalar proof unchanged. First shift only the
+        // destination index, then delete the mask on the stored value.
+        let index = "(.mul (.lit (2 : BitVec 64)) (.lit (2 : BitVec 64)))";
+        let mask = "(.band (.arg ⟨0, by decide⟩) (.lit (63 : BitVec 64)))";
+        for (from, to) in [(index, "(.lit 3)"), (mask, "(.arg ⟨0, by decide⟩)")] {
+            let bad = proof.replacen(from, to, 1);
+            assert_ne!(proof, bad);
+            fs::write(pkg.join("Incorrect.lean"), bad).unwrap();
+            let r = std::process::Command::new(&lake)
+                .args(["env", "lean", "Incorrect.lean"])
+                .current_dir(&pkg)
+                .output()
+                .unwrap();
+            assert!(!r.status.success(), "a changed assignment replayed");
+        }
+    }
+    let invoke = "return publish_sample(display, 2, src[4]);";
+    for (before, after, reason) in [
+        ("display, 2", "display, 3", "array_store"),
+        ("display, 2", "display, src[0]", "array_store"),
+        ("dst[cell + cell]", "dst[cell + 1]", "array_readback"),
+        ("return dst[cell", "dst[1] = 0; return dst[cell", "array_store"),
+        (invoke, "let y = publish_sample(display, 2, src[4]); let old = src[4]; return y;", "array_readback"),
+        (invoke, "let k = src[0]; let mut n = 0; for i in 0..k { n += publish_sample(display, 2, src[4]); } return n;", "repeated_array_store"),
+    ] {
+        let changed = src.replace(before, after);
+        assert_ne!(src, changed);
+        let open = package(&dir, &changed, false);
+        assert_eq!(open["not_emitted"][0]["verdict"], "uncertified", "{open}");
+        assert_eq!(open["not_emitted"][0]["proof"]["unsupported"], serde_json::json!([reason]));
+        assert_eq!(open["term_proofs"], serde_json::json!([1]));
+        assert!(open.get("buffers").is_none());
+    }
+    let bad = src.replace("<= 126", "<= 125");
+    let refused = package(&dir, &bad, false);
+    assert_eq!(refused["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(refused["buffers"][0]["store"], shape["store"]);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -223,6 +352,13 @@ fn a_sparse_sensor_drift_uses_the_same_transfer_rule() {
     let m = package(&dir, &src, true);
     let binding = &m["external_transfers"][0];
     assert_eq!(binding["source_error"], serde_json::json!([-84, 231]));
+    assert!(binding.get("written").is_none());
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains("namespace HaleMemory"));
+    assert_eq!(
+        binding["fallback"]["requires"],
+        binding["preservation"]["requires"]
+    );
     assert_eq!(binding["theorem"], "transfer_0_0");
     assert_eq!(
         m["buffers"][0]["reads"],

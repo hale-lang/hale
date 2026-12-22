@@ -2151,15 +2151,15 @@ Each `HaleIR.Range` application checks the original operands. The interval
 calculation and the choice of cancellation steps need no trust.
 Failure to find such a derivation gives no evidence against the claim.
 
-A result-only `ensures` contract may also select a pure function with
+A result-only `ensures` contract may also select a function with
 one or more fixed `[Int; N]` inputs and optional scalar `Int` arguments.
 Extents must be integer literals. This projection admits statically
 resolved calls with explicit arguments, direct array parameter forwarding,
 immutable reads, local integer updates and finite literal ranges under
 the existing expansion budget. A subscript must be closed after local
 substitution and range expansion. Dynamic subscripts, branching access
-paths, array mutation, opaque callees and unsupported operations leave
-the dependent computation open.
+paths, opaque callees and unsupported operations leave the dependent
+computation open.
 
 The model's `Buffer` records each parameter's extent or scalar kind,
 the positional input slots, each projected load, and the
@@ -2191,6 +2191,47 @@ The projection of the signature, actual expressions, calls and range
 iterations from checked syntax remains trusted. The runtime must bind
 the views, byte decoder and permissions to actual allocations.
 
+A fixed-array function may make one indexed assignment with `=` to
+an array parameter. The slot may be selected by a closed expression
+after substituting actual arguments, including across helpers. The
+destination parameter must be unread before the write. Any array
+reads after the write must use the same parameter and the same
+evaluated subscript. These restrictions avoid treating potentially
+aliased views as distinct. Additional stores and stores in a
+count-dependent loop require further evidence and leave the
+corresponding contract open. Local copies and output aliases are
+never silently substituted for the caller's array.
+
+The application model records an `Assignment` with its parameter,
+subscript expression, value over pre-state slots, subsequent read
+indices and raw return expression. All readbacks share one extra
+post-state slot. In Lean, `Assignment.run` writes eight bytes into
+the supplied memory and decodes that word from the resulting memory.
+`store_F` checks the slot, every later read index, and the equality
+of the interpreted return with the expression used for result
+reasoning. The proof of `Assignment.Safe` covers byte bounds without
+premises. For any view with a round-trip word codec it gives the
+written value and confines changes to the specified eight bytes.
+Given layout, exclusive permission on the destination and separation
+from the input allocations, it derives ownership and preservation of
+all input bytes. Aliased arrays retain the byte write bound and
+result even when the separation premise is unavailable. These
+conditions and the independent store root are recorded in
+`buffers[].store`. The byte codec, layout and projection of the
+source actions still need binding to the actual implementation.
+
+For this fragment `bytes_F` specializes the same transition to the
+little-endian `HaleMemory` used by linked implementations. Its exact
+premise is `base.toNat + 8 * N ≤ 2^64` for every declared array,
+including the destination. It derives the shared `readLE` value for
+each input slot, the `replace` update with the assigned word's
+`octets`, the subsequent `readLE` of that value and preservation
+outside the destination span. This theorem constructs the codec and
+requires no user-supplied byte conversion axiom. It uses natural
+addresses in the target heap and proves agreement with the modular
+application addresses under that extent premise. A concrete target
+may need a tighter address limit, allocation facts and code evidence.
+
 When a proved array contract uses an exact signed comparison of the
 entire returned difference, `transfer_C_M` exposes the two operands as
 `HaleIR.Expr` terms over the same input slots. It proves their signed
@@ -2218,8 +2259,34 @@ externally returned result with its actual observation, such as
 
 `MANIFEST.json.external_transfers` records the source interval,
 the conditional result and preservation assumptions and the absence
-of a failure value guarantee. Ingestion audits the roots without
-crediting an external implementation or target binding.
+of a failure value guarantee. The optional single-word frame rule
+lists its own placement, permission, separation and write premises.
+Ingestion audits the roots without crediting an external implementation
+or target binding. For a writing function, the right operand must
+also equal the actual expression stored. The generated
+`Assignment.Transfer` relates the pre-state reference to the decoded
+post-state word. Under the external frame contract it covers the word
+rewritten by the source after a failure. The codec assumption for
+these observations is separate from the external result and
+preservation assumptions. The manifest keeps the pure recomputation
+in `fallback` and its decoded store in `written.fallback`, so an
+unknown codec leaves the pure guarantee available.
+
+For an assigned comparison, `transfer_C_M` proves
+`HaleIR.Buffer.LittleEndian.Transfer`. Its `source` field contains
+the abstract computation and external contracts. Its `projection`
+field relates each pre-state load, including repeats, to the exact
+`readLE` used at the evaluated source subscript, and the store to
+the updated heap. Its `outcome` field proves the actual return is
+the reference minus the decoded post-state destination word and
+bounds that signed mathematical difference. It derives the owner
+and input frame for a valid placement. The external result rule
+uses that decoded word. If the device fails, a valid input layout
+and the write contract suffice to bound the word observed after
+rerunning the source.
+These little-endian observations all require the extent premise
+stated above. The manifest lists the additional ownership and
+fallback premises separately in the transfer's `little_endian` row.
 
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is

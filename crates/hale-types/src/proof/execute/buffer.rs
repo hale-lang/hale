@@ -1,8 +1,16 @@
-//! A compact footprint over immutable fixed arrays. An input slot
+//! A compact footprint over fixed arrays. An input slot
 //! identifies the same original parameter and element across nested
 //! calls, repeated reads and local accumulator updates.
 use super::*;
-use hale_model::proof::Buffer;
+use hale_model::proof::{Assignment, Buffer};
+
+struct Pending {
+    port: usize,
+    index: Term,
+    item: usize,
+    value: Term,
+    readback: Vec<Term>,
+}
 
 #[derive(Default)]
 pub(super) struct Accesses {
@@ -10,6 +18,7 @@ pub(super) struct Accesses {
     reads: Vec<(usize, Option<usize>)>,
     ports: BTreeMap<String, usize>,
     loads: Vec<(usize, Term, usize)>,
+    write: Option<Pending>,
 }
 
 fn width(ty: &TypeExpr) -> Result<Option<usize>> {
@@ -44,17 +53,20 @@ impl Accesses {
         let Expr::Ident(id) = x else {
             return Err("expected a fixed array parameter");
         };
-        if scope.contains_key(&id.name) {
+        self.named(&id.name, scope)
+    }
+
+    fn named(&self, name: &str, scope: &Scope) -> Result<usize> {
+        if scope.contains_key(name) {
             return Err("array parameter shadowed by a local");
         }
         self.ports
-            .get(&id.name)
+            .get(name)
             .copied()
             .ok_or("no array input at this binding")
     }
 
-    pub(super) fn load(&mut self, x: &Expr, scope: &Scope, index: Term) -> Result<Term> {
-        let arg = self.port(x, scope)?;
+    fn subscript(&self, arg: usize, index: &Term) -> Result<usize> {
         // Even a branch that evaluates to zero at the origin may have
         // a different subscript elsewhere. Require a closed term first.
         index.bind(&mut |_| Err::<Term, _>("array subscript depends on input data"))?;
@@ -62,6 +74,47 @@ impl Accesses {
         let item = usize::try_from(n).map_err(|_| "negative array subscript")?;
         if !matches!(self.widths[arg], Some(n) if item < n) {
             return Err("array subscript exceeds the fixed input extent");
+        }
+        Ok(item)
+    }
+
+    pub(super) fn written(&self) -> bool {
+        self.write.is_some()
+    }
+
+    pub(super) fn store(
+        &mut self,
+        name: &str,
+        scope: &Scope,
+        index: Term,
+        value: Term,
+    ) -> Result<()> {
+        let port = self.named(name, scope)?;
+        let item = self.subscript(port, &index)?;
+        if self.written() || self.reads.iter().any(|(p, _)| *p == port) {
+            return Err("requires one assignment to a write-only destination");
+        }
+        self.write = Some(Pending {
+            port,
+            index,
+            item,
+            value,
+            readback: Vec::new(),
+        });
+        Ok(())
+    }
+
+    pub(super) fn load(&mut self, x: &Expr, scope: &Scope, index: Term) -> Result<Term> {
+        let arg = self.port(x, scope)?;
+        let item = self.subscript(arg, &index)?;
+        if let Some(w) = &mut self.write {
+            // A different argument could identify the same allocation.
+            // No pre-state word may be reused after the write.
+            if arg != w.port || item != w.item {
+                return Err("post-store read needs an alias and frame proof");
+            }
+            w.readback.push(index);
+            return Ok(Term::Arg(self.reads.len()));
         }
         let Term::Arg(slot) = self.slot(arg, Some(item)) else {
             unreachable!("a slot is always a variable")
@@ -95,11 +148,35 @@ impl Evaluator<'_> {
         self.accesses = Some(accesses);
         let value = self.buffer_body(f, scope, DEPTH);
         let a = self.accesses.take().unwrap();
+        let result = value?;
+        let (assignment, value) = if let Some(w) = a.write {
+            let expanded = result.bind(&mut |i| {
+                if *i == a.reads.len() {
+                    self.charge(w.value.nodes())?;
+                    Ok::<_, &'static str>(w.value.clone())
+                } else {
+                    Ok(Term::Arg(*i))
+                }
+            })?;
+            (
+                Some(Assignment {
+                    port: w.port,
+                    index: w.index,
+                    value: w.value,
+                    readback: w.readback,
+                    result,
+                }),
+                expanded,
+            )
+        } else {
+            (None, result)
+        };
         Ok(Buffer {
             widths: a.widths,
             reads: a.reads,
             loads: a.loads,
-            value: value?,
+            assignment,
+            value,
         })
     }
 

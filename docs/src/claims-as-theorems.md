@@ -313,22 +313,69 @@ hale ingest-lean --fold-imports --package weights -o weights-audit
 
 Two four-element arrays hold signed offset-binary inputs and weights.
 A loop computes a full-precision dot product. A second loop keeps the
-five high bits of each weight. A third function subtracts their actual
-results. The compiler proves the signed difference is between −3584
+five high bits of each weight. The program writes the second product
+to the caller's middle output word, reads it back and subtracts it
+from the first product. The signed difference is between −3584
 and 3556. This holds for every pair of arrays. The endpoints occur
 in the sample program.
 
-The generated `transfer_1_0` gives a caller a way to substitute an
-external result. For example, if the five-bit product minus a device's
+The `store_F` proofs for `inference` and `residual` follow that
+assignment through the call. The output is parameter 0 in the helper
+and parameter 2 in the caller. Both use index 1. Given a byte encoder
+and decoder that round trip every word, the observed result comes from
+the updated memory and only the eight specified bytes can change.
+With live storage and a private destination separate from the inputs,
+all the input bytes remain intact. `tests/lean/verification/word_copy.hl`
+demonstrates a calculated destination and two subsequent reads.
+
+For a little-endian byte heap, `bytes_F` supplies the codec and
+expresses the update with the linked backend's `HaleMemory.replace`.
+Its premise is `base.toNat + 8 * N ≤ 2^64` for each array, where
+`N` is its declared length in words. This includes the output.
+The theorem describes memory and leaves instruction selection and
+target-specific limits to the backend.
+
+Start at `transfer_1_0` in `Proofs.lean`. It ties the input reads,
+the actual byte write, the bound on the decoded output relative to
+the reference and the ownership and frame proofs together. In
+`MANIFEST.json` the corresponding `external_transfers` row names
+the assumptions for each observation separately.
+
+A caller can also substitute an external result. For example, if the five-bit product minus a device's
 returned result lies in [−2, 2], the eight-bit product minus that
 result lies in [−3586, 3558]. A failure has no numerical guarantee.
 The host can separately show that writes stay outside the input
 allocations, which preserves the inputs on success and failure.
 With that guarantee a fallback evaluation of the five-bit product
-after failure still meets the original [−3584, 3556] bound.
+after failure still meets the original [−3584, 3556] bound, including
+the word it writes when a round-trip codec is supplied.
 `HaleIR.Buffer.Store` gives one way to prove this for a single output
 word. The claims do not assert that a particular device, mapping or
 language binding implements these contracts.
+
+## Auditing an application with a linked record and an array result
+
+The following example combines the declarations and two claims in
+`weights.hl` with the existing `Sampler` entry point in `record.hl`.
+Run from the checkout with a native Hale toolchain.
+
+```sh
+work=$(mktemp -d)
+fixtures=tests/lean/verification
+sed '/^claims {/,$d' "$fixtures/weights.hl" > "$work/main.hl"
+sed -n '/^claims {/,/^}/ { /require ensures/p; }' "$fixtures/weights.hl" > "$work/laws"
+sed "/^    claims {/r $work/laws" "$fixtures/record.hl" >> "$work/main.hl"
+cd "$work"
+hale build main.hl -o app --target-cpu portable
+hale verify main.hl --lean pkg --lean-derive --check-lean pkg --lean-artifact app
+hale ingest-lean --fold-imports --package pkg --artifact app -o graph
+```
+
+Inspect `graph/coverage.json` under `package.claim_rows`. Ordinals 0
+and 1 have model proofs with empty `bindings`. Ordinals 2 through 5
+also have native artifact evidence for the record. The artifact does
+not bind the array proof. A backend must still identify the actual
+input layouts and arithmetic and establish any external contracts.
 
 ## Checking the result and effects of the same function
 

@@ -282,7 +282,25 @@ impl TextOp {
     }
 }
 
-/// A pure word computation over the finite footprint of fixed arrays.
+/// A write to a parameter. The written word uses pre-state slots.
+/// The final result has one extra slot, decoded from post-state memory.
+#[derive(Clone, Debug)]
+pub struct Assignment {
+    /// Zero-based position of the destination in the outer signature.
+    pub port: usize,
+    /// Closed word expression selecting the destination element.
+    pub index: Term,
+    /// Word assigned, expressed over the pre-state slots of this buffer.
+    pub value: Term,
+    /// Subsequent subscript expressions, each checked against the
+    /// destination index. Repeated reads remain distinct here.
+    pub readback: Vec<Term>,
+    /// Return expression before substituting the shared final slot
+    /// that reads the assigned word out of the updated memory.
+    pub result: Term,
+}
+
+/// A word computation over the finite footprint of fixed arrays.
 #[derive(Clone, Debug)]
 pub struct Buffer {
     /// Signature in declaration order. Scalars have no array extent.
@@ -293,13 +311,16 @@ pub struct Buffer {
     /// Each load, including repeats. Parameter, closed index expression,
     /// and slot in the read footprint.
     pub loads: Vec<(usize, Term, usize)>,
-    /// Positional word expression over those slots.
+    /// One optional terminal write. The subsequent loads of that
+    /// location share the final (post-state) slot of the assignment.
+    pub assignment: Option<Assignment>,
+    /// Positional expression, with post-state reads substituted.
     pub value: Term,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
-    /// Immutable array projections indexed by canonical function name.
+    /// Fixed-array projections indexed by canonical function name.
     pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,

@@ -121,6 +121,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             if name != format!("bounds_{id}") || !roots.insert(name) {
                 return Err(format!("invalid buffer root for function {id}"));
             }
+            if let Some(store) = row.get("store") {
+                let root = theorem(store, "theorem")?;
+                if root != format!("store_{id}") || !roots.insert(root) {
+                    return Err(format!("invalid store root for function {id}"));
+                }
+                let root = theorem(&store["little_endian"], "theorem")?;
+                if root != format!("bytes_{id}") || !roots.insert(root) {
+                    return Err(format!("invalid byte memory root for function {id}"));
+                }
+            }
         }
     }
     if m.get("external_transfers").is_some() {
@@ -134,6 +144,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 || name != format!("transfer_{id}_{member}")
                 || !roots.insert(name) {
                 return Err(format!("invalid transfer root for claim {id}"));
+            }
+            if let Some(written) = row.get("written") {
+                let root = theorem(written, "theorem")?;
+                if root != format!("store_{function}") || !roots.contains(root) {
+                    return Err(format!("missing store evidence for transfer {id}"));
+                }
+                let bytes = theorem(&row["little_endian"], "theorem")?;
+                if bytes != format!("bytes_{function}") || !roots.contains(bytes) {
+                    return Err(format!("missing byte projection for transfer {id}"));
+                }
+            } else if row.get("little_endian").is_some()
+                || roots.contains(format!("store_{function}").as_str())
+            {
+                return Err(format!("missing written result for transfer {id}"));
             }
         }
     }
@@ -458,6 +482,22 @@ mod tests {
             wrong["external_transfers"][0][key] = json!(9);
             assert!(inventory(&wrong).is_err());
         }
+        m["external_transfers"][0]["written"] = json!({"theorem":"store_7"});
+        assert!(inventory(&m).is_err());
+        m["buffers"][0]["store"] = json!({"theorem":"store_7"});
+        assert!(inventory(&m).is_err());
+        m["buffers"][0]["store"]["little_endian"] = json!({"theorem":"bytes_7"});
+        assert!(inventory(&m).is_err());
+        m["external_transfers"][0]["little_endian"] = json!({"theorem":"bytes_7"});
+        let roots = inventory(&m).unwrap().0;
+        assert!(roots.contains("store_7") && roots.contains("bytes_7"));
+        let mut missing = m.clone();
+        let transfer = missing["external_transfers"][0].as_object_mut().unwrap();
+        transfer.remove("little_endian");
+        transfer.remove("written");
+        assert!(inventory(&missing).is_err());
+        m["buffers"][0]["store"]["theorem"] = json!("store_8");
+        assert!(inventory(&m).is_err());
         m["buffers"] = json!([]);
         assert!(inventory(&m).is_err());
     }

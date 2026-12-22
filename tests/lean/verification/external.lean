@@ -30,3 +30,18 @@ example {p n j : Nat} {k : Address} (l : Layout s v P c heap loans i)
     (changed : after (v.addr p j + k) ≠ before (v.addr p j + k)) :
     ¬ Frame s v heap before after :=
   fun f => changed (l.keeps f p n arg j within k byte)
+
+example {p n : Nat} (arg : s.widths[p]? = some (some n))
+    (wrap : 2^64 < (v.base p).toNat + 8*n) :
+    ¬ LittleEndian.Fits s v :=
+  fun fit => (Nat.not_le_of_lt wrap) (fit p n arg)
+
+example {a : Assignment s} {p n : Nat}
+    (input : a.inputShape.widths[p]? = some (some n))
+    (alias : v.allocation p = v.allocation a.port) :
+    ¬ a.Placement v P c heap loans i :=
+  fun placed => placed.2.2 p n input alias
+
+example {a : Assignment s} (borrowed : loans (v.allocation a.port) i) :
+    ¬ a.Placement v P c heap loans i :=
+  fun placed => placed.2.1 _ borrowed

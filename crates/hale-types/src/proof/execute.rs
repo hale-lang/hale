@@ -183,6 +183,17 @@ impl<'a> Evaluator<'a> {
         else {
             return Err("expected a local assignment in the counted loop");
         };
+        if let ([hale_syntax::ast::LValueSeg::Index(index)], AssignOp::Eq) =
+            (target.tail.as_slice(), op)
+        {
+            if self.accesses.is_some() {
+                let i = self.word(index, scope, depth)?;
+                let rhs = self.word(value, scope, depth)?;
+                return self.accesses.as_mut().unwrap()
+                    .store(&target.head.name, scope, i, rhs)
+                    .inspect_err(|_| self.issue = Some(ProjectionIssue::Unsupported("array_store")));
+            }
+        }
         if !target.tail.is_empty() {
             return Err("expected a local Int update");
         }
@@ -293,7 +304,12 @@ impl<'a> Evaluator<'a> {
                         let start = scope.remove(x).ok_or("missing accumulator")?;
                         // Neither the induction variable nor the changing
                         // accumulator is available to the increment.
+                        let written = self.accesses.as_ref().is_some_and(buffer::Accesses::written);
                         let rate = self.word(value, &scope, next)?;
+                        if !written && self.accesses.as_ref().is_some_and(buffer::Accesses::written) {
+                            self.issue = Some(ProjectionIssue::Unsupported("repeated_array_store"));
+                            return Err("a repeated update cannot be evaluated only once");
+                        }
                         let sum = Term::Repeat(count.into(), rate.into(), start.into());
                         self.charge(sum.nodes())?;
                         scope.insert(x.clone(), sum);
@@ -391,13 +407,11 @@ impl<'a> Evaluator<'a> {
                 receiver, index, ..
             } if self.accesses.is_some() => {
                 let i = self.word(index, scope, next)?;
-                self.accesses
-                    .as_mut()
-                    .unwrap()
-                    .load(receiver, scope, i)
-                    .inspect_err(|_| {
-                        self.issue = Some(ProjectionIssue::Unsupported("array_subscript"));
-                    })?
+                let a = self.accesses.as_mut().unwrap();
+                let site = if a.written() { "array_readback" } else { "array_subscript" };
+                a.load(receiver, scope, i).inspect_err(|_| {
+                    self.issue = Some(ProjectionIssue::Unsupported(site));
+                })?
             }
             Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
                 scope
