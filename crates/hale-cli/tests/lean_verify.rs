@@ -16,6 +16,9 @@ use std::process::Command;
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 
+#[path = "lean_verify/structural.rs"]
+mod structural;
+
 fn hale() -> Command {
     Command::new(env!("CARGO_BIN_EXE_hale"))
 }
@@ -1979,6 +1982,8 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
 
 #[path = "lean_verify/ingest.rs"]
 mod ingest;
+#[path = "lean_verify/translation.rs"]
+mod translation;
 
 #[path = "lean_verify/verification.rs"]
 mod verification;

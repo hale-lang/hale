@@ -1998,11 +1998,52 @@ cannot supply a missing definition, even when the importing program
 declares a function of the same name.
 
 The implementation group in `refines` must be nonempty.
-The admitted fragment has positional `Int` inputs and an `Int` result.
+The scalar fragment has positional `Int` inputs and an `Int` result.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
 the whole group.
+
+The structural fragment accepts one inductive argument and an `Int`
+result. A family is a monomorphic record wrapping one nonoptional enum
+field. A variant carries signed words or direct subtrees of that family.
+At least one variant has no recursive fields. Interpret values as finite
+trees. Each function returns a pure expression or matches the first
+argument's payload. Every constructor has exactly one explicit unguarded
+arm. Field bindings are positional. Constructors supply the payload
+explicitly. A call resolves to a single typed declaration and supplies all
+arguments. Self calls descend to immediate children of the first input.
+Other dependencies form an acyclic graph. Words wrap at 64 bits on
+addition, subtraction and multiplication. This semantics abstracts from
+sharing, allocation limits and the target call stack.
+
+For structural `refines`, the package reifies the typed equations before
+simplification. Lean checks their termination, the constructor cases
+and any specialization to the original inputs. Discovery can abstract
+closed call arguments, then try well-typed arrangements of these values
+and the reference result, or an accumulator with an identity element.
+The induction hypotheses quantify over the abstracted arguments.
+The search budget limits expressions and candidate lemmas, never the trees
+quantified over by an accepted law. Two unequal evaluations on a closed
+tree refute the claim. Lack of a lemma or unsupported code leaves it open.
+Signature resolution and extraction of constructor equations from the
+checked program remain trusted.
+
+`HaleIR.RefinesBy` relates two executions under one input predicate and
+an explicit observation relation. It allows different representations of
+the two outcomes. Composition requires a proof that the observations
+compose. Two implementations satisfying common predicates can still
+disagree on an outcome. A comparison of state, events or failures must
+specify which observations matter and justify that comparison separately.
+
+`HaleIR.SameWord` observes just the return on all inputs. Both
+`Refines.sameWord` and `ReturnsLike.member` expose this relation for a
+selected function in the model. The latter checks the ordered group
+against the reified entries for the structural fragment. To transport
+an output proof, `PrintsWord.transfer` also requires a target execution
+under its own explicit precondition, decoded stdout equal to the signed
+decimal word followed by a newline, and a successful exit with status
+zero. A failed or nonreturning command cannot count as success.
 
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
@@ -2105,6 +2146,26 @@ Every explicit constructor override is associated with the resolved
 locus name, including a qualified path through an import. A local locus
 of the same short name has its own set of initial states.
 
+A direct child locus can contribute signed fields to this same
+induction. For example, `probe.peak` names a child field and
+`old(probe.peak)` its value before the current write. Every parent
+default and override must create the child with a fresh literal and
+closed inputs. The child has one to 64 signed scalar fields and the
+combined state fits the same 64-slot bound. A reference, replacement,
+unknown alias, deeper child, or unresolved call prevents this projection.
+
+Each individual child write is a transition on the joint state,
+framing the other fields. Induction includes every child method with
+arbitrary inputs, even methods the parent never calls. This can leave
+an invariant open if it needs a call-site precondition. The checker
+also composes direct unit calls and acyclic same-receiver forwarding
+in dependency order, including expanded seams. Each call captures its
+arguments before applying the callee's sequential update. Immutable
+bindings may depend on request words and pure calculations. Callees
+must agree with the type checker's resolved call sites. State proofs
+still quantify over individual writes. The receiver layout for a
+linked proof needs separate child storage and dispatch evidence.
+
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to
 its value before a write in a two-state law. A quantified binder cannot
@@ -2184,13 +2245,43 @@ and owning locus. `@not_idempotent` asserts no such law. The report
 leaves ordinary checking, builds and claim verdicts unchanged.
 
 The scalar projection uses a monomorphic repository whose state consists
-of `Int` fields. It models an infallible method with explicit `Int`
-arguments, local bindings, direct or singly guarded field assignments
-and a unit or final `Int` reply. Arithmetic wraps at 64 bits. A local
+of `Int` fields. Explicit arguments and replies may be words or flat
+records of required words. Methods may also return unit. Record paths
+follow declaration order even if a constructor lists them in a different
+order. The body may contain local bindings and direct or singly guarded
+field assignments. Arithmetic wraps at 64 bits. A local
 captures the value at its definition. Every write sees earlier writes.
 The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
+
+For every projected method, including a refuted or unresolved retry,
+the package also states the sequential frame program. Each
+`HaleIR.Put` evaluates its right hand side in the preceding frame.
+The first slots hold the receiver and the arguments. Each binding
+uses a fresh local slot. `HaleIR.runWrites_bind` relates this execution
+to ordered substitution, and `runWrites_append` composes two sequences.
+The separate `method_projection_<id>` root checks the emitted update,
+return value and admission decision against typed execution for all
+inputs. The manifest names it in `projection_theorem`. Extraction of
+the ordered instructions, slot identities, guards and return expressions
+from the checked syntax is trusted. Substitution into the final
+expressions is checked by the kernel.
+
+A fallible method may begin with one or more guards that each exit
+with a named, payload-free error variant. In source order, the first
+matching guard selects the error and leaves the receiver unchanged.
+Otherwise the success update runs and returns its value. The generated
+`HaleRetry.guarded` step keeps both outcomes in `Except`. The separate
+`failure_preserves_<id>` theorem checks the state on rejection even
+when the repetition law is unresolved or refuted. The package records
+this root in `failure_theorem` and the ordered variants in `rejections`.
+Replay checks the actual guards twice. A positive proof needs equal
+post-states when both calls succeed. If the first call fails, the
+second sees the same inputs. If only the second fails, it leaves the
+first post-state intact. Any counterexample must survive both guards.
+The projection supplies no rollback after a write. In particular, a
+late failure or external write requires other evidence.
 
 To bound kernel reduction on large signed constants, the prover can
 generalize closed operands to additional words, prove the stronger
@@ -2202,10 +2293,10 @@ original step and a concrete state and request.
 |---|---|
 | `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
 | `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
-| `assumed` | An unprojected marker and a reason. Fallible methods, calls including external stores, records and collections require further evidence. |
+| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and collections require further evidence. |
 | `unresolved` | A projected step with no proof or counterexample within the search budget. |
 
-Only the first two statuses name roots in `Proofs.lean`. The kernel
+Only the first two statuses name repetition roots in `Proofs.lean`. The kernel
 checks both applications of the same definition. `--check-lean` checks
 the package, including counterexamples. Emission alone gives no kernel
 result. The source projection, exclusive access during the calls and
@@ -2355,6 +2446,75 @@ evaluating `check` on the stated rows.
 the theorem's line in `Proofs.lean`, and the row's provenance (source
 path, byte span, line and column), which is how a refusal is reported
 at the claim. `files` carries a SHA-256 per emitted file but itself.
+
+### Translating Lean declarations
+
+`hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY`
+imports named declarations from a trusted, built Lake project in the
+current directory. It runs project code. Root order is immaterial.
+Duplicate, missing or noncanonical names fail extraction. The dependency
+audit, supplied JSONL and package modes are separate.
+
+`Expressions.lean` reads the imported kernel environment. Each row of
+`expressions.jsonl` (schema 1) identifies the declaration and its module,
+Lean version and revision, kind, safety, universe parameters, root status,
+type and definition value when present. Its postorder expression graph
+retains applications, binder names, kinds and domains, de Bruijn indices,
+lets, projections, universe levels, literals and structured name components.
+Metadata annotations and theorem proofs are omitted. The extractor also
+follows up to 512 safe monomorphic word helper definitions across imported
+modules. Other dependencies remain named references.
+
+`main.hl` is one ordinary seed. The translation uses the application
+model's word terms, conditions and formulas. It expands pure first-order
+calls and lets, then emits exported functions and named `require ensures`
+claims. The singleton subject is a total nullary function. Its unused
+return value adds no variable or precondition to the statement. The
+translator checks the generated source again through the ordinary
+frontend, matching function parameters and terms, claim subjects,
+binders and formulas. It never asks the proof search to accept a claim
+on the strength of a source theorem.
+
+* Each `Int64`, `UInt64` or `BitVec 64` value uses the same 64 bits in
+  Hale `Int`. Supported word operations include literals through 64 bits,
+  sign negation, addition, subtraction, multiplication, bit-preserving
+  conversions, equality and disequality. Signed comparisons also accept
+  explicit signed views of words. Unsigned order and arbitrary-precision
+  arithmetic stay unsupported.
+* Theorem parameters of type `Bool` decode a word as true exactly when
+  it equals one. The correspondence file uses the checked surjectivity of
+  this representation, including a preimage of false. Boolean expressions
+  support and, or, not and equality to a Boolean literal.
+* Outer word quantifiers, nondependent hypotheses, negation, conjunction,
+  disjunction and biconditionals lower to ordinary claims. Proof binders
+  still shift variable indices. Using proof values in computations,
+  higher-order arguments, polymorphic inputs, recursion outside the
+  expansion budget and opaque definitions cannot earn correspondence.
+  The translator allows at most 32 parameters and 120 expanded term nodes.
+* `HaleTranslationWords.lean` replays the same expressions used by
+  ordinary proof packages. It is compiled before importing the source
+  module, so local arithmetic instances cannot redefine the target.
+  `Correspondence.lean` checks pointwise word equality with the original
+  function or equivalence to the actual kernel type of the original
+  theorem. This checks the translation under the declared representations.
+  The compiled module, toolchain, extractor and frontend projection remain
+  trusted. Neither source proof integrity nor linked execution follows.
+
+`coverage.json` distinguishes explicitly selected roots from helpers.
+Each row gives either a translated symbol with parameter positions, names
+and type mappings, or an unsupported reason and no symbol. Unsupported
+roots contribute to the denominator even when nothing translates. A
+symbol is `lean_d_` followed by the lowercase hex of the UTF-8 canonical
+name. Parameter `pN` is local to that declaration and zero-based position.
+The mapping is stable when roots move or unrelated declarations are added.
+Names that cannot be rendered unambiguously remain unsupported.
+
+`hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]`
+regenerates the selection in a fresh directory, runs the same checks and
+compares all six files byte for byte. It does not execute supplied replay
+files. Run this in the original trusted project. A successful check
+preserves the unsupported rows and says nothing about whether Hale's
+ordinary verifier can establish the emitted claims.
 
 ### Auditing Lean proof dependencies
 

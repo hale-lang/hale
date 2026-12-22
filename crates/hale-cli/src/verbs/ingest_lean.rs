@@ -1,7 +1,10 @@
-//! Import a theorem's dependency cone as an ordinary Hale seed. Keep
+//! Translate compiled declarations or audit a theorem's dependency cone. Keep
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
+mod lower;
 mod package;
+mod roundtrip;
+mod translate;
 use super::check::lean::lake;
 use serde::Deserialize;
 use serde_json::json;
@@ -16,12 +19,16 @@ use std::{
 pub(crate) const USAGE: &str =
     "hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
+hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
+hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
+  --translate checks word functions and claims against a trusted compiled module.
+  --check-translation regenerates the selection and compares all six files.
   --package builds a trusted emitted Lake package and follows every manifest theorem.
   --artifact also checks the linked file digest against that package.
   --fold-imports groups foreign declarations by top-level module and unions all edges and effects.
   --module reads a built, trusted Lake project in the current directory.
   FILE.jsonl reads Lean declarations without executing Lean.
-  Emits main.hl, the input dump and coverage.json. Run hale verify on
+  Audit modes emit main.hl, the input dump and coverage.json. Run hale verify on
   main.hl to check dependency claims. A dump does not certify a theorem.\n";
 
 const DUMP: &str = include_str!("../../../../lean/Verification/Dump.lean");
@@ -295,6 +302,12 @@ fn project(
 }
 
 fn ingest(args: &[String]) -> Result<(), String> {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--translate" | "--check-translation")
+    ) {
+        return translate::run(args);
+    }
     let fold = args.first().is_some_and(|s| s == "--fold-imports");
     let args = &args[usize::from(fold)..];
     if args.first().is_some_and(|s| s == "--package") {

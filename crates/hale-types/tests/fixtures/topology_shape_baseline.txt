@@ -61,6 +61,7 @@ crates/hale-cli/tests/fixtures/deploy/svc/main.hl 14896bf235f9ea8b
 crates/hale-cli/tests/fixtures/fleet-locus/prod/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/fleet-locus/shared/topics.hl eacb157deb62e37c
 crates/hale-cli/tests/fixtures/fleet-locus/venue-unbound/main.hl 2f9ac565bf095b82
+crates/hale-cli/tests/fixtures/folds/main.hl e83093f74ddfa46a
 crates/hale-cli/tests/fixtures/form-hashmap-qualified-model/main.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/g34-app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/g34-lib-b/wrap.hl 99a6e5ca46fb7c70
@@ -182,6 +183,7 @@ crates/hale-cli/tests/lean_verify.rs#2 8f23bea741f2db19
 crates/hale-cli/tests/lean_verify.rs#3 795f3b6b6db0f13e
 crates/hale-cli/tests/lean_verify.rs#4 d5ee5c29eaa589fc
 crates/hale-cli/tests/lean_verify.rs#5 3cfb004f7161afe7
+crates/hale-cli/tests/lean_verify/verification.rs#0 e9ce7d3687045310
 crates/hale-cli/tests/lsp.rs#0 3dfd2e1f39d86dec
 crates/hale-cli/tests/lsp.rs#1 68987e25a83ab8b0
 crates/hale-cli/tests/lsp.rs#2 56e28b62324c9023
