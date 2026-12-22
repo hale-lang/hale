@@ -640,6 +640,13 @@ fn a_holder_held_by_the_main_locus_twice_serves_an_exposure_per_instance() {
         ds.iter().any(|m| m.contains("exposure `stored` is held by `Server`, which the main locus holds more than once, so each instance's is named by its path: `live.stored`, `admin.stored`")),
         "{ds:?}"
     );
+    // (#2589 review) an `as:` that is an instance's path name is refused
+    let clash = src("live.stored").replace(
+        "main locus App {",
+        "locus Lone { params { store: Store = Store { }; api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: \"live.stored\", bound: 8, on_full: wait); } }\n        main locus App {",
+    ).replace("admin: Server = Server { };", "admin: Server = Server { }; lone: Lone = Lone { };");
+    let ds = diags_for(&clash);
+    assert!(ds.iter().any(|m| m.contains("exposure `live.stored` over `intra_process::Rpc` is named as an instance's exposure is")), "{ds:?}");
     // built anywhere else as well, it is two exposures of one name again
     let ds = diags_for(&src("live.stored").replace("fn main() { App { }; }", "fn main() { let extra = Server { }; App { }; }"));
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 3 times")), "{ds:?}");

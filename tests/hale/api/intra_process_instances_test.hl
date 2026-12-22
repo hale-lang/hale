@@ -78,4 +78,6 @@ main locus App {
     }
 }
 
-fn main() { App { }; }
+// `live` is supplied by the entry, in place of its default, and is an
+// instance as the default would be
+fn main() { App { live: Server { tag: 100 } }; }

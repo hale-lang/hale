@@ -2458,6 +2458,39 @@ pub fn expand(
                 }
             }
         }
+        // (#2589 review) a literal of the main locus that supplies an
+        // instance in place of its default writes the instance's number and
+        // path as well
+        let mains: Vec<String> = programs
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .filter_map(|d| match d {
+                TopDecl::Locus(m) if m.is_main => Some(m.name.name.clone()),
+                _ => None,
+            })
+            .collect();
+        for p in programs.iter_mut() {
+            walk_items_exprs_mut(&mut p.items, &mut |e| {
+                let Expr::Struct { path, inits, .. } = e else { return };
+                if !path.segments.last().is_some_and(|s| mains.contains(&s.name)) {
+                    return;
+                }
+                for i in inits.iter_mut() {
+                    let Some(k) = fields.iter().position(|f| *f == i.name.name) else { continue };
+                    let field = i.name.name.clone();
+                    let Expr::Struct { inits: inner, span, .. } = &mut i.value else { continue };
+                    let sp = *span;
+                    for (name, value) in [
+                        (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
+                        (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(field.clone()), sp)),
+                    ] {
+                        if !inner.iter().any(|x| x.name.name == name) {
+                            inner.push(StructInit { name: Ident::new(&name, sp), value, span: sp });
+                        }
+                    }
+                }
+            });
+        }
     }
 
     // ---- the receivers, numbered where a literal of the serving locus builds them ----

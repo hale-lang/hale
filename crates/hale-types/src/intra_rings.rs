@@ -518,6 +518,26 @@ pub fn intra_ring_laws(
             ));
         }
     }
+    // (#2589 review) an exposure is found by its name: an `as:` that is an
+    // instance's path name would take that instance's calls
+    {
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in &exposures {
+            *named.entry(e.name.as_str()).or_default() += 1;
+        }
+        for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+            let Some(n) = &s.name else { continue };
+            if !instanced.contains_key(&s.serving_locus) && named.get(n.as_str()).is_some_and(|c| *c > 1) {
+                diags.push(Diag::ty(
+                    s.span,
+                    format!(
+                        "exposure `{n}` over `intra_process::Rpc` is named as an instance's exposure is, by its path: \
+                         an exposure is found by its name, so name this one apart"
+                    ),
+                ));
+            }
+        }
+    }
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;
