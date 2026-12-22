@@ -53,10 +53,9 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 
 mod structural;
 
-// Try case splitting and ring normalization before importing the global
-// hint database. Eager expansion of nonlinear signed guards into integer
-// remainders can otherwise exhaust recursion before a case is split.
-const SOLVE: &str = "by first | grind only | grind | grind [BitVec.eq_of_toInt_eq]";
+// Retry without the global hint database when expansion of nonlinear
+// signed guards into remainders exhausts recursion before a case split.
+const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only";
 
 fn control(p: &Condition<usize>) -> String {
     match p {

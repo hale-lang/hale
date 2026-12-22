@@ -3222,11 +3222,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         p.sys = Some((sys, names));
     }
+    let mut sampling = Vec::new();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
-    let mut sampling = Vec::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3256,15 +3256,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             // from the same model and refuse any disagreement.
             let reason = match hale_types::proof::evaluate(&table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
+                    if opts.derive.is_some() {
+                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
+                    }
                     for (member, ev) in evidence.iter().enumerate() {
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
-                    if opts.derive.is_some() {
-                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
-                    }
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
