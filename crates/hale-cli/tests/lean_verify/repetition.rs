@@ -317,6 +317,12 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
             serde_json::json!(["store.present", "store.key", "store.level"])
         );
         assert_eq!(caller["edge_source"], "full");
+        assert_eq!(caller["storage"]["status"], "conditional");
+        assert_eq!(caller["storage"]["operation"], install["function"]);
+        assert_eq!(
+            caller["storage"]["theorem"],
+            format!("after_commit_{}", caller["function"])
+        );
     }
     if let Some(lake) = lake() {
         let (code, out, err) = run(
@@ -329,6 +335,30 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
         // reachable from the caller, but it is not its direct dependency.
         let path = package.join("MANIFEST.json");
         let original = fs::read(&path).unwrap();
+        let mut swapped = m.clone();
+        let operation = swapped["idempotency"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["function"] == apply["function"])
+            .unwrap();
+        operation["storage"]["operation"] = row(&m, "Register::remove")["function"].clone();
+        fs::write(&path, serde_json::to_vec(&swapped).unwrap()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "wrong-store",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("invalid storage evidence"), "{err}");
+        assert!(!dir.join("wrong-store/coverage.json").exists());
+
         let mut bypass = m.clone();
         let rows = bypass["idempotency"].as_array_mut().unwrap();
         let caller = rows

@@ -22,14 +22,16 @@ pub(super) struct Storage {
     fields: Vec<String>,
     outer: Vec<String>,
     composed: bool,
+    pub(super) contract: super::storage::Contract,
 }
 
 impl Storage {
-    pub(super) fn leaf(m: &super::Method) -> Self {
+    pub(super) fn leaf(id: usize, m: &super::Method) -> Self {
         Self {
             fields: m.fields.clone(),
             outer: vec![],
             composed: false,
+            contract: super::storage::Contract::new(id, m),
         }
     }
 }
@@ -91,9 +93,6 @@ pub(super) fn emit(
     if facts.adapters.is_empty() {
         return String::new();
     }
-    proofs.push_str(include_str!(
-        "../../../../../../../lean/HaleCore/Language/Adapter.lean"
-    ));
     if !derived {
         let edges = facts
             .adapters
@@ -138,6 +137,7 @@ pub(super) fn emit(
                         storage.outer.clone()
                     };
                     emit_step(proofs, id, a, derived, storage.composed, !outer.is_empty());
+                    storage.contract.emit(proofs, &mut row, id, Some(a));
                     row["preserved_fields"] = json!(outer);
                     row["status"] = json!("proved");
                     row["theorem"] = json!(format!("idempotent_{id}"));
@@ -149,6 +149,7 @@ pub(super) fn emit(
                             fields,
                             outer,
                             composed: true,
+                            contract: storage.contract.clone(),
                         },
                     );
                     count += 1;

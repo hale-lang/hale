@@ -1,47 +1,6 @@
-import HaleCore.Model
-import Language.Adapter
+import Language.Boundary
 
-/-! Composition rules for a serialized method. Only state is observed
-across immediate retries. A caller can still use both replies. -/
 namespace HaleCore.Retry
-
-variable {Parent State Store Request Input Reply Result : Type}
-
-/-- The external implementation declares which physical fields are
-observable and which events committed. Reply loss is allowed after commit.
-A failed operation before commit needs a separate argument. -/
-structure Boundary (Store Input State : Type) where
-  observe : Store → State
-  committed : Fn → Store → Input → Store → Prop
-
-/-- Assumption for one resolved method. Its committed actions implement
-the projected logical update. No other method inherits the assumption. -/
-def Implements (b : Boundary Store Input State) (f : Fn)
-    (step : State → Input → State × Reply) : Prop :=
-  ∀ s x t, b.committed f s x t → b.observe t = (step (b.observe s) x).1
-
-/-- A second committed write leaves the first logical result intact.
-Hidden physical state, for example a journal, may change. -/
-theorem committed_repeat {b : Boundary Store Input State} {f : Fn}
-    {step : State → Input → State × Reply} (contract : Implements b f step)
-    (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1)
-    {s t u : Store} {x : Input} (one : b.committed f s x t) (two : b.committed f t x u) :
-    b.observe u = b.observe t := by
-  rw [contract _ _ _ two, contract _ _ _ one, stable]
-
-/-- Composition with the parent's observation also needs evidence that
-the store cannot mutate the rest of the parent during either commit. -/
-theorem framed_repeat {b : Boundary Store Input State} {f : Fn}
-    {step : State → Input → State × Reply} (contract : Implements b f step)
-    (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1)
-    (prepare : Parent → Request → Input) (request : Request)
-    {s t u : Parent × Store}
-    (one : s.1 = t.1 ∧ b.committed f s.2 (prepare s.1 request) t.2)
-    (two : t.1 = u.1 ∧ b.committed f t.2 (prepare t.1 request) u.2) :
-    (u.1, b.observe u.2) = (t.1, b.observe t.2) := by
-  have first := one.2
-  rw [one.1] at first
-  exact Prod.ext two.1.symm (committed_repeat contract stable first two.2)
 
 -- An overwrite is stable on immediate repetition. Retrying after a
 -- different request can erase a newer value.
@@ -64,5 +23,34 @@ example : ¬ Implements mixed 1 put := by
   intro h
   have bad : (2 : Nat) = 1 := h 1 1 2 (by simp [mixed])
   contradiction
+
+-- Committing an overwrite can change a journal on each attempt.
+private def logged : Boundary (Nat × Nat) Nat Nat := {
+  observe := Prod.fst
+  committed := fun f s x t => f = 3 ∧ t = (x, s.2 + 1) }
+
+private theorem logged_put : Implements logged 3 put := by
+  intro s x t step
+  rw [step.2]
+  rfl
+
+example : AfterCommit logged 3 := logged_put.retries (by intros; rfl)
+example : Retries logged 3 42 (42,1) (42,9) :=
+  .next (t := (42,8)) (.inr rfl) (.next (.inl ⟨rfl, rfl⟩) (.done _))
+
+-- Without a known first commit a retry can change the observed state.
+example : Retries logged 3 42 (0,1) (42,2) ∧ logged.observe (0,1) ≠ logged.observe (42,2) :=
+  ⟨.next (.inl ⟨rfl, rfl⟩) (.done _), by decide⟩
+
+-- An increment does not supply the repetition law.
+example : ¬ AfterCommit mixed 1 := by
+  intro h
+  have wrong : (2 : Nat) = 1 := h 0 1 1 2 (by simp [mixed])
+    (.next (.inl (by simp [mixed])) (.done _))
+  contradiction
+
+-- A different parent would prepare a different request on the retry.
+example : ¬ (logged.child 5 3 Nat.add).committed 5 (1,0,0) 2 (2,3,1) :=
+  fun h => (by decide : (2 : Nat) ≠ 1) h.2.1
 
 end HaleCore.Retry

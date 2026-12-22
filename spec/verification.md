@@ -2470,6 +2470,36 @@ The checked body, its projection and the mapping of
 logical fields to runtime storage remain inputs. Neither a linked
 dispatch proof nor an external commit follows from the model.
 
+### Moving the retry theorem to a store
+
+A proved method also carries a conditional `storage` row. Its
+`operation` is the resolved leaf function. Its `projection` names
+`implements_F`, and `theorem` names `after_commit_F`. Ingestion checks
+the leaf identity at each hop and audits both proof bodies. These are
+additional roots, separate from the ordinary claim ordinals.
+
+The store supplies `HaleCore.Retry.Boundary`, a view of physical state
+and a commit relation indexed by function and input. The premise
+`Implements` requires every commit of that operation to yield the
+observed state of its ordered execution, including any admission
+guard. The projection proof rewrites this execution to the logical
+step. Caller boundaries adapt the actual request along each checked
+edge. At a child call the parent frame must be preserved. The result
+allows the journal and replies to change.
+
+`AfterCommit` starts with a **known commit**. It covers any finite
+number of immediate retries with the same request. At each retry,
+evidence must establish either a commit of the same operation or an
+unchanged observed state. This disjunction can cover an uncertain
+acknowledgement. A failure code by itself establishes neither case.
+A request that never took effect can still change the state on retry.
+Intervening writes and durable recovery are outside this theorem.
+
+`Implements.agree` compares two implementations on commits with the
+same initial observation, input and specified transition. It says
+nothing about equality of replies, failures or other effects. Matching
+claim verdicts alone do not establish the transition premise.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:

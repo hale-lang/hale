@@ -242,6 +242,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     if let Some(methods) = m.get("idempotency") {
         let mut functions = BTreeSet::new();
         let mut proved = BTreeSet::new();
+        let mut stores = BTreeMap::new();
         for method in methods.as_array().ok_or("invalid idempotency inventory")? {
             let id = method["function"]
                 .as_u64()
@@ -263,6 +264,24 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid failure theorem for function {id}"));
                 }
+            }
+            if let Some(storage) = method.get("storage") {
+                let leaf = if method["source"] == "composition" {
+                    let target = method["callee"].as_u64().ok_or("missing callee")?;
+                    *stores.get(&target).ok_or("missing callee storage contract")?
+                } else {
+                    id
+                };
+                let projection = theorem(storage, "projection")?;
+                let after = theorem(storage, "theorem")?;
+                if method["status"] != "proved" || storage["status"] != "conditional"
+                    || storage["operation"] != leaf || projection != format!("implements_{id}")
+                    || after != format!("after_commit_{id}") || !roots.insert(projection)
+                    || !roots.insert(after)
+                {
+                    return Err(format!("invalid storage evidence for function {id}"));
+                }
+                stores.insert(id, leaf);
             }
             match method["status"].as_str() {
                 Some(status @ ("proved" | "refuted")) => {
@@ -353,6 +372,20 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
         });
         if !direct.eq(expected.iter()) || method.get("callee").is_some() != expected.is_some() {
             return Err(format!("direct callee mismatch for {name}"));
+        }
+        if let Some(storage) = method.get("storage") {
+            let project = theorem(storage, "projection")?;
+            let root = theorem(storage, "theorem")?;
+            let id = method["function"].as_u64().ok_or("missing storage operation")?;
+            let step = match method["callee"].as_u64() {
+                Some(target) => format!("implements_{target}"),
+                None => format!("method_projection_{id}"),
+            };
+            for (src, needed) in [(project, step.as_str()), (root, project), (root, name)] {
+                if !declarations.get(src).is_some_and(|d| d.proof_uses.iter().any(|dep| dep == needed)) {
+                    return Err(format!("storage dependency mismatch for {src} -> {needed}"));
+                }
+            }
         }
     }
     Ok(())

@@ -465,6 +465,15 @@ write changes the field. The root named by `projection_theorem` checks
 the result and state against those instructions. A changed reply can
 break this check while leaving the retry law true.
 
+For the retry through `Panel::apply`, inspect the `storage` entry.
+Its operation is `Register::install`. The generated proof follows
+`Panel::commit` and uses the projected body of that exact operation.
+The physical store must implement the observed update. After a known
+commit, each immediate retry may commit or leave the observed state
+unchanged. Both cases preserve the first result in storage, even if the
+journal or reply changes. A lost reply alone cannot establish that the
+first write committed.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields

@@ -13,6 +13,7 @@ use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
 mod projection;
+mod storage;
 
 fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     let mut fields: Vec<_> = (0..n).map(item).collect();
@@ -78,6 +79,9 @@ pub(super) fn emit(
     }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
+    if methods.values().any(Result::is_ok) {
+        storage::rules(proofs);
+    }
     for (fid, projection) in methods {
         let id = fid.index();
         let f = &model.entities.functions[id];
@@ -110,7 +114,7 @@ pub(super) fn emit(
                     } => {
                         row["status"] = json!("proved");
                         row["theorem"] = json!(positive(proofs, id, &symbolic, &constants));
-                        proven.insert(*fid, adapter::Storage::leaf(m));
+                        proven.insert(*fid, adapter::Storage::leaf(id, m));
                     }
                     Repetition::Refuted(xs) => {
                         let d = m.fields.len();
@@ -139,6 +143,9 @@ pub(super) fn emit(
                     }
                 }
                 row["projection_theorem"] = json!(projection::emit(proofs, id, m, abstracted));
+                if let Some(storage) = proven.get(fid) {
+                    storage.contract.emit(proofs, &mut row, id, None);
+                }
             }
         }
         rows.push(row);
