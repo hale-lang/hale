@@ -21,7 +21,8 @@ private def afterBlock (b : Bytes) (p stop depth : Nat) : Nat → Option Nat
         pure (← read b (p+1)).2
       else if op == 0x42 then do pure (← leb b (p+1) 10).2
       else if op == 0x29 || op == 0x37 then do
-        let (_,r) ← read b (p+1)
+        let (align,r) ← read b (p+1)
+        guard (align ≤ 3)
         pure (← read b r).2
       else do
         guard ((signedCmp op).isSome ||
