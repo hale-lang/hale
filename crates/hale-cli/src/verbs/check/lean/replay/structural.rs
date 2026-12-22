@@ -269,11 +269,14 @@ fn induction(
                 .collect::<String>()
         )
     };
+    // Decide closed guards before expanding their two arms. Reducing
+    // toInt on just the literal side of a symbolic comparison would
+    // change the pattern of a subsequent word certificate.
     let (left, right) = (term(&lemma.left), term(&lemma.right));
     writeln!(
         out,
         "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general}{stage} <;> simp only [{defs}, *] <;> try rfl{branches_checked}{route}"
+  induction x0{general}{stage} <;> simp (config := {{ decide := true }}) only [{defs}, *] <;> try rfl{branches_checked}{route}"
     )
     .unwrap();
     args
@@ -565,7 +568,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
   rw [BitVec.and_assoc, BitVec.and_self]"
     )
     .unwrap();
-    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceToInt, Int.reduceLT, Int.reduceLE, Int.reduceGT, Int.reduceGE, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
+    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
     let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
     for (_, i, derivation) in &p.entries {
         let target = run(*i);
