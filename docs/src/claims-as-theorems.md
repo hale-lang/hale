@@ -254,6 +254,32 @@ that a claim holding on such a slice holds on the whole. That is what
 lets a kernel check a reachability claim over a program with sixteen
 thousand call edges in seconds.
 
+## Checking the Wasm allocator call
+
+Build a module that retains the allocator. From the repository root
+with the pinned Lean toolchain and Wasm linker on your path, run
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/linear.hl --target wasm32 -o target/linear.wasm
+scripts/check-wasm-allocator.sh target/linear.wasm target/wasm-allocation
+```
+
+Use a fresh output directory. The proof checks which flag the wrapper
+reads, which private function it calls and how it passes the low
+32 bits of size and alignment. It assumes a validated module, a
+trustworthy linker name map, unshared memory and a readable, stable
+flag. A failed allocation with the flag set leaves the continuation
+open. The private allocator's capacity and storage effects need
+separate proofs.
+
+The script writes `MANIFEST.json` only after kernel replay. Copy
+`Artifact.lean` and `lean-toolchain` into an empty directory and run
+`lean -DwarningAsError=true Artifact.lean` there to repeat the check.
+The embedded module is a little-endian integer with a high sentinel
+byte. Compare `input.wasm` with the executable you intended to check.
+The candidate generator is unnecessary for replay.
+
 ## What is covered today
 
 The projection (RFC #2332, LN1 and LN2) carries the reachability forms
