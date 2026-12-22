@@ -304,7 +304,7 @@ fn guarded_streams_compare_all_errors_and_the_whole_prefix() {
     assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
     if let Some(lake) = lake() {
         // Change one phase test while leaving every bit certificate intact.
-        let bad = proof.replacen(" = (2#64) then", " = (3#64) then", 1);
+        let bad = proof.replacen(" = (2#64)) then", " = (3#64)) then", 1);
         assert_ne!(bad, proof);
         fs::write(dir.join("Changed.lean"), bad).unwrap();
         let check = Command::new(lake)
@@ -321,12 +321,25 @@ fn guarded_streams_compare_all_errors_and_the_whole_prefix() {
     for (from, to, verdict, remaining) in [
         ("if phase != 0", "if phase == 0", "violated", vec![]),
         ("((~x) >> 8)", "(x >> 8)", "violated", vec![0]),
-        ("if phase != 0", "if phase < 0", "uncertified", vec![]),
+        (
+            "if phase != 0",
+            "if phase != 0 && phase != 1",
+            "uncertified",
+            vec![],
+        ),
     ] {
         let bad = source.replace(from, to);
         assert_ne!(bad, source);
         refuse(&dir, &bad, verdict, &remaining);
     }
+    // A signed comparison is executable. It rejects only the
+    // arbitrary-input refinement, preserving the well-formed round trip.
+    let changed = source.replace("if phase != 0", "if phase < 0");
+    let why = refuse(&dir, &changed, "violated", &[1]);
+    assert!(
+        why.contains("Next(0, End())") && why.contains("Truncated"),
+        "{why}"
+    );
     // Bad routing can leave agreement open on short inputs. Even then
     // the producer-consumer law has its own concrete counterexample.
     let bad = source.replace("pair(c, d)) != 0", "pair(c, c)) != 0");
