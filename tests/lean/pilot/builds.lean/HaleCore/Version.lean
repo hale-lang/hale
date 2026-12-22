@@ -79,7 +79,10 @@ semantics of the locus graph over the lower rows (`Prog`, `Config`,
 the derivation's bus hops include an absorbed publish delivered to a
 subscription; a package emitted with `--lean-derive` states `prog` and,
 for each `forbid reaches` theorem inside budget, its reading over the
-executions, `c_<ordinal>_runs`. -/
-def packageSchema : Nat := 12
+executions, `c_<ordinal>_runs`.
+Schema 13: directEffects replaces labels for effect destinations.
+Schema 14 (GH #2520): both destinations use zero or more steps from
+unmasked roots. The execution statements share `InScope`. -/
+def packageSchema : Nat := 14
 
 end HaleCore

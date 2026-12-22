@@ -294,11 +294,17 @@ hale build "$src" --target wasm32 -o normalize.wasm
 hale verify "$src" --target wasm32 --lean-derive --lean wasm-text.lean --lean-artifact normalize.wasm --check-lean wasm-text.lean
 ```
 
-The two `_bytes` theorems check the private function. Each primitive
-is a real call in the expanded application model. Lean checks the order
-of calls and the arguments, including the copy back to the caller's
-arena before the temporary arena goes away. Under the contracts for
-these runtime calls the result agrees for every NUL-free input.
+The two `_bytes` theorems check the private function. Both prohibitions
+apply to `normalize` itself as well as to `trim` and `lower`. Try changing
+the declaration to `group network = { normalize };` in a copy. Running
+`hale verify` on that copy reports `normalize` alone as the witness
+against `offline`, before following any call.
+
+Each primitive is a real call in the expanded application model.
+Lean checks the order of calls and the arguments, including the copy
+back to the caller's arena before the temporary arena goes away. Under
+the contracts for these runtime calls the result agrees for every
+NUL-free input.
 
 In `main` the optimizer inlines both calls. `command_checked` checks
 the original bytes of `"  TEST  "`, both operations, the pointer passed
@@ -824,8 +830,13 @@ child, instances are torn down. Every frame carries its cause — the frame that
 called it or whose publish it handles — and the abstraction theorem,
 `forbidReaches_semantics`, says: when the model's edges are the lower
 rows' derivation, a certified `forbid reaches(SRC, DST)` means that in no
-reachable configuration does a function of DST run at the end of a chain
-of calls and deliveries from a root of SRC. A package emitted with
+reachable configuration does a function of DST run as a root of SRC or
+at the end of a chain of selected calls and deliveries from one.
+For example, a function in both groups violates the law even with
+`via { bus }` and no messages. The check starts at each function left
+after phase selection and masking. It tests that function before
+following any outgoing edge. Regenerate older packages with
+`hale verify --lean` to get this schema 14 statement. A package emitted with
 `--lean-derive` states each such claim's reading over its own executions
 (`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
 with a check the kernel decides. What the theorem does not say is said

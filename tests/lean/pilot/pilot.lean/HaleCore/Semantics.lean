@@ -24,9 +24,9 @@ LLVM and the C runtime are outside.
 The abstraction theorem, `forbidReaches_semantics`: when the model's
 edges are the lower rows' derivation (`derivationOk`), a certified
 `forbid reaches(SRC, DST)` means that in no reachable configuration does
-a running frame of a function of DST carry a chain of calls and
-deliveries (`Carries`: one or more hops of the selected kinds, none
-entering an avoided function) from a frame of a root of SRC. The chain is
+a running frame of a function of DST lie in scope of an unmasked root
+of SRC, whether at that root itself or after selected calls and
+deliveries (`Carries`) that never enter an avoided function. The chain is
 causal: a frame's cause is the frame whose site called it or whose publish
 it handles; a hook the runtime starts and a failure handler are roots of
 chains, not links, as the model's `calls` and bus edges state no edge
@@ -451,16 +451,16 @@ def sliceOk (s m : Model) (v : Via) (avoid roots S : List Fn) : Bool :=
       !((roots.contains e.src || S.contains e.src) && v.selects e.kind && !avoid.contains e.dst)
       || (roots.contains e.dst || S.contains e.dst))
 
-/-- `forbid reaches` on a slice `sliceOk` vouches for holds on the whole. -/
-theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : List Fn} {during : Option Phase}
-    {S : List Fn}
-    (hg : s.groups = m.groups) (hp : s.phaseOf = m.phaseOf) (hl : s.directEffects = m.directEffects) (he : s.effects = m.effects)
-    (hok : sliceOk s m v avoid (m.roots src during) S = true)
-    (hs : Claim.holds s (.forbidReaches src dst v avoid during)) :
-    Claim.holds m (.forbidReaches src dst v avoid during) := by
+/-- Both destinations use the same checked slice and closure. -/
+theorem sliceOk_sound {s m : Model} {roots S avoid : List Fn} {v : Via}
+    (hg : s.groups = m.groups) (hp : s.phaseOf = m.phaseOf)
+    (hl : s.directEffects = m.directEffects) (he : s.effects = m.effects)
+    (hok : sliceOk s m v avoid roots S = true) :
+    EdgeSlice s m (fun a => a ∈ roots ∨ a ∈ S) ∧
+    ∀ a b, (a ∈ roots ∨ a ∈ S) → Step m v avoid a b → b ∈ roots ∨ b ∈ S := by
   simp only [sliceOk, Bool.and_eq_true, List.all_eq_true] at hok
   obtain ⟨⟨hsub, hkept⟩, hclosed⟩ := hok
-  let keep : Fn → Prop := fun a => a ∈ m.roots src during ∨ a ∈ S
+  let keep : Fn → Prop := fun a => a ∈ roots ∨ a ∈ S
   have slice : EdgeSlice s m keep := {
     sub := fun e he => by simpa using hsub e he
     kept := fun e he hk => by
@@ -470,11 +470,11 @@ theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : L
     phaseOf := hp
     directEffects := hl
     effects := he }
-  refine holds_of_slice_forbidReaches slice (fun a ha => Or.inl ha) ?_ hs
+  refine ⟨slice, ?_⟩
   intro a b hk ⟨e, he, hsel, hsrc, hdst, hav⟩
   have hh := hclosed e he
   subst hsrc hdst
-  have hsrc' : (List.contains (m.roots src during) e.src || S.contains e.src) = true := by
+  have hsrc' : (List.contains roots e.src || S.contains e.src) = true := by
     rcases hk with hk | hk <;> simp [hk]
   have hav' : avoid.contains e.dst = false := by simpa using hav
   simp only [hsrc', hsel, hav', Bool.not_false, Bool.and_true, Bool.not_true, Bool.false_or, Bool.or_eq_true] at hh
@@ -482,16 +482,44 @@ theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : L
   · exact Or.inl (by simpa using h)
   · exact Or.inr (by simpa using h)
 
-/-- What a `forbid reaches` verdict means: in no reachable configuration
-does a running frame of a function of `d` carry a chain of calls and
-deliveries from a root of `s`. -/
-theorem forbidReaches_semantics {P : Prog} {m : Model} (hd : derivationOk P.lower m = true) (hwf : P.lower.wf = true)
+theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : List Fn} {during : Option Phase}
+    {S : List Fn}
+    (hg : s.groups = m.groups) (hp : s.phaseOf = m.phaseOf)
+    (hl : s.directEffects = m.directEffects) (he : s.effects = m.effects)
+    (hok : sliceOk s m v avoid (m.reachRoots src during avoid) S = true)
+    (hs : Claim.holds s (.forbidReaches src dst v avoid during)) :
+    Claim.holds m (.forbidReaches src dst v avoid during) := by
+  obtain ⟨slice, closed⟩ := sliceOk_sound hg hp hl he hok
+  exact holds_of_slice_forbidReaches slice (fun _ ha => Or.inl ha) closed hs
+
+/-- A frame lies at an unmasked root or carries a positive chain from it. -/
+def InScope (v : Via) (av : List Fn) (a : Fn) (fr : Frame) : Prop :=
+  av.contains a = false ∧ (fr.fn = a ∨ Carries v av a fr)
+
+/-- A well-formed in-scope frame is reachable in the derived model.
+This applies to both running frames and senders preserved in the queue. -/
+theorem inScope_reach {P : Prog} {m : Model} (hd : derivationOk P.lower m = true)
+    {s : Group} {v : Via} {av : List Fn} {during : Option Phase} {a : Fn} {fr : Frame}
+    (hf : WF P fr) (ha : a ∈ m.roots s during) (hs : InScope v av a fr) :
+    a ∈ m.reachRoots s during av ∧ Reach m v av a fr.fn := by
+  refine ⟨List.mem_filter.mpr ⟨ha, by simpa using hs.1⟩, ?_⟩
+  rcases hs.2 with eq | carries
+  · rw [eq]; exact Reach.refl _
+  · obtain ⟨b, step, rest⟩ := carries_reach hd (derivationOk_wf hd) hf carries
+    suffices ∀ x, Reach m v av b x → Reach m v av a x from this _ rest
+    intro x hx
+    induction hx with
+    | refl => exact Reach.step (.refl _) step
+    | step _ next ih => exact Reach.step ih next
+
+/-- A destination frame cannot be a selected root or carry a chain from one. -/
+theorem forbidReaches_semantics {P : Prog} {m : Model} (hd : derivationOk P.lower m = true)
     {s d : Group} {v : Via} {av : List Fn} {during : Option Phase}
     (hc : (Claim.forbidReaches s d v av during).holds m) {c : Config} (he : Exec P c) :
-    ∀ fr ∈ c.running, fr.fn ∈ m.groupFns d → ∀ a ∈ m.roots s during, ¬ Carries v av a fr := by
-  intro fr hfr hd' a ha hcar
-  have hwfr := (exec_wf he).1 fr hfr
-  exact hc a ha fr.fn hd' (carries_reach hd hwf hwfr hcar)
+    ∀ fr ∈ c.running, fr.fn ∈ m.groupFns d → ∀ a ∈ m.roots s during, ¬ InScope v av a fr := by
+  intro fr hfr hd' a ha hscope
+  obtain ⟨root, path⟩ := inScope_reach hd ((exec_wf he).1 fr hfr) ha hscope
+  exact hc a root fr.fn hd' path
 
 /-! ## Two executions the semantics must admit (regressions from the review
 of #2385)

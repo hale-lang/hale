@@ -1,0 +1,19 @@
+// The shared root alone violates the bus-only law. The call path goes
+// through the gate, so the second law holds.
+fn sink() -> Int { return 3; }
+fn gate() -> Int { return sink(); }
+fn origin() -> Int { return gate(); }
+
+group origins = { origin };
+group peers = { origin, sink };
+group sinks = { sink };
+group gates = { gate };
+
+main locus Demo {
+    claims {
+        shared: forbid reaches(origins, peers) via { bus };
+        guarded: forbid reaches(origins, sinks) avoiding gates;
+    }
+}
+
+fn main() { Demo { }; origin(); }

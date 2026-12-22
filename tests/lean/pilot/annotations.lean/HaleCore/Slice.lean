@@ -62,38 +62,32 @@ theorem EdgeSlice.reach {s m : Model} {keep} (h : EdgeSlice s m keep) {v : Via} 
     obtain ⟨hr', hb⟩ := ih ha
     exact ⟨Reach.step hr' (h.step hb hstep), closed _ _ hb hstep⟩
 
-theorem EdgeSlice.reachPos {s m : Model} {keep} (h : EdgeSlice s m keep) {v : Via} {avoid : List Fn}
-    (closed : ∀ a b, keep a → Step m v avoid a b → keep b) {a b : Fn}
-    (ha : keep a) (hr : ReachPos m v avoid a b) : ReachPos s v avoid a b := by
-  obtain ⟨c, hac, hcb⟩ := hr
-  have hc : keep c := closed _ _ ha hac
-  exact ⟨c, h.step ha hac, (h.reach closed hcb hc).1⟩
+theorem EdgeSlice.reachRoots {s m : Model} {keep} (h : EdgeSlice s m keep)
+    (g : Group) (d : Option Phase) (av : List Fn) :
+    s.reachRoots g d av = m.reachRoots g d av := by
+  rw [Model.reachRoots, Model.reachRoots, h.roots]
 
-/-- `forbid reaches(SRC, DST)` on a slice that keeps the roots' reach holds on the whole. -/
+/-- The slice keeps every unmasked root and its reach, including zero steps. -/
 theorem holds_of_slice_forbidReaches {s m : Model} {keep} (h : EdgeSlice s m keep)
     {src dst : Group} {v : Via} {avoid : List Fn} {during : Option Phase}
-    (hroots : ∀ a ∈ m.roots src during, keep a)
+    (hroots : ∀ a ∈ m.reachRoots src during avoid, keep a)
     (closed : ∀ a b, keep a → Step m v avoid a b → keep b)
     (hs : Claim.holds s (.forbidReaches src dst v avoid during)) :
     Claim.holds m (.forbidReaches src dst v avoid during) := by
   intro a ha b hb hr
-  have ha' : a ∈ s.roots src during := by rw [h.roots]; exact ha
-  have hb' : b ∈ s.groupFns dst := by rw [h.groupFns]; exact hb
-  exact hs a ha' b hb' (h.reachPos closed (hroots a ha) hr)
+  exact hs a (by rw [h.reachRoots]; exact ha) b (by rw [h.groupFns]; exact hb)
+    (h.reach closed hr (hroots a ha)).1
 
-/-- `forbid reaches(SRC, effects(C))` on such a slice holds on the whole. -/
+/-- The same slice argument for direct effects. -/
 theorem holds_of_slice_forbidReachesEffects {s m : Model} {keep} (h : EdgeSlice s m keep)
     {src : Group} {atoms : List Atom} {v : Via} {avoid : List Fn} {during : Option Phase}
-    (hroots : ∀ a ∈ m.roots src during, keep a)
+    (hroots : ∀ a ∈ m.reachRoots src during avoid, keep a)
     (closed : ∀ a b, keep a → Step m v avoid a b → keep b)
     (hs : Claim.holds s (.forbidReachesEffects src atoms v avoid during)) :
     Claim.holds m (.forbidReachesEffects src atoms v avoid during) := by
-  refine ⟨fun a ha hav => ?_, fun a ha b hb hr => ?_⟩
-  · rw [← h.carriesAny]
-    exact hs.1 a (by rw [h.roots]; exact ha) hav
-  · have ha' : a ∈ s.roots src during := by rw [h.roots]; exact ha
-    have hb' : s.carriesAny b atoms = true := by rw [h.carriesAny]; exact hb
-    exact hs.2 a ha' b hb' (h.reachPos closed (hroots a ha) hr)
+  intro a ha b hb hr
+  exact hs a (by rw [h.reachRoots]; exact ha) b (by rw [h.carriesAny]; exact hb)
+    (h.reach closed hr (hroots a ha)).1
 
 /-- `only edges` on a slice that keeps every edge from the source group holds on the whole. -/
 theorem holds_of_slice_onlyEdges {s m : Model} {keep} (h : EdgeSlice s m keep)

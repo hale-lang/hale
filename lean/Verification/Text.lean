@@ -29,7 +29,8 @@ def sites (m : Model) (root : Fn) (route : List (Op × Fn)) : Prop :=
 def safe (c : Claim) (m : Model) (root : Fn) (route : List (Op × Fn)) : Prop :=
   match c with
   | .forbidReaches s d ⟨true,true⟩ [] none =>
-    root ∈ m.roots s none ∧ ∀ pair ∈ route, pair.2 ∉ m.groupFns d
+    root ∈ m.roots s none ∧ root ∉ m.groupFns d ∧
+    ∀ pair ∈ route, pair.2 ∉ m.groupFns d
   | .forbidReachesEffects s atoms ⟨true,true⟩ [] none =>
     root ∈ m.roots s none ∧ m.carriesAny root atoms = false ∧
     ∀ pair ∈ route, m.carriesAny pair.2 atoms = false
@@ -49,27 +50,31 @@ def bound (c : Claim) (m : Model) (root : Fn) (route : List (Op × Fn)) : Bool :
 theorem approved {c : Claim} {m : Model} {root : Fn} {route : List (Op × Fn)}
     (law : c.holds m) (link : bound c m root route) : safe c m root route := by
   have reach (h : route.all (fun pair => (stepTargets m ⟨true,true⟩ [] root).contains pair.2)) :
-      ∀ pair ∈ route, ReachPos m ⟨true,true⟩ [] root pair.2 := by
+      ∀ pair ∈ route, Reach m ⟨true,true⟩ [] root pair.2 := by
     intro pair mem
     have step := List.all_eq_true.mp h pair mem
-    exact ⟨pair.2,mem_stepTargets.mp (by simpa using step),Reach.refl _⟩
+    exact Reach.step (.refl _) (mem_stepTargets.mp (by simpa using step))
   cases c <;> try contradiction
   · rename_i s d v av ph
     obtain ⟨a,b⟩ := v
     cases a <;> cases b <;> cases av <;> cases ph <;> try contradiction
     obtain ⟨r,t⟩ := (Bool.and_eq_true _ _).mp link
     have hr : root ∈ m.roots s none := by simpa using r
-    exact ⟨hr, fun pair hp bad => law root hr pair.2 bad (reach t pair hp)⟩
+    have start : root ∈ m.reachRoots s none [] := List.mem_filter.mpr ⟨hr, rfl⟩
+    exact ⟨hr, fun bad => law root start root bad (.refl _),
+      fun pair hp bad => law root start pair.2 bad (reach t pair hp)⟩
   · rename_i s atoms v av ph
     obtain ⟨a,b⟩ := v
     cases a <;> cases b <;> cases av <;> cases ph <;> try contradiction
     obtain ⟨r,t⟩ := (Bool.and_eq_true _ _).mp link
     have hr : root ∈ m.roots s none := by simpa using r
-    refine ⟨hr,law.1 root hr rfl,?_⟩
-    intro pair hp
-    cases bad : m.carriesAny pair.2 atoms with
-    | false => rfl
-    | true => exact (law.2 root hr pair.2 bad (reach t pair hp)).elim
+    have start : root ∈ m.reachRoots s none [] := List.mem_filter.mpr ⟨hr, rfl⟩
+    have quiet (f : Fn) (path : Reach m ⟨true,true⟩ [] root f) :
+        m.carriesAny f atoms = false := by
+      cases bad : m.carriesAny f atoms with
+      | false => rfl
+      | true => exact (law root start f bad path).elim
+    exact ⟨hr, quiet root (.refl _), fun pair hp => quiet _ (reach t pair hp)⟩
 
 def refines (c : Claim) (m : Model) (root : Fn) (route : List (Op × Fn))
     (linked : Option (List Op)) :=
