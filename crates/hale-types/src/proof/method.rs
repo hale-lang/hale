@@ -228,7 +228,7 @@ impl Parameters {
                 return None;
             }
             // A method with a loop is outside this projection.
-            Term::Repeat(..) => return None,
+            Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) | Term::Repeat(..) => return None,
         };
         if u8::try_from(value).is_ok() {
             return Some(value);

@@ -1,5 +1,7 @@
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/bits.rs"]
+mod bits;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/session.rs"]

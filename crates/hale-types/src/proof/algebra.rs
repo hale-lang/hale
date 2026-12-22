@@ -66,7 +66,14 @@ fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut usize) -> Op
                 }
             }
         }
-        Term::If(..) | Term::Repeat(..) => return None,
+        Term::BitAnd(..)
+        | Term::BitOr(..)
+        | Term::BitXor(..)
+        | Term::Shl(..)
+        | Term::Shr(..)
+        | Term::BitNot(..)
+        | Term::If(..)
+        | Term::Repeat(..) => return None,
     }
     Some(p)
 }
