@@ -163,6 +163,21 @@ the source project. `correspondence.json` identifies the original
 statement checked against each candidate and lists the axioms used.
 The source theorem's proof is never an input to discovery.
 
+### Surveying larger selections
+
+Run `hale ingest-lean --survey-kernel indices/expressions.jsonl -o survey.jsonl`
+for a per-root inventory of the records in the example above. This reads
+one declaration at a time. It reassembles parsed Hale records before
+asking the shared verifier for candidates. An annotation error preserves
+the syntax. A projection refusal records where translation stopped.
+A first refusal count is an upper bound on how many statements one
+change might unlock. More restrictions can follow it.
+
+Survey rows always say `"correspondence":"unchecked"`. Re-extract the
+projected names using `--kernel --prove` in the trusted project, match
+the individual input line digests, and replay with `--check-kernel`.
+Only then count successful verdicts.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build

@@ -19,6 +19,7 @@ pub(crate) fn usage() {
     eprintln!("    hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o DIR");
     eprintln!("    hale ingest-lean --translate --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-translation DIR --module NAME ROOT [ROOT ...]");
+    eprintln!("    hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE");
     eprintln!("    hale ingest-lean --kernel [--prove] --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-kernel DIR [--prove] --module NAME ROOT [ROOT ...]");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");

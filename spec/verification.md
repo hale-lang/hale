@@ -2672,6 +2672,27 @@ The original theorem proof remains outside this process.
 `correspondence.json`. Replay recompiles the fresh candidates. It
 does not load proof objects from the directory being checked.
 
+### Surveying a kernel extraction
+
+`hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE`
+consumes one kernel extraction record at a time. It checks the entire
+declaration's scope graph before dividing its syntax, context and
+occurrence tables into pages of at most 4096 entries each. The pages
+use the kernel record representation with declaration-wide handles.
+The Hale parser reads each page back. All pages and the reassembled
+graph must equal the input exactly. This checks structural round trips
+only. It does not elaborate an application for the complete stream.
+
+A successful command emits one JSON line per root with a digest of the
+input line without its newline. A syntax-only row keeps its annotation
+error. The theorem projection reports the position and head encountered
+at refusal where available. The shared verifier supplies discovery
+diagnostics. A candidate is unchecked until a separate compiled-module
+run establishes correspondence. The input cannot establish typing
+provenance or a proof verdict. Duplicate roots within a stream are
+errors. Across shards the caller must check the complete root inventory
+and all digests before counting results. Discard partial files on error.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`

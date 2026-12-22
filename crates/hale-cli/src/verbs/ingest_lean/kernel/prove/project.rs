@@ -9,15 +9,28 @@ pub(super) fn project(row: &Value) -> Result<Statement, String> {
         uses: &row["occurrences"],
         slots: Vec::new(),
         visited: 0,
+        at: None,
     };
     projection.statement(row).ok_or_else(|| {
         if projection.visited > MAX_NODES {
             return format!("expanded statement exceeds {MAX_NODES} index nodes");
         }
-        format!(
-            "unsupported exact index statement after {} binders",
-            projection.slots.len()
-        )
+        if row["level_params"] != json!([]) {
+            return "universe-polymorphic declaration".to_string();
+        }
+        if let Some((role, mut o)) = projection.at {
+            while projection.node(o).is_some_and(|n| n["op"] == "app") {
+                let Some(f) = id(&projection.uses[o]["children"][0]) else {
+                    break;
+                };
+                o = f;
+            }
+            if let Some(n) = projection.node(o) {
+                let head = n["name"].as_str().or(n["op"].as_str()).unwrap_or("unknown");
+                return format!("unsupported {role}: {head}");
+            }
+        }
+        "unsupported index declaration".to_string()
     })
 }
 
@@ -46,6 +59,7 @@ struct Projection<'a> {
     // Lean counts proof binders in de Bruijn indices. Hale counts only data arguments.
     slots: Vec<Option<(usize, Binder)>>,
     visited: usize,
+    at: Option<(&'static str, usize)>,
 }
 
 impl<'a> Projection<'a> {
@@ -102,6 +116,7 @@ impl<'a> Projection<'a> {
             self.is_prop(o)?;
             let children = &self.uses[o]["children"];
             let domain = id(&children[0])?;
+            self.at = Some(("binder domain", domain));
             if self.uses[o]["proof_binder"].as_bool()? {
                 binders.push(Binder::Assume(self.prop(domain)?));
                 self.slots.push(None);
@@ -142,6 +157,7 @@ impl<'a> Projection<'a> {
 
     fn prop(&mut self, o: usize) -> Option<Proposition> {
         self.visit()?;
+        self.at = Some(("proposition", o));
         self.is_prop(o)?;
         let (h, args) = self.spine(o)?;
         use Proposition::*;
@@ -177,6 +193,7 @@ impl<'a> Projection<'a> {
 
     fn term(&mut self, o: usize, sort: &Binder) -> Option<Expr> {
         self.visit()?;
+        self.at = Some(("term", o));
         (&self.domain(self.ty(o)?)? == sort).then_some(())?;
         let node = self.node(o)?;
         if let Some((index, ty)) = self.variable(node) {

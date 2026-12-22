@@ -555,6 +555,32 @@ fn exact_index_proofs_do_not_consume_word_projections_or_input_proofs() {
     assert_eq!(row(&report, names[2])["failure_stage"], "projection");
     assert!(row(&report, names[2]).get("independent_proof").is_none());
     let output = dir.join("app");
+    let survey = [
+        "ingest-lean",
+        "--survey-kernel",
+        "app/expressions.jsonl",
+        "-o",
+        "survey.jsonl",
+    ];
+    let (code, out, err) = run(&survey, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let rows: Vec<Value> = read(&dir, "survey.jsonl")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for r in rows {
+        assert_eq!(r["correspondence"], "unchecked");
+        assert!(r.get("independent_proof").is_none());
+        assert_eq!(r["representation"], "typed");
+        if r["name"] == names[2] {
+            assert_eq!(r["failure_stage"], "projection");
+            assert_eq!(r["reason"], row(&report, names[2])["reason"]);
+        } else {
+            assert_eq!(r["candidate"], true);
+        }
+    }
+    assert_ne!(run(&survey, &dir).0, 0);
     // A valid proof at the wrong ordinal must not count for the source.
     let compile = std::process::Command::new(lake().unwrap())
         .current_dir(&p)
