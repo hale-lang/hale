@@ -116,14 +116,29 @@ pub struct Method {
     pub reply: Vec<Term>,
     /// Record layout, if the success reply is a record.
     pub reply_fields: Option<Vec<String>>,
+    /// Typed frame instructions and return expressions before substitution.
+    pub program: MethodProgram,
     /// First matching pre-write guard wins. Otherwise the update runs.
     pub rejections: Vec<Rejection>,
+}
+
+/// A frame starts with fields and arguments, followed by fresh let slots.
+#[derive(Clone, Debug)]
+pub struct MethodProgram {
+    /// Number of slots, including request words and all local bindings.
+    pub width: usize,
+    /// Each destination and unmodified right hand side in program order.
+    pub writes: Vec<(usize, Term)>,
+    /// Final reply words evaluated in the last frame, empty for unit.
+    pub returns: Vec<Term>,
 }
 
 /// A typed, payload-free failure before any mutation of the receiver.
 #[derive(Clone, Debug)]
 pub struct Rejection {
+    /// Condition on the receiver and request before the first write.
     pub guard: Condition<usize>,
+    /// Canonical error type and nullary constructor.
     pub variant: String,
 }
 

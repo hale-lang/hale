@@ -3,7 +3,7 @@
 //! invariant of a different method can silently discharge an obligation.
 use super::{decide, execute::Evaluator, state};
 use hale_model::{
-    proof::{Compare, Condition, Facts, Method, Term},
+    proof::{Compare, Condition, Facts, Method, MethodProgram, Term},
     FunctionId,
 };
 use hale_syntax::ast::{
@@ -118,6 +118,7 @@ fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method
     let mut slots: Vec<_> = (0..fields.len() + arguments.len()).map(Term::Arg).collect();
     let mut fuel = 4096usize;
     let (rejections, body) = outcome::prefix(sites, l, f, stmts, &mut eval, &scope)?;
+    let mut writes = Vec::new();
     for stmt in body {
         if let Stmt::Let {
             name,
@@ -129,29 +130,37 @@ fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method
             if f.params.iter().any(|p| p.name.name == name.name) {
                 return Err("a local shadows an argument");
             }
-            let value = apply(&eval.expression(value, &scope)?, &slots, &mut fuel)?;
+            let rhs = eval.expression(value, &scope)?;
+            let value = apply(&rhs, &slots, &mut fuel)?;
+            writes.push((slots.len(), rhs));
             scope.insert(name.name.clone(), Term::Arg(slots.len()));
             slots.push(value);
         } else {
             let (i, rhs) = state::assignment(stmt, &mut eval, &scope, &fields, &BTreeMap::new())?;
             slots[i] = apply(&rhs, &slots, &mut fuel)?;
+            writes.push((i, rhs));
         }
     }
-    let (reply, reply_fields) = match (&f.ret, reply) {
+    let (returns, reply_fields) = match (&f.ret, reply) {
         (None, None) => (vec![], None),
-        (Some(TypeExpr::Primitive(PrimType::Int, _)), Some(e)) => (
-            vec![apply(&eval.expression(e, &scope)?, &slots, &mut fuel)?],
-            None,
-        ),
+        (Some(TypeExpr::Primitive(PrimType::Int, _)), Some(e)) => {
+            (vec![eval.expression(e, &scope)?], None)
+        }
         (Some(ty), Some(e)) => {
             let names = outcome::record(sites, l, ty)?;
-            let words = outcome::reply(&names, e, &mut eval, &scope)?
-                .iter()
-                .map(|t| apply(t, &slots, &mut fuel))
-                .collect::<Result<_>>()?;
+            let words = outcome::reply(&names, e, &mut eval, &scope)?;
             (words, Some(names))
         }
         _ => return Err("unmodeled reply"),
+    };
+    let reply = returns
+        .iter()
+        .map(|t| apply(t, &slots, &mut fuel))
+        .collect::<Result<_>>()?;
+    let program = MethodProgram {
+        width: slots.len(),
+        writes,
+        returns,
     };
     slots.truncate(fields.len());
     Ok(Method {
@@ -160,6 +169,7 @@ fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method
         after: slots,
         reply,
         reply_fields,
+        program,
         rejections,
     })
 }

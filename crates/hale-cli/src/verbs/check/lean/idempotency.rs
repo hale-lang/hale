@@ -10,6 +10,7 @@ use hale_model::{
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
+mod projection;
 
 fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     let mut fields: Vec<_> = (0..n).map(item).collect();
@@ -64,6 +65,11 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
     proofs.push_str(include_str!(
         "../../../../../../lean/Verification/Immediate.lean"
     ));
+    if methods.values().any(Result::is_ok) {
+        proofs.push_str(include_str!(
+            "../../../../../../lean/Verification/Writes.lean"
+        ));
+    }
     let mut rows = Vec::new();
     for (fid, projection) in methods {
         let id = fid.index();
@@ -88,7 +94,9 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
                 if let Some(names) = &m.reply_fields {
                     row["reply_fields"] = json!(names);
                 }
-                match repeated(m) {
+                let verdict = repeated(m);
+                let abstracted = matches!(&verdict, Repetition::Proved { constants, .. } if !constants.is_empty());
+                match verdict {
                     Repetition::Proved {
                         symbolic,
                         constants,
@@ -116,14 +124,13 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
                         row["counterexample"] = json!({"state":&xs[..d], "arguments":&xs[d..]});
                     }
                     Repetition::Unresolved(reason) => {
-                        if !m.rejections.is_empty() {
-                            step(proofs, &update(id, m), m);
-                            guard(proofs, id, m);
-                        }
+                        step(proofs, &update(id, m), m);
+                        guard(proofs, id, m);
                         row["status"] = json!("unresolved");
                         row["reason"] = json!(reason);
                     }
                 }
+                row["projection_theorem"] = json!(projection::emit(proofs, id, m, abstracted));
             }
         }
         rows.push(row);

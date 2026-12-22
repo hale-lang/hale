@@ -2194,6 +2194,19 @@ The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
 
+For every projected method, including a refuted or unresolved retry,
+the package also states the sequential frame program. Each
+`HaleIR.Put` evaluates its right hand side in the preceding frame.
+The first slots hold the receiver and the arguments. Each binding
+uses a fresh local slot. `HaleIR.runWrites_bind` relates this execution
+to ordered substitution, and `runWrites_append` composes two sequences.
+The separate `method_projection_<id>` root checks the emitted update,
+return value and admission decision against typed execution for all
+inputs. The manifest names it in `projection_theorem`. Extraction of
+the ordered instructions, slot identities, guards and return expressions
+from the checked syntax is trusted. Substitution into the final
+expressions is checked by the kernel.
+
 A fallible method may begin with one or more guards that each exit
 with a named, payload-free error variant. In source order, the first
 matching guard selects the error and leaves the receiver unchanged.

@@ -64,7 +64,11 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
             }
             _ => {
                 assert!(r["theorem"].is_null() && r["reason"].is_string());
-                assert!(!proofs.contains(&format!("def method_{id} ")));
+                if status == "assumed" {
+                    assert!(!proofs.contains(&format!("def method_{id} ")));
+                } else {
+                    assert_eq!(r["projection_theorem"], format!("method_projection_{id}"));
+                }
             }
         }
     }
@@ -73,6 +77,26 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
         serde_json::json!([1])
     );
     assert!(proofs.contains("some x2"), "the old amount is returned");
+    // Returning the new rather than the old amount leaves the same
+    // post-state and still satisfies repetition. Only the independent
+    // typed execution of the saved local detects the changed reply.
+    if let Some(lake) = lake() {
+        let package = dir.join("pkg");
+        let forged = proofs.replacen("some x2)", "some x3)", 1);
+        assert_ne!(forged, proofs);
+        fs::write(package.join("WrongReply.lean"), forged).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "WrongReply.lean"])
+            .current_dir(package)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "a stale reply was accepted");
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            log.contains("unsolved goals") || log.contains("type mismatch"),
+            "{log}"
+        );
+    }
     // A forged status changes only the manifest. A successful Lake
     // build of the unmodified definitions must not validate it.
     let mut forged = m.clone();
@@ -192,6 +216,8 @@ fn main() {
         let roots = graph["roots"].as_array().unwrap();
         assert!(roots.contains(&bad["theorem"]));
         assert!(roots.contains(&bad["failure_theorem"]));
+        assert!(roots.contains(&bad["projection_theorem"]));
+        assert!(roots.contains(&r["projection_theorem"]));
     }
 }
 
