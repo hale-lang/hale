@@ -369,4 +369,28 @@ fn an_in_process_exposures_holder_is_built_once() {
     );
     let ds = diags_for(&factory);
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) the two branches of a choice hold one server, at
+    // whatever depth each holds it
+    let chosen = format!(
+        r#"{SURFACE}
+        interface Shape {{ fn size() -> Int; }}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+            fn size() -> Int {{ return 1; }}
+        }}
+        locus Wrapped {{
+            params {{ inner: Server = Server {{ }}; }}
+            fn size() -> Int {{ return 2; }}
+        }}
+        main locus App {{
+            params {{ x: Shape = if std::env::var("WRAP") == "1" {{ Wrapped {{ }} }} else {{ Server {{ }} }}; }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&chosen);
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a choice of two holds one server: {ds:?}");
 }

@@ -201,9 +201,13 @@ pub fn intra_ring_laws(
             // as (`built_by`), counted there once
             .filter(|(_, r)| r.built_by.is_none())
             .map(|(k, _)| {
+                // the alternatives of a choice (an `if` building one of two
+                // literals) are one instance however deep each holds the
+                // holder: the path is cut at the first step that chooses
+                let cut = k.path.iter().position(|st| st.alternative.is_some()).map_or(k.path.len(), |i| i + 1);
                 (
                     format!("{:?}", k.origin),
-                    k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
+                    k.path[..cut].iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
                     k.replica,
                 )
             })
