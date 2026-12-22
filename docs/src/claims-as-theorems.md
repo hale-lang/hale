@@ -300,6 +300,21 @@ in front of every other solid it intersects. Otherwise the ray misses
 them all. The model includes tangencies and uses rational depths for
 this discrete orthographic scene.
 
+The compiler also reconstructs the scene from the margins.
+Inspect `camera_0_0` and
+`c_0_sampling_0_scene`. The camera visits rows before columns, so
+its centers are written as [8, 5] and [7, 10] in row-column order.
+The inferred subpixel grid is 2 by 2, the squared radii are 16 and
+25 and the background is 16. The proof checks even those parts of
+the second sphere that the first sphere hides. The image target now
+has a definition using the camera alone. Its expected intensity and
+error come from uniform draws over the four subpixels at each pixel.
+
+This camera is one possible explanation of a finite set of samples.
+Another observation grid or a continuous scene needs its own proof.
+If a layer becomes elliptical, the spherical fit may fail while the
+image proof over ordered signed scores continues to hold.
+
 For an approximate intersection test use the squared radius minus
 the squared distance as the score. Exact scores work everywhere. An
 approximate score must differ by strictly less than the absolute

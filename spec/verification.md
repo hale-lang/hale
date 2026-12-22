@@ -2175,6 +2175,39 @@ and requires no computation of a surface root. Interleaved depth ranges,
 perspective projection and continuous pixel integrals need separate
 specifications.
 
+For a regular grid the compiler attempts an independent geometric
+witness. The candidates are ordered integer factorizations of the
+number of possible draws, one subpixel stride per axis. The last axis
+varies fastest, for both pixels and their subpixels. For a signed
+margin g and unit vector eᵢ, the candidate center component Cᵢ
+satisfies `2 Cᵢ = g(eᵢ) − g(0) + 1`. The squared radius is
+`g(0) + sum(Cᵢ²)`. The search requires at least two points per axis,
+integer centers, nonnegative squared radii and constant layer values
+and background. It checks every coordinate, draw and layer against
+the candidate, even after an earlier success. It tries multiple grid
+shapes within 262,144 work units, charging for every divisor attempted
+and for support size times rank times one plus the number of layers.
+The first complete fit supplies one possible scene. No uniqueness or
+agreement off the finite grid is implied.
+
+The kernel checks `c_N_sampling_i_scene` against the original expression.
+Its `Camera` contains the extents, strides, centers, squared radii, tie
+rules, layer values, background and a slab half-width w. The compiler
+chooses the smallest integer w covering every radius. The theorem
+checks coverage and supplies center depths w + 1, 3w + 2 and so on.
+At every supported position and draw the reconstructed contact scores
+and values agree with the full list of alternatives. The theorem
+certifies the frontmost intersection or miss, the ordered output
+lines, the expected pixel values and the equality of squared image
+error with the reduction proof. Expected absolute image error tends
+to zero under the same sampling law, including for successful
+observations with vanishing tolerance.
+
+The object at `sampling[].output.visibility.scene` records the inferred
+parameters or the reason reconstruction remained open. In particular
+a failed fit does not affect the ordered comparisons, the independently
+proved range or the statistical error law.
+
 For small finite spaces, discovery also proposes a reduced rational
 value for the sum of coordinate variances. With D possible draws and
 signed signal values x, each coordinate contributes

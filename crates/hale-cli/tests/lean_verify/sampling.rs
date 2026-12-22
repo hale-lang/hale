@@ -124,6 +124,18 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(visible["boundary"], 16);
     assert_eq!(visible["depth"]["theorem"], "c_0_sampling_0_depth");
     assert_eq!(visible["depth"]["gap_upper_bound"], 25);
+    let camera = &visible["scene"];
+    assert_eq!(camera["theorem"], "c_0_sampling_0_scene");
+    assert_eq!(camera["slab_half_width"], 5);
+    assert_eq!(camera["steps"], serde_json::json!([2, 2]));
+    assert_eq!(camera["background"], 16);
+    assert_eq!(
+        camera["objects"],
+        serde_json::json!([
+            {"center":[8,5],"squared_radius":16,"closed":true,"value":224,"depth":6},
+            {"center":[7,10],"squared_radius":25,"closed":true,"value":96,"depth":17}
+        ])
+    );
     assert_eq!(image["draws_from_zero_below"], 4);
     assert_eq!(image["variance"]["theorem"], "c_0_sampling_0_error");
     assert_eq!(image["variance"]["numerator"], 67296);
@@ -196,13 +208,32 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
             original.push('\n');
             changes.push(format!("{imports}{}", copy.replace(before, after)));
         }
+        let scene = format!(
+            "{}\n\n{}",
+            block("def camera_0_0 "),
+            block("theorem c_0_sampling_0_scene ")
+        )
+        .replace("camera_0_0", "probe_camera")
+        .replacen("theorem c_0_sampling_0_scene", "theorem probe_scene", 1);
+        original.push_str(&scene);
+        // Change a center, exchange the subpixel grid, or put the
+        // selected solids into slabs narrower than their radii.
+        for (before, after) in [
+            ("⟨[8,5],16", "⟨[8,4],16"),
+            ("[2,2]", "[1,4]"),
+            ("(16), 5⟩", "(16), 4⟩"),
+        ] {
+            assert!(scene.contains(before), "{before}");
+            changes.push(format!("{imports}{}", scene.replace(before, after)));
+        }
         check(&original, true);
         for changed in &changes {
             check(changed, false);
         }
 
-        // Changes to the generic semantics need a fresh copy of the
-        // entire development, with no cached proof of those semantics.
+        // Changes to the generic semantics require fresh proofs.
+        // Stop before the independent geometry corollaries.
+        let (prefix, _) = proof.split_once("\ntheorem c_0_sampling_0_depth ").unwrap();
         for (before, after) in [
             (
                 "iid p n (fun xs => f (a :: xs))",
@@ -214,11 +245,29 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
                 "if closed then decide (0 < score)",
             ),
         ] {
-            let bad = proof.replace(before, after);
-            assert_ne!(bad, proof);
+            let bad = prefix.replace(before, after);
+            assert_ne!(bad, prefix);
             check(&bad, false);
         }
     }
+    // Change both functions to elliptical cross sections. Priority
+    // and statistical proofs survive without an exact spherical fit.
+    let elliptic = src
+        .replace("dx * dx + dy * dy", "dx * dx + 2 * (dy * dy)")
+        .replace(
+            "square(x - 5) + square(y - 8)",
+            "square(x - 5) + 2 * square(y - 8)",
+        );
+    assert_ne!(src, elliptic);
+    let m = emit(&dir, &elliptic, true, true);
+    let image = &m["sampling"][0]["output"];
+    assert_eq!(
+        image["visibility"]["scene"]["reason"],
+        "no_regular_grid_fit"
+    );
+    assert_eq!(image["visibility"]["status"], "checked");
+    assert_eq!(image["variance"]["status"], "checked");
+    replay(&dir);
     // A different radiance at the origin violates the underlying
     // claim. Its derivative must not remain in the manifest.
     let bad = src.replace("return 224;", "return 223;");
@@ -280,6 +329,7 @@ fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
     assert_eq!(visible["boundary"], 3);
     assert_eq!(visible["depth"]["theorem"], "c_1_sampling_1_depth");
     assert_eq!(visible["depth"]["gap_upper_bound"], 5);
+    assert_eq!(visible["scene"]["reason"], "no_regular_grid_fit");
     assert_eq!(row["output"]["prefix_lines"], serde_json::json!([]));
     replay(&dir);
     // Signed overflow in a score input prevents the mathematical
