@@ -1,6 +1,7 @@
 //! A complete method step, independent of the other operations of the
 //! receiver. The law quantifies over *every* state, so no constructor or
 //! invariant of a different method can silently discharge an obligation.
+pub(crate) mod adapter;
 use super::{decide, execute::Evaluator, state};
 use hale_model::{
     proof::{Compare, Condition, Facts, Method, Term},

@@ -5,7 +5,7 @@ use hale_model::{
     FunctionId, GroupId,
 };
 
-fn word(t: &Term) -> String {
+pub(in crate::verbs::check::lean) fn word(t: &Term) -> String {
     match t {
         Term::Arg(i) => format!("(.arg ⟨{i}, by decide⟩)"),
         Term::Lit(k) => format!("(.lit ({k} : BitVec 64))"),
