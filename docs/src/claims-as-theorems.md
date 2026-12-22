@@ -228,6 +228,14 @@ walks the checked occurrence graph. It retains each theorem's complete
 type, including abstract domains and universe parameters, and proposes
 reflexivity on equality conclusions. A plan makes no proof claim.
 
+For other goals the compiler can discharge local assumptions,
+decompose propositional connectives, follow local equalities in
+either direction and transport equality through a common function.
+Data arguments and local definitions still occupy binder slots.
+Equality paths use only the supplied hypotheses and equality
+elimination. The checker rejects an invalid path even if it names
+similar terms. A search limit or kernel timeout leaves an open goal.
+
 The checker rebuilds each statement from the graph and compares it to
 the original signature, including binder and level names. It checks
 the proposed proof term in the project kernel and tests definitional

@@ -1,5 +1,6 @@
 //! Compiler proof requests over the typed graph, without word or index projection.
 //! The request describes a term to try. Only replay may assign a verdict.
+mod local;
 use super::{scope, sha, text, Result};
 use serde_json::{json, Value};
 use std::{
@@ -23,6 +24,7 @@ fn plan(row: &Value) -> Result<Value> {
     let uses = &row["occurrences"];
     let mut pos = id(&row["type_occurrence"])?;
     let mut telescope = vec![];
+    let mut slots = vec![];
     loop {
         let step = &uses[pos];
         let node = &nodes[id(&step["expr"])?];
@@ -41,6 +43,11 @@ fn plan(row: &Value) -> Result<Value> {
             }
             _ => break,
         };
+        slots.push(if step["proof_binder"] == true {
+            Some(id(&step["children"][0])?)
+        } else {
+            None
+        });
         pos = id(&step["children"][child])?;
     }
     // Retain the full application. In particular the type and universe of
@@ -58,8 +65,17 @@ fn plan(row: &Value) -> Result<Value> {
     if equality {
         attempts.push(json!({"op":"refl"}));
     }
-    Ok(json!({"telescope":telescope,"conclusion":conclusion,
-        "head":h.get("name").unwrap_or(&h["op"]),"equality":equality,"attempts":attempts}))
+    let local = local::propose(row, &slots, pos)?;
+    if let Ok(Some(step)) = &local {
+        let proposal = local::encode(step);
+        if !attempts.contains(&proposal) {
+            attempts.push(proposal)
+        }
+    }
+    Ok(
+        json!({"telescope":telescope,"conclusion":conclusion,"local_exhausted":local.is_err(),
+        "head":h.get("name").unwrap_or(&h["op"]),"equality":equality,"attempts":attempts}),
+    )
 }
 
 fn request(mut row: Value, line: &str) -> Result<Value> {

@@ -741,3 +741,87 @@ fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
     fs::write(dir.join("wrong.jsonl"), forged.to_string()).unwrap();
     assert!(!replay("wrong.jsonl").status.success());
 }
+
+#[test]
+fn structural_local_proofs_compose_scoped_slots_and_reject_wrong_paths() {
+    let Some(lake) = lake() else { return };
+    let dir = project("structural-local");
+    let cases = [
+        ("imp_self", "iff"),
+        ("Eq.symm", "chain"),
+        ("Eq.trans", "chain"),
+        ("congrArg", "congr"),
+        ("And.comm", "iff"),
+        ("Or.intro_left", "or"),
+    ];
+    let mut args = vec!["ingest-lean", "--kernel", "--module", "Init"];
+    args.extend(cases.iter().map(|(name, _)| *name));
+    args.extend(["-o", "app"]);
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--plan-structural",
+            "app/expressions.jsonl",
+            "-o",
+            "requests",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let replay = || {
+        std::process::Command::new(&lake)
+            .current_dir(&dir)
+            .args(["env", "lean", "--run"])
+            .arg(repo().join("lean/Verification/StructuralReplay.lean"))
+            .args(["Init", "requests", "answers"])
+            .output()
+            .unwrap()
+    };
+    let first = replay();
+    assert!(first.status.success(), "{first:?}");
+    let rows = |file: &str| {
+        read(&dir, file)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let checked = rows("answers");
+    for (n, op) in cases {
+        let r = checked.iter().find(|r| r["name"] == n).unwrap();
+        assert_eq!(r["recovery"]["status"], "holds", "{r}");
+        assert_eq!(r["recovery"]["proof"]["op"], op, "{r}");
+        if n == "imp_self" {
+            assert_eq!(r["recovery"]["proof"]["b"]["proof"]["op"], "hyp");
+        }
+        assert_eq!(
+            r["recovery"]["statement_theorems_in_term"],
+            serde_json::json!([]),
+            "{r}"
+        );
+    }
+    let mut wrong = rows("requests")
+        .into_iter()
+        .find(|r| r["name"] == "Eq.trans")
+        .unwrap();
+    wrong["plan"]["attempts"] = serde_json::json!([{"op":"chain","path":[[4,false],[5,true]]}]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(!replay().status.success());
+    let valid = serde_json::json!({"op":"chain","path":[[4,false],[5,false]]});
+    wrong["plan"]["attempts"] = serde_json::json!([valid, valid, valid]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("too many attempts"));
+    wrong["plan"]["attempts"] = serde_json::json!([valid]);
+    wrong["plan"]["telescope"][4] = serde_json::json!("arg");
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("invalid equality slot"));
+    wrong["plan"]["telescope"][4] = serde_json::json!("hyp");
+    let mut deep = serde_json::json!({"op":"truth"});
+    for _ in 0..32 {
+        deep = serde_json::json!({"op":"intro","proof":deep});
+    }
+    wrong["plan"]["attempts"] = serde_json::json!([deep]);
+    fs::write(dir.join("requests"), wrong.to_string()).unwrap();
+    assert!(String::from_utf8_lossy(&replay().stderr).contains("instruction depth"));
+}

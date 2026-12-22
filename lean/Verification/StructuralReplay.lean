@@ -116,25 +116,116 @@ private def jsonIO (r : Except String α) : IO α :=
   | .ok v => pure v
   | .error e => throw (IO.userError e)
 
-private def leaf (target : Expr) (step : Json) : Except String Expr := do
+
+private def eqParts (e : Expr) : Except String (Level × Expr × Expr × Expr) := do
+  let .app (.app (.app (.const ``Eq [u]) α) a) b := e | throw "expected a homogeneous equality"
+  return (u, α, a, b)
+
+private def same (a b : Expr) : Bool := ExprStructEq.mk a == ExprStructEq.mk b
+
+private def under (e : Expr) : Expr := e.liftLooseBVars 0 1
+
+/-- Follow the supplied path of local equalities. Slots count all binders, including
+lets, from the outside. The returned proof is open in the full context. -/
+def equalityTerm (target : Expr) (ctx : Array (Option Expr)) (path : Array (Nat × Bool))
+    (congr : Bool) : Except String Expr := do
+  let (v, β, lhs, rhs) ← eqParts target
+  let (start, finish, image) ← if congr then do
+      let .app f x := lhs | throw "expected a left application"
+      let .app g y := rhs | throw "expected a right application"
+      unless same f g do throw "congruence function mismatch"
+      pure (x, y, mkApp (under f) (mkBVar 0))
+    else pure (lhs, rhs, mkBVar 0)
+  -- Under z, the motive is lhs = f z (or just lhs = z).
+  let body := mkApp3 (mkConst ``Eq [v]) (under β) (under lhs) image
+  let mut carrier := if congr then none else some (v, β)
+  let mut current := start
+  let mut proof := mkApp2 (mkConst ``Eq.refl [v]) β lhs
+  for (slot, reverse) in path do
+    let some (some domain) := ctx[slot]? | throw s!"invalid equality slot {slot}"
+    let depth := ctx.size - slot
+    let (u, α, a, b) ← eqParts (domain.liftLooseBVars 0 depth)
+    if let some (w, γ) := carrier then
+      unless u == w && same α γ do throw "equality carrier mismatch"
+    else
+      carrier := some (u, α)
+    let (x, y) := if reverse then (b, a) else (a, b)
+    unless same current x do throw s!"discontinuous equality path at slot {slot}"
+    let recursor := mkConst ``Eq.ndrec [.zero, u]
+    let h := mkBVar (depth - 1)
+    let edge := if reverse then
+        -- From h : a = b, transport reflexivity along z ↦ z = a.
+        let back := mkApp3 (mkConst ``Eq [u]) (under α) (mkBVar 0) (under a)
+        let refl := mkApp2 (mkConst ``Eq.refl [u]) α a
+        mkApp6 recursor α a (mkLambda `z .default α back) refl b h
+      else h
+    proof := mkApp6 recursor α x (mkLambda `z .default α body) proof y edge
+    current := y
+  unless same current finish do throw "wrong equality path endpoint"
+  return proof
+
+private def hypothesis (ctx : Array (Option Expr)) (step : Json) : Except String Expr := do
+  let i ← step.getObjValAs? Nat "slot"
+  let some (some _) := ctx[i]? | throw "missing hypothesis"
+  return .bvar (ctx.size - i - 1)
+
+private def parts (e : Expr) (op : Name) : Except String (Expr × Expr) := do
+  let .app (.app (.const n []) a) b := e | throw "expected binary connective"
+  unless op == n do throw "wrong connective"
+  return (a,b)
+
+-- Interpret only structural instructions. A slot always denotes a bound
+-- variable. The instruction language cannot reference a global proof by name.
+private partial def emit (target : Expr) (ctx : Array (Option Expr)) (step : Json) : Except String Expr := do
   match ← step.getObjValAs? String "op" with
   | "refl" =>
-    let some (α, lhs, _) := target.eq? | throw "expected equality"
-    let .const ``Eq [u] := target.getAppFn | throw "expected equality universe"
+    let (u,α,lhs,_) ← eqParts target
     return mkApp2 (mkConst ``Eq.refl [u]) α lhs
+  | "hyp" => hypothesis ctx step
+  | "project" =>
+    let right ← step.getObjValAs? Bool "right"
+    return .proj ``And (if right then 1 else 0) (← hypothesis ctx step)
+  | "absurd" =>
+    let motive := mkLambda `h .default (mkConst ``False) (under target)
+    return mkApp2 (mkConst ``False.rec [.zero]) motive (← hypothesis ctx step)
+  | "truth" => return mkConst ``True.intro
+  | "and" =>
+    let (a,b) ← parts target ``And
+    return mkApp4 (mkConst ``And.intro) a b
+      (← emit a ctx (← step.getObjVal? "a")) (← emit b ctx (← step.getObjVal? "b"))
+  | "iff" =>
+    let (a,b) ← parts target ``Iff
+    let fwd ← emit (under b) (ctx.push (some a)) (← step.getObjVal? "a")
+    let rev ← emit (under a) (ctx.push (some b)) (← step.getObjVal? "b")
+    return mkApp4 (mkConst ``Iff.intro) a b (mkLambda `h .default a fwd) (mkLambda `h .default b rev)
+  | "or" =>
+    let (a,b) ← parts target ``Or
+    let right ← step.getObjValAs? Bool "right"
+    let p ← emit (if right then b else a) ctx (← step.getObjVal? "proof")
+    return mkApp3 (mkConst (if right then ``Or.inr else ``Or.inl)) a b p
+  | "intro" =>
+    let .forallE n t b bi := target | throw "expected dependent function"
+    return .lam n t (← emit b (ctx.push (some t)) (← step.getObjVal? "proof")) bi
+  | "chain" | "congr" =>
+    let path ← step.getObjValAs? (Array (Nat × Bool)) "path"
+    equalityTerm target ctx path ((← step.getObjValAs? String "op") == "congr")
   | _ => throw "unknown proof instruction"
+
+private def primitive (n : Name) : Bool :=
+  [``Eq, ``Eq.refl, ``Eq.ndrec, ``True.intro, ``And.intro, ``Iff.intro,
+    ``Or.inl, ``Or.inr, ``False, ``False.rec].contains n
 
 -- A lambda and its corresponding dependent product extend the context
 -- by exactly the same de Bruijn slot. Preserve local definitions as lets.
-private partial def build (target : Expr) (roles : List String) (step : Json) :
+private partial def build (target : Expr) (roles : List String) (step : Json) (ctx : Array (Option Expr) := #[]) :
     Except String Expr := do
   match target, roles with
   | .forallE n t b bi, role :: more =>
     unless role == "hyp" || role == "arg" do throw "missing introduction"
-    return .lam n t (← build b more step) bi
+    return .lam n t (← build b more step (ctx.push (some t))) bi
   | .letE n t v b nd, "let" :: more =>
-    return .letE n t v (← build b more step) nd
-  | _, [] => leaf target step
+    return .letE n t v (← build b more step (ctx.push (some t))) nd
+  | _, [] => emit target ctx step
   | _, _ => throw "unmatched introduction"
 
 private def result (status : String) (proof : Option Json := none)
@@ -142,11 +233,33 @@ private def result (status : String) (proof : Option Json := none)
   Json.mkObj [("status", toJson status), ("proof", proof.getD Json.null),
     ("statement_theorems_in_term", toJson refs)]
 
+-- Validate the entire instruction list before constructing a term. Keep
+-- the expansion bound independent of kernel conversion heartbeats.
+private def remaining (step : Json) (depth fuel : Nat) : Except String Nat := do
+  let d + 1 := depth | throw "instruction depth"
+  let f + 1 := fuel | throw "instruction budget"
+  match ← step.getObjValAs? String "op" with
+  | "and" | "iff" =>
+    let after ← remaining (← step.getObjVal? "a") d f
+    remaining (← step.getObjVal? "b") d after
+  | "or" | "intro" => remaining (← step.getObjVal? "proof") d f
+  | "chain" | "congr" =>
+    let n := (← (← step.getObjVal? "path").getArr?).size
+    unless 0 < n && n ≤ f do throw "equality path length"
+    return f - n
+  | "refl" | "hyp" | "absurd" | "project" | "truth" => return f
+  | _ => throw "unknown proof instruction"
+
 private def check (env : Environment) (name : Name) (ty : Expr) (levels : List Name)
     (plan : Json) : Except String Json := do
   let roles ← plan.getObjValAs? (List String) "telescope"
   let attempts ← plan.getObjValAs? (Array Json) "attempts"
-  let mut status := "no structural rule"
+  if attempts.size > 2 then throw "too many attempts"
+  for step in attempts do
+    let _ ← remaining step 32 8192
+  let exhausted := (plan.getObjValAs? Bool "local_exhausted").toOption.getD false
+  let mut status := if exhausted then "exhausted local search" else "no structural rule"
+  let mut limited : Option String := none
   for step in attempts do
     let term ← build ty roles step
     if term.hasLooseBVars || term.hasFVar || term.hasMVar || term.hasLevelMVar ||
@@ -155,7 +268,7 @@ private def check (env : Environment) (name : Name) (ty : Expr) (levels : List N
     let allowed := ty.getUsedConstants
     let refs := term.getUsedConstants
     if refs.contains name || refs.contains ``sorryAx || env.hasUnsafe term ||
-        refs.any (fun n => n != ``Eq.refl && !allowed.contains n) then
+        refs.any (fun n => !primitive n && !allowed.contains n) then
       throw "unpermitted proof dependency"
     let proof : Declaration := .thmDecl {
       name := `HaleStructural.candidate, levelParams := levels, type := ty, value := term }
@@ -166,10 +279,12 @@ private def check (env : Environment) (name : Name) (ty : Expr) (levels : List N
       let thms := refs.filter fun n => (env.checked.get.find? n).any ConstantInfo.isTheorem
       return result "holds" (some step) ((thms.qsort Name.lt).map Name.toString)
     | .error (.declTypeMismatch ..) => status := "not definitionally equal"
-    | .error .deterministicTimeout => return result "exhausted heartbeats"
-    | .error .deepRecursion => return result "exhausted recursion"
+    | .error .deterministicTimeout => limited := some "exhausted heartbeats"
+    | .error .deepRecursion => limited := some "exhausted recursion"
+    | .error (.appTypeMismatch ..) => status := "ill-typed application"
+    | .error (.exprTypeMismatch ..) => status := "ill-typed subterm"
     | .error _ => throw s!"kernel rejected proof request for {name}"
-  return result status
+  return result (limited.getD (if exhausted then "exhausted local search" else status))
 
 private def inspect (env : Environment) (r : Json) : IO (Name × Json) := do
   let (name, owner, levels, ty) ← jsonIO (decode r)
@@ -188,7 +303,7 @@ private def inspect (env : Environment) (r : Json) : IO (Name × Json) := do
   -- The input is data. Only a successful kernel check can issue a
   -- positive verdict. Never promote a user-supplied string to a status.
   let verdict ← match r.getObjVal? "plan", r.getObjVal? "refusal" with
-    | .ok plan, .error _ => jsonIO (check env name ty levels plan)
+    | .ok plan, .error _ => jsonIO ((check env name ty levels plan).mapError fun e => s!"{name}: {e}")
     | .error _, .ok (.str "annotation") => pure (result "annotation")
     | .error _, .ok (.str "unsafe or partial") => pure (result "unsafe or partial")
     | _, _ => throw (IO.userError s!"invalid plan or refusal for {name}")

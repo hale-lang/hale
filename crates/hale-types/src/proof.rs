@@ -3,6 +3,7 @@
 mod algebra;
 mod command;
 mod decide;
+pub mod deduction;
 pub mod diagnostic;
 mod execute;
 pub mod formula;

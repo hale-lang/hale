@@ -6658,7 +6658,7 @@ binder information and de Bruijn depth. A let retains its definition.
 Reflexivity applies `Eq.refl` to the original type and left operand.
 A successful term must be closed except for declared level parameters,
 free of unsafe and sorry references and the target theorem itself.
-Its only new constant is the reflexivity constructor. No source theorem
+A reflexivity step adds only the reflexivity constructor. No source theorem
 proof or proof-dependency relation supplies a step. A theorem constant
 already inside the statement can occur in the copied arguments. Such
 references are reported separately.
@@ -6674,3 +6674,37 @@ Evidence consists of the statement and the accepted instruction with
 a separate theorem inventory. Replay reconstructs and rechecks every
 term using the verifier from the trusted checkout. Removing a theorem
 from the evidence without updating the inventory fails.
+
+### Local structural deductions
+
+In addition to the reflexivity attempt, the compiler assigns a key
+to each occurrence. A bound variable uses its introducing context,
+an application uses its ordered operand keys, and other open syntax
+retains its context. A repeated de Bruijn distance in different
+telescopes does not identify binders. Opaque heads need no domain
+interpretation. The deduction interface takes these local identities
+and the slots of proposition-valued binders. It has no declaration
+names or access to theorem bodies.
+
+The planner can discharge a hypothesis, project a conjunction,
+introduce a conjunction, equivalence, implication or disjunction, use
+a false premise, and construct truth. It searches a graph of local
+equalities in breadth-first binder order, recording slot and direction
+for each edge. Each path uses one scoped equality operator, including
+its universe and carrier. Congruence applies one common unary function to an
+equality path. A budget of 8,192 local work units and 32 levels bounds
+each search. Entering a goal and visiting an equality vertex each
+charge one unit plus the current number of slots.
+
+All steps are proposals until replay. In reverse order of binding,
+the verifier resolves each slot to a de Bruijn variable, retaining
+lets, types and data parameters. Only hypothesis slots may supply a
+local proof. Replay allows at most two attempts, each with at most
+8,192 instruction nodes and path edges combined and depth 32. It checks the endpoints, carrier and
+universe of each equality path. It constructs the corresponding
+eliminations with Eq.ndrec, including the motive for congruence.
+The only additional primitives are equality, its eliminator, the
+logical constructors and the false eliminator. Projections use kernel
+projection expressions. No trusted statement extension persists
+between candidates. The same kernel declaration check and exact source
+comparison apply to every result.
