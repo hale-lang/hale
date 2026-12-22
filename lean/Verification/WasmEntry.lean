@@ -71,42 +71,143 @@ private def signedCmp : Nat → Option Cmp
   | 0x55 => some .gt | 0x57 => some .le | 0x59 => some .ge
   | _ => none
 
-private def wordCode (b : Bytes) (base arity p stop : Nat) (stack : List Expr) : Nat → Option Entry
+-- The hidden argument never denotes a word. Keeping the origins of
+-- pointers distinct also rules out releasing the parent or passing a
+-- zero-initialized local in place of a live arena.
+private inductive Slot where
+  | parent
+  | child
+  | zero
+  | word (e : Expr)
+  | test (cmp : Cmp) (x y : Expr)
+  | field (span : HaleMemory.Span)
+
+private def Slot.i32 : Slot → Bool
+  | .word _ | .field _ => false
+  | _ => true
+
+private structure Activation where
+  pc : Nat
+  stop : Nat
+  locals : List Slot
+  stack : List Slot := []
+
+private def activate (b : Bytes) (body : Span) (args : List Slot) : Option Activation := do
+  let (groups,q) ← read b body.lo
+  guard (groups ≤ 64)
+  let mut p := q
+  let mut locals := args
+  for _ in [0:groups] do
+    let (count,r) ← read b p
+    let ty := byte b r
+    guard (ty == 0x7f || ty == 0x7e)
+    guard (locals.length + count ≤ args.length + 64)
+    locals := locals ++ List.replicate count (if ty == 0x7f then .zero else .word (.lit 0))
+    p := r+1
+  guard (p < body.hi)
+  return ⟨p,body.hi,locals,[]⟩
+
+-- The caller retains its locals and residual stack. The callee gets
+-- exactly the operands its function type consumes, in parameter order.
+private def enterWord (m : Module) (f : Nat) (s : Activation) :
+    Option (Activation × Activation) := do
+  let p ← definedType m f
+  let (count,q) ← read m.bytes (p+1)
+  guard (count ≤ s.stack.length && count ≤ 33)
+  let hidden := count > 0 && byte m.bytes q == 0x7f
+  let arity := if hidden then count-1 else count
+  guard (arity ≤ 32)
+  let sig := [0x60,count] ++ (if hidden then [0x7f] else []) ++
+    List.replicate arity 0x7e ++ [1,0x7e]
+  let body ← entryBody m f sig
+  let args := (s.stack.take count).reverse
+  let words ← if hidden then do
+    let .parent :: xs := args | none
+    pure xs
+  else pure args
+  guard (words.all fun v => match v with | .word _ => true | _ => false)
+  return (← activate m.bytes body args, {s with stack := s.stack.drop count})
+
+private def localOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
+  let (i,q) ← read b (s.pc+1)
+  let old ← s.locals[i]?
+  if op == 0x20 then return {s with pc := q, stack := old :: s.stack}
+  let v :: rest := s.stack | none
+  guard (v.i32 == old.i32)
+  return {s with pc := q, stack := (if op == 0x21 then rest else s.stack), locals := s.locals.set i v}
+
+private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
+  if [0x20,0x21,0x22].contains op then return ← localOp b op s
+  let p := s.pc+1
+  if op == 0x01 then return {s with pc := p}
+  if op == 0x1a then
+    let _ :: rest := s.stack | none
+    return {s with pc := p, stack := rest}
+  if op == 0x42 then
+    let (v,q) ← leb b p 10
+    let n := BitVec.ofNat 64 v
+    let x := if byte b (q-1) >= 64 then n - BitVec.ofNat 64 (2^(7*(q-p))) else n
+    return {s with pc := q, stack := .word (.lit x) :: s.stack}
+  if op == 0x1b then
+    let .test c x y :: .word no :: .word yes :: rest := s.stack | none
+    return {s with pc := p, stack := .word (.pick c x y yes no) :: rest}
+  let .word y :: .word x :: xs := s.stack | none
+  if let some cmp := signedCmp op then
+    return {s with pc := p, stack := .test cmp x y :: xs}
+  let z ← match op with
+    | 0x7c => some (Expr.add x y)
+    | 0x7d => some (Expr.sub x y)
+    | 0x7e => some (Expr.mul x y)
+    | 0x83 => some (Expr.band x y)
+    | 0x86 => do
+      let .lit shift := y | none
+      pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
+    | _ => none
+  return {s with pc := p, stack := .word z :: xs}
+
+private inductive Scope where
+  | plain
+  | ready (create release : Nat)
+  | live (release : Nat)
+  | closed
+
+-- One fuel account and one trace for the entire call tree, including
+-- each call and each end. A recursive or over-budget path fails closed.
+private def wordCode (m : Module) (s : Activation) (callers : List Activation)
+    (scope : Scope) (trace : List Nat) : Nat → Option Entry
   | 0 => none
   | fuel+1 => do
-    guard (p < stop)
-    let op := byte b p
+    guard (s.pc < s.stop)
+    let op := byte m.bytes s.pc
+    let path := s.pc :: trace
     if op == 0x0b then
-      guard (p+1 == stop)
-      let [x] := stack | none
-      return ⟨x,[p],0⟩
-    if op == 0x20 then
-      let (i,q) ← read b (p+1)
-      guard (base ≤ i && i < base + arity)
-      (wordCode b base arity q stop (.input (i-base) :: stack) fuel).map (·.atPC p)
-    else if op == 0x42 then
-      let (v,q) ← leb b (p+1) 10
-      let n := BitVec.ofNat 64 v
-      let sign := byte b (q-1) >= 64
-      let value := if sign then n - BitVec.ofNat 64 (2 ^ (7*(q-p-1))) else n
-      (wordCode b base arity q stop (.lit value :: stack) fuel).map (·.atPC p)
-    else if byte b (p+1) == 0x1b then
-      let cmp ← signedCmp op
-      let y::x::no::yes::xs := stack | none
-      (wordCode b base arity (p+2) stop (.pick cmp x y yes no :: xs) fuel).map
-        (fun e => (e.atPC (p+1)).atPC p)
-    else
-      let y :: x :: xs := stack | none
-      let z ← match op with
-        | 0x7c => some (Expr.add x y)
-        | 0x7d => some (Expr.sub x y)
-        | 0x7e => some (Expr.mul x y)
-        | 0x83 => some (Expr.band x y)
-        | 0x86 => do
-          let .lit shift := y | none
-          pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
+      guard (s.pc+1 == s.stop)
+      let [.word x] := s.stack | none
+      match callers with
+      | [] =>
+        match scope with
+        | .plain | .closed => return ⟨x,path.reverse,0⟩
         | _ => none
-      (wordCode b base arity (p+1) stop (z :: xs) fuel).map (·.atPC p)
+      | caller :: rest =>
+        wordCode m {caller with stack := .word x :: caller.stack} rest scope path fuel
+    else if op == 0x10 then
+      let (f,q) ← read m.bytes (s.pc+1)
+      if let .ready create release := scope then
+        if f == create then
+          let .parent :: xs := s.stack | none
+          return ← wordCode m {s with pc := q, stack := .child :: xs} callers
+            (.live release) path fuel
+      if let .live release := scope then
+        if f == release then
+          let .child :: xs := s.stack | none
+          return ← wordCode m {s with pc := q, stack := xs} callers .closed path fuel
+      let (callee,caller) ← enterWord m f {s with pc := q}
+      wordCode m callee (caller :: callers) scope path fuel
+    else
+      wordCode m (← wordOp m.bytes op s) callers scope path fuel
+
+private def inputs (n : Nat) : List Slot :=
+  (List.range n).map fun i => .word (.input i)
 
 private def namedBody (b : Bytes) (name : List Nat) (arity : Nat) (returnsWord : Bool) :
     Option Span := do
@@ -117,47 +218,35 @@ private def namedBody (b : Bytes) (name : List Nat) (arity : Nat) (returnsWord :
     (if returnsWord then [1,0x7e] else [0])
   entryBody m f sig
 
-/-- The arena is the i32 parameter at index 0. A dereference, use
-    as an integer argument, or reachable call fails closed. -/
+/-- Every direct call is to a defined body. An i32 hidden parameter
+    must receive the entry's parent, which cannot enter arithmetic. -/
 def internal (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
+  let m ← openModule b
   let s ← namedBody b name arity true
-  let (locals,p) ← read b s.lo
-  guard (locals == 0)
-  wordCode b 1 arity p s.hi [] (s.hi - p)
+  let frame ← activate b s (.parent :: inputs arity)
+  wordCode m frame [] .plain [] 4096
 
-/-- The public entry uses the Wasm host ABI. Optimized callbacks may
-    inline the implementation and eliminate the unused arena load. -/
+/-- Host callers supply words only. A leading void constructor tree
+    executes before the straight-line computation and has its own
+    public cost bound. A direct call returning a word is ordinary code. -/
 def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
   let m ← openModule b
   let e ← findSection b 7 8 64
   let (exports,q) ← read b e.lo
-  -- The host contract requires successful _hale_start before the call.
-  -- Check the linked entry and its type separately from the command
-  -- wrapper's per-invocation constructors.
   let start ← findExport b [95,104,97,108,101,95,115,116,97,114,116] q exports
   let _ ← entryBody m start [0x60,0,0]
   let f ← findExport b name q exports
-  let base := 0
   guard (arity ≤ 32)
   let sig := [0x60,arity] ++ List.replicate arity 0x7e ++ [1,0x7e]
-  let s ← entryBody m f sig
-  let (locals,p) ← read b s.lo
-  guard (locals == 0)
-  if byte b p == 0x10 then
-    let (init,q) ← read b (p+1)
-    let boot ← initEntry m init
-    let size ← memorySize b
-    let trace ← initCode m size boot.lo boot.hi [] 256
-    let forward := (List.range arity).flatMap fun i => [0x20,i]
-    guard (matchesAt b q (forward ++ [0x10]))
-    let (leaf,r) ← read b (q+forward.length+1)
-    guard (r+1 == s.hi && byte b r == 0x0b)
-    let impl ← entryBody m leaf sig
-    let (n,t) ← read b impl.lo
-    guard (n == 0)
-    let body ← wordCode b base arity t impl.hi [] (impl.hi - t)
-    return {body with startup := trace.count + arity + 3}
-  else wordCode b base arity p s.hi [] (s.hi - p)
+  let frame ← activate b (← entryBody m f sig) (inputs arity)
+  if byte b frame.pc == 0x10 then
+    let (init,p) ← read b (frame.pc+1)
+    if let some boot := initEntry m init then
+      let trace ← initCode m (← memorySize b) boot.lo boot.hi [] 256
+      let body ← wordCode m {frame with pc := p} [] .plain [] 4096
+      return {body with startup := trace.count+1}
+  wordCode m frame [] .plain [] 4096
+
 private inductive Item where
   | receiver
   | word (x : Expr)
@@ -279,37 +368,48 @@ def setSlot (b : Bytes) (name : List Nat) : Option Nat := do
   guard (off > 0 && off%4 == 0 && off+4 ≤ (← memorySize b))
   return off
 
--- The initializer receives local zero, the parent arena. Its result
--- is the one and only argument to destroy. The tail is word code.
+-- Resolve the two external contracts once. The run must acquire a
+-- child from the incoming parent and release that very child once.
 def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : Option Entry := do
   let m ← openModule b
   let s ← namedBody b name arity true
-  guard (matchesAt b s.lo [0,0x20,0,0x10])
-  let (create,p) ← read b (s.lo+4)
-  guard (byte b p == 0x10)
-  let (release,q) ← read b (p+1)
-  guard (create == (← privateIndex b createName))
-  guard (release == (← privateIndex b releaseName))
+  let create ← privateIndex b createName
+  let release ← privateIndex b releaseName
   let _ ← entryBody m create [0x60,1,0x7f,1,0x7f]
   let _ ← entryBody m release [0x60,1,0x7f,0]
-  let e ← wordCode b 1 arity q s.hi [] (s.hi-q)
-  return {e with startup := 3}
-end HaleWasm
+  let frame ← activate b s (.parent :: inputs arity)
+  wordCode m frame [] (.ready create release) [] 4096
 
-namespace HaleWasm
+-- The field observation permits exactly one load through the incoming
+-- receiver. Local moves preserve both the base and the returned span.
+private def fieldCode (b : Bytes) (s : Activation) (loaded : Bool) :
+    Nat → Option HaleMemory.Span
+  | 0 => none
+  | fuel+1 => do
+    guard (s.pc < s.stop)
+    let op := byte b s.pc
+    if op == 0x0b then
+      guard (s.pc+1 == s.stop)
+      let [.field a] := s.stack | none
+      return a
+    if [0x20,0x21,0x22].contains op then
+      return ← fieldCode b (← localOp b op s) loaded fuel
+    guard (!loaded)
+    let .parent :: rest := s.stack | none
+    let logSize ← match op with
+      | 0x29 => some 3 -- i64.load
+      | 0x31 => some 0 -- i64.load8_u
+      | 0x33 => some 1 -- i64.load16_u
+      | 0x35 => some 2 -- i64.load32_u
+      | _ => none
+    let (align,p) ← read b (s.pc+1)
+    let (off,q) ← read b p
+    guard (align ≤ logSize)
+    fieldCode b {s with pc := q, stack := .field ⟨off,2^logSize⟩ :: rest} true fuel
+
 def unsignedField (b : Bytes) (name : List Nat) : Option HaleMemory.Span := do
   let s ← namedBody b name 0 true
-  guard (matchesAt b s.lo [0,0x20,0])
-  let logSize ← match byte b (s.lo+3) with
-    | 0x29 => some 3 -- i64.load
-    | 0x31 => some 0 -- i64.load8_u
-    | 0x33 => some 1 -- i64.load16_u
-    | 0x35 => some 2 -- i64.load32_u
-    | _ => none
-  let (align,p) ← read b (s.lo+4)
-  let (off,q) ← read b p
-  guard (align ≤ logSize && q+1 == s.hi && byte b q == 0x0b)
-  return ⟨off,2^logSize⟩
+  fieldCode b (← activate b s [.parent]) false (s.hi-s.lo)
 end HaleWasm
 
 namespace HaleWasm
