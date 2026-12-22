@@ -69,7 +69,19 @@ theorem c_{n}_serves (e : HaleTrace.Env)
           (HaleTrace.publications c ds).map (fun _ => {key}) ++ s.replies := by
   have acc := c_{n}_runs e ok
   rw [ret] at acc
-  exact HaleTrace.run_serves ⟨{key}⟩ acc"
+  exact HaleTrace.run_serves ⟨{key}⟩ acc
+
+/-- A root panic after a failed dispatch ends this worker. External
+    delivery is constrained only by the runtime contract. -/
+theorem c_{n}_abort (e : HaleTrace.Env)
+    (ok : HaleWasm.Trace.Canonical 128 e wrapper_{n}.tree 0 (fun _ => 8))
+    (halt : (wrapper_{n}.tree.run 128 e 0 fun _ => 8).2 = .halt) :
+    HaleTrace.Stops ⟨{key}⟩
+      (HaleTrace.spec wrapper_{n}.rt 0 ⟨{retired},{marker},{key},{key}⟩ e)
+      (wrapper_{n}.tree.run 128 e 0 fun _ => 8).1 := by
+  have accepted := c_{n}_runs e ok
+  rw [halt] at accepted
+  exact HaleTrace.run_aborts _ rfl accepted"
         )
         .unwrap();
         entries.push(json!({
@@ -77,7 +89,9 @@ theorem c_{n}_serves (e : HaleTrace.Env)
             "evidence":"instruction-semantics", "subject":subject, "key":key,
             "receiver_local":0, "retired_offset":retired, "marker_offset":marker,
             "runtime":{"symbol":"lotus_bus_dispatch_keyed_fallible_flat",
-                "theorem":format!("c_{n}_serves"), "execution":format!("c_{n}_runs")},
+                "theorem":format!("c_{n}_serves"), "execution":format!("c_{n}_runs"),
+                "abort":format!("c_{n}_abort")},
+            "abort_requires":"held receiver, marker represents the ledger, external deliveries bounded only by the supplied dispatch contract",
             "requires":"validated module, defined accesses, private shadow stack with 4096 bytes of headroom, stable subject data and local route, correct queue and serializer, keyed local dispatch contract, canonical Boolean reads, live serialized receiver, stable marker, successful arena calls, preserved shadow stack pointer and private frame inaccessible to callees unless passed"
         }));
         bindings.push(json!({

@@ -74,6 +74,10 @@ fn handler(source: &str, tag: &str, changed: bool) {
     assert_eq!(entry["key"], key);
     assert_eq!(entry["runtime"]["execution"], "c_0_runs");
     assert_eq!(entry["runtime"]["theorem"], "c_0_serves");
+    assert_eq!(entry["runtime"]["abort"], "c_0_abort");
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proof.contains("theorem c_0_abort "));
+    assert!(proof.contains("HaleTrace.Stops"));
     if changed || source == "retry.hl" {
         return;
     }
