@@ -573,6 +573,12 @@ byte, and the runtime routines the method calls leave them alone. Edit `self.act
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 
+The statement begins with the width of a pointer, `.eight` on both of
+those targets, and the entry repeats it as `pointer_bytes`. The proof
+behind it also holds at `.four`, for a target with 32-bit addresses,
+where a record's address is four bytes of the receiver and a state
+word is still eight.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The

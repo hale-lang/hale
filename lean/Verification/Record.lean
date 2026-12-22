@@ -62,6 +62,11 @@ def Pointer.bytes : Pointer → Nat
 /-- The pointer at an address: the low bytes of the word there. -/
 def Mem.pointer (m : Mem) (p : Pointer) (a : W) : W := m.word a &&& mask p.bytes
 
+/-- An eight-byte pointer is the word. -/
+theorem Mem.pointer_eight (m : Mem) (a : W) : m.pointer .eight a = m.word a := by
+  have hm : mask 8 = BitVec.allOnes 64 := by decide
+  rw [Mem.pointer, Pointer.bytes, hm, BitVec.and_allOnes]
+
 /-- Two eight-byte words that share no byte. -/
 def apartW (a b : W) : Prop := 8 ≤ b - a ∧ 8 ≤ a - b
 

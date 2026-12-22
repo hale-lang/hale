@@ -327,6 +327,9 @@ example (m : Mem) (a v : W) : (m.write a 8 v).word (a + 8) = m.word (a + 8) :=
 example (m : Mem) (a v : W) : (m.write a 8 v).pointer .four (a - 4) = m.pointer .four (a - 4) :=
   Mem.pointer_write_apart m .four v ⟨by bv_omega, by simp only [Pointer.bytes]; bv_omega⟩
 example : ¬ apartP .eight (4096 : W) 4092 := by decide
+-- At eight bytes the pointer is the word, and apart means what it did.
+example (m : Mem) (a : W) : m.pointer .eight a = m.word a := Mem.pointer_eight m a
+example (a q : W) : apartP .eight a q ↔ apartW a q := Iff.rfl
 example : apartP .four (4096 : W) 4092 := by decide
 
 /-! State in the receiver's own words beside a record: a count at 24
