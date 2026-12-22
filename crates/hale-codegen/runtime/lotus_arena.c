@@ -15852,15 +15852,18 @@ static lotus_rv_slot *lotus_rv_at(int64_t id) {
     return (s->state && s->gen == (id >> 20)) ? s : NULL;
 }
 
-static void lotus_rv_close_wake(lotus_rv_slot *s) {
-    if (s->fds[0] >= 0) { close(s->fds[0]); close(s->fds[1]); }
-    s->fds[0] = s->fds[1] = -1;
-}
-
+/* A freed slot keeps its wake for the next call (GH #2534: a pipe a call
+ * cost seven system calls, a sixth of an inline call), emptied of a byte
+ * an answer or a stray failure post left in it. A wake its caller took
+ * away when it left (`lotus_rv_leave_locked`) is closed by that caller,
+ * and the slot makes a new one when it is next taken. */
 static void lotus_rv_release(lotus_rv_slot *s) {
     free(s->text);
     s->text = NULL;
-    lotus_rv_close_wake(s);
+    if (s->fds[0] >= 0) {
+        char buf[64];
+        while (read(s->fds[0], buf, sizeof buf) > 0) {}
+    }
     s->state = 0;
     g_rv_free[g_rv_nfree++] = (int64_t)(s - g_rv);
 }
@@ -15879,8 +15882,7 @@ static int lotus_rv_late(const lotus_rv_slot *s) {
 /* A slot for one call, its time `timeout_ns` (0: none) counted from now;
  * 0 when there is none to be had (the table is full, or no pipe), and the
  * call is then refused before it is handed over. */
-int64_t lotus_rv_open(int64_t timeout_ns) {
-    int fds[2];
+static int lotus_rv_new_wake(int fds[2]) {
     if (pipe(fds) != 0) return 0;
     for (int k = 0; k < 2; k++) {
 #ifdef FD_CLOEXEC
@@ -15888,6 +15890,11 @@ int64_t lotus_rv_open(int64_t timeout_ns) {
 #endif
         fcntl(fds[k], F_SETFL, fcntl(fds[k], F_GETFL) | O_NONBLOCK);
     }
+    return 1;
+}
+
+int64_t lotus_rv_open(int64_t timeout_ns) {
+    int fds[2] = { -1, -1 };
     pthread_mutex_lock(&g_rv_lock);
     if (g_rv_nfree == 0) {
         int64_t n = g_rv_cap ? g_rv_cap * 2 : 64;
@@ -15897,8 +15904,6 @@ int64_t lotus_rv_open(int64_t timeout_ns) {
         if (f) g_rv_free = f;
         if (!t || !f) {
             pthread_mutex_unlock(&g_rv_lock);
-            close(fds[0]);
-            close(fds[1]);
             return 0;
         }
         for (int64_t i = n - 1; i >= g_rv_cap; i--) {
@@ -15910,6 +15915,15 @@ int64_t lotus_rv_open(int64_t timeout_ns) {
     }
     int64_t i = g_rv_free[--g_rv_nfree];
     lotus_rv_slot *s = &g_rv[i];
+    /* the wake the slot kept from its last call, or a new one */
+    if (s->fds[0] >= 0) {
+        fds[0] = s->fds[0];
+        fds[1] = s->fds[1];
+    } else if (!lotus_rv_new_wake(fds)) {
+        g_rv_free[g_rv_nfree++] = i;
+        pthread_mutex_unlock(&g_rv_lock);
+        return 0;
+    }
     s->state = LOTUS_RV_WAITING;
     s->started = s->answered = s->caller_left = 0;
     s->deadline = timeout_ns > 0 ? lotus_now_mono_ns() + timeout_ns : 0;
