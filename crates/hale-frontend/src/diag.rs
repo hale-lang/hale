@@ -224,6 +224,10 @@ pub fn render_diag_json(
             format!(",\"related\":[{}]", entries.join(","))
         }
     };
+    let mut related = related;
+    if let Some(p) = d.proof.as_deref() {
+        related.push_str(&format!(",\"proof\":{}", hale_types::proof::diagnostic::json(p)));
+    }
     render_json_record(
         &file,
         line,
