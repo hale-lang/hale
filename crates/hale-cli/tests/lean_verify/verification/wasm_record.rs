@@ -81,17 +81,30 @@ fn wasm_record_methods_follow_four_byte_sibling_pointers() {
     let mut bytes = fs::read(&path).unwrap();
     // Redirect both reads of active to backup, keeping the Wasm types
     // and instruction widths. Both records have the very same shape.
-    let pattern = [0x28, 2, 4, 0x22, 4, 0x29, 3, 0];
+    // The inlined copies in the caller use different result locals.
+    // Restrict the edit to the two loads feeding local 5 of the method.
     let positions = bytes
-        .windows(pattern.len())
+        .windows(10)
         .enumerate()
-        .filter_map(|(i, w)| (w == pattern).then_some(i))
+        .filter_map(|(i, w)| {
+            matches!(w, [0x28, 2, 4, 0x22, 4, 0x29, 3, 0, 0x21 | 0x22, 5]).then_some(i)
+        })
         .collect::<Vec<_>>();
     assert_eq!(positions.len(), 2);
     for i in positions {
         bytes[i + 2] = 8;
     }
-    fs::write(path, bytes).unwrap();
+    fs::write(&path, bytes).unwrap();
+    if let Ok(status) = std::process::Command::new("node")
+        .args([
+            "-e",
+            "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))",
+        ])
+        .arg(&path)
+        .status()
+    {
+        assert!(status.success());
+    }
     let (code, out, err) = prove(&dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(
