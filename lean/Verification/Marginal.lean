@@ -243,7 +243,40 @@ theorem consistent (cam : Orthographic.Certified c d spec cap) (model : Rendered
 def shared (d : Sweep k) (f : Nat) : Population (List Nat) :=
   ⟨product d.population (f * d.draws), present _ _⟩
 
+/-- Substitution at the same successful line-output interface.
+    Invalid tapes are outside both command domains. A failing host
+    operation would need a separate effect trace. -/
+structure Agreement {m : Nat} (a : Sweep k) (b : Sweep m) : Prop where
+  lines : a.prefixLines = b.prefixLines
+  order : a.rows = b.rows
+  requests : a.draws = b.draws
+  domain : a.domain = b.domain
+  accepted : ∀ t, a.valid t ↔ b.valid t
+  output : ∀ t, a.valid t → a.output t = b.output t
+
+theorem compare {m j : Nat} {b : Sweep m} {reference : Body m}
+    (left : Orthographic.Certified c d spec cap)
+    (right : Orthographic.Certified c b reference j)
+    (prefixEq : d.prefixLines = b.prefixLines) (count : d.draws = b.draws) : Agreement d b := by
+  have order : d.rows = b.rows := by
+    unfold Sweep.rows
+    rw [← left.layout.1, right.layout.1]
+  have dom := left.layout.2.2.2.1.symm.trans right.layout.2.2.2.1
+  have accepted : ∀ t, d.valid t ↔ b.valid t := by
+    intro t
+    unfold Sweep.valid
+    rw [order, count, dom]
+  refine ⟨prefixEq, order, count, dom, accepted, ?_⟩
+  intro t ok
+  have a := left.output t ok
+  have h := right.output t ((accepted t).mp ok)
+  rw [prefixEq] at a
+  exact Option.some.inj (a.trans h.symm)
+
 structure Transfer (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
+  substitute : ∀ {m j : Nat} {b : Sweep m} {reference : Body m},
+    Orthographic.Certified c b reference j → d.prefixLines = b.prefixLines →
+    d.draws = b.draws → Agreement d b
   witness : ∀ f, Law d f (shared d f) (fun xs _ => xs)
   output : ∀ {γ : Type} {pop : Population γ} {g}, Law d 1 pop g →
     ∀ s ∈ pop.values, c.matches d.prefixLines (g s) (some (d.output (g s)))
@@ -261,7 +294,7 @@ structure Transfer (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
 
 theorem certified (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec) :
     Transfer c d spec := by
-  refine ⟨fun _ _ _ => identity _ _, ?_, ?_, ?_, ?_, squared cam model, consistent cam model⟩
+  refine ⟨compare cam, fun _ _ _ => identity _ _, ?_, ?_, ?_, ?_, squared cam model, consistent cam model⟩
   · intro γ pop g law s hs
     exact cam.output _ (supported_tape law hs)
   · intro γ pop g f law pos p hp

@@ -2224,6 +2224,14 @@ absolute tolerance. The aggregate squared error bound and convergence
 of expected absolute error at vanishing tolerance apply to that
 joint population.
 
+The `substitute` field compares two commands certified independently
+against one explicit camera. Require equal headers and draws per pixel.
+Then the coordinate order, requested bound, valid tape set and ordered
+outputs over every valid tape agree. Two commands can have the same
+refinement and range claims while printing different headers. This
+relation requires the separate camera proofs and interface equalities.
+Host failures and byte encodings remain outside the relation.
+
 The host theorem is conditional. A fixed finite seed space may
 fail the multiplicity test even for one frame. For a nontrivial
 draw domain it cannot cover all finite tape lengths. The limit

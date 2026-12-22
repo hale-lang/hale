@@ -284,6 +284,46 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
 }
 
 #[test]
+fn camera_substitution_keeps_the_line_and_draw_interface_explicit() {
+    let src = fs::read_to_string(repo().join("tests/lean/verification/rays.hl")).unwrap();
+    let dir = scratch("camera-agreement");
+    let first = emit(&dir, &src, true, true);
+    let original = &first["sampling"][0]["output"];
+    let changed = src.replace(
+        "return total + intensity(x, y, draw);",
+        "return intensity(x, y, draw) + total;",
+    );
+    assert_ne!(src, changed);
+    let alternate = emit(&dir, &changed, true, true);
+    let other = &alternate["sampling"][0]["output"];
+    assert_eq!(
+        other["visibility"]["scene"],
+        original["visibility"]["scene"]
+    );
+    assert_eq!(other["prefix_lines"], original["prefix_lines"]);
+    assert_eq!(other["draws"], original["draws"]);
+    replay(&dir);
+    // Both claims and the inferred scene also hold for a different
+    // header or number of draws. The agreement theorem needs more.
+    for (variant, field) in [
+        (
+            changed.replace("println(1020);", "println(1021);"),
+            "prefix_lines",
+        ),
+        (changed.replace("for i in 0..4", "for i in 0..3"), "draws"),
+    ] {
+        let m = emit(&dir, &variant, true, true);
+        let output = &m["sampling"][0]["output"];
+        assert_eq!(
+            output["visibility"]["scene"],
+            original["visibility"]["scene"]
+        );
+        assert_ne!(output[field], original[field]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn negative_contributions_and_a_nonleading_running_total() {
     let dir = scratch("signed-readings");
     let m = emit(&dir, RESERVE, true, true);
