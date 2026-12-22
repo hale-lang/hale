@@ -630,10 +630,22 @@ impl CallWalk {
             | TopDecl::RingLayout(_)
             | TopDecl::Target(_)
             | TopDecl::Role(_)
-            | TopDecl::Principal(_)
-            | TopDecl::Claims(_)
-            | TopDecl::Constitution(_) => {}
+            | TopDecl::Principal(_) => {}
+            TopDecl::Claims(c) => self.claims(&c.entries),
+            TopDecl::Constitution(c) => self.claims(&c.entries),
         }
+    }
+
+    // Formula calls have syntax sites. Their paths cannot exercise a
+    // lowering arm, so only the count contributes to this walk.
+    fn claims(&mut self, entries: &[ClaimDecl]) {
+        let mut proof = CallWalk::default();
+        for entry in entries {
+            if let ClaimForm::Proof { formula: Some(e), .. } = &entry.form {
+                proof.expr(e);
+            }
+        }
+        self.calls += proof.calls;
     }
 
     fn locus(&mut self, l: &LocusDecl) {
@@ -728,7 +740,8 @@ impl CallWalk {
             // a seam's one expression, its head (`hale_syntax::sites` walks
             // the same): its hops are `self.` paths, no calls
             LocusMember::Seam(sd) => self.expr(&sd.head),
-            LocusMember::Placement(_) | LocusMember::Topology(_) | LocusMember::Claims(_) => {}
+            LocusMember::Placement(_) | LocusMember::Topology(_) => {}
+            LocusMember::Claims(c) => self.claims(&c.entries),
         }
     }
 
@@ -1277,6 +1290,19 @@ fn the_scrape_and_the_walk_are_not_vacuous() {
         ]
     );
     assert_eq!(w.calls, site_calls(&p));
+}
+
+#[test]
+fn proof_calls_count_as_sites_without_covering_dispatch() {
+    let p = hale_syntax::parse_source(
+        "fn f() -> Int { return 1; }\ngroup g = { f };\n\
+         claims { same: require ensures(all g, result == std::str::len(\"x\")); }\n",
+    )
+    .unwrap();
+    let w = CallWalk::program(&p);
+    assert_eq!(w.calls, 1);
+    assert_eq!(w.calls, site_calls(&p));
+    assert!(w.found.is_empty());
 }
 
 /// Write the harvested programs of the shadow set out as files, one per

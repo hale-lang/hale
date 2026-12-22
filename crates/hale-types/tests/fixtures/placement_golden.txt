@@ -1058,6 +1058,13 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.w	Worker	main	default
 
+== crates/hale-cli/tests/lean_verify/verification.rs#d6e2f058
+root	Console
+row	Console@literal1	Console	main	default
+-- Console@literal1.gauge	Gauge
+row	~	Gauge	main	default
+row	~.probe	Meter	main	inherited
+
 == crates/hale-cli/tests/lean_verify.rs#b7697a6d
 root	App
 row	App@literal1	App	main	default
