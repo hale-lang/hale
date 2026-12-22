@@ -27,7 +27,7 @@ impl<'a> Sites<'a> {
     // Canonical names are the same post-merge symbols used to key
     // declarations. Dropping a qualifier loses imported overrides and
     // can also attach them to an unrelated local locus of the same name.
-    fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
+    pub(super) fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
         Self::resolve_with(self.renames, path)
     }
 

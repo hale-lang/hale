@@ -3227,6 +3227,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let mut has_refinement = false;
+    let mut structural_definitions = String::new();
     let mut expanded_rows = None;
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
@@ -3256,7 +3257,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
-                    let (statement, proof) = replay::statement(&evidence);
+                    let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
                         provenance: row.provenance.clone(), runs: None });
@@ -3770,6 +3771,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
     for (i, t) in theorems.iter().enumerate() {
