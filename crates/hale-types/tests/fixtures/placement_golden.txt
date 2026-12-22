@@ -8693,6 +8693,27 @@ row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 
+== tests/hale/api/intra_process_address_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.a	Front	pool:edge	entry	off owner
+row	App@literal1.admin	Store	pool:db	entry	off owner
+row	App@literal1.b	Front	pool:edge	entry	off owner
+row	App@literal1.live	Store	pool:db	entry	off owner
+dynamic	Request	on pool:edge	in the seed
+-- App@literal1.admin_api	__StdApiExposure
+row	~	__StdApiExposure	pool:db	entry	off owner
+row	~.bearer	__StdApiNoBearer	pool:db	inherited
+row	~.entries	__StdApiRpcEntries	pool:db	inherited
+row	~.expiring	__StdApiNoExpiry	pool:db	inherited
+row	~.revised	__StdApiNoRevision	pool:db	inherited
+row	~.roles	__StdApiNoRoles	pool:db	inherited
+row	~.rows	__RpcSurface_2	pool:db	inherited
+row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
+shared	App@literal1.live_api	__StdApiExposure #f57eacac
+
 == tests/hale/api/intra_process_deadline_test.hl
 root	App
 domain	pool:db	async_io
@@ -8785,15 +8806,7 @@ domain	pool:db	async_io
 domain	pool:edge	async_io
 row	App@literal1	App	main	default
 row	App@literal1.store	Store	pool:db	entry	off owner
--- App@literal1.api	__StdApiExposure
-row	~	__StdApiExposure	pool:db	entry	off owner
-row	~.bearer	__StdApiNoBearer	pool:db	inherited
-row	~.entries	__StdApiRpcEntries	pool:db	inherited
-row	~.expiring	__StdApiNoExpiry	pool:db	inherited
-row	~.revised	__StdApiNoRevision	pool:db	inherited
-row	~.roles	__StdApiNoRoles	pool:db	inherited
-row	~.rows	__RpcSurface_1	pool:db	inherited
-row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
+shared	App@literal1.api	__StdApiExposure #f57eacac
 shared	App@literal1.asker	Asker #43ea0aa1
 shared	App@literal1.db	__ApiClient_Stored #389c4415
 
@@ -19911,6 +19924,16 @@ row	~.t	Table	pool:io	inherited
 == shared __ApiClient_Stored #389c4415
 row	~	__ApiClient_Stored	main	default
 row	~.__transport	__StdApiIntraClient	main	inherited
+
+== shared __StdApiExposure #f57eacac
+row	~	__StdApiExposure	pool:db	entry	off owner
+row	~.bearer	__StdApiNoBearer	pool:db	inherited
+row	~.entries	__StdApiRpcEntries	pool:db	inherited
+row	~.expiring	__StdApiNoExpiry	pool:db	inherited
+row	~.revised	__StdApiNoRevision	pool:db	inherited
+row	~.roles	__StdApiNoRoles	pool:db	inherited
+row	~.rows	__RpcSurface_1	pool:db	inherited
+row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
 
 == shared __StdApiHttpListener #80abdd5b
 row	~	__StdApiHttpListener	pool:__api_http	entry	off owner

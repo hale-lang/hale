@@ -783,6 +783,7 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "api", "ServerError"], "__StdApiServerError"),
     (&["std", "api", "Lost"], "__StdApiLost"),
     (&["std", "api", "Done"], "__StdApiDone"),
+    (&["std", "api", "Address"], "__StdApiAddress"),
     (&["std", "api", "Failure"], "__StdApiFailure"),
     (&["std", "api", "ClientPrincipals"], "__StdApiClientPrincipals"),
     (&["std", "api", "NoPrincipals"], "__StdApiNoPrincipals"),

@@ -1,0 +1,78 @@
+// GH #2534: a client is handed the exposure it asks, as an address. The
+// program serves one surface twice, `live` and `admin`, each over its own
+// store; a front is given one of them by its exposure param, and hands the
+// address on to the request it builds. Each asks the exposure it was given.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    params { tag: Int = 0; }
+    fn run_one(w: Work) -> Answer { return Answer { value: w.key + self.tag }; }
+}
+api Stored { rpc Store::run_one; }
+
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: self.at, timeout: 5s },
+        );
+    }
+    fn ask(k: Int) -> Int {
+        return match self.db.store_run_one(Work { key: k }) {
+            StoredStoreRunOneOutcome::Result(a) -> a.value,
+            _ -> -1,
+        };
+    }
+}
+
+locus Front {
+    params {
+        at: api::Address = api::Address { };
+        want: Int = 0;
+    }
+    run() {
+        let r = Request { at: self.at };
+        std::test::assert_eq_int(
+            r.ask(1),
+            self.want,
+            "the request asks the exposure its front was given",
+        );
+    }
+}
+
+main locus App {
+    params {
+        live: Store = Store { tag: 100 };
+        admin: Store = Store { tag: 200 };
+        live_api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "live",
+            receivers: { Store: self.live },
+            bound: 8,
+            on_full: wait
+        );
+        admin_api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "admin",
+            receivers: { Store: self.admin },
+            bound: 8,
+            on_full: wait
+        );
+        a: Front = Front { at: self.live_api, want: 101 };
+        b: Front = Front { at: self.admin_api, want: 201 };
+    }
+    placement {
+        live: cooperative(pool = db) where async_io;
+        admin: cooperative(pool = db) where async_io;
+        a: cooperative(pool = edge) where async_io;
+        b: cooperative(pool = edge) where async_io;
+    }
+    run() { std::time::sleep(1s); }
+}
+
+fn main() { App { }; }

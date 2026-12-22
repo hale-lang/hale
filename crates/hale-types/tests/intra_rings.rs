@@ -313,6 +313,153 @@ fn a_classic_pool_asking_its_own_pool_runs_inline() {
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
 
+/// An address a client asks by is followed through the literals that hand
+/// it on, to the exposures it may be: the check sees the calls through it
+/// as through a name, and refuses one it cannot follow.
+#[test]
+fn an_address_is_followed_to_its_exposures() {
+    // two receivers on classic pools ask each other through addresses
+    let ring = r#"
+        type Work { key: Int; }
+        type Answer { value: Int; }
+        locus Orders {
+            params {
+                at: api::Address = api::Address { };
+                stock: api::Client = api::client(Stocked, intra_process::Client { exposure: self.at });
+            }
+            fn place(w: Work) -> Answer {
+                return match self.stock.stock_count(w) { StockedStockCountOutcome::Result(a) -> a, _ -> Answer { value: 0 } };
+            }
+        }
+        locus Stock {
+            params {
+                at: api::Address = api::Address { };
+                orders: api::Client = api::client(Ordered, intra_process::Client { exposure: self.at });
+            }
+            fn count(w: Work) -> Answer {
+                return match self.orders.orders_place(w) { OrderedOrdersPlaceOutcome::Result(a) -> a, _ -> Answer { value: 0 } };
+            }
+        }
+        api Ordered { rpc Orders::place; }
+        api Stocked { rpc Stock::count; }
+        locus OrderDesk {
+            params {
+                orders: Orders = Orders { at: self.at };
+                at: api::Address = api::Address { };
+                api: api::Exposure = api::serve(Ordered, intra_process::Rpc { }, as: "orders", bound: 8, on_full: wait);
+            }
+        }
+        locus StockDesk {
+            params {
+                stock: Stock = Stock { at: self.at };
+                at: api::Address = api::Address { };
+                api: api::Exposure = api::serve(Stocked, intra_process::Rpc { }, as: "stock", bound: 8, on_full: wait);
+            }
+        }
+        main locus App {
+            params {
+                o: OrderDesk = OrderDesk { at: self.s.api };
+                s: StockDesk = StockDesk { at: self.o.api };
+            }
+            placement { o: cooperative(pool = a); s: cooperative(pool = b); }
+        }
+        fn main() { App { }; }
+    "#;
+    let ds = diags_for(ring);
+    let r = rings(&ds);
+    assert_eq!(r.len(), 1, "a ring through addresses is a ring: {ds:?}");
+    // one it cannot follow: a value chosen as the program runs
+    let src = format!(
+        r#"{SURFACE}
+        locus Asker {{
+            params {{
+                at: api::Address = api::Address {{ }};
+                db: api::Client = api::client(Stored, intra_process::Client {{ exposure: self.at }});
+            }}
+            fn pick() -> std::api::Address {{ return std::api::Address {{ name: "stored" }}; }}
+            run() {{ let r = Asker {{ at: self.pick() }}; }}
+        }}
+        main locus App {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+                a: Asker = Asker {{ at: self.api }};
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&src);
+    assert!(
+        ds.iter().any(|m| m.contains("client `db`: `Asker.at` is given an address the check cannot follow")),
+        "{ds:?}"
+    );
+    // (#2581 review) a literal in a free fn is one of them: an address it
+    // takes as an argument is one the check cannot follow
+    let free = src.replace("run() {{ let r = Asker {{ at: self.pick() }}; }}", "").replace(
+        "fn main() { App { }; }",
+        "fn ask_at(a: std::api::Address) { let r = Asker { at: a }; }\n        fn main() { App { }; }",
+    );
+    let free = free.replace("run() { let r = Asker { at: self.pick() }; }", "");
+    let ds = diags_for(&free);
+    assert!(
+        ds.iter().any(|m| m.contains("client `db`: `Asker.at` is given an address the check cannot follow")),
+        "a free fn's literal: {ds:?}"
+    );
+    // (#2581 review) a construction that leaves the address out, or hands
+    // its own empty one on, names no exposure, whatever another gives
+    let empty = src
+        .replace("run() { let r = Asker { at: self.pick() }; }", "run() { let r = Asker { at: self.at }; }")
+        .replace("a: Asker = Asker { at: self.api };", "a: Asker = Asker { }; b: Asker = Asker { at: self.api };");
+    let ds = diags_for(&empty);
+    assert!(
+        ds.iter().any(|m| m.contains("`App` builds `Asker` without `at`, and its default names no exposure")),
+        "an omitted address: {ds:?}"
+    );
+    // (#2581 review) an address is not written after its literal gives it
+    let write = src.replace(
+        "run() {{ let r = Asker {{ at: self.pick() }}; }}",
+        "",
+    ).replace("run() { let r = Asker { at: self.pick() }; }", "run() { self.at = self.pick(); }");
+    let ds = diags_for(&write);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address: it is given in the literal that builds `Asker`")), "{ds:?}");
+    // (#2581 review) nor by the locus that holds it, through the child
+    let through = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "a: Asker = Asker { at: self.api };\n            }",
+        "a: Asker = Asker { at: self.api };\n            }\n            run() { self.a.at = std::api::Address { name: \"stored\" }; self.a.at.name = \"stored\"; }",
+    );
+    let ds = diags_for(&through);
+    assert_eq!(ds.iter().filter(|m| m.contains("`Asker.at` is an address")).count(), 2, "{ds:?}");
+    // (#2581 review) nor through a local handle to the locus
+    let local = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "a: Asker = Asker { at: self.api };\n            }",
+        "a: Asker = Asker { at: self.api };\n            }\n            run() { let f = Asker { at: self.api }; f.at = std::api::Address { name: \"stored\" }; }",
+    );
+    let ds = diags_for(&local);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "a local handle: {ds:?}");
+    // (#2581 review) nor through an alias, nor in a free fn; and a field
+    // of another type called `at` is no address
+    let alias = local.replace("f.at = std::api::Address", "let other = f; other.at = std::api::Address");
+    let ds = diags_for(&alias);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "an alias: {ds:?}");
+    let free = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "fn main() { App { }; }",
+        "fn redirect(f: Asker) { f.at = std::api::Address { name: \"stored\" }; }\n        fn main() { App { }; }",
+    );
+    let ds = diags_for(&free);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "a free fn: {ds:?}");
+    let unrelated = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "fn main() { App { }; }",
+        "type Point { at: Int; }\n        fn moved() { let mut p = Point { at: 0 }; p.at = 1; }\n        fn main() { App { }; }",
+    );
+    let ds = diags_for(&unrelated);
+    assert!(!ds.iter().any(|m| m.contains("is an address")), "a record's field called `at`: {ds:?}");
+    // (#2581 review) a type of the program's own called `Address` is no address
+    let own = "type Address { unit: Int; }\nmain locus App {\n    params { home: Address = Address { unit: 1 }; }\n    run() { self.home = Address { unit: 2 }; }\n}\nfn main() { App { }; }\n";
+    let ds = diags_for(own);
+    assert!(!ds.iter().any(|m| m.contains("is an address")), "{ds:?}");
+}
+
 /// An in-process exposure is found by its name, which its serve site
 /// writes, so a holder built twice would be two exposures of one name, each
 /// taking the other's calls (it checked, and a call went unanswered).
