@@ -8329,6 +8329,15 @@ dynamic	C	on main	in the seed
 row	Parent@main1	Parent	main	default
 dynamic	Child	on main	in the seed
 
+== crates/hale-types/tests/reserved_locus_members.rs#5a6d29f4
+row	Room@main1	Room	main	default
+
+== crates/hale-types/tests/reserved_locus_members.rs#f01ba5b5
+row	Box@main1	Box	main	default
+
+== crates/hale-types/tests/reserved_locus_members.rs#2d1e4c2d
+row	Pool_Int@main1	Pool_Int	main	default
+
 == crates/hale-types/tests/sealability_survey.rs#4bbb095f
 root	App
 row	App@literal1	App	main	default
@@ -8800,6 +8809,19 @@ row	App@literal1.store	Store	pool:db	entry	off owner
 shared	App@literal1.api	__StdApiExposure #f57eacac
 shared	App@literal1.asker	Asker #43ea0aa1
 shared	App@literal1.db	__ApiClient_Stored #389c4415
+
+== tests/hale/api/intra_process_seam_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+-- App@literal1.front	Front
+row	~	Front	main	default
+row	~.db	__ApiClient_Stored	main	inherited
+row	~.db.__transport	__StdApiIntraClient	main	inherited
+row	~.hurried	__ApiClient_Stored	main	inherited
+row	~.hurried.__transport	__StdApiIntraClient	main	inherited
+row	~.reply	Reply	main	inherited
+shared	App@literal1.server	Server #b6b50467
 
 == tests/hale/api/intra_process_test.hl
 root	App

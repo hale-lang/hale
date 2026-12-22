@@ -720,6 +720,10 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         Ok(v) => v,
         Err(code) => return code,
     };
+    let artifact = match lean_flag("--lean-artifact") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
     if lean_dir.is_some() || lean_check_dir.is_some() || check_lean_dir.is_some() {
         // As the topology artifact: a program that does not typecheck has
         // no model to state, and a theorem about one would be a theorem
@@ -767,7 +771,7 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             },
             Err(code) => return code,
         };
-        let em = match super::lean::emit(snap, target, super::lean::LeanOptions { derive, runs_budget }) {
+        let em = match super::lean::emit(snap, target, super::lean::LeanOptions { derive, runs_budget, artifact: artifact.as_deref().map(Path::new) }) {
             Ok(em) => em,
             Err(msg) => {
                 eprintln!("{}", msg);
@@ -779,10 +783,14 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 eprintln!("{}", msg);
                 return 2;
             }
+            let label = if em.idempotency.is_some() { "claim " } else { "" };
             println!(
-                "wrote the Lean package to {}: {} theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
+                "wrote the Lean package to {}: {} {label}theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
                 dir, em.theorems, em.not_emitted
             );
+            if artifact.is_some() {
+                println!("Artifact.lean contains candidate byte proofs. --check-lean checks them against the supplied module.");
+            }
             match &em.derivation {
                 super::lean::Derivation::Off => {}
                 super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
@@ -805,6 +813,9 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                     }
                 }
             }
+            if let Some(summary) = &em.idempotency {
+                println!("Emitted model results for {summary}. Use `--check-lean` to check their roots.");
+            }
         }
         if let Some(dir) = &lean_check_dir {
             match super::lean::check_emission(&em, Path::new(dir)) {
@@ -826,19 +837,14 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         // The package is checked AS THIS PROGRAM'S: its identities must be
         // the program's now, or its proofs are about something else.
         if let Some(dir) = &check_lean_dir {
-            // Graph identities omit bodies and external bytes. For these
-            // packages also compare every file with a fresh emission.
-            if super::lean::needs_replay(&em, Path::new(dir)) {
-                if let Err(problems) = super::lean::check_emission(&em, Path::new(dir)) {
-                    eprintln!("--check-lean: stale proof inputs. Repeat the original Lean flags and regenerate the package. {}", problems.join(", "));
-                    return 1;
-                }
-            }
-            let code = super::lean::check_lean(Path::new(dir), &em.identities, target);
+            let code = super::lean::check_lean(Path::new(dir), &em, target);
             if code != 0 {
                 return code;
             }
         }
+    } else if artifact.is_some() {
+        eprintln!("--lean-artifact requires --lean, --lean-check or --check-lean");
+        return 2;
     }
     // GH #1835 (slice 1): the requirements artifact, beside the topology
     // artifact and refused as it is: what a program that does not

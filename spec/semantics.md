@@ -5179,6 +5179,28 @@ refused (its method is not known statically), and so is a hop on a child
 that `placement` puts on another pool than the seam's (a seam is one
 tower; the bus crosses pools).
 
+A hop may be a method of a **client** (`self.db.store_balance`, an
+`api::Client` param, spec/api.md § Calling a surface), and what the call
+ends in is a set the next hop routes: the row's answer, its handler's error,
+`std::api::Refusal`, `std::api::ServerError` and `std::api::Lost` (`{ why }`),
+and `std::api::Done` for a row that answers nothing. The client runs on the
+seam's thread, so a seam reaches work on another pool through it, checked
+end to end. A row whose answer and handler error are one type is refused
+there ("\`self.db.store_run_one\` ends in \`Answer\` two ways (its answer and
+its handler error), so a seam cannot tell them apart; give the error a type
+of its own, or \`match\` the outcome").
+
+```hale,fragment
+locus Front {
+    params {
+        db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 2s });
+        reply: Reply = Reply { };   // answer(a: Answer), nope(n: Nope), refused(r: std::api::Refusal),
+                                    // server_error(e: std::api::ServerError), lost(l: std::api::Lost)
+    }
+    seam ask(w: Work) -> Int { w -> self.db.store_run_one -> self.reply; }
+}
+```
+
 **Coverage** is one check applied at every boundary, both ways. At a locus
 hop, every member of the incoming set (a type that is no set is a set of
 one) has exactly one eater: a method whose parameter is the member or a set

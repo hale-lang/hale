@@ -4434,7 +4434,7 @@ pub fn derive_application_model_over(
     prov.records = records;
     let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
-            proof_bodies: crate::proof::derive(&programs, &publication_spans, inputs.typed_bodies),
+            proof_bodies: crate::proof::derive(&programs, &bundle.import_renames, &publication_spans, inputs.typed_bodies),
             dispatch_plan,
             stdlib_absorption,
             constructions,
@@ -4453,6 +4453,11 @@ pub fn derive_application_model_over(
         capabilities,
         provenance: prov,
     };
+    // Use the same declaration sites as the transition reader. A
+    // display spelling is never a join key for method evidence.
+    crate::proof::method::derive(&programs, &mut model.analyses.proof_bodies, |id| {
+        site_of(id).and_then(|s| fn_of_site.get(&s).copied())
+    });
     // F.69 (LN4; F.41's second phase): the transition each step is,
     // read off the model's own relations.
     {

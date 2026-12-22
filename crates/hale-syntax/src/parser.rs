@@ -3029,7 +3029,7 @@ impl Parser {
         let pred_tok = self.peek_token().clone();
         if matches!(&pred_tok.kind, TokenKind::Ident(s) if matches!(s.as_str(),
             "ensures" | "invariant" | "preserves" | "exactly_once" | "equivalent" | "noninterference" |
-            "constant_time" | "linearizable" | "theorem" | "terminates" | "deadlock_free" | "step_bound" | "deadline")) {
+            "constant_time" | "linearizable" | "refines" | "theorem" | "terminates" | "deadlock_free" | "step_bound" | "deadline")) {
             return self.parse_proof_requirement();
         }
         // F.69 (LN4): `require always(P) [invariant Q]`.

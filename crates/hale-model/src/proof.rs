@@ -24,6 +24,8 @@ pub enum Predicate {
     Deadline(i64),
     Budget { ns: i64, step: i64, delay: i64 },
     Theorem(String),
+    /// The resolved source name of an ordinary reference definition.
+    Refines(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -100,6 +102,20 @@ impl Body {
     }
 }
 
+/// One complete method step on a signed scalar receiver. Argument slots
+/// follow the receiver fields in the same order for the state and reply.
+#[derive(Clone, Debug)]
+pub struct Method {
+    /// Receiver fields in declaration order.
+    pub fields: Vec<String>,
+    /// Explicit parameters in declaration order.
+    pub arguments: Vec<String>,
+    /// Final state after all assignments, using the state engine's term language.
+    pub after: Vec<Term>,
+    /// The returned word, or None for a unit method.
+    pub reply: Option<Term>,
+}
+
 /// One visible assignment. Inputs are the prior fields followed by parameters.
 #[derive(Clone, Debug)]
 pub struct Write {
@@ -157,8 +173,59 @@ pub struct Ledger {
     pub fields: std::collections::BTreeMap<String, i64>,
 }
 
+/// A closed command with private, stack-resident receivers. Each term
+/// may refer only to earlier slots. A commit appends all fields at once.
+#[derive(Clone, Debug, Default)]
+pub struct Command {
+    /// Canonical name of the command's eager entry locus.
+    pub root: String,
+    /// Locus names in private receiver construction order.
+    pub owners: Vec<String>,
+    /// Initializers and computed values in evaluation order.
+    pub slots: Vec<Term>,
+    /// Final slots in receiver creation order, then field declaration order.
+    pub receivers: Vec<Vec<usize>>,
+    /// Number of modeled method commits before printing.
+    pub commits: usize,
+    /// The print operation selected by the final statement.
+    pub output: Print,
+}
+
+#[derive(Clone, Debug)]
+pub enum Print {
+    Signed(usize),
+    Text { input: String, ops: Vec<TextOp> },
+}
+
+impl Default for Print {
+    fn default() -> Self {
+        Self::Signed(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOp {
+    Trim,
+    Lower,
+    Upper,
+}
+
+impl TextOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Trim => "trim",
+            Self::Lower => "lower",
+            Self::Upper => "upper",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Unary string primitives in evaluation order.
+    pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
+    /// Complete command projection when every statement is supported.
+    pub command: Option<Command>,
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
@@ -168,11 +235,17 @@ pub struct Facts {
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.
     pub states: std::collections::BTreeMap<String, Result<StateMachine, &'static str>>,
+    /// Methods asserting @idempotent, keyed by the model's resolved function id.
+    /// Each projection or refusal concerns only that method.
+    pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type
     /// name cannot distinguish a named type from a primitive.
     pub unsigned: std::collections::BTreeMap<(String, String), u8>,
+    /// Param names and ABI byte widths in physical order. Unknown storage
+    /// ends the prefix that can be reconstructed independently of LLVM.
+    pub layouts: std::collections::BTreeMap<String, Vec<(String, Option<u32>)>>,
 }
 
 impl Predicate {
@@ -193,6 +266,7 @@ impl Predicate {
             ("step_bound", None, Some(n)) if n > 0 => StepBound(n),
             ("deadline", None, Some(n)) if n > 0 => Deadline(n),
             ("theorem", Some(x), None) => Theorem(x.into()),
+            ("refines", Some(x), None) => Refines(x.into()),
             _ => return None,
         })
     }
@@ -218,6 +292,7 @@ impl Predicate {
             StepBound(n) => ("step_bound", None, Some(*n)),
             Deadline(ns) => ("deadline", None, Some(*ns)),
             Theorem(x) => ("theorem", Some(x), None),
+            Refines(x) => ("refines", Some(x), None),
         }
     }
 
