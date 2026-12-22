@@ -281,7 +281,9 @@ crates/hale-codegen/tests/alloc_model_rss.rs#8 ab0172f37674278b
 crates/hale-codegen/tests/alloc_model_rss.rs#9 1e65de34fbcc351c
 crates/hale-codegen/tests/api_error_classes.rs#0 c53dc4838dd71cb7
 crates/hale-codegen/tests/api_exposure_param.rs#0 147c26e427bc00cc
+crates/hale-codegen/tests/api_exposure_param.rs#10 393047376bd0969d
 crates/hale-codegen/tests/api_exposure_param.rs#7 049ab7929fcc5890
+crates/hale-codegen/tests/api_exposure_param.rs#9 5a68acf5b1ae6112
 crates/hale-codegen/tests/api_http.rs#1 97c471493bacf70e
 crates/hale-codegen/tests/api_http.rs#3 57566b651fb41cd7
 crates/hale-codegen/tests/api_hub.rs#0 a715fb0b4e74bd91
