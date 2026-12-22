@@ -1925,9 +1925,51 @@ limit. At every reachable state of that transition system the total
 cost fits if the count covers the charged children and each child's
 cost is at most `d`. The correspondence of that count to live children,
 the cost bound and the applicability of the snapshot are premises.
-This theorem supplies no rounding guarantee for the machine quotient,
-automatic projection from locus parameters, or empirical bound on how
-many children a given system can coordinate.
+This theorem supplies no automatic projection from locus parameters
+and no empirical bound on how many children a given system can
+coordinate.
+
+**The machine quotient.** A read is five binary64 operations on the
+snapshot, after each `Int` input is converted: `1 - phi`, two products,
+their sum and the quotient.
+[`Language.BudgetMachine`](../lean/HaleCore/Language/BudgetMachine.lean)
+states that computation over the rationals with the rounding as a
+parameter, and asks of the rounding a relative error of at most `u` on
+a nonnegative value. For parameters in the domain above,
+`quotient_bounds` proves
+
+```text
+B / d * (1 - u) / (1 + u)^3    ≤    k_max    ≤    B / d * (1 + u) / (1 - u)^3
+```
+
+with `u = 2^-53` for binary64 in its normal range. `rn64` is such a
+rounding, to 53 significant bits with a tie to the even neighbour, and
+`rn64_rounds` proves it has that error.
+
+So `k_max` is close to the exact quotient and its whole part is not
+the accounting limit. Where the exact quotient is within the rounding
+of a whole number the two can differ by one. Take `B = 1`, `c = 0`,
+`sigma = 1` and `phi = 0.1`, which as a `Float` is a little above one
+tenth. Nine children fit and ten cost more than the budget. The read
+gives exactly 10: in the model (`rounds_to_ten`) and on both native
+targets (`k_max_at_a_boundary_is_one_more_than_the_accounting_limit`).
+A count admitted by `n <= k_max` fits a budget larger by the rounding
+(`admitted`), and need not fit the budget. `same_limit` states the
+margin under which the whole part of the read is the limit: the F.16
+example above gives 18 under every such rounding. An admission that
+has to respect the budget exactly compares in exact arithmetic or
+keeps that margin.
+
+Assumed and not proved: that each processor operation is correctly
+rounded and neither overflows nor falls below the normal range, and
+that the compiler emits these five operations and does not fuse a
+product into the sum. The linked code of both native targets was read
+and does not, and no reader checks it. An `Int` input above 2^53 is
+rounded by its conversion. Outside the domain the read still returns a
+value, as the lowering has no guard: a zero charge gives an infinity
+or a NaN and a weight outside `[0, 1]` can give a negative quotient,
+where `limit?` returns no bound
+(`k_max_takes_any_inputs_without_a_guard`).
 
 ## bounded[T; N] — fixed-capacity collections in types
 
