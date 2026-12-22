@@ -936,8 +936,17 @@ fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
                 let LocusMember::Params(pb) = m else { continue };
                 for param in &pb.params {
                     any |= param.ty.as_ref().is_some_and(is_address_ty);
+                    // the declaration the type names, through an import's
+                    // rename (`pq::Server`) as the merged program names it
                     let ty = match &param.ty {
-                        Some(TypeExpr::Named { path, .. }) => path.segments.last().map(|s| s.name.clone()).unwrap_or_default(),
+                        Some(TypeExpr::Named { path, .. }) => {
+                            let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                            renames
+                                .iter()
+                                .find(|(p, _)| *p == segs)
+                                .map(|(_, to)| to.clone())
+                                .unwrap_or_else(|| path.segments.last().map(|s| s.name.clone()).unwrap_or_default())
+                        }
                         _ => String::new(),
                     };
                     let name = crate::surfaces::param_serve_site(param).and_then(|site| match site.option("as") {
@@ -1006,7 +1015,17 @@ fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
                     let span = path.span;
                     path.segments = ["std", "api", "Address"].iter().map(|n| Ident::new(*n, span)).collect();
                 }
-                let Some(built) = path.segments.last().map(|s| s.name.clone()) else { return };
+                // the locus the literal builds, through an import's rename
+                // (`pq::Request`) as the merged program declares it
+                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                let Some(built) = renames
+                    .iter()
+                    .find(|(p, _)| *p == segs)
+                    .map(|(_, to)| to.clone())
+                    .or_else(|| path.segments.last().map(|s| s.name.clone()))
+                else {
+                    return;
+                };
                 let Some(fields) = takes.get(&built) else { return };
                 for i in inits.iter_mut().filter(|i| fields.contains(&i.name.name)) {
                     if let Some(name) = resolve(&at, &i.value) {

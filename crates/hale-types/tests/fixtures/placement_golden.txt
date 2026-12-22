@@ -1560,6 +1560,14 @@ hole	the entry	entry decides nothing (`asker`)
 hole	the entry	entry decides nothing (`server`)
 row	App@literal1	App	main	default
 
+== crates/hale-codegen/tests/api_exposure_param.rs#3122c6f4
+root	App
+hole	the entry	entry decides nothing (`a`)
+hole	the entry	entry decides nothing (`admin`)
+hole	the entry	entry decides nothing (`b`)
+hole	the entry	entry decides nothing (`live`)
+row	App@literal1	App	main	default
+
 == crates/hale-codegen/tests/api_http.rs#4956efd0
 root	Desk
 domain	pool:__api_http	async_io

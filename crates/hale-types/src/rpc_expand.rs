@@ -2446,7 +2446,7 @@ pub fn expand(
                         let Some(k) = fields.iter().position(|f| *f == param.name.name) else { continue };
                         let field = param.name.name.clone();
                         let ParamInit::Value(v) = &mut param.init else { continue };
-                        number_instance(v, &plan.site.serving, id, k, &field);
+                        number_instance(v, &plan.site.serving, renames, id, k, &field);
                     }
                 }
             }
@@ -2472,7 +2472,7 @@ pub fn expand(
                 for i in inits.iter_mut() {
                     let Some(k) = fields.iter().position(|f| *f == i.name.name) else { continue };
                     let field = i.name.name.clone();
-                    number_instance(&mut i.value, &serving, id, k, &field);
+                    number_instance(&mut i.value, &serving, renames, id, k, &field);
                 }
             });
         }
@@ -2485,7 +2485,7 @@ pub fn expand(
             let key = id * SLOT_RADIX + slot as i64;
             let key_param = format!("__rpc_s_{id}");
             for p in programs.iter_mut() {
-                number_constructions(&mut p.items, &plan.site.serving, field, &key_param, key);
+                number_constructions(&mut p.items, &plan.site.serving, renames, field, &key_param, key);
             }
         }
     }
@@ -3029,14 +3029,22 @@ fn find_locus_mut<'a>(items: &'a mut [TopDecl], name: &str) -> Option<&'a mut Lo
 
 /// Write `key_param: key` into the literal that builds `self.<field>`: the
 /// param's own, and the right-hand side of each `self.<field> = T { … }`.
+/// Whether a literal's path names the locus declared `name`: as written
+/// (`Server`), or through an import's rename (`pq::Server`, whose
+/// declaration a merged program names by its mangled name).
+fn names_locus(path: &hale_syntax::ast::QualifiedName, name: &str, renames: &[(Vec<String>, String)]) -> bool {
+    let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+    segs.join("::") == name || renames.iter().any(|(p, to)| *p == segs && to == name)
+}
+
 /// GH #2534: the instance `k` (0-based) of `holder` at the main locus's field
 /// `field`: every literal of the holder the field's value may be (the value
 /// itself, an `if`'s or a `match`'s arms) states the instance's number and
 /// path, which name its exposure.
-fn number_instance(value: &mut Expr, holder: &str, id: i64, k: usize, field: &str) {
+fn number_instance(value: &mut Expr, holder: &str, renames: &[(Vec<String>, String)], id: i64, k: usize, field: &str) {
     walk_expr_mut(value, &mut |e| {
         let Expr::Struct { path, inits, span, .. } = e else { return };
-        if path.segments.last().map(|s| s.name.as_str()) != Some(holder) {
+        if !names_locus(path, holder, renames) {
             return;
         }
         let sp = *span;
@@ -4279,10 +4287,10 @@ fn walk_items_exprs_mut(items: &mut [TopDecl], f: &mut dyn FnMut(&mut Expr)) {
 /// builds its serving locus from another fn (`Head { commands: Commands {
 /// … } }`) overrides the param's default literal, and the instance is
 /// numbered in the one that builds it.
-fn number_constructions(items: &mut [TopDecl], serving: &str, field: &str, key_param: &str, key: i64) {
+fn number_constructions(items: &mut [TopDecl], serving: &str, renames: &[(Vec<String>, String)], field: &str, key_param: &str, key: i64) {
     walk_items_exprs_mut(items, &mut |e| {
         let Expr::Struct { path, inits, .. } = e else { return };
-        if path.segments.last().map(|s| s.name.as_str()) != Some(serving) {
+        if path.segments.last().map(|s| s.name.as_str()) != Some(serving) && !names_locus(path, serving, renames) {
             return;
         }
         // GH #2534: an instance's literal states its number (above): its
