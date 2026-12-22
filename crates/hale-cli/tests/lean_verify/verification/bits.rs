@@ -1,6 +1,59 @@
 use super::{fs, lake, manifest, repo, run, scratch};
 
 #[test]
+fn linked_bit_contracts_keep_positional_inputs_and_extra_binders() {
+    let dir = scratch("positional-bits");
+    let src = r#"fn identity(x: Int) -> Int { return x; }
+group ids = { identity };
+claims {
+    masked: require ensures(all ids, result == (x ^ 0));
+    extra: require ensures(all ids, forall(k, result == (x | (k & 0))));
+}
+fn main() { }
+"#;
+    fs::write(dir.join("main.hl"), src).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let mut args = vec![
+        "verify",
+        "main.hl",
+        "--target",
+        "wasm32",
+        "--lean-artifact",
+        "app.wasm",
+        "--lean",
+        "pkg",
+        "--lean-derive",
+    ];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let pkg = dir.join("pkg");
+    let source = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let linked = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    for (i, params) in ["x0", "x0 x1"].iter().enumerate() {
+        let law = source
+            .lines()
+            .find(|s| s.starts_with(&format!("theorem c_{i} :")))
+            .unwrap();
+        assert!(
+            law.contains(&format!("∀ {params} : BitVec 64")) && law.contains("HaleIR.Bits.checked"),
+            "{law}"
+        );
+        assert!(
+            linked.contains(&format!("theorem c_{i}_bytes"))
+                && linked.contains(&format!("c_{i} {params}"))
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn logical_bit_routes_check_every_output_and_preserve_unrelated_claims() {
     let dir = scratch("bit-routes");
     let source = fs::read_to_string(repo().join("tests/lean/verification/lengths.hl")).unwrap();
