@@ -58,7 +58,6 @@ crates/hale-cli/tests/fixtures/deploy/bare/main.hl de659712f90cbb84
 crates/hale-cli/tests/fixtures/deploy/demo/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/deploy/served/main.hl 041f02a49777f3ab
 crates/hale-cli/tests/fixtures/deploy/svc/main.hl 14896bf235f9ea8b
-crates/hale-cli/tests/fixtures/events/main.hl 954fe32772b3772c
 crates/hale-cli/tests/fixtures/fleet-locus/prod/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/fleet-locus/shared/topics.hl eacb157deb62e37c
 crates/hale-cli/tests/fixtures/fleet-locus/venue-unbound/main.hl 2f9ac565bf095b82
@@ -108,16 +107,13 @@ crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/tests/both_test.hl 7b
 crates/hale-cli/tests/fixtures/imported-main-world/lib/himpl/himpl.hl a8c860bfb012d64c
 crates/hale-cli/tests/fixtures/imported-main-world/lib/i/i.hl b5ed039eb3ef2ce9
 crates/hale-cli/tests/fixtures/imported-main-world/lib/x/x.hl 487522b76a299855
-crates/hale-cli/tests/fixtures/measurements/main.hl ba9b70dbd27e3b86
 crates/hale-cli/tests/fixtures/p3-namespace-method-app/main.hl 4de89c1d8997d172
 crates/hale-cli/tests/fixtures/p3-namespace-method-lib/grid.hl 83dd3572f7c59f69
 crates/hale-cli/tests/fixtures/qualified-type-fwd-app/main.hl cacd1cb351f514df
 crates/hale-cli/tests/fixtures/qualified-type-fwd-lib/main.hl af67c9605fa68550
-crates/hale-cli/tests/fixtures/readouts/main.hl 23719640bbd2b199
 crates/hale-cli/tests/fixtures/requirements/api/main.hl cf1e14f1ffad189c
 crates/hale-cli/tests/fixtures/run-loop-reclaim/reclaimed.hl e8877add46668f7b
 crates/hale-cli/tests/fixtures/run-loop-reclaim/still_grows.hl 62cc4d85d14e99d0
-crates/hale-cli/tests/fixtures/samples/main.hl fdda0b551f0bfbc8
 crates/hale-cli/tests/fixtures/sha256-stream/app.hl 2a84183cc5264aaa
 crates/hale-cli/tests/fixtures/three-hop-app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/three-hop-lib-mid/wrap.hl 6f502960693db966
@@ -188,7 +184,6 @@ crates/hale-cli/tests/lean_verify.rs#3 795f3b6b6db0f13e
 crates/hale-cli/tests/lean_verify.rs#4 d5ee5c29eaa589fc
 crates/hale-cli/tests/lean_verify.rs#5 3cfb004f7161afe7
 crates/hale-cli/tests/lean_verify/verification.rs#0 e9ce7d3687045310
-crates/hale-cli/tests/lean_verify/verification/bits.rs#0 97a0dad4f6c8767d
 crates/hale-cli/tests/lsp.rs#0 3dfd2e1f39d86dec
 crates/hale-cli/tests/lsp.rs#1 68987e25a83ab8b0
 crates/hale-cli/tests/lsp.rs#2 56e28b62324c9023

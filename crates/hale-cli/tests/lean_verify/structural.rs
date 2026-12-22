@@ -203,7 +203,8 @@ fn whole_sequences_preserve_every_payload_and_tail() {
 #[test]
 fn unrelated_tagged_streams_preserve_the_error_and_distinct_payloads() {
     let dir = scratch("tagged-streams");
-    let source = include_str!("../fixtures/events/main.hl");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/events.hl")).unwrap();
+    let source = source.as_str();
     let proof = check(&dir, source);
     assert!(proof.contains("HaleIR.SameResult"));
     assert!(proof.contains("(x0 x1 : BitVec 64)"));
@@ -270,7 +271,8 @@ fn guarded_streams_compare_all_errors_and_the_whole_prefix() {
 #[test]
 fn shared_initial_values_do_not_identify_distinct_accumulators() {
     let dir = scratch("shared-state");
-    let source = include_str!("../fixtures/samples/main.hl");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/samples.hl")).unwrap();
+    let source = source.as_str();
     let proof = check(&dir, source);
     assert!(proof.contains("generalizing x1 x2"));
     for (from, to) in [
@@ -361,7 +363,9 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
 #[test]
 fn equal_but_unbounded_projections_do_not_establish_capacity() {
     let dir = scratch("output-capacity");
-    let source = include_str!("../fixtures/measurements/main.hl");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/measurements.hl")).unwrap();
+    let source = source.as_str();
     let proof = check(&dir, source);
     assert!(proof.contains("theorem c_0_capacity"));
     let manifest = || -> serde_json::Value {
@@ -448,7 +452,8 @@ fn separate_playlists_and_requests_preserve_pauses_and_consumption() {
 #[test]
 fn tape_stamps_generalize_separate_counts_and_sums() {
     let dir = scratch("stamped-tape");
-    let source = include_str!("../fixtures/readouts/main.hl");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/readouts.hl")).unwrap();
+    let source = source.as_str();
     let proof = check(&dir, source);
     assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 2);
     assert!(proof.contains("HaleIR.Bits.different 10"));
