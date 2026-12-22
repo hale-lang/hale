@@ -56,46 +56,6 @@ fn step(proofs: &mut String, signature: &str, m: &Method) {
     writeln!(proofs, "  ({fields}, {reply})").unwrap();
 }
 
-fn update(id: usize, m: &Method) -> String {
-    if m.rejections.is_empty() {
-        format!("method_{id}")
-    } else {
-        format!("commit_{id}")
-    }
-}
-
-// Emit the rejection law independently of the success proof search.
-fn guard(proofs: &mut String, id: usize, m: &Method) {
-    if m.rejections.is_empty() {
-        return;
-    }
-    let state = ty(m.fields.len());
-    let args = ty(m.arguments.len());
-    writeln!(
-        proofs,
-        "def reject_{id} (s : {state}) (a : {args}) : Option String :="
-    )
-    .unwrap();
-    inputs(proofs, m);
-    for case in &m.rejections {
-        let cond = replay::condition(&case.guard, None);
-        let tag = super::lean_string(&case.variant);
-        writeln!(proofs, "  if {cond} then some {tag} else").unwrap();
-    }
-    writeln!(proofs, "  none").unwrap();
-    writeln!(
-        proofs,
-        "def method_{id} := HaleRetry.guarded reject_{id} commit_{id}"
-    )
-    .unwrap();
-    let root = format!("failure_preserves_{id}");
-    writeln!(
-        proofs,
-        "theorem {root} : HaleRetry.errorsPreserve method_{id} := HaleRetry.guarded_errors _ _"
-    )
-    .unwrap();
-}
-
 pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Option<String>) {
     let methods = &model.analyses.proof_bodies.methods;
     if methods.is_empty() {
@@ -224,4 +184,44 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
         writeln!(proofs, "    intro {vars}; {}) {values}", proof(&helper)).unwrap();
     }
     name
+}
+
+fn update(id: usize, m: &Method) -> String {
+    if m.rejections.is_empty() {
+        format!("method_{id}")
+    } else {
+        format!("commit_{id}")
+    }
+}
+
+// Emit the rejection law independently of the success proof search.
+fn guard(proofs: &mut String, id: usize, m: &Method) {
+    if m.rejections.is_empty() {
+        return;
+    }
+    let state = ty(m.fields.len());
+    let args = ty(m.arguments.len());
+    writeln!(
+        proofs,
+        "def reject_{id} (s : {state}) (a : {args}) : Option String :="
+    )
+    .unwrap();
+    inputs(proofs, m);
+    for case in &m.rejections {
+        let cond = replay::condition(&case.guard, None);
+        let tag = super::lean_string(&case.variant);
+        writeln!(proofs, "  if {cond} then some {tag} else").unwrap();
+    }
+    writeln!(proofs, "  none").unwrap();
+    writeln!(
+        proofs,
+        "def method_{id} := HaleRetry.guarded reject_{id} commit_{id}"
+    )
+    .unwrap();
+    let root = format!("failure_preserves_{id}");
+    writeln!(
+        proofs,
+        "theorem {root} : HaleRetry.errorsPreserve method_{id} := HaleRetry.guarded_errors _ _"
+    )
+    .unwrap();
 }
