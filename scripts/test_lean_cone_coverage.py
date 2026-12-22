@@ -1,8 +1,10 @@
 """Run with python3 scripts/test_lean_cone_coverage.py after installing ijson."""
 
 from itertools import permutations
+import json
 from pathlib import Path
 import runpy
+from tempfile import TemporaryDirectory
 import unittest
 
 measure = runpy.run_path(str(Path(__file__).with_name("lean-cone-coverage.py")))
@@ -31,11 +33,43 @@ class Measurements(unittest.TestCase):
                     graph[a].append(b)
             if len(reachable(graph)) != 4:
                 with self.assertRaises(ValueError):
-                    measure["cuts"](graph, 0)
+                    measure["cuts"](graph, 0, graph)
                 continue
-            cuts = measure["cuts"](graph, 0)
+            cuts = measure["cuts"](graph, 0, graph)
             for n in graph:
                 self.assertEqual(cuts[n], 3 - len(reachable(graph, n)), graph)
+
+    def test_paths_through_external_modules(self):
+        # Removing A loses C. It also loses Y outside the project, but
+        # B is still reachable via the external X and must not be counted.
+        graph = {"Root": ["A", "X"], "A": ["B", "C", "Y"], "X": ["B"],
+                 "B": [], "C": [], "Y": []}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "Project.lean").touch()
+            (path / "main.hl").touch()
+            rows = []
+            with (path / "declarations.jsonl").open("w") as f:
+                for n, edges in graph.items():
+                    module = "External" if n in ("X", "Y") else "Project"
+                    row = dict(name=n, module=module, kind="theorem", hypotheses=[],
+                               type_uses=edges if n == "X" else [],
+                               proof_uses=[] if n == "X" else edges)
+                    print(json.dumps(row), file=f)
+                    rows.append(dict(name=n, symbol=n, locus="L", layer=0))
+            locus = dict(symbol="L", layer=0, declarations=list(graph), callees=[],
+                         domains=["Project", "External"], kind="theory")
+            report = dict(schema=1, mode="supplied-jsonl", root="Root", fold_imports=False,
+                          reachable_symbols=6, projected_nodes=6, type_edges=1, proof_edges=5,
+                          holes=[], flagged=[], closed_over_dump=True, loci=[locus],
+                          declarations=rows, hale_sha256=measure["sha"](path / "main.hl"),
+                          dump_sha256=measure["sha"](path / "declarations.jsonl"))
+            (path / "coverage.json").write_text(json.dumps(report))
+            audit, roots, _ = measure["inspect_cone"](path, path)
+            self.assertEqual(set(roots), {"Root", "A", "B", "C"})
+            self.assertEqual(audit["narrow_waists"], [
+                dict(theorem="A", other_project_rows_cut_off=1)
+            ])
 
     def test_evidence(self):
         row = dict(kind="theorem")

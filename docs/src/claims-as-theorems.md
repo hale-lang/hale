@@ -217,7 +217,8 @@ private names. It invokes `--translate` on sorted batches. Replay calls
 
 Read `narrow_waists` as a graph measurement. Each count excludes the
 named theorem and counts other project declarations that lose every
-path from the root if that theorem is removed. Both edge kinds count.
+path from the root if that theorem is removed. Both edge kinds count,
+including paths that leave the project and later return.
 A theorem may have many direct users yet cut off very little.
 `ranked_first_blockers` counts the first refusal for each selected root.
 Removing that obstacle can expose others. Only translated claims enter

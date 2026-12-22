@@ -24,7 +24,7 @@ def sha(path):
     return h.hexdigest()
 
 
-def cuts(graph, root):
+def cuts(graph, root, project):
     """Count other project rows lost when a declaration is removed.
 
     Immediate dominators by reverse postorder iteration (Cooper et al.).
@@ -46,7 +46,7 @@ def cuts(graph, root):
             seen.add(child)
             stack.append((child, iter(graph[child])))
     if len(post) != len(graph):
-        raise ValueError("Project rows reached only through external modules, check --src")
+        raise ValueError("Audit contains unreachable vertices")
     order = post[::-1]
     rank = {name: i for i, name in enumerate(order)}
     dom = {root: root}
@@ -67,7 +67,7 @@ def cuts(graph, root):
                 changed = True
     counts = Counter()
     for node in post[:-1]:
-        counts[dom[node]] += 1 + counts[node]
+        counts[dom[node]] += (node in project) + counts[node]
     return counts
 
 
@@ -126,6 +126,10 @@ def inspect_cone(directory, source):
         raise ValueError("Stale audit files")
     source_modules = {".".join(p.relative_to(source).with_suffix("").parts)
                       for p in source.rglob("*.lean")}
+    # An external helper can lead back to a project declaration. Keep
+    # every path, sharing compact integer IDs across adjacency lists.
+    vertex = {name: i for i, name in enumerate(owners)}
+    graph = dict.fromkeys(vertex.values(), ())
     local = {}
     edge_counts = Counter()
     total = Counter()
@@ -140,6 +144,9 @@ def inspect_cone(directory, source):
             if d["name"] not in owners:
                 continue
             owner = owners[d["name"]]
+            graph[vertex[d["name"]]] = sorted(
+                {vertex[n] for n in d["type_uses"] + d["proof_uses"]}
+            )
             modules.add(d["module"])
             if d["kind"] == "lemma":
                 d["kind"] = "theorem"
@@ -160,11 +167,11 @@ def inspect_cone(directory, source):
             raise ValueError(f"Inconsistent direct edges for {name}")
     if root not in local:
         raise ValueError("Root module not found in --src")
-    graph = {n: sorted({k for k in d["type_uses"] + d["proof_uses"] if k in local})
-             for n, d in local.items()}
-    dominated = cuts(graph, root)
-    waists = sorted(((-count, name) for name, count in dominated.items()
-                     if name != root and local[name]["kind"] == "theorem" and count))
+    dominated = cuts(graph, vertex[root], {vertex[n] for n in local})
+    waists = sorted(
+        (-dominated[vertex[n]], n) for n, d in local.items()
+        if n != root and d["kind"] == "theorem" and dominated[vertex[n]]
+    )
     local_roots = {n: (d["kind"], d["module"]) for n, d in local.items()
                    if d["kind"] in ("def", "theorem")}
     shared = Counter(n for d in local.values() for n in set(d["proof_uses"])
