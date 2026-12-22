@@ -19,10 +19,12 @@ pub(super) fn emit(out: &mut String, row: &mut Value, id: usize, m: &Method) {
                 out,
                 "end Functional
 theorem {name} : HaleCore.Retry.Invocations Functional.invoke_{id} Functional.method_{id} :=
-  HaleCore.Retry.invocations {behavior} Functional.{law}"
+  HaleCore.Retry.invocations {behavior} Functional.{law}
+{}",
+                super::view::lost_retry(id, &behavior, &format!("Functional.{law}"))
             )
             .unwrap();
-            json!({"status":"proved", "theorem":name})
+            json!({"status":"proved", "theorem":name, "lost_retry":format!("lost_retry_{id}")})
         }
         Repetition::Refuted(xs) => {
             let d = m.fields.len();

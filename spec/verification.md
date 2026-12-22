@@ -2476,12 +2476,13 @@ When the callee proof is unavailable, the compiler still checks
 repetition on the complete argument substitution and post-state
 of each selected caller. `method_projections[].direct_repetition`
 reports this result separately from the unresolved composition.
-A positive result gives `invocations_F` on the functional caller.
+A positive result gives `invocations_F` and `lost_retry_F` on the
+functional caller, including a private step before the retry.
 A counterexample gives `retry_witness_F`, a theorem that the two
 actual invocations on a concrete state and request have distinct
 post-states. Its arguments appear on the theorem itself. The
-application-level result supplies no store simulation or history
-contract. This check reuses the same repetition search, including
+application-level result supplies no store simulation or external
+history contract. This check reuses the same repetition search, including
 the preconditions on admissible list counterexamples.
 
 An admission test can select several post-state words, such as a

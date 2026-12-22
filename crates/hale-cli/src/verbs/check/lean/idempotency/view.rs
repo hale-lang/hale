@@ -12,6 +12,16 @@ use hale_model::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
+/// A total, stable invocation suffices even when the underlying
+/// operation has no law on unrestricted requests.
+pub(super) fn lost_retry(id: usize, total: &str, stable: &str) -> String {
+    format!(
+        "theorem lost_retry_{id} : HaleCore.Retry.LostRetry Functional.invoke_{id} Functional.method_{id}
+    (fun s x => (Functional.method_{id} (Functional.method_{id} s x).1 x).2) :=
+  HaleCore.Retry.lostRetry {total} {stable}"
+    )
+}
+
 #[derive(Clone)]
 struct Layout {
     ty: String,
@@ -137,9 +147,8 @@ theorem private_history_{id} {{Store Event : Type}}
   · exact h.reindex retry_view_{id}.repack retry_view_{id}.observation
   · exact fun s x => functional_retry_{id}.1 s x
 
-theorem lost_retry_{id} : HaleCore.Retry.LostRetry Functional.invoke_{id} Functional.method_{id}
-    (fun s x => (Functional.method_{id} (Functional.method_{id} s x).1 x).2) :=
-  HaleCore.Retry.lostRetry (HaleIR.ReturnsStep.at_call {behavior}) functional_retry_{id}.1"
+{}",
+            lost_retry(id, &format!("(HaleIR.ReturnsStep.at_call {behavior})"), &format!("functional_retry_{id}.1"))
         )
         .unwrap();
         self.0.insert(fid, layout);

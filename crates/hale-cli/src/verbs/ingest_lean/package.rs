@@ -312,6 +312,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 if row.get("retry").is_some() || row.get("callee").is_none() || !pending {
                     return Err(format!("invalid direct repetition for method {id}"));
                 }
+                if direct.get("lost_retry").is_some() {
+                    let lost = theorem(direct, "lost_retry")?;
+                    if direct["status"] != "proved" || lost != format!("lost_retry_{id}") || !roots.insert(lost) {
+                        return Err(format!("invalid direct loss history for method {id}"));
+                    }
+                }
                 let name = match direct["status"].as_str() {
                     Some("proved") => Some(format!("invocations_{id}")),
                     Some("refuted") => {
@@ -483,9 +489,11 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
         if !direct.eq(expected.iter()) {
             return Err(format!("direct callee mismatch for {name}"));
         }
-        if let Some(direct) = row["direct_repetition"]["theorem"].as_str() {
+        let result = &row["direct_repetition"];
+        for direct in ["theorem", "lost_retry"].into_iter().filter_map(|key| result[key].as_str()) {
             let uses = &declarations.get(direct).ok_or_else(|| format!("missing theorem `{direct}`"))?.proof_uses;
-            if !uses.contains(name) {
+            let stable = format!("Functional.idempotent_{}", row["function"]);
+            if !uses.contains(name) || (result["status"] == "proved" && !uses.contains(&stable)) {
                 return Err(format!("direct repetition dependency mismatch for {name}"));
             }
         }

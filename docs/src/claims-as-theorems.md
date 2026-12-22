@@ -631,8 +631,9 @@ For example, in `holder.hl`, `take(q)` adds `q` unless it is zero.
 Two calls to `read(1)` can change the state twice. A caller supplying
 `q - q` instead will always take the read-only rejection branch.
 Inspect `direct_repetition` for the caller's own proof or concrete
-refutation. Composition through the unrestricted operation remains
-open in both cases.
+refutation. A direct proof also gives the lost acknowledgement and
+retry witness for that caller. Composition through the unrestricted
+operation remains open in both cases.
 
 In `reservations.hl` the compiler discovers the same retry law through
 an ordinary handler, seam and fallible method without a repository

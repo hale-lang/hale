@@ -165,7 +165,8 @@ def summarize(results, backend):
                 direct_caller_checks=counts(direct),
                 invocation_histories=(sum(bool(m["retry"].get("invocations")) for m in views)
                                       + sum(r["status"] == "proved" for r in direct)),
-                lost_acknowledgements=sum(bool(m["retry"].get("lost_retry")) for m in views),
+                lost_acknowledgements=(sum(bool(m["retry"].get("lost_retry")) for m in views)
+                                       + sum(bool(r.get("lost_retry")) for r in direct)),
                 conditional_private_histories=sum(
                     m["retry"].get("history", {}).get("internal", {}).get("status") == "conditional"
                     for m in views),

@@ -963,6 +963,14 @@ fn a_restricted_request_can_repeat_even_when_the_operation_cannot() {
         assert!(method["retry"].is_null());
         let direct = &method["direct_repetition"];
         assert_eq!(direct["status"], expected);
+        if expected == "proved" {
+            assert_eq!(
+                direct["lost_retry"],
+                format!("lost_retry_{}", method["function"])
+            );
+        } else {
+            assert!(direct.get("lost_retry").is_none());
+        }
         if let Some(lake) = lake() {
             let (code, out, err) = run(
                 &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
@@ -989,7 +997,12 @@ fn a_restricted_request_can_repeat_even_when_the_operation_cannot() {
                 .as_array()
                 .unwrap()
                 .contains(&direct["theorem"]));
-            if expected == "refuted" {
+            if expected == "proved" {
+                assert!(graph["roots"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&direct["lost_retry"]));
+            } else {
                 // Calling take(0) fails before the write. The invocation
                 // theorem must reject this substituted witness.
                 let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
