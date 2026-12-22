@@ -9,18 +9,13 @@ use super::{
     tower::{Tower, Vertex},
     translate::symbol,
 };
-use hale_frontend::{
-    frontend::LoadMode,
-    snapshot::{Config, Snapshot},
-    source::Overlay,
-};
 use hale_syntax::ast::{LocusMember, Stmt, TopDecl};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -140,16 +135,8 @@ fn source(rows: &[Value], tower: &Tower, methods: &[String]) -> Result<String> {
 }
 
 fn recover(src: &str, rows: &[Value], tower: &Tower, methods: &[String]) -> Result<Vec<Value>> {
-    let entry = PathBuf::from("/hale-kernel/main.hl");
-    let buffers = BTreeMap::from([(entry.clone(), src.to_string())]);
-    let snapshot = Snapshot::load(
-        &entry,
-        LoadMode::WholeSeed,
-        &Overlay::new(&buffers),
-        Config::check(true, false),
-    )
-    .map_err(|_| "cannot load kernel graph")?
-    .settled();
+    let snapshot =
+        super::roundtrip::load_seed(src, "/hale-kernel/main.hl", "cannot load kernel graph")?;
     snapshot
         .demand_model()
         .map_err(|e| format!("invalid kernel application: {e:?}"))?;
