@@ -19,7 +19,7 @@ pub(super) struct Sites<'a> {
     renames: &'a [(Vec<String>, String)],
     loci: BTreeMap<&'a str, Vec<&'a LocusDecl>>,
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
-    types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
+    pub(super) types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
     outside_lists: BTreeSet<&'a str>,
     indirect_fields: BTreeSet<&'a str>,
