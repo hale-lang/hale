@@ -1,33 +1,58 @@
 //! Saturate signed comparisons and use the resulting *equalities* in
 //! the ring of wrapping words. Multiplying or adding to an inequality
 //! could reverse it through overflow, so these domains meet only at '='.
-use super::decide::mask;
+use super::{decide::mask, diagnostic::limit};
 use hale_model::proof::{Compare, Condition, Term};
+use hale_syntax::error::ProofBudget;
 use std::collections::BTreeMap;
 
 const TERMS: usize = 24;
 const DEGREE: usize = 16;
 const MONOMIALS: usize = 128;
 type Poly = BTreeMap<Vec<usize>, u64>;
+const WORK: usize = 4096;
+const FACTS: usize = 64;
+struct Work<'a> {
+    remaining: usize,
+    limits: &'a mut Vec<ProofBudget>,
+}
+impl Work<'_> {
+    fn spend(&mut self) -> Option<()> {
+        if self.remaining == 0 {
+            self.record("polynomial_steps", WORK, WORK + 1);
+            return None;
+        }
+        self.remaining -= 1;
+        Some(())
+    }
+    fn record(&mut self, name: &'static str, budget: usize, requested: usize) {
+        if !self.limits.iter().any(|b| b.name == name) {
+            self.limits.push(limit(name, budget, requested));
+        }
+    }
+}
 
-fn add(p: &mut Poly, key: Vec<usize>, delta: u64) -> Option<()> {
+fn add(fuel: &mut Work<'_>, p: &mut Poly, key: Vec<usize>, delta: u64) -> Option<()> {
     let n = p.get(&key).copied().unwrap_or(0).wrapping_add(delta);
     if n == 0 {
         p.remove(&key);
     } else {
         p.insert(key, n);
     }
+    if p.len() > MONOMIALS {
+        fuel.record("monomials", MONOMIALS, p.len());
+    }
     (p.len() <= MONOMIALS).then_some(())
 }
 
-fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut usize) -> Option<Poly> {
-    *fuel = fuel.checked_sub(1)?;
+fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut Work<'_>) -> Option<Poly> {
+    fuel.spend()?;
     let mut p = Poly::new();
     match t {
-        Term::Lit(x) => add(&mut p, vec![], *x as u64)?,
+        Term::Lit(x) => add(fuel, &mut p, vec![], *x as u64)?,
         Term::Arg(i) => match aliases.get(i).unwrap_or(t) {
-            Term::Arg(j) => add(&mut p, vec![*j], 1)?,
-            Term::Lit(k) => add(&mut p, vec![], *k as u64)?,
+            Term::Arg(j) => add(fuel, &mut p, vec![*j], 1)?,
+            Term::Lit(k) => add(fuel, &mut p, vec![], *k as u64)?,
             _ => return None,
         },
         Term::Neg(x) => {
@@ -40,6 +65,7 @@ fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut usize) -> Op
             p = polynomial(x, aliases, fuel)?;
             for (key, v) in polynomial(y, aliases, fuel)? {
                 add(
+                    fuel,
                     &mut p,
                     key,
                     if matches!(t, Term::Sub(..)) {
@@ -55,14 +81,15 @@ fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut usize) -> Op
             let rhs = polynomial(y, aliases, fuel)?;
             for (a, u) in &lhs {
                 for (b, v) in &rhs {
-                    *fuel = fuel.checked_sub(1)?;
+                    fuel.spend()?;
                     if a.len() + b.len() > DEGREE {
+                        fuel.record("polynomial_degree", DEGREE, a.len() + b.len());
                         return None;
                     }
                     let mut key = a.clone();
                     key.extend(b);
                     key.sort_unstable();
-                    add(&mut p, key, u.wrapping_mul(*v))?
+                    add(fuel, &mut p, key, u.wrapping_mul(*v))?
                 }
             }
         }
@@ -94,9 +121,18 @@ fn compose(x: u8, y: u8) -> u8 {
     out
 }
 
-pub(super) fn entails(op: Compare, a: &Term, b: &Term, facts: &[(Condition<usize>, bool)]) -> bool {
+pub(super) fn entails(
+    op: Compare,
+    a: &Term,
+    b: &Term,
+    facts: &[(Condition<usize>, bool)],
+    limits: &mut Vec<ProofBudget>,
+) -> bool {
     let mut aliases = BTreeMap::new();
-    if !facts.is_empty() && facts.len() <= 64 {
+    if facts.len() > FACTS {
+        limits.push(limit("comparison_facts", FACTS, facts.len()));
+    }
+    if !facts.is_empty() && facts.len() <= FACTS {
         let mut terms = vec![a, b];
         let mut edges = vec![];
         for (p, yes) in facts {
@@ -114,6 +150,7 @@ pub(super) fn entails(op: Compare, a: &Term, b: &Term, facts: &[(Condition<usize
             let i = index(x);
             let j = index(y);
             if terms.len() > TERMS {
+                limits.push(limit("comparison_terms", TERMS, terms.len()));
                 return false;
             }
             edges.push((i, j, if *yes { *c } else { c.negate() }));
@@ -187,7 +224,10 @@ pub(super) fn entails(op: Compare, a: &Term, b: &Term, facts: &[(Condition<usize
     if !op.holds(0, 0) {
         return false;
     }
-    let mut fuel = 4096;
+    let mut fuel = Work {
+        remaining: WORK,
+        limits,
+    };
     matches!((polynomial(a,&aliases,&mut fuel),polynomial(b,&aliases,&mut fuel)),(Some(l),Some(r)) if l==r)
 }
 

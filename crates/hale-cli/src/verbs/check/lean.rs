@@ -3223,6 +3223,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
+    let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
@@ -3271,8 +3272,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     restarts.push((row.ordinal, key));
                     reason
                 }
-                Err(hale_types::proof::Refusal::Invalid(s) | hale_types::proof::Refusal::Missing(s) |
-                    hale_types::proof::Refusal::Violated(s)) if verdict != "holds" => s,
+                Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
+                    let p = e.diagnostic(row.ordinal,q);
+                    diagnostics.insert(row.ordinal, hale_types::proof::diagnostic::json(&p));
+                    hale_types::proof::diagnostic::describe(&p)
+                }
+                Err(hale_types::proof::Refusal::Invalid(s) | hale_types::proof::Refusal::Violated(s)) if verdict != "holds" => s,
                 _ => return Err(format!("inconsistent proof verdict for `{}`",row.name)),
             };
             not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason });
@@ -3905,7 +3910,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     let not: Vec<String> = not_emitted
         .iter()
-        .map(|n| format!("    {{\"ordinal\": {}, \"name\": {}, \"verdict\": \"{}\", \"reason\": {}}}", n.ordinal, json_str(&n.name), n.verdict, json_str(&n.reason)))
+        .map(|n| {
+            let proof = diagnostics.get(&n.ordinal)
+                .map(|p|format!(", \"proof\": {p}")).unwrap_or_default();
+            format!("    {{\"ordinal\": {}, \"name\": {}, \"verdict\": \"{}\", \"reason\": {}{proof}}}", n.ordinal, json_str(&n.name), n.verdict, json_str(&n.reason))
+        })
         .collect();
     let mut digests: Vec<String> = Vec::new();
     for (path, text) in &files {
@@ -4145,6 +4154,16 @@ fn parse_lake(output: &str) -> Vec<LeanMessage> {
     out
 }
 
+/// Keep the diagnostic stream valid NDJSON when package generation
+/// or replay is requested in the same invocation.
+pub(super) fn status(message: std::fmt::Arguments<'_>) {
+    if std::env::args().any(|a| a == "--json") {
+        eprintln!("{message}");
+    } else {
+        println!("{message}");
+    }
+}
+
 /// `--check-lean <dir>`: the package was emitted from this program (its
 /// identities match the program's), the files carry the manifest's
 /// digests, `lake build` accepts every theorem, and a refusal is reported
@@ -4250,18 +4269,18 @@ pub(crate) fn check_lean(dir: &Path, em: &Emission, target: &Path) -> u8 {
         let n = manifest.get("theorems").and_then(|v| v.as_array()).map_or(0, |a| a.len());
         let derived = manifest.get("derivation").and_then(|d| d.get("theorem")).is_some();
         let label = if em.idempotency.is_some() { "claim " } else { "" };
-        println!(
+        status(format_args!(
             "ok: {} — Lean checked {} {label}theorem(s) of {}{}",
             dir.display(),
             n,
             manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"),
             if derived { " and the derivation of its relations" } else { "" }
-        );
+        ));
         if let Some(summary) = &em.idempotency {
-            println!("Lean checked the emitted roots for {summary}");
+            status(format_args!("Lean checked the emitted roots for {summary}"));
         }
         if let Some(artifact) = manifest.get("artifact") {
-            println!("Lean checked the artifact bindings {}",artifact);
+            status(format_args!("Lean checked the artifact bindings {}",artifact));
         }
         return 0;
     }

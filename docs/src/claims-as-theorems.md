@@ -139,6 +139,24 @@ A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
 
+## Understanding an open proof
+
+```sh
+hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof --lean-derive
+```
+
+This command deliberately leaves one claim open. The clause comes from
+`Int64.sub_le`. Hale has both `0 <= p1` and `p1 <= p0` when it tries to
+prove `p0 - p1 <= p0`. It spends five of 1024 proof steps. The missing
+step is reasoning about signed order through wrapping subtraction.
+Giving the search more steps alone cannot supply that rule.
+
+Inspect `proof.obligation`, `proof.assumptions` and `proof.budgets` on
+the JSON diagnostic. Group failures by `proof.kind` and use
+`proof.unsupported` to distinguish missing operations. The same object
+is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
+The other claim still gets its own theorem.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the

@@ -2128,6 +2128,43 @@ Zero and unit vectors distinguish unequal affine forms. Testing inputs,
 including signed extremes, can refute other universal statements.
 No finite sample proves one. Lean receives the original conditional
 expressions, signed `BitVec.toInt` comparisons and explicit binders.
+
+For an uncertified proof claim, the diagnostic records the first
+obligation that still blocks the proof. In bounded case search this is
+the first failed leaf of the unsuccessful derivation, with assumptions
+in the order they were added and their actual polarity. A failed attempt
+to rule out a premise or a guard does not block a proof. Neither does a
+failed alternative when a later alternative succeeds. Such attempts
+still spend search steps. Signed comparisons of wrapping sums,
+differences and products can remain unsupported after the order and
+polynomial rules run. This is distinct from using all available steps.
+
+`hale verify --json` includes a `proof` object on the corresponding
+diagnostic. When emitting a Lean package the same object appears on the
+claim's `not_emitted` row. Ingestion carries it into
+`package.claim_rows` in `coverage.json`. Match `ordinal` within the
+same claim table. Diagnostic data cannot supply a theorem or a binding.
+The checker's `Refusal::report` takes the ordinal and goal from that
+table and returns the same structure.
+
+- `kind` distinguishes `unsupported`, `exhausted` and `unresolved`.
+  A refusal for an invalid or refuted claim instead reports `invalid`
+  or `counterexample` through the API. The existing verdict remains
+  authoritative.
+- `obligation` is the open comparison or condition. When projection
+  cannot supply one, the report identifies the operation or property
+  that needs evidence. `assumptions` lists active local facts.
+  Contract parameters and quantified binders retain their names.
+  Other slots use positional names. `detail` gives the reason and
+  `unsupported` names any identified unsupported reasoning steps.
+- `budgets` describes bounded search work and encountered cutoffs.
+  Each item has `name`, `configured`, `consumed`, `exhausted` and
+  nullable `requested`. A refused request distinguishes exhaustion from
+  successful use of the final unit. `proof_steps` counts recursive goal
+  visits across the whole attempted search, including probes. Its limit
+  is 1024. A structural bound reports the allowed size and the requested
+  size. No search counter is inferred for an unsupported operation.
+
 The control projection uses a maximum over both branches to witness
 finite evaluation. Its abstract steps apply to the expanded expression.
 
