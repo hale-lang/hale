@@ -72,6 +72,9 @@ inductive Val where
   | cell (c : Cell)
   | arg (r : Nat)
   | lit (n : Nat)
+  | off (v : Val) (d : Int)
+  | add (a b : Val)
+  | sub (a b : Val)
   | pick (rel : Rel) (a b t e : Val)
   deriving DecidableEq, Repr
 
@@ -104,6 +107,22 @@ def Heap.val (h : Heap) : Term → Option Val
   | .read s => match h.meanings.lookup s with
     | some (.value v) => some v
     | _ => none
+  | .plus b d => match h.val b with
+    | some v => some (.off v d)
+    | none => none
+  | .add a b => match h.val a, h.val b with
+    | some x, some y => some (.add x y)
+    | _, _ => none
+  | .sub a b => match h.val a, h.val b with
+    | some x, some y => some (.sub x y)
+    | _, _ => none
+  | .pick bytes rel a b t f =>
+    -- Only a choice by a whole-word comparison is followed.
+    if bytes == 8 then
+      match h.val a, h.val b, h.val t, h.val f with
+      | some a, some b, some t, some f => some (.pick rel a b t f)
+      | _, _, _, _ => none
+    else none
   | _ => none
 
 /-- The receiver's word an address names, as an offset. -/
@@ -178,6 +197,9 @@ def Val.eval (e : Env) (self : W) (m : Mem) : Val → W
   | .cell c => m.word (c.addr self m)
   | .arg r => e.reg r
   | .lit n => BitVec.ofNat 64 n
+  | .off v d => v.eval e self m + BitVec.ofInt 64 d
+  | .add a b => a.eval e self m + b.eval e self m
+  | .sub a b => a.eval e self m - b.eval e self m
   | .pick rel a b t f =>
     if rel.holds (a.eval e self m) (b.eval e self m) then t.eval e self m else f.eval e self m
 
@@ -241,14 +263,18 @@ theorem lookup_map_self {β : Type} (f : Cell → β) :
       simp only [List.map, List.lookup, hb]
       exact ih c hin
 
+theorem test_eight (rel : Rel) (x y : W) : rel.test 8 x y = rel.holds x y := by
+  cases rel <;> simp [Rel.test, Rel.holds, mask_eight]
+
 theorem val_eval {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : Mem} {h : Heap}
     {w : Nat → Nat} (tr : Track (e.reg self) scope e m0 m h w) :
     ∀ {t : Term} {v : Val}, h.val t = some v → t.eval sp w e = v.eval e (e.reg self) m0 := by
-  intro t v hv
-  cases t with
-  | arg r => simp only [Heap.val, Option.some.injEq] at hv; subst hv; rfl
-  | lit n => simp only [Heap.val, Option.some.injEq] at hv; subst hv; rfl
+  intro t
+  induction t with
+  | arg r => intro v hv; simp only [Heap.val, Option.some.injEq] at hv; subst hv; rfl
+  | lit n => intro v hv; simp only [Heap.val, Option.some.injEq] at hv; subst hv; rfl
   | read s =>
+    intro v hv
     simp only [Heap.val] at hv
     split at hv
     · rename_i x hx
@@ -256,7 +282,44 @@ theorem val_eval {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : M
       obtain ⟨hw, ho⟩ := tr.value s _ hx
       simp only [Term.eval, hw, mask_eight, ho]
     · cases hv
-  | _ => simp [Heap.val] at hv
+  | plus b d ih =>
+    intro v hv
+    simp only [Heap.val] at hv
+    split at hv
+    · rename_i x hx
+      cases hv
+      simp only [Term.eval, Val.eval, ih hx]
+    · cases hv
+  | add a b iha ihb =>
+    intro v hv
+    simp only [Heap.val] at hv
+    split at hv
+    · rename_i x y hx hy
+      cases hv
+      simp only [Term.eval, Val.eval, iha hx, ihb hy]
+    · cases hv
+  | sub a b iha ihb =>
+    intro v hv
+    simp only [Heap.val] at hv
+    split at hv
+    · rename_i x y hx hy
+      cases hv
+      simp only [Term.eval, Val.eval, iha hx, ihb hy]
+    · cases hv
+  | pick bytes rel a b t f iha ihb iht ihf =>
+    intro v hv
+    simp only [Heap.val] at hv
+    split at hv
+    · rename_i hb
+      have hb : bytes = 8 := by simpa using hb
+      subst hb
+      split at hv
+      · rename_i xa xb xt xf ha hb ht hf
+        cases hv
+        simp only [Term.eval, Val.eval, iha ha, ihb hb, iht ht, ihf hf, test_eight]
+      · cases hv
+    · cases hv
+  | _ => intro v hv; simp [Heap.val] at hv
 
 theorem cell_addr {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : Mem} {h : Heap}
     {w : Nat → Nat} (tr : Track (e.reg self) scope e m0 m h w) :
@@ -377,7 +440,7 @@ theorem Track.learn {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : H
 
 theorem rel_holds {sp : Nat} {w : Nat → Nat} {e : Env} {c : Test} (hb : c.bytes = 8) :
     c.holds sp w e = c.rel.holds (c.a.eval sp w e) (c.b.eval sp w e) := by
-  cases hr : c.rel <;> simp [Test.holds, Rel.holds, hr, hb, mask_eight]
+  rw [Test.holds, hb, test_eight]
 
 theorem join_eval (e : Env) (rcv : W) (m : Mem) (rel : Rel) (a b yv nv : Val) :
     (if yv == nv then yv else Val.pick rel a b yv nv).eval e rcv m =
@@ -599,6 +662,9 @@ inductive Pos where
   | state (i : Nat)
   | arg (i : Nat)
   | lit (n : Nat)
+  | off (v : Pos) (d : Int)
+  | add (a b : Pos)
+  | sub (a b : Pos)
   | pick (rel : Rel) (a b t f : Pos)
   deriving DecidableEq, Repr
 
@@ -611,6 +677,15 @@ def Val.pos (scope : List Cell) (regs : List Nat) : Val → Option Pos
   | .cell c => if scope.contains c then some (.state (place c scope)) else none
   | .arg r => if regs.contains r then some (.arg (place r regs)) else none
   | .lit n => some (.lit n)
+  | .off v d => match v.pos scope regs with
+    | some v => some (.off v d)
+    | none => none
+  | .add a b => match a.pos scope regs, b.pos scope regs with
+    | some a, some b => some (.add a b)
+    | _, _ => none
+  | .sub a b => match a.pos scope regs, b.pos scope regs with
+    | some a, some b => some (.sub a b)
+    | _, _ => none
   | .pick rel a b t f =>
     match a.pos scope regs, b.pos scope regs, t.pos scope regs, f.pos scope regs with
     | some a, some b, some t, some f => some (.pick rel a b t f)
@@ -620,6 +695,9 @@ def Pos.eval (xs args : List W) : Pos → W
   | .state i => xs.getD i 0
   | .arg i => args.getD i 0
   | .lit n => BitVec.ofNat 64 n
+  | .off v d => v.eval xs args + BitVec.ofInt 64 d
+  | .add a b => a.eval xs args + b.eval xs args
+  | .sub a b => a.eval xs args - b.eval xs args
   | .pick rel a b t f =>
     if rel.holds (a.eval xs args) (b.eval xs args) then t.eval xs args else f.eval xs args
 
@@ -692,6 +770,30 @@ theorem pos_eval {scope : List Cell} {regs : List Nat} {e : Env} {rcv : W} {m : 
     simp only [Val.pos, Option.some.injEq] at h
     subst h
     rfl
+  | off v d ih =>
+    intro p h
+    simp only [Val.pos] at h
+    split at h
+    · rename_i pv hv
+      cases h
+      simp only [Pos.eval, Val.eval, ih hv]
+    · cases h
+  | add a b iha ihb =>
+    intro p h
+    simp only [Val.pos] at h
+    split at h
+    · rename_i pa pb ha hb
+      cases h
+      simp only [Pos.eval, Val.eval, iha ha, ihb hb]
+    · cases h
+  | sub a b iha ihb =>
+    intro p h
+    simp only [Val.pos] at h
+    split at h
+    · rename_i pa pb ha hb
+      cases h
+      simp only [Pos.eval, Val.eval, iha ha, ihb hb]
+    · cases h
   | pick rel a b t f iha ihb iht ihf =>
     intro p h
     simp only [Val.pos] at h

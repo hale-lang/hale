@@ -9,6 +9,16 @@
    symbolic: there is no theorem over every machine state here. -/
 namespace HaleTrace
 
+/-- How two values are compared: equal, signed less, or signed at most. -/
+inductive Rel where
+  | eq
+  | lt
+  | le
+  deriving DecidableEq, Repr
+
+/-- A word a register can hold. `add` and `sub` wrap. `pick` is `t`
+    where `a` and `b` compare as `rel` at `bytes` bytes, and `f`
+    elsewhere: a conditional move. -/
 inductive Term where
   | arg (r : Nat)
   | lit (n : Nat)
@@ -18,19 +28,15 @@ inductive Term where
   | read (site : Nat)
   | result (site : Nat)
   | fresh (n : Nat)
+  | add (a b : Term)
+  | sub (a b : Term)
+  | pick (bytes : Nat) (rel : Rel) (a b t f : Term)
   deriving DecidableEq, Repr
 
 inductive Event where
   | load (addr : Term) (bytes : Nat)
   | store (addr : Term) (bytes : Nat) (value : Term)
   | call (target : Int) (args : List Term) (passed : List (Int × Nat × Term))
-  deriving DecidableEq, Repr
-
-/-- How two values are compared: equal, signed less, or signed at most. -/
-inductive Rel where
-  | eq
-  | lt
-  | le
   deriving DecidableEq, Repr
 
 /-- `a` and `b` compared as `bytes`-wide values. The signed orders are
@@ -115,6 +121,7 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
 inductive Next where
   | go (pc : Nat) (s : State)
   | emit (e : Event) (pc : Nat) (s : State)
+  | emit2 (first second : Event) (pc : Nat) (s : State)
   | fork (c : Test) (equal other : Nat) (s : State)
   | done (t : Tree)
 
@@ -168,6 +175,14 @@ def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Opt
     guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
     return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
   | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
+
+/-- A whole word of memory read, changed and written back by one
+    instruction. The stack is not changed this way. -/
+def State.modify (s : State) (a : Term) (f : Term → Term) (pc : Nat) : Option Next :=
+  match a with
+  | .frame _ => none
+  | a => some (.emit2 (.load a 8) (.store a 8 (f (.read s.site))) pc
+      {s with site := s.site+2, widths := (s.site,8) :: s.widths, flags := none})
 
 def State.raise (s : State) (sp : Int) : State :=
   {s with
@@ -280,9 +295,53 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     | .reg 4, 0 =>
       guard (wide && imm < 128 && imm % 8 == 0 && s.sp + imm ≤ 0)
       return .go (next+1) {s.raise (s.sp + imm) with flags := none}
+    | .reg r, 0 =>
+      -- ADD and SUB of a non-negative imm8 to a whole register or word.
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset imm) with flags := none}
+    | .reg r, 5 =>
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset (-(imm : Int))) with flags := none}
+    | .mem a, 0 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset imm) (next+1)
+    | .mem a, 5 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset (-(imm : Int))) (next+1)
     | _, _ => none
   -- Everything below has a 64-bit operand size.
   guard wide
+  if op == 0x0f then
+    -- CMOVcc r64,r64 on the recorded comparison: equal, not equal and
+    -- the signed orders of a whole-word compare.
+    let cc ← code[p+1]?
+    let (reg,operand,next) ← modrm base code (p+2) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4 && reg != 4)
+    let c ← s.flags
+    let (rel, moves) ← match cc with
+      | 0x44 => some (Rel.eq, true)
+      | 0x45 => some (Rel.eq, false)
+      | 0x4c => if c.bytes == 8 then some (Rel.lt, true) else none
+      | 0x4d => if c.bytes == 8 then some (Rel.lt, false) else none
+      | 0x4e => if c.bytes == 8 then some (Rel.le, true) else none
+      | 0x4f => if c.bytes == 8 then some (Rel.le, false) else none
+      | _ => none
+    let v := if moves then Term.pick c.bytes rel c.a c.b (s.get r) (s.get reg)
+      else Term.pick c.bytes rel c.a c.b (s.get reg) (s.get r)
+    return .go next (s.put reg v)
+  if op == 0xff then
+    -- INC and DEC of a whole register or word.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let d : Int ← match reg % 8 with
+      | 0 => some 1
+      | 1 => some (-1)
+      | _ => none
+    match operand with
+    | .reg r =>
+      guard (r != 4)
+      return .go next {s.put r ((s.get r).offset d) with flags := none}
+    | .mem a => return ← s.modify a (·.offset d) next
   if op == 0xc7 then
     let (reg,operand,next) ← modrm base code (p+1) rex 4 s
     let .mem a := operand | none
@@ -305,6 +364,25 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
   | 0x3b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next {s with flags := some ⟨8, s.get reg, s.get r, .eq⟩}
+  | 0x01, .reg r =>
+    -- ADD and SUB of two registers, or of a register to a word.
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.add (s.get r) (s.get reg)) with flags := none}
+  | 0x29, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.sub (s.get r) (s.get reg)) with flags := none}
+  | 0x03, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.add (s.get reg) (s.get r)) with flags := none}
+  | 0x2b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.sub (s.get reg) (s.get r)) with flags := none}
+  | 0x01, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.add · (s.get reg)) next
+  | 0x29, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.sub · (s.get reg)) next
   | 0x8b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next (s.put reg (s.get r))
@@ -373,6 +451,30 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     | 11 => return .fork {c with rel := .lt} target (pc+4) s
     | 12 => return .fork {c with rel := .le} (pc+4) target s
     | 13 => return .fork {c with rel := .le} target (pc+4) s
+    | _ => none
+  if w &&& 0xff20fc00 == 0x8b000000 || w &&& 0xff20fc00 == 0xcb000000 then
+    -- ADD and SUB Xd,Xn,Xm with no shift.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    let v := if w >>> 30 == 2 then Term.add (s.get rn) (s.get rm) else .sub (s.get rn) (s.get rm)
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe00c00 == 0x9a800000 then
+    -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
+    -- condition says, Xm elsewhere. Register 31 is the zero register.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31)
+    let c ← s.flags
+    let n := if rn == 31 then Term.lit 0 else s.get rn
+    let m := if rm == 31 then Term.lit 0 else s.get rm
+    let cond := (w >>> 12) % 16
+    if cond == 0 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b n m))
+    if cond == 1 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b m n))
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b m n))
+    | 11 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b n m))
+    | 12 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b m n))
+    | 13 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b n m))
     | _ => none
   if w &&& 0xffe0fc1f == 0xeb00001f then
     -- CMP Xn,Xm.
@@ -468,6 +570,7 @@ def explore (step : Nat → State → Option Next) : Nat → Nat → State → T
     | none => .stuck pc
     | some (.go pc' s') => explore step fuel pc' s'
     | some (.emit e pc' s') => .step e (explore step fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
     | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
     | some (.done t) => t
 
@@ -602,6 +705,14 @@ structure Env where
 def mask (bytes : Nat) : W :=
   if bytes ≥ 8 then BitVec.allOnes 64 else BitVec.ofNat 64 (2^(8*bytes) - 1)
 
+/-- Two words compared. Equality is of the low `bytes` bytes. The
+    signed orders are of the whole words. -/
+def Rel.test (rel : Rel) (bytes : Nat) (x y : W) : Bool :=
+  match rel with
+  | .eq => (x &&& mask bytes) == (y &&& mask bytes)
+  | .lt => x.slt y
+  | .le => x.sle y
+
 /-- `sp` names the stack pointer register. `w` gives the width of the
     load at each event so far: a load returns only that many bytes. -/
 def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
@@ -613,12 +724,13 @@ def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
   | .read s => e.oracle s &&& mask (w s)
   | .result s => e.oracle s
   | .fresh n => e.fresh n
+  | .add a b => a.eval sp w e + b.eval sp w e
+  | .sub a b => a.eval sp w e - b.eval sp w e
+  | .pick bytes rel a b t f =>
+    if rel.test bytes (a.eval sp w e) (b.eval sp w e) then t.eval sp w e else f.eval sp w e
 
 def Test.holds (sp : Nat) (w : Nat → Nat) (e : Env) (c : Test) : Bool :=
-  match c.rel with
-  | .eq => (c.a.eval sp w e &&& mask c.bytes) == (c.b.eval sp w e &&& mask c.bytes)
-  | .lt => (c.a.eval sp w e).slt (c.b.eval sp w e)
-  | .le => (c.a.eval sp w e).sle (c.b.eval sp w e)
+  c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e)
 
 /-- One thing the wrapper did, with the words involved. -/
 inductive Did where

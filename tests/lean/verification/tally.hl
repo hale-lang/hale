@@ -1,0 +1,36 @@
+// One record of running figures. Every method computes on its fields.
+type Tally { count: Int; total: Int; peak: Int; }
+
+fn larger(x: Int, y: Int) -> Int {
+    if x >= y { return x; }
+    return y;
+}
+
+locus Meter {
+    params { row: Tally = Tally { count: 0, total: 0, peak: 0 }; }
+    fn add(x: Int) {
+        self.row.total = self.row.total + x;
+        self.row.count = self.row.count + 1;
+    }
+    fn raise(x: Int) { self.row.peak = larger(self.row.peak, x); }
+    fn undo(x: Int) { self.row.total -= x; }
+    fn clear() { self.row.count = 0; self.row.total = 0; }
+}
+group meters = { Meter };
+main locus Panel {
+    params { live: Meter = Meter { }; }
+    claims {
+        kept: require preserves(all meters, row.peak >= old(row.peak));
+        steps: require preserves(
+            all meters,
+            row.count == old(row.count) || row.count == old(row.count) + 1 || row.count == 0
+        );
+    }
+    run() {
+        self.live.add(5);
+        self.live.raise(9);
+        self.live.undo(2);
+        std::test::assert(self.live.row.total == 3 && self.live.row.peak == 9, "figures");
+    }
+}
+fn main() { Panel { }; }

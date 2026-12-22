@@ -476,6 +476,13 @@ calls leave them alone. Edit `self.active.last = 0;` to write `backup`
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 
+`tests/lean/verification/tally.hl` has methods that compute: `add`
+counts up and adds its argument to a total, `raise` keeps the larger of
+two values, `undo` subtracts. The linked code adds to a word in place
+and picks the larger value with a conditional move, and the proof
+follows both. Sums wrap, in the source's transition and in the linked
+method alike, which is why the fixture claims nothing about a sign.
+
 ## Checking restart behavior
 
 Use `tests/lean/verification/session.hl` for the keyed worker. Its

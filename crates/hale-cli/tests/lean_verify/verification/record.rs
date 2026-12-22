@@ -125,3 +125,96 @@ fn record_state_methods_are_followed_on_native_targets() {
     refused(&bytes);
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Methods that compute: a register added to a word in place, a word
+/// counted up in place, and the larger of two values chosen without a
+/// branch.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn record_methods_that_compute_are_followed_on_native_targets() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("tally.hl", "record-arithmetic");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let verify = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = verify();
+    assert_eq!(code, 0, "{out} {err}");
+    let a = manifest(&dir)["artifact"].clone();
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 2, "{a}");
+    let entries = a["entries"].as_array().unwrap();
+    let symbols = entries
+        .iter()
+        .map(|e| e["symbol"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        symbols,
+        ["Meter.add", "Meter.raise", "Meter.undo", "Meter.clear"]
+    );
+    for entry in entries {
+        assert_eq!(entry["abi"], "hale-record-receiver");
+        assert_eq!(
+            entry["cells"],
+            serde_json::json!([[8, 0], [8, 8], [8, 16]])
+        );
+    }
+    let path = dir.join("app");
+    let original = fs::read(&path).unwrap();
+    let refused = |bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        let (code, out, err) = verify();
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("Artifact.lean"),
+            "{out} {err}"
+        );
+    };
+    // Count down where the source counts up.
+    let at = entries[0]["offset"].as_u64().unwrap() as usize;
+    let mut bytes = original.clone();
+    if arm {
+        assert_eq!(&original[at + 64..at + 68], &0x91000529u32.to_le_bytes());
+        bytes[at + 67] = 0xd1;
+    } else {
+        assert_eq!(&original[at + 45..at + 48], &[0x48, 0xff, 0x00]);
+        bytes[at + 47] = 0x08;
+    }
+    refused(&bytes);
+    // Keep the smaller of the two where the source keeps the larger.
+    let at = entries[1]["offset"].as_u64().unwrap() as usize;
+    let mut bytes = original.clone();
+    if arm {
+        assert_eq!(&original[at + 52..at + 56], &0x9a93c129u32.to_le_bytes());
+        bytes[at + 53] = 0xb1;
+    } else {
+        assert_eq!(&original[at + 44..at + 48], &[0x48, 0x0f, 0x4f, 0xd9]);
+        bytes[at + 46] = 0x4c;
+    }
+    refused(&bytes);
+    fs::remove_dir_all(dir).unwrap();
+}

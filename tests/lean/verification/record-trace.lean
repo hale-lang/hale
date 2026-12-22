@@ -171,6 +171,78 @@ example : update 7 [] one
     some [(⟨8,0⟩, .pick .lt (.cell ⟨8,0⟩) (.arg 6) (.arg 6) (.cell ⟨8,0⟩)),
       (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
 
+/-! Arithmetic and conditional moves: the methods of tally.hl, whose
+record has `count` at 0, `total` at 8 and `peak` at 16. -/
+
+private def figures : List Cell := [⟨8,0⟩, ⟨8,8⟩, ⟨8,16⟩]
+-- `add(x)`: one more in `count`, `x` more in `total`.
+private def added : Option (List Pos) :=
+  some [.off (.state 0) 1, .add (.state 1) (.arg 0), .state 2]
+-- `raise(x)`: the larger of `peak` and `x`.
+private def raised : Option (List Pos) :=
+  some [.state 0, .state 1, .pick .le (.state 2) (.arg 0) (.arg 0) (.state 2)]
+
+private def tallyAdd : List Nat := [65, 87, 65, 86, 65, 84, 83, 80, 72, 137, 243, 73, 137, 254, 72, 139, 63, 232, 42, 41, 0, 0, 73, 137, 199, 232, 18, 82, 2, 0, 73, 137, 196, 73, 139, 70, 8, 72, 1, 88, 8, 73, 139, 70, 8, 72, 255, 0, 76, 137, 255, 232, 136, 45, 0, 0, 76, 137, 231, 72, 131, 196, 8, 91, 65, 92, 65, 94, 65, 95, 233, 213, 99, 3, 0, 204, 204, 204, 204, 204]
+private def tallyRaise : List Nat := [65, 87, 65, 86, 65, 84, 83, 80, 72, 137, 243, 73, 137, 254, 72, 139, 63, 232, 218, 40, 0, 0, 73, 137, 199, 232, 194, 81, 2, 0, 73, 137, 196, 73, 139, 70, 8, 72, 139, 72, 16, 72, 57, 217, 72, 15, 79, 217, 72, 137, 88, 16, 76, 137, 255, 232, 52, 45, 0, 0, 76, 137, 231, 72, 131, 196, 8, 91, 65, 92, 65, 94, 65, 95, 233, 129, 99, 3, 0, 204]
+private def tallyCalls : List Int := [184256, 185408, 325808, 395936]
+private def tallyLinked : Runtime := ⟨0, 442656, [], []⟩
+private def tally (base : Nat) (code : List Nat) : Option (List Pos) :=
+  program 7 tallyCalls figures [6] (decodeSysV base tallyLinked code)
+
+-- ADD of a register to a word, INC of a word, and CMOVG.
+example : tally 173696 tallyAdd = added := by decide +kernel
+example : tally 173776 tallyRaise = raised := by decide +kernel
+-- DEC for INC: `count` goes down.
+example : tally 173696 (patch tallyAdd 47 [0x08]) =
+    some [.off (.state 0) (-1), .add (.state 1) (.arg 0), .state 2] := by decide +kernel
+-- SUB for ADD.
+example : tally 173696 (patch tallyAdd 38 [0x29]) =
+    some [.off (.state 0) 1, .sub (.state 1) (.arg 0), .state 2] := by decide +kernel
+-- CMOVL for CMOVG: the smaller of the two.
+example : tally 173776 (patch tallyRaise 46 [0x4c]) =
+    some [.state 0, .state 1, .pick .lt (.state 2) (.arg 0) (.state 2) (.arg 0)] := by
+  decide +kernel
+-- An unsigned condition, CMOVA, is not read.
+example : tally 173776 (patch tallyRaise 46 [0x47]) = none := by decide +kernel
+
+private def armTallyAdd : List Nat := [246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 243, 3, 1, 170, 244, 3, 0, 170, 0, 0, 64, 249, 218, 12, 0, 148, 245, 3, 0, 170, 65, 139, 0, 148, 246, 3, 0, 170, 136, 6, 64, 249, 9, 5, 64, 249, 41, 1, 19, 139, 9, 5, 0, 249, 136, 6, 64, 249, 9, 1, 64, 249, 41, 5, 0, 145, 9, 1, 0, 249, 224, 3, 21, 170, 237, 13, 0, 148, 224, 3, 22, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168, 194, 209, 0, 20]
+private def armTallyRaise : List Nat := [246, 87, 189, 169, 244, 79, 1, 169, 253, 123, 2, 169, 243, 3, 1, 170, 244, 3, 0, 170, 0, 0, 64, 249, 193, 12, 0, 148, 245, 3, 0, 170, 40, 139, 0, 148, 246, 3, 0, 170, 136, 6, 64, 249, 9, 9, 64, 249, 63, 1, 19, 235, 41, 193, 147, 154, 9, 9, 0, 249, 224, 3, 21, 170, 215, 13, 0, 148, 224, 3, 22, 170, 253, 123, 66, 169, 244, 79, 65, 169, 246, 87, 195, 168, 172, 209, 0, 20]
+private def armTallyCalls : List Int := [4294982528, 4294983680, 4295111972, 4295184232]
+private def armTallyLinked : Runtime := ⟨0, 4295219680, [], []⟩
+private def armTally (base : Nat) (code : List Nat) : Option (List Pos) :=
+  program 0 armTallyCalls figures [1] (decodeARM base armTallyLinked code)
+
+-- ADD of two registers, ADD of a literal, and CSEL.
+example : armTally 4294969344 armTallyAdd = added := by decide +kernel
+example : armTally 4294969444 armTallyRaise = raised := by decide +kernel
+-- SUB for the ADD of 1.
+example : armTally 4294969344 (patch armTallyAdd 67 [0xd1]) =
+    some [.off (.state 0) (-1), .add (.state 1) (.arg 0), .state 2] := by decide +kernel
+-- CSEL on LT for GT.
+example : armTally 4294969444 (patch armTallyRaise 53 [0xb1]) =
+    some [.state 0, .state 1, .pick .lt (.state 2) (.arg 0) (.state 2) (.arg 0)] := by
+  decide +kernel
+-- An unsigned condition, HI, is not read.
+example : armTally 4294969444 (patch armTallyRaise 53 [0x81]) = none := by decide +kernel
+
+-- A word read, changed and written back by one instruction.
+example : update 7 [] one
+    (.step pointer (.step (.load (.read 0) 8)
+      (.step (.store (.read 0) 8 (.add (.read 1) (.arg 6))) .ret))) {} =
+    some [(⟨8,0⟩, .add (.cell ⟨8,0⟩) (.arg 6)), (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
+-- A sum with a value that was not followed is refused.
+example : update 7 [] one
+    (.step pointer (.step (.load (.arg 6) 8)
+      (.step (.store (.read 0) 8 (.add (.read 1) (.lit 1))) .ret))) {} = none := by decide
+-- A choice by a comparison narrower than a word is refused.
+example : update 7 [] one
+    (.step pointer (.step (.store (.read 0) 8 (.pick 4 .eq (.arg 6) (.lit 0) (.lit 1) (.lit 2))) .ret))
+    {} = none := by decide
+-- The receiver's address is a value like any other register's, and the
+-- program has no position for it.
+example : program 7 [] one [6]
+    (.step pointer (.step (.store (.read 0) 8 (.plus (.arg 7) 8)) .ret)) = none := by decide
+
 -- The premises can hold. A receiver at 4096 whose pointers at 8 and 16
 -- hold 8192 and 12288: the four record words and the two pointer words
 -- share no byte.

@@ -3487,17 +3487,23 @@ and the method's arguments:
 * A path that halts, or that meets an instruction outside the readers'
   set, is refused.
 
-A value is a record word at entry, an argument, a literal, or a choice
-between two values by a test. The readers have no arithmetic yet, so a
-method that computes on a value, an addition for one, is refused and
-its claim has no linked proof.
+A value is a record word at entry, an argument, a literal, a sum or a
+difference of two values, a value plus a literal, or a choice between
+two values by a whole-word comparison. Sums and differences wrap, as
+the projected transition's do. The readers have no multiplication,
+division or shift, so a method that needs one is refused and its claim
+has no linked proof.
 
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
 through a pointer, the zero register as the source of a store and the
 pre- and post-indexed pair on the stack pointer on ARM64, and a jump
 out of the function as a tail call. A tail call needs the frame gone
-and the callee-saved registers as at entry.
+and the callee-saved registers as at entry. They read the addition and
+subtraction of two whole registers and of a small literal, and a
+conditional move or select on equality or a signed order. On x86-64 an
+addition, a subtraction, an increment or a decrement can be of a word
+in memory: that is a load and a store of the same word, in that order.
 
 `update_runs` carries the analysis to every run. Memory is a byte at
 each address. A run supplies the registers at entry, the word each
