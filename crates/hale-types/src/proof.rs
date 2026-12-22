@@ -3,6 +3,7 @@
 mod algebra;
 mod command;
 mod decide;
+pub mod diagnostic;
 mod execute;
 pub mod formula;
 pub mod index;
@@ -103,6 +104,7 @@ pub(crate) fn derive(
                 }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
+                let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
                 let ranked_value = if terms && term.is_err() && !scratch {
@@ -113,6 +115,7 @@ pub(crate) fn derive(
                 facts.functions.insert(
                     f.name.name.clone(),
                     Body {
+                        projection_issue,
                         ranking: if terms && term.is_err() {
                             progress::ranking(f)
                         } else {
@@ -447,6 +450,7 @@ pub enum Refusal {
     Violated(String),
     Restart { key: i64, reason: String },
     Missing(String),
+    Open(Box<hale_syntax::error::ProofDiagnostic>),
 }
 use Refusal::*;
 type Answer = Result<(), Refusal>;
@@ -494,7 +498,7 @@ fn free(m: &ApplicationModel, id: EntityRef) -> Result<(&str, &Body), Refusal> {
 fn value<'a>(name: &str, b: &'a Body) -> Result<&'a Term, Refusal> {
     b.term
         .as_ref()
-        .map_err(|why| Missing(format!("`{name}` {why}")))
+        .map_err(|why| diagnostic::projection(name, why, b.projection_issue.as_ref()))
 }
 
 fn argument(name: &str, b: &Body, arg: &str) -> Result<usize, Refusal> {
@@ -1018,16 +1022,18 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
             let (verdict, diags) = match evaluate(table, m, q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
+                    let report = e.diagnostic(row.ordinal, q);
                     let (v, why) = match e {
                         Invalid(s) => (Verdict::Invalid, s),
                         Violated(s) | Restart { reason: s, .. } => (Verdict::Violated, s),
-                        Missing(s) => (Verdict::Uncertified, s),
+                        Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();
-                    let d = Diag::ty(
+                    let mut d = Diag::ty(
                         span_of(&table.provenance, bases, row.provenance),
                         format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
                     );
+                    if v == Verdict::Uncertified { d.proof = Some(Box::new(report)); }
                     (v, vec![d])
                 }
             };

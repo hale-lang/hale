@@ -294,6 +294,50 @@ Removing that obstacle can expose others. Only translated claims enter
 Use `hale verify` with `--check-lean` for a kernel check of the emitted
 proofs.
 
+## Understanding an open proof
+
+```sh
+hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof --lean-derive
+```
+
+This command deliberately leaves one claim open. The clause comes from
+`Int64.sub_le`. Hale has both `0 <= p1` and `p1 <= p0` when it tries to
+prove `p0 - p1 <= p0`. It spends five of 1024 proof steps. The missing
+step is reasoning about signed order through wrapping subtraction.
+Giving the search more steps alone cannot supply that rule.
+
+Inspect `proof.obligation`, `proof.assumptions` and `proof.budgets` on
+the JSON diagnostic. Group failures by `proof.kind` and use
+`proof.unsupported` to distinguish missing operations. The same object
+is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
+The other claim still gets its own theorem.
+
+## Exact lengths and positions
+
+For proofs about a buffer, its mathematical length can exceed any
+fixed machine representation. A position `i` in a buffer of length
+`n` has type `Fin n`. For example, the mirrored position has value
+`n - (i.val + 1)`. Two positions that coincide with their respective
+mirrors must agree, and such a position requires an odd length.
+These are facts about indexing. Applying them to a machine address
+requires a separate proof relating that address to the buffer.
+
+The shared index checker returns a proposed closed proposition and
+a proof separately. Replay checks the proposition over the full
+natural domain. It does not read a source theorem body.
+
+```sh
+hale verify tests/lean/verification/positions.hl --lean offsets --lean-derive --check-lean offsets
+```
+
+Here the number of four-byte records is only a proof parameter.
+Both ordinary functions compute a byte position. Under the declared
+bounds on record, lane and count the result lies in the buffer, and
+the capacity itself fits a signed word. The checker proves the bounds
+of intermediate operations before using the final inequality. The
+stride example under `crates/hale-cli/tests/fixtures` applies the
+same rule to interleaved channels after a header.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the
@@ -344,32 +388,6 @@ type. Swapping the subtraction operands gives a counterexample on two
 literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
-
-## Exact lengths and positions
-
-For proofs about a buffer, its mathematical length can exceed any
-fixed machine representation. A position `i` in a buffer of length
-`n` has type `Fin n`. For example, the mirrored position has value
-`n - (i.val + 1)`. Two positions that coincide with their respective
-mirrors must agree, and such a position requires an odd length.
-These are facts about indexing. Applying them to a machine address
-requires a separate proof relating that address to the buffer.
-
-The shared index checker returns a proposed closed proposition and
-a proof separately. Replay checks the proposition over the full
-natural domain. It does not read a source theorem body.
-
-```sh
-hale verify tests/lean/verification/positions.hl --lean offsets --lean-derive --check-lean offsets
-```
-
-Here the number of four-byte records is only a proof parameter.
-Both ordinary functions compute a byte position. Under the declared
-bounds on record, lane and count the result lies in the buffer, and
-the capacity itself fits a signed word. The checker proves the bounds
-of intermediate operations before using the final inequality. The
-stride example under `crates/hale-cli/tests/fixtures` applies the
-same rule to interleaved channels after a header.
 
 ## Checking the result and effects of the same function
 
@@ -701,6 +719,33 @@ versions print `22`.
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
+
+`tests/lean/verification/record.hl` keeps its state in two records,
+`active` and `backup`, and its claims name the fields by path. On
+Linux x86-64 and macOS ARM64 the same commands check them against the
+linked file. A receiver holds a pointer to each record, so Lean
+follows each method one instruction at a time, as it does for the
+session wrapper below, and works out what the method leaves in every
+record word. `cells` in the method entry gives the pointer's offset
+in the receiver and the word's offset in the record.
+`transition_l1_m0` is what the source says `record` does to the four
+state words. `update_l1_m0` says the linked method computes it, for
+every state and argument, and `commit_l1_m0` says the method realizes
+it on every run on a memory. That statement names no instruction: the
+x86-64 build branches where another build might select, and each owes
+the same transition. It has two premises you should read as
+assumptions: the records and the receiver's pointers to them share no
+byte, and the runtime routines the method calls leave them alone. Edit `self.active.last = 0;` to write `backup`
+and the `frame` claim fails before any linked file is read. Wasm32 has
+no reader for these methods yet.
+
+`tests/lean/verification/tally.hl` has methods that compute: `add`
+counts up and adds its argument to a total, `raise` keeps the larger of
+two values, `undo` subtracts, `cap` stores only past a limit. The
+linked code adds to a word in place
+and picks the larger value with a conditional move, and the proof
+follows both. Sums wrap, in the source's transition and in the linked
+method alike, which is why the fixture claims nothing about a sign.
 
 ## Checking restart behavior
 
