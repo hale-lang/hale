@@ -388,3 +388,112 @@ fn translate_all_unsupported_keeps_inventory_without_fictitious_theories() {
     let (code, out, err) = run(&["verify", "app/main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
 }
+
+#[test]
+fn kernel_preserves_scoped_terms_and_rejects_tampering() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = project("kernel-graph");
+    let roots = ["Int64.sub_le", "List.rotateLeft", "Nat.rec", "Fin.ext"];
+    let mut args = vec!["ingest-lean", "--kernel", "--module", "Init"];
+    args.extend(roots);
+    args.extend(["-o", "app"]);
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    let r = report(&dir);
+    assert_eq!(r["mode"], "kernel");
+    assert_eq!(r["schema"], 1);
+    assert_eq!(r["proof_reconstructed"], false);
+    assert_eq!(r["structural_roundtrip"], true);
+    assert_eq!(r["typed_roots"], roots.len());
+    assert_eq!(r["declarations"].as_array().unwrap().len(), roots.len());
+    let src = read(&dir, "app/main.hl");
+    assert!(src.contains("type ExprId = distinct Int;"));
+    assert!(src.contains("ref_type_occurrence: UseId("));
+    assert!(src.contains("type KernelContext {"));
+    let dump = read(&dir, "app/expressions.jsonl");
+    let graphs: Vec<Value> = dump
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(graphs.len(), roots.len());
+    for name in roots {
+        let d = row(&r, name);
+        assert_eq!(d["status"], "typed", "{d}");
+        assert!(d["kernel_error"].is_null() && d["layer"].is_u64());
+        let owner = d["locus"].as_str().unwrap();
+        let method = d["method"].as_str().unwrap();
+        assert!(src.contains(&format!("@sealed locus {owner}")));
+        let record = d["record"].as_str().unwrap();
+        assert!(src.contains(&format!("fn {method}() -> {record}")));
+
+        let g = graphs.iter().find(|g| g["name"] == name).unwrap();
+        let uses = g["occurrences"].as_array().unwrap();
+        let nodes = g["nodes"].as_array().unwrap();
+        let root = &uses[g["type_occurrence"].as_u64().unwrap() as usize];
+        assert_eq!(root["expr"], g["type"]);
+        assert_eq!(root["context"], 0);
+        assert!(!g["contexts"].as_array().unwrap().is_empty());
+        match name {
+            "Nat.rec" => {
+                assert_eq!(g["num_params"], 0);
+                assert_eq!(g["num_indices"], 0);
+                assert_eq!(g["num_motives"], 1);
+                assert_eq!(g["num_minors"], 2);
+                assert_eq!(g["k"], false);
+                for field in ["recursor_rules", "rule_roots", "rule_occurrences"] {
+                    assert_eq!(g[field].as_array().unwrap().len(), 2);
+                }
+                for (i, ctor) in ["Nat.zero", "Nat.succ"].into_iter().enumerate() {
+                    let rule = &g["recursor_rules"][i];
+                    assert_eq!(rule["constructor"]["name"], ctor);
+                    assert_eq!(rule["fields"], i);
+                    let rhs = g["rule_roots"][i].as_u64().unwrap() as usize;
+                    let id = g["rule_occurrences"][i].as_u64().unwrap() as usize;
+                    assert_eq!(nodes[rhs]["op"], "lam");
+                    assert_eq!(uses[id]["expr"], rhs);
+                    assert_eq!(uses[id]["context"], 0);
+                }
+            }
+            "List.rotateLeft" => {
+                assert!(g["value_occurrence"].is_u64());
+                // One shared de Bruijn index has different types in different scopes.
+                assert!(uses.iter().any(|a| {
+                    let id = a["expr"].as_u64().unwrap() as usize;
+                    nodes[id]["op"] == "bvar"
+                        && uses.iter().any(|b| {
+                            a["expr"] == b["expr"]
+                                && a["context"] != b["context"]
+                                && a["type"] != b["type"]
+                        })
+                }));
+            }
+            _ => {
+                assert_eq!(g["kind"], "theorem");
+                assert!(g["value"].is_null() && g["value_occurrence"].is_null());
+                let proofs = uses.iter().filter(|u| u["proof_binder"] == true).count();
+                assert_eq!(proofs, if name == "Fin.ext" { 1 } else { 2 });
+            }
+        }
+    }
+
+    let mut check = vec!["ingest-lean", "--check-kernel", "app", "--module", "Init"];
+    check.extend(roots.iter().rev().copied());
+    let (code, out, err) = run(&check, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    for (file, original, before, after) in [
+        ("main.hl", &src, "proof_binder: true", "proof_binder: false"),
+        ("expressions.jsonl", &dump, "\"context\":0", "\"context\":1"),
+    ] {
+        let edited = original.replacen(before, after, 1);
+        assert_ne!(original, &edited);
+        let path = dir.join("app").join(file);
+        fs::write(&path, edited).unwrap();
+        let (code, out, err) = run(&check, &dir);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(err.contains(file), "{err}");
+        fs::write(path, original).unwrap();
+    }
+}
