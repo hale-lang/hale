@@ -2,6 +2,22 @@
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 
+// Each recursive source function also has an execution induction.
+// Check the generalizations on the comparison lemmas specifically.
+fn comparisons_generalizing(proof: &str, variables: &str) -> usize {
+    let prefix = format!("  induction x0 generalizing {variables} ");
+    proof
+        .split("\ntheorem induction_")
+        .skip(1)
+        .filter(|lemma| {
+            lemma
+                .lines()
+                .nth(1)
+                .is_some_and(|line| line.starts_with(&prefix))
+        })
+        .count()
+}
+
 fn check(dir: &Path, source: &str) -> String {
     fs::write(dir.join("main.hl"), source).unwrap();
     let (code, out, err) = run(
@@ -43,7 +59,7 @@ fn continuation_and_stack_are_generalized_over_all_constructors() {
     let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl")).unwrap();
     let dir = scratch("structural-context");
     let proof = check(&dir, &source);
-    assert!(proof.contains("induction x0 generalizing x1 x2"));
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 1);
     assert!(proof.contains("@HaleIR.ReturnsLike"));
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("Projects.substitute"));
@@ -275,7 +291,7 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
     let source = fs::read_to_string(repo().join("tests/lean/verification/stored.hl")).unwrap();
     let proof = check(&dir, &source);
     assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
-    assert_eq!(proof.matches("induction x0 generalizing x1 x2").count(), 3);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 3);
     assert!(proof.contains("theorem c_2_capacity"));
     assert!(proof.contains("HaleIR.Bits.different 0"));
     assert!(proof.contains("BitVec.srem"));
@@ -376,7 +392,7 @@ fn tape_stamps_generalize_separate_counts_and_sums() {
     let dir = scratch("stamped-tape");
     let source = include_str!("../fixtures/readouts/main.hl");
     let proof = check(&dir, source);
-    assert_eq!(proof.matches("generalizing x1 x2 x3").count(), 2);
+    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 2);
     assert!(proof.contains("HaleIR.Bits.different 10"));
     for (from, to, result, remaining) in [
         ("1024", "0", "violated", vec![0]),
