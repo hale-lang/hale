@@ -3945,6 +3945,52 @@ zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
 implementation, transport and any observation after a terminal panic
 remain outside this result.
 
+On Wasm32 a request sender is an independent entry. The projection
+records the resolved function id of a local, parameterless unit method
+whose only statement sends a literal message or raises. It excludes
+conditional sends. The session check supplies the request topic,
+subject and integer key. A called method with exactly that one field
+in its payload is retained under its ordinary receiver ABI. Selection
+uses the same model rows at build and proof time. Unsupported senders
+leave the worker binding intact. A missing or damaged selected entry
+fails the check.
+
+`WasmSubmit.lean` uses the wrapper reader on the method's own body.
+For arbitrary load values and call results, `c_N_sF_runs` proves one
+dispatch with the checked request subject, length, key, high half and
+shadow-frame payload. It uses `HaleTrace.Spec.good` and
+`HaleTrace.publications`. Other than arena calls and loads, the allowed
+success path is a dispatch returning nonzero in its low four bytes,
+then a queue drain and a normal return. The failure path has a zero
+result, root panic and a terminal outcome. The method cannot store
+outside its private frame.
+
+Under the local insertion contract, `c_N_sF_submit` relates that
+successful dispatch to `HaleSession.advance .submit`. One request
+becomes pending at the insertion point, with the visible history
+unchanged. The drain can change the state before the method returns.
+`c_N_sF_stop` records the failed attempt without making any assertion
+about visible delivery. Both statements require a stable subject and
+local route, correct queue and serializer, preservation of the private
+frame and stack pointer, and the arena and runtime call contracts.
+The entry theorem does not count invocations by a caller or prove
+that a drain schedules a worker. The manifest keeps each call site
+separate from the proof of the called entry.
+
+`c_N_sF_paired` counts the actual calls to the dispatch routine in
+any finite list of matched, returning sender and worker invocations.
+The checker traces the queue argument of each dispatch and drain to
+a four-byte load from a common address. The runtime must keep the
+correct queue in that slot and supply the serializer. The receiver starts
+idle with no pending work. Each drain is assumed
+to schedule its corresponding handler before the next send, on the
+same live receiver. The first marker read of each worker agrees with
+the state after the previous commit. Under those premises the request
+count is the list length. The reply count is one for a nonempty list
+starting with an unset marker and zero otherwise. This uses the shared
+submission, acquisition, publication and storage transitions. It gives
+no scheduling guarantee and makes no claim about intervening writers.
+
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that
 handler's rule, and the session model's theorem about every interleaving

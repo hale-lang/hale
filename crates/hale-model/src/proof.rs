@@ -281,6 +281,9 @@ pub struct Facts {
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
+    /// Nullary unit methods whose only operation is an unconditional
+    /// raising send. The Publish row supplies its topic and payload.
+    pub senders: std::collections::BTreeSet<crate::FunctionId>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
     /// Checked Boolean functions over positional inputs and the return word.

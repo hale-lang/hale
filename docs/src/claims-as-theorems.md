@@ -609,6 +609,13 @@ wrapper to the model worker under the live receiver and ledger
 premises. A failed dispatch that ends in panic is a separate path.
 Nothing here guarantees that a remote observer received a reply.
 
+In `retry.hl` the Wasm package also checks the method that submits
+the request. Look for `keyed-sender` in the manifest. It proves one
+request per successful call and checks that a failure goes to panic.
+The local dispatch contract must insert the request. A subsequent
+queue drain can change the queue again. The sender theorem does not
+prove how many times the application calls it.
+
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
 violation. `cd pkg && lake build` checks `counterexample_0`, which
