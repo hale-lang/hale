@@ -560,7 +560,7 @@ pub fn expand(
     renames: &[(Vec<String>, String)],
     default_surface: &str,
 ) {
-    addresses(programs);
+    addresses(programs, renames);
     if programs.is_empty() || !client_params(programs) {
         return;
     }
@@ -909,8 +909,22 @@ fn is_address_ty(te: &TypeExpr) -> bool {
 /// built or a path through its children to one) is the address of that
 /// exposure, its `as:`: `std::api::Address { name: "db" }`. What an
 /// address may be is then a literal the check follows (`intra_rings`).
-fn addresses(programs: &mut [&mut Program]) {
+fn addresses(programs: &mut [&mut Program], renames: &[(Vec<String>, String)]) {
     use std::collections::BTreeMap;
+    // GH #2534: a holder the main locus holds more than once: each
+    // instance's exposure is named by its path (`live.stored`)
+    let instanced = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        crate::rpc_expand::instanced_holders(&ro, renames)
+    };
+    let mains: BTreeSet<String> = programs
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Locus(l) if l.is_main => Some(l.name.name.clone()),
+            _ => None,
+        })
+        .collect();
     // locus -> param -> (its type's last name, the `as:` when it is an exposure)
     let mut loci: BTreeMap<String, BTreeMap<String, (String, Option<String>)>> = BTreeMap::new();
     let mut any = false;
@@ -972,6 +986,10 @@ fn addresses(programs: &mut [&mut Program]) {
         for (i, f) in path.iter().enumerate() {
             let (ty, name) = loci.get(&locus)?.get(*f)?;
             if i + 1 == path.len() {
+                // an instance's exposure, from the main locus that holds it
+                if i == 1 && mains.contains(at) && instanced.get(&locus).is_some_and(|fs| fs.iter().any(|x| x == path[0])) {
+                    return name.as_ref().map(|n| format!("{}.{n}", path[0]));
+                }
                 return name.clone();
             }
             locus = ty.clone();

@@ -2086,6 +2086,11 @@ pub fn expand(
     }
 
     // ---- per exposure ----
+    // GH #2534: the holders the main locus holds more than once
+    let instanced: BTreeMap<String, Vec<String>> = {
+        let ro: Vec<&Program> = programs.iter().map(|p| &**p).collect();
+        instanced_holders(&ro, renames)
+    };
     let mut out: Vec<Expansion> = Vec::new();
     let mut generated = String::new();
     let mut bindings: BTreeMap<String, Vec<Binding>> = BTreeMap::new();
@@ -2126,6 +2131,9 @@ pub fn expand(
                 exposure: id,
                 slot,
                 width,
+                instanced: instanced.contains_key(&site.serving)
+                    && site.transport.as_ref().is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)))
+                    && id < 1000,
                 members: members.iter().map(|(m, r)| (*m, (*r).clone())).collect(),
                 grpc: plan.grpc,
                 surface: site.surface.clone(),
@@ -2419,6 +2427,39 @@ pub fn expand(
         }
     }
 
+    // ---- GH #2534: each instance of a holder held more than once, its number and path ----
+    for (i, plan) in plans.iter().enumerate() {
+        let id = i as i64 + 1;
+        let Some(fields) = instanced.get(&plan.site.serving) else { continue };
+        if id >= 1000 || !plan.site.transport.as_ref().is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path))) {
+            continue;
+        }
+        for p in programs.iter_mut() {
+            for d in p.items.iter_mut() {
+                let TopDecl::Locus(m) = d else { continue };
+                if !m.is_main {
+                    continue;
+                }
+                for mem in m.members.iter_mut() {
+                    let LocusMember::Params(pb) = mem else { continue };
+                    for param in pb.params.iter_mut() {
+                        let Some(k) = fields.iter().position(|f| *f == param.name.name) else { continue };
+                        let ParamInit::Value(Expr::Struct { inits, span, .. }) = &mut param.init else { continue };
+                        let sp = *span;
+                        for (name, value) in [
+                            (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
+                            (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(param.name.name.clone()), sp)),
+                        ] {
+                            if !inits.iter().any(|i| i.name.name == name) {
+                                inits.push(StructInit { name: Ident::new(&name, sp), value, span: sp });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---- the receivers, numbered where a literal of the serving locus builds them ----
     for (i, plan) in plans.iter().enumerate() {
         let id = i as i64 + 1;
@@ -2473,6 +2514,9 @@ struct Binding {
     /// GH #2534: how many receivers of the type a list binds (1 for one
     /// instance); in a list each reads its slot off the key it was given.
     width: usize,
+    /// GH #2534: the exposure is an instance's, numbered by it: a receiver
+    /// reads the exposure's number and its slot off its key.
+    instanced: bool,
     /// (member index in the surface's canonical order, the row).
     members: Vec<(usize, Row)>,
     /// the exposure is served over `grpc::Rpc`: its calls may arrive as protobuf.
@@ -2967,6 +3011,45 @@ fn find_locus_mut<'a>(items: &'a mut [TopDecl], name: &str) -> Option<&'a mut Lo
 
 /// Write `key_param: key` into the literal that builds `self.<field>`: the
 /// param's own, and the right-hand side of each `self.<field> = T { … }`.
+/// GH #2534: a receiver of an instance's exposure keys under the instance's
+/// number: `key + self.__rpc_inst_<id> * 100000` (`SLOT_RADIX` times the
+/// exposure's `1000 * inst`), in the literals of the holder that build it.
+fn offset_key(l: &mut LocusDecl, field: &str, key_param: &str, id: i64, span: Span) {
+    let offset = |inits: &mut Vec<StructInit>| {
+        for i in inits.iter_mut().filter(|i| i.name.name == key_param) {
+            if matches!(i.value, Expr::Literal(Literal::Int(_), _)) {
+                let base = i.value.clone();
+                i.value = Expr::Binary {
+                    op: hale_syntax::ast::BinOp::Add,
+                    left: Box::new(base),
+                    right: Box::new(Expr::Binary {
+                        op: hale_syntax::ast::BinOp::Mul,
+                        left: Box::new(Expr::Field {
+                            receiver: Box::new(Expr::KwSelf(span)),
+                            name: Ident::new(&format!("__rpc_inst_{id}"), span),
+                            span,
+                        }),
+                        right: Box::new(lit_int(1000 * SLOT_RADIX, span)),
+                        span,
+                    }),
+                    span,
+                };
+            }
+        }
+    };
+    for m in &mut l.members {
+        if let LocusMember::Params(pb) = m {
+            for p in &mut pb.params {
+                if p.name.name == field {
+                    if let ParamInit::Value(Expr::Struct { inits, .. }) = &mut p.init {
+                        offset(inits);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn inject_key(l: &mut LocusDecl, field: &str, key_param: &str, key: i64, span: Span) {
     let init = |inits: &mut Vec<StructInit>| {
         if !inits.iter().any(|i| i.name.name == key_param) {
@@ -3269,16 +3352,24 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
     let mut dissolve = String::new();
     for b in bs {
         let n = b.exposure;
-        let slot = if b.width > 1 { format!("(self.__rpc_s_{n} - {})", n * SLOT_RADIX) } else { b.slot.to_string() };
+        let slot = if b.instanced {
+            format!("(self.__rpc_s_{n} % {SLOT_RADIX})")
+        } else if b.width > 1 {
+            format!("(self.__rpc_s_{n} - {})", n * SLOT_RADIX)
+        } else {
+            b.slot.to_string()
+        };
+        // an instance's exposure is numbered by the instance: read off the key
+        let ex = if b.instanced { format!("(self.__rpc_s_{n} / {SLOT_RADIX})") } else { n.to_string() };
         params.push_str(&format!("__rpc_s_{n}: Int = 0;\n"));
         bus.push_str(&format!(
             "subscribe __ApiRpcCallT as __rpc_call_{n} where key == self.__rpc_s_{n};\nsubscribe __ApiRpcHelloT as __rpc_hello_{n} where key == self.__rpc_s_{n};\n"
         ));
         birth.push_str(&format!(
-            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({n}, 0, {slot}, 5, \"\"); }}\n"
+            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({ex}, 0, {slot}, 5, \"\"); }}\n"
         ));
         dissolve.push_str(&format!(
-            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({n}, 0, {slot}, 6, \"\"); }}\n"
+            "if self.__rpc_s_{n} != 0 {{ self.__rpc_ev({ex}, 0, {slot}, 6, \"\"); }}\n"
         ));
         fns.push_str(&format!(
             "fn __rpc_hello_{n}(h: std::api::RpcHello) {{ self.__rpc_ev(h.exposure, 0, h.slot, 5, \"\"); }}\n"
@@ -4154,6 +4245,15 @@ fn number_constructions(items: &mut [TopDecl], serving: &str, field: &str, key_p
         if path.segments.last().map(|s| s.name.as_str()) != Some(serving) {
             return;
         }
+        // GH #2534: an instance's literal states its number (above): its
+        // receivers key under it
+        let inst = key_param.strip_prefix("__rpc_s_").and_then(|id| {
+            inits.iter().find(|i| i.name.name == format!("__rpc_inst_{id}")).and_then(|i| match i.value {
+                Expr::Literal(Literal::Int(n), _) => Some(n),
+                _ => None,
+            })
+        });
+        let key = key + inst.unwrap_or(0) * 1000 * SLOT_RADIX;
         for i in inits.iter_mut().filter(|i| i.name.name == field) {
             if let Expr::Struct { inits: inner, span, .. } = &mut i.value {
                 if !inner.iter().any(|x| x.name.name == key_param) {

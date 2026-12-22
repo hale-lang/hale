@@ -108,6 +108,7 @@ pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, 
 /// roles.
 pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option<String>> {
     let mut out = BTreeMap::new();
+    let instanced = instances(bundle);
     for p in bundle.programs.values() {
         for d in &p.items {
             let TopDecl::Locus(l) = d else { continue };
@@ -124,7 +125,17 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
                     .find(|i| i.name.name == "roles")
                     .and_then(|i| crate::surfaces::source_of(&i.value, &params))
                     .and_then(|src| src.ty);
-                out.insert(name.clone(), roles);
+                // GH #2534: an instance's exposure by its path
+                match instanced.get(&l.name.name) {
+                    Some(fields) => {
+                        for f in fields {
+                            out.insert(format!("{f}.{name}"), roles.clone());
+                        }
+                    }
+                    None => {
+                        out.insert(name.clone(), roles);
+                    }
+                }
             }
         }
     }
@@ -366,6 +377,13 @@ pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
     diags
 }
 
+/// GH #2534: the holders the main locus holds more than once, each by its
+/// params (`rpc_expand::instanced_holders`).
+fn instances(bundle: &Bundle<'_>) -> BTreeMap<String, Vec<String>> {
+    let programs: Vec<&hale_syntax::ast::Program> = bundle.programs.values().copied().collect();
+    crate::rpc_expand::instanced_holders(&programs, &bundle.import_renames)
+}
+
 /// The domains a locus type runs in: each with its name and whether it
 /// waits by stopping. A type the table cannot place is taken as main, the
 /// thread every program has.
@@ -413,16 +431,26 @@ pub fn intra_ring_laws(
     summary: &AllocSummary,
 ) -> Vec<Diag> {
     let mut diags = Vec::new();
+    let instanced = instances(bundle);
     let exposures: Vec<Exposure> = surfaces
         .serves
         .iter()
         .filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process"))
-        .filter_map(|s| {
-            Some(Exposure {
-                name: s.name.clone()?,
-                surface: s.surface.clone()?,
-                receivers: s.receivers.iter().map(|r| r.ty.clone()).collect(),
-                roles: s.transport.as_ref().and_then(|t| t.roles.as_ref()).and_then(|r| r.ty.clone()),
+        .flat_map(|s| {
+            // GH #2534: a holder the main locus holds more than once serves
+            // an exposure per instance, named by its path
+            let names: Vec<String> = match (&s.name, instanced.get(&s.serving_locus)) {
+                (Some(n), Some(fields)) => fields.iter().map(|f| format!("{f}.{n}")).collect(),
+                (Some(n), None) => vec![n.clone()],
+                (None, _) => Vec::new(),
+            };
+            names.into_iter().filter_map(move |name| {
+                Some(Exposure {
+                    name,
+                    surface: s.surface.clone()?,
+                    receivers: s.receivers.iter().map(|r| r.ty.clone()).collect(),
+                    roles: s.transport.as_ref().and_then(|t| t.roles.as_ref()).and_then(|r| r.ty.clone()),
+                })
             })
         })
         .collect();
@@ -460,7 +488,12 @@ pub fn intra_ring_laws(
             d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus)
                 || d.template.iter().any(|t| *t == s.serving_locus)
         });
-        if built.len() > 1 || dynamic || looped {
+        // a holder held by the main locus more than once, and built nowhere
+        // else, is its instances, each an exposure of its own
+        let as_instances = instanced.get(&s.serving_locus).is_some_and(|fields| {
+            built.iter().all(|(_, p, r)| r.is_none() && fields.iter().any(|f| f == p)) && built.len() == fields.len()
+        });
+        if (built.len() > 1 || dynamic || looped) && !(as_instances && !dynamic && !looped) {
             let how = if dynamic || looped {
                 "builds it as the program runs, so it may be built more than once".to_string()
             } else {
@@ -491,6 +524,19 @@ pub fn intra_ring_laws(
     }
     // a client names an exposure of its surface the program serves in process
     for (surface, named, _, span) in &clients {
+        if let Some(s) = surfaces.serves.iter().find(|s| s.name.as_ref() == Some(named) && instanced.contains_key(&s.serving_locus)) {
+            let paths: Vec<String> = instanced[&s.serving_locus].iter().map(|f| format!("`{f}.{named}`")).collect();
+            diags.push(Diag::ty(
+                *span,
+                format!(
+                    "client of `{surface}`: exposure `{named}` is held by `{}`, which the main locus holds more than \
+                     once, so each instance's is named by its path: {}; name one, or hand the client an address",
+                    s.serving_locus,
+                    paths.join(", ")
+                ),
+            ));
+            continue;
+        }
         if !exposures.iter().any(|e| &e.surface == surface && &e.name == named) {
             diags.push(Diag::ty(
                 *span,

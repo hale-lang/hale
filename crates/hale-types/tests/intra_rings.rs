@@ -450,9 +450,14 @@ fn an_in_process_exposures_holder_is_built_once() {
     "#
         )
     };
-    let ds = diags_for(&src("live: Server = Server { }; admin: Server = Server { };"));
+    // held twice by a locus below the main locus: two exposures of one name
+    // (the main locus's own instances are named by their paths, below)
+    let ds = diags_for(&src("pair: Pair = Pair { };").replace(
+        "main locus App {",
+        "locus Pair { params { a: Server = Server { }; b: Server = Server { }; } }\n        main locus App {",
+    ));
     assert!(
-        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`admin`, `live`)")),
+        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`pair.a`, `pair.b`)")),
         "{ds:?}"
     );
     let ds = diags_for(&src("live: Server = Server { };"));
@@ -533,4 +538,42 @@ fn a_list_of_receivers_is_checked() {
     assert!(ds.iter().any(|m| m.contains("`self.b` is a `Other`, and the list binds `Store`")), "{ds:?}");
     let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
     assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+}
+
+/// A holder the main locus holds more than once, and builds nowhere else,
+/// is its instances: each serves an exposure of its own, named by its path,
+/// so it is not refused as built twice; a client names one by that path,
+/// and the bare `as:` is refused as naming two.
+#[test]
+fn a_holder_held_by_the_main_locus_twice_serves_an_exposure_per_instance() {
+    let src = |client: &str| {
+        format!(
+            r#"{SURFACE}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        main locus App {{
+            params {{
+                live: Server = Server {{ }};
+                admin: Server = Server {{ }};
+                db: api::Client = api::client(Stored, intra_process::Client {{ exposure: "{client}" }});
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&src("admin.stored"));
+    assert!(!ds.iter().any(|m| m.contains("type error")), "an instance named by its path: {ds:?}");
+    let ds = diags_for(&src("stored"));
+    assert!(
+        ds.iter().any(|m| m.contains("exposure `stored` is held by `Server`, which the main locus holds more than once, so each instance's is named by its path: `live.stored`, `admin.stored`")),
+        "{ds:?}"
+    );
+    // built anywhere else as well, it is two exposures of one name again
+    let ds = diags_for(&src("live.stored").replace("fn main() { App { }; }", "fn main() { let extra = Server { }; App { }; }"));
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 3 times")), "{ds:?}");
 }
