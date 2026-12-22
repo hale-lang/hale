@@ -63,10 +63,13 @@ fn monitor(xs: Packets, n: Int) -> Int {
     };
 }
 fn sample(xs: Readings, n: Int) -> Int { return monitor(pack(xs), n); }
+fn recorded(xs: Packets, n: Int) -> Int { return mark(unpack(xs), n); }
+fn playback(xs: Readings, n: Int) -> Int { return recorded(pack(xs), n); }
 fn reading(xs: Readings, n: Int) -> Int { return mark(field(xs), n); }
 group recording = { sample };
 claims {
     recall: require refines(all recording, reading);
+    asRecorded: require refines(all recording, playback);
 }
 
 fn total(xs: Readings) -> Int {

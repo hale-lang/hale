@@ -20,6 +20,25 @@ fn pipeline(ir: &Program, f: usize) -> Option<(usize, usize)> {
     Some((*outer, *inner))
 }
 
+// A shared producer needs no synthesis. Avoid unfolding a large
+// parser, for instance, when the two consumers agree universally.
+pub(super) fn precompose(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &[usize],
+) -> Option<Derivation> {
+    let (h, p) = pipeline(ir, target)?;
+    let (k, q) = pipeline(ir, spec)?;
+    if p != q || !matches!(ir.functions[p].result, Sort::Data(_)) {
+        return None;
+    }
+    let n = ir.functions[h].inputs.len();
+    let call = |f| Apply(f, (0..n).map(Slot).collect());
+    let outer = equation(ir, h, call(h), call(k), order).ok()?;
+    Some(Derivation::Precompose { producer: p, outer })
+}
+
 pub(super) fn compose(
     ir: &Program,
     target: usize,

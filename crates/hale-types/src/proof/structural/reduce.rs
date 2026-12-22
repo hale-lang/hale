@@ -443,6 +443,9 @@ pub(super) fn discover(
     spec: usize,
     dependencies: &mut Vec<usize>,
 ) -> Checked<Derivation> {
+    if let Some(proof) = chain::precompose(ir, target, spec, dependencies) {
+        return Ok(proof);
+    }
     let arity = ir.functions[target].inputs.len();
     let call = |f| Apply(f, (0..arity).map(Slot).collect());
     match equation(ir, target, call(target), call(spec), dependencies) {

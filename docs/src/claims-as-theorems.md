@@ -341,6 +341,35 @@ It ranges over every position, including positions after the last
 sample. Replacing the upper
 range test with a stricter one loses that guarantee.
 
+## Checking packed fixed blocks
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean block --lean-derive --check-lean block
+python3 scripts/check-fixed-block.py
+```
+
+The example reads one final fixed-Huffman block from octets, starting
+at the header and stopping at the end marker. It reads each code most
+significant bit first and each length or distance extension least
+significant bit first. A match becomes one copy action per requested
+byte. The distance is relative to the current output, so a later byte
+can read a byte just produced by the same match.
+
+The scalar reader expands first and then limits the output. The fused
+reader checks space during expansion. The proof compares the whole
+prefix and its terminal status on every action sequence, then applies
+that result to the common parser on every input. It includes shortages,
+invalid headers, reserved codes and unavailable history. The capacity
+root concerns returned bytes. It gives no bound on the temporary
+action sequence, memory use or stack depth.
+
+The shared parser has an execution projection. Changing it in both
+readers can preserve their agreement. The script checks the wire format
+separately against host zlib, including truncated prefixes and reserved
+symbols, on native and Wasm. Those tests cannot prove conformance to
+the standard. Multiple blocks, dynamic code trees, the zlib wrapper
+and trailing data after the marker are outside this example.
+
 ## Checking complete recursive results
 
 ```sh

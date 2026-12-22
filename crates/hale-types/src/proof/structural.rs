@@ -58,6 +58,12 @@ pub struct Lemma {
 #[derive(Debug)]
 pub enum Derivation {
     Direct(Lemma),
+    /// Prove equality on *every* intermediate input, then apply it to
+    /// the common producer at the actual arguments of the claim.
+    Precompose {
+        producer: usize,
+        outer: Lemma,
+    },
     Compose(Box<Composition>),
 }
 
@@ -65,7 +71,7 @@ impl Derivation {
     pub fn uses_bits(&self) -> bool {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {
-            Self::Direct(l) => uses(l),
+            Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
         }
     }
@@ -138,6 +144,17 @@ impl Capacity {
         };
         if f.inputs.get(budget) != Some(&Sort::Word) {
             return None;
+        }
+        // A chain of checked nonrecursive wrappers can change the data
+        // input while passing the budget on unchanged. Keep the original
+        // public slot, and never follow arithmetic on that slot.
+        let mut limiter = limiter;
+        while let Ok(Equations::Return(Value::Apply(next, args))) = &ir.functions[limiter].equations
+        {
+            if !matches!(args.as_slice(), [_, Value::Slot(1)]) {
+                return None;
+            }
+            limiter = *next;
         }
         let g = &ir.functions[limiter];
         let [Sort::Data(input), Sort::Word] = g.inputs[..] else {

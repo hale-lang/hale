@@ -418,6 +418,15 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
                 let args = prove(out, &i.to_string(), family, lemma);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
+            Derivation::Precompose { producer, outer } => {
+                let Sort::Data(mid) = p.program.functions[*producer].result else {
+                    unreachable!()
+                };
+                let args = prove(out, &format!("input_{i}"), mid, outer);
+                format!(
+                    "simpa only [{defs}{extra}] using induction_input_{i} (f{producer} x0){args}"
+                )
+            }
             Derivation::Compose(c) => {
                 let (h, k, m, a, b) = (
                     c.consumer,

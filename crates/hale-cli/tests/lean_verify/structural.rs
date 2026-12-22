@@ -244,6 +244,65 @@ fn finite_word_laws_rewrite_whole_recursive_payloads() {
 }
 
 #[test]
+fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
+    let dir = scratch("fixed-block");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/fixed_block.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem induction_input_"));
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_0_capacity"));
+    let inventory = || -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let rows = inventory();
+    let functions = rows["structural_projections"][0]["functions"]
+        .as_array()
+        .unwrap();
+    for name in ["parse", "bits", "copies", "load", "expand", "stream"] {
+        assert!(functions.iter().any(|f| f["name"] == name), "{name}");
+    }
+    for (from, to, verdict) in [
+        (
+            "stream(t, room - 1, put(load(h, d), h))",
+            "stream(t, room - 1, h)",
+            "uncertified",
+        ),
+        (
+            "stream(t, room - 1, put(x, h))",
+            "stream(t, room, put(x, h))",
+            "uncertified",
+        ),
+        (
+            "fused(block(xs), n)",
+            "fused(block(put(0, xs)), n)",
+            "violated",
+        ),
+        (
+            "expected(block(xs), n)",
+            "expected(block(xs), n + 1)",
+            "uncertified",
+        ),
+        (
+            "Action::Short -> Output { node: ResultCode::Short }",
+            "Action::Short -> Output { node: ResultCode::End }",
+            "violated",
+        ),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        assert_ne!(source, bad);
+        refuse(&dir, &bad, verdict, &[]);
+        assert!(inventory().get("sequence_bounds").is_none());
+    }
+    // Equal readers with a shared missing decrement have no bound.
+    let bad = source.replace("room - 1", "room");
+    let agree = check(&dir, &bad);
+    assert!(agree.contains("theorem c_0_projection"));
+    assert!(!agree.contains("theorem c_0_capacity"));
+    assert!(inventory().get("sequence_bounds").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
     let dir = scratch("packet-discovery");
     let source = fs::read_to_string(repo().join("tests/lean/verification/telemetry.hl")).unwrap();
@@ -254,6 +313,8 @@ fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
     assert!(proof.contains("theorem induction_outer_"));
     assert!(proof.contains("theorem induction_inner_"));
     assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem induction_input_"));
+    assert!(proof.contains("theorem c_2_projection"));
     if let Some(lake) = lake() {
         // A zero indicator suffices only on an unreachable branch.
         // Try suppressing an equality check on a reachable payload.
@@ -282,6 +343,10 @@ fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
     }
     let drift = source.replace("monitor(tail, n - 1)", "monitor(tail, n)");
     refuse(&dir, &drift, "violated", &[0]);
+    let different = source.replace("recorded(pack(xs), n)", "recorded(pack(xs), 0)");
+    refuse(&dir, &different, "violated", &[0, 1]);
+    // Changing the rule on both paths breaks the recovery law but
+    // preserves agreement on the packets as recorded.
     for (from, to, verdict) in [
         ("x > 30", "x >= 30", "uncertified"),
         ("x >= 16", "x >= 15", "violated"),
@@ -290,7 +355,7 @@ fn branch_certificates_preserve_the_decoded_payload_and_the_rest() {
     ] {
         let bad = source.replace(from, to);
         assert_ne!(bad, source);
-        refuse(&dir, &bad, verdict, &[]);
+        refuse(&dir, &bad, verdict, &[2]);
     }
     fs::remove_dir_all(dir).unwrap();
 }

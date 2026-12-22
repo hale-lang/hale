@@ -2161,7 +2161,16 @@ by the end marker. Its proof needs to exclude the length, reserved
 and truncated outcomes on the writer's image. The bounded reader
 comparison covers all tapes independently of this round trip.
 
-**Composition of pure calls.** For a comparison of `h(p(x), y)` with
+**Composition of pure calls.** When the implementation
+and specification take the same intermediate input `p(x)` and pass
+the remaining arguments unchanged, the compiler first tries induction
+on an arbitrary value of the intermediate type. Replay specializes
+this stronger theorem to `p(x)`. A malformed producer does not make
+the comparison vacuous. Its calls still have to evaluate under the
+execution projection. Both consumers could agree on a wrong producer,
+so this rule alone establishes no independent property of `p`.
+
+For a comparison of `h(p(x), y)` with
 `k(q(x), y)`, the compiler may propose a unary function `m` whose input
 and result types connect the two intermediate values. The remaining
 arguments `y` are the same arbitrary inputs in positional order. Two
@@ -2178,6 +2187,11 @@ candidate and includes the successful candidate in the execution
 projection. No other claim becomes a premise. Direct induction runs
 first. When that fails, at most eight typed candidates are considered,
 starting with the functions already needed by the comparison.
+
+A capacity proof may follow nonrecursive forwarding functions as
+long as the same budget argument reaches the limiter. Replay applies
+the limiter bound to the specification entry with its original
+arguments. Arithmetic on that slot requires a separate proof.
 
 Structural returns have a separate execution projection.
 `HaleIR.Structural.Code` uses the resolved typed requests in this
