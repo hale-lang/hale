@@ -341,4 +341,16 @@ fn an_in_process_exposures_holder_is_built_once() {
     );
     let ds = diags_for(&src("live: Server = Server { };"));
     assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "built once: {ds:?}");
+    // (#2583 review) a holder built by the defaults of a locus the program
+    // builds as it runs, and two constructions in the entry
+    let wrapped = src("live: Server = Server { };")
+        .replace("main locus App {", "locus Wrapper { params { server: Server = Server { }; } }\n        main locus App {")
+        .replace("params { live: Server = Server { }; }", "params { } run() { let a = Wrapper { }; let b = Wrapper { }; }");
+    let ds = diags_for(&wrapped);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    let entry = src("live: Server = Server { };")
+        .replace("params { live: Server = Server { }; }", "params { }")
+        .replace("fn main() { App { }; }", "fn main() { let a = Server { }; let b = Server { }; App { }; }");
+    let ds = diags_for(&entry);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
 }
