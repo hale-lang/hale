@@ -114,8 +114,12 @@ hale verify audit/main.hl --lean graph --lean-derive --check-lean graph
 
 The first command checks the original model theorems. The second builds
 the package and turns dependencies of its manifest roots into a Hale
-program. The third checks five claims about that program. A successful
-audit establishes the absence of known holes, admissions, extra axioms,
+program. The third checks its architecture and five trust policies.
+Each sealed locus owns methods for its declarations. The entry passes
+one instance of a shared dependency to each parent. `ProofLaw` checks
+that calls respect the layers and paths to missing declarations go
+through the horizon. A correctly isolated hole still fails `no_hole`.
+A successful audit establishes the absence of known holes, admissions, extra axioms,
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
 
@@ -136,6 +140,15 @@ Repeat with `Example.unsound` in a new directory. Its statement is simply
 `True`, but `hale verify` on the generated program rejects the extra axiom
 `Example.onlyInProof`. Look for the edge in `proof_uses`, separate from
 `type_uses` in the report.
+
+Follow `locus` and `layer` on a declaration to its owner in `loci`.
+For a theorem, `hypotheses` lists proof arguments by binder position.
+A `bindings` entry on the parent identifies a theorem it used to
+supply one such argument to another theorem. In `Nat.le_of_succ_le`
+from the pinned Lean library, `Nat.le_succ` supplies slot 3 of
+`Nat.le_trans`. The latter remains independent of that particular
+choice. The original argument types live in Lean, where positions
+include implicit parameters. A preview can be truncated.
 
 Both Lake modes execute project code. To work from supplied rows without
 running Lean, use
