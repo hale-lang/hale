@@ -2097,6 +2097,31 @@ may be guarded by an `if`. The false path either leaves the receiver
 unchanged or assigns the same field in a single `else` assignment.
 Each write represents a transition with arbitrary method inputs.
 
+Every explicit constructor override is associated with the resolved
+locus name, including a qualified path through an import. A local locus
+of the same short name has its own set of initial states.
+
+A signed slot can also be one field of a value record. The path
+`row.high` refers to the current component, and `old(row.high)` to
+its value before a write in a two-state law. A quantified binder cannot
+shadow the container. The type must resolve to a monomorphic top-level
+record with only required `Int` fields. The locus default and every
+override of the record must be closed literals supplying all fields.
+Declaration order determines the slot positions, independently of the
+order of initializers. Each leaf counts toward the same 64-slot limit.
+
+The projection uses each full path to resolve reads and guarded or
+unguarded writes, including the targets on both branches. It reuses
+the state machine, induction and saturation rules below. The mapping
+of source paths to positions is trusted. An assignment to the whole
+record, a deeper path, an unknown layout or a possible outside write
+leaves the machine unsupported. A record passed as a parameter can
+alias its caller's storage. Until alias resolution can rule that out,
+an indirect write to a matching leaf name blocks the projection even
+if another record could be its actual target. The model assumes no
+foreign mutation. No byte offsets or target layout follow from the
+order of logical slots.
+
 Adjacent read-only machine integers, Booleans and floats can occupy
 other slots. Their initializers must be scalar literals. A direct
 zero-argument accessor returning a single field has no state transition.

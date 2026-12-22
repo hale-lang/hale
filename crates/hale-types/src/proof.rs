@@ -29,6 +29,7 @@ use hale_syntax::{
 
 pub(crate) fn derive(
     programs: &[&Program],
+    renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
 ) -> Facts {
@@ -77,7 +78,7 @@ pub(crate) fn derive(
             .collect(),
     );
     let sites = if terms {
-        let s = state::Sites::collect(programs);
+        let s = state::Sites::collect(programs, renames);
         for (id, span) in publication_spans {
             if let Some(fields) = s.sent_fields(*span) {
                 facts.published.insert(*id, fields);

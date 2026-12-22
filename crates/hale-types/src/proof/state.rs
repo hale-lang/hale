@@ -10,23 +10,60 @@ use hale_model::{
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
 use Refusal::{Invalid, Missing, Violated};
+mod records;
 
 #[derive(Default)]
 pub(super) struct Sites<'a> {
+    renames: &'a [(Vec<String>, String)],
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
+    types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
+    outside_records: BTreeSet<&'a str>,
+    indirect_fields: BTreeSet<&'a str>,
     pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,
     pub(super) external: BTreeSet<&'a str>,
 }
 
 impl<'a> Sites<'a> {
-    pub fn collect(programs: &[&'a Program]) -> Self {
-        let mut sites = Self::default();
+    // Canonical names are the same post-merge symbols used to key
+    // declarations. Dropping a qualifier loses imported overrides and
+    // can also attach them to an unrelated local locus of the same name.
+    fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
+        Self::resolve_with(self.renames, path)
+    }
+
+    fn resolve_with<'p>(
+        renames: &'p [(Vec<String>, String)],
+        path: &'p QualifiedName,
+    ) -> Option<&'p str> {
+        if let [id] = path.segments.as_slice() {
+            return Some(&id.name);
+        }
+        renames
+            .iter()
+            .find(|(key, _)| {
+                key.iter()
+                    .map(String::as_str)
+                    .eq(path.segments.iter().map(|id| id.name.as_str()))
+            })
+            .map(|(_, raw)| raw.as_str())
+    }
+
+    pub fn collect(programs: &[&'a Program], renames: &'a [(Vec<String>, String)]) -> Self {
+        let mut sites = Self {
+            renames,
+            ..Self::default()
+        };
         for p in programs {
+            for d in &p.items {
+                if let TopDecl::Type(t) = d {
+                    sites.types.entry(&t.name.name).or_default().push(t);
+                }
+            }
             let mut collect = |v: Visited<'a>| match v {
                 Visited::Stmt(Stmt::Send { value, span, .. }) => sites.sends.push((*span, value)),
                 Visited::Expr(Expr::Struct { path, inits, .. }) => {
-                    if let Some(id) = path.segments.last() {
-                        sites.literals.entry(&id.name).or_default().push(inits);
+                    if let Some(name) = Self::resolve_with(renames, path) {
+                        sites.literals.entry(name).or_default().push(inits);
                     }
                 }
                 Visited::Stmt(Stmt::Assign { target, .. })
@@ -34,6 +71,19 @@ impl<'a> Sites<'a> {
                 {
                     if let Some(LValueSeg::Field(id)) = target.tail.last() {
                         sites.external.insert(&id.name);
+                        // Unlike a local copy, a record parameter can
+                        // alias a caller's field. The receiver may have
+                        // a different name at every intervening call.
+                        if target.head.name != "self" {
+                            sites.indirect_fields.insert(&id.name);
+                        }
+                        // A write through another receiver can change a
+                        // nested slot even though its last name is a leaf.
+                        if let [.., LValueSeg::Field(row), LValueSeg::Field(_)] = &target.tail[..] {
+                            if target.head.name != "self" || target.tail.len() != 2 {
+                                sites.outside_records.insert(&row.name);
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -80,6 +130,7 @@ impl<'a> Sites<'a> {
         let mut framed = BTreeMap::new();
         let mut default = vec![];
         let mut methods = vec![];
+        let mut layouts = BTreeMap::new();
         for member in &l.members {
             match member {
                 LocusMember::Params(b) => {
@@ -93,6 +144,23 @@ impl<'a> Sites<'a> {
                         let ParamInit::Value(e) = &p.init else {
                             return Err("missing initial value");
                         };
+                        if let Some(TypeExpr::Named {
+                            path, generic_args, ..
+                        }) = &p.ty
+                        {
+                            if !generic_args.is_empty()
+                                || self.outside_records.contains(p.name.name.as_str())
+                            {
+                                return Err("generic record or possible external record write");
+                            }
+                            let ty = records::layout(self, l, path)?;
+                            for (name, value) in records::values(self, ty, &p.name.name, e, eval)? {
+                                fields.push(name);
+                                default.push(value);
+                            }
+                            layouts.insert(p.name.name.as_str(), ty);
+                            continue;
+                        }
                         // Values in other primitive slots cannot appear
                         // in the signed relation. Refuse an effectful
                         // initializer and keep these names out of both
@@ -152,6 +220,18 @@ impl<'a> Sites<'a> {
             }
             let mut values = default.clone();
             for init in *inits {
+                if let Some(ty) = layouts.get(init.name.name.as_str()) {
+                    for (name, value) in
+                        records::values(self, ty, &init.name.name, &init.value, eval)?
+                    {
+                        let i = fields
+                            .iter()
+                            .position(|x| x == &name)
+                            .ok_or("unknown record field")?;
+                        values[i] = value;
+                    }
+                    continue;
+                }
                 if framed.contains_key(init.name.name.as_str())
                     && matches!(init.value, Expr::Literal(..))
                 {
@@ -173,6 +253,13 @@ impl<'a> Sites<'a> {
         let mut writes = vec![];
         let mut updates = vec![];
         for f in methods {
+            let normalized;
+            let f = if layouts.is_empty() {
+                f
+            } else {
+                normalized = records::write_paths(f);
+                &normalized
+            };
             // An ordinary accessor has no state transition. Never drop
             // a statement, a call, or a computed return in this case.
             if f.params.is_empty()
@@ -345,10 +432,10 @@ pub(super) fn obligations<'a>(
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
     let (name, state) = machine(m, member)?;
     let fields = &state.fields;
-    if fields
-        .iter()
-        .any(|x| x == "result" || spec.binders.contains(x))
-    {
+    if fields.iter().any(|x| {
+        let base = x.split('.').next().unwrap_or(x);
+        base == "result" || spec.binders.iter().any(|b| b == base)
+    }) {
         return Err(Invalid("shadowed field in invariant".into()));
     }
     let n = fields.len() + spec.binders.len();

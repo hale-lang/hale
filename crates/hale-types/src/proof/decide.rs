@@ -105,8 +105,17 @@ fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> 
     if same(a, b, n) {
         return op.holds(0, 0);
     }
-    if let (Term::Lit(x), Term::Lit(y)) = (a, b) {
-        return op.holds(*x, *y);
+    // Source expressions preserve unary minus in the projected term.
+    // Interpret its sign for discovery and keep the original in evidence.
+    fn literal(t: &Term) -> Option<i64> {
+        match t {
+            Term::Lit(x) => Some(*x),
+            Term::Neg(x) => literal(x).map(i64::wrapping_neg),
+            _ => None,
+        }
+    }
+    if let (Some(x), Some(y)) = (literal(a), literal(b)) {
+        return op.holds(x, y);
     }
     let mut allowed = 7;
     for (fact, positive) in facts {
