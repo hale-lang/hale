@@ -36,11 +36,34 @@ A locus declares that it can parent dynamic instances of `Child` by implementing
 2. The runtime invokes `Room.accept(g)` before `g.birth()` runs. `accept` can inspect `g`'s initialized `params` and update parent state, but cannot reject the child.
 3. The runtime executes `g.birth()` and `g.run()`.
 
+A locus can expose a computed budget with a method returning
+`self.k_max`. This field is read-only. Declare the four inputs `B`,
+`c`, `sigma` and `phi` before a default that reads it, even across
+separate `params` blocks. The first three use `Int` or `Float`, and
+`phi` uses `Float`. For a `@sealed` locus,
+call the method from outside. An external field read would reach
+all four confined parameters.
+
 ### `self.children` and Single-Clause Rule
 
 - **Built-in `self.children` tracking**: Every locus exposes `self.children.count` and `self.children.is_empty` to query currently live accepted children.
-- **Reserved locus identifiers**: `children`, `k_max` (the displacement bound), and `draining` (the shutdown flag) are synthetic fields on every locus. Naming a locus parameter, method, or capacity slot `children` is a compile error (plain data `type` structs may still declare a field named `children`).
+- **Reserved locus identifiers**: `children`, `k_max` (the budget quotient), and `draining` (the shutdown flag) are synthetic fields on every locus. Naming a locus parameter, method, or capacity slot `children` is a compile error (plain data `type` structs may still declare a field named `children`).
 - **One `accept` clause per parent**: A locus can declare at most one `accept` clause. Multiple parent locus types may declare `accept` for the same child type; each child instance's lifecycle hooks (`accept` and `release`) dispatch to the specific parent instance that admitted it.
+
+### Reading a child budget
+
+`self.k_max` reads the current budget `B` and divides it by the
+per-child charge `(1 - phi) * c + phi * sigma`. Declare `B`, `c`
+and `sigma` as `Int` or `Float` and `phi` as `Float`. With 100 units,
+costs 10 and 1, and a weight of 0.5, the field returns about 18.18.
+At 5.5 units each, 18 children fit and 19 exceed the budget.
+
+Use nonnegative costs and budget, a weight from zero to one, and a
+positive charge. The charge must cover each child for the total to
+stay within budget. Check again when the parameters change. The
+field uses floating-point arithmetic, so rounding can affect a
+boundary. Reading it neither guards division by zero nor makes
+`accept` reject a child.
 
 ### Polymorphic Acceptance via an Interface
 

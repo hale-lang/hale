@@ -138,6 +138,15 @@ it checks the defaults, constructor overrides and every assignment.
 compares each update to the immediately preceding state. See
 `tests/lean/verification/state.hl`.
 
+For a record held in a locus field, name both parts of the path.
+`require invariant(all windows, active.high >= active.last)` relates
+two fields of the active record. `require preserves(all windows,
+backup.last == old(backup.last))` checks that the corresponding field
+of the backup stays unchanged. See `tests/lean/verification/record.hl`.
+This fragment supports one level of records with explicit `Int`
+fields. A possible write through a record parameter can leave the
+proof open because that argument may refer to the caller's storage.
+
 To reuse a specification, write it as a pure Hale function.
 
 ```text
@@ -148,7 +157,26 @@ named: require theorem(all quotes, doubled_law);
 
 The compiler supplies the inputs followed by the return value and
 proves the Boolean expression universally. Hale generates all proof
-terms.
+terms, including the theorem for a linked function.
+
+If the specification computes the expected result, use `refines`.
+The reference takes the same arguments as each implementation.
+
+```hale
+fn triple(x: Int) -> Int { return x * 3; }
+fn scale(v: Int) -> Int { return v + v + v; }
+group scales = { scale };
+main locus Calibration {
+    claims { agreed: require refines(all scales, triple); }
+}
+fn main() { Calibration { }; }
+```
+
+This checks all signed inputs, including overflow. Add a second
+implementation to `scales` and it must agree too. A function returning
+`v + v` would already disagree at `1`. This form currently compares
+results of pure `Int` functions. The supported branch, call and loop
+forms are illustrated in `tests/lean/verification/refinement.hl`.
 
 `tests/lean/verification/linear.hl` compares a serialized account update
 to a sequential function of the prior balance and the deposit. The
@@ -158,13 +186,16 @@ and proves agreement for all completed histories in commit order.
 A straight-line integer function supports `constant_time(all quotes, x)`
 under a control and address trace model. To set a budget without timing
 assumptions, write `require step_bound(all quotes, 64)`. The compiler
-checks the expression's node count.
+checks the expression's node count. Linked verification also counts
+decoded instructions, including the return and any Wasm wrapper.
+Ordinary functions keep their hidden caller arena. Use `@export` only
+when the function should also be a public callback.
 
 Add an explicit cost model to
 check a conditional deadline, for example
 `deadline(all quotes, 500 ns, cost(2, 10))`. The bounds are 2 ns per
-step and 10 ns of total scheduling delay. The check counts source
-steps under that model.
+step and 10 ns of total scheduling delay. Use `--lean-artifact` and
+`--check-lean` to check these obligations on linked instructions.
 
 `tests/lean/verification/session.hl` has a keyed worker with a private
 `sent` flag. The claim
@@ -192,7 +223,7 @@ See `tests/lean/verification/obligations.hl` for a negative example.
 | `require theorem(all views, PriceLaw)` | A pure Hale predicate taking the inputs followed by the result |
 
 [Check the Lean package](./claims-as-theorems.md#value-and-control-proofs)
-to see which statements receive theorems.
+to see which statements receive theorems and how to check a linked export.
 
 ## Formal Grammar
 
@@ -224,7 +255,7 @@ proof_requirement = "require" , (
     ("ensures" | "invariant" | "preserves") , "(" , "all" , group_operand , "," , expression , ")"
   | "exactly_once" , "(" , "topic" , topic_ref , "," , "topic" , topic_ref , "," , IDENTIFIER , [ "," , "session" ] , ")"
   | "equivalent" , "(" , group_operand , "," , group_operand , ")"
-  | ("noninterference" | "constant_time" | "linearizable" | "theorem") ,
+  | ("noninterference" | "constant_time" | "linearizable" | "theorem" | "refines") ,
       "(" , "all" , group_operand , "," , IDENTIFIER , ")"
   | ("terminates" | "deadlock_free") , "(" , "all" , group_operand , ")"
   | "deadline" , "(" , "all" , group_operand , "," , INT_LIT , "ns" , ")" ) ;
@@ -316,6 +347,13 @@ A `group` names a set of declared program elements (loci, free functions, and im
 | `role R` | Every API surface handler method callable by a principal holding role `R` (see [Role groups](#role-groups)). |
 | `std::m::*` | Every locus and free function in the Hale-source stdlib module `std::m` (e.g., `std::log::*`), including those of a stdlib file appended only to a program that uses it (`std::io::tcp::Listener`, `std::http::BodyReader`). Native-lowered stdlib modules (`std::math`) are rejected. Allowed only as a `forbid reaches` target or `avoiding` gate. |
 | `program` *(built-in)* | Implicitly available in every claim without declaration: includes every locus and free function in the closing entrypoint's own seed (excluding imports). Redeclaring `group program` is an error. |
+
+In `group checks = { scale };`, declare `scale` in the same seed
+as `checks`, or import its seed and write `alias::scale`. A caller's
+function named `scale` cannot fill a missing member. This also
+applies to a policy seed's own groups. To let the adopter choose the
+members, leave the group undeclared in the policy and refer to it
+from the constitution.
 
 ### Set Differences (`except`)
 

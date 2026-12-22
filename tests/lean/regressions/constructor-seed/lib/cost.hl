@@ -1,0 +1,11 @@
+type Mark { high: Int; last: Int; }
+locus Window {
+    params { active: Mark = Mark { high: 3, last: 2 }; }
+}
+locus Counter { params { high: Int = 3; } }
+group windows = { Window };
+group counters = { Counter };
+claims {
+    ordered: require invariant(all windows, active.high >= active.last);
+    positive: require invariant(all counters, high >= 0);
+}

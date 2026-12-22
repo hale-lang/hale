@@ -623,6 +623,7 @@ const SITES: &[(&str, &str, Reads)] = &[
     (CG, "if is_wasm { ⏎ Target::initialize_webassembly(&InitializationConfig::default());", Reads::Backend),
     (CG, "let triple = if is_wasm { ⏎ TargetTriple::create(\"wasm32-unknown-unknown\")", Reads::Backend),
     (CG, "let (cpu, features): (String, String) = if is_wasm { ⏎ (\"generic\".to_string(), String::new())", Reads::Backend),
+    (CG, "if is_wasm && options.proof_roots.binary_search(&name).is_ok() { ⏎ func.as_global_value().set_visibility(inkwell::GlobalVisibility::Hidden);", Reads::Backend),
     (CG, "let opt_level = if is_wasm { ⏎ OptimizationLevel::Default", Reads::Backend),
     (CG, "lifecycle_trace: options.lifecycle_trace && !is_wasm && !is_foreign, ⏎ lc_spine: \"Instantiation\",", Reads::Backend),
     (CG, "xpool_check: !is_wasm && !options.no_xpool_backstop, ⏎ xpool_check_off: false,", Reads::Backend),

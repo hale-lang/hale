@@ -25,6 +25,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--check-lean",
     "--lean-derive-budget",
     "--lean-runs-budget",
+    "--lean-artifact",
 ];
 
 /// GH #904: the flags `hale build` takes that describe the BUILD
@@ -35,6 +36,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
 pub(crate) const BUILD_ONLY_FLAGS: &[&str] = &[
     "-o",
     "--out",
+    "--build-record",
     "--locality-report",
     "--target-cache",
     "--strict",
@@ -64,6 +66,7 @@ pub(crate) const PER_SEED_FLAGS: &[&str] = &[
     "--lean-derive",
     "--lean-derive-budget",
     "--lean-runs-budget",
+    "--lean-artifact",
 ];
 
 pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
@@ -82,6 +85,7 @@ pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
     ("--lean-derive", false),
     ("--lean-derive-budget", true),
     ("--lean-runs-budget", true),
+    ("--lean-artifact", true),
     ("--dump-alloc-summary", false),
     ("--dump-effects-manifest", false),
     ("--dump-resource-budget", false),
@@ -181,20 +185,14 @@ pub(crate) fn split_target_args(
     (before, None, Vec::new())
 }
 
-/// `flags` is every `hale build` flag the splitter found, from both
-/// sides of the target (GH #861). The other build-time switches
-/// below are read straight from `std::env::args()` with a scan that
-/// never depended on position, so they keep working unchanged.
-/// `hale build`'s `-o <path>` / `--out <path>`: where the artifact goes,
-/// exactly, instead of beside the target. Returns the other flags and
-/// the path. The parent directory is created by the caller, so a build
-/// can be pointed into a directory that is not there yet
-/// (`-o target/seeds/api/api`).
-pub(crate) fn take_output_flag(
+/// Extract the output path and optional build record from either side
+/// of the target. Neither option changes the execution identity.
+pub(crate) fn take_output_flags(
     flags: &[String],
-) -> Result<(Vec<String>, Option<PathBuf>), String> {
+) -> Result<(Vec<String>, Option<PathBuf>, bool), String> {
     let mut rest = Vec::new();
     let mut out: Option<PathBuf> = None;
+    let mut record = false;
     let mut i = 0;
     while i < flags.len() {
         let f = flags[i].as_str();
@@ -207,12 +205,19 @@ pub(crate) fn take_output_flag(
             }
             out = Some(PathBuf::from(v));
             i += 2;
+        } else if f == "--build-record" {
+            record = true;
+            i += 1;
         } else {
             rest.push(flags[i].clone());
+            if VALUE_FLAGS.contains(&f) && i + 1 < flags.len() {
+                i += 1;
+                rest.push(flags[i].clone());
+            }
             i += 1;
         }
     }
-    Ok((rest, out))
+    Ok((rest, out, record))
 }
 
 /// Stage-1 FFI (2026-05-22): parse `--link` / `--csrc` flags from
@@ -715,6 +720,20 @@ pub(crate) fn identity_options(
     o.csrc_files.retain(|p| !manifest_csrc.contains(&canon(p)));
     o.link_libs.extend(toml_opts.link_libs);
     o.csrc_files.extend(toml_opts.csrc_files);
+    if let Ok(model) = snap.demand_model() {
+        let facts = &model.analyses.proof_bodies;
+        if facts.functions.values().any(|b| !b.export && b.has_projection())
+            || facts.states.values().any(Result::is_ok)
+            || !facts.ledgers.is_empty()
+            || !facts.unsigned.is_empty()
+            || !facts.text.is_empty()
+        {
+            if let Ok(laws) = snap.demand_law_selection() {
+                let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);
+                o.proof_roots = hale_types::proof::entry_roots(model, &table);
+            }
+        }
+    }
     o
 }
 

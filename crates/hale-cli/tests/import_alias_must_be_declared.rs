@@ -421,3 +421,101 @@ fn the_repos_own_seeds_never_trip_the_rule() {
         );
     }
 }
+
+/// A seed may declare a group even if its policy has no main locus.
+/// A bare member must resolve there, including in a nonempty group
+/// and in one that permits an empty set.
+#[test]
+fn an_importer_cannot_supply_a_missing_group_member() {
+    let d = seed(
+        "missing_member",
+        &[
+            (
+                "lib/base.hl",
+                "fn identity(x: Int) -> Int { return x; }\n\
+                 group checks = { identity, scale };\n\
+                 group stores = { Meter } may_be_empty;\n\
+                 group selected = { program };\n\
+                 claims { exact: require ensures(all checks, result == x); }\n",
+            ),
+            (
+                "host/main.hl",
+                "import \"../lib\" as lib;\n\
+                 fn scale(x: Int) -> Int { return x; }\n\
+                 fn program() { }\n\
+                 locus Meter { }\n\
+                 fn main() { println(lib::identity(3)); }\n",
+            ),
+        ],
+    );
+    for dir in ["lib", "host"] {
+        let (ok, out) = hale(&d.join(dir), &["check", "."]);
+        assert!(!ok, "{dir}: {out}");
+        for name in ["scale", "Meter", "program"] {
+            let reason = format!("group member `{name}` names no declared locus or fn");
+            assert!(out.contains(&reason), "{dir}: {out}");
+        }
+        assert!(out.contains("unknown or invalid group"), "{dir}: {out}");
+        assert!(!out.contains("__unbound") && !out.contains("__lib_"), "{dir}: {out}");
+    }
+    // A partially resolved domain must not yield a theorem over just
+    // its surviving member, either.
+    let host = d.join("host");
+    let (ok, out) = hale(&host, &["verify", "main.hl", "--lean", "pkg"]);
+    assert!(!ok, "{out}");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(host.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["theorems"], serde_json::json!([]), "{manifest}");
+    assert_eq!(manifest["not_emitted"][0]["verdict"], "invalid", "{manifest}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A policy can still leave a group to the adopter. Its declared
+/// groups can use a sibling file, a qualified import and a glob.
+/// In a member list or an exclusion, `program` names a declaration.
+#[test]
+fn a_policy_keeps_its_members_while_the_adopter_fills_open_groups() {
+    let d = seed(
+        "policy_members",
+        &[
+            (
+                "law/base.hl",
+                "import \"../side\" as support;\n\
+                 group local = { program, Reader, support::run_check };\n\
+                 group whole = { support::* };\n\
+                 group filtered = local except { program };\n\
+                 constitution LocalLaw {\n\
+                     selection: forbid reaches(filtered, effects(stdio));\n\
+                     check_all: forbid reaches(whole, effects(stdio));\n\
+                     borrowed: forbid reaches(client, effects(stdio));\n\
+                 }\n",
+            ),
+            (
+                "law/other.hl",
+                "fn program() { println(\"local only\"); }\n\
+                 locus Reader { fn get() -> Int { return 0; } }\n",
+            ),
+            ("side/helper.hl", "fn run_check() { }\n"),
+            (
+                "host/main.hl",
+                "import \"../law\" as law;\n\
+                 fn program() { }\n\
+                 fn harmless() { }\n\
+                 locus Reader { fn read() { println(\"host only\"); } }\n\
+                 group client = { harmless };\n\
+                 main locus Driver { claims { adopt LocalLaw; } }\n\
+                 fn main() { Driver { }; }\n",
+            ),
+        ],
+    );
+    let host = d.join("host");
+    let (ok, out) = hale(&host, &["check", "."]);
+    assert!(ok, "{out}");
+    let path = host.join("main.hl");
+    let src = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, src.replace("client = { harmless }", "client = { Reader }")).unwrap();
+    let (ok, out) = hale(&host, &["check", "."]);
+    assert!(!ok && out.contains("claim `borrowed` violated"), "{out}");
+    assert!(!out.contains("claim `selection` violated"), "{out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
