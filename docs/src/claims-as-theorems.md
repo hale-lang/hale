@@ -238,9 +238,11 @@ even outside these scene assumptions.
 
 The `radiance` claim compares a running-total implementation with a
 separate reference. The `exposure` claim bounds the contribution of one
-ray. The command prints a small P2 gray map, visiting all four subpixels
-of each pixel once. It scales the maximum by four to represent means
-without rounding. This preview is deterministic.
+ray. The command prints a small P2 gray map, using the four subpixels
+of each pixel as possible origins. Each ray consumes a fresh draw from
+`std::rand::next_int(4)` with replacement. The same subpixel may be
+chosen several times. Scaling the P2 maximum by four preserves the
+exact pixel sums without rounding.
 
 For sampling, choose a finite list of ray origins per pixel and hold the
 scene fixed. The target is its mean reference intensity. The generated
@@ -255,8 +257,29 @@ Here the compiler can discharge the signed-sum condition from
 connects the intensity expression to the member selected by the
 refinement and uses the independently checked range 16 through 224.
 A zero-seeded chunk may contain up to 41,175,768,021,673,106 rays,
-which covers the four-ray preview. The runtime still needs to show
-which rays it actually processes and how it combines chunks.
+which covers each four-ray exposure.
+
+Look for `c_0_sampling_0_output` to see how this applies to `main`.
+For every tape of valid random answers the model prints three header
+lines followed by the 64 reference totals in row order. The output
+proof covers the actual nested loops and the position of each
+`println`. It requires no assumption about randomness for this
+pointwise statement.
+
+For repeated images hold the scene fixed. Suppose each pixel receives
+independent uniform draws across all frames. Combine the printed totals
+in a wider type and normalize by four times the frame count. The
+expected sum of squared errors over the whole frame equals the sum of
+pixel variances divided by that same count of rays per pixel. The
+expected sum of absolute errors tends to zero. The proof makes no
+claim that a particular random generator satisfies this law.
+
+For this scene the compiler also evaluates all 64 coordinates and
+all four possible ray origins. The kernel checks the sum of squared
+error expectations in `c_0_sampling_0_error`. The variances add up
+to 67,296. With four draws per pixel, one frame has expected total
+squared error 16,824 in squared intensity units. Averaging F frames
+under the same draw assumptions divides this value by F.
 
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
@@ -264,7 +287,10 @@ prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
 transfers this numerical tolerance to the reference and bounds the
 resulting mean squared error. Missing pixels fail the relation. A
 shrinking tolerance retains convergence. The compiler leaves the
-sampler, display path and target arithmetic for separate verification.
+generator, host I/O and target arithmetic for separate verification.
+The same proof also accepts a bounded display error across the image.
+With 64 pixels and absolute tolerance d, the expected sum of squared
+errors is at most twice the exact value plus 128 × d².
 
 ### Recursive data
 

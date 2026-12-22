@@ -2084,6 +2084,80 @@ the batch driver, image encoding and the link to the backend remain
 outside this model theorem. The typed expression, the folded calls and
 their observations are checked separately from those obligations.
 
+**Sampled commands.** The optional `sampling[].output` record is
+available only if the compiler projects the whole body of an ordinary
+command. The projection starts with an optional sequence of literal
+`println` calls and follows zero-based ranges in source order. At each
+coordinate, a zero-initialized word accumulates the results of a
+positive fixed number of calls. Each update consumes a fresh
+`std::rand::next_int` with a fixed positive upper bound. The arguments
+can use pure word expressions over the draw and coordinate indices.
+The accumulator is passed unchanged in its inferred position. The
+iteration index cannot be observed, and the final statement prints
+the accumulator once. Call identities come from the type checker.
+Unprojected commands leave any independent refinement, exposure
+statistics and capacity theorems available.
+
+`HaleIR.Sampling.Sweep` records the index space, argument expressions,
+resolved member and draw contract in the application model.
+`c_N_sampling_i_output` is a replay root of type
+`HaleIR.Sampling.Rendered`. Its checked premises include a capacity
+proof covering the draw count and membership of the actual callee.
+The kernel evaluates the arguments and the selected update body. It
+proves exact signed totals for every input tape of the required shape.
+`MatchesOutput` observes the whole ordered list of printed lines,
+including literal lines and repeated observations. A failed execution
+has no successful observation. The theorem preserves the prefix lines
+as data. Interpreting a header as metadata for an external image
+format requires a separate format check.
+
+For each coordinate, a fixed population consists of the integers from
+zero up to the exclusive bound. The reference maps each integer and
+the coordinate to a contribution. Statistical guarantees assume
+independent uniform draws with replacement at this coordinate across
+all frames. No independence between coordinates is needed. For F
+positive frames of D draws each, split the tape into F consecutive
+groups, execute the same word reduction on each, widen the printed
+totals and divide their sum by F × D exactly. Each normalized pixel is
+unbiased. The expected sum of squared errors over the image is the sum
+of the population variances divided by F × D. The expected sum of
+absolute errors converges to zero as F increases.
+
+`WithinImage` accepts other decoded observations that succeed within
+a nonnegative absolute tolerance d on every supported tape. The
+theorem transfers that relation to the reference. For P coordinates
+the expected sum of squared errors is at most twice the exact error
+expectation plus 2 × d² × P. This statement does not require independent
+rounding errors. A nonzero fixed display tolerance need not vanish.
+
+For small finite spaces, discovery also proposes a reduced rational
+value for the sum of coordinate variances. With D possible draws and
+signed signal values x, each coordinate contributes
+`(D × sum(x²) - sum(x)²) / D²`. The calculator evaluates the projected
+words using their wrapping semantics and accumulates these moments
+with checked integers. `c_N_sampling_i_error` checks the coefficient
+again by kernel evaluation of the rational definition. Its conclusion
+covers every positive number of frames. The manifest records the
+numerator and denominator in `sampling[].output.variance`. The expected
+sum of squared errors equals that coefficient divided by the total
+draws per coordinate. The number of possible draw values can differ
+from the number of draws per frame.
+
+The optional calculation limits the index space to 32 axes and
+131,072 units of work. The estimate multiplies the number of
+coordinates and possible draws by the sum of the expression sizes,
+rank, coordinate count and population size. A data-dependent loop,
+excess work or a moment outside the calculator's range leaves a
+symbolic error identity with the reason recorded. These limits
+restrict the calculator alone.
+
+The application model treats a random call as a request for one
+answer on its input tape and a print as a successful line event. The
+generator's distribution, host failures, byte encoding, exact
+normalization by the consumer and linked execution require their own
+evidence. Projection from the checked syntax to this command model
+remains trusted.
+
 The structural fragment accepts one inductive argument and an `Int`
 result. A family is a monomorphic record wrapping one nonoptional enum
 field. A variant carries signed words or direct subtrees of that family.

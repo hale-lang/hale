@@ -2,6 +2,7 @@
 //! input of the reference, then ask Lean to check the operational
 //! equation itself. No result of search is trusted by the theorem.
 pub(in crate::verbs::check::lean) mod capacity;
+pub(in crate::verbs::check::lean) mod sweep;
 use super::refinement::word;
 use hale_model::proof::Term;
 use hale_types::proof::Evidence;
@@ -12,6 +13,7 @@ pub(in crate::verbs::check::lean) struct Law<'a> {
     inputs: usize,
     members: Vec<(usize, &'a Term)>,
     reference: String,
+    spec: &'a Term,
     pub proof: String,
     pub row: serde_json::Value,
 }
@@ -88,6 +90,7 @@ theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code
             slot,
             inputs: *inputs,
             members: entries.iter().map(|(id, t)| (id.index(), *t)).collect(),
+            spec: reference.1,
             reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
             proof,
             row,

@@ -3876,10 +3876,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
         let mut rows = Vec::new();
         let mut capacity = false;
+        let mut output = false;
         for mut law in sampling {
             if sample_bounds.attach(&mut law) && !capacity {
                 pr.push_str(include_str!("../../../../../lean/Verification/Capacity.lean"));
                 capacity = true;
+            }
+            if replay::sampling::sweep::attach(model, &mut law) && !output {
+                pr.push_str(include_str!("../../../../../lean/Verification/Sweep.lean"));
+                output = true;
             }
             pr.push_str(&law.proof);
             rows.push(law.row);

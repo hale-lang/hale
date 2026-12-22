@@ -123,6 +123,7 @@ impl Index {
             reference,
             proof,
             row,
+            ..
         } = law;
         for (id, entry) in members.iter() {
             if members.iter().filter(|(other, _)| id == other).count() != 1 {

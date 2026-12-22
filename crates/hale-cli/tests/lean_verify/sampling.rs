@@ -27,6 +27,76 @@ fn replay(dir: &Path) {
     }
 }
 
+// Enumerate the support of a four-draw exposure at each position.
+// Native and Wasm runs need not draw the same subpixels.
+fn check_pixels(bytes: Vec<u8>) {
+    let image = String::from_utf8(bytes).unwrap();
+    let mut values = image.split_whitespace();
+    for token in ["P2", "8", "8", "1020"] {
+        assert_eq!(values.next(), Some(token));
+    }
+    for row in 0i32..8 {
+        for col in 0i32..8 {
+            let samples = [0, 1, 2, 3].map(|draw| {
+                let x = col * 2 + draw % 2;
+                let y = row * 2 + draw / 2;
+                if (x - 5).pow(2) + (y - 8).pow(2) <= 16 {
+                    224
+                } else if (x - 10).pow(2) + (y - 7).pow(2) <= 25 {
+                    96
+                } else {
+                    16
+                }
+            });
+            let pixel: i32 = values.next().unwrap().parse().unwrap();
+            let possible = (0..256).any(|bits: usize| {
+                (0..4)
+                    .map(|i| samples[(bits >> (2 * i)) & 3usize])
+                    .sum::<i32>()
+                    == pixel
+            });
+            assert!(possible, "invalid observation at ({col},{row}): {pixel}");
+        }
+    }
+    assert!(values.next().is_none());
+}
+
+#[test]
+fn each_sampled_pixel_is_a_possible_exposure() {
+    let dir = scratch("sampled-image");
+    fs::copy(
+        repo().join("tests/lean/verification/rays.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let native = Command::new(dir.join("app"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(native.status.success());
+    check_pixels(native.stdout);
+    if ["node", "wasm-ld"]
+        .iter()
+        .all(|cmd| Command::new(cmd).arg("--version").output().is_ok())
+    {
+        let (code, out, err) = run(
+            &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let wasm = Command::new("node")
+            .arg("app.mjs")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(wasm.status.success());
+        check_pixels(wasm.stdout);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     let src = fs::read_to_string(repo().join("tests/lean/verification/rays.hl")).unwrap();
@@ -41,6 +111,18 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(row["slot"], 0);
     assert_eq!(row["capacity"]["range_ordinal"], 1);
     assert_eq!(row["capacity"]["max_chunk"], i64::MAX / 224);
+    let image = &row["output"];
+    assert_eq!(image["theorem"], "c_0_sampling_0_output");
+    assert_eq!(image["axes"], serde_json::json!([8, 8]));
+    assert_eq!(image["draws"], 4);
+    assert_eq!(image["draws_from_zero_below"], 4);
+    assert_eq!(image["variance"]["theorem"], "c_0_sampling_0_error");
+    assert_eq!(image["variance"]["numerator"], 67296);
+    assert_eq!(image["variance"]["denominator"], 1);
+    assert_eq!(
+        image["prefix_lines"],
+        serde_json::json!(["P2", "8 8", "1020"])
+    );
     replay(&dir);
 
     if let Some(lake) = lake() {
@@ -54,7 +136,12 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
             "iid p n (fun xs => f (a :: xs))",
             "f (List.replicate (n + 1) a)",
         );
-        for bad in [wrong_input, correlated] {
+        // A value shifted by one must fail even if all pointwise
+        // claims and the probability identities still hold.
+        let shifted = proof.replace("toString (value p)", "toString (value p + 1)");
+        let oversized = proof.replace("draws := 4\n", "draws := 41175768021673107\n");
+        let smaller = proof.replace("(67296 : Rat)", "(67295 : Rat)");
+        for bad in [wrong_input, correlated, shifted, oversized, smaller] {
             assert_ne!(bad, proof);
             fs::write(dir.join("Changed.lean"), bad).unwrap();
             let output = Command::new(&lake)
@@ -102,6 +189,60 @@ fn negative_contributions_and_a_nonleading_running_total() {
         .replace("level >= threshold", "total >= threshold");
     let m = emit(&dir, &bad, true, true);
     assert!(m.get("sampling").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
+    let src = include_str!("../fixtures/spectrum/main.hl");
+    let dir = scratch("sampled-thresholds");
+    let m = emit(&dir, src, true, true);
+    let row = &m["sampling"][0];
+    assert_eq!(row["slot"], 1);
+    assert_eq!(row["output"]["theorem"], "c_1_sampling_1_output");
+    assert_eq!(row["output"]["axes"], serde_json::json!([3]));
+    assert_eq!(row["output"]["draws"], 5);
+    assert_eq!(row["output"]["draws_from_zero_below"], 7);
+    assert_eq!(row["output"]["variance"]["numerator"], 256);
+    assert_eq!(row["output"]["variance"]["denominator"], 7);
+    assert_eq!(row["output"]["prefix_lines"], serde_json::json!([]));
+    replay(&dir);
+    // A symbolic error identity does not require enumerating a large
+    // domain to compute its value.
+    let wide = src.replace("next_int(7)", "next_int(1000000)");
+    let m = emit(&dir, &wide, true, true);
+    assert_eq!(m["sampling"][0]["output"]["variance"]["status"], "symbolic");
+    assert_eq!(
+        m["sampling"][0]["output"]["theorem"],
+        "c_1_sampling_1_output"
+    );
+    replay(&dir);
+    // The same pointwise proofs still hold if the command duplicates
+    // a draw, prints a different value, or exceeds its signed capacity.
+    let hoist = src
+        .replace("let demand = std::rand::next_int(7);", "")
+        .replace(
+            "for k in",
+            "let demand = std::rand::next_int(7);\n        for k in",
+        );
+    for changed in [
+        hoist,
+        src.replace("println(total);", "println(total + 1);"),
+        src.replace("let mut total = 0;", "let mut total = 1;"),
+        src.replace("2 * threshold, total, net", "2 * threshold, total + 1, net"),
+        src.replace("next_int(7)", "next_int(0)"),
+        src.replace("0..5", "0..1844674407370955162"),
+        src.replace(
+            "let net = demand - 1;",
+            "let net = demand - 1; println(net);",
+        ),
+    ] {
+        assert_ne!(changed, src);
+        let m = emit(&dir, &changed, true, true);
+        let row = &m["sampling"][0];
+        assert_eq!(row["capacity"]["theorem"], "c_1_sampling_1_capacity");
+        assert!(row.get("output").is_none(), "{changed} {row}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

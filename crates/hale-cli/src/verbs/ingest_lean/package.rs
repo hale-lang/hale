@@ -136,6 +136,30 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid chunk proof for claim {id}"));
                 }
             }
+            if let Some(output) = row.get("output") {
+                let t = theorem(output, "theorem")?;
+                let n = output["draws"].as_u64().ok_or("missing sample count")?;
+                let limit = row["capacity"]["max_chunk"].as_u64().ok_or("missing chunk limit")?;
+                if t != format!("{name}_output") || n == 0 || n > limit
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid sampled output for claim {id}"));
+                }
+                if let Some(v) = output.get("variance") {
+                    match v["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(v, "theorem")?;
+                            if t != format!("{name}_error") || v["numerator"].as_u64().is_none()
+                                || v["denominator"].as_u64().unwrap_or(0) == 0 || !roots.insert(t)
+                            {
+                                return Err(format!("invalid error coefficient for claim {id}"));
+                            }
+                        }
+                        Some("symbolic") if v.get("theorem").is_none() => {}
+                        _ => return Err(format!("invalid variance status for claim {id}")),
+                    }
+                }
+            }
         }
     }
     let d = &m["derivation"];
@@ -452,6 +476,17 @@ mod tests {
         m["theorems"].as_array_mut().unwrap().push(json!({"ordinal":5,"name":"range","theorem":"c_5"}));
         m["sampling"][0]["capacity"]["range_ordinal"] = json!(5);
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_capacity"));
+        m["sampling"][0]["output"] = json!({"theorem":"c_3_sampling_1_output","draws":4});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["capacity"]["max_chunk"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_output"));
+        m["sampling"][0]["output"]["variance"] = json!({"status":"checked","numerator":1,"denominator":0,"theorem":"c_3_sampling_1_error"});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["variance"]["denominator"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_error"));
+        m["sampling"][0]["output"]["draws"] = json!(5);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["draws"] = json!(4);
         m["sampling"][0]["capacity"]["theorem"] = json!("c_3_sampling_2_capacity");
         assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid, valid]);
