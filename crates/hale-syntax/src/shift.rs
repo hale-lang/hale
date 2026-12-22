@@ -231,7 +231,7 @@ shift_struct!(UnitDecl { name, equation, span, id });
 shift_struct!(UnitEquation { num, den, target, span, id });
 shift_struct!(GroupDecl { name, members, base, except, may_be_empty, span, id, doc });
 shift_struct!(ConstitutionDecl { name, extends, entries, span, doc });
-shift_struct!(GroupMember { segments, glob, role, span });
+shift_struct!(GroupMember { segments, glob, role, receiver, span });
 shift_struct!(ClaimsBlock { entries, adopts, lib_tier, span });
 shift_struct!(ClaimDecl { name, form, span, doc });
 

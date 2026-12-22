@@ -651,6 +651,7 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
                         segments: prefix.split("::").map(|s| Ident::new(s.to_string(), at)).collect(),
                         glob: true,
                         role: false,
+                        receiver: false,
                         span: at,
                     }],
                     None => Vec::new(),
@@ -1301,7 +1302,7 @@ fn resolve_member(
         // Only an actual method declaration may supply a two-part path.
         // In particular a lifecycle hook is not a method subject.
         if !m.glob && locus_names.contains(&owner.name)
-            && !import_renames.iter().any(|(path,_)| path.first() == Some(&owner.name))
+            && (m.receiver || !import_renames.iter().any(|(path,_)| path.first() == Some(&owner.name)))
         {
             let mut declarations = programs.iter().flat_map(|p| &p.items).filter_map(|item| {
                 match item {
