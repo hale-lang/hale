@@ -550,6 +550,11 @@ returned by the preceding call. The command checks all four values,
 so changing the category alone invalidates the proof even though both
 versions print `22`.
 
+On Wasm32, follow `runtime.execution` to `arenaSlot_runs`. For any
+caller arena pointer, the linked setter writes its four bytes in
+little-endian order and leaves every other byte alone. This check
+does not establish that the pointer names a live arena.
+
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
