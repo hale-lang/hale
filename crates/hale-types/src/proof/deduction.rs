@@ -48,6 +48,7 @@ struct Planner<'a> {
     forms: &'a [Form],
     slots: Vec<Option<Id>>,
     work: usize,
+    convert: bool,
 }
 
 impl Planner<'_> {
@@ -141,15 +142,14 @@ impl Planner<'_> {
                     Step::Chain(p)
                 } else if let (Form::Apply(f, a), Form::Apply(g, b)) = (self.form(x), self.form(y))
                 {
-                    if f != g {
-                        return Ok(None);
+                    if f == g {
+                        if let Some(p) = self.path(a, b, None)? {
+                            return Ok(Some(Step::Congruence(p)));
+                        }
                     }
-                    let Some(p) = self.path(a, b, None)? else {
-                        return Ok(None);
-                    };
-                    Step::Congruence(p)
+                    return Ok(self.convert.then_some(Step::Refl));
                 } else {
-                    return Ok(None);
+                    return Ok(self.convert.then_some(Step::Refl));
                 }
             }
             Form::And(a, b) => {
@@ -160,6 +160,16 @@ impl Planner<'_> {
                     return Ok(None);
                 };
                 Step::Both(Box::new(left), Box::new(right))
+            }
+            // Both directions get a fresh slot. An identity witness may
+            // work even when the two propositions have different syntax.
+            Form::Iff(_, _) if self.convert => {
+                if next >= DEPTH {
+                    return Err(Exhausted);
+                }
+                self.charge(2 * (2 + self.slots.len()))?;
+                let identity = || Box::new(Step::Local(self.slots.len()));
+                Step::Equivalence(identity(), identity())
             }
             Form::Iff(a, b) => {
                 let Some(fwd) = self.under(a, b, next)? else {
@@ -194,12 +204,25 @@ impl Planner<'_> {
 /// Slots are in telescope order. Data arguments and definitions occupy
 /// slots but cannot be selected as hypotheses.
 pub fn discover(forms: &[Form], slots: &[Option<Id>], goal: Id) -> Search {
-    Planner {
+    let mut planner = Planner {
         forms,
         slots: slots.to_vec(),
         work: WORK,
+        convert: false,
+    };
+    // Prefer fully connected paths. A second traversal can propose
+    // conversion at leaves, sharing the first traversal's work budget.
+    match planner.derive(goal, 0)? {
+        None if matches!(
+            planner.form(goal),
+            Form::And(..) | Form::Iff(..) | Form::Or(..) | Form::Implies(..)
+        ) =>
+        {
+            planner.convert = true;
+            planner.derive(goal, 0)
+        }
+        proposal => Ok(proposal),
     }
-    .derive(goal, 0)
 }
 
 #[cfg(test)]
@@ -251,7 +274,50 @@ mod tests {
             discover(&terms, &[], 4),
             Ok(Some(Step::Equivalence(..)))
         ));
-        assert_eq!(discover(&terms, &[], 5), Ok(None));
+        assert_eq!(
+            discover(&terms, &[], 5),
+            Ok(Some(Step::Equivalence(
+                Box::new(Step::Local(0)),
+                Box::new(Step::Local(0)),
+            )))
+        );
         assert_eq!(discover(&terms, &[], 6), Err(Exhausted));
+    }
+
+    #[test]
+    fn conversion_is_a_fallback_below_connectives() {
+        use Form::*;
+        let forms = [
+            Atom,
+            Atom,
+            Equal(0, 0, 1),
+            True,
+            Or(2, 3),
+            And(2, 3),
+            Iff(0, 1),
+        ];
+        assert_eq!(
+            discover(&forms, &[], 4),
+            Ok(Some(Step::Injection(true, Box::new(Step::Truth))))
+        );
+        assert_eq!(
+            discover(&forms, &[], 5),
+            Ok(Some(Step::Both(
+                Box::new(Step::Refl),
+                Box::new(Step::Truth)
+            )))
+        );
+        let id = || Box::new(Step::Local(2));
+        assert_eq!(
+            discover(&forms, &[None, None], 6),
+            Ok(Some(Step::Equivalence(id(), id())))
+        );
+
+        let mut deep = vec![Atom, Atom, Iff(0, 1)];
+        for i in 0..DEPTH - 1 {
+            deep.push(Implies(0, i + 2));
+        }
+        // Make sure no nested hypothesis can solve the equivalence.
+        assert_eq!(discover(&deep, &[], deep.len() - 1), Err(Exhausted));
     }
 }

@@ -6708,3 +6708,11 @@ logical constructors and the false eliminator. Projections use kernel
 projection expressions. No trusted statement extension persists
 between candidates. The same kernel declaration check and exact source
 comparison apply to every result.
+
+When the local search cannot close a logical connective, a second
+pass under the same work budget may propose reflexivity at equality
+leaves and the identity in both directions of an equivalence. In each
+direction the identity refers to that direction's newly introduced
+slot. These proposals allow different syntax for convertible terms.
+The entire enclosing term must pass the original kernel check.
+A failed subterm gives no credit for the enclosing statement.

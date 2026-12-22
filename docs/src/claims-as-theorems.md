@@ -234,7 +234,10 @@ either direction and transport equality through a common function.
 Data arguments and local definitions still occupy binder slots.
 Equality paths use only the supplied hypotheses and equality
 elimination. The checker rejects an invalid path even if it names
-similar terms. A search limit or kernel timeout leaves an open goal.
+similar terms. For a conjunction it can try reflexivity on the
+individual equalities. For an equivalence it can try returning each
+direction's own premise. These attempts succeed only when the kernel
+accepts the entire proof. A search limit or kernel timeout leaves an open goal.
 
 The checker rebuilds each statement from the graph and compares it to
 the original signature, including binder and level names. It checks

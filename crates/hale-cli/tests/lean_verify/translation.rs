@@ -748,6 +748,9 @@ fn structural_local_proofs_compose_scoped_slots_and_reject_wrong_paths() {
     let dir = project("structural-local");
     let cases = [
         ("imp_self", "iff"),
+        ("ge_iff_le", "iff"),
+        ("List.lt_toArray", "iff"),
+        ("imp_false", "iff"),
         ("Eq.symm", "chain"),
         ("Eq.trans", "chain"),
         ("congrArg", "congr"),
@@ -756,7 +759,7 @@ fn structural_local_proofs_compose_scoped_slots_and_reject_wrong_paths() {
     ];
     let mut args = vec!["ingest-lean", "--kernel", "--module", "Init"];
     args.extend(cases.iter().map(|(name, _)| *name));
-    args.extend(["-o", "app"]);
+    args.extend(["Nat.le_iff_lt_or_eq", "-o", "app"]);
     let (code, out, err) = run(&args, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = run(
@@ -788,6 +791,15 @@ fn structural_local_proofs_compose_scoped_slots_and_reject_wrong_paths() {
             .collect::<Vec<_>>()
     };
     let checked = rows("answers");
+    let miss = checked
+        .iter()
+        .find(|r| r["name"] == "Nat.le_iff_lt_or_eq")
+        .unwrap();
+    assert_ne!(miss["recovery"]["status"], "holds", "{miss}");
+    assert!(miss["recovery"]["proof"].is_null());
+    assert!(rows("requests")
+        .iter()
+        .any(|r| r["name"] == "Nat.le_iff_lt_or_eq" && r["plan"]["attempts"][0]["op"] == "iff"));
     for (n, op) in cases {
         let r = checked.iter().find(|r| r["name"] == n).unwrap();
         assert_eq!(r["recovery"]["status"], "holds", "{r}");
