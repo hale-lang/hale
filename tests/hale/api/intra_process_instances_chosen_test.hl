@@ -81,5 +81,13 @@ main locus App {
 // instance as the default would be
 fn main() {
     let c = std::env::var("ALT") == "1";
-    App { live: if c { Server { tag: 100 } } else { Server { tag: 100 } } };
+    // each arm an instance; one supplies its receiver as a choice in turn,
+    // and each literal that receiver may be is keyed under the instance
+    App {
+        live: if c {
+            Server { store: if c { Store { tag: 100 } } else { Store { tag: 100 } } }
+        } else {
+            Server { tag: 100 }
+        },
+    };
 }

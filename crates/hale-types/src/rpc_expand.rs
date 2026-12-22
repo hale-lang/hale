@@ -4330,6 +4330,52 @@ fn walk_items_exprs_mut(items: &mut [TopDecl], f: &mut dyn FnMut(&mut Expr)) {
 /// builds its serving locus from another fn (`Head { commands: Commands {
 /// … } }`) overrides the param's default literal, and the instance is
 /// numbered in the one that builds it.
+/// The struct literals an expression's value may be: itself, or the tails
+/// of an `if`'s and a `match`'s arms and of a block, followed in turn; no
+/// literal nested inside another's fields.
+fn result_literals_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Vec<StructInit>, Span)) {
+    match e {
+        Expr::Struct { inits, span, .. } => {
+            let sp = *span;
+            f(inits, sp)
+        }
+        Expr::Block(b) => {
+            if let Some(t) = b.tail.as_deref_mut() {
+                result_literals_mut(t, f);
+            }
+        }
+        Expr::If(i) => result_literals_if(i, f),
+        Expr::Match(m) => {
+            for arm in m.arms.iter_mut() {
+                match &mut arm.body {
+                    hale_syntax::ast::MatchArmBody::Expr(x) => result_literals_mut(x, f),
+                    hale_syntax::ast::MatchArmBody::Block(b) => {
+                        if let Some(t) = b.tail.as_deref_mut() {
+                            result_literals_mut(t, f);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn result_literals_if(i: &mut hale_syntax::ast::IfStmt, f: &mut dyn FnMut(&mut Vec<StructInit>, Span)) {
+    if let Some(t) = i.then_block.tail.as_deref_mut() {
+        result_literals_mut(t, f);
+    }
+    match i.else_block.as_deref_mut() {
+        Some(hale_syntax::ast::ElseBranch::Else(b)) => {
+            if let Some(t) = b.tail.as_deref_mut() {
+                result_literals_mut(t, f);
+            }
+        }
+        Some(hale_syntax::ast::ElseBranch::ElseIf(ei)) => result_literals_if(ei, f),
+        None => {}
+    }
+}
+
 fn number_constructions(items: &mut [TopDecl], serving: &str, renames: &[(Vec<String>, String)], field: &str, key_param: &str, key: i64) {
     walk_items_exprs_mut(items, &mut |e| {
         let Expr::Struct { path, inits, .. } = e else { return };
@@ -4346,12 +4392,13 @@ fn number_constructions(items: &mut [TopDecl], serving: &str, renames: &[(Vec<St
         });
         let key = key + inst.unwrap_or(0) * 1000 * SLOT_RADIX;
         for i in inits.iter_mut().filter(|i| i.name.name == field) {
-            if let Expr::Struct { inits: inner, span, .. } = &mut i.value {
+            // the literal the field's value is, or each one it may end in
+            // (an `if`'s or a `match`'s arms: #2589 review)
+            result_literals_mut(&mut i.value, &mut |inner, sp| {
                 if !inner.iter().any(|x| x.name.name == key_param) {
-                    let sp = *span;
                     inner.push(StructInit { name: Ident::new(key_param, sp), value: lit_int(key, sp), span: sp });
                 }
-            }
+            });
         }
     });
 }

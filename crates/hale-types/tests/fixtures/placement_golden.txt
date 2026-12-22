@@ -8817,8 +8817,13 @@ row	~	Server	main	default
 row	~.store	Store	main	inherited
 shared	App@literal1.b	Request #be64d009
 shared	App@literal1.by_path	__ApiClient_Stored #389c4415
-shared	App@literal1.live{a1}	Server #e853c28a
-shared	App@literal1.live{a2}	Server #e853c28a
+-- App@literal1.live{a1}	Server
+row	~	Server	main	default	guarded
+row	~.store{a2}	Store	main	inherited	guarded
+row	~.store{a3}	Store	main	inherited	guarded
+-- App@literal1.live{a4}	Server
+row	~	Server	main	default	guarded
+row	~.store	Store	main	inherited	guarded
 
 == tests/hale/api/intra_process_instances_test.hl
 root	App
@@ -19903,10 +19908,6 @@ row	~.quick	Quick	main	inherited
 == shared Server #b6b50467
 row	~	Server	pool:db	entry	off owner
 row	~.store	Store	pool:db	inherited
-
-== shared Server #e853c28a
-row	~	Server	main	default	guarded
-row	~.store	Store	main	inherited	guarded
 
 == shared Stepped #7bbe4aac
 row	~	Stepped	main	default
