@@ -423,4 +423,8 @@ fn an_address_is_followed_to_its_exposures() {
     ).replace("run() { let r = Asker { at: self.pick() }; }", "run() { self.at = self.pick(); }");
     let ds = diags_for(&write);
     assert!(ds.iter().any(|m| m.contains("`self.at` is an address: it is given in the literal that builds `Asker`")), "{ds:?}");
+    // (#2581 review) a type of the program's own called `Address` is no address
+    let own = "type Address { unit: Int; }\nmain locus App {\n    params { home: Address = Address { unit: 1 }; }\n    run() { self.home = Address { unit: 2 }; }\n}\nfn main() { App { }; }\n";
+    let ds = diags_for(own);
+    assert!(!ds.iter().any(|m| m.contains("is an address")), "{ds:?}");
 }

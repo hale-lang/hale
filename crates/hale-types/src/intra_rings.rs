@@ -131,6 +131,16 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
     out
 }
 
+/// Whether a path names `std::api::Address` (the client expansion spells
+/// `api::Address` so), and not a type of the program's that is also called
+/// `Address`.
+fn is_std_address(path: &hale_syntax::ast::QualifiedName) -> bool {
+    matches!(
+        path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().as_slice(),
+        ["std", "api", "Address"] | ["__StdApiAddress"]
+    )
+}
+
 /// GH #2534: the exposures the address param `field` of `locus` may name:
 /// what its default and every literal that builds the locus give it, an
 /// exposure's address (`std::api::Address { name: "db" }`, which an
@@ -156,12 +166,12 @@ pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BT
         l.members.iter().any(|m| {
             matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == f
                 && matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
-                    if path.segments.last().is_some_and(|s| s.name == "Address"))))
+                    if is_std_address(path))))
         })
     }
     fn given(bundle: &Bundle<'_>, at: Option<&str>, locus: &str, field: &str, e: &Expr) -> Result<Given, String> {
         match e {
-            Expr::Struct { path, inits, .. } if path.segments.last().is_some_and(|s| s.name == "Address") => {
+            Expr::Struct { path, inits, .. } if is_std_address(path) => {
                 match inits.iter().find(|i| i.name.name == "name").map(|i| &i.value) {
                     Some(Expr::Literal(Literal::String(n), _)) => Ok(Given::Name(n.clone())),
                     None => Ok(Given::Empty),
@@ -289,7 +299,7 @@ pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
                 })
                 .flatten()
                 .filter(|p| matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
-                    if path.segments.last().is_some_and(|s| s.name == "Address")))
+                    if is_std_address(path)))
                 .map(|p| p.name.name.as_str())
                 .collect();
             if addresses.is_empty() {
