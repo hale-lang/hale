@@ -599,6 +599,13 @@ whole state and reply with the retry operation and transfers its
 repetition law. A list count can therefore have different slot
 numbers in the two views.
 
+The `invocations_F` theorem describes all finite histories of actual
+calls to `Functional.invoke_F` with the same request. In `lease.hl`
+the first operation can return the prior quantity and the retry
+can reject the lease. Every later retry returns that same rejection.
+The handler's own theorem records its fallback reply instead.
+The two histories agree on the final receiver.
+
 For an external implementation, `functional_history_F` transfers
 a verified attempt to the same declaration order. Apply it to
 `reports_F b h run events stopped info` for the store contract above,

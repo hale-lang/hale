@@ -655,6 +655,9 @@ fn discover_service_repetition_without_a_repository_or_marker() {
         let retry = &m["method_projections"][1]["retry"];
         assert!(roots.contains(&retry["theorem"]));
         assert!(roots.contains(&retry["history"]["theorem"]));
+        assert!(roots.contains(&retry["invocations"]));
+        let leaf = &m["method_projections"][0]["retry"];
+        assert!(roots.contains(&leaf["invocations"]));
         assert_eq!(retry["history"]["status"], "conditional");
         assert_eq!(retry["history"]["provider"], history["reports"]);
 
@@ -684,6 +687,32 @@ fn discover_service_repetition_without_a_repository_or_marker() {
         let line = code.lines().position(|l| l.contains(&proof)).unwrap() + 1;
         assert!(
             failure.contains(&format!("WrongTrace.lean:{line}:")),
+            "{failure}"
+        );
+
+        // Replacing the initial reply with that of a second invocation
+        // preserves the post-state. It must fail the exact history check.
+        let actual =
+            format!("HaleCore.Retry.Invocations Functional.invoke_{id} Functional.method_{id}");
+        let second = format!(
+            "HaleCore.Retry.Invocations Functional.invoke_{id} (fun s x => Functional.method_{id} (Functional.method_{id} s x).1 x)"
+        );
+        let altered = code.replacen(&actual, &second, 1);
+        assert_ne!(code, altered);
+        fs::write(pkg.join("WrongFirst.lean"), altered).unwrap();
+        let check = std::process::Command::new(lake().unwrap())
+            .args(["env", "lean", "WrongFirst.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            !check.status.success(),
+            "another initial reply was accepted"
+        );
+        let failure = String::from_utf8_lossy(&check.stdout);
+        let line = code.lines().position(|l| l.contains(&actual)).unwrap() + 2;
+        assert!(
+            failure.contains(&format!("WrongFirst.lean:{line}:")),
             "{failure}"
         );
 

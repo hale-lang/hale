@@ -2603,6 +2603,21 @@ gives no evidence about external events. The store and history
 contracts below remain separate obligations. Two isolated proofs of
 repetition alone could not establish this correspondence.
 
+The unconditional `method_projections[].retry.invocations` root
+`invocations_F` characterizes the finite histories of completed
+`Functional.invoke_F` calls on the same request, including an empty
+history. For each positive length, the first reply and state are
+the projected method outcome at entry. All later calls preserve that
+state and produce the reply at that state. This reply can differ from
+the first. The equivalence proves both that every such history occurs
+in the model and that no other completed history occurs. It includes
+typed errors at an operation and the transformed replies of a caller.
+
+The observer may record any function of the logical entry state,
+request, post-state and reply. This is distinct from observing physical
+I/O. An external attempt may never reach the method, or an answer may
+be lost after execution. Those cases require a simulation.
+
 The conditional `method_projections[].retry.history` theorem
 `functional_history_F` consumes a simulation of every attempt. Its
 `provider` names a sufficient theorem, `reports_F`, under the store

@@ -278,6 +278,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid retry correspondence for method {id}"));
                 }
+                if view.get("invocations").is_some() {
+                    let runs = theorem(view, "invocations")?;
+                    if runs != format!("invocations_{id}") || !roots.insert(runs) {
+                        return Err(format!("invalid invocation history for method {id}"));
+                    }
+                }
                 if let Some(history) = view.get("history") {
                     let trace = theorem(history, "theorem")?;
                     if history["status"] != "conditional"
@@ -452,6 +458,13 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
                 || !law.proof_uses.iter().any(|dep| dep == name)
             {
                 return Err(format!("retry correspondence dependency mismatch for {name}"));
+            }
+            if view.get("invocations").is_some() {
+                let runs = theorem(view, "invocations")?;
+                let terms = declarations.get(runs).ok_or_else(|| format!("missing theorem `{runs}`"))?;
+                if !terms.proof_uses.contains(name) || !terms.proof_uses.contains(stable) {
+                    return Err(format!("invocation history dependency mismatch for {name}"));
+                }
             }
             if let Some(history) = view.get("history") {
                 let trace = theorem(history, "theorem")?;

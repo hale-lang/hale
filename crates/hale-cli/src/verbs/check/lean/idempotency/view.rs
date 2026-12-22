@@ -108,6 +108,9 @@ theorem functional_retry_{id} :
   rw [HaleIR.ReturnsStep.at_call {behavior}]
   exact congrArg some (retry_view_{id}.step s a)
 
+theorem invocations_{id} : HaleCore.Retry.Invocations Functional.invoke_{id} Functional.method_{id} :=
+  HaleCore.Retry.invocations (HaleIR.ReturnsStep.at_call {behavior}) functional_retry_{id}.1
+
 theorem functional_history_{id} {{Store Event : Type}}
     {{observe : Store → ({nested})}}
     {{run : HaleCore.Retry.Attempt Store Event method_{id}}}
@@ -125,6 +128,7 @@ theorem functional_history_{id} {{Store Event : Type}}
         row["retry"] = json!({
             "agreement":format!("retry_view_{id}"),
             "theorem":format!("functional_retry_{id}"),
+            "invocations":format!("invocations_{id}"),
             "pack":format!("pack_{id}"), "unpack":format!("unpack_{id}"),
             "history":{
                 "status":"conditional", "theorem":format!("functional_history_{id}"),

@@ -147,6 +147,58 @@ theorem Simulates.history {obs : T → S} {run : Action T I R E} {spec : Action 
   | start => exact .start
   | next _ call ih => exact .next ih (h _ _ _ _ _ call)
 
+/-- A completed invocation records the actual reply, including a typed
+application failure. The observer is a function of the input and outcome,
+not a claim about any external event source. -/
+def completed (invoke : S → I → Option (S × R)) (emit : S → I → S → R → List E) :
+    Action S I R E :=
+  fun s x t note events => ∃ r, invoke s x = some (t, r) ∧
+    note = .answer r ∧ events = emit s x t r
+
+def outcome (step : S → I → S × R) (emit : S → I → S → R → List E)
+    (s : S) (x : I) : Notice R × List E :=
+  (.answer (step s x).2, emit s x (step s x).1 (step s x).2)
+
+/-- Exact histories of deterministic calls. Every finite length occurs.
+After the first call, the same state and request produce the same retry
+reply. The first reply can be different. -/
+def Invocations (invoke : S → I → Option (S × R)) (step : S → I → S × R) : Prop :=
+  ∀ {Event : Type} (emit : S → I → S → R → List Event) x s log t,
+    History (completed invoke emit) x s log t ↔
+      (t = s ∧ log = []) ∨
+      ∃ n, t = (step s x).1 ∧
+        log = outcome step emit s x :: List.replicate n (outcome step emit (step s x).1 x)
+
+theorem invocations {invoke : S → I → Option (S × R)} {step : S → I → S × R}
+    (total : ∀ s x, invoke s x = some (step s x))
+    (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1) : Invocations invoke step := by
+  intro Event emit x s log t
+  have once (u : S) : completed invoke emit u x (step u x).1
+      (outcome step emit u x).1 (outcome step emit u x).2 :=
+    ⟨(step u x).2, total u x, rfl, rfl⟩
+  constructor
+  · intro path
+    induction path with
+    | start => exact .inl ⟨rfl, rfl⟩
+    | @next log v w note events _ call ih =>
+      rcases call with ⟨r, result, rfl, rfl⟩
+      rw [total] at result
+      have state : w = (step v x).1 := congrArg Prod.fst (Option.some.inj result).symm
+      have reply : r = (step v x).2 := congrArg Prod.snd (Option.some.inj result).symm
+      subst w r
+      rcases ih with ⟨rfl, rfl⟩ | ⟨n, rfl, rfl⟩
+      · exact .inr ⟨0, rfl, rfl⟩
+      · exact .inr ⟨n + 1, stable s x, by rw [List.replicate_succ']; rfl⟩
+  · rintro (⟨rfl, rfl⟩ | ⟨n, rfl, rfl⟩)
+    · exact .start
+    induction n with
+    | zero => exact .next (log := []) .start (once s)
+    | succ n ih =>
+      have again := once (step s x).1
+      rw [stable] at again
+      rw [List.replicate_succ', ← List.cons_append]
+      exact .next ih again
+
 /-- The empty execution and a series of refusals leave the observation
 unchanged. An answer guarantees the single-step state. Loss alone leaves
 both possibilities open. -/
