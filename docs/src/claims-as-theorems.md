@@ -223,6 +223,20 @@ literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
 
+## Exact lengths and positions
+
+For proofs about a buffer, its mathematical length can exceed any
+fixed machine representation. A position `i` in a buffer of length
+`n` has type `Fin n`. For example, the mirrored position has value
+`n - (i.val + 1)`. Two positions that coincide with their respective
+mirrors must agree, and such a position requires an odd length.
+These are facts about indexing. Applying them to a machine address
+requires a separate proof relating that address to the buffer.
+
+The shared index checker returns a proposed closed proposition and
+a proof separately. Replay checks the proposition over the full
+natural domain. It does not read a source theorem body.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

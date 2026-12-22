@@ -2017,6 +2017,28 @@ Other dependencies form an acyclic graph. Words wrap at 64 bits on
 addition, subtraction and multiplication. This semantics abstracts from
 sharing, allocation limits and the target call stack.
 
+An exact length obligation uses `hale_model::proof::index::Statement`.
+Natural binders range over all mathematical naturals. A finite binder
+ranges over positions strictly below an earlier natural, including
+the empty type at length zero. Hypotheses retain their place among the
+binders and do not count as value slots. Reversal is finite reversal
+at that length. Only a value projection yields a natural. Neither a
+word cast nor a bound on the possible length is implicit.
+
+`hale_types::proof::index::discover` checks the sorts and tries to
+contradict the hypotheses together with the negated conclusion.
+The supported propositions use equality, natural order, oddness and
+negation. Additions and scaling by a natural literal are linear. An
+odd number has form `2*k+1` for a natural witness, its complement
+`2*k`. Search splits disequalities, combines opposite bounds on a
+variable and rounds integer constraints by the common divisor.
+This elimination can lose information. An open branch, a coefficient
+overflow or exhaustion gives no proof. Discovery allows 256 input nodes
+and 4096 row operations. The generated candidate states the original
+proposition using Lean natural numbers and finite indices. The kernel
+must check it independently. A client using the candidate on another
+statement must also establish their correspondence.
+
 For structural `refines`, the package reifies the typed equations before
 simplification. Lean checks their termination, the constructor cases
 and any specialization to the original inputs. Discovery can abstract

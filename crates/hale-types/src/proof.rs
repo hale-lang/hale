@@ -5,6 +5,7 @@ mod command;
 mod decide;
 mod execute;
 pub mod formula;
+pub mod index;
 mod history;
 pub mod method;
 mod progress;
