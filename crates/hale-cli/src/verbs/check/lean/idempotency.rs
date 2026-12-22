@@ -15,6 +15,7 @@ use serde_json::json;
 use std::fmt::Write;
 mod projection;
 mod storage;
+mod view;
 
 fn lists(row: &mut serde_json::Value, layout: &std::collections::BTreeMap<String, (usize, usize)>) {
     if !layout.is_empty() {
@@ -73,7 +74,11 @@ pub(super) fn emit(
     model: &ApplicationModel,
     proofs: &mut String,
     derived: bool,
-) -> (String, Option<String>) {
+) -> (
+    String,
+    Option<String>,
+    std::collections::BTreeSet<hale_model::FunctionId>,
+) {
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.methods;
     if methods.values().any(Result::is_ok) || facts.subjects.values().any(Result::is_ok) {
@@ -91,7 +96,7 @@ pub(super) fn emit(
         ));
     }
     if methods.is_empty() {
-        return (String::new(), None);
+        return (String::new(), None, Default::default());
     }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
@@ -175,10 +180,17 @@ pub(super) fn emit(
         count("assumed"),
         count("unresolved")
     );
-    summary.push_str(&adapter::emit(model, proofs, &mut rows, derived, proven));
+    summary.push_str(&adapter::emit(
+        model,
+        proofs,
+        &mut rows,
+        derived,
+        &mut proven,
+    ));
     (
         format!("  \"idempotency\": {},\n", json!(rows)),
         Some(summary),
+        proven.into_keys().collect(),
     )
 }
 

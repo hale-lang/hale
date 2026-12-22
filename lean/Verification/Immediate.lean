@@ -6,6 +6,26 @@ may issue a different reply. No intervening operation is quantified. -/
 def idempotent {State Request Reply : Type} (step : State → Request → State × Reply) : Prop :=
   ∀ s x, (step (step s x).1 x).1 = (step s x).1
 
+/-- Two complete observations of the same serialized call. The state
+encoding is recoverable. The reply map is explicit even when the two
+interfaces use different representations of a single word. -/
+structure Agrees {S T A R O : Type} (pack : S → T) (unpack : T → S) (reply : R → O)
+    (run : S → A → S × R) (spec : T → A → T × O) : Prop where
+  restore : ∀ s, unpack (pack s) = s
+  repack : ∀ t, pack (unpack t) = t
+  step : ∀ s a, (pack (run s a).1, reply (run s a).2) = spec (pack s) a
+
+theorem Agrees.repetition {S T A R O : Type} {pack : S → T} {unpack : T → S}
+    {reply : R → O} {run : S → A → S × R} {spec : T → A → T × O}
+    (same : Agrees pack unpack reply run spec) (stable : idempotent spec) :
+    idempotent run := by
+  intro s a
+  have state (u : S) : pack (run u a).1 = (spec (pack u) a).1 :=
+    congrArg Prod.fst (same.step u a)
+  have post : pack (run (run s a).1 a).1 = pack (run s a).1 := by
+    rw [state, state, stable]
+  simpa only [same.restore] using congrArg unpack post
+
 variable {State Request Reply Error : Type}
 
 /-- Admission precedes the storage operation. An explicit refusal

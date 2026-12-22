@@ -9,17 +9,50 @@ use hale_model::{
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
-fn slot(name: &str, i: usize) -> String {
+pub(super) fn slot(name: &str, i: usize) -> String {
     format!("{name}{}.1", ".2".repeat(i))
 }
 
-fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, edges: &str) {
-    let d = callee.fields.len();
+pub(super) struct Frame {
+    pub parent: String,
+    pub before: String,
+    pub request: String,
+    pub check: String,
+}
+
+pub(super) fn frame(id: usize, a: &Adapter, d: usize) -> Frame {
     let k = a.offset;
     let field = |i| slot("s", if i < k { i } else { i + d });
     let parent = tuple(a.frame.len(), field);
     let before = tuple(d, |i| slot("s", k + i));
     let request = format!("(request_{id} {parent} a)");
+    let target = a.target.index();
+    let frame = format!("Functional.method_{id}, request_{id}, resume_{id}, capture_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval");
+    let check = if a.fallback.is_some() {
+        format!("simp only [Functional.method_{target}, HaleRetry.guarded]
+  cases rejected : Functional.reject_{target} {before} {request}
+  all_goals simp [{frame}, adapt_{id}, Functional.reject_{target}, Functional.commit_{target}] at rejected ⊢ <;> grind")
+    } else {
+        format!("first | rfl | simp [Functional.method_{target}, {frame}] <;> grind")
+    };
+    Frame {
+        parent,
+        before,
+        request,
+        check,
+    }
+}
+
+fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, edges: &str) {
+    let d = callee.fields.len();
+    let k = a.offset;
+    let target = a.target.index();
+    let Frame {
+        parent,
+        before,
+        request,
+        check,
+    } = frame(id, a, d);
     let after = tuple(m.fields.len(), |i| {
         if (k..k + d).contains(&i) {
             slot("o.1", i - k)
@@ -27,22 +60,10 @@ fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, e
             slot("s", i)
         }
     });
-    let target = a.target.index();
-    let frame = format!("Functional.method_{id}, request_{id}, resume_{id}, capture_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval");
-    let (read, result, check) = if a.fallback.is_some() {
-        (
-            format!("adapt_{id} {parent} a o.2"),
-            "v".to_owned(),
-            format!("simp only [Functional.method_{target}, HaleRetry.guarded]
-  cases rejected : Functional.reject_{target} {before} {request}
-  all_goals simp [{frame}, adapt_{id}, Functional.reject_{target}, Functional.commit_{target}] at rejected ⊢ <;> grind"),
-        )
+    let (read, result) = if a.fallback.is_some() {
+        (format!("adapt_{id} {parent} a o.2"), "v".to_owned())
     } else {
-        (
-            "o.2".to_owned(),
-            format!("(resume_{id} {parent} a v)"),
-            format!("first | rfl | simp [Functional.method_{target}, {frame}] <;> grind"),
-        )
+        ("o.2".to_owned(), format!("(resume_{id} {parent} a v)"))
     };
     let (rt, reply) = if a.result_field.is_some() {
         (ty(1), format!("({result}, ())"))
@@ -80,6 +101,7 @@ pub(in crate::verbs::check::lean) fn emit(
     model: &ApplicationModel,
     out: &mut String,
     derived: bool,
+    stable: &BTreeSet<FunctionId>,
 ) -> String {
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.subjects;
@@ -111,6 +133,7 @@ pub(in crate::verbs::check::lean) fn emit(
         "functionalEdges"
     };
     let mut done = BTreeSet::<FunctionId>::new();
+    let mut views = super::view::Views::default();
     let mut rows = Vec::new();
     // Only successful acyclic projections enter this table.
     for &root in methods.keys() {
@@ -171,6 +194,9 @@ theorem method_behavior_{id} :
                     row["offset"] = json!(a.offset);
                     row["edge_source"] = Value::from(if derived { "full" } else { "slice" });
                 }
+            }
+            if stable.contains(&fid) {
+                views.emit(out, &mut row, fid, m);
             }
             rows.push(row);
         }

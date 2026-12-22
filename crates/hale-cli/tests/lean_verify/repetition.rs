@@ -464,6 +464,11 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     assert_eq!(m["term_proofs"], serde_json::json!([2, 3, 5]));
     assert_eq!(m["method_projections"].as_array().unwrap().len(), 3);
+    assert!(m["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["retry"].is_null()));
     for name in ["Panel::commit", "Panel::apply"] {
         assert_eq!(row(&m, name)["status"], "unresolved");
         assert!(row(&m, name)["theorem"].is_null());
@@ -514,6 +519,37 @@ fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
         .find(|r| r["function"] == *id)
         .unwrap();
     assert_eq!(checked["rejection_handler"], mapped["rejection_handler"]);
+    assert_eq!(checked["retry"]["agreement"], format!("retry_view_{id}"));
+    assert_eq!(
+        checked["retry"]["theorem"],
+        format!("functional_retry_{id}")
+    );
+    if let Some(lake) = lake() {
+        let package = dir.join("pkg");
+        let proofs = fs::read_to_string(package.join("Proofs.lean")).unwrap();
+        let undo = format!("def unpack_{id} ");
+        let original = proofs.lines().find(|l| l.starts_with(&undo)).unwrap();
+        // Duplicate the first parent field in place of the first child
+        // field. The operation and every application claim are unchanged.
+        let altered = original.replacen("s.1.1, s.2.1,", "s.1.1, s.1.1,", 1);
+        assert_ne!(original, altered);
+        let wrong = proofs.replacen(original, &altered, 1);
+        fs::write(dir.join("WrongView.lean"), wrong).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "../WrongView.lean"])
+            .current_dir(package)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success(), "lost field was accepted");
+        let root = format!("theorem retry_view_{id} ");
+        let line = proofs.lines().position(|l| l.starts_with(&root)).unwrap() + 1;
+        assert!(
+            log.lines().any(|l| l.contains("error:")
+                && (line..=line + 3).any(|n| l.contains(&format!("WrongView.lean:{n}:")))),
+            "{log}"
+        );
+    }
 
     let changed = |from: &str, to: &str| {
         let src = source.replace(from, to);
@@ -563,32 +599,53 @@ fn rejected_call_selects_the_captured_fallback_before_resuming_the_handler() {
 }
 
 #[test]
+fn unit_and_returning_methods_share_the_resolved_parent_state() {
+    let dir = scratch("mixed-service");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/station.hl")).unwrap();
+    let (defs, rest) = source.split_once("group changes").unwrap();
+    let (_, main) = rest.split_once("fn main()").unwrap();
+    let defs = defs
+        .replace(
+            "fn exchange(",
+            "fn clear(v: Int) { self.saved = v; } fn exchange(",
+        )
+        .replace(
+            "fn adjust(",
+            "fn reset(v: Int) { self.slot.clear(v); } fn adjust(",
+        );
+    let claims = "group resets = { Station::reset };
+claims {
+    saved: require ensures(all resets, slot.saved == v);
+    tag: require ensures(all resets, slot.tag == old(slot.tag));
+}";
+    let program = format!("{defs}{claims}\nfn main(){main}");
+    for (code, source) in [
+        (0, program.clone()),
+        (1, program.replace("self.saved = v;", "self.saved = v + 1;")),
+    ] {
+        fs::write(dir.join("main.hl"), source).unwrap();
+        let (status, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(status, code, "{out} {err}");
+        let m: Value =
+            serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+        if code == 0 {
+            assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
+        } else {
+            assert_eq!(m["term_proofs"], serde_json::json!([1]));
+            assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn fallback_on_the_same_receiver_needs_no_marker_and_does_not_certify_a_bare_failure() {
     let dir = scratch("handled-self");
-    let source = r#"type Fault = enum { Absent };
-locus Holder {
-    params { number: Int = 4; }
-    fn take(q: Int) -> Int fallible(Fault) {
-        if q == 0 { fail Fault::Absent; }
-        self.number = self.number + q;
-        return self.number;
-    }
-    fn read(q: Int) -> Int { return self.take(q) or 2; }
-}
-group safe = { Holder::read };
-group bare = { Holder::take };
-claims {
-    fallback: require ensures(all safe, result == choose(q == 0, 2, old(number) + q));
-    state: require ensures(all safe, number == old(number) + q);
-}
-fn main() {
-    let h = Holder { };
-    let z = h.read(0);
-    let x = h.read(3);
-    std::test::assert(z == 2 && x == 7 && h.number == 7, "substitute");
-}
-"#;
-    fs::write(dir.join("main.hl"), source).unwrap();
+    let source = fs::read_to_string(repo().join("tests/lean/verification/holder.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);

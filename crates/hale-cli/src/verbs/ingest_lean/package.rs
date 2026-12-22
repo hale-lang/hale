@@ -241,6 +241,21 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid projection dependency {id} -> {target}"));
                 }
             }
+            if let Some(view) = row.get("retry") {
+                let linked = m["idempotency"].as_array().into_iter().flatten()
+                    .find(|r| r["function"] == id && r["status"] == "proved");
+                let same = theorem(view, "agreement")?;
+                let stable = theorem(view, "theorem")?;
+                if linked.is_none_or(|s| s["callee"] != row["callee"]) {
+                    return Err(format!("direct callee mismatch for retry correspondence {id}"));
+                }
+                if same != format!("retry_view_{id}") || !roots.insert(same)
+                    || stable != format!("functional_retry_{id}") || !roots.insert(stable)
+                    || view["pack"] != format!("pack_{id}") || view["unpack"] != format!("unpack_{id}")
+                {
+                    return Err(format!("invalid retry correspondence for method {id}"));
+                }
+            }
             if !checked.insert(id) || root != format!("method_behavior_{id}") || !roots.insert(root) {
                 return Err(format!("invalid method projection {id}"));
             }
@@ -369,6 +384,22 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             .is_some_and(|id| id.parse::<u64>().is_ok()));
         if !direct.eq(expected.iter()) {
             return Err(format!("direct callee mismatch for {name}"));
+        }
+        if let Some(view) = row.get("retry") {
+            let same = theorem(view, "agreement")?;
+            let stable = theorem(view, "theorem")?;
+            let agreement = declarations.get(same).ok_or_else(|| format!("missing theorem `{same}`"))?;
+            let law = declarations.get(stable).ok_or_else(|| format!("missing theorem `{stable}`"))?;
+            let expected = row.get("callee").map(|c| format!("retry_view_{c}"));
+            let direct = agreement.proof_uses.iter().filter(|dep| dep.strip_prefix("retry_view_")
+                .is_some_and(|id| id.parse::<u64>().is_ok()));
+            let source = format!("idempotent_{}", row["function"]);
+            if !direct.eq(expected.iter()) || !law.proof_uses.iter().any(|dep| dep == same)
+                || !law.proof_uses.iter().any(|dep| dep == &source)
+                || !law.proof_uses.iter().any(|dep| dep == name)
+            {
+                return Err(format!("retry correspondence dependency mismatch for {name}"));
+            }
         }
     }
     let Some(methods) = m["idempotency"].as_array() else {

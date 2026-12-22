@@ -34,7 +34,7 @@ pub(crate) fn derive<'a>(
     // State discovery runs before resolved function identities are
     // available. Revisit only selected receivers where a pure caller
     // needs the application model's checked call relation.
-    let parents: BTreeSet<_> = m
+    let mut parents: BTreeSet<_> = m
         .relations
         .group_members
         .iter()
@@ -63,26 +63,18 @@ pub(crate) fn derive<'a>(
             let LocusMember::Fn(f) = member else { continue };
             let Some(id) = function(f.id) else { continue };
             decls.insert(id, (l, f));
-            if parents.contains(l.name.name.as_str()) && f.ret.is_some() {
-                selected.insert(id);
+            if selected.contains(&id)
+                && f.ret.is_none()
+                && f.fallible.is_none()
+                && facts.states.get(&l.name.name).is_some_and(Result::is_err)
+            {
+                parents.insert(l.name.name.as_str());
             }
-            if !selected.contains(&id) {
-                continue;
-            }
-            if f.ret.is_none() && f.fallible.is_none() {
-                if let Some(Ok(state)) = facts.states.get(&l.name.name) {
-                    if let Some(index) = state
-                        .updates
-                        .iter()
-                        .position(|w| w.method == f.name.name && w.parameters == f.params.len())
-                    {
-                        let args = f.params.iter().map(|p| p.name.name.clone()).collect();
-                        facts
-                            .unit_steps
-                            .insert(id, (l.name.name.clone(), index, args));
-                    }
-                }
-            }
+        }
+    }
+    for (&id, &(l, f)) in &decls {
+        if parents.contains(l.name.name.as_str()) && f.ret.is_some() {
+            selected.insert(id);
         }
     }
     compose::derive(&sites, typed, &decls, &m.relations.calls, &selected, facts);
@@ -123,6 +115,38 @@ pub(crate) fn derive<'a>(
                 name.to_owned(),
                 sites.project(l, &mut evaluator, Some(typed)),
             );
+        }
+    }
+    // A unit call can use the joint receiver update only after the
+    // returning adapters have been accounted for. Record arguments
+    // retain their field paths through the ordinary method projection.
+    for id in selected {
+        let Some(&(l, f)) = decls.get(&id) else {
+            continue;
+        };
+        if f.ret.is_some()
+            || f.fallible.is_some()
+            || f.params.iter().any(|p| {
+                !matches!(
+                    p.ty,
+                    hale_syntax::ast::TypeExpr::Primitive(hale_syntax::ast::PrimType::Int, _)
+                )
+            })
+        {
+            continue;
+        }
+        let Some(Ok(state)) = facts.states.get(&l.name.name) else {
+            continue;
+        };
+        if let Some(index) = state
+            .updates
+            .iter()
+            .position(|w| w.method == f.name.name && w.parameters == f.params.len())
+        {
+            let args = f.params.iter().map(|p| p.name.name.clone()).collect();
+            facts
+                .unit_steps
+                .insert(id, (l.name.name.clone(), index, args));
         }
     }
 }

@@ -562,6 +562,15 @@ The generated theorem states the call and its required outcome.
 Inspect the `Functional.invoke_` definitions for the actual sequence
 and the `method_behavior_` roots for the checked substitution.
 
+A function with both forms of evidence also has a `retry` entry
+in `method_projections`. In `catalog.hl` the child lies between
+two parent fields in declaration order. The retry pair puts both
+parent fields first. `retry_view_F` checks that neither conversion
+loses a field. `functional_retry_F` compares the executing call's
+whole state and reply with the retry operation and transfers its
+repetition law. A list count can therefore have different slot
+numbers in the two views.
+
 ## Inferring supporting invariants
 
 A parent can refer to a direct child's fields. If a meter only raises

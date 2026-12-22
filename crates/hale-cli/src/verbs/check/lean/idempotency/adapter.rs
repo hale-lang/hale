@@ -77,7 +77,7 @@ pub(super) fn emit(
     proofs: &mut String,
     rows: &mut Vec<Value>,
     derived: bool,
-    mut proven: BTreeMap<hale_model::FunctionId, Storage>,
+    proven: &mut BTreeMap<hale_model::FunctionId, Storage>,
 ) -> String {
     let facts = &model.analyses.proof_bodies;
     if facts.adapters.is_empty() {

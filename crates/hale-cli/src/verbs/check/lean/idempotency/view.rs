@@ -1,0 +1,118 @@
+//! Functional execution uses declaration order. Retry uses a pair of
+//! parent and child views, possibly nested. Check the conversion in
+//! both directions and compare the complete transition and reply.
+use super::{
+    functional::{frame, slot, Frame},
+    tuple, ty,
+};
+use hale_model::{
+    proof::{Method, MethodSource},
+    FunctionId,
+};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fmt::Write};
+
+#[derive(Clone)]
+struct Layout {
+    ty: String,
+    /// Projections out of the nested pair, in declaration order.
+    slots: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Views(BTreeMap<FunctionId, Layout>);
+
+impl Views {
+    pub(super) fn emit(&mut self, out: &mut String, row: &mut Value, fid: FunctionId, m: &Method) {
+        let id = fid.index();
+        let width = m.fields.len();
+        let flat = ty(width);
+        let mut encode = "id";
+        let mut pack = "s".to_owned();
+        let mut check = "rfl".to_owned();
+        let mut stable = format!("idempotent_{id}");
+        let layout = match &m.program {
+            MethodSource::Frame(_) => Layout {
+                ty: flat.clone(),
+                slots: (0..width).map(|i| slot("", i)).collect(),
+            },
+            MethodSource::Call(a) => {
+                let child = &self.0[&a.target];
+                let target = a.target.index();
+                let Frame {
+                    parent,
+                    before,
+                    request,
+                    check: prove,
+                } = frame(id, a, child.slots.len());
+                stable.push_str(".1");
+                if a.result_field.is_some() {
+                    encode = "(fun (r : BitVec 64 × Unit) => some r.1)";
+                }
+                let rule = if a.child.is_some() {
+                    "throughChild"
+                } else {
+                    "throughSelf"
+                };
+                check = format!(
+                    "have prior := retry_view_{target}.step {before} {request}
+  simp only [pack_{id}, method_{id}, HaleCore.Retry.{rule}, prepare_{id}, reply_{id}]
+  rw [← prior]
+  {prove}"
+                );
+                pack = format!("pack_{target} {before}");
+                if a.child.is_some() {
+                    pack = format!("({parent}, {pack})");
+                    let mut slots = (0..a.frame.len())
+                        .map(|i| slot(".1", i))
+                        .collect::<Vec<_>>();
+                    slots.splice(
+                        a.offset..a.offset,
+                        child.slots.iter().map(|s| format!(".2{s}")),
+                    );
+                    Layout {
+                        ty: format!("({}) × ({})", ty(a.frame.len()), child.ty),
+                        slots,
+                    }
+                } else {
+                    child.clone()
+                }
+            }
+        };
+        let nested = &layout.ty;
+        let behavior = if matches!(m.program, MethodSource::Call(_)) {
+            format!("method_behavior_{id}.1")
+        } else {
+            format!("method_behavior_{id}")
+        };
+        let unpack = tuple(width, |i| format!("s{}", layout.slots[i]));
+        writeln!(
+            out,
+            "
+def pack_{id} (s : {flat}) : {nested} := {pack}
+def unpack_{id} (s : {nested}) : {flat} := {unpack}
+
+theorem retry_view_{id} : HaleRetry.Agrees pack_{id} unpack_{id} {encode}
+    Functional.method_{id} method_{id} := by
+  refine ⟨fun _ => rfl, fun _ => rfl, ?_⟩
+  intro s a
+  {check}
+
+theorem functional_retry_{id} :
+    HaleRetry.idempotent Functional.method_{id} ∧
+    ∀ s a, (Functional.invoke_{id} s a).map (fun o => (pack_{id} o.1, {encode} o.2)) =
+      some (method_{id} (pack_{id} s) a) := by
+  refine ⟨retry_view_{id}.repetition {stable}, ?_⟩
+  intro s a
+  rw [HaleIR.ReturnsStep.at_call {behavior}]
+  exact congrArg some (retry_view_{id}.step s a)"
+        )
+        .unwrap();
+        self.0.insert(fid, layout);
+        row["retry"] = json!({
+            "agreement":format!("retry_view_{id}"),
+            "theorem":format!("functional_retry_{id}"),
+            "pack":format!("pack_{id}"), "unpack":format!("unpack_{id}")
+        });
+    }
+}
