@@ -17,7 +17,13 @@ locus Server {
     params {
         tag: Int = 0;
         store: Store = Store { tag: self.tag };
-        api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 8, on_full: wait);
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
     }
 }
 
@@ -25,7 +31,10 @@ locus Request {
     params {
         at: api::Address = api::Address { };
         want: Int = 0;
-        db: api::Client = api::client(Stored, intra_process::Client { exposure: self.at, timeout: 5s });
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: self.at, timeout: 5s },
+        );
     }
     run() {
         match self.db.store_run_one(Work { key: 1 }) {
@@ -45,7 +54,10 @@ main locus App {
         admin: Server = Server { tag: 200 };
         a: Request = Request { at: self.live.api, want: 101 };
         b: Request = Request { at: self.admin.api, want: 201 };
-        by_path: api::Client = api::client(Stored, intra_process::Client { exposure: "admin.stored", timeout: 5s });
+        by_path: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "admin.stored", timeout: 5s },
+        );
     }
     placement {
         live: cooperative(pool = db) where async_io;
@@ -55,7 +67,11 @@ main locus App {
     }
     run() {
         match self.by_path.store_run_one(Work { key: 2 }) {
-            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(a.value, 202, "an instance named by its path answers"),
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                202,
+                "an instance named by its path answers",
+            ),
             _ -> std::test::assert(false, "the path names an instance's exposure"),
         }
         std::time::sleep(500ms);
