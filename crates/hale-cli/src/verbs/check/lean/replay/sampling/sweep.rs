@@ -1,6 +1,7 @@
 //! Bind a certified fold to its enclosing finite command. All geometry
 //! and call arguments are data. The Lean proof works for every sweep.
 mod variance;
+mod visibility;
 use super::{word, Law};
 use hale_model::{ApplicationModel, FunctionKind};
 
@@ -85,6 +86,33 @@ theorem {certificate} (rounds : Nat) (positive : 0 < rounds) :
         Err(reason) => {
             law.row["output"]["variance"] =
                 serde_json::json!({"status":"symbolic","reason":reason});
+        }
+    }
+    match visibility::evaluate(d, law.spec) {
+        Ok(visibility::Counts {
+            first,
+            later,
+            missed,
+            overlap,
+            boundary,
+        }) => {
+            let theorem = format!("{name}_visibility");
+            law.proof.push_str(&format!(
+                "
+theorem {theorem} : HaleIR.Sampling.Visibility.Certified {command} {reference}
+    ⟨{first},{later},{missed},{overlap},{boundary}⟩ :=
+  HaleIR.Sampling.Visibility.certify {name}_output (by decide +kernel) (by decide +kernel)
+"
+            ));
+            law.row["output"]["visibility"] = serde_json::json!({
+              "status":"checked","theorem":theorem,"first":first,"later":later,"missed":missed,
+              "overlap":overlap,"boundary":boundary,
+              "priority":"first_satisfied","integer_model":"checked_all_alternatives",
+              "numerical_requires":["exact_or_error_below_abs_gap","bounded_selected_value_error","bounded_normalization_error"]
+            });
+        }
+        Err(reason) => {
+            law.row["output"]["visibility"] = serde_json::json!({"status":"open","reason":reason});
         }
     }
     true

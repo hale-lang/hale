@@ -27,12 +27,8 @@ fn guard(p: &Condition<usize>) -> bool {
     }
 }
 
-// Positions are visited in the source's mixed-radix order. Each
-// contribution uses Hale wrapping arithmetic. Sums and products of
-// moments use checked mathematical integers, including at i64::MIN.
-pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<(u64, u64), &'static str> {
+pub(super) fn cells(d: &SampledOutput, spec: &Term) -> Result<u64, &'static str> {
     const WORK: &str = "finite_evaluation_budget";
-    const OVERFLOW: &str = "moment_out_of_range";
     if !finite(spec) || !d.arguments.iter().all(finite) {
         return Err("unsupported_finite_evaluation");
     }
@@ -53,15 +49,30 @@ pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<(u64, u64), &'s
     if work > MAX_WORK || d.axes.len() > 32 || cells == 0 || d.domain == 0 {
         return Err(WORK);
     }
+    Ok(cells)
+}
+
+// Slot zero is filled by the draw. The remaining inputs use the
+// source's mixed-radix coordinate order.
+pub(super) fn position(d: &SampledOutput, mut index: u64) -> Vec<i64> {
+    let mut env = vec![0i64; d.axes.len() + 1];
+    for (pos, width) in env[1..].iter_mut().zip(&d.axes).rev() {
+        *pos = (index % width) as i64;
+        index /= width;
+    }
+    env
+}
+
+// Contributions use wrapping arithmetic. Moments use checked
+// mathematical integers, including at i64::MIN.
+pub(super) fn evaluate(d: &SampledOutput, spec: &Term) -> Result<(u64, u64), &'static str> {
+    const OVERFLOW: &str = "moment_out_of_range";
+    let cells = cells(d, spec)?;
     let n = i128::from(d.domain);
     let mut total = 0i128;
-    let mut env = vec![0i64; d.axes.len() + 1];
     let mut values = vec![0i64; d.arguments.len()];
-    for mut index in 0..cells {
-        for (pos, width) in env[1..].iter_mut().zip(&d.axes).rev() {
-            *pos = (index % width) as i64;
-            index /= width;
-        }
+    for index in 0..cells {
+        let mut env = position(d, index);
         let (mut sum, mut squares) = (0i128, 0i128);
         for draw in 0..d.domain {
             env[0] = draw as i64;
