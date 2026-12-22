@@ -1,0 +1,385 @@
+//! Budgeted symbolic reduction. Sampling can only reject a proposed
+//! equality. Every admitted equality is checked again by induction.
+use super::*;
+use Value::*;
+
+type Checked<T> = Result<T, &'static str>;
+
+fn size(v: &Value) -> usize {
+    match v {
+        Slot(_) | Lit(_) => 1,
+        Binary(_, x, y) => 1 + size(x) + size(y),
+        Apply(_, xs) | Construct(_, _, xs) => 1 + xs.iter().map(size).sum::<usize>(),
+    }
+}
+
+fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
+    *fuel = fuel
+        .checked_sub(n)
+        .ok_or("structural normalization budget exceeded")?;
+    Ok(())
+}
+
+fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
+    spend(fuel, 1)?;
+    let mut sub = |x: &Value| bind(x, args, fuel);
+    Ok(match term {
+        Slot(i) => {
+            let x = args.get(*i).ok_or("missing equation argument")?;
+            spend(fuel, size(x))?;
+            x.clone()
+        }
+        Lit(k) => Lit(*k),
+        Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
+        Apply(i, xs) => Apply(*i, xs.iter().map(sub).collect::<Checked<_>>()?),
+        Construct(t, i, xs) => Construct(*t, *i, xs.iter().map(sub).collect::<Checked<_>>()?),
+    })
+}
+
+fn matches<'a>(pattern: &Value, term: &'a Value, args: &mut [Option<&'a Value>]) -> bool {
+    match (pattern, term) {
+        (Slot(i), v) => {
+            let Some(slot) = args.get_mut(*i) else {
+                return false;
+            };
+            if let Some(old) = slot {
+                *old == v
+            } else {
+                *slot = Some(v);
+                true
+            }
+        }
+        (Apply(f, xs), Apply(g, ys)) if f == g => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, v)| matches(p, v, args))
+        }
+        _ => false,
+    }
+}
+
+struct Hypothesis<'a> {
+    lemma: &'a Lemma,
+    children: Vec<usize>,
+}
+
+// Right-associate the two monoid operations while preserving the
+// order of operands. The emitted proof invokes the corresponding
+// bit-vector laws, independently of this search.
+fn combine(op: Op, mut x: Value, mut y: Value, fuel: &mut usize) -> Checked<Value> {
+    if matches!(op, Op::Add | Op::Mul) {
+        let unit = Lit(if op == Op::Add { 0 } else { 1 });
+        if x == unit {
+            return Ok(y);
+        }
+        if y == unit {
+            return Ok(x);
+        }
+        while matches!(&x, Binary(inner, _, _) if *inner == op) {
+            spend(fuel, 1)?;
+            let Binary(_, a, b) = x else { unreachable!() };
+            x = *a;
+            y = Binary(op, b, y.into());
+        }
+    }
+    Ok(Binary(op, x.into(), y.into()))
+}
+
+fn reduce(
+    ir: &Program,
+    term: Value,
+    hyp: Option<&Hypothesis<'_>>,
+    depth: u8,
+    fuel: &mut usize,
+) -> Checked<Value> {
+    let d = depth
+        .checked_sub(1)
+        .ok_or("equation reduction depth exceeded")?;
+    spend(fuel, 1)?;
+    let mut sub = |x| reduce(ir, x, hyp, d, fuel);
+    let (index, args) = match term {
+        Apply(f, xs) => (f, xs.into_iter().map(sub).collect::<Checked<Vec<_>>>()?),
+        Construct(t, i, xs) => {
+            return Ok(Construct(
+                t,
+                i,
+                xs.into_iter().map(sub).collect::<Checked<_>>()?,
+            ))
+        }
+        Binary(op, x, y) => {
+            let (x, y) = (sub(*x)?, sub(*y)?);
+            if let (Lit(a), Lit(b)) = (&x, &y) {
+                return Ok(Lit(match op {
+                    Op::Add => a.wrapping_add(*b),
+                    Op::Sub => a.wrapping_sub(*b),
+                    Op::Mul => a.wrapping_mul(*b),
+                }));
+            }
+            return combine(op, x, y, fuel);
+        }
+        x => return Ok(x),
+    };
+    let f = &ir.functions[index];
+    let body = match f.equations.as_ref().map_err(|e| *e)? {
+        Equations::Return(body) => bind(body, &args, fuel)?,
+        Equations::Cases(cases) => {
+            let Some(Construct(_, tag, fields)) = args.first() else {
+                let residual = Apply(index, args);
+                if let Some(h) = hyp {
+                    let mut bindings = vec![None; 1 + h.lemma.params.len()];
+                    if matches(&h.lemma.left, &residual, &mut bindings)
+                        && matches!(bindings[0],Some(Slot(i)) if h.children.contains(i))
+                    {
+                        let mut actual = vec![];
+                        for value in bindings {
+                            let v = value.ok_or("unbound induction variable")?;
+                            spend(fuel, size(v))?;
+                            actual.push(v.clone());
+                        }
+                        let rhs = bind(&h.lemma.right, &actual, fuel)?;
+                        return reduce(ir, rhs, hyp, d, fuel);
+                    }
+                }
+                return Ok(residual);
+            };
+            let arm = cases.get(*tag).ok_or("missing constructor equation")?;
+            let mut slots = args.clone();
+            slots.extend_from_slice(fields);
+            bind(arm, &slots, fuel)?
+        }
+    };
+    reduce(ir, body, hyp, d, fuel)
+}
+
+fn induct(ir: &Program, family: usize, lemma: &Lemma, fuel: &mut usize) -> Checked<bool> {
+    let n = lemma.params.len() + 1;
+    for (tag, (_, fields)) in ir.families[family].variants.iter().enumerate() {
+        let args = (0..fields.len()).map(|i| Slot(n + i)).collect();
+        let mut slots = vec![Construct(family, tag, args)];
+        slots.extend((1..n).map(Slot));
+        let children = fields
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t == Sort::Data(family))
+            .map(|(i, _)| n + i)
+            .collect();
+        let h = Hypothesis { lemma, children };
+        let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
+        if eval(&lemma.left)? != eval(&lemma.right)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn has_input(v: &Value) -> bool {
+    match v {
+        Slot(_) => true,
+        Lit(_) => false,
+        Binary(_, x, y) => has_input(x) || has_input(y),
+        Apply(_, xs) | Construct(_, _, xs) => xs.iter().any(has_input),
+    }
+}
+
+// Generalize closed contexts along the path from the observed result
+// to the induction input. Keep the closed terms to specialize the lemma.
+fn abstract_context(ir: &Program, v: &Value, params: &mut Vec<(Sort, Value)>) -> Checked<Value> {
+    match v {
+        Slot(0) => Ok(Slot(0)),
+        Apply(f, xs) => {
+            let mut terms = vec![];
+            for (x, t) in xs.iter().zip(&ir.functions[*f].inputs) {
+                terms.push(if has_input(x) {
+                    abstract_context(ir, x, params)?
+                } else {
+                    if params.len() >= 4 {
+                        return Err("too many context variables");
+                    }
+                    params.push((*t, x.clone()));
+                    Slot(params.len())
+                });
+            }
+            Ok(Apply(*f, terms))
+        }
+        _ => Err("no generalizable application context"),
+    }
+}
+
+// Enumerate well-typed uses of a specification result and the
+// generalized inputs. A bit records which inputs a candidate consumes.
+// Linear candidates avoid duplicating contexts during discovery.
+fn tuples(
+    args: &[Sort],
+    pool: &[(Sort, Value, u8)],
+    fuel: &mut usize,
+) -> Checked<Vec<(Vec<Value>, u8)>> {
+    let mut partial = vec![(vec![], 0u8)];
+    for ty in args {
+        let mut next = vec![];
+        for (xs, mask) in partial {
+            for (t, x, used) in pool {
+                spend(fuel, 1)?;
+                if ty == t && mask & *used == 0 {
+                    let mut values = xs.clone();
+                    values.push(x.clone());
+                    next.push((values, mask | *used));
+                }
+            }
+        }
+        partial = next;
+    }
+    Ok(partial)
+}
+
+pub(super) fn discover(
+    ir: &Program,
+    family: usize,
+    target: usize,
+    spec: usize,
+    dependencies: &[usize],
+) -> Checked<Lemma> {
+    let mut fuel = 131072;
+    let call = Apply(target, vec![Slot(0)]);
+    let reference = Apply(spec, vec![Slot(0)]);
+    let direct = Lemma {
+        left: call.clone(),
+        right: reference.clone(),
+        params: vec![],
+    };
+    if induct(ir, family, &direct, &mut fuel)? {
+        return Ok(direct);
+    }
+    let normal = reduce(ir, call, None, 96, &mut fuel)?;
+    let mut params = vec![];
+    let left = abstract_context(ir, &normal, &mut params)?;
+    if params.is_empty() {
+        return Err("induction does not establish all constructor cases");
+    }
+    if let [(Sort::Word, init)] = params.as_slice() {
+        for (op, identity) in [(Op::Add, 0), (Op::Mul, 1)] {
+            if init != &Lit(identity) {
+                continue;
+            }
+            // Specializing at the original argument recovers the
+            // observation by the left or right identity law.
+            for (a, b) in [(reference.clone(), Slot(1)), (Slot(1), reference.clone())] {
+                let candidate = Lemma {
+                    left: left.clone(),
+                    right: Binary(op, a.into(), b.into()),
+                    params: params.clone(),
+                };
+                if induct(ir, family, &candidate, &mut fuel)? {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    let mut pool = vec![(Sort::Word, reference.clone(), 1u8)];
+    for (i, (t, _)) in params.iter().enumerate() {
+        pool.push((*t, Slot(i + 1), 1 << (i + 1)));
+    }
+    let all = (1u8 << pool.len()) - 1;
+    let base = pool.clone();
+    let sorts: BTreeSet<_> = params.iter().map(|(t, _)| *t).collect();
+    for t in sorts {
+        let Sort::Data(k) = t else { continue };
+        for (i, (_, fields)) in ir.families[k].variants.iter().enumerate() {
+            if fields.is_empty() {
+                continue;
+            }
+            for (args, mask) in tuples(fields, &base, &mut fuel)? {
+                pool.push((t, Construct(k, i, args), mask));
+            }
+        }
+    }
+    let mut original = vec![Slot(0)];
+    original.extend(params.iter().map(|(_, v)| v.clone()));
+    for &g in dependencies {
+        let f = &ir.functions[g];
+        if f.result != Sort::Word {
+            continue;
+        }
+        for (args, mask) in tuples(&f.inputs, &pool, &mut fuel)? {
+            if mask != all {
+                continue;
+            }
+            let right = Apply(g, args);
+            // A lemma also has to imply the user's original observation.
+            let specialized = bind(&right, &original, &mut fuel)?;
+            if reduce(ir, specialized, None, 96, &mut fuel)? != reference {
+                continue;
+            }
+            let lemma = Lemma {
+                left: left.clone(),
+                right,
+                params: params.clone(),
+            };
+            if induct(ir, family, &lemma, &mut fuel)? {
+                return Ok(lemma);
+            }
+        }
+    }
+    Err("no structural lemma within the discovery budget")
+}
+
+// A counterexample is two different closed executions. Exhausting
+// this search says nothing about the existence of other inputs.
+pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -> Option<String> {
+    let mut fuel = 65536;
+    let variants = &ir.families[family].variants;
+    let mut leaves = vec![];
+    for (tag, (_, fields)) in variants.iter().enumerate() {
+        if fields.iter().all(|t| *t == Sort::Word) {
+            for n in [0, 1, -1] {
+                leaves.push(Construct(family, tag, vec![Lit(n); fields.len()]));
+                if fields.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    let display = |v: &Value| {
+        fn render(ir: &Program, v: &Value) -> String {
+            match v {
+                Lit(n) => n.to_string(),
+                Construct(t, i, xs) => {
+                    let name = &ir.families[*t].variants[*i].0;
+                    let args = xs.iter().map(|x| render(ir, x)).collect::<Vec<_>>();
+                    format!("{name}({})", args.join(", "))
+                }
+                _ => unreachable!("closed input"),
+            }
+        }
+        render(ir, v)
+    };
+    let mut run = |f, v: &Value| {
+        let Lit(n) = reduce(ir, Apply(f, vec![v.clone()]), None, 96, &mut fuel).ok()? else {
+            return None;
+        };
+        Some(n)
+    };
+    for seed in 0..leaves.len().clamp(3, 12) {
+        for (tag, (_, fields)) in variants.iter().enumerate() {
+            let args = fields
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let n = i + seed;
+                    match t {
+                        Sort::Word => Lit([0, 1, -1][n % 3]),
+                        Sort::Data(_) => leaves[n % leaves.len()].clone(),
+                    }
+                })
+                .collect();
+            let input = Construct(family, tag, args);
+            let (a, b) = (run(actual, &input)?, run(spec, &input)?);
+            if a != b {
+                return Some(format!(
+                    "on {} `{}` returns {a}, `{}` returns {b}",
+                    display(&input),
+                    ir.functions[actual].name,
+                    ir.functions[spec].name
+                ));
+            }
+        }
+    }
+    None
+}

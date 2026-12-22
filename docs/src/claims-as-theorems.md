@@ -284,6 +284,28 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+For an example over recursive data, run
+
+```sh
+hale verify tests/lean/verification/expression.hl --lean expr-proof --lean-derive --check-lean expr-proof
+```
+
+The ordinary Hale definition `interpret` gives the result to compare
+against. The implementation `compiled` builds instructions and executes
+them. A proof restricted to the initial empty stack would say too little
+about recursive calls. The compiler discovers an equality for every
+expression, continuation and stack. Executing the generated instructions
+has the same result as resuming the continuation with the interpreted
+value pushed onto the stack. It proves each constructor case and
+specializes the equality to the original empty context.
+
+Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
+`Proofs.lean`. The equality holds for all finite trees of the declared
+type. Swapping the subtraction operands gives a counterexample on two
+literal leaves. This check trusts extraction of the constructor
+equations. Proving that the linked command prints the result and exits
+successfully also requires an entry and output proof.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.
@@ -497,7 +519,41 @@ the assumptions under `artifact.command`. Runtime services have contracts.
 The command proof cannot tell you whether the allocator always succeeds
 or how a concurrent worker would affect the output.
 
+### Checking retries when a write can fail
+
+Try `hale verify tests/lean/verification/settings.hl --lean store --lean-derive --check-lean store`.
+Open the `idempotency` array of `store/MANIFEST.json`. A successful
+create stores the row and sets the presence flag. Retrying the same
+create now returns the conflict error. The receiver still holds the
+first row. Similarly, a successful remove can be followed by a
+missing-row error.
+
+Compare `writes_<id>` and `execute_<id>` in `Proofs.lean` with the
+simplified method. A saved local keeps its old value even after a
+write changes the field. The root named by `projection_theorem` checks
+the result and state against those instructions. A changed reply can
+break this check while leaving the retry law true.
+
+Look for `failure_theorem` to check that rejection preserves every
+receiver field. It can stand even when the retry law fails. The
+compiler uses the actual guard order and projects flat record fields
+in declaration order. A failure after a write is outside this rule.
+These results assume consecutive, serialized calls on the in-memory
+receiver. Durability and externally managed transactions need their
+own contracts.
+
 ## Inferring supporting invariants
+
+A parent can refer to a direct child's fields. If a meter only raises
+its peak, a gauge can call it through a seam and then copy
+`self.probe.peak` into `self.observed`. For the claim
+`require invariant(all gauges, observed >= 0)`, the compiler can infer
+both `0 <= probe.peak` and `observed <= probe.peak`. The package checks
+the supporting bounds together over every constructor and write.
+Adding a child method that resets the peak to zero can break the
+ordering even when the parent never calls it. The lower bound can
+still hold. This reasoning assumes fresh child instances and leaves
+the linked layout open.
 
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
@@ -594,7 +650,9 @@ Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
 and only when it is unset, store the marker only after a publication
-that succeeded. The manifest entry has `"abi": "keyed-handler"` and
+that succeeded. `c_0_runs` states that for every run: whatever the
+registers hold at entry and whatever each load and call returns. The
+manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
 receiver and the runtime contracts the specification lists. Wasm32
@@ -806,10 +864,19 @@ A recorder writes through the standard logger. The claims ask whether
 the program can bypass that logger, whether the recorder can reach
 HTTP and whether it can use secrets. Open `Model.lean` and follow
 the `expanded_` edges into the library and back to the channel.
-Each call site has its own interior vertices. Lean checks the
-reachability claim over those edges. The execution model still
-contracts library bodies, so `runs_skipped` explains why the expanded
-proof has no corresponding execution theorem.
+Each call site has its own interior vertices. The execution model
+also has a direct delivery from the recorder to the channel.
+In `Derivation.lean`, `c_2_combined` checks both ways to reach the
+channel. `c_2_runs` applies the result to running frames, queued
+senders and the projected paths starting at those frames. The
+empty path tests the frame itself.
+
+To see why the extra check matters, change the first claim's source
+from `program` to `writers` and add `println(0);` inside `Channel::send`.
+The library path passes through the avoided logger, but the direct
+delivery bypasses it. The package keeps all three model theorems.
+Only the first execution result moves to `runs_skipped`. The other
+two still check. This example uses a native transport and clock.
 
 A certified row outside the projection appears in `MANIFEST.json`
 under `not_emitted` with its reason. Examples include a built-in
@@ -931,6 +998,16 @@ following any outgoing edge. Regenerate older packages with
 with a check the kernel decides. What the theorem does not say is said
 too: a chain through a lifecycle hook or a failure handler is not an edge
 of the model, and the lowering and the runtime are outside the semantics.
+
+For `only edges` and `@effects(causes: …)`, `--lean-derive` also
+checks the law on the full graph. The resulting `c_<ordinal>_runs`
+covers the history of each running frame or queued sender. Each
+matching crossing has a grant for every possible topic label. Each
+delivery from the named publisher or its descendants has a handler
+whose known effects belong to the allowed set. These readings assume
+faithful group and effect rows. See `derivation.runs_skipped` for
+cases where the additional check exceeded its budget or the full
+graph could not establish the law.
 
 ## The transition system
 
