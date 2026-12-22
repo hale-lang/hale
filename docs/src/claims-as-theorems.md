@@ -335,6 +335,15 @@ Its premise is `base.toNat + 8 * N ≤ 2^64` for each array, where
 The theorem describes memory and leaves instruction selection and
 target-specific limits to the backend.
 
+The `execution_F` theorem compares two views of the function.
+`source_F` keeps the local bindings, ordered calls, reads and writes.
+The buffer model substitutes the arithmetic into the result and
+assigned words. Lean checks that both yield the same value and the
+same final memory, including in-place input and output aliases.
+This uses the ordered operations supplied by the compiler. Source
+extraction remains trusted. Lean computes each range's indices from
+the original bounds and checks that every index was consumed.
+
 Start at `transfer_1_0` in `Proofs.lean`. It ties the input reads,
 the actual byte write, the bound on the decoded output relative to
 the reference and the ownership and frame proofs together. In
@@ -352,6 +361,21 @@ the word it writes when a round-trip codec is supplied.
 `HaleIR.Buffer.Store` gives one way to prove this for a single output
 word. The claims do not assert that a particular device, mapping or
 language binding implements these contracts.
+
+## Checking packed weights
+
+In `tests/lean/verification/packed_weights.hl`, eight activations share
+one `Int` and eight weights share a second. Calls select individual
+bytes with shifts and masks. The reference retains each weight byte.
+The approximation retains its top four bits while keeping the same
+byte layout. The reference minus the written dot product lies between
+−15360 and 15240. These bounds are separate claims so each search
+fits the interval budget. Tightening either by one refutes just that
+claim. The example also isolates the most significant byte at runtime.
+
+The `execution_F` root checks call evaluation, the four loads from
+two input words, the store and its readback. A host still has to
+establish the actual mapping and lifetime of the byte arrays.
 
 ## Checking a vector of written results
 

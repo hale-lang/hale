@@ -155,6 +155,21 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             if name != format!("bounds_{id}") || !roots.insert(name) {
                 return Err(format!("invalid buffer root for function {id}"));
             }
+            if let Some(execution) = row.get("execution") {
+                if row.get("store").is_none() {
+                    return Err(format!("missing assignment for execution {id}"));
+                }
+                match execution["status"].as_str() {
+                    Some("proved") => {
+                        let root = theorem(execution, "theorem")?;
+                        if root != format!("execution_{id}") || !roots.insert(root) {
+                            return Err(format!("invalid ordered execution for function {id}"));
+                        }
+                    }
+                    Some("open") if execution.get("theorem").is_none() => {}
+                    _ => return Err(format!("invalid execution status for function {id}")),
+                }
+            }
             if let Some(store) = row.get("store") {
                 if store.get("words").is_some() {
                     let mut indices = Vec::new();
@@ -552,6 +567,15 @@ mod tests {
         m["external_transfers"][0]["little_endian"] = json!({"theorem":"bytes_7"});
         let roots = inventory(&m).unwrap().0;
         assert!(roots.contains("store_7") && roots.contains("bytes_7"));
+        let mut ordered = m.clone();
+        ordered["buffers"][0]["execution"] = json!({"status":"proved", "theorem":"execution_7"});
+        assert!(inventory(&ordered).unwrap().0.contains("execution_7"));
+        ordered["buffers"][0]["execution"]["theorem"] = json!("execution_6");
+        assert!(inventory(&ordered).is_err());
+        ordered["buffers"][0]["execution"]["status"] = json!("open");
+        assert!(inventory(&ordered).is_err());
+        ordered["buffers"][0]["execution"] = json!({"status":"open","reason":"needs loop invariant"});
+        assert!(!inventory(&ordered).unwrap().0.contains("execution_7"));
         let mut missing = m.clone();
         let transfer = missing["external_transfers"][0].as_object_mut().unwrap();
         transfer.remove("little_endian");

@@ -2187,9 +2187,10 @@ requires a layout for every declared word, using `WordAt` in the
 current arena generation, and permission for the caller, including
 a loan if the holder is foreign. The theorem derives per-byte
 reachability and liveness and identifies the owner for private storage.
-The projection of the signature, actual expressions, calls and range
-iterations from checked syntax remains trusted. The runtime must bind
-the views, byte decoder and permissions to actual allocations.
+The extraction of the signature and expressions from checked syntax
+remains trusted. Read-only proofs also trust call substitution and
+range expansion. The runtime must bind the views, byte decoder and
+permissions to actual allocations.
 
 A fixed-array function may assign with `=` to distinct elements of
 one array parameter. Each subscript must be closed after substituting
@@ -2233,6 +2234,31 @@ requires no user-supplied byte conversion axiom. It uses natural
 addresses in the target heap and proves agreement with the modular
 application addresses under that extent premise. A concrete target
 may need a tighter address limit, allocation facts and code evidence.
+
+For a writing function the optional `execution_F` theorem relates an
+ordered source routine to this projected transition. The compiler
+retains local bindings, original scalar arguments, resolved calls,
+subscript expressions and array actions before substituting into
+the result. Array parameters of callees identify their entry
+parameter positions. `HaleIR.Buffer.Source.execute` evaluates each
+index in its current frame, checks bounds, reads or updates the
+current byte memory and passes that memory across calls. Literal ranges
+retain their endpoints and inclusion flag. The interpreter supplies the
+indices in order and requires exhaustion before continuing. Pure tails
+use `HaleIR.Program`. The shared `RefinesBy` relation compares the
+whole return and post-state pair for every view, round-trip codec and
+input memory, including the possibility of a failed access. It also
+specializes to the same `HaleMemory` observation as `bytes_F`.
+
+The `buffers[].execution` row records a separate proof or an open
+projection. An unavailable callee, an input-dependent range, a store
+after a readback, or more than 128 ordered operations leaves this
+extra projection open. Independent arithmetic and footprint proofs
+remain available. Selecting the checked declarations, resolving
+parameter ports and copying the loop body into the source routine
+remain trusted. The proof checks evaluation of those steps and calls,
+including argument substitution, against the actual projected values
+and effects.
 
 With multiple stores, `HaleIR.Buffer.Scatter.Program` commits each
 word in source order. The proof checks the modular distances between

@@ -106,7 +106,7 @@ pub(crate) fn derive(
                 let mut buffer_issue = None;
                 if terms && f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
                     evaluator.issue = None;
-                    facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f));
+                    facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f, typed));
                     buffer_issue = evaluator.issue.take();
                 }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();

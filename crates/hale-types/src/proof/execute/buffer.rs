@@ -4,6 +4,8 @@
 use super::*;
 use hale_model::proof::{Assignment, Buffer, WordStore};
 
+mod source;
+
 struct Pending {
     port: usize,
     stores: Vec<(usize, WordStore)>,
@@ -16,6 +18,7 @@ pub(super) struct Accesses {
     ports: BTreeMap<String, usize>,
     loads: Vec<(usize, Term, usize)>,
     write: Option<Pending>,
+    record: Option<source::Recording>,
 }
 
 fn width(ty: &TypeExpr) -> Result<Option<usize>> {
@@ -87,6 +90,9 @@ impl Accesses {
         value: Term,
     ) -> Result<()> {
         let port = self.named(name, scope)?;
+        if let Some(trace) = &mut self.record {
+            return trace.store(port, index, value);
+        }
         let item = self.subscript(port, &index)?;
         if self.reads.iter().any(|(p, _)| *p == port) {
             return Err("output must be unread before the first assignment");
@@ -119,6 +125,9 @@ impl Accesses {
 
     pub(super) fn load(&mut self, x: &Expr, scope: &Scope, index: Term) -> Result<Term> {
         let arg = self.port(x, scope)?;
+        if let Some(trace) = &mut self.record {
+            return trace.load(arg, index);
+        }
         let item = self.subscript(arg, &index)?;
         if let Some(w) = &mut self.write {
             // A different argument could identify the same allocation.
@@ -141,7 +150,11 @@ impl Accesses {
 }
 
 impl Evaluator<'_> {
-    pub(in crate::proof) fn buffer(&mut self, f: &FnDecl) -> Result<Buffer> {
+    pub(in crate::proof) fn buffer(
+        &mut self,
+        f: &FnDecl,
+        typed: &crate::typed_bodies::TypedBodies,
+    ) -> Result<Buffer> {
         self.remaining = WORK;
         let widths = f
             .params
@@ -186,7 +199,16 @@ impl Evaluator<'_> {
         } else {
             (None, result)
         };
+        let source = assignment.as_ref().map(|_| {
+            let issue = self.issue.take();
+            let scratch = self.scratch;
+            let result = self.ordered(f, &a.widths, typed);
+            self.issue = issue;
+            self.scratch = scratch;
+            result
+        });
         Ok(Buffer {
+            source,
             widths: a.widths,
             reads: a.reads,
             loads: a.loads,
@@ -225,7 +247,10 @@ impl Evaluator<'_> {
         }
         let mut scope = Scope::new();
         let mut ports = BTreeMap::new();
-        for (p, arg) in f.params.iter().zip(args) {
+        let recording = self.accesses.as_ref().unwrap().recording();
+        let mut actuals = Vec::new();
+        let mut params = Vec::new();
+        for (pos, (p, arg)) in f.params.iter().zip(args).enumerate() {
             if let Some(n) = width(&p.ty)? {
                 let a = self.accesses.as_ref().unwrap();
                 let i = a.port(arg, caller)?;
@@ -234,12 +259,28 @@ impl Evaluator<'_> {
                 }
                 ports.insert(p.name.name.clone(), i);
             } else {
-                scope.insert(p.name.name.clone(), self.word(arg, caller, d)?);
+                let word = self.word(arg, caller, d)?;
+                let local = if recording {
+                    let slot = Term::Arg(actuals.len());
+                    params.push(pos);
+                    actuals.push(word);
+                    slot
+                } else {
+                    word
+                };
+                scope.insert(p.name.name.clone(), local);
             }
         }
-        let old = std::mem::replace(&mut self.accesses.as_mut().unwrap().ports, ports);
+        let a = self.accesses.as_mut().unwrap();
+        let old = std::mem::replace(&mut a.ports, ports);
+        let parent = a.record.as_mut().map(|trace| trace.enter(params));
         let result = self.buffer_body(f, scope, d);
-        self.accesses.as_mut().unwrap().ports = old;
-        result
+        let a = self.accesses.as_mut().unwrap();
+        a.ports = old;
+        if let Some(frame) = parent {
+            a.record.as_mut().unwrap().leave(frame, f, actuals, result?)
+        } else {
+            result
+        }
     }
 }

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
 mod scatter;
+mod source;
 
 pub(in crate::verbs::check::lean) fn multiple(src: &Buffer) -> bool {
     src.assignment.as_ref().is_some_and(|a| a.stores.len() > 1)
@@ -70,6 +71,7 @@ pub(in crate::verbs::check::lean) fn shapes(
     out: &mut String,
     sources: BTreeMap<usize, &Buffer>,
     transfers: &mut Vec<Value>,
+    model: &ApplicationModel,
 ) -> Vec<Value> {
     ownership(out);
     out.push_str(include_str!(
@@ -90,6 +92,17 @@ pub(in crate::verbs::check::lean) fn shapes(
     if sources.values().any(|b| multiple(b)) {
         out.push_str(include_str!(
             "../../../../../../../lean/Verification/Scatter.lean"
+        ));
+    }
+    if sources.values().any(|b| matches!(b.source, Some(Ok(_)))) {
+        // Other projections in a combined package can also need
+        // the shared program evaluator. Emit its definitions once.
+        const PROGRAM: &str = include_str!("../../../../../../../lean/Verification/Program.lean");
+        if !out.contains(PROGRAM) {
+            out.push_str(PROGRAM);
+        }
+        out.push_str(include_str!(
+            "../../../../../../../lean/Verification/BufferSource.lean"
         ));
     }
     let mut rows = Vec::new();
@@ -126,6 +139,7 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
                 transfers.extend(scatter::transfer(out, id, b.reads.len(), update));
+                row["execution"] = source::emit(out, model, id, b);
                 rows.push(row);
                 continue;
             }
@@ -166,6 +180,7 @@ theorem bytes_{id} : HaleIR.Buffer.LittleEndian.Projected assign_{id} expanded_{
                     "round_trip_codec","layout","private_output","separate_input_allocations"
                 ]}
             });
+            row["execution"] = source::emit(out, model, id, b);
         }
         rows.push(row);
     }

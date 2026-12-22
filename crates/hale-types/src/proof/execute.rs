@@ -210,7 +210,7 @@ impl<'a> Evaluator<'a> {
             AssignOp::StarEq => Term::Mul(old.clone().into(), rhs.into()),
             _ => return Err("unsupported compound assignment"),
         };
-        scope.insert(name.clone(), result);
+        scope.insert(name.clone(), self.saved(result)?);
         Ok(())
     }
 
@@ -266,7 +266,7 @@ impl<'a> Evaluator<'a> {
                     name, ty, value, ..
                 } if matches!(ty, None | Some(TypeExpr::Primitive(PrimType::Int, _))) => {
                     let v = self.word(value, &scope, next)?;
-                    scope.insert(name.name.clone(), v);
+                    scope.insert(name.name.clone(), self.saved(v)?);
                 }
                 // A shared continuation was projected over the incoming
                 // environment. A write in one arm requires a new join.
@@ -300,6 +300,9 @@ impl<'a> Evaluator<'a> {
                         };
                         if !target.tail.is_empty() {
                             return Err("expected a local accumulator");
+                        }
+                        if self.accesses.as_ref().is_some_and(buffer::Accesses::recording) {
+                            return Err("input-dependent ranges require a separate loop simulation");
                         }
                         let count = self.word(hi, &scope, next)?;
                         let x = &target.head.name;
@@ -337,13 +340,17 @@ impl<'a> Evaluator<'a> {
                         );
                     }
                     self.scratch = true;
+                    use hale_model::proof::BufferStep;
+                    self.buffer_step(BufferStep::Range(*low, *high, *inclusive))?;
                     for k in *low..end {
-                        scope.insert(name.name.clone(), Term::Lit(k));
+                        let induction = self.buffer_step(BufferStep::Iteration)?.unwrap_or(Term::Lit(k));
+                        scope.insert(name.name.clone(), induction);
                         for stmt in &body.stmts {
                             self.charge(1)?;
                             self.assignment(stmt, &mut scope, next)?;
                         }
                     }
+                    self.buffer_step(BufferStep::Done)?;
                     scope.remove(&name.name);
                 }
                 Stmt::Return(Some(x), _) => return self.word(x, &scope, next),
@@ -487,7 +494,7 @@ impl<'a> Evaluator<'a> {
                     }
                 }
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { id, callee, args, .. } => {
                 let Expr::Ident(c) = callee.as_ref() else {
                     return Err("requires a statically resolved callee");
                 };
@@ -498,7 +505,8 @@ impl<'a> Evaluator<'a> {
                     .functions
                     .get(c.name.as_str())
                     .ok_or("no checked body for callee")?;
-                if self.accesses.is_some() {
+                if let Some(a) = &mut self.accesses {
+                    a.call(*id, decl.id);
                     return self.buffer_call(decl, args, scope, next);
                 }
                 let values = args

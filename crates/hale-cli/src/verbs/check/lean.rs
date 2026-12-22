@@ -3825,7 +3825,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push('\n');
     }
     let buffers = if arrays.is_empty() { Vec::new() } else {
-        replay::buffer::shapes(&mut pr, arrays, &mut transfers)
+        replay::buffer::shapes(&mut pr, arrays, &mut transfers, model)
     };
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();

@@ -306,6 +306,45 @@ pub struct Assignment {
     pub result: Term,
 }
 
+/// Ordered operations before substituting local bindings, evaluating
+/// subscript expressions, or replacing mutable reads by result slots.
+#[derive(Clone, Debug)]
+pub struct BufferSource {
+    /// Scalar parameter positions. Array operands retain their entry ports.
+    pub params: Vec<usize>,
+    /// Bindings, calls and memory actions in execution order.
+    pub steps: Vec<BufferStep>,
+    /// Return expression over the final local environment.
+    pub result: Term,
+}
+
+/// One action of an ordered array routine.
+#[derive(Clone, Debug)]
+pub enum BufferStep {
+    /// Establish a literal range with its original endpoint convention.
+    Range(i64, i64, bool),
+    /// Consume and bind the next index supplied by the iterator.
+    Iteration,
+    /// Require exhaustion before leaving this range.
+    Done,
+    /// Evaluate the expression in the current frame and bind its value.
+    Save(Term),
+    /// Read the element at the evaluated index in the current memory.
+    Load(usize, Term),
+    /// Store one word at the evaluated destination in the current memory.
+    Store(usize, Term, Term),
+    /// Invoke a resolved callee using the given scalar arguments and
+    /// the same array allocations. Bind the reply in the caller.
+    Call(String, Vec<Term>, Box<BufferSource>),
+}
+
+impl BufferStep {
+    /// Does executing the step append a word to the current environment?
+    pub fn binds(&self) -> bool {
+        matches!(self, Self::Iteration | Self::Load(..) | Self::Save(_) | Self::Call(..))
+    }
+}
+
 /// A word computation over the finite footprint of fixed arrays.
 #[derive(Clone, Debug)]
 pub struct Buffer {
@@ -320,6 +359,9 @@ pub struct Buffer {
     /// Each subsequent load of a written location shares its
     /// corresponding post-state slot.
     pub assignment: Option<Assignment>,
+    /// For mutable arrays, an independently recorded ordered execution,
+    /// or the reason its projection to this buffer remains open.
+    pub source: Option<Result<BufferSource, &'static str>>,
     /// Positional expression, with post-state reads substituted.
     pub value: Term,
 }

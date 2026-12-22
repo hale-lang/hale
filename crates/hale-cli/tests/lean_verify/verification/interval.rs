@@ -152,6 +152,16 @@ fn array_comparison_composes_external_error_and_write_contracts() {
     let combined = rows.iter().find(|r| r["loads"] == 16).unwrap();
     let binding = &m["external_transfers"][0];
     assert_eq!(binding["function"], combined["function"]);
+    assert_eq!(combined["execution"]["status"], "proved");
+    assert_eq!(
+        combined["execution"]["theorem"],
+        format!("execution_{}", combined["function"])
+    );
+    assert_eq!(combined["execution"]["observation"], "return_and_memory");
+    assert_eq!(
+        combined["execution"]["little_endian_requires"],
+        combined["store"]["little_endian"]["requires"]
+    );
     let stored = &combined["store"];
     assert_eq!(stored["port"], 2);
     assert_eq!(stored["index"], 1);
@@ -174,6 +184,7 @@ fn array_comparison_composes_external_error_and_write_contracts() {
     assert_eq!(binding["written"]["error"], binding["source_error"]);
     let callee = rows.iter().find(|b| b["store"]["port"] == 0).unwrap();
     assert_eq!(callee["store"]["index"], 1);
+    assert_eq!(callee["execution"]["status"], "proved");
     assert_ne!(callee["store"]["theorem"], stored["theorem"]);
     assert_eq!(binding["source_error"], serde_json::json!([-3584, 3556]));
     assert_eq!(binding["success"]["status"], "conditional");
@@ -299,12 +310,34 @@ fn readback_follows_the_actual_destination_and_preserves_independent_claims() {
     assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
     let shape = &m["buffers"][0];
     assert_eq!(shape["store"]["port"], 1);
+    assert_eq!(shape["execution"]["status"], "proved");
     assert_eq!(shape["store"]["index"], 4);
     assert_eq!(shape["store"]["readback_count"], 2);
     assert_eq!(shape["reads"], serde_json::json!([[0, 4]]));
     if let Some(lake) = lake() {
         let pkg = dir.join("pkg");
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        // Change only the independently recorded raw load. The
+        // expanded arithmetic and the shape certificate still use 4.
+        let def = format!("def source_{} :", shape["function"]);
+        let (prefix, routine) = proof.split_once(&def).unwrap();
+        let shifted = routine.replacen(
+            "(.load 0 (.lit (4 : BitVec 64))",
+            "(.load 0 (.lit (5 : BitVec 64))",
+            1,
+        );
+        assert_ne!(routine, shifted);
+        fs::write(pkg.join("Outside.lean"), format!("{prefix}{def}{shifted}")).unwrap();
+        let result = std::process::Command::new(&lake)
+            .args(["env", "lean", "Outside.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            !result.status.success() && diagnostic.contains("Type mismatch"),
+            "{diagnostic}"
+        );
         // Keep the scalar proof unchanged. First shift only the
         // destination index, then delete the mask on the stored value.
         let index = "(.mul (.lit (2 : BitVec 64)) (.lit (2 : BitVec 64)))";
@@ -376,6 +409,39 @@ fn a_sparse_sensor_drift_uses_the_same_transfer_rule() {
 }
 
 #[test]
+fn packed_bytes_use_the_same_execution_and_separate_endpoint_proofs() {
+    use serde_json::json;
+    let dir = scratch("packed-weights");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/packed_weights.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    let b = &m["buffers"][0];
+    assert_eq!(b["reads"], json!([[0, 0], [1, 0]]));
+    assert_eq!(b["loads"], 4);
+    assert_eq!(b["execution"]["status"], "proved");
+    assert_eq!(b["store"]["index"], 0);
+    for ordinal in [0, 1] {
+        let transfer = &m["external_transfers"][ordinal];
+        assert_eq!(transfer["ordinal"], ordinal);
+        assert_eq!(transfer["function"], b["function"]);
+        assert_eq!(transfer["source_error"], json!([-15360, 15240]));
+    }
+    check(&dir);
+    for (from, to, kept) in [("<= 15240", "<= 15239", 0), (">= -15360", ">= -15359", 1)] {
+        let bad = package(&dir, &src.replace(from, to), false);
+        assert_eq!(bad["not_emitted"][0]["verdict"], "violated");
+        assert_eq!(bad["term_proofs"], json!([kept]));
+        assert_eq!(bad["external_transfers"][0]["ordinal"], kept);
+        assert_eq!(bad["buffers"][0], *b);
+    }
+    let coarser = package(&dir, &src.replace("weights, 240", "weights, 224"), false);
+    assert_eq!(coarser["not_emitted"].as_array().unwrap().len(), 2);
+    assert!(coarser.get("external_transfers").is_none());
+    assert_eq!(coarser["buffers"][0], *b);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
     use serde_json::json;
     let dir = scratch("layer-words");
@@ -387,6 +453,7 @@ fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
     assert_eq!(row["reads"].as_array().unwrap().len(), 6);
     assert_eq!(store["port"], 2);
     assert_eq!(store["distinct"], "proved");
+    assert_eq!(row["execution"]["status"], "proved");
     assert_eq!(
         store["words"],
         json!([
@@ -442,6 +509,21 @@ fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
     if let Some(lake) = lake() {
         let pkg = dir.join("pkg");
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        // Keep the projected words and all source operations. A
+        // shorter declared range cannot supply the second iteration.
+        let short = proof.replacen("(.range 0 2 false", "(.range 0 1 false", 1);
+        assert_ne!(proof, short);
+        fs::write(pkg.join("Short.lean"), short).unwrap();
+        let mismatch = std::process::Command::new(&lake)
+            .args(["env", "lean", "Short.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&mismatch.stdout);
+        assert!(
+            !mismatch.status.success() && diagnostic.contains("Type mismatch"),
+            "{diagnostic}"
+        );
         let wrong = proof.replacen("(-1792), (1778)", "(-768), (762)", 1);
         assert_ne!(proof, wrong);
         fs::write(pkg.join("Narrower.lean"), wrong).unwrap();
@@ -482,6 +564,7 @@ fn only_explicit_component_differences_receive_external_contracts() {
     let src = fs::read_to_string(repo().join("tests/lean/verification/spread.hl")).unwrap();
     let m = package(&dir, &src, true);
     let t = &m["external_transfers"][0];
+    assert_eq!(m["buffers"][0]["execution"]["status"], "proved");
     assert_eq!(t["complete"], false);
     assert_eq!(t["unresolved_slots"], json!([0, 2]));
     assert_eq!(t["components"], json!([{"slot":1,"index":3,"error":[0,3]}]));
@@ -507,6 +590,20 @@ fn only_explicit_component_differences_receive_external_contracts() {
     assert_eq!(failed["not_emitted"][0]["verdict"], "violated");
     assert_eq!(failed["external_transfers"][0], *t);
 
+    // No independent projection beyond its budget. A long prefix
+    // of harmless local bindings leaves the existing value proof.
+    let prefix = (0..129)
+        .map(|k| format!("let u{k} = {k}; "))
+        .collect::<String>();
+    let long = src.replace("let source =", &format!("{prefix} let source ="));
+    let limited = package(&dir, &long, true);
+    assert_eq!(limited["buffers"][0]["execution"]["status"], "open");
+    assert!(limited["buffers"][0]["execution"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("128-operation limit"));
+    assert_eq!(limited["external_transfers"][0], *t);
+
     let unrelated = src.replace("(source - dst[3]) + ", "");
     let proved = package(&dir, &unrelated, true);
     assert_eq!(proved["term_proofs"], json!([0]));
@@ -515,6 +612,20 @@ fn only_explicit_component_differences_receive_external_contracts() {
         proved["buffers"][0]["store"]["words"][1]["readback_count"],
         0
     );
+
+    // Reading one written cell before a later store is safe here.
+    // The ordered projection needs an intermediate heap relation.
+    let mixed = src
+        .replace(
+            "for i in 0..3 {\n        dst[2 * i + 1] = base + i;\n    }",
+            "dst[1] = base; let first = dst[1]; dst[3] = base + 1; dst[5] = base + 2;",
+        )
+        .replace("+ dst[1] + dst[5]", "+ first + dst[5]");
+    let still = package(&dir, &mixed, true);
+    assert_eq!(still["term_proofs"], json!([0]));
+    assert_eq!(still["buffers"][0]["execution"]["status"], "open");
+    assert!(still["buffers"][0]["execution"].get("theorem").is_none());
+    assert_eq!(still["external_transfers"][0], *t);
 
     // Even when earlier stores exist, a data-dependent loop cannot
     // silently project another by evaluating its body once.
