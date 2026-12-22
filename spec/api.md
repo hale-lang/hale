@@ -981,6 +981,15 @@ an exposure the program does not serve so is refused: "client of
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
 
+**A holder is built once.** A client finds its exposure by the name its
+serve site writes, so an in-process exposure's holder is built once: two
+instances would be two exposures of one name, each taking the other's calls.
+A program that builds the holder twice, or as it runs, is refused
+("exposure \`stored\` over \`intra_process::Rpc\` is held by \`Server\`,
+and the program builds it 2 times (\`admin\`, \`live\`): an exposure is
+found by its name, so its holder is built once; hold \`Server\` once, or
+serve the surface from the main locus with an \`as:\` per instance").
+
 **A call is an edge.** A client's method reaches the handler of the row it
 names, for a claim and an `effects(…)` destination, as a direct call of the
 handler would, beside the class `client(<Surface>)` every client's method
