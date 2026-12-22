@@ -122,6 +122,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(visible["missed"], 146);
     assert_eq!(visible["overlap"], 20);
     assert_eq!(visible["boundary"], 16);
+    assert_eq!(visible["depth"]["theorem"], "c_0_sampling_0_depth");
+    assert_eq!(visible["depth"]["gap_upper_bound"], 25);
     assert_eq!(image["draws_from_zero_below"], 4);
     assert_eq!(image["variance"]["theorem"], "c_0_sampling_0_error");
     assert_eq!(image["variance"]["numerator"], 67296);
@@ -155,7 +157,12 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
             "if closed then decide (0 ≤ score)",
             "if closed then decide (0 < score)",
         );
+        let narrow = proof.replace(
+            "(25 : Nat) :=\n  HaleIR.Sampling.Visibility.Depth.certified",
+            "(24 : Nat) :=\n  HaleIR.Sampling.Visibility.Depth.certified",
+        );
         for bad in [
+            narrow,
             wrong_input,
             correlated,
             shifted,
@@ -234,6 +241,8 @@ fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
     assert_eq!(visible["missed"], 9);
     assert_eq!(visible["overlap"], 0);
     assert_eq!(visible["boundary"], 3);
+    assert_eq!(visible["depth"]["theorem"], "c_1_sampling_1_depth");
+    assert_eq!(visible["depth"]["gap_upper_bound"], 5);
     assert_eq!(row["output"]["prefix_lines"], serde_json::json!([]));
     replay(&dir);
     // Signed overflow in a score input prevents the mathematical

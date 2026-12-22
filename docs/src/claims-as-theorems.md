@@ -289,6 +289,17 @@ that hit both spheres and 16 tangent to at least one sphere. A tangent
 to a hidden sphere still counts. These are counts over all possible
 origins, independent of the random answers in any one run.
 
+Look for `c_0_sampling_0_depth` to interpret the same priorities along
+a ray. The camera starts at depth zero. Give the two spheres center
+depths 6 and 17. The checked bound on the squared radius minus the
+squared distance in the image plane is 25, so every point in either
+sphere is at most 5 depth units from that sphere's center. The slabs
+[1, 11] and [12, 22] are disjoint. The theorem covers any placement
+with this separation. If a ray sees a sphere, it intersects that solid
+in front of every other solid it intersects. Otherwise the ray misses
+them all. The model includes tangencies and uses rational depths for
+this discrete orthographic scene.
+
 For an approximate intersection test use the squared radius minus
 the squared distance as the score. Exact scores work everywhere. An
 approximate score must differ by strictly less than the absolute

@@ -2154,6 +2154,27 @@ rounding approximate scores. When that total tolerance tends to zero
 with more frames, `Certified.converges` preserves convergence of the
 expected sum of absolute errors over the entire image.
 
+The conditional interpretation in `c_N_sampling_i_depth` treats a layer
+as a solid along the positive ray. At rational depth t, compare the
+squared distance from its center depth with its signed margin, using
+the layer's own strict or closed comparison. For projected spheres
+the margin is r² − dx² − dy². The kernel checks the resulting equivalence
+to the three-coordinate squared distance test. For other applications
+this geometric interpretation is optional.
+
+The compiler proposes a nonnegative upper bound B on every margin,
+including hidden alternatives. The kernel rechecks it over the full
+support. Let w be a nonnegative slab half-width with w² ≥ B. Assume
+center depths at least w, in layer order, separated by more than 2w.
+For example, the proof constructs equally spaced centers starting at
+w + 1 with spacing 2w + 1. Each ray either misses every solid or the
+selected layer has an intersection and all its intersections precede
+those of all other layers. The selected value agrees with the signed
+contribution in the output theorem. This relation uses solid membership
+and requires no computation of a surface root. Interleaved depth ranges,
+perspective projection and continuous pixel integrals need separate
+specifications.
+
 For small finite spaces, discovery also proposes a reduced rational
 value for the sum of coordinate variances. With D possible draws and
 signed signal values x, each coordinate contributes
