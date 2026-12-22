@@ -17,7 +17,7 @@ inductive Term where
   | plus (base : Term) (d : Int)
   | read (site : Nat)
   | result (site : Nat)
-  | lost
+  | fresh (n : Nat)
   deriving DecidableEq, Repr
 
 inductive Event where
@@ -142,22 +142,22 @@ def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Nex
 /-- What a store of `bytes` bytes keeps of a value. A literal is
     truncated to those bytes. Any other value narrower than a word is
     not followed, so a later load of it is unknown. -/
-def Term.narrow (v : Term) (bytes : Nat) : Term :=
+def Term.narrow (v : Term) (bytes : Nat) : Option Term :=
   match v with
-  | .lit n => .lit (n % 2^(8*bytes))
-  | v => if bytes ≥ 8 then v else .lost
+  | .lit n => some (.lit (n % 2^(8*bytes)))
+  | v => if bytes ≥ 8 then some v else none
 
 /-- A store. Memory keeps `bytes` bytes of the value and no more, and
     a load of the same width zero-extends them. -/
-def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Option Next :=
-  let v := v.narrow bytes
+def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Option Next := do
+  let v ← v.narrow bytes
   match a with
-  | .frame o => do
+  | .frame o =>
     guard (o ≥ s.sp && o + bytes ≤ 0)
     guard (s.saved.all fun e => o + bytes ≤ e.1 || e.1 + 8 ≤ o)
     guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
     return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
-  | a => some (.emit (.store a bytes v) pc {s with site := s.site+1})
+  | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
 
 def State.raise (s : State) (sp : Int) : State :=
   {s with
@@ -179,7 +179,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     -- Six arguments in registers and the seventh in the word at RSP.
     let seventh := match s.frame.lookup s.sp with
       | some (8, v) => v
-      | _ => Term.lost
+      | _ => Term.fresh (64 * s.site + 40)
     let args := [7,6,2,1,8,9].map s.get ++ [seventh]
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
@@ -188,7 +188,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     if noreturn.contains target then return .done (.step e .halt)
     let regs := (0, Term.result s.site) ::
       (preserved.map fun r => (r, s.get r)) ++
-      ([1,2,6,7,8,9,10,11].map fun r => (r, Term.lost))
+      ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
     return .emit e (pc+5)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if b0 == 0xeb then
@@ -312,7 +312,8 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     if noreturn.contains target then return .done (.step e .halt)
     let regs := (0, Term.result s.site) ::
       (preserved.map fun r => (r, s.get r)) ++
-      ((List.range 18).map fun i => (i+1, Term.lost)) ++ [(30, Term.lost)]
+      ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
+      [(30, Term.fresh (64 * s.site + 30))]
     return .emit e (pc+4)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if w >>> 26 == 0x05 then
@@ -471,9 +472,9 @@ def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
     let next := {p with site := p.site+1}
     match e with
     | .load a bytes =>
-      if a == .plus (.arg self) h.retired && bytes == 8 then
+      if a == .plus (.arg self) h.retired && bytes == 8 && p.retiredRead.isNone then
         check rt self h rest {next with retiredRead := some p.site}
-      else if a == .plus (.arg self) h.offset && bytes == 1 then
+      else if a == .plus (.arg self) h.offset && bytes == 1 && p.flagRead.isNone then
         check rt self h rest {next with flagRead := some p.site}
       else check rt self h rest next
     | .store a bytes v =>
@@ -492,6 +493,493 @@ def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
         check rt self h rest {next with sent := some p.site}
       else if target == rt.panic then check rt self h rest next
       else rt.other.contains target && check rt self h rest next
+
+/-! ### What a tree does when it runs -/
+
+abbrev W := BitVec 64
+
+/-- What the machine supplies that the wrapper does not determine: the
+    registers at entry, the word each load returned and each call
+    returned, by event number, and the values the reader does not
+    follow. -/
+structure Env where
+  reg : Nat → W
+  oracle : Nat → W
+  fresh : Nat → W
+
+def mask (bytes : Nat) : W :=
+  if bytes ≥ 8 then BitVec.allOnes 64 else BitVec.ofNat 64 (2^(8*bytes) - 1)
+
+/-- `sp` names the stack pointer register. `w` gives the width of the
+    load at each event so far: a load returns only that many bytes. -/
+def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
+  | .arg r => e.reg r
+  | .lit n => BitVec.ofNat 64 n
+  | .frame off => e.reg sp + BitVec.ofInt 64 off
+  | .image a => BitVec.ofInt 64 a
+  | .plus b d => b.eval sp w e + BitVec.ofInt 64 d
+  | .read s => e.oracle s &&& mask (w s)
+  | .result s => e.oracle s
+  | .fresh n => e.fresh n
+
+def Test.holds (sp : Nat) (w : Nat → Nat) (e : Env) (c : Test) : Bool :=
+  (c.a.eval sp w e &&& mask c.bytes) == (c.b.eval sp w e &&& mask c.bytes)
+
+/-- One thing the wrapper did, with the words involved. -/
+inductive Did where
+  | load (addr : W) (bytes : Nat) (value : W)
+  | store (addr : W) (bytes : Nat) (value : W)
+  | call (target : Int) (args : List W) (passed : List (W × Nat × W)) (result : W)
+  deriving DecidableEq
+
+inductive End where
+  | ret
+  | halt
+  | stuck
+  deriving DecidableEq
+
+def Event.did (sp : Nat) (w : Nat → Nat) (e : Env) (site : Nat) : Event → Did
+  | .load a bytes => .load (a.eval sp w e) bytes (e.oracle site &&& mask bytes)
+  | .store a bytes v => .store (a.eval sp w e) bytes (v.eval sp w e &&& mask bytes)
+  | .call t args passed =>
+    .call t (args.map fun a => a.eval sp w e)
+      (passed.map fun p => (e.reg sp + BitVec.ofInt 64 p.1, p.2.1, p.2.2.eval sp w e))
+      (e.oracle site)
+
+def Event.width : Event → Nat
+  | .load _ bytes => bytes
+  | _ => 8
+
+/-- The events of one execution and how it ended. `site` numbers the
+    events along the path. -/
+def Tree.run (sp : Nat) (e : Env) : Tree → Nat → (Nat → Nat) → List Did × End
+  | .ret, _, _ => ([], .ret)
+  | .halt, _, _ => ([], .halt)
+  | .stuck _, _, _ => ([], .stuck)
+  | .branch c y n, site, w => if c.holds sp w e then y.run sp e site w else n.run sp e site w
+  | .step ev rest, site, w =>
+    let r := rest.run sp e (site+1) (fun s => if s = site then ev.width else w s)
+    (ev.did sp w e site :: r.1, r.2)
+
+/-! ### The session protocol on a run, and why the check implies it -/
+
+def low (bytes : Nat) (x : W) : W := x &&& mask bytes
+
+/-- The receiver, its retired word and its marker, and the routines and
+    the reply this handler is allowed, as machine words. -/
+structure Spec where
+  self : W
+  retired : W
+  marker : W
+  dispatch : Int
+  panic : Int
+  other : List Int
+  subjects : List W
+  payload : W
+  key : W
+
+/-- What a run has done that the protocol cares about: the retired word
+    and the marker as read, the result of the publication, and whether
+    the marker has been stored. -/
+structure Mon where
+  rv : Option W := none
+  mv : Option W := none
+  sent : Option W := none
+  stored : Bool := false
+
+/-- A publication: the reply subject, an eight-byte word holding the
+    payload, its length, the key and a zero high half. -/
+def Spec.good (c : Spec) (args : List W) (passed : List (W × Nat × W)) : Prop :=
+  ∃ q subj ptr s, args = [q, subj, ptr, 8, s, c.key, 0] ∧ subj ∈ c.subjects ∧
+    (ptr, 8, c.payload) ∈ passed
+
+/-- Events the protocol lets pass: any load, and a call to the root
+    panic or to one of the other known routines. -/
+def Spec.quiet (c : Spec) : Did → Prop
+  | .load _ _ _ => True
+  | .store _ _ _ => False
+  | .call t _ _ _ => t ≠ c.dispatch ∧ (t = c.panic ∨ t ∈ c.other)
+
+/-- A return is one of three: retired, already set, or unset and then
+    published, delivered and stored. -/
+def Mon.returned (m : Mon) : Prop :=
+  (∃ v, m.rv = some v ∧ v ≠ 0 ∧ m.sent = none) ∨
+  (m.mv = some 1 ∧ m.sent = none) ∨
+  (∃ v r, m.mv = some v ∧ v ≠ 1 ∧ m.sent = some r ∧ low 4 r ≠ 0 ∧ m.stored = true)
+
+/-- The root panic follows a publication that failed, before any store. -/
+def Mon.aborted (m : Mon) : Prop := ∃ r, m.sent = some r ∧ low 4 r = 0 ∧ m.stored = false
+
+/-- The live-session protocol, on the events of one execution. -/
+inductive Accepts (c : Spec) : Mon → List Did → End → Prop
+  | ret {m : Mon} : m.returned → Accepts c m [] .ret
+  | halt {m : Mon} : m.aborted → Accepts c m [] .halt
+  | skip {m : Mon} {d : Did} {ds : List Did} {fin : End} :
+      c.quiet d → Accepts c m ds fin → Accepts c m (d :: ds) fin
+  | retired {m : Mon} {v : W} {ds : List Did} {fin : End} :
+      m.rv = none → Accepts c {m with rv := some v} ds fin →
+      Accepts c m (.load (c.self + c.retired) 8 v :: ds) fin
+  | marker {m : Mon} {v : W} {ds : List Did} {fin : End} :
+      m.mv = none → Accepts c {m with mv := some v} ds fin →
+      Accepts c m (.load (c.self + c.marker) 1 v :: ds) fin
+  | publish {m : Mon} {args : List W} {passed : List (W × Nat × W)} {r : W}
+      {ds : List Did} {fin : End} :
+      m.sent = none → m.stored = false → (∃ v, m.mv = some v ∧ v ≠ 1) → c.good args passed →
+      Accepts c {m with sent := some r} ds fin →
+      Accepts c m (.call c.dispatch args passed r :: ds) fin
+  | commit {m : Mon} {r : W} {ds : List Did} {fin : End} :
+      m.sent = some r → low 4 r ≠ 0 → m.stored = false →
+      Accepts c {m with stored := true} ds fin →
+      Accepts c m (.store (c.self + c.marker) 1 1 :: ds) fin
+
+def spec (rt : Runtime) (self : Nat) (h : Expect) (e : Env) : Spec where
+  self := e.reg self
+  retired := BitVec.ofInt 64 h.retired
+  marker := BitVec.ofInt 64 h.offset
+  dispatch := rt.dispatch
+  panic := rt.panic
+  other := rt.other
+  subjects := rt.subjects.map (BitVec.ofInt 64)
+  payload := BitVec.ofNat 64 h.payload
+  key := BitVec.ofNat 64 h.key
+
+/-- How the check's record of a path lines up with the run so far. -/
+structure Agree (p : Path) (m : Mon) (w : Nat → Nat) (e : Env) : Prop where
+  retired : ∀ s, p.retiredRead = some s → s < p.site ∧ w s = 8 ∧ m.rv = some (low 8 (e.oracle s))
+  retired0 : p.retiredRead = none → m.rv = none
+  flag : ∀ s, p.flagRead = some s → s < p.site ∧ w s = 1 ∧ m.mv = some (low 1 (e.oracle s))
+  flag0 : p.flagRead = none → m.mv = none
+  isRetired : p.mode = .retired → ∃ v, m.rv = some v ∧ v ≠ 0
+  isSet : p.mode = .set → m.mv = some 1
+  isUnset : p.mode = .unset → ∃ v, m.mv = some v ∧ v ≠ 1
+  sent : ∀ s, p.sent = some s → s < p.site ∧ m.sent = some (e.oracle s)
+  sent0 : p.sent = none → m.sent = none
+  delivered : p.delivered = true → ∃ r, m.sent = some r ∧ low 4 r ≠ 0
+  failed : p.failed = true → ∃ r, m.sent = some r ∧ low 4 r = 0
+  stored : p.stored = m.stored
+
+theorem low_idem (b : Nat) (x : W) : low b (low b x) = low b x := by
+  simp [low, BitVec.and_assoc]
+
+theorem low_eight (x : W) : low 8 x = x := by
+  have hm : mask 8 = BitVec.allOnes 64 := by decide
+  rw [low, hm, BitVec.and_allOnes]
+
+theorem low_one_one : low 1 (BitVec.ofNat 64 1) = 1 := by decide
+
+theorem low_zero (b : Nat) : low b (BitVec.ofNat 64 0) = 0 := by
+  simp [low]
+
+theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
+    ∀ {l : List (α × β)}, l.lookup k = some v → (k, v) ∈ l := by
+  intro l
+  induction l with
+  | nil => intro h; simp [List.lookup] at h
+  | cons x xs ih =>
+    intro h
+    obtain ⟨a, b⟩ := x
+    simp only [List.lookup] at h
+    split at h
+    · rename_i heq
+      have : k = a := by simpa using heq
+      cases h
+      simp [this]
+    · exact List.mem_cons_of_mem _ (ih h)
+
+theorem Agree.withMode {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (md : Mode) (h1 : md = .retired → ∃ v, m.rv = some v ∧ v ≠ 0)
+    (h2 : md = .set → m.mv = some 1) (h3 : md = .unset → ∃ v, m.mv = some v ∧ v ≠ 1) :
+    Agree {p with mode := md} m w e :=
+  ⟨ag.retired, ag.retired0, ag.flag, ag.flag0, h1, h2, h3, ag.sent, ag.sent0,
+    ag.delivered, ag.failed, ag.stored⟩
+
+theorem Agree.withFailed {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (hf : ∃ r, m.sent = some r ∧ low 4 r = 0) : Agree {p with failed := true} m w e :=
+  ⟨ag.retired, ag.retired0, ag.flag, ag.flag0, ag.isRetired, ag.isSet, ag.isUnset, ag.sent,
+    ag.sent0, ag.delivered, fun _ => hf, ag.stored⟩
+
+theorem Agree.withDelivered {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (hd : ∃ r, m.sent = some r ∧ low 4 r ≠ 0) : Agree {p with delivered := true} m w e :=
+  ⟨ag.retired, ag.retired0, ag.flag, ag.flag0, ag.isRetired, ag.isSet, ag.isUnset, ag.sent,
+    ag.sent0, fun _ => hd, ag.failed, ag.stored⟩
+
+/-- One more event that the record does not otherwise note. -/
+theorem Agree.next {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (k : Nat) :
+    Agree {p with site := p.site+1} m (fun s => if s = p.site then k else w s) e := by
+  refine ⟨?_, ag.retired0, ?_, ag.flag0, ag.isRetired, ag.isSet, ag.isUnset, ?_, ag.sent0,
+    ag.delivered, ag.failed, ag.stored⟩
+  · intro s hs
+    obtain ⟨lt, ws, hv⟩ := ag.retired s hs
+    refine ⟨Nat.lt_succ_of_lt lt, ?_, hv⟩
+    simp [Nat.ne_of_lt lt, ws]
+  · intro s hs
+    obtain ⟨lt, ws, hv⟩ := ag.flag s hs
+    refine ⟨Nat.lt_succ_of_lt lt, ?_, hv⟩
+    simp [Nat.ne_of_lt lt, ws]
+  · intro s hs
+    obtain ⟨lt, hv⟩ := ag.sent s hs
+    exact ⟨Nat.lt_succ_of_lt lt, hv⟩
+
+/-- The first load of the retired word. -/
+theorem Agree.readRetired {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (hn : p.retiredRead = none) :
+    Agree {p with site := p.site+1, retiredRead := some p.site}
+      {m with rv := some (low 8 (e.oracle p.site))} (fun s => if s = p.site then 8 else w s) e := by
+  have base := ag.next 8
+  have rv0 := ag.retired0 hn
+  refine ⟨?_, ?_, base.flag, ag.flag0, ?_, ag.isSet, ag.isUnset, base.sent, ag.sent0,
+    ag.delivered, ag.failed, ag.stored⟩
+  · intro s hs
+    have : p.site = s := by simpa using hs
+    subst this
+    exact ⟨Nat.lt_succ_self _, by simp, rfl⟩
+  · intro hs; simp at hs
+  · intro hm
+    obtain ⟨v, hv, _⟩ := ag.isRetired hm
+    rw [rv0] at hv
+    cases hv
+
+/-- The first load of the marker. -/
+theorem Agree.readFlag {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (hn : p.flagRead = none) :
+    Agree {p with site := p.site+1, flagRead := some p.site}
+      {m with mv := some (low 1 (e.oracle p.site))} (fun s => if s = p.site then 1 else w s) e := by
+  have base := ag.next 1
+  have mv0 := ag.flag0 hn
+  refine ⟨base.retired, ag.retired0, ?_, ?_, ag.isRetired, ?_, ?_, base.sent, ag.sent0,
+    ag.delivered, ag.failed, ag.stored⟩
+  · intro s hs
+    have : p.site = s := by simpa using hs
+    subst this
+    exact ⟨Nat.lt_succ_self _, by simp, rfl⟩
+  · intro hs; simp at hs
+  · intro hm
+    have hv := ag.isSet hm
+    rw [mv0] at hv
+    cases hv
+  · intro hm
+    obtain ⟨v, hv, _⟩ := ag.isUnset hm
+    rw [mv0] at hv
+    cases hv
+
+/-- The publication. -/
+theorem Agree.publish {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e)
+    (hn : p.sent = none) :
+    Agree {p with site := p.site+1, sent := some p.site}
+      {m with sent := some (e.oracle p.site)} (fun s => if s = p.site then 8 else w s) e := by
+  have base := ag.next 8
+  have s0 := ag.sent0 hn
+  refine ⟨base.retired, ag.retired0, base.flag, ag.flag0, ag.isRetired, ag.isSet, ag.isUnset,
+    ?_, ?_, ?_, ?_, ag.stored⟩
+  · intro s hs
+    have : p.site = s := by simpa using hs
+    subst this
+    exact ⟨Nat.lt_succ_self _, rfl⟩
+  · intro hs; simp at hs
+  · intro hd
+    obtain ⟨r, hr, _⟩ := ag.delivered hd
+    rw [s0] at hr
+    cases hr
+  · intro hf
+    obtain ⟨r, hr, _⟩ := ag.failed hf
+    rw [s0] at hr
+    cases hr
+
+/-- The marker store. -/
+theorem Agree.commit {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agree p m w e) :
+    Agree {p with site := p.site+1, stored := true} {m with stored := true}
+      (fun s => if s = p.site then 8 else w s) e := by
+  have base := ag.next 8
+  exact ⟨base.retired, ag.retired0, base.flag, ag.flag0, ag.isRetired, ag.isSet, ag.isUnset,
+    base.sent, ag.sent0, ag.delivered, ag.failed, rfl⟩
+
+theorem holds_read (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
+    Test.holds sp w e ⟨bytes, .read s, .lit n⟩ =
+      (low bytes (low (w s) (e.oracle s)) == low bytes (BitVec.ofNat 64 n)) := rfl
+
+theorem holds_result (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
+    Test.holds sp w e ⟨bytes, .result s, .lit n⟩ =
+      (low bytes (e.oracle s) == low bytes (BitVec.ofNat 64 n)) := rfl
+
+/-- If the check accepts a tree, every run of it follows the protocol. -/
+theorem check_sound (rt : Runtime) (self : Nat) (h : Expect) (sp : Nat) (e : Env) :
+    ∀ (t : Tree) (p : Path) (m : Mon) (w : Nat → Nat),
+      check rt self h t p = true → Agree p m w e →
+      Accepts (spec rt self h e) m (t.run sp e p.site w).1 (t.run sp e p.site w).2 := by
+  intro t
+  induction t with
+  | stuck pc =>
+    intro p m w hc _
+    simp [check] at hc
+  | halt =>
+    intro p m w hc ag
+    show Accepts _ m [] .halt
+    simp only [check, Bool.and_eq_true, Bool.not_eq_true'] at hc
+    obtain ⟨⟨_, hf⟩, hst⟩ := hc
+    obtain ⟨r, hr, hz⟩ := ag.failed hf
+    exact Accepts.halt ⟨r, hr, hz, by rw [← ag.stored]; exact hst⟩
+  | ret =>
+    intro p m w hc ag
+    show Accepts _ m [] .ret
+    apply Accepts.ret
+    simp only [check] at hc
+    cases hm : p.mode with
+    | undecided => simp [hm] at hc
+    | retired =>
+      simp [hm] at hc
+      obtain ⟨v, hv, hne⟩ := ag.isRetired hm
+      exact Or.inl ⟨v, hv, hne, ag.sent0 hc⟩
+    | set =>
+      simp [hm] at hc
+      exact Or.inr (Or.inl ⟨ag.isSet hm, ag.sent0 hc⟩)
+    | unset =>
+      simp [hm] at hc
+      obtain ⟨⟨_, hd⟩, hst⟩ := hc
+      obtain ⟨v, hv, hne⟩ := ag.isUnset hm
+      obtain ⟨r, hr, hnz⟩ := ag.delivered hd
+      exact Or.inr (Or.inr ⟨v, r, hv, hne, hr, hnz, by rw [← ag.stored]; exact hst⟩)
+  | branch c equal other ihe iho =>
+    intro p m w hc ag
+    simp only [check] at hc
+    simp only [Tree.run]
+    split at hc
+    · -- The test of the retired word.
+      rename_i h1
+      simp only [Bool.and_eq_true, beq_iff_eq] at h1 hc
+      obtain ⟨⟨_, hsome⟩, hceq⟩ := h1
+      obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp hsome
+      obtain ⟨_, ws, hv⟩ := ag.retired s hs
+      rw [hs] at hceq
+      simp only [Option.getD_some] at hceq
+      by_cases hh : c.holds sp w e = true
+      · simp only [hh, ↓reduceIte]
+        exact ihe p m w hc.1 ag
+      · simp only [hh]
+        refine iho {p with mode := .retired} m w hc.2
+          (ag.withMode _ ?_ (by intro x; cases x) (by intro x; cases x))
+        intro _
+        refine ⟨_, hv, ?_⟩
+        intro hz
+        apply hh
+        rw [hceq, holds_read, ws, low_idem, hz, low_zero]
+        simp
+    · split at hc
+      · -- The test of the marker.
+        rename_i _ h2
+        simp only [Bool.and_eq_true, beq_iff_eq] at h2 hc
+        obtain ⟨⟨_, hsome⟩, hceq⟩ := h2
+        obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp hsome
+        obtain ⟨_, ws, hv⟩ := ag.flag s hs
+        rw [hs] at hceq
+        simp only [Option.getD_some] at hceq
+        by_cases hh : c.holds sp w e = true
+        · simp only [hh, ↓reduceIte]
+          refine ihe {p with mode := .set} m w hc.1
+            (ag.withMode _ (by intro x; cases x) ?_ (by intro x; cases x))
+          intro _
+          rw [hceq, holds_read, ws, low_idem, low_one_one] at hh
+          rw [hv, eq_of_beq hh]
+        · simp only [hh]
+          refine iho {p with mode := .unset} m w hc.2
+            (ag.withMode _ (by intro x; cases x) (by intro x; cases x) ?_)
+          intro _
+          refine ⟨_, hv, ?_⟩
+          intro h1
+          apply hh
+          rw [hceq, holds_read, ws, low_idem, h1, low_one_one]
+          simp
+      · split at hc
+        · -- The test of the publication's result.
+          rename_i _ _ h3
+          simp only [Bool.and_eq_true, beq_iff_eq] at h3 hc
+          obtain ⟨hsome, hceq⟩ := h3
+          obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp hsome
+          obtain ⟨_, hv⟩ := ag.sent s hs
+          rw [hs] at hceq
+          simp only [Option.getD_some] at hceq
+          by_cases hh : c.holds sp w e = true
+          · simp only [hh, ↓reduceIte]
+            refine ihe {p with failed := true} m w hc.1 (ag.withFailed ⟨_, hv, ?_⟩)
+            rw [hceq, holds_result, low_zero] at hh
+            exact eq_of_beq hh
+          · simp only [hh]
+            refine iho {p with delivered := true} m w hc.2 (ag.withDelivered ⟨_, hv, ?_⟩)
+            intro hz
+            apply hh
+            rw [hceq, holds_result, hz, low_zero]
+            simp
+        · simp only [Bool.and_eq_true] at hc
+          by_cases hh : c.holds sp w e = true
+          · simp only [hh, ↓reduceIte]
+            exact ihe p m w hc.1 ag
+          · simp only [hh]
+            exact iho p m w hc.2 ag
+  | step ev rest ih =>
+    intro p m w hc ag
+    simp only [Tree.run]
+    cases ev with
+    | load a bytes =>
+      simp only [check] at hc
+      simp only [Event.did, Event.width]
+      split at hc
+      · rename_i h1
+        simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h1
+        obtain ⟨⟨ha, hb⟩, hnone⟩ := h1
+        subst ha
+        subst hb
+        exact Accepts.retired (ag.retired0 hnone) (ih _ _ _ hc (ag.readRetired hnone))
+      · split at hc
+        · rename_i _ h2
+          simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h2
+          obtain ⟨⟨ha, hb⟩, hnone⟩ := h2
+          subst ha
+          subst hb
+          exact Accepts.marker (ag.flag0 hnone) (ih _ _ _ hc (ag.readFlag hnone))
+        · exact Accepts.skip trivial (ih _ m _ hc (ag.next bytes))
+    | store a bytes v =>
+      simp only [check, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+      obtain ⟨⟨⟨⟨⟨⟨ha, hb⟩, hv⟩, _⟩, hd⟩, hst⟩, hrest⟩ := hc
+      subst ha
+      subst hb
+      subst hv
+      obtain ⟨r, hr, hnz⟩ := ag.delivered hd
+      have hone : (Term.lit 1).eval sp w e &&& mask 1 = (1 : W) := low_one_one
+      simp only [Event.did, Event.width, hone]
+      exact Accepts.commit hr hnz (by rw [← ag.stored]; exact hst) (ih _ _ _ hrest ag.commit)
+    | call target args passed =>
+      simp only [check] at hc
+      simp only [Event.did, Event.width]
+      split at hc
+      · -- The publication.
+        rename_i hd
+        have hd' : target = rt.dispatch := by simpa using hd
+        subst hd'
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+          Option.isNone_iff_eq_none] at hc
+        obtain ⟨⟨⟨⟨hmode, hsent⟩, hstored⟩, hargs⟩, hrest⟩ := hc
+        split at hargs
+        · rename_i q subject at_ sr key
+          simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hargs
+          obtain ⟨⟨hsub, hkey⟩, hpay⟩ := hargs
+          refine Accepts.publish (ag.sent0 hsent) (by rw [← ag.stored]; exact hstored)
+            (ag.isUnset hmode) ?_ (ih _ _ _ hrest (ag.publish hsent))
+          refine ⟨q.eval sp w e, BitVec.ofInt 64 subject, e.reg sp + BitVec.ofInt 64 at_,
+            sr.eval sp w e, ?_, List.mem_map.mpr ⟨subject, hsub, rfl⟩,
+            List.mem_map.mpr ⟨(at_, 8, .lit h.payload), mem_of_lookup hpay, rfl⟩⟩
+          subst hkey
+          rfl
+        · simp at hargs
+      · split at hc
+        · rename_i hnd hp
+          have hp' : target = rt.panic := by simpa using hp
+          have hnd' : target ≠ rt.dispatch := by simpa using hnd
+          exact Accepts.skip ⟨hnd', Or.inl hp'⟩ (ih _ m _ hc (ag.next 8))
+        · rename_i hnd _
+          have hnd' : target ≠ rt.dispatch := by simpa using hnd
+          simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
+          exact Accepts.skip ⟨hnd', Or.inr hc.1⟩ (ih _ m _ hc.2 (ag.next 8))
+
 
 /-- The wrapper's tree on System V x86-64. The receiver arrives in RDI. -/
 def decodeSysV (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
@@ -515,6 +1003,37 @@ def sessionSysV (base : Nat) (rt : Runtime) (retired off key : Nat) (code : List
 
 def sessionARM (base : Nat) (rt : Runtime) (retired off key : Nat) (code : List Nat) :=
   certify rt 0 retired off key (decodeARM base rt code)
+
+theorem Agree.start (w : Nat → Nat) (e : Env) : Agree {} {} w e := by
+  constructor <;> intros <;> simp_all
+
+/-- Every run of an accepted wrapper follows the live-session protocol:
+    whatever the registers at entry, whatever each load and each call
+    returns. `sp` names the stack pointer register. -/
+theorem certify_runs {rt : Runtime} {self retired off key : Nat} {t : Tree}
+    {k : HaleSession.Handler} (h : certify rt self retired off key t = some k)
+    (sp : Nat) (e : Env) :
+    Accepts (spec rt self ⟨(retired : Int), (off : Int), key, key⟩ e) {}
+      (t.run sp e 0 fun _ => 8).1 (t.run sp e 0 fun _ => 8).2 := by
+  unfold certify at h
+  split at h
+  · rename_i hc
+    exact check_sound rt self _ sp e t {} {} _ hc (Agree.start _ e)
+  · cases h
+
+theorem sessionSysV_runs {base : Nat} {rt : Runtime} {retired off key : Nat} {code : List Nat}
+    {k : HaleSession.Handler} (h : sessionSysV base rt retired off key code = some k) (e : Env) :
+    Accepts (spec rt 7 ⟨(retired : Int), (off : Int), key, key⟩ e) {}
+      ((decodeSysV base rt code).run 4 e 0 fun _ => 8).1
+      ((decodeSysV base rt code).run 4 e 0 fun _ => 8).2 :=
+  certify_runs h 4 e
+
+theorem sessionARM_runs {base : Nat} {rt : Runtime} {retired off key : Nat} {code : List Nat}
+    {k : HaleSession.Handler} (h : sessionARM base rt retired off key code = some k) (e : Env) :
+    Accepts (spec rt 0 ⟨(retired : Int), (off : Int), key, key⟩ e) {}
+      ((decodeARM base rt code).run 31 e 0 fun _ => 8).1
+      ((decodeARM base rt code).run 31 e 0 fun _ => 8).2 :=
+  certify_runs h 31 e
 
 /-- What a linked wrapper adds to the session model. The wrapper
     decodes to the handler for `k`, the source rule is that handler's

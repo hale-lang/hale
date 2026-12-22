@@ -3487,9 +3487,19 @@ the target CPU's instruction scheduling. The tested tunings are
 `znver4`, and `scripts/verification-cpu-matrix.sh` repeats the check on
 any list of them.
 
-The evaluation is symbolic. There is no theorem that relates the tree
-to every machine state, so the interpreter's reading of each
-instruction is trusted. The premises are these. The arena and observer
+The check is decided on the tree, and a theorem carries it to every
+run. A run supplies the registers at entry, the word each load returns
+and the result of each call. `check_sound` proves, once, that a tree
+the check accepts follows the live-session protocol on every run, and
+`c_N_runs` states that for the linked wrapper. The protocol is the
+inductive `HaleTrace.Accepts`: loads and calls to the known routines
+pass, the first loads of the retired word and of the marker are noted,
+a publication needs a marker read as unset and well-formed arguments,
+the store needs a publication whose result was nonzero, and a run ends
+by returning in one of the three ways above or in the root panic after
+a failed publication. What stays trusted is the reader: its
+translation of each instruction into the tree. The premises are
+these. The arena and observer
 routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not

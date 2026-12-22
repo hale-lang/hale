@@ -472,7 +472,9 @@ Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
 and only when it is unset, store the marker only after a publication
-that succeeded. The manifest entry has `"abi": "keyed-handler"` and
+that succeeded. `c_0_runs` states that for every run: whatever the
+registers hold at entry and whatever each load and call returns. The
+manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
 receiver and the runtime contracts the specification lists. Wasm32

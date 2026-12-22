@@ -29,6 +29,14 @@ private def leaves : Tree → Nat × Nat × Nat
 example : leaves (decodeSysV wrapperBase linked wrapper) = (20,2,0) := by decide +kernel
 example : sessionSysV wrapperBase linked 32 8 7 wrapper = some ⟨7⟩ := by decide +kernel
 
+-- Every run of the linked wrapper follows the live-session protocol,
+-- whatever the registers at entry and whatever each load and call returns.
+example (e : Env) :
+    Accepts (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e) {}
+      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).1
+      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 :=
+  sessionSysV_runs (k := ⟨7⟩) (by decide +kernel) e
+
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
 example : sessionSysV wrapperBase linked 32 8 7 (patch wrapper 42 [0x75]) = none := by decide +kernel
 -- Never stores the marker.
@@ -98,6 +106,12 @@ private def word (w : Nat) : List Nat :=
 
 example : leaves (decodeARM armBase armLinked armWrapper) = (20,2,0) := by decide +kernel
 example : sessionARM armBase armLinked 32 8 7 armWrapper = some ⟨7⟩ := by decide +kernel
+
+example (e : Env) :
+    Accepts (spec armLinked 0 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e) {}
+      ((decodeARM armBase armLinked armWrapper).run 31 e 0 fun _ => 8).1
+      ((decodeARM armBase armLinked armWrapper).run 31 e 0 fun _ => 8).2 :=
+  sessionARM_runs (k := ⟨7⟩) (by decide +kernel) e
 
 private def armPatch (index w : Nat) : List Nat :=
   armWrapper.take (4*index) ++ word w ++ armWrapper.drop (4*index+4)
