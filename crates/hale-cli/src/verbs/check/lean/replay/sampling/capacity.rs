@@ -168,12 +168,12 @@ theorem {name} : HaleIR.Sampling.Capacity
   refine HaleIR.Sampling.bounded c_{ordinal} ⟨{id}, {body}⟩ (by decide +kernel) rfl ?_ (by decide +kernel)
   intro ρ
   have h := c_{range} {args}
-  have source := {claim}
+  have _source := {claim}
   simp (config := {{ decide := true }}) only [HaleIR.Sampling.sample, HaleIR.eval,
     HaleIR.Sampling.put, ite_true, ite_false, ne_eq, HaleIR.Sampling.negated_true,
     HaleIR.Sampling.implies, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
-    HaleIR.Sampling.zero_word, BitVec.zero_add, BitVec.add_zero, BitVec.sub_zero] at source ⊢
-  exact source
+    HaleIR.Sampling.zero_word, BitVec.zero_add, BitVec.add_zero, BitVec.sub_zero] at _source ⊢
+    <;> exact _source
 "));
             row["capacity"] = serde_json::json!({
                 "theorem": name, "range_ordinal": range, "member": id,
