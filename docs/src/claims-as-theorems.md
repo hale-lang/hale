@@ -294,11 +294,17 @@ hale build "$src" --target wasm32 -o normalize.wasm
 hale verify "$src" --target wasm32 --lean-derive --lean wasm-text.lean --lean-artifact normalize.wasm --check-lean wasm-text.lean
 ```
 
-The two `_bytes` theorems check the private function. Each primitive
-is a real call in the expanded application model. Lean checks the order
-of calls and the arguments, including the copy back to the caller's
-arena before the temporary arena goes away. Under the contracts for
-these runtime calls the result agrees for every NUL-free input.
+The two `_bytes` theorems check the private function. Both prohibitions
+apply to `normalize` itself as well as to `trim` and `lower`. Try changing
+the declaration to `group network = { normalize };` in a copy. Running
+`hale verify` on that copy reports `normalize` alone as the witness
+against `offline`, before following any call.
+
+Each primitive is a real call in the expanded application model.
+Lean checks the order of calls and the arguments, including the copy
+back to the caller's arena before the temporary arena goes away. Under
+the contracts for these runtime calls the result agrees for every
+NUL-free input.
 
 In `main` the optimizer inlines both calls. `command_checked` checks
 the original bytes of `"  TEST  "`, both operations, the pointer passed

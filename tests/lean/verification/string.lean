@@ -19,3 +19,9 @@ example : ({borrowed with stage := .copied, value := output} : Flow).finish outp
 
 example : targetCommand = some ⟨.line [32,32,84,69,83,84,32,32] [.trim,.lower]
     [116,101,115,116],[],0,0⟩ := command_checked
+
+-- Even a route whose primitives all avoid d fails when its entry belongs to d.
+example {m : HaleCore.Model} {s d : HaleCore.Group} {root : HaleCore.Fn}
+    {route : List (Op × HaleCore.Fn)} (shared : root ∈ m.groupFns d) :
+    ¬ safe (.forbidReaches s d ⟨true,true⟩ [] none) m root route :=
+  fun h => h.2.1 shared

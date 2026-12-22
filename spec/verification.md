@@ -3052,8 +3052,10 @@ after a branch. Unsupported reachable instructions, indirect calls and
 missing bodies count as exposure. The bounded worklist in `Transfer.lean`
 proposes a region. Its completeness is checked at the entry and every
 edge, so exhaustion cannot silently drop an outgoing call. A host call
-must be charged to an effect on its owner. The transfer theorem and the
-source law exclude any such path. `c_N_bytes` establishes exactly this
+must be charged to an effect on its owner. The reflected path can have
+zero steps when the owner is the source root, including calls between
+target functions with the same owner. The source law excludes both that
+case and paths through other owners. `c_N_bytes` establishes exactly this
 structural fact for those bytes. The compiler makes no assertion about
 build provenance, full Wasm execution semantics, an entire runtime, or
 another target. Refusal of a candidate byte proof fails the gate and may
@@ -3240,10 +3242,11 @@ with other entry profiles uses `hale-mixed-v1`.
 
 For each selected root, `c_N_fF_bytes` requires the linked operations
 in expression evaluation order. `HaleText.transfer` proves that each
-operation has a step from the root, that the source claim excludes the
-specified destination or effect, and that the operation list gives the
-same result on every input under the runtime contracts. The source
-projection supplies the association of operations to graph vertices.
+operation has a step from the root. Both the root and each operation
+must lie outside the forbidden group or carry none of the forbidden
+effects. The operation list gives the same result on every input under
+the runtime contracts. The source projection supplies the association
+of operations to graph vertices.
 The checker follows up to 256 instructions at the private entry, with
 a native window of up to 1024 bytes. The live caller arena precedes the
 input pointer in `x0,x1`, `rdi,rsi` or Wasm `i32` locals 0 and 1.
