@@ -84,16 +84,20 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
         let package = dir.join("pkg");
         let forged = proofs.replacen("some x2)", "some x3)", 1);
         assert_ne!(forged, proofs);
-        fs::write(package.join("WrongReply.lean"), forged).unwrap();
+        fs::write(dir.join("WrongReply.lean"), forged).unwrap();
         let result = std::process::Command::new(lake)
-            .args(["env", "lean", "WrongReply.lean"])
+            .args(["env", "lean", "../WrongReply.lean"])
             .current_dir(package)
             .output()
             .unwrap();
         assert!(!result.status.success(), "a stale reply was accepted");
         let log = String::from_utf8_lossy(&result.stdout);
+        let id = row(&m, "Slot::replace")["function"].as_u64().unwrap();
+        let proof = format!("theorem writes_checked_{id} :");
+        let line = proofs.lines().position(|l| l.starts_with(&proof)).unwrap() + 1;
         assert!(
-            log.contains("unsolved goals") || log.contains("type mismatch"),
+            log.lines().any(|l| l.contains("error:")
+                && (line..=line + 2).any(|n| l.contains(&format!("WrongReply.lean:{n}:")))),
             "{log}"
         );
     }
