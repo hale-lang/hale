@@ -3280,7 +3280,9 @@ change between its read and the publication. The marker is the
 receiver's first field and the retired word is at offset 32. The
 payload literal is the key, and the key fits in 31 bits on x86-64 and
 in 16 on ARM64. No stack word of the wrapper is taken to survive a
-call, since a callee owns its incoming argument words.
+call, since a callee owns its incoming argument words. A store keeps
+only the bytes it writes: a literal is truncated to the store's width,
+and any other value stored narrower than a word is not followed.
 
 When a drain or a failure is latched on the receiver, the wrapper goes
 on to the runtime's stop routine or to the receiver's reclaim routine

@@ -135,7 +135,18 @@ def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Nex
   | a => some (.emit (.load a bytes) pc
       {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm⟩})
 
+/-- What a store of `bytes` bytes keeps of a value. A literal is
+    truncated to those bytes. Any other value narrower than a word is
+    not followed, so a later load of it is unknown. -/
+def Term.narrow (v : Term) (bytes : Nat) : Term :=
+  match v with
+  | .lit n => .lit (n % 2^(8*bytes))
+  | v => if bytes ≥ 8 then v else .lost
+
+/-- A store. Memory keeps `bytes` bytes of the value and no more, and
+    a load of the same width zero-extends them. -/
 def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Option Next :=
+  let v := v.narrow bytes
   match a with
   | .frame o => do
     guard (o ≥ s.sp && o + bytes ≤ 0)

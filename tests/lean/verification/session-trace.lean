@@ -122,3 +122,14 @@ example : sessionARM armBase armLinked 32 8 7 (armPatch 14 0x14000017) = none :=
 -- The high half of the key, X6, is 1.
 example : sessionARM armBase armLinked 32 8 7 (armPatch 32 0xd2800026) = none := by
   decide +kernel
+
+-- A byte spill keeps one byte. MOV W8,#263 ; STRB W8,[SP] ; LDRB W8,[SP]
+-- leaves 7 in W8, which then becomes the payload, while the key
+-- register is given 263. The reply would carry 7 on the route for 263.
+private def armSpill : List Nat :=
+  armWrapper.take 72 ++ word 0xd503201f ++ word 0x528020e8 ++ word 0x390003e8 ++
+    word 0x394003e8 ++ (armWrapper.drop 88).take 36 ++ word 0x528020e5 ++ armWrapper.drop 128
+
+example : leaves (decodeARM armBase armLinked armSpill) = (15,1,0) := by decide +kernel
+example : sessionARM armBase armLinked 32 8 263 armSpill = none := by decide +kernel
+example : sessionARM armBase armLinked 32 8 7 armSpill = none := by decide +kernel
