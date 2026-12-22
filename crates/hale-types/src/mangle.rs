@@ -1014,7 +1014,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                 // difference's exclusions are members too
                 // (`base except { lib::noisy }`).
                 for m in g.members.iter_mut().chain(g.except.iter_mut()) {
-                    if m.glob || m.role || m.receiver || m.segments.len() < 2 {
+                    if m.glob || m.role || m.head == GroupHead::Local || m.segments.len() < 2 {
                         continue;
                     }
                     let segs: Vec<String> = m
@@ -1025,7 +1025,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                     let span = m.segments[0].span;
                     if let Some((_, raw)) = self.renames.iter().find(|(key,_)| key == &segs) {
                         m.segments = vec![Ident::new(raw.clone(), span)];
-                    } else if segs.len() > 2 {
+                    } else if segs.len() == 3 {
                         // Resolve the whole path to the receiver. The last
                         // segment belongs to that receiver's method table.
                         if let Some((_, raw)) = self.renames.iter().find(|(key,_)|
@@ -1033,7 +1033,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                         {
                             let method = m.segments.pop().unwrap();
                             m.segments = vec![Ident::new(raw.clone(), span), method];
-                            m.receiver = true;
+                            m.head = GroupHead::Local;
                         }
                     }
                 }
@@ -1798,17 +1798,16 @@ impl<'a> Mangler<'a> {
                     if m.role {
                         continue;
                     }
-                    if m.receiver {
+                    if self.mangling {
+                        let imported = m.segments.first().is_some_and(|h| self.seed.aliases.contains(&h.name));
+                        if let Some(owner) = m.bind_head(imported) {
+                            self.rewrite_claim_decl(&mut owner.name, true);
+                        }
+                    }
+                    if m.head == GroupHead::Local {
                         continue;
                     }
-                    if self.mangling && !m.glob && m.segments.len() == 2
-                        && !self.seed.aliases.contains(&m.segments[0].name)
-                    {
-                        // A local Owner::method binds the receiver in this
-                        // seed. Keep an absent owner absent across imports.
-                        m.receiver = true;
-                        self.rewrite_claim_decl(&mut m.segments[0].name, true);
-                    } else if m.segments.len() == 1 && !m.glob {
+                    if m.segments.len() == 1 && !m.glob {
                         // Both a member and an exclusion name a declaration
                         // of this seed. Even `program` here names a declaration.
                         // An importer cannot supply a missing one.

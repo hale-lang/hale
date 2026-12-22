@@ -222,6 +222,9 @@ main locus Org {
   name-suffix matching.
   `Owner::method` selects one method of a declared locus.
   `alias::Owner::method` resolves the complete receiver path first.
+  The seed declaring the group must itself import that alias. This
+  applies equally to a member, an exclusion and a glob. A local name
+  cannot authorize lookup through a dependency's alias.
   A two-segment imported declaration retains its existing meaning.
   Missing owners, undeclared methods and lifecycle hooks cannot supply
   method subjects. A missing local owner remains unresolved when
