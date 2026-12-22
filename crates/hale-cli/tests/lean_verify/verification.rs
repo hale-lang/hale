@@ -2,6 +2,8 @@
 mod build_record;
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/session.rs"]
+mod session;
 #[path = "verification/setter.rs"]
 mod setter;
 #[path = "verification/system_linker.rs"]

@@ -3118,8 +3118,9 @@ with a null `enclosing_theorem`. A refused proof over a selected image
 still fails replay.
 
 The receiver proofs follow the runtime's caller-arena setter one
-instruction at a time as well, on every target. No linked proof in this
-section compares a function with a fixed byte sequence.
+instruction at a time as well, on every target, and so does the session
+proof for a keyed handler's wrapper on the two native targets. No linked
+proof in this section compares a function with a fixed byte sequence.
 
 A native proof also follows the link. A default build has LTO off. On
 Linux x86-64 the build uses LLD when `ld.lld` is on `PATH`. Without it,
@@ -3445,6 +3446,87 @@ sequence needs a checked interpretation before it can pass.
   Allocator internals, out-of-memory behavior and scheduler behavior
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
+
+### Linked session handlers
+
+For a checked `exactly_once` law with `session`, `hale-session-v1`
+resolves the private subscription wrapper of the keyed handler. On
+Linux x86-64 and macOS ARM64 `Trace.lean` follows the wrapper one
+instruction at a time from its entry and builds a tree of the loads,
+stores and calls it performs and the tests it branches on. Registers
+hold terms over the entry registers, the values loaded and the results
+of calls. Each target has its own instruction reader. The tree and the
+check are the same. Lean then holds every path of that tree to the
+handler's rules:
+
+* Every returning path is one of three. The receiver's retired word
+  read as nonzero. Or the marker byte read as set. Or the marker read
+  as unset, and then the path published, the result tested nonzero and
+  the marker was stored. A path that returns having decided none of
+  these is refused, so a wrapper that just returns, or that skips the
+  publication, is not accepted as the handler.
+* A path publishes at most once, and only where the marker test said
+  unset.
+* The publication's arguments are the reply subject in a read-only
+  mapping, the address of an eight-byte frame word that holds the key
+  literal, the length 8, the key and a zero high half of the key.
+* The only store through a pointer is 1 to the marker, once, after a
+  publication whose result tested nonzero.
+* A publication whose result tested zero ends in the root panic and
+  never reaches the return. The root panic is called nowhere else.
+* Every other call resolves to an arena routine, the observer note,
+  the runtime's stop routine or the receiver's reclaim routine.
+* No path meets an instruction outside the interpreter's set or a
+  branch out of the function's window, and each return finds the stack
+  pointer and the callee-saved registers as at entry: RBX, RBP and R12
+  to R15 on x86-64, X19 to X30 on ARM64.
+
+No fixed byte sequence is compared, so the proof does not depend on
+the target CPU's instruction scheduling. The tested tunings are
+`x86-64`, `x86-64-v3`, `portable`, `skylake-avx512`, `znver3` and
+`znver4`, and `scripts/verification-cpu-matrix.sh` repeats the check on
+any list of them.
+
+The evaluation is symbolic. There is no theorem that relates the tree
+to every machine state, so the interpreter's reading of each
+instruction is trusted. The premises are these. The arena and observer
+routines neither publish nor write the receiver. A call that receives
+a frame address writes only the words this function stored there,
+never its saved registers or return address. The marker does not
+change between its read and the publication. The marker is the
+receiver's first field and the retired word is at offset 32. The
+payload literal is the key, and the key fits in 31 bits on x86-64 and
+in 16 on ARM64. No stack word of the wrapper is taken to survive a
+call, since a callee owns its incoming argument words. A store keeps
+only the bytes it writes: a literal is truncated to the store's width,
+and any other value stored narrower than a word is not followed.
+
+When a drain or a failure is latched on the receiver, the wrapper goes
+on to the runtime's stop routine or to the receiver's reclaim routine
+before it returns. The check follows those paths as well and resolves
+their calls, so a publication placed there is refused. It claims
+nothing about what the two routines do. The live-receiver premise below
+excludes those executions.
+
+Wasm32 has no interpreter for the wrapper yet. There the claim keeps
+its model theorem.
+
+The linked theorem, `HaleTrace.live`, says three things: the wrapper
+decodes to the handler for the claim's key, the source rule is that
+handler's rule, and the session model's theorem about every interleaving
+then applies. The model is the one `scripts/check-runtime-models.sh`
+replays on its own, and the linked proof adds no definition to it.
+The model relates a machine with pending work and separate
+worker acquisition, publication and marker-store steps to the source
+session. Threads may submit requests during the publication gap, but
+only the holder can finish the update. Induction over arbitrary finite
+interleavings gives the same visible history and at most one
+publication. The observation is a successful local publication for a
+single key. This relies on exclusive receiver access, a live receiver
+with a valid Boolean, stable routing and runtime data, successful
+arena operations and the local dispatch contract. It does not prove
+queue implementation, worker scheduling, eventual completion or
+survival across crashes.
 
 ## The transition system (F.69, LN4; F.41)
 

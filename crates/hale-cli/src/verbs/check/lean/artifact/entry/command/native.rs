@@ -175,7 +175,10 @@ pub(super) fn encode(
 
 /// Every address of `literal` in an immutable mapped segment. The command
 /// replay accepts a format or input pointer only at one of these.
-fn literal_addresses(bytes: &[u8], literal: &[u8]) -> Result<Vec<u64>, String> {
+pub(in super::super) fn literal_addresses(
+    bytes: &[u8],
+    literal: &[u8],
+) -> Result<Vec<u64>, String> {
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mut addresses = vec![];
     for segment in file.segments() {
