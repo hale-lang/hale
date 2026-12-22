@@ -1014,7 +1014,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                 // difference's exclusions are members too
                 // (`base except { lib::noisy }`).
                 for m in g.members.iter_mut().chain(g.except.iter_mut()) {
-                    if m.glob || m.role || m.segments.len() < 2 {
+                    if m.glob || m.role || m.receiver || m.segments.len() < 2 {
                         continue;
                     }
                     let segs: Vec<String> = m
@@ -1033,6 +1033,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                         {
                             let method = m.segments.pop().unwrap();
                             m.segments = vec![Ident::new(raw.clone(), span), method];
+                            m.receiver = true;
                         }
                     }
                 }
@@ -1797,11 +1798,15 @@ impl<'a> Mangler<'a> {
                     if m.role {
                         continue;
                     }
+                    if m.receiver {
+                        continue;
+                    }
                     if self.mangling && !m.glob && m.segments.len() == 2
                         && !self.seed.aliases.contains(&m.segments[0].name)
                     {
                         // A local Owner::method binds the receiver in this
                         // seed. Keep an absent owner absent across imports.
+                        m.receiver = true;
                         self.rewrite_claim_decl(&mut m.segments[0].name, true);
                     } else if m.segments.len() == 1 && !m.glob {
                         // Both a member and an exclusion name a declaration

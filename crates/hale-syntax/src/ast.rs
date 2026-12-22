@@ -603,6 +603,9 @@ pub struct GroupMember {
     /// member is the handlers of the surface rows a holder of the role
     /// may call (docs/src/claims.md § `group`).
     pub role: bool,
+    /// The declaring seed bound this path to a receiver. A different
+    /// seed's import alias cannot rebind its first segment.
+    pub receiver: bool,
     pub span: Span,
 }
 

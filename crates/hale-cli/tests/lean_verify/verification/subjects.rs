@@ -161,6 +161,56 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
 }
 
 #[test]
+fn a_transitive_alias_cannot_replace_a_method_or_exclusion() {
+    let dir = scratch("method-transitive");
+    for seed in ["entry", "bridge", "leaf"] {
+        fs::create_dir(dir.join(seed)).unwrap();
+    }
+    let source = fs::read_to_string(repo().join("tests/lean/verification/methods.hl")).unwrap();
+    let (decls, _) = source.split_once("group handlers").unwrap();
+    let base = decls.replace("return prior;", "return n;");
+    let groups = "group writers = { Ledger::apply };\n\
+        group both = { Ledger::apply, previous };\n\
+        group rest = both except { Ledger::apply };\n\
+        claims { bad: require refines(all writers, previous);\n\
+        kept: require refines(all rest, previous); }\nfn main() { }\n";
+    let leaf = "fn apply(total: Int, rest: Int, n: Int) -> Int { return total; }\n";
+    let entry = dir.join("entry/main.hl");
+    let run_case = |imports: &str, body: &str| {
+        fs::write(&entry, format!("{imports}{base}{body}")).unwrap();
+        run(
+            &["verify", "entry/main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        )
+    };
+    fs::write(
+        dir.join("bridge/lib.hl"),
+        "import \"../leaf\" as Ledger;\nfn helper() { }\n",
+    )
+    .unwrap();
+    for (imports, name) in [
+        ("", "apply"),
+        ("import \"../bridge\" as via;\n", "different"),
+        ("import \"../bridge\" as via;\n", "apply"),
+    ] {
+        fs::write(dir.join("leaf/lib.hl"), leaf.replace("apply", name)).unwrap();
+        let (code, out, err) = run_case(imports, groups);
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated", "{m}");
+        assert_eq!(m["not_emitted"][0]["ordinal"], 0);
+        assert_eq!(m["term_proofs"], serde_json::json!([1]), "{m}");
+    }
+    let (code, out, err) = run_case(
+        "import \"../leaf\" as direct;\n",
+        &groups.replace("Ledger::apply", "direct::apply"),
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn method_paths_follow_the_named_seed_even_with_a_conflicting_importer() {
     let dir = scratch("method-seed");
     let file = dir.join("lib/ledger.hl");
