@@ -11,9 +11,13 @@ method's arguments. `update_runs` proves that on every run whose loads
 and stores are replayed on a memory.
 
 What it takes as given is separation, which is what ownership has to
-supply: the receiver's pointer words and the record words in scope
-share no byte, and the routines the method calls change none of them.
-Neither is proved here. -/
+supply: the receiver's pointers and the record words in scope share no
+byte, and the routines the method calls change none of them. Neither
+is proved here.
+
+A state word is eight bytes on every target. A pointer is not: it is
+eight bytes where addresses are, and four where they are 32 bits. The
+width is a parameter of everything below. -/
 
 /-- Memory, a byte at each address. -/
 abbrev Mem := W → BitVec 8
@@ -44,8 +48,27 @@ theorem Mem.word_write (m : Mem) (a v : W) : (m.write a 8 v).word a = v := by
   simp [byteOf]
   omega
 
+/-- How wide the receiver's pointers are. A record's address is the
+    pointer's bytes read as an unsigned number. -/
+inductive Pointer where
+  | eight
+  | four
+  deriving DecidableEq, Repr
+
+def Pointer.bytes : Pointer → Nat
+  | .eight => 8
+  | .four => 4
+
+/-- The pointer at an address: the low bytes of the word there. -/
+def Mem.pointer (m : Mem) (p : Pointer) (a : W) : W := m.word a &&& mask p.bytes
+
 /-- Two eight-byte words that share no byte. -/
 def apartW (a b : W) : Prop := 8 ≤ b - a ∧ 8 ≤ a - b
+
+/-- An eight-byte word at `a` and a pointer at `q` that share no byte. -/
+def apartP (p : Pointer) (a q : W) : Prop := 8 ≤ q - a ∧ BitVec.ofNat 64 p.bytes ≤ a - q
+
+instance (p : Pointer) (a q : W) : Decidable (apartP p a q) := by unfold apartP; infer_instance
 
 instance (a b : W) : Decidable (apartW a b) := by unfold apartW; infer_instance
 
@@ -60,6 +83,41 @@ theorem Mem.word_write_apart (m : Mem) {a b : W} (v : W) (h : apartW a b) :
   have h0 : (m.write a 8 v) b = m b := by simpa using hk 0 (by decide)
   simp only [Mem.word, h0, hk 1 (by decide), hk 2 (by decide), hk 3 (by decide), hk 4 (by decide),
     hk 5 (by decide), hk 6 (by decide), hk 7 (by decide)]
+
+/-- The low four bytes of the word at an address are its first four bytes. -/
+theorem Mem.word_low4 (m : Mem) (a : W) :
+    m.word a &&& mask 4 = BitVec.ofNat 64 ((m a).toNat + (m (a+1)).toNat * 256^1 +
+      (m (a+2)).toNat * 256^2 + (m (a+3)).toNat * 256^3) := by
+  apply BitVec.eq_of_toNat_eq
+  have h0 := (m a).isLt
+  have h1 := (m (a+1)).isLt
+  have h2 := (m (a+2)).isLt
+  have h3 := (m (a+3)).isLt
+  have h4 := (m (a+4)).isLt
+  have h5 := (m (a+5)).isLt
+  have h6 := (m (a+6)).isLt
+  have h7 := (m (a+7)).isLt
+  have hm : (mask 4).toNat = 2^32 - 1 := by decide
+  rw [BitVec.toNat_and, hm, Nat.and_two_pow_sub_one_eq_mod]
+  simp only [Mem.word, BitVec.toNat_ofNat]
+  omega
+
+/-- A store to a word leaves a pointer that shares no byte with it. -/
+theorem Mem.pointer_write_apart (m : Mem) (p : Pointer) {a q : W} (v : W) (h : apartP p a q) :
+    (m.write a 8 v).pointer p q = m.pointer p q := by
+  cases p with
+  | eight => exact congrArg (· &&& mask 8) (Mem.word_write_apart m v h)
+  | four =>
+    have hk : ∀ k : W, k < 4 → (m.write a 8 v) (q + k) = m (q + k) := by
+      intro k hk
+      have : ¬ ((q + k - a).toNat < 8) := by
+        obtain ⟨h1, h2⟩ := h
+        simp only [Pointer.bytes] at h2
+        bv_omega
+      simp only [Mem.write, this, ↓reduceIte]
+    have h0 : (m.write a 8 v) q = m q := by simpa using hk 0 (by decide)
+    simp only [Mem.pointer, Pointer.bytes, Mem.word_low4, h0, hk 1 (by decide), hk 2 (by decide),
+      hk 3 (by decide)]
 
 /-- A state word: the receiver's own word at `off`, or the word at
     `inner` in the record that the receiver's pointer at `field`
@@ -143,34 +201,38 @@ def Heap.val (h : Heap) : Term → Option Val
     else none
   | _ => none
 
-/-- What an eight-byte load is, when the analysis follows it: a state
-    word in scope, or one of the receiver's pointers to a record that
-    has a state word in scope. -/
-def Heap.meaning (h : Heap) (self : Nat) (scope : List Cell) (a : Term) : Option Meaning :=
+/-- What a load of `bytes` bytes is, when the analysis follows it: all
+    eight bytes of a state word in scope, or the whole of one of the
+    receiver's pointers to a record that has a state word in scope. -/
+def Heap.meaning (h : Heap) (p : Pointer) (self : Nat) (scope : List Cell) (a : Term)
+    (bytes : Nat) : Option Meaning :=
   match h.cellAt self a with
   | some c =>
-    if scope.contains c then some (.value (h.read c))
+    if scope.contains c then (if bytes == 8 then some (.value (h.read c)) else none)
     else match c with
-      | .direct f => if scope.any (fun d => d.pointer == some f) then some (.pointer f) else none
+      | .direct f =>
+        if bytes == p.bytes && scope.any (fun d => d.pointer == some f) then some (.pointer f)
+        else none
       | .behind _ _ => none
   | none => none
 
 /-- The value each record word in scope holds when the method returns.
-    `self` is the register the receiver arrives in and `calls` the
-    routines the method may call.
+    `p` is the width of the receiver's pointers, `self` the register
+    the receiver arrives in and `calls` the routines the method may
+    call.
 
     A load that is neither a record pointer nor a record word in scope
     is not followed: its value has no meaning, and a test or a store
     that uses it is refused. Every store has to be a whole word, of a
     followed value, to a record word in scope. Every test has to
     compare two followed values as whole words. -/
-def update (self : Nat) (calls : List Int) (scope : List Cell) :
+def update (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell) :
     Tree → Heap → Option (List (Cell × Val))
   | .ret, h => some (scope.map fun c => (c, h.read c))
   | .halt, _ => none
   | .stuck _, _ => none
   | .branch c yes no, h =>
-    match h.val c.a, h.val c.b, update self calls scope yes h, update self calls scope no h with
+    match h.val c.a, h.val c.b, update p self calls scope yes h, update p self calls scope no h with
     | some a, some b, some y, some n =>
       if c.bytes == 8 then
         some (scope.map fun k =>
@@ -183,25 +245,25 @@ def update (self : Nat) (calls : List Int) (scope : List Cell) :
     let next := {h with site := h.site+1}
     match e with
     | .load a bytes =>
-      match (if bytes == 8 then h.meaning self scope a else none) with
-      | some x => update self calls scope rest {next with meanings := (h.site, x) :: h.meanings}
-      | none => update self calls scope rest next
+      match h.meaning p self scope a bytes with
+      | some x => update p self calls scope rest {next with meanings := (h.site, x) :: h.meanings}
+      | none => update p self calls scope rest next
     | .store a bytes v =>
       match h.cellAt self a, h.val v with
       | some c, some x =>
         if bytes == 8 && scope.contains c then
-          update self calls scope rest {next with cells := (c, x) :: h.cells}
+          update p self calls scope rest {next with cells := (c, x) :: h.cells}
         else none
       | _, _ => none
     | .call target _ _ =>
-      if calls.contains target then update self calls scope rest next else none
+      if calls.contains target then update p self calls scope rest next else none
 
 /-! ### What that means on a run with a memory -/
 
 /-- The address of a state word, with the pointers as memory `m` holds them. -/
-def Cell.addr (self : W) (m : Mem) : Cell → W
+def Cell.addr (p : Pointer) (self : W) (m : Mem) : Cell → W
   | .direct o => self + BitVec.ofInt 64 o
-  | .behind f i => m.word (self + BitVec.ofInt 64 f) + BitVec.ofInt 64 i
+  | .behind f i => m.pointer p (self + BitVec.ofInt 64 f) + BitVec.ofInt 64 i
 
 def Rel.holds : Rel → W → W → Bool
   | .eq, a, b => a == b
@@ -209,30 +271,31 @@ def Rel.holds : Rel → W → W → Bool
   | .le, a, b => a.sle b
 
 /-- A value, with the record words as memory `m` holds them. -/
-def Val.eval (e : Env) (self : W) (m : Mem) : Val → W
-  | .cell c => m.word (c.addr self m)
+def Val.eval (p : Pointer) (e : Env) (self : W) (m : Mem) : Val → W
+  | .cell c => m.word (c.addr p self m)
   | .arg r => e.reg r
   | .lit n => BitVec.ofNat 64 n
-  | .off v d => v.eval e self m + BitVec.ofInt 64 d
-  | .add a b => a.eval e self m + b.eval e self m
-  | .sub a b => a.eval e self m - b.eval e self m
+  | .off v d => v.eval p e self m + BitVec.ofInt 64 d
+  | .add a b => a.eval p e self m + b.eval p e self m
+  | .sub a b => a.eval p e self m - b.eval p e self m
   | .pick rel a b t f =>
-    if rel.holds (a.eval e self m) (b.eval e self m) then t.eval e self m else f.eval e self m
+    if rel.holds (a.eval p e self m) (b.eval p e self m) then t.eval p e self m
+    else f.eval p e self m
 
 /-- Separation. The state words in scope share no byte with each
     other or with the receiver's pointers to the records among them. -/
-structure Sep (rcv : W) (m : Mem) (scope : List Cell) : Prop where
-  cells : ∀ c ∈ scope, ∀ d ∈ scope, c ≠ d → apartW (c.addr rcv m) (d.addr rcv m)
+structure Sep (p : Pointer) (rcv : W) (m : Mem) (scope : List Cell) : Prop where
+  cells : ∀ c ∈ scope, ∀ d ∈ scope, c ≠ d → apartW (c.addr p rcv m) (d.addr p rcv m)
   fields : ∀ c ∈ scope, ∀ d ∈ scope, ∀ f, d.pointer = some f →
-    apartW (c.addr rcv m) (rcv + BitVec.ofInt 64 f)
+    apartP p (c.addr p rcv m) (rcv + BitVec.ofInt 64 f)
 
 /-- What a called routine has to leave alone: the state words in scope
     and the receiver's pointers to the records among them. -/
-def Keeps (self : W) (m0 : Mem) (scope : List Cell) (m m' : Mem) : Prop :=
+def Keeps (p : Pointer) (self : W) (m0 : Mem) (scope : List Cell) (m m' : Mem) : Prop :=
   ∀ c ∈ scope,
     (∀ f, c.pointer = some f →
-      m'.word (self + BitVec.ofInt 64 f) = m.word (self + BitVec.ofInt 64 f)) ∧
-    m'.word (c.addr self m0) = m.word (c.addr self m0)
+      m'.pointer p (self + BitVec.ofInt 64 f) = m.pointer p (self + BitVec.ofInt 64 f)) ∧
+    m'.word (c.addr p self m0) = m.word (c.addr p self m0)
 
 /-- A run's events replayed on a memory. A load returns what the memory
     holds. A store changes it. A call may change it in any way that
@@ -249,15 +312,16 @@ inductive Replay (keep : Mem → Mem → Prop) : Mem → List Did → Mem → Pr
 
 /-- How the analysis's record of a path lines up with a run so far:
     `m0` is the memory at entry and `m` the memory now. -/
-structure Track (rcv : W) (scope : List Cell) (e : Env) (m0 m : Mem) (h : Heap)
+structure Track (p : Pointer) (rcv : W) (scope : List Cell) (e : Env) (m0 m : Mem) (h : Heap)
     (w : Nat → Nat) : Prop where
   early : ∀ s x, h.meanings.lookup s = some x → s < h.site
   pointer : ∀ s f, h.meanings.lookup s = some (.pointer f) →
-    w s = 8 ∧ e.oracle s = m0.word (rcv + BitVec.ofInt 64 f)
-  value : ∀ s v, h.meanings.lookup s = some (.value v) → w s = 8 ∧ e.oracle s = v.eval e rcv m0
-  cells : ∀ c ∈ scope, m.word (c.addr rcv m0) = (h.read c).eval e rcv m0
+    w s = p.bytes ∧ e.oracle s &&& mask p.bytes = m0.pointer p (rcv + BitVec.ofInt 64 f)
+  value : ∀ s v, h.meanings.lookup s = some (.value v) →
+    w s = 8 ∧ e.oracle s = v.eval p e rcv m0
+  cells : ∀ c ∈ scope, m.word (c.addr p rcv m0) = (h.read c).eval p e rcv m0
   fields : ∀ c ∈ scope, ∀ f, c.pointer = some f →
-    m.word (rcv + BitVec.ofInt 64 f) = m0.word (rcv + BitVec.ofInt 64 f)
+    m.pointer p (rcv + BitVec.ofInt 64 f) = m0.pointer p (rcv + BitVec.ofInt 64 f)
 
 theorem mask_eight (x : W) : x &&& mask 8 = x := by
   have hm : mask 8 = BitVec.allOnes 64 := by decide
@@ -284,9 +348,9 @@ theorem lookup_map_self {β : Type} (f : Cell → β) :
 theorem test_eight (rel : Rel) (x y : W) : rel.test 8 x y = rel.holds x y := by
   cases rel <;> simp [Rel.test, Rel.holds, mask_eight]
 
-theorem val_eval {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : Mem} {h : Heap}
-    {w : Nat → Nat} (tr : Track (e.reg self) scope e m0 m h w) :
-    ∀ {t : Term} {v : Val}, h.val t = some v → t.eval sp w e = v.eval e (e.reg self) m0 := by
+theorem val_eval {p : Pointer} {self : Nat} {scope : List Cell} {sp : Nat} {e : Env}
+    {m0 m : Mem} {h : Heap} {w : Nat → Nat} (tr : Track p (e.reg self) scope e m0 m h w) :
+    ∀ {t : Term} {v : Val}, h.val t = some v → t.eval sp w e = v.eval p e (e.reg self) m0 := by
   intro t
   induction t with
   | arg r => intro v hv; simp only [Heap.val, Option.some.injEq] at hv; subst hv; rfl
@@ -367,10 +431,10 @@ theorem field_addr {self : Nat} {sp : Nat} {e : Env} {w : Nat → Nat} :
     | _ => simp [fieldOf] at hf
   | _ => simp [fieldOf] at hf
 
-theorem cell_addr {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : Mem} {h : Heap}
-    {w : Nat → Nat} (tr : Track (e.reg self) scope e m0 m h w) :
+theorem cell_addr {p : Pointer} {self : Nat} {scope : List Cell} {sp : Nat} {e : Env}
+    {m0 m : Mem} {h : Heap} {w : Nat → Nat} (tr : Track p (e.reg self) scope e m0 m h w) :
     ∀ {t : Term} {c : Cell}, h.cellAt self t = some c →
-      t.eval sp w e = c.addr (e.reg self) m0 := by
+      t.eval sp w e = c.addr p (e.reg self) m0 := by
   intro t c hc
   unfold Heap.cellAt at hc
   split at hc
@@ -384,7 +448,7 @@ theorem cell_addr {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : 
       · rename_i f hf
         cases hc
         obtain ⟨hw, ho⟩ := tr.pointer s _ hf
-        simp [Term.eval, Cell.addr, hw, mask_eight, ho]
+        simp [Term.eval, Cell.addr, hw, ho]
       · cases hc
     | plus b d =>
       cases b with
@@ -394,15 +458,15 @@ theorem cell_addr {self : Nat} {scope : List Cell} {sp : Nat} {e : Env} {m0 m : 
         · rename_i f hf
           cases hc
           obtain ⟨hw, ho⟩ := tr.pointer s _ hf
-          simp [Term.eval, Cell.addr, hw, mask_eight, ho]
+          simp [Term.eval, Cell.addr, hw, ho]
         · cases hc
       | _ => simp at hc
     | _ => simp at hc
 
 /-- One more event that the analysis does not follow. -/
-theorem Track.next {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : Heap}
-    {w : Nat → Nat} (tr : Track self scope e m0 m h w) (k : Nat) :
-    Track self scope e m0 m {h with site := h.site+1}
+theorem Track.next {p : Pointer} {self : W} {scope : List Cell} {e : Env} {m0 m : Mem}
+    {h : Heap} {w : Nat → Nat} (tr : Track p self scope e m0 m h w) (k : Nat) :
+    Track p self scope e m0 m {h with site := h.site+1}
       (fun s => if s = h.site then k else w s) := by
   refine ⟨?_, ?_, ?_, tr.cells, tr.fields⟩
   · intro s x hs
@@ -417,23 +481,24 @@ theorem Track.next {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : He
     exact ⟨by simp [Nat.ne_of_lt lt, hw], ho⟩
 
 /-- A different memory that agrees on everything in scope. -/
-theorem Track.memory {self : W} {scope : List Cell} {e : Env} {m0 m m' : Mem} {h : Heap}
-    {w : Nat → Nat} (tr : Track self scope e m0 m h w)
-    (hc : ∀ c ∈ scope, m'.word (c.addr self m0) = m.word (c.addr self m0))
+theorem Track.memory {p : Pointer} {self : W} {scope : List Cell} {e : Env} {m0 m m' : Mem}
+    {h : Heap} {w : Nat → Nat} (tr : Track p self scope e m0 m h w)
+    (hc : ∀ c ∈ scope, m'.word (c.addr p self m0) = m.word (c.addr p self m0))
     (hf : ∀ c ∈ scope, ∀ f, c.pointer = some f →
-      m'.word (self + BitVec.ofInt 64 f) = m.word (self + BitVec.ofInt 64 f)) :
-    Track self scope e m0 m' h w :=
+      m'.pointer p (self + BitVec.ofInt 64 f) = m.pointer p (self + BitVec.ofInt 64 f)) :
+    Track p self scope e m0 m' h w :=
   ⟨tr.early, tr.pointer, tr.value, fun c hin => (hc c hin).trans (tr.cells c hin),
     fun c hin f hp => (hf c hin f hp).trans (tr.fields c hin f hp)⟩
 
-/-- An eight-byte load the analysis follows. -/
-theorem Track.learn {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : Heap}
-    {w : Nat → Nat} (tr : Track self scope e m0 m h w) (x : Meaning)
-    (hp : ∀ f, x = .pointer f → e.oracle h.site = m0.word (self + BitVec.ofInt 64 f))
-    (hv : ∀ v, x = .value v → e.oracle h.site = v.eval e self m0) :
-    Track self scope e m0 m {h with site := h.site+1, meanings := (h.site, x) :: h.meanings}
-      (fun s => if s = h.site then 8 else w s) := by
-  have base := tr.next 8
+/-- A load of `k` bytes that the analysis follows. -/
+theorem Track.learn {p : Pointer} {self : W} {scope : List Cell} {e : Env} {m0 m : Mem}
+    {h : Heap} {w : Nat → Nat} (tr : Track p self scope e m0 m h w) (x : Meaning) (k : Nat)
+    (hp : ∀ f, x = .pointer f → k = p.bytes ∧
+      e.oracle h.site &&& mask p.bytes = m0.pointer p (self + BitVec.ofInt 64 f))
+    (hv : ∀ v, x = .value v → k = 8 ∧ e.oracle h.site = v.eval p e self m0) :
+    Track p self scope e m0 m {h with site := h.site+1, meanings := (h.site, x) :: h.meanings}
+      (fun s => if s = h.site then k else w s) := by
+  have base := tr.next k
   refine ⟨?_, ?_, ?_, tr.cells, tr.fields⟩
   · intro s y hs
     simp only [List.lookup] at hs
@@ -450,7 +515,7 @@ theorem Track.learn {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : H
       have : s = h.site := by simpa using heq
       subst this
       cases hs
-      exact ⟨by simp, hp f rfl⟩
+      exact ⟨by simp [(hp f rfl).1], (hp f rfl).2⟩
     · exact base.pointer s f hs
   · intro s v hs
     simp only [List.lookup] at hs
@@ -459,16 +524,17 @@ theorem Track.learn {self : W} {scope : List Cell} {e : Env} {m0 m : Mem} {h : H
       have : s = h.site := by simpa using heq
       subst this
       cases hs
-      exact ⟨by simp, hv v rfl⟩
+      exact ⟨by simp [(hv v rfl).1], (hv v rfl).2⟩
     · exact base.value s v hs
 
 theorem rel_holds {sp : Nat} {w : Nat → Nat} {e : Env} {c : Test} (hb : c.bytes = 8) :
     c.holds sp w e = c.rel.holds (c.a.eval sp w e) (c.b.eval sp w e) := by
   rw [Test.holds, hb, test_eight]
 
-theorem join_eval (e : Env) (rcv : W) (m : Mem) (rel : Rel) (a b yv nv : Val) :
-    (if yv == nv then yv else Val.pick rel a b yv nv).eval e rcv m =
-      if rel.holds (a.eval e rcv m) (b.eval e rcv m) then yv.eval e rcv m else nv.eval e rcv m := by
+theorem join_eval (p : Pointer) (e : Env) (rcv : W) (m : Mem) (rel : Rel) (a b yv nv : Val) :
+    (if yv == nv then yv else Val.pick rel a b yv nv).eval p e rcv m =
+      if rel.holds (a.eval p e rcv m) (b.eval p e rcv m) then yv.eval p e rcv m
+      else nv.eval p e rcv m := by
   by_cases heq : (yv == nv) = true
   · have := eq_of_beq heq
     subst this
@@ -478,9 +544,10 @@ theorem join_eval (e : Env) (rcv : W) (m : Mem) (rel : Rel) (a b yv nv : Val) :
     simp only [Bool.false_eq_true, ↓reduceIte, Val.eval]
 
 /-- A method the analysis accepts returns on every run. -/
-theorem update_returns (self : Nat) (calls : List Int) (scope : List Cell) (sp : Nat) (e : Env) :
+theorem update_returns (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell)
+    (sp : Nat) (e : Env) :
     ∀ (t : Tree) (h : Heap) (out : List (Cell × Val)) (site : Nat) (w : Nat → Nat),
-      update self calls scope t h = some out → (t.run sp e site w).2 = .ret := by
+      update p self calls scope t h = some out → (t.run sp e site w).2 = .ret := by
   intro t
   induction t with
   | ret => intros; rfl
@@ -521,13 +588,13 @@ theorem update_returns (self : Nat) (calls : List Int) (scope : List Cell) (sp :
 /-- If the analysis accepts a method, every run of it replayed on a
     memory leaves each record word in scope with the value the
     analysis gives. -/
-theorem update_sound (self : Nat) (calls : List Int) (scope : List Cell) (sp : Nat) (e : Env)
-    (m0 : Mem) (sep : Sep (e.reg self) m0 scope) :
+theorem update_sound (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell)
+    (sp : Nat) (e : Env) (m0 : Mem) (sep : Sep p (e.reg self) m0 scope) :
     ∀ (t : Tree) (h : Heap) (out : List (Cell × Val)) (m : Mem) (w : Nat → Nat),
-      update self calls scope t h = some out → Track (e.reg self) scope e m0 m h w →
-      ∀ m', Replay (Keeps (e.reg self) m0 scope) m (t.run sp e h.site w).1 m' →
-        ∀ c ∈ scope, m'.word (c.addr (e.reg self) m0) =
-          ((out.lookup c).getD (.cell c)).eval e (e.reg self) m0 := by
+      update p self calls scope t h = some out → Track p (e.reg self) scope e m0 m h w →
+      ∀ m', Replay (Keeps p (e.reg self) m0 scope) m (t.run sp e h.site w).1 m' →
+        ∀ c ∈ scope, m'.word (c.addr p (e.reg self) m0) =
+          ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0 := by
   intro t
   induction t with
   | halt => intro h out m w hu; simp [update] at hu
@@ -573,46 +640,51 @@ theorem update_sound (self : Nat) (calls : List Int) (scope : List Cell) (sp : N
         simp only [update] at hu
         split at hu
         · rename_i x hx
-          split at hx
-          · rename_i hb
-            have hb : bytes = 8 := by simpa using hb
-            subst hb
-            rw [mask_eight, mask_eight] at hval
-            refine ih _ out m _ hu (tr.learn x ?_ ?_) m' hrest c hin
-            · intro f hf
-              subst hf
-              simp only [Heap.meaning] at hx
+          refine ih _ out m _ hu (tr.learn x bytes ?_ ?_) m' hrest c hin
+          · intro f hf
+            subst hf
+            simp only [Heap.meaning] at hx
+            split at hx
+            · rename_i k hk
               split at hx
-              · rename_i k hk
-                split at hx
-                · cases hx
+              · split at hx <;> cases hx
+              · split at hx
                 · split at hx
-                  · split at hx
-                    · rename_i hany
-                      cases hx
-                      obtain ⟨d, hd, hdf⟩ := List.any_eq_true.mp hany
-                      have hdf : d.pointer = some f := by simpa using hdf
-                      rw [hval, cell_addr tr hk]
-                      exact tr.fields d hd f hdf
-                    · cases hx
+                  · rename_i hcond
+                    cases hx
+                    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                    obtain ⟨hb, hany⟩ := hcond
+                    subst hb
+                    obtain ⟨d, hd, hdf⟩ := List.any_eq_true.mp hany
+                    have hdf : d.pointer = some f := by simpa using hdf
+                    refine ⟨rfl, ?_⟩
+                    rw [hval, cell_addr tr hk]
+                    exact tr.fields d hd f hdf
                   · cases hx
-              · cases hx
-            · intro v hv
-              subst hv
-              simp only [Heap.meaning] at hx
+                · cases hx
+            · cases hx
+          · intro v hv
+            subst hv
+            simp only [Heap.meaning] at hx
+            split at hx
+            · rename_i k hk
               split at hx
-              · rename_i k hk
+              · rename_i hcon
                 split at hx
-                · rename_i hcon
+                · rename_i hb
+                  have hb : bytes = 8 := by simpa using hb
+                  subst hb
                   cases hx
                   have hkin : k ∈ scope := by simpa using hcon
+                  rw [mask_eight, mask_eight] at hval
+                  refine ⟨rfl, ?_⟩
                   rw [hval, cell_addr tr hk]
                   exact tr.cells k hkin
-                · split at hx
-                  · split at hx <;> cases hx
-                  · cases hx
-              · cases hx
-          · cases hx
+                · cases hx
+              · split at hx
+                · split at hx <;> cases hx
+                · cases hx
+            · cases hx
         · exact ih _ out m _ hu (tr.next bytes) m' hrest c hin
     | store a bytes v =>
       simp only [Tree.run, Event.did, Event.width] at rep
@@ -640,7 +712,7 @@ theorem update_sound (self : Nat) (calls : List Int) (scope : List Cell) (sp : N
                 simp only [Heap.read, List.lookup, hbeq]
                 exact tr.cells d hd
             · intro d hd f hf
-              rw [Mem.word_write_apart _ _ (sep.fields k hkin d hd f hf)]
+              rw [Mem.pointer_write_apart _ _ _ (sep.fields k hkin d hd f hf)]
               exact tr.fields d hd f hf
           · cases hu
         · cases hu
@@ -661,15 +733,15 @@ theorem update_sound (self : Nat) (calls : List Int) (scope : List Cell) (sp : N
     load outside the records and each call returns. The premises are
     separation and that the called routines keep the records. `sp`
     names the stack pointer register. -/
-theorem update_runs {self : Nat} {calls : List Int} {scope : List Cell} {t : Tree}
-    {out : List (Cell × Val)} (hu : update self calls scope t {} = some out) (sp : Nat) (e : Env)
-    (m0 m' : Mem) (sep : Sep (e.reg self) m0 scope)
-    (rep : Replay (Keeps (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m') :
+theorem update_runs {p : Pointer} {self : Nat} {calls : List Int} {scope : List Cell} {t : Tree}
+    {out : List (Cell × Val)} (hu : update p self calls scope t {} = some out) (sp : Nat)
+    (e : Env) (m0 m' : Mem) (sep : Sep p (e.reg self) m0 scope)
+    (rep : Replay (Keeps p (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m') :
     (t.run sp e 0 fun _ => 8).2 = .ret ∧
-    ∀ c ∈ scope, m'.word (c.addr (e.reg self) m0) =
-      ((out.lookup c).getD (.cell c)).eval e (e.reg self) m0 := by
-  refine ⟨update_returns self calls scope sp e t {} out 0 _ hu, ?_⟩
-  refine update_sound self calls scope sp e m0 sep t {} out m0 _ hu ?_ m' rep
+    ∀ c ∈ scope, m'.word (c.addr p (e.reg self) m0) =
+      ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0 := by
+  refine ⟨update_returns p self calls scope sp e t {} out 0 _ hu, ?_⟩
+  refine update_sound p self calls scope sp e m0 sep t {} out m0 _ hu ?_ m' rep
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro s x hs; simp [List.lookup] at hs
   · intro s f hs; simp [List.lookup] at hs
@@ -735,9 +807,9 @@ def collect {α : Type} : List (Option α) → Option (List α)
     | _, _ => none
 
 /-- What a method leaves in each state word, in the order of `scope`. -/
-def program (self : Nat) (calls : List Int) (scope : List Cell) (regs : List Nat) (t : Tree) :
-    Option (List Pos) :=
-  match update self calls scope t {} with
+def program (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell) (regs : List Nat)
+    (t : Tree) : Option (List Pos) :=
+  match update p self calls scope t {} with
   | some out => collect (scope.map fun c => ((out.lookup c).getD (.cell c)).pos scope regs)
   | none => none
 
@@ -746,8 +818,8 @@ def run (d : Nat) (code : Option (List Pos)) (all : List W) : Option (List W) :=
   code.map fun ps => ps.map fun p => p.eval (all.take d) (all.drop d)
 
 /-- The state words of memory `m`, at the addresses memory `m0` gives them. -/
-def state (rcv : W) (m0 m : Mem) (scope : List Cell) : List W :=
-  scope.map fun c => m.word (c.addr rcv m0)
+def state (p : Pointer) (rcv : W) (m0 m : Mem) (scope : List Cell) : List W :=
+  scope.map fun c => m.word (c.addr p rcv m0)
 
 theorem getD_map_place {α β : Type} [DecidableEq α] (f : α → β) (d : β) :
     ∀ (l : List α) (a : α), a ∈ l → (l.map f).getD (place a l) d = f a := by
@@ -766,9 +838,11 @@ theorem getD_map_place {α β : Type} [DecidableEq α] (f : α → β) (d : β) 
       simp only [place, hx, ↓reduceIte, List.map, List.getD_cons_succ]
       exact ih a hin
 
-theorem pos_eval {scope : List Cell} {regs : List Nat} {e : Env} {rcv : W} {m : Mem} :
+theorem pos_eval {q : Pointer} {scope : List Cell} {regs : List Nat} {e : Env} {rcv : W}
+    {m : Mem} :
     ∀ {v : Val} {p : Pos}, v.pos scope regs = some p →
-      p.eval (scope.map fun c => m.word (c.addr rcv m)) (regs.map e.reg) = v.eval e rcv m := by
+      p.eval (scope.map fun c => m.word (c.addr q rcv m)) (regs.map e.reg) =
+        v.eval q e rcv m := by
   intro v
   induction v with
   | cell c =>
@@ -852,13 +926,13 @@ theorem collect_map {α β γ : Type} (f : α → Option β) (g : β → γ) (k 
     it started with, returns and leaves the state words as the program
     gives them from the state words at entry and the arguments. The
     premises are those of `update_runs`. -/
-theorem program_runs {self : Nat} {calls : List Int} {scope : List Cell} {regs : List Nat}
-    {t : Tree} {ys : List W} (sp : Nat) (e : Env) (m0 m' : Mem)
-    (sep : Sep (e.reg self) m0 scope)
-    (rep : Replay (Keeps (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m')
-    (h : run scope.length (program self calls scope regs t)
-      (state (e.reg self) m0 m0 scope ++ regs.map e.reg) = some ys) :
-    (t.run sp e 0 fun _ => 8).2 = .ret ∧ state (e.reg self) m0 m' scope = ys := by
+theorem program_runs {p : Pointer} {self : Nat} {calls : List Int} {scope : List Cell}
+    {regs : List Nat} {t : Tree} {ys : List W} (sp : Nat) (e : Env) (m0 m' : Mem)
+    (sep : Sep p (e.reg self) m0 scope)
+    (rep : Replay (Keeps p (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m')
+    (h : run scope.length (program p self calls scope regs t)
+      (state p (e.reg self) m0 m0 scope ++ regs.map e.reg) = some ys) :
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧ state p (e.reg self) m0 m' scope = ys := by
   simp only [run, program] at h
   split at h
   · rename_i out hu
@@ -870,18 +944,18 @@ theorem program_runs {self : Nat} {calls : List Int} {scope : List Cell} {regs :
       rw [hc] at h
       simp only [Option.map_some, Option.some.injEq] at h
       subst h
-      have hlen : (state (e.reg self) m0 m0 scope).length = scope.length := by simp [state]
-      have htake : (state (e.reg self) m0 m0 scope ++ regs.map e.reg).take scope.length =
-          state (e.reg self) m0 m0 scope := by
+      have hlen : (state p (e.reg self) m0 m0 scope).length = scope.length := by simp [state]
+      have htake : (state p (e.reg self) m0 m0 scope ++ regs.map e.reg).take scope.length =
+          state p (e.reg self) m0 m0 scope := by
         rw [← hlen]; exact List.take_left
-      have hdrop : (state (e.reg self) m0 m0 scope ++ regs.map e.reg).drop scope.length =
+      have hdrop : (state p (e.reg self) m0 m0 scope ++ regs.map e.reg).drop scope.length =
           regs.map e.reg := by
         rw [← hlen]; exact List.drop_left
       rw [htake, hdrop]
       have hm := collect_map (fun c => ((out.lookup c).getD (.cell c)).pos scope regs)
-        (fun p => p.eval (state (e.reg self) m0 m0 scope) (regs.map e.reg))
-        (fun c => ((out.lookup c).getD (.cell c)).eval e (e.reg self) m0)
-        (fun c p hp => pos_eval hp) scope ps hc
+        (fun q => q.eval (state p (e.reg self) m0 m0 scope) (regs.map e.reg))
+        (fun c => ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0)
+        (fun c q hq => pos_eval hq) scope ps hc
       rw [hm]
       exact List.map_congr_left fun c hin => hcells c hin
   · cases h
@@ -897,27 +971,27 @@ state words at entry followed by the arguments, and it is the same for
 every artifact built from that source.
 
 What the statement does depend on is the representation, which is part
-of it: `scope` says where each state word is and `regs` where each
-argument arrives. `program` is one way to meet the obligation, and
+of it: `p` says how wide the receiver's pointers are, `scope` where
+each state word is and `regs` where each argument arrives. `program` is one way to meet the obligation, and
 `realizes_of_program` is the step from one to the other. -/
 
 /-- On every run replayed on the memory it started with, under
     separation and the called routines' contract, the method returns
     and leaves the state words as `f` gives them. -/
-def Realizes (self sp : Nat) (scope : List Cell) (regs : List Nat) (t : Tree)
+def Realizes (p : Pointer) (self sp : Nat) (scope : List Cell) (regs : List Nat) (t : Tree)
     (f : List W → List W) : Prop :=
-  ∀ (e : Env) (m0 m' : Mem), Sep (e.reg self) m0 scope →
-    Replay (Keeps (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m' →
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Replay (Keeps p (e.reg self) m0 scope) m0 (t.run sp e 0 fun _ => 8).1 m' →
     (t.run sp e 0 fun _ => 8).2 = .ret ∧
-    state (e.reg self) m0 m' scope = f (state (e.reg self) m0 m0 scope ++ regs.map e.reg)
+    state p (e.reg self) m0 m' scope = f (state p (e.reg self) m0 m0 scope ++ regs.map e.reg)
 
-theorem realizes_of_program {self : Nat} {calls : List Int} {scope : List Cell}
+theorem realizes_of_program {p : Pointer} {self : Nat} {calls : List Int} {scope : List Cell}
     {regs : List Nat} {t : Tree} {f : List W → List W} (sp : Nat)
     (h : ∀ (e : Env) (m0 : Mem),
-      run scope.length (program self calls scope regs t)
-          (state (e.reg self) m0 m0 scope ++ regs.map e.reg) =
-        some (f (state (e.reg self) m0 m0 scope ++ regs.map e.reg))) :
-    Realizes self sp scope regs t f :=
+      run scope.length (program p self calls scope regs t)
+          (state p (e.reg self) m0 m0 scope ++ regs.map e.reg) =
+        some (f (state p (e.reg self) m0 m0 scope ++ regs.map e.reg))) :
+    Realizes p self sp scope regs t f :=
   fun e m0 m' sep rep => program_runs sp e m0 m' sep rep (h e m0)
 
 end HaleTrace

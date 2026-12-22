@@ -134,7 +134,9 @@ pub(super) fn emit(
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
     // The decoder, the register the receiver arrives in, the stack
-    // pointer's number and the registers the arguments arrive in.
+    // pointer's number and the registers the arguments arrive in. Both
+    // targets have eight-byte pointers, which is the `.eight` below. The
+    // proof itself also takes four-byte ones.
     let (decode, receiver, stack, registers): (&str, u32, u32, &[u32]) =
         match (target.arch, target.os) {
             (TargetArch::X86_64, TargetOs::Linux) => ("decodeSysV", 7, 4, &[6, 2, 1, 8, 9]),
@@ -200,7 +202,7 @@ def scope_l{l} : List HaleTrace.Cell := {}",
 def method_{k} : List Nat := {}
 def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ method_{k}
 def code_{k} : Option (List HaleTrace.Pos) :=
-  HaleTrace.program {receiver} {calls} scope_l{l} {regs} tree_{k}
+  HaleTrace.program .eight {receiver} {calls} scope_l{l} {regs} tree_{k}
 
 /-- The projected transition of `{symbol}`: the state words after it,
     from the state words at entry followed by the arguments. It comes
@@ -226,7 +228,7 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
     receiver's pointers to them share no byte, and the called routines
     leave them unchanged. The statement names no instruction. -/
 theorem commit_{k} :
-    HaleTrace.Realizes {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+    HaleTrace.Realizes .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
   HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}",
             lean_list(w.bytes),
             w.address,
@@ -235,7 +237,7 @@ theorem commit_{k} :
         targets.insert(PANIC.to_owned(), panic);
         entries.push(json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
-            "fields":s.fields,"cells":places,"registers":&registers[..arity],
+            "fields":s.fields,"cells":places,"pointer_bytes":8,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
             "address":w.address,"offset":w.offset,"window":w.bytes.len(),

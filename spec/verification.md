@@ -3748,9 +3748,10 @@ and the method's arguments:
 
 * An eight-byte load of a state word of the receiver itself is that
   word's current value, which is the stored value after a store.
-* An eight-byte load of one of the receiver's record pointers is that
+* A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value in the same way.
+  current value in the same way. A pointer is eight bytes on both
+  targets that are read today.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
 * A store has to be a whole word, of a followed value, to a state
@@ -3816,11 +3817,23 @@ one that loads, adds and stores, and a build for another processor
 each meet the same statement or are refused. `update` and `program`
 are one way to meet it.
 
-The representation is part of the statement: `cells`, and `registers`,
-where the arguments arrive. Today the compiler supplies both from its
-own layout and calling convention, and they are trusted. An artifact
-that keeps its records elsewhere would need its own, and nothing reads
-one from an artifact yet.
+The representation is part of the statement: the width of a pointer,
+`cells`, and `registers`, where the arguments arrive. Today the
+compiler supplies all three from its own layout and calling
+convention, and they are trusted. An artifact that keeps its records
+elsewhere would need its own, and nothing reads one from an artifact
+yet.
+
+The width of a pointer is the first argument of `Realizes`, and of
+`update`, `program`, `Sep` and `Keeps`: `.eight`, or `.four` for a
+target whose addresses are 32 bits. A state word is eight bytes at
+either width. A record's address is the pointer's bytes read as an
+unsigned number, a load is a pointer load only when it reads exactly
+those bytes, and separation is stated over them: a state word may
+begin where a four-byte pointer ends. The entry gives the width as
+`pointer_bytes`. Both native targets use `.eight`. The four-byte case
+is proved and exercised on trees written by hand, and no reader
+produces one from a linked file yet.
 
 The package then proves, for each method:
 
