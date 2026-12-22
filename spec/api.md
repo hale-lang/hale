@@ -402,7 +402,8 @@ site**; it pairs one surface with one transport instance:
   policy for a request (§ The request lifecycle); a serve site that
   omits them is refused, as a topic binding without its bound is;
 - `receivers:` binds every locus type the surface's rows name to one
-  instance. The bound instance is the destination: its pool is the
+  instance, or, over `intra_process::Rpc` alone, to a list of them
+  (§ The in-process transport, several receivers of one type). The bound instance is the destination: its pool is the
   dispatch pool and its lifetime bounds the exposure. When the holder
   holds exactly one instance of a type, its binding may be elided and is
   inferred (both of `admin`'s above); two instances and no binding is an
@@ -974,14 +975,93 @@ caller's coroutine, and a handler that parks parks that coroutine. A call
 to a receiver on the exposure's own thread is never queued behind one, so
 on a thread that stops, nothing such a call needs is ever left unrun.
 
+**Several receivers of one type.** `receivers: { Conn: [self.a, self.b,
+self.c] }` binds a list, over this transport alone ("serve of \`Conns\` as
+\`conns\`: \`receivers:\` binds a list of \`Conn\`, and only an exposure
+over \`intra_process::Rpc\` hands calls to a list; bind one instance").
+Each is a param of the holder built by a literal and declared before the
+exposure, as one bound alone is, and listed once. The oldest queued call goes
+to the first receiver in the list with no call handed over, so calls start in
+the order accepted, as many run at once as there are receivers, and they may
+finish in any order. A call stays with the receiver that started it, so a
+transaction that is one call runs on one connection. On one `async_io` pool
+this is a connection pool: each receiver parks on its own socket, and one
+thread serves them all.
+
+```hale,fragment
+main locus App {
+    params {
+        a: Conn = Conn { url: "…" };
+        b: Conn = Conn { url: "…" };
+        api: api::Exposure = api::serve(ConnApi, intra_process::Rpc { }, as: "db", receivers: { Conn: [self.a, self.b] }, bound: 64, on_full: wait);
+    }
+    placement {
+        a: cooperative(pool = db) where async_io;
+        b: cooperative(pool = db) where async_io;
+    }
+}
+```
+
+The receivers of a list are interchangeable, so a queued call is accepted by
+the list and not by one of them: its generation is bound when it is handed
+over, to the incarnation that takes it, and not at admission. A receiver that
+fails or drains takes nothing more and is passed over until its next
+incarnation announces itself, which then takes calls like the others. The
+call it was running is answered as any is. When the last one up goes, every
+queued call is refused `unavailable`. For a list of one this is § Receiver
+failure and generations to the letter: a call accepted under one generation
+never runs under the next. Each receiver takes a slot of the exposure, so a
+list counts toward its 100.
+
 **The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
 the `as:` of an exposure the program serves over `intra_process::Rpc`, a
-literal, and `timeout` a `Duration`, none when it is left out. A client of
+literal, or an address (below), and `timeout` a `Duration`, none when it is
+left out. A client of
 an exposure the program does not serve so is refused: "client of
 \`DatabaseApi\`: no exposure \`dbb\` serves it over \`intra_process::Rpc\` in
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
 
+**Which exposure: an address.** A client may be handed the exposure it
+asks instead of naming it: `exposure: self.at`, where `at` is an
+`api::Address` (`std::api::Address`) param of the locus that holds the
+client.
+
+```hale,fragment
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: self.at });
+    }
+}
+locus Front { params { at: api::Address = api::Address { }; } … Request { at: self.at } … }
+
+main locus App {
+    params {
+        live_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "live", …);
+        admin_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "admin", …);
+        front: Front = Front { at: self.live_api };
+    }
+}
+```
+
+An address is written from an exposure param, the holder's own or one
+reached through its children (`self.live.api`), and says which one, nothing
+more: it has no methods, so it is a value any thread may hold, where the
+exposure itself is a locus and is not (F.31). An exposure written where an
+address is taken is its address, `std::api::Address { name: "live" }`. It is
+given in a literal and passed on in literals, and the check follows those
+literals to the exposures it may be, as it follows an instance to its
+placement. A client that may reach several exposures is checked against
+each, as an edge and in the order of what calls hold. One the check cannot
+follow is refused: "client \`db\`: \`Asker.at\` is given an address the
+check cannot follow (it is read from a value, or chosen as the program
+runs); give it an exposure, or an address param, in the literal", and so is
+one no literal gives an exposure ("… is given no exposure: no literal that
+builds \`Request\` names one"). An empty `api::Address { }`, a param's
+placeholder default, names nothing, and a literal that leaves the address
+out gives its default. An address param is not written after its literal
+gives it (nor its `name`): the check follows it from that literal.
 **A holder is built once.** A client finds its exposure by the name its
 serve site writes, so an in-process exposure's holder is built once: two
 instances would be two exposures of one name, each taking the other's calls.
@@ -4411,8 +4491,8 @@ values).
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): an `api::Address` a client is handed in place of a name, and
-  a list of receivers of one type.
+  PR #2536): a holder held more than once (its exposures named by their
+  paths, `live.api`).
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

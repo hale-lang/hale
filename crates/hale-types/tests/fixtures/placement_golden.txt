@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#a881197a
+== crates/hale-stdlib/hl/api_rpc.hl#af85bcfa
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -1549,6 +1549,14 @@ dynamic	__StdIoTcpStream	on pool:__api_grpc|pool:__api_http|pool:__api_unix
 
 == crates/hale-codegen/tests/api_exposure_param.rs#6dac29a7
 root	App
+hole	the entry	entry decides nothing (`server`)
+row	App@literal1	App	main	default
+
+== crates/hale-codegen/tests/api_exposure_param.rs#96d53adb
+
+== crates/hale-codegen/tests/api_exposure_param.rs#02d3e905
+root	App
+hole	the entry	entry decides nothing (`asker`)
 hole	the entry	entry decides nothing (`server`)
 row	App@literal1	App	main	default
 
@@ -8693,54 +8701,26 @@ row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 
-== tests/hale/api/intra_process_burst_fds_test.hl
+== tests/hale/api/intra_process_address_test.hl
 root	App
 domain	pool:db	async_io
 domain	pool:edge	async_io
 row	App@literal1	App	main	default
-row	App@literal1.store	Store	pool:db	entry	off owner
-shared	App@literal1.a0	Asker #43ea0aa1
-shared	App@literal1.a1	Asker #43ea0aa1
-shared	App@literal1.a10	Asker #43ea0aa1
-shared	App@literal1.a11	Asker #43ea0aa1
-shared	App@literal1.a12	Asker #43ea0aa1
-shared	App@literal1.a13	Asker #43ea0aa1
-shared	App@literal1.a14	Asker #43ea0aa1
-shared	App@literal1.a15	Asker #43ea0aa1
-shared	App@literal1.a16	Asker #43ea0aa1
-shared	App@literal1.a17	Asker #43ea0aa1
-shared	App@literal1.a18	Asker #43ea0aa1
-shared	App@literal1.a19	Asker #43ea0aa1
-shared	App@literal1.a2	Asker #43ea0aa1
-shared	App@literal1.a20	Asker #43ea0aa1
-shared	App@literal1.a21	Asker #43ea0aa1
-shared	App@literal1.a22	Asker #43ea0aa1
-shared	App@literal1.a23	Asker #43ea0aa1
-shared	App@literal1.a24	Asker #43ea0aa1
-shared	App@literal1.a25	Asker #43ea0aa1
-shared	App@literal1.a26	Asker #43ea0aa1
-shared	App@literal1.a27	Asker #43ea0aa1
-shared	App@literal1.a28	Asker #43ea0aa1
-shared	App@literal1.a29	Asker #43ea0aa1
-shared	App@literal1.a3	Asker #43ea0aa1
-shared	App@literal1.a30	Asker #43ea0aa1
-shared	App@literal1.a31	Asker #43ea0aa1
-shared	App@literal1.a32	Asker #43ea0aa1
-shared	App@literal1.a33	Asker #43ea0aa1
-shared	App@literal1.a34	Asker #43ea0aa1
-shared	App@literal1.a35	Asker #43ea0aa1
-shared	App@literal1.a36	Asker #43ea0aa1
-shared	App@literal1.a37	Asker #43ea0aa1
-shared	App@literal1.a38	Asker #43ea0aa1
-shared	App@literal1.a39	Asker #43ea0aa1
-shared	App@literal1.a4	Asker #43ea0aa1
-shared	App@literal1.a5	Asker #43ea0aa1
-shared	App@literal1.a6	Asker #43ea0aa1
-shared	App@literal1.a7	Asker #43ea0aa1
-shared	App@literal1.a8	Asker #43ea0aa1
-shared	App@literal1.a9	Asker #43ea0aa1
-shared	App@literal1.api	__StdApiExposure #f57eacac
-shared	App@literal1.ask	__ApiClient_Stored #389c4415
+row	App@literal1.a	Front	pool:edge	entry	off owner
+row	App@literal1.admin	Store	pool:db	entry	off owner
+row	App@literal1.b	Front	pool:edge	entry	off owner
+row	App@literal1.live	Store	pool:db	entry	off owner
+dynamic	Request	on pool:edge	in the seed
+-- App@literal1.admin_api	__StdApiExposure
+row	~	__StdApiExposure	pool:db	entry	off owner
+row	~.bearer	__StdApiNoBearer	pool:db	inherited
+row	~.entries	__StdApiRpcEntries	pool:db	inherited
+row	~.expiring	__StdApiNoExpiry	pool:db	inherited
+row	~.revised	__StdApiNoRevision	pool:db	inherited
+row	~.roles	__StdApiNoRoles	pool:db	inherited
+row	~.rows	__RpcSurface_2	pool:db	inherited
+row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
+shared	App@literal1.live_api	__StdApiExposure #f57eacac
 
 == tests/hale/api/intra_process_deadline_test.hl
 root	App
@@ -8827,6 +8807,31 @@ row	~.__transport	__StdApiIntraClient	main	inherited
 row	~	Front	main	default
 row	~.inner	__ApiClient_Stored	main	inherited
 row	~.inner.__transport	__StdApiIntraClient	main	inherited
+
+== tests/hale/api/intra_process_list_failure_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+-- App@literal1.ask	__ApiClient_Conns
+row	~	__ApiClient_Conns	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.server	Server
+row	~	Server	pool:db	entry	off owner
+row	~.a	Conn	pool:db	inherited
+row	~.b	Conn	pool:db	inherited
+
+== tests/hale/api/intra_process_list_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.a	Conn	pool:db	entry	off owner
+row	App@literal1.b	Conn	pool:db	entry	off owner
+row	App@literal1.c	Conn	pool:db	entry	off owner
+shared	App@literal1.api	__StdApiExposure #f57eacac
+shared	App@literal1.x	Asker #92dad0c7
+shared	App@literal1.y	Asker #92dad0c7
+shared	App@literal1.z	Asker #92dad0c7
 
 == tests/hale/api/intra_process_placed_test.hl
 root	App
@@ -19579,6 +19584,11 @@ row	~.journal.record.rows	__lib_dna__core___journal__EventRows	main	inherited
 == shared Asker #43ea0aa1
 row	~	Asker	pool:edge	entry	off owner
 row	~.db	__ApiClient_Stored	pool:edge	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
+
+== shared Asker #92dad0c7
+row	~	Asker	pool:edge	entry	off owner
+row	~.db	__ApiClient_Conns	pool:edge	inherited
 row	~.db.__transport	__StdApiIntraClient	pool:edge	inherited
 
 == shared Asker #f31c8cbb

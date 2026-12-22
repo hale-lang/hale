@@ -220,6 +220,10 @@ interface __StdApiSurface {
     // is admitted whatever else the surface has gained
     fn member_digest(i: Int) -> String;
     fn receiver(i: Int) -> Int;
+    // GH #2534: a list of receivers of one type is a group of slots from
+    // its first; `group` is a slot's first, `width` a first's count
+    fn group(slot: Int) -> Int;
+    fn width(slot: Int) -> Int;
     fn check(i: Int, body: String) -> String;
     fn grants(role: String) -> String;
     // The static parts of a description (spec/api.md § The description),
@@ -429,6 +433,29 @@ fn __api_rpc_entry_gen(e: __StdApiRpcEntry, g: Int) -> __StdApiRpcEntry {
     };
 }
 
+// GH #2534: a call of a list's, handed to the receiver in `slot` under
+// its generation `g`: a list binds the generation at the hand-over
+fn __api_rpc_entry_handed(e: __StdApiRpcEntry, slot: Int, g: Int) -> __StdApiRpcEntry {
+    return __StdApiRpcEntry {
+        rid: e.rid,
+        state: 2,
+        slot: slot,
+        member: e.member,
+        gen: g,
+        correlation: e.correlation,
+        lost: e.lost,
+        body: e.body,
+        caller_mode: e.caller_mode,
+        caller_name: e.caller_name,
+        caller_uid: e.caller_uid,
+        caller_gid: e.caller_gid,
+        caller_pid: e.caller_pid,
+        caller_groups: e.caller_groups,
+        caller_via: e.caller_via,
+        role: e.role,
+    };
+}
+
 fn __api_rpc_entry_lost(e: __StdApiRpcEntry) -> __StdApiRpcEntry {
     return __StdApiRpcEntry {
         rid: e.rid,
@@ -614,6 +641,8 @@ locus __StdApiNoSurface {
     fn requires(i: Int) -> String { return ""; }
     fn member_digest(i: Int) -> String { return ""; }
     fn receiver(i: Int) -> Int { return 0; }
+    fn group(slot: Int) -> Int { return slot; }
+    fn width(slot: Int) -> Int { return 1; }
     fn check(i: Int, body: String) -> String { return ""; }
     fn grants(role: String) -> String { return role; }
     fn member_doc(i: Int) -> String { return ""; }
@@ -688,6 +717,12 @@ locus __StdApiExposure {
         slot_gen: [Int; 100] = [0; 100];
         slot_busy: [Int; 100] = [0; 100];
         hello_sent: [Int; 100] = [0; 100];
+        // GH #2534: a list of receivers of one type is a group of slots,
+        // read off the rows once at birth (a call of the rows is a method
+        // of another locus, which a path the exposure's stop reaches may not
+        // make from another pool): each slot's first, each first's count
+        slot_base: [Int; 100] = [0; 100];
+        slot_width: [Int; 100] = [0; 100];
         probe_ok: Bool = true;
         // how long a shutdown waits for the calls executing: stop() waits
         // for them (a handler may take a while); a teardown, which may be
@@ -705,6 +740,12 @@ locus __StdApiExposure {
     birth() {
         self.via = self.transport.attach(self.id);
         let n = self.rows.slots();
+        let mut g = 0;
+        while g < n {
+            self.slot_base[g] = self.rows.group(g);
+            self.slot_width[g] = self.rows.width(g);
+            g = g + 1;
+        }
         let mut s = 0;
         while s < n {
             self.hello(s);
@@ -1046,7 +1087,7 @@ locus __StdApiExposure {
             return;
         }
         let slot = self.rows.receiver(m);
-        if !self.ready_slot(slot) {
+        if !self.ready_group(slot) {
             self.refuse(
                 i.correlation,
                 rid,
@@ -1169,7 +1210,7 @@ locus __StdApiExposure {
                     "the exposure is stopping; the call did not run",
                     "",
                 );
-            } else if !self.ready_slot(e.slot) {
+            } else if !self.ready_group(e.slot) {
                 self.refuse(
                     e.correlation,
                     e.rid,
@@ -1232,6 +1273,24 @@ locus __StdApiExposure {
         self.hello_sent[slot] = 1;
         return true;
     }
+    /// Whether a call can go to the receivers of the group at `base`: one
+    /// of a list that is not known gone takes it, and only a list whose
+    /// every receiver went is asked again, as one receiver is.
+    fn ready_group(base: Int) -> Bool {
+        let w = self.slot_width[base];
+        if w <= 1 { return self.ready_slot(base); }
+        let mut s = base;
+        while s < base + w {
+            if self.slot_state[s] != 2 { return true; }
+            s = s + 1;
+        }
+        s = base;
+        while s < base + w {
+            if self.ready_slot(s) { return true; }
+            s = s + 1;
+        }
+        return false;
+    }
     fn unavailable(k: Int) {
         let e = self.entries.get(k) or __StdApiRpcEntry { };
         self.finish(
@@ -1258,6 +1317,11 @@ locus __StdApiExposure {
     }
     fn gone(slot: Int) {
         self.slot_state[slot] = 2;
+        if self.slot_width[self.slot_base[slot]] > 1 {
+            // one of a list: the others take what is queued
+            self.pump(slot);
+            return;
+        }
         self.settle_slot(slot, 1);
     }
     // Hand the oldest queued call of `slot` to its receiver, if the
@@ -1265,6 +1329,11 @@ locus __StdApiExposure {
     // the drain reaches it (a signal, or its tree's teardown), nothing new
     // is handed over, and its shutdown refuses what is still queued.
     fn pump(slot: Int) {
+        let base = self.slot_base[slot];
+        if self.slot_width[base] > 1 {
+            self.pump_group(base);
+            return;
+        }
         if self.slot_busy[slot] != 0 || self.draining { return; }
         let n = self.entries.len();
         let mut best = -1;
@@ -1311,12 +1380,77 @@ locus __StdApiExposure {
             corr: if self.via == "intra_process" { e.correlation } else { 0 },
         } or self.gone_dispatch(slot);
     }
+    // GH #2534: a list of receivers of one type. The oldest call the list
+    // holds queued goes to the first receiver of the list with no call
+    // handed over, under that receiver's generation, so calls start in the
+    // order accepted and as many run at once as there are receivers. One
+    // that went is passed over until its next incarnation announces itself;
+    // when every one has gone, what is queued did not run.
+    fn pump_group(base: Int) {
+        if self.draining { return; }
+        let w = self.slot_width[base];
+        let mut more = true;
+        while more {
+            more = false;
+            let n = self.entries.len();
+            let mut best = -1;
+            let mut best_rid = 0;
+            let mut k = 0;
+            while k < n {
+                let e = self.entries.get(k) or __StdApiRpcEntry { };
+                if e.state == 1 && e.slot == base && (best < 0 || e.rid < best_rid) {
+                    best = k;
+                    best_rid = e.rid;
+                }
+                k = k + 1;
+            }
+            if best < 0 { return; }
+            let mut free = -1;
+            let mut down = 0;
+            let mut s = base;
+            while s < base + w {
+                if self.slot_state[s] == 2 {
+                    down = down + 1;
+                } else if self.slot_state[s] == 0 {
+                    if self.hello_sent[s] == 0 { self.hello(s); }
+                } else if free < 0 && self.slot_busy[s] == 0 {
+                    free = s;
+                }
+                s = s + 1;
+            }
+            if free < 0 {
+                if down == w { self.settle_slot(base, 1); }
+                return;
+            }
+            let e = self.entries.get(best) or __StdApiRpcEntry { };
+            let g = self.slot_gen[free];
+            self.entries.set(best, __api_rpc_entry_handed(e, free, g)) or discard;
+            self.slot_busy[free] = e.rid;
+            __ApiRpcCallT <- __StdApiRpcCall {
+                key: self.key_of(free),
+                exposure: self.id,
+                exposure_name: self.name,
+                member: e.member,
+                rid: e.rid,
+                stamp: self.slot_stamp[free],
+                generation: g,
+                via: self.via,
+                body: e.body,
+                caller: __api_rpc_entry_caller(e),
+                role: e.role,
+                corr: if self.via == "intra_process" { e.correlation } else { 0 },
+            } or self.gone_dispatch(free);
+            more = true;
+        }
+    }
     // The bus found no subscriber to hand the call to: the receiver is
     // draining or gone. The call, and every call queued behind it, did not run.
     fn gone_dispatch(slot: Int) {
         self.slot_busy[slot] = 0;
         self.slot_state[slot] = 2;
         self.settle_slot(slot, 2);
+        // one of a list: the others take what is queued (the caller loops)
+        if self.slot_width[self.slot_base[slot]] > 1 { return; }
         self.settle_slot(slot, 1);
     }
     fn on_event(ev: __StdApiRpcEvent) {
@@ -1390,6 +1524,11 @@ locus __StdApiExposure {
             }
             self.slot_state[ev.slot] = 2;
             self.settle_slot(ev.slot, 2);
+            if self.slot_width[self.slot_base[ev.slot]] > 1 {
+                // one of a list: the others take what is queued
+                self.pump(ev.slot);
+                return;
+            }
             self.settle_slot(ev.slot, 1);
             // (A call that started keeps its place: a violating handler's
             // owner may dissolve the receiver before the thunk answers.)

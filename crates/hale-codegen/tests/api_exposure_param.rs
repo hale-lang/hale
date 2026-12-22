@@ -508,3 +508,62 @@ fn an_unplaced_server_whose_run_returns_is_served_with_its_own_address() {
     assert!(done.status.success(), "{:?}\n{}", done.status, done.stderr);
     assert!(done.stdout.contains("server started"), "{}", done.stdout);
 }
+
+/// GH #2534 (#2582 review): a list of receivers in a server another seed
+/// declares. The key keeps its author's spelling while the row type is
+/// mangled, so the binding is read by the listed receivers' type; the
+/// library's asker is answered by the list.
+const LIST_LIB: &str = r#"
+type Req { n: Int; }
+type Res { n: Int; }
+locus Worker {
+    params { base: Int = 300; }
+    fn ask(r: Req) -> Res { return Res { n: self.base + r.n }; }
+}
+api Pooled { rpc Worker::ask; }
+locus Server {
+    params {
+        worker: Worker = Worker { };
+        spare: Worker = Worker { base: 300 };
+        api: api::Exposure = api::serve(Pooled, intra_process::Rpc { }, as: "pool", receivers: { Worker: [self.worker, self.spare] }, bound: 8, on_full: wait);
+    }
+}
+locus Asker {
+    params { db: api::Client = api::client(Pooled, intra_process::Client { exposure: "pool", timeout: 5s }); }
+    run() {
+        match self.db.worker_ask(Req { n: 4 }) {
+            PooledWorkerAskOutcome::Result(r) -> println("answered " + to_string(r.n)),
+            _ -> println("not answered"),
+        }
+    }
+}
+"#;
+
+const USES_LIST_LIB: &str = r#"
+import "../lib" as lib;
+main locus App {
+    params { server: lib::Server = lib::Server { }; asker: lib::Asker = lib::Asker { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+    }
+    run() { std::time::sleep(500ms); }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn an_imported_server_binds_a_list_of_receivers() {
+    let dir = harness::unique_dir("api_exposure_imported_list");
+    std::fs::create_dir_all(dir.join("app")).expect("the app dir");
+    std::fs::create_dir_all(dir.join("lib")).expect("the lib dir");
+    std::fs::write(dir.join("lib/server.hl"), LIST_LIB).expect("write the library");
+    let entry = dir.join("app/main.hl");
+    std::fs::write(&entry, USES_LIST_LIB).expect("write the app");
+    let bin = harness::unique_bin("api_exposure_imported_list");
+    build_opts::build_seed_dir(&entry, &bin, &build_opts::options()).expect("a list in an imported server builds");
+    let out = std::process::Command::new(&bin).output().expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("answered 304"), "{stdout}");
+}
