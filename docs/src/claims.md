@@ -320,6 +320,13 @@ A `group` names a set of declared program elements (loci, free functions, and im
 | `std::m::*` | Every locus and free function in the Hale-source stdlib module `std::m` (e.g., `std::log::*`), including those of a stdlib file appended only to a program that uses it (`std::io::tcp::Listener`, `std::http::BodyReader`). Native-lowered stdlib modules (`std::math`) are rejected. Allowed only as a `forbid reaches` target or `avoiding` gate. |
 | `program` *(built-in)* | Implicitly available in every claim without declaration: includes every locus and free function in the closing entrypoint's own seed (excluding imports). Redeclaring `group program` is an error. |
 
+In `group checks = { scale };`, declare `scale` in the same seed
+as `checks`, or import its seed and write `alias::scale`. A caller's
+function named `scale` cannot fill a missing member. This also
+applies to a policy seed's own groups. To let the adopter choose the
+members, leave the group undeclared in the policy and refer to it
+from the constitution.
+
 ### Set Differences (`except`)
 
 ```hale,fragment
