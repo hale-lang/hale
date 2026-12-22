@@ -29,6 +29,7 @@ crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_noth
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	apart	forbid reaches(stores, workers) via { calls }	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	one_writer	count publishers(topic Readings) <= 1	Holds	None
+crates/hale-cli/tests/fixtures/weighted/main.hl	signed_dose	require refines(all readings, balance)	Holds	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	host_clean	forbid builds(host_fetch, Reader { bearer })	Holds	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_builds_no_host_reader	forbid builds(imported_fetch, Reader { bearer })	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_clean	forbid builds(imported_fetch, app::Reader { bearer })	Invalid	None
