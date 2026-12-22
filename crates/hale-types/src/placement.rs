@@ -509,6 +509,10 @@ pub struct DynamicSite {
     /// the literal of the template's holder answers for
     /// (`builds_subscriber`), or never.
     pub unknown_by_value: bool,
+    /// GH #2534: the loci the literal's construction template builds (the
+    /// params defaults it does not override, transitively, a composite
+    /// default's literals included), by their declared names.
+    pub template: Vec<String>,
 }
 
 /// Where a hole sits.
@@ -2346,6 +2350,8 @@ impl<'d, 'a> Builder<'d, 'a> {
                 let mut built = Vec::new();
                 template(l, &defaults_of, &mut built);
                 let builds_subscriber = literal_builds(l, &built);
+                let template_names: Vec<String> =
+                    built.iter().filter_map(|d| scopes.decl_entry(self.decls, *d).map(|e| e.decl.name.name.clone())).collect();
                 self.table.dynamic.push(DynamicSite {
                     literal: l.site,
                     realizes,
@@ -2354,6 +2360,7 @@ impl<'d, 'a> Builder<'d, 'a> {
                     bound: scopes.bound(s, l.in_loop),
                     builds_subscriber,
                     unknown_by_value,
+                    template: template_names,
                 });
             }
         }
