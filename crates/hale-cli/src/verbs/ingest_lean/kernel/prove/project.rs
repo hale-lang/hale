@@ -157,9 +157,9 @@ impl<'a> Projection<'a> {
 
     fn prop(&mut self, o: usize) -> Option<Proposition> {
         self.visit()?;
-        let previous=self.at.replace(("proposition",o));
-        let result=self.proposition_at(o)?;
-        self.at=previous;
+        let previous = self.at.replace(("proposition", o));
+        let result = self.proposition_at(o)?;
+        self.at = previous;
         Some(result)
     }
 
@@ -201,9 +201,9 @@ impl<'a> Projection<'a> {
         self.visit()?;
         // A successful operand returns to the enclosing occurrence.
         // A refusal propagates before restoring, retaining its own head.
-        let previous=self.at.replace(("term",o));
-        let result=self.term_at(o,sort)?;
-        self.at=previous;
+        let previous = self.at.replace(("term", o));
+        let result = self.term_at(o, sort)?;
+        self.at = previous;
         Some(result)
     }
 
