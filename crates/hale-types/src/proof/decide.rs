@@ -122,7 +122,13 @@ fn same(a: &Term, b: &Term, n: usize) -> bool {
 
 // Only transfer a signed order through addition when both endpoints
 // are representable. With no such bounds, keep wrapping arithmetic.
-fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool {
+fn offset_order(
+    op: Compare,
+    a: &Term,
+    b: &Term,
+    facts: &[(Goal, bool)],
+    limits: &mut Vec<ProofBudget>,
+) -> bool {
     fn shift(t: &Term) -> (&Term, i64) {
         if let Term::Add(x, y) = t {
             if let Term::Lit(k) = y.as_ref() {
@@ -182,7 +188,7 @@ fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool
         Compare::Gt if i > j => Some(Compare::Ge),
         _ => None,
     };
-    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts)) {
+    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts, limits)) {
         return true;
     }
     match op {
@@ -248,7 +254,7 @@ fn simple(
             allowed &= mask(c.reverse())
         }
     }
-    if allowed & !mask(op) == 0 || offset_order(op, a, b, facts) {
+    if allowed & !mask(op) == 0 || offset_order(op, a, b, facts, limits) {
         return true;
     }
     if super::algebra::entails(op, a, b, facts, limits) {
