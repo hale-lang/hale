@@ -37,6 +37,30 @@ example (e : Env) :
       ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 {} = true :=
   sessionSysV_runs (k := ⟨7⟩) (by decide +kernel) e
 
+-- A run of the linked wrapper that returns is the session model's
+-- worker: it makes the publications the model makes, each with the
+-- handler's subject, payload and key, and the model ends with the
+-- ledger set and the receiver released. The premises are a retired
+-- word that read as zero and a marker that read as the model's ledger.
+example (e : Env)
+    (ret : ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 = .ret) :
+    ∃ m, follow (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e)
+        ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).1 {} = some m ∧
+      ∀ (s : HaleSession.Machine) (w : Nat), s.phase = .held w →
+        (∀ v, m.rv = some v → v = 0) → s.seen = (m.mv == some 1) →
+        (served ⟨7⟩ s w).phase = .idle ∧ (served ⟨7⟩ s w).seen = true ∧
+        (served ⟨7⟩ s w).replies =
+          (publications (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e)
+            ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).1).map (fun _ => 7) ++
+            s.replies := by
+  have h : accepts (spec linked 7 ⟨((32 : Nat) : Int), ((8 : Nat) : Int), 7, 7⟩ e)
+      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).1
+      ((decodeSysV wrapperBase linked wrapper).run 4 e 0 fun _ => 8).2 {} = true :=
+    sessionSysV_runs (k := ⟨7⟩) (by decide +kernel) e
+  rw [ret] at h
+  obtain ⟨m, hf, _, serves⟩ := run_serves ⟨7⟩ h
+  exact ⟨m, hf, serves⟩
+
 -- The protocol on its own, on runs written out by hand. The receiver
 -- is at 4096, its retired word at +32 and its marker at +8.
 private def proto : Spec :=
@@ -51,6 +75,21 @@ example : accepts proto [.load 4128 8 1] .ret {} = true := by decide
 example : accepts proto [.load 4128 8 0, .load 4104 1 1] .ret {} = true := by decide
 example : accepts proto [.load 4128 8 0, .load 4104 1 0, publication 1, .store 4104 1 1] .ret {}
     = true := by decide
+-- What those runs are to the session model. The unset run made one
+-- publication, with the handler's arguments. The set run made none.
+example : (publications proto
+    [.load 4128 8 0, .load 4104 1 0, publication 1, .store 4104 1 1]).length = 1 := by decide
+example : publications proto [.load 4128 8 0, .load 4104 1 1] = [] := by decide
+example : (follow proto [.load 4128 8 0, .load 4104 1 0, publication 1, .store 4104 1 1] {}).map
+    (fun m => (m.rv, m.mv, m.sent, m.stored)) = some (some 0, some 0, some 1, true) := by decide
+-- The model's worker on an unset ledger publishes the payload once and
+-- sets the ledger. On a set ledger it publishes nothing.
+example (s : HaleSession.Machine) (held : s.phase = .held 3) (unset : s.seen = false) :
+    (served ⟨7⟩ s 3).replies = 7 :: s.replies ∧ (served ⟨7⟩ s 3).seen = true := by
+  simp [served, HaleSession.advance, held, unset]
+example (s : HaleSession.Machine) (held : s.phase = .held 3) (set : s.seen = true) :
+    (served ⟨7⟩ s 3).replies = s.replies ∧ (served ⟨7⟩ s 3).phase = .idle := by
+  simp [served, HaleSession.advance, held, set]
 -- A publication that failed, and then the root panic.
 example : accepts proto [.load 4104 1 0, publication 0, .call 200 [] [] 0] .halt {} = true := by
   decide
@@ -86,7 +125,7 @@ example : check linked 7 ⟨32, 8, 7, 7⟩
     (.step (.load (.arg 6) 1) (.step (.load (.plus (.arg 7) 8) 1) .ret)) {} = false := by decide
 example : check linked 7 ⟨32, 8, 7, 7⟩
     (.step (.load (.plus (.arg 7) 8) 1)
-      (.branch ⟨1, .read 0, .lit 1⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
+      (.branch ⟨1, .read 0, .lit 1, .eq⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
   decide
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
@@ -191,10 +230,16 @@ example : sessionARM armBase armLinked 32 8 7 (armPatch 52 0xd503201f) = none :=
 example : sessionARM armBase armLinked 32 16 7 armWrapper = none := by decide +kernel
 -- A wrapper that just returns.
 example : sessionARM armBase armLinked 32 8 7 (word 0xd65f03c0) = none := by decide +kernel
--- A branch to before the function leaves the window.
-example : leaves (decodeARM armBase armLinked (armPatch 0 0x17ffffff)) = (0,0,1) := by
+-- A branch to before the function, taken at entry with no frame, is
+-- a tail call. Its target is no routine the wrapper may call.
+example : leaves (decodeARM armBase armLinked (armPatch 0 0x17ffffff)) = (1,0,0) := by
   decide +kernel
 example : sessionARM armBase armLinked 32 8 7 (armPatch 0 0x17ffffff) = none := by decide +kernel
+-- The same branch with the frame in place is no tail call. It leaves
+-- the window and the reader stops there.
+example : leaves (decodeARM armBase armLinked (armPatch 2 0x17fffffd)) = (0,0,1) := by
+  decide +kernel
+example : sessionARM armBase armLinked 32 8 7 (armPatch 2 0x17fffffd) = none := by decide +kernel
 -- Skips the publication even when the marker is unset: B.EQ becomes B.
 example : sessionARM armBase armLinked 32 8 7 (armPatch 14 0x14000017) = none := by
   decide +kernel

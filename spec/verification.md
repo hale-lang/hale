@@ -2147,6 +2147,43 @@ Zero and unit vectors distinguish unequal affine forms. Testing inputs,
 including signed extremes, can refute other universal statements.
 No finite sample proves one. Lean receives the original conditional
 expressions, signed `BitVec.toInt` comparisons and explicit binders.
+
+For an uncertified proof claim, the diagnostic records the first
+obligation that still blocks the proof. In bounded case search this is
+the first failed leaf of the unsuccessful derivation, with assumptions
+in the order they were added and their actual polarity. A failed attempt
+to rule out a premise or a guard does not block a proof. Neither does a
+failed alternative when a later alternative succeeds. Such attempts
+still spend search steps. Signed comparisons of wrapping sums,
+differences and products can remain unsupported after the order and
+polynomial rules run. This is distinct from using all available steps.
+
+`hale verify --json` includes a `proof` object on the corresponding
+diagnostic. When emitting a Lean package the same object appears on the
+claim's `not_emitted` row. Ingestion carries it into
+`package.claim_rows` in `coverage.json`. Match `ordinal` within the
+same claim table. Diagnostic data cannot supply a theorem or a binding.
+The checker's `Refusal::report` takes the ordinal and goal from that
+table and returns the same structure.
+
+- `kind` distinguishes `unsupported`, `exhausted` and `unresolved`.
+  A refusal for an invalid or refuted claim instead reports `invalid`
+  or `counterexample` through the API. The existing verdict remains
+  authoritative.
+- `obligation` is the open comparison or condition. When projection
+  cannot supply one, the report identifies the operation or property
+  that needs evidence. `assumptions` lists active local facts.
+  Contract parameters and quantified binders retain their names.
+  Other slots use positional names. `detail` gives the reason and
+  `unsupported` names any identified unsupported reasoning steps.
+- `budgets` describes bounded search work and encountered cutoffs.
+  Each item has `name`, `configured`, `consumed`, `exhausted` and
+  nullable `requested`. A refused request distinguishes exhaustion from
+  successful use of the final unit. `proof_steps` counts recursive goal
+  visits across the whole attempted search, including probes. Its limit
+  is 1024. A structural bound reports the allowed size and the requested
+  size. No search counter is inferred for an unsupported operation.
+
 The control projection uses a maximum over both branches to witness
 finite evaluation. Its abstract steps apply to the expanded expression.
 
@@ -3890,6 +3927,123 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### Record state behind the receiver's pointers
+
+A locus whose signed slots are fields of value records keeps each
+record behind a pointer in its receiver, and the receiver decoder above
+reads only the receiver's own words. On Linux x86-64 and macOS ARM64
+the methods of such a locus are read by the instruction readers of the
+session proof below, and their entries have
+`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
+linked check refuses the claim there. A locus that mixes scalar and
+record slots is refused, and so is a `linearizable` law over record
+slots.
+
+`cells` in the entry gives, for each slot in field order, the offset
+of the receiver's pointer to the record and the offset of the word in
+the record: the header word, then one pointer for each record in the
+receiver's physical order, and in a record one word for each field in
+declaration order. A method that keeps its records anywhere else fails
+the check. Nothing else ties these offsets to the source names, so
+they are trusted in the way the receiver offsets are.
+
+`HaleTrace.update` follows a method's tree and gives the value the
+method leaves in each record word in scope, over the words at entry
+and the method's arguments:
+
+* An eight-byte load of one of the receiver's record pointers is that
+  record's address, and an eight-byte load through it is the word's
+  current value, which is the stored value after a store.
+* Any other load is not followed. A test or a store that uses its
+  value is refused.
+* A store has to be a whole word, of a followed value, to a record
+  word in scope. A store to the receiver, through an argument, or to
+  a word outside the scope is refused.
+* A test has to compare two followed values as whole words, for
+  equality or signed order. The two sides are joined word by word.
+* A call has to be to `lotus_arena_create_subregion`,
+  `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
+  `lotus_set_caller_arena`.
+* A path that halts, or that meets an instruction outside the readers'
+  set, is refused.
+
+A value is a record word at entry, an argument, a literal, a sum or a
+difference of two values, a value plus a literal, or a choice between
+two values by a whole-word comparison. Sums and differences wrap, as
+the projected transition's do. The readers have no multiplication,
+division or shift, so a method that needs one is refused and its claim
+has no linked proof.
+
+For these methods the readers also read the signed orders on a
+whole-word compare, a compare of two registers, a store of a register
+through a pointer, the zero register as the source of a store and the
+pre- and post-indexed pair on the stack pointer on ARM64, and a jump
+out of the function as a tail call. A tail call needs the frame gone
+and the callee-saved registers as at entry. They read the addition and
+subtraction of two whole registers and of a small literal, and a
+conditional move or select on equality or a signed order. On ARM64
+the second register of a sum or difference may be shifted left by one,
+which is that register added to itself. On x86-64 an
+addition, a subtraction, an increment or a decrement can be of a word
+in memory: that is a load and a store of the same word, in that order.
+A compare there can be of a word in memory with a register, which is a
+load.
+
+`update_runs` carries the analysis to every run. Memory is a byte at
+each address. A run supplies the registers at entry, the word each
+load returns and the result of each call, and its events are replayed
+on a memory: a load returns what the memory holds, a store changes it,
+and a call may change anything that its contract does not hold fixed.
+Every run of an accepted method, replayed on the memory it started
+with, returns and leaves each record word in scope with the value the
+analysis gives. It has two premises, which are assumed and not proved:
+
+* Separation. The record words in scope and the receiver's pointers
+  to them share no byte. Ownership of a value record is meant to
+  supply this, and the projection's refusal of a possibly borrowed
+  record is its counterpart in the source. No theorem connects the
+  two.
+* The routines a method calls leave those words unchanged.
+
+The obligation is separate from the way it is met.
+`transition_lL_mM` is the projected transition as a function of the
+state words at entry followed by the arguments. It comes from the
+source alone and is the same for every artifact built from it.
+`HaleTrace.Realizes` is what a linked method owes it: on every run
+replayed on the memory it started with, under the two premises, the
+method returns and leaves the state words as the transition gives
+them. The statement names no instruction, no analysis and no target. A
+method that branches and one that selects, one that adds in place and
+one that loads, adds and stores, and a build for another processor
+each meet the same statement or are refused. `update` and `program`
+are one way to meet it.
+
+The representation is part of the statement: `cells`, and `registers`,
+where the arguments arrive. Today the compiler supplies both from its
+own layout and calling convention, and they are trusted. An artifact
+that keeps its records elsewhere would need its own, and nothing reads
+one from an artifact yet.
+
+The package then proves, for each method:
+
+* `update_lL_mM`: the linked method's program, by position, is the
+  projected transition for every state and every argument.
+* `commit_lL_mM`: `Realizes` for the linked method and
+  `transition_lL_mM`, from `update_runs`.
+
+A method that can fail is outside the obligation, which requires the
+run to return. The analysis refuses a path that halts.
+
+`c_N_lL_bytes` is the claim over the linked programs, in the form it
+has for a receiver's own words. What stays trusted is the readers'
+translation of each instruction and the offsets in `cells`. The
+readers keep a method's stack words to themselves: a store through a
+record's address is taken not to write them, and a store to the stack
+is no event of the run, so the stack is taken to share no byte with
+the records or the receiver. Construction is outside these theorems,
+since the initial vectors are the model's, and so are the callers,
+concurrent observers and an interruption in the middle of a method.
+
 ### Linked session handlers
 
 For a checked `exactly_once` law with `session`, `hale-session-v1`
@@ -3960,6 +4114,18 @@ refuses an eight-byte load at any address it cannot show to differ
 from the retired word's, and it does the same for one-byte loads and
 the marker. The only addresses it takes as different are the
 receiver's own plus another offset below 4096.
+
+`accepts` is stated on a run's own events. `run_serves` ties it to
+`HaleSession`, the model the claim was proved in, where a worker that
+holds a live receiver publishes a reply if the ledger is unset and
+then stores the ledger, and publishes nothing if it is set. An
+accepted run that returns, on a receiver whose retired word read as
+zero and whose marker read as the model's ledger, made exactly the
+publications the model's worker makes, each with the handler's
+subject, payload and key, and the model ends with the ledger set and
+the receiver released. That the marker byte stands for the model's
+ledger is a premise. A run that ends in the root panic is outside the
+theorem, since the model has no failed publication.
 
 What stays trusted is the reader: its
 translation of each instruction into the tree. The premises are
