@@ -1,0 +1,88 @@
+// GH #2534: a holder the main locus holds more than once. `Server` is a
+// service as a library ships one: it holds its store and its exposure. The
+// program holds two, `live` and `admin`, and each instance's exposure is its
+// own, named by its path (`live.stored`, `admin.stored`): a request handed
+// one by its address asks that one, and a client may name one by its path.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    params { tag: Int = 0; }
+    fn run_one(w: Work) -> Answer { return Answer { value: w.key + self.tag }; }
+}
+api Stored { rpc Store::run_one; }
+
+locus Server {
+    params {
+        tag: Int = 0;
+        store: Store = Store { tag: self.tag };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
+    }
+}
+
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        want: Int = 0;
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: self.at, timeout: 5s },
+        );
+    }
+    run() {
+        match self.db.store_run_one(Work { key: 1 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                self.want,
+                "a request asks the instance it was handed",
+            ),
+            _ -> std::test::assert(false, "the instance's exposure answers"),
+        }
+    }
+}
+
+main locus App {
+    params {
+        live: Server = Server { tag: 100 };
+        admin: Server = Server { tag: 200 };
+        a: Request = Request { at: self.live.api, want: 101 };
+        b: Request = Request { at: self.admin.api, want: 201 };
+        by_path: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "admin.stored", timeout: 5s },
+        );
+    }
+    placement {
+        live: cooperative(pool = db) where async_io;
+        admin: cooperative(pool = db) where async_io;
+        a: cooperative(pool = edge) where async_io;
+        b: cooperative(pool = edge) where async_io;
+    }
+    run() {
+        match self.by_path.store_run_one(Work { key: 2 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                202,
+                "an instance named by its path answers",
+            ),
+            _ -> std::test::assert(false, "the path names an instance's exposure"),
+        }
+        std::time::sleep(500ms);
+    }
+}
+
+// `live` is supplied by the entry, in place of its default and by an alias
+// of an alias of its type, in a literal of the main locus by an alias of
+// it, and is an instance as the default would be
+type LiveServer = Server;
+type Second = LiveServer;
+type Root = App;
+
+fn main() { Root { live: Second { tag: 100 } }; }

@@ -13,12 +13,90 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "lean_verify/repetition.rs"]
+mod repetition;
+
 fn hale() -> Command {
     Command::new(env!("CARGO_BIN_EXE_hale"))
 }
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository root")
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[path = "../src/verbs/check/lean/allocator_lock.rs"]
+mod allocator_lock;
+
+#[test]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn linked_allocator_lock_rejects_calling_lock_in_place_of_unlock() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("allocator-lock");
+    std::fs::copy(repo().join("tests/lean/verification/ordinary.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) = run(&["build", "main.hl", "--target-cpu", "portable", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let image = dir.join("app");
+    let pkg = dir.join("pkg");
+    allocator_lock::check(&image, &pkg).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pkg.join("MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["roots"][0], "allocator_lock");
+    assert_eq!(manifest["whole_program"], false);
+    let output = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(repo().join("tests/lean/verification/lock.lean"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+
+    // Retarget the actual direct call. Keep both imports, the argument
+    // preparation, every branch and the frame restoration unchanged.
+    let mut bytes = std::fs::read(&image).unwrap();
+    let offset = manifest["offset"].as_u64().unwrap() as usize;
+    let size = manifest["window"].as_u64().unwrap() as usize;
+    let code = &mut bytes[offset..offset + size];
+    let base = manifest["address"].as_i64().unwrap();
+    let lock = manifest["targets"]["pthread_mutex_lock"].as_i64().unwrap();
+    let unlock = manifest["targets"]["pthread_mutex_unlock"].as_i64().unwrap();
+    let mut redirected = 0;
+    if cfg!(target_arch = "aarch64") {
+        for (i, word) in code.chunks_exact_mut(4).enumerate() {
+            let pc = base + 4 * i as i64;
+            let bl = |addr: i64| (0x9400_0000u32 | (((addr - pc) / 4) as u32 & 0x03ff_ffff)).to_le_bytes();
+            if word == bl(unlock) {
+                word.copy_from_slice(&bl(lock));
+                redirected += 1;
+            }
+        }
+    } else {
+        for i in 0..code.len().saturating_sub(4) {
+            let pc = base + i as i64 + 5;
+            let rel = |addr: i64| i32::try_from(addr - pc).unwrap().to_le_bytes();
+            if code[i] == 0xe8 && code[i + 1..i + 5] == rel(unlock) {
+                code[i + 1..i + 5].copy_from_slice(&rel(lock));
+                redirected += 1;
+            }
+        }
+    }
+    assert_eq!(redirected, 1);
+    let changed = dir.join("changed");
+    std::fs::write(&changed, bytes).unwrap();
+    let bad = dir.join("bad");
+    let refusal = allocator_lock::check(&changed, &bad).unwrap_err();
+    assert_eq!(refusal.to_string(), "allocator lock proof refused");
+    assert!(!bad.join("MANIFEST.json").exists());
 }
 
 fn pilot() -> PathBuf {
@@ -53,6 +131,55 @@ fn lake() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     let c = Path::new(&home).join(".elan/bin/lake");
     c.is_file().then_some(c)
+}
+
+#[test]
+fn wasm_allocator_wraps_size_and_alignment_independently() {
+    if lake().is_none() || Command::new("wasm-ld").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = scratch("wasm-allocator");
+    std::fs::copy(repo().join("tests/lean/verification/linear.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) =
+        run(&["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = |file: &str, name: &str| {
+        Command::new("bash")
+            .arg(repo().join("scripts/check-wasm-allocator.sh"))
+            .args([file, name])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let good = check("app.wasm", "checked");
+    assert!(good.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&good.stdout), String::from_utf8_lossy(&good.stderr));
+    let pkg = dir.join("checked");
+    assert!(pkg.join("MANIFEST.json").is_file());
+    let controls = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(repo().join("tests/lean/verification/wasm-allocator.lean"))
+        .output()
+        .unwrap();
+    assert!(controls.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&controls.stdout), String::from_utf8_lossy(&controls.stderr));
+
+    // The size and alignment parameters are both i64. Redirect one
+    // local.get to the other parameter, preserving module validation,
+    // the call index and the byte length of every section.
+    let mut bytes = std::fs::read(dir.join("app.wasm")).unwrap();
+    let at = bytes.windows(7)
+        .position(|b| b == [0x20,1,0xa7,0x20,2,0xa7,0x10])
+        .expect("wrapped size and alignment before the allocator call");
+    bytes[at + 1] = 2;
+    std::fs::write(dir.join("changed.wasm"), bytes).unwrap();
+    let bad = check("changed.wasm", "refused");
+    assert!(!bad.status.success());
+    assert!(dir.join("refused/Artifact.lean").is_file());
+    assert!(String::from_utf8_lossy(&bad.stdout).contains("Artifact.lean:"));
+    assert!(!dir.join("refused/MANIFEST.json").exists());
 }
 
 /// Every file under `dir` but `.lake/`, as (relative path, bytes).
@@ -1810,5 +1937,66 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
     }
 }
 
+#[path = "lean_verify/ingest.rs"]
+mod ingest;
+
 #[path = "lean_verify/verification.rs"]
 mod verification;
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[path = "../src/verbs/check/lean/reservation.rs"]
+mod reservation;
+
+#[test]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("reservation");
+    std::fs::copy(repo().join("tests/lean/verification/ordinary.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) = run(&["build", "main.hl", "--target-cpu", "portable", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let image = dir.join("app");
+    let pkg = dir.join("pkg");
+    reservation::check(&image, &pkg).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pkg.join("MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["symbol"], "lotus_arena_alloc_nolock");
+    assert_eq!(manifest["evidence"], "instruction-semantics");
+    assert_eq!(manifest["whole_program"], false);
+    let checks = repo().join("tests/lean/verification/machine.lean");
+    let output = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(checks)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+
+    // Preserve the image format, symbol and all surrounding code. Returning at
+    // entry cannot perform the one cursor store required on a hit.
+    let mut bytes = std::fs::read(&image).unwrap();
+    let offset = manifest["offset"].as_u64().unwrap() as usize;
+    let ret: &[u8] = if cfg!(target_arch = "aarch64") {
+        &[0xc0, 0x03, 0x5f, 0xd6]
+    } else {
+        &[0xc3]
+    };
+    assert_ne!(&bytes[offset..offset + ret.len()], ret);
+    bytes[offset..offset + ret.len()].copy_from_slice(ret);
+    let changed = dir.join("changed");
+    std::fs::write(&changed, bytes).unwrap();
+    let bad = dir.join("bad");
+    let refusal = reservation::check(&changed, &bad).unwrap_err();
+    assert_eq!(refusal.to_string(), "arena reservation proof refused");
+    assert!(!bad.join("MANIFEST.json").exists());
+}

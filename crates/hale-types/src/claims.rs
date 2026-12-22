@@ -1305,6 +1305,19 @@ fn resolve_member(
         return;
     }
     let name = &m.segments[0].name;
+    // A missing declaration in an imported seed stays missing. Show
+    // the spelling at its declaration site, without suggesting a name
+    // from the importer.
+    if let Some(author) = hale_syntax::ast::unbound_group_name(name) {
+        diags.push(Diag::ty(
+            m.span,
+            format!(
+                "group member `{author}` names no declared locus or fn. Unknown names \
+                 are errors, never empty sets."
+            ),
+        ));
+        return;
+    }
     let mut hit = false;
     if locus_names.contains(name) {
         rg.loci.insert(name.clone());
@@ -1689,22 +1702,6 @@ fn claims_report_inner(
         for m in &g.except {
             let written = m.display();
             let single = !m.glob && !m.role && m.segments.len() == 1;
-            // An exclusion its own (imported) seed could not answer was
-            // bound to that seed at the import (`mangle`), so no importer's
-            // declaration of the name stands in for it: it is the unknown
-            // member it is where it was written.
-            if let Some(author) = m.segments.first().and_then(|s| hale_syntax::ast::unbound_group_name(&s.name)) {
-                refuse(
-                    m.span,
-                    format!(
-                        "group member `{author}` names no declared locus or fn. Unknown names \
-                         are errors, never empty sets."
-                    ),
-                    &mut failed,
-                    &mut diags,
-                );
-                continue;
-            }
             let as_group = single
                 && groups.contains_key(&m.segments[0].name)
                 && !is_implicit_group_name(&m.segments[0].name);

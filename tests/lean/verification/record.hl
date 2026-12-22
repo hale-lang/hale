@@ -1,0 +1,32 @@
+// The two rows use the same field names. Only the active row changes.
+type Mark { high: Int; last: Int; }
+
+locus Window {
+    params {
+        active: Mark = Mark { high: 3, last: 2 };
+        backup: Mark = Mark { high: 8, last: 4 };
+    }
+    fn record(x: Int) {
+        if x > self.active.high { self.active.high = x; }
+        self.active.last = self.active.high;
+    }
+    fn reset() { self.active.last = 0; }
+}
+group windows = { Window };
+main locus Sampler {
+    params { live: Window = Window { active: Mark { last: 1, high: 5 } }; }
+    claims {
+        positive: require invariant(all windows, active.high >= 0);
+        ordered: require invariant(all windows, active.high >= active.last);
+        stable: require preserves(all windows, active.high >= old(active.high));
+        frame: require preserves(all windows, backup.last == old(backup.last));
+    }
+    run() {
+        self.live.record(13);
+        self.live.record(4);
+        std::test::assert(self.live.active.high == 13 && self.live.active.last == 13, "maximum");
+        self.live.reset();
+        std::test::assert(self.live.active.last == 0 && self.live.backup.last == 4, "framed");
+    }
+}
+fn main() { Sampler { }; }

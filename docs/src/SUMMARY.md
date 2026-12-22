@@ -43,6 +43,7 @@
 - [Overview](./parts/locus-model.md)
 - [Locus Lifecycle](./services/lifecycle.md)
 - [The Typed Message Bus](./services/bus.md)
+- [Requests & Replies Inside a Program](./services/requests.md)
 - [Concurrency & Thread Placement](./services/concurrency.md)
 - [Ownership, Children & Flow Reclamation](./services/parents-children.md)
 - [Supervision & Structural Failure](./services/failure.md)

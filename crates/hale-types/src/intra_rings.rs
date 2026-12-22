@@ -58,14 +58,13 @@ impl Held {
 struct Exposure {
     name: String,
     surface: String,
-    holder: String,
     receivers: Vec<String>,
     roles: Option<String>,
 }
 
 /// The exposures an `intra_process::Client` of each surface names, and each
 /// client's site: (surface, exposure named, locus, span).
-fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
+pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
     let mut out = Vec::new();
     for p in bundle.programs.values() {
         for d in &p.items {
@@ -81,21 +80,301 @@ fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
                     if tp.segments.last().map(|s| s.name.as_str()) != Some("__StdApiIntraClient") {
                         continue;
                     }
-                    let named = ti.iter().find(|i| i.name.name == "exposure").and_then(|i| match &i.value {
-                        Expr::Literal(hale_syntax::ast::Literal::String(s), _) => Some(s.clone()),
-                        _ => None,
-                    });
-                    out.push((
-                        surface.to_string(),
-                        named.unwrap_or_default(),
-                        l.name.name.clone(),
-                        param.span,
-                    ));
+                    let at = ti.iter().find(|i| i.name.name == "exposure").map(|i| &i.value);
+                    let named: Vec<String> = match at {
+                        Some(Expr::Literal(hale_syntax::ast::Literal::String(s), _)) => vec![s.clone()],
+                        // GH #2534: an address (`self.at.name`): every
+                        // exposure it may be; one the check cannot follow
+                        // is refused (`address_laws`)
+                        Some(Expr::Field { receiver, name, .. }) if name.name == "name" => match crate::surfaces::self_field(receiver) {
+                            Some(f) => follow(bundle, &l.name.name, f).map(|ns| ns.into_iter().collect()).unwrap_or_default(),
+                            None => Vec::new(),
+                        },
+                        _ => vec![String::new()],
+                    };
+                    for n in named {
+                        out.push((surface.to_string(), n, l.name.name.clone(), param.span));
+                    }
                 }
             }
         }
     }
     out
+}
+
+/// The in-process exposures the program serves, by their `as:` name (one
+/// name, one exposure): each with the type of the role source its transport
+/// names, which the exposure asks to admit a call to a row that `requires`
+/// roles.
+pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option<String>> {
+    let mut out = BTreeMap::new();
+    let instanced = instances(bundle);
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            let params = crate::surfaces::param_types(l);
+            for (_, site) in crate::surfaces::locus_serve_sites(l) {
+                let Some(Expr::Struct { path, inits, .. }) = site.transport else { continue };
+                if !crate::rpc_expand::is_intra_rpc(path) {
+                    continue;
+                }
+                let Some(Expr::Literal(hale_syntax::ast::Literal::String(name), _)) = site.option("as") else { continue };
+                // a param it reads, or a source written in place
+                let roles = inits
+                    .iter()
+                    .find(|i| i.name.name == "roles")
+                    .and_then(|i| crate::surfaces::source_of(&i.value, &params))
+                    .and_then(|src| src.ty);
+                // GH #2534: an instance's exposure by its path
+                match instanced.get(&l.name.name) {
+                    Some(fields) => {
+                        for f in fields {
+                            out.insert(format!("{f}.{name}"), roles.clone());
+                        }
+                    }
+                    None => {
+                        out.insert(name.clone(), roles);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a path names `std::api::Address` (the client expansion spells
+/// `api::Address` so), and not a type of the program's that is also called
+/// `Address`.
+fn is_std_address(path: &hale_syntax::ast::QualifiedName) -> bool {
+    matches!(
+        path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().as_slice(),
+        ["std", "api", "Address"] | ["__StdApiAddress"]
+    )
+}
+
+/// GH #2534: the exposures the address param `field` of `locus` may name:
+/// what its default and every literal that builds the locus give it, an
+/// exposure's address (`std::api::Address { name: "db" }`, which an
+/// exposure written there became) or an address param of the locus that
+/// builds it, followed in turn. `Err` names what the check cannot follow.
+pub(crate) fn follow(bundle: &Bundle<'_>, locus: &str, field: &str) -> Result<BTreeSet<String>, String> {
+    use hale_syntax::ast::Literal;
+    // what an address expression names, in the locus `at` that writes it
+    // (`None` in a free fn): an exposure's name, a forwarded address param,
+    // or what the check cannot follow
+    enum Given {
+        Name(String),
+        Empty,
+        Forward(String, String),
+    }
+    fn locus_decl<'b>(bundle: &'b Bundle<'_>, name: &str) -> Option<&'b hale_syntax::ast::LocusDecl> {
+        bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
+            TopDecl::Locus(l) if l.name.name == name => Some(l),
+            _ => None,
+        })
+    }
+    fn address_param(l: &hale_syntax::ast::LocusDecl, f: &str) -> bool {
+        l.members.iter().any(|m| {
+            matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == f
+                && matches!(&p.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. })
+                    if is_std_address(path))))
+        })
+    }
+    fn given(bundle: &Bundle<'_>, at: Option<&str>, locus: &str, field: &str, e: &Expr) -> Result<Given, String> {
+        match e {
+            Expr::Struct { path, inits, .. } if is_std_address(path) => {
+                match inits.iter().find(|i| i.name.name == "name").map(|i| &i.value) {
+                    Some(Expr::Literal(Literal::String(n), _)) => Ok(Given::Name(n.clone())),
+                    None => Ok(Given::Empty),
+                    Some(_) => Err(format!("`{locus}.{field}` is given an address whose name is no literal")),
+                }
+            }
+            e => match (crate::surfaces::self_field(e), at) {
+                (Some(f), Some(at)) if locus_decl(bundle, at).is_some_and(|l| address_param(l, f)) => {
+                    Ok(Given::Forward(at.to_string(), f.to_string()))
+                }
+                (Some(f), Some(at)) => Err(format!("`{locus}.{field}` is given `self.{f}` in `{at}`, which is no exposure and no address")),
+                _ => Err(format!(
+                    "`{locus}.{field}` is given an address the check cannot follow (it is read from a value, or chosen as the program runs); give it an exposure, or an address param, in the literal"
+                )),
+            },
+        }
+    }
+    fn go(
+        bundle: &Bundle<'_>,
+        locus: &str,
+        field: &str,
+        seen: &mut BTreeSet<(String, String)>,
+        out: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        if !seen.insert((locus.to_string(), field.to_string())) {
+            return Ok(());
+        }
+        // the param's default: what a literal that leaves the field out gives
+        let default = locus_decl(bundle, locus).and_then(|l| {
+            l.members.iter().find_map(|m| match m {
+                LocusMember::Params(pb) => pb.params.iter().find(|p| p.name.name == field).and_then(|p| match &p.init {
+                    ParamInit::Value(e) => Some(e.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+        });
+        let mut take = |g: Given, seen: &mut BTreeSet<(String, String)>, out: &mut BTreeSet<String>, why_empty: String| -> Result<(), String> {
+            match g {
+                Given::Name(n) => {
+                    out.insert(n);
+                    Ok(())
+                }
+                Given::Empty => Err(why_empty),
+                Given::Forward(at, f) => go(bundle, &at, &f, seen, out),
+            }
+        };
+        // every literal that builds `locus`, in every declaration (a free
+        // fn's included), each in the locus that writes it
+        let mut built = 0usize;
+        for p in bundle.programs.values() {
+            for d in &p.items {
+                let at = match d {
+                    TopDecl::Locus(l) => Some(l.name.name.clone()),
+                    _ => None,
+                };
+                let mut found: Vec<Option<Expr>> = Vec::new();
+                crate::listener_window::for_each_expression_root(std::slice::from_ref(d), &mut |root| {
+                    let mut look = |v: crate::listener_window::Visited<'_>| {
+                        if let crate::listener_window::Visited::Expr(Expr::Struct { path, inits, .. }) = v {
+                            // the locus by its whole path: as declared, or
+                            // through an import's rename
+                            let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                            let names = segs.join("::") == locus
+                                || bundle.import_renames.iter().any(|(p, to)| *p == segs && to == locus);
+                            if names {
+                                found.push(inits.iter().find(|i| i.name.name == field).map(|i| i.value.clone()));
+                            }
+                        }
+                    };
+                    match root {
+                        crate::listener_window::Root::Block(b) => crate::listener_window::visit_block(b, &mut look),
+                        crate::listener_window::Root::Expr(e) => crate::listener_window::visit_expr(e, &mut look),
+                    }
+                });
+                for v in found {
+                    built += 1;
+                    let builder = at.clone().unwrap_or_else(|| "a free fn".to_string());
+                    match v {
+                        Some(e) => {
+                            let g = given(bundle, at.as_deref(), locus, field, &e)?;
+                            take(g, seen, out, format!("`{builder}` builds `{locus}` with an empty `{field}`, which names no exposure"))?;
+                        }
+                        // left out: the default stands for it
+                        None => {
+                            let g = match &default {
+                                Some(e) => given(bundle, Some(locus), locus, field, e)?,
+                                None => Given::Empty,
+                            };
+                            take(g, seen, out, format!("`{builder}` builds `{locus}` without `{field}`, and its default names no exposure"))?;
+                        }
+                    }
+                }
+            }
+        }
+        if built == 0 {
+            return Err(format!("`{locus}.{field}` is given no exposure: no literal builds `{locus}`"));
+        }
+        Ok(())
+    }
+    let mut out = BTreeSet::new();
+    go(bundle, locus, field, &mut BTreeSet::new(), &mut out)?;
+    if out.is_empty() {
+        return Err(format!("`{locus}.{field}` is given no exposure: no literal that builds `{locus}` names one"));
+    }
+    Ok(out)
+}
+
+/// GH #2534 (#2581 review): an address is given in the literal that builds
+/// its locus, and the check follows it from there, so it is never written
+/// after, nor its name: a write sent calls to an exposure the check never
+/// saw. Read off the checker's resolved writes, which name the receiver and
+/// the param at each step whatever spells them (`self.a.at`, an alias, a
+/// fn's parameter, an element), each in its own scope.
+pub fn address_write_laws(bundle: &Bundle<'_>, table: &crate::typed_bodies::TypedBodies) -> Vec<Diag> {
+    let mut addresses: BTreeSet<(String, String)> = BTreeSet::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for param in &pb.params {
+                    if matches!(&param.ty, Some(hale_syntax::ast::TypeExpr::Named { path, .. }) if is_std_address(path)) {
+                        addresses.insert((l.name.name.clone(), param.name.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if addresses.is_empty() {
+        return Vec::new();
+    }
+    let mut diags = Vec::new();
+    let mut seen: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for (_, a) in table.param_accesses() {
+        if !matches!(a.kind, crate::typed_bodies::AccessKind::Write) || !addresses.contains(&(a.locus.clone(), a.param.clone())) {
+            continue;
+        }
+        if !seen.insert((a.span.start.0, a.span.end.0)) {
+            continue;
+        }
+        diags.push(Diag::ty(
+            a.span,
+            format!(
+                "`{}.{}` is an address: it is given in the literal that builds `{}`, and the check follows it from \
+                 there, so it is not written after; build the locus that asks with the address it asks by",
+                a.locus, a.param, a.locus
+            ),
+        ));
+    }
+    diags
+}
+
+/// The refusals of an address a client asks by: one the check cannot
+/// follow to the exposures it may be.
+pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
+    let mut diags = Vec::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for param in &pb.params {
+                    let ParamInit::Value(Expr::Struct { path, inits, .. }) = &param.init else { continue };
+                    if !path.segments.last().is_some_and(|s| s.name.starts_with("__ApiClient_")) {
+                        continue;
+                    }
+                    let Some(t) = inits.iter().find(|i| i.name.name == "__transport") else { continue };
+                    let Expr::Struct { inits: ti, .. } = &t.value else { continue };
+                    let Some(Expr::Field { receiver, name, .. }) = ti.iter().find(|i| i.name.name == "exposure").map(|i| &i.value) else { continue };
+                    if name.name != "name" {
+                        continue;
+                    }
+                    let why = match crate::surfaces::self_field(receiver) {
+                        Some(f) => follow(bundle, &l.name.name, f).err(),
+                        None => Some("`exposure:` is an exposure's name, or an address param".to_string()),
+                    };
+                    if let Some(why) = why {
+                        diags.push(Diag::ty(param.span, format!("client `{}`: {why}", param.name.name)));
+                    }
+                }
+            }
+        }
+    }
+    diags
+}
+
+/// GH #2534: the holders the main locus holds more than once, each by its
+/// params (`rpc_expand::instanced_holders`).
+fn instances(bundle: &Bundle<'_>) -> BTreeMap<String, Vec<String>> {
+    let programs: Vec<&hale_syntax::ast::Program> = bundle.programs.values().copied().collect();
+    crate::rpc_expand::instanced_holders(&programs, &bundle.import_renames)
 }
 
 /// The domains a locus type runs in: each with its name and whether it
@@ -145,26 +424,139 @@ pub fn intra_ring_laws(
     summary: &AllocSummary,
 ) -> Vec<Diag> {
     let mut diags = Vec::new();
+    let instanced = instances(bundle);
     let exposures: Vec<Exposure> = surfaces
         .serves
         .iter()
         .filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process"))
-        .filter_map(|s| {
-            Some(Exposure {
-                name: s.name.clone()?,
-                surface: s.surface.clone()?,
-                holder: s.serving_locus.clone(),
-                receivers: s.receivers.iter().map(|r| r.ty.clone()).collect(),
-                roles: s.transport.as_ref().and_then(|t| t.roles.as_ref()).and_then(|r| r.ty.clone()),
+        .flat_map(|s| {
+            // GH #2534: a holder the main locus holds more than once serves
+            // an exposure per instance, named by its path
+            let names: Vec<String> = match (&s.name, instanced.get(&s.serving_locus)) {
+                (Some(n), Some(fields)) => fields.iter().map(|f| format!("{f}.{n}")).collect(),
+                (Some(n), None) => vec![n.clone()],
+                (None, _) => Vec::new(),
+            };
+            names.into_iter().filter_map(move |name| {
+                Some(Exposure {
+                    name,
+                    surface: s.surface.clone()?,
+                    receivers: s.receivers.iter().map(|r| r.ty.clone()).collect(),
+                    roles: s.transport.as_ref().and_then(|t| t.roles.as_ref()).and_then(|r| r.ty.clone()),
+                })
             })
         })
         .collect();
+    diags.extend(address_laws(bundle));
+    // GH #2534: an in-process exposure is found by its name, which its
+    // serve site writes, so its holder is built once: two instances would
+    // be two exposures of one name, each taking the other's calls
+    for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+        let Some(name) = &s.name else { continue };
+        // one instance per construction, path and replica (the alternatives
+        // of an `if` are one); a construction in a loop builds many
+        let built: BTreeSet<(crate::placement::Origin, String, Option<u32>)> = placement
+            .instances
+            .iter()
+            .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
+            // a value handed into a field is the construction it was built
+            // as (`built_by`), counted there once
+            .filter(|(_, r)| r.built_by.is_none())
+            .map(|(k, _)| {
+                (k.origin, k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."), k.replica)
+            })
+            .collect();
+        // the template an instance is built under may be built many times:
+        // a root constructed in a loop (or by a fn called in one), a
+        // template `fn main` builds in a loop
+        let templates = placement.templates();
+        // how many can be live at once: per template, the siblings within
+        // each alternative of a choice summed and the largest alternative
+        // taken (`per_occurrence`), the templates added
+        let holder = |_: &crate::placement::InstanceKey, r: &crate::placement::InstanceRow| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus) && r.built_by.is_none()
+        };
+        let live: u64 = templates.iter().map(|(t, _)| placement.per_occurrence(t, &holder)).sum();
+        let looped = placement.instances.iter().any(|(k, r)| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
+                && r.built_by.is_none()
+                && templates.iter().any(|(t, b)| t.origin == k.origin && !matches!(b, crate::placement::Bound::Once))
+        });
+        // a locus built as the program runs builds what its defaults build,
+        // which the table does not expand: followed here
+        let dynamic = placement.dynamic.iter().any(|d| {
+            d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus)
+                || d.template.iter().any(|t| *t == s.serving_locus)
+        });
+        // a holder held by the main locus more than once, and built nowhere
+        // else, is its instances, each an exposure of its own
+        let as_instances = instanced.get(&s.serving_locus).is_some_and(|fields| {
+            built.iter().all(|(_, p, r)| r.is_none() && fields.iter().any(|f| f == p)) && built.len() == fields.len()
+        });
+        if (live > 1 || dynamic || looped) && !(as_instances && !dynamic && !looped) {
+            let how = if dynamic || looped {
+                "builds it as the program runs, so it may be built more than once".to_string()
+            } else {
+                let paths: Vec<String> = built
+                    .iter()
+                    .map(|(_, p, r)| (if p.is_empty() { "the entry".to_string() } else { p.clone() }, r))
+                    .map(|(p, r)| match r {
+                        Some(r) => format!("`{p}` (replica {r})"),
+                        None => format!("`{p}`"),
+                    })
+                    .collect();
+                format!("builds it {live} times ({})", paths.join(", "))
+            };
+            diags.push(Diag::ty(
+                s.span,
+                format!(
+                    "exposure `{name}` over `intra_process::Rpc` is held by `{}`, and the program {how}: an \
+                     exposure is found by its name, so its holder is built once; hold `{}` once, or serve the \
+                     surface from the main locus with an `as:` per instance",
+                    s.serving_locus, s.serving_locus
+                ),
+            ));
+        }
+    }
+    // (#2589 review) an exposure is found by its name: an `as:` that is an
+    // instance's path name would take that instance's calls
+    {
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in &exposures {
+            *named.entry(e.name.as_str()).or_default() += 1;
+        }
+        for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+            let Some(n) = &s.name else { continue };
+            if !instanced.contains_key(&s.serving_locus) && named.get(n.as_str()).is_some_and(|c| *c > 1) {
+                diags.push(Diag::ty(
+                    s.span,
+                    format!(
+                        "exposure `{n}` over `intra_process::Rpc` is named as an instance's exposure is, by its path: \
+                         an exposure is found by its name, so name this one apart"
+                    ),
+                ));
+            }
+        }
+    }
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;
     }
     // a client names an exposure of its surface the program serves in process
     for (surface, named, _, span) in &clients {
+        if let Some(s) = surfaces.serves.iter().find(|s| s.name.as_ref() == Some(named) && instanced.contains_key(&s.serving_locus)) {
+            let paths: Vec<String> = instanced[&s.serving_locus].iter().map(|f| format!("`{f}.{named}`")).collect();
+            diags.push(Diag::ty(
+                *span,
+                format!(
+                    "client of `{surface}`: exposure `{named}` is held by `{}`, which the main locus holds more than \
+                     once, so each instance's is named by its path: {}; name one, or hand the client an address",
+                    s.serving_locus,
+                    paths.join(", ")
+                ),
+            ));
+            continue;
+        }
         if !exposures.iter().any(|e| &e.surface == surface && &e.name == named) {
             diags.push(Diag::ty(
                 *span,
@@ -268,7 +660,8 @@ pub fn intra_ring_laws(
                                 let ds = domains_of(placement, &by_type, t);
                                 !ds.is_empty() && ds.iter().all(|(d, _)| d == &dom)
                             };
-                            let inline = here(&e.holder) && e.receivers.iter().all(|r| here(r));
+                            // the exposure runs with its receivers, on their thread
+                            let inline = e.receivers.iter().all(|r| here(r));
                             let mut need = vec![Held::Exposure(e.name.clone())];
                             for r in &e.receivers {
                                 need.push(Held::Receiver(r.clone()));
@@ -276,11 +669,6 @@ pub fn intra_ring_laws(
                                     if rs && !inline {
                                         need.push(Held::Thread(rd));
                                     }
-                                }
-                            }
-                            for (hd, hs) in domains_of(placement, &by_type, &e.holder) {
-                                if hs && !inline {
-                                    need.push(Held::Thread(hd));
                                 }
                             }
                             for h in &held {

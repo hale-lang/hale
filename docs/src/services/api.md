@@ -684,7 +684,7 @@ message OrderRequest {
 
 ### 6. Inside the Program (`intra_process::Rpc`)
 
-When one locus owns something that must take one request at a time (a database connection, a file) and other loci need it, serve its surface inside the program and give the others a client:
+When one locus owns something that must take one request at a time (a database connection, a file) and other loci need it, serve its surface inside the program and give the others a client ([Requests & Replies Inside a Program](./requests.md) is the full chapter):
 
 ```hale
 locus Server {
@@ -708,10 +708,15 @@ locus Request {
 ```
 
 - **One at a time:** the owner runs one call at a time, in the order they came. No lock to write.
+- **The exposure runs with its owner:** an exposure the main locus holds takes its receivers' placement, so with `db: cooperative(pool = db) where async_io;` the calls run on pool `db`, and `main` can ask them and wait. Its receivers share one thread, and none is `pinned`.
+- **A pool of connections:** bind a list, `receivers: { Conn: [self.a, self.b, self.c] }`, and each call goes to the first free one, in the order the calls came. Three connections on one `async_io` pool run three calls at once on one thread; a call stays on the connection that started it, and one that fails is passed over while the others go on.
+- **A service held more than once:** a locus that holds its own exposure (a service a library ships) may be held by the main locus as often as needed; each instance serves its own, named by its path (`live.db`, `admin.db`), and an address written from `self.live.api` names that one.
+- **Hand a client its exposure:** a locus that asks may take an `api::Address` param and write `exposure: self.at`; whoever builds it gives an exposure, `Front { at: self.live_api }`, and passes it on in literals. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow.
 - **On the caller's own thread, the call runs inline:** when the owner and its exposure run on the caller's thread (all on `main`, or one pool), the call runs to its answer on the caller's stack, with no hand-off.
 - **Otherwise the caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
 - **`on_full: wait`:** at the bound a call waits for room instead of being refused. Only this transport has it.
 - **`timeout:`:** a call that runs out of time while it waits is refused and never runs; one that has started runs on, and the caller is told it was lost.
+- **Claims follow the call:** a client's method reaches the handler its row names, as a direct call would, so `forbid reaches(askers, secrets)` sees through the call to what the handler touches, and a client of another surface is not blamed for it.
 - **No deadlocks:** `hale check` refuses a program whose calls could wait for one another, such as two owners asking each other, or `main` asking an exposure on `main` whose owner runs on a pool. Put a caller on an `async_io` pool, or send one of the two a topic instead. A failure handler makes no in-process call.
 
 ## Streaming Hubs (`ws::Hub` and `udp::Hub`)

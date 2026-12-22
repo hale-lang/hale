@@ -1,0 +1,89 @@
+// GH #2534 (#2589 review): an instance's receiver fails and its holder
+// replaces it. `Server` is held twice; `live`'s store violates on a poisoned
+// key, and `Server`'s `on_failure` builds a new store in its field. The
+// replacement is keyed under the instance as the first was, so `live`'s
+// exposure serves it, and the next call `live` takes is answered by it.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    params { tag: Int = 0; seen: Int = 0; }
+    closure bad { captures: seen; epoch inline; }
+    fn run_one(w: Work) -> Answer fallible(ClosureViolation) {
+        self.seen = self.seen + 1;
+        if w.key == 7 { violate bad; }
+        return Answer { value: w.key + self.tag };
+    }
+}
+api Stored { rpc Store::run_one; }
+
+locus Server {
+    params {
+        tag: Int = 0;
+        replaced: Int = 0;
+        store: Store = Store { tag: self.tag };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
+    }
+    // the replacement is built in an arm of a `match`: keyed there as well
+    on_failure(c: Store, err: ClosureViolation) {
+        match self.replaced {
+            0 -> { self.store = Store { tag: self.tag }; },
+            _ -> { self.store = Store { tag: 0 }; },
+        }
+        self.replaced = self.replaced + 1;
+    }
+}
+
+main locus App {
+    params {
+        live: Server = Server { tag: 100 };
+        admin: Server = Server { tag: 200 };
+        to_live: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "live.stored", timeout: 5s },
+        );
+        to_admin: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "admin.stored", timeout: 5s },
+        );
+    }
+    placement {
+        live: cooperative(pool = db) where async_io;
+        admin: cooperative(pool = db) where async_io;
+    }
+    run() {
+        match self.to_live.store_run_one(Work { key: 7 }) {
+            StoredStoreRunOneOutcome::ServerError -> std::test::assert(
+                true,
+                "the poisoned call fails",
+            ),
+            _ -> std::test::assert(false, "the poisoned call is a server error"),
+        }
+        std::time::sleep(200ms);
+        match self.to_live.store_run_one(Work { key: 1 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                101,
+                "the replacement serves `live`",
+            ),
+            _ -> std::test::assert(false, "the replacement takes `live`'s calls"),
+        }
+        match self.to_admin.store_run_one(Work { key: 1 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                201,
+                "`admin` is untouched",
+            ),
+            _ -> std::test::assert(false, "`admin` answers"),
+        }
+    }
+}
+
+fn main() { App { }; }

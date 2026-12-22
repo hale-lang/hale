@@ -155,6 +155,17 @@ real services; full treatment in `docs/src/services/patterns.md`):
   (parallelism, not per-entity state) use the replica variant
   instead: `pinned(..., replicas = K)` + `subscribe T as h where
   key == replica` — K shards, one subscribe line, K spelled once.
+- **One owner, many askers** — when loci need ANSWERS from one owner
+  of a resource (a connection, a file), serve its surface in process,
+  `api::serve(S, intra_process::Rpc { }, as: "db", bound: N, on_full:
+  wait)`, and give each asker `api::client(S, intra_process::Client {
+  exposure: "db", timeout: 2s })`. Calls run one at a time per receiver,
+  in order (no lock), inline when caller and owner share a thread; match
+  every outcome (`Refusal` = did not run, `Lost` = may have run). A list
+  of receivers (`receivers: { Conn: [self.a, self.b] }`) is a connection
+  pool. Callers on `async_io` pools park; `hale check` refuses calls that
+  could wait on each other. A topic tells; a surface asks. See
+  `docs/src/services/requests.md`.
 - **Demand-driven discovery** — a subscription triggers the
   `accept()`; topology grows from the data, zero hardcoded children.
 - **Hot-path counters/gauges** — locus methods returning locus

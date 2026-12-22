@@ -1,0 +1,90 @@
+// A client may lose the acknowledgement and send the same request again.
+// A retry reports the current value. The first reply may have been different.
+type Setting { key: Int `db:"key,key"`; level: Int; }
+type StorageError = enum { @not_found Missing, @conflict Full };
+
+@repo(Setting)
+locus Register {
+    params { present: Int = 0; key: Int = 0; level: Int = 0; }
+
+    @effects(is: { reads(Setting) })
+    fn get(key: Int) -> Setting fallible(StorageError) {
+        if self.present == 0 || self.key != key { fail StorageError::Missing; }
+        return Setting { key: key, level: self.level };
+    }
+
+    @effects(is: { creates(Setting) }) @idempotent
+    fn create(row: Setting) -> Setting fallible(StorageError) {
+        if self.present != 0 { fail StorageError::Full; }
+        self.key = row.key;
+        self.level = row.level;
+        self.present = 1;
+        return row;
+    }
+
+    @effects(is: { writes(Setting) }) @idempotent
+    fn put(key: Int, row: Setting) -> Setting fallible(StorageError) {
+        if self.present == 0 || self.key != key || key != row.key { fail StorageError::Missing; }
+        self.level = row.level;
+        return row;
+    }
+
+    @effects(is: { deletes(Setting) }) @idempotent
+    fn remove(key: Int) fallible(StorageError) {
+        if self.present == 0 || self.key != key { fail StorageError::Missing; }
+        self.present = 0;
+    }
+
+    // Install the one configured channel. Report its previous level.
+    @effects(is: { mutates(Setting) }) @idempotent
+    fn install(level: Int) -> Int {
+        let previous = self.level;
+        self.present = 1;
+        self.key = 7;
+        if level < 0 { self.level = 0; } else { self.level = level; }
+        return previous;
+    }
+}
+
+type Change { level: Int; }
+type Receipt { previous: Int; }
+
+locus Panel {
+    params { store: Register = Register { }; }
+
+    seam commit(level: Int) -> Int {
+        level
+            -> self.store.install;
+    }
+
+    fn apply(change: Change) -> Receipt {
+        let prior = self.commit(change.level);
+        return Receipt { previous: prior };
+    }
+}
+api Settings { rpc Panel::apply; }
+
+group panels = { Panel };
+main locus Device {
+    params { panel: Panel = Panel { }; }
+    claims {
+        no_removal: forbid reaches(panels, effects(deletes(Setting)));
+        no_insert: forbid reaches(panels, effects(creates(Setting)));
+    }
+    run() {
+        let request = Change { level: 18 };
+        let first = self.panel.apply(request);
+        let retry = self.panel.apply(request);
+        let row = self.panel.store.get(7) or Setting { key: 0, level: -1 };
+        std::test::assert(first.previous == 0 && retry.previous == 18, "two replies");
+        std::test::assert(row.key == 7 && row.level == 18, "one stored setting");
+
+        // A later retry after another write can change the state again.
+        let reset = self.panel.apply(Change { level: -9 });
+        let late = self.panel.apply(request);
+        std::test::assert(reset.previous == 18 && late.previous == 0, "intervening write");
+        std::test::assert(self.panel.store.level == 18, "late retry reapplied");
+    }
+}
+
+fn main() { Device { }; }

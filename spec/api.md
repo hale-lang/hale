@@ -402,7 +402,8 @@ site**; it pairs one surface with one transport instance:
   policy for a request (§ The request lifecycle); a serve site that
   omits them is refused, as a topic binding without its bound is;
 - `receivers:` binds every locus type the surface's rows name to one
-  instance. The bound instance is the destination: its pool is the
+  instance, or, over `intra_process::Rpc` alone, to a list of them
+  (§ The in-process transport, several receivers of one type). The bound instance is the destination: its pool is the
   dispatch pool and its lifetime bounds the exposure. When the holder
   holds exactly one instance of a type, its binding may be elided and is
   inferred (both of `admin`'s above); two instances and no binding is an
@@ -427,7 +428,8 @@ exposure: a literal in the call is a child of the exposure, a name
 receivers are the holder's own params, bound by the exposure to the bus
 (§ Receiver failure and generations); the role source and the bearer
 source are held by reference. The exposure runs on its holder's pool,
-beside the sources it calls.
+beside the sources it calls (an in-process exposure, on its receivers' pool:
+§ The in-process transport).
 
 **Any locus may hold an exposure.** A server is a locus like any other:
 
@@ -921,10 +923,38 @@ boundaries, § Receiver failure and generations). What differs is below.
 **The transport.** `intra_process::Rpc` takes one field, `roles:`, the role
 source a surface whose rows write `requires` needs, as over the Unix
 transport; the compiler adds its `name`, the exposure's `as:`. A call's
-caller is the principal `{mode: "intra_process", name: <as>}`. The
-exposure runs where its holder runs, as every exposure does. A call's
+caller is the principal `{mode: "intra_process", name: <as>}`. A call's
 payload and its answer's body are the Unix transport's JSON, carried in
-memory.
+memory, an inline call's as well: there the JSON is about a tenth of the
+call's cost, and a request is not passed by reference.
+
+**The exposure runs on its receivers' thread**, not its holder's. A locus
+below the main locus runs where its holder does, so there the two are one;
+an exposure the main locus holds takes its receivers' placement row, which
+the compiler writes, so a call to it is handed to the receivers' pool and
+answered there:
+
+```hale,fragment
+main locus App {
+    params {
+        db: Database = Database { };
+        api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "db", bound: 64, on_full: wait);
+    }
+    placement { db: cooperative(pool = db) where async_io; }   // and so `api`
+}
+```
+
+Its receivers share one thread: "exposure \`both\` over
+\`intra_process::Rpc\` binds \`store\` on pool \`db\` and \`other\` on pool
+\`io\`: its calls run on one thread; serve them as two exposures, or place
+them together". A receiver placed `pinned` runs on a thread of its own, so
+an exposure the main locus holds cannot bind one; hold the exposure and the
+receiver in one locus and place that. The exposure asks its role source to
+admit each call, on its own thread, so the role source is placed with the
+receivers too. A row of the exposure's own that puts it anywhere else is
+refused ("placement entry \`api\`: exposure \`both\` over
+\`intra_process::Rpc\` runs with its receivers, on pool \`db\`; drop the
+row").
 
 **A call** is the bus's: the caller's ingress to the exposure, the
 exposure's hand-off to a receiver, the receiver's answer back. A hop whose
@@ -945,13 +975,138 @@ caller's coroutine, and a handler that parks parks that coroutine. A call
 to a receiver on the exposure's own thread is never queued behind one, so
 on a thread that stops, nothing such a call needs is ever left unrun.
 
+**Several receivers of one type.** `receivers: { Conn: [self.a, self.b,
+self.c] }` binds a list, over this transport alone ("serve of \`Conns\` as
+\`conns\`: \`receivers:\` binds a list of \`Conn\`, and only an exposure
+over \`intra_process::Rpc\` hands calls to a list; bind one instance").
+Each is a param of the holder built by a literal and declared before the
+exposure, as one bound alone is, and listed once. The oldest queued call goes
+to the first receiver in the list with no call handed over, so calls start in
+the order accepted, as many run at once as there are receivers, and they may
+finish in any order. A call stays with the receiver that started it, so a
+transaction that is one call runs on one connection. On one `async_io` pool
+this is a connection pool: each receiver parks on its own socket, and one
+thread serves them all.
+
+```hale,fragment
+main locus App {
+    params {
+        a: Conn = Conn { url: "…" };
+        b: Conn = Conn { url: "…" };
+        api: api::Exposure = api::serve(ConnApi, intra_process::Rpc { }, as: "db", receivers: { Conn: [self.a, self.b] }, bound: 64, on_full: wait);
+    }
+    placement {
+        a: cooperative(pool = db) where async_io;
+        b: cooperative(pool = db) where async_io;
+    }
+}
+```
+
+The receivers of a list are interchangeable, so a queued call is accepted by
+the list and not by one of them: its generation is bound when it is handed
+over, to the incarnation that takes it, and not at admission. A receiver that
+fails or drains takes nothing more and is passed over until its next
+incarnation announces itself, which then takes calls like the others. The
+call it was running is answered as any is. When the last one up goes, every
+queued call is refused `unavailable`. For a list of one this is § Receiver
+failure and generations to the letter: a call accepted under one generation
+never runs under the next. Each receiver takes a slot of the exposure, so a
+list counts toward its 100.
+
 **The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
 the `as:` of an exposure the program serves over `intra_process::Rpc`, a
-literal, and `timeout` a `Duration`, none when it is left out. A client of
+literal, or an address (below), and `timeout` a `Duration`, none when it is
+left out. A client of
 an exposure the program does not serve so is refused: "client of
 \`DatabaseApi\`: no exposure \`dbb\` serves it over \`intra_process::Rpc\` in
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
+
+**Which exposure: an address.** A client may be handed the exposure it
+asks instead of naming it: `exposure: self.at`, where `at` is an
+`api::Address` (`std::api::Address`) param of the locus that holds the
+client.
+
+```hale,fragment
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: self.at });
+    }
+}
+locus Front { params { at: api::Address = api::Address { }; } … Request { at: self.at } … }
+
+main locus App {
+    params {
+        live_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "live", …);
+        admin_api: api::Exposure = api::serve(DatabaseApi, intra_process::Rpc { }, as: "admin", …);
+        front: Front = Front { at: self.live_api };
+    }
+}
+```
+
+An address is written from an exposure param, the holder's own or one
+reached through its children (`self.live.api`), and says which one, nothing
+more: it has no methods, so it is a value any thread may hold, where the
+exposure itself is a locus and is not (F.31). An exposure written where an
+address is taken is its address, `std::api::Address { name: "live" }`. It is
+given in a literal and passed on in literals, and the check follows those
+literals to the exposures it may be, as it follows an instance to its
+placement. A client that may reach several exposures is checked against
+each, as an edge and in the order of what calls hold. One the check cannot
+follow is refused: "client \`db\`: \`Asker.at\` is given an address the
+check cannot follow (it is read from a value, or chosen as the program
+runs); give it an exposure, or an address param, in the literal", and so is
+one no literal gives an exposure ("… is given no exposure: no literal that
+builds \`Request\` names one"). An empty `api::Address { }`, a param's
+placeholder default, names nothing, and a literal that leaves the address
+out gives its default. An address param is not written after its literal
+gives it (nor its `name`): the check follows it from that literal.
+**A holder held more than once.** A client finds its exposure by its name,
+so a holder the program builds once serves its exposure by its `as:`. One
+the main locus holds more than once, each in a param built by a literal of
+its own, serves an exposure per instance, named by its path, `as:` naming
+the exposure within its holder. So a library ships a working service as a
+locus that holds its own exposure, and a program holds as many as it needs:
+
+```hale,fragment
+main locus App {
+    params {
+        live: pq::Server = pq::Server { url: "…" };    // serves `live.db`
+        admin: pq::Server = pq::Server { url: "…" };   // serves `admin.db`
+        front: Front = Front { at: self.live.api };   // the address of `live.db`
+        audit: api::Client = api::client(pq::Query, intra_process::Client { exposure: "admin.db" });
+    }
+}
+```
+
+Each instance's exposure has its own number and its own receivers, which
+the compiler writes into the literal that builds the instance, and an
+address written from it (`self.live.api`) names it by its path. The bare
+`as:` names two and is refused ("client of \`Stored\`: exposure \`stored\`
+is held by \`Server\`, which the main locus holds more than once, so each
+instance's is named by its path: \`live.stored\`, \`admin.stored\`; name one,
+or hand the client an address"). A holder built any other way more than once
+(held twice by a locus below the main locus, built in a loop or as the
+program runs, or built beside the main locus's instances) is two exposures
+of one name and is refused ("exposure \`stored\` over \`intra_process::Rpc\`
+is held by \`Server\`, and the program builds it 2 times (\`pair.a\`,
+\`pair.b\`): an exposure is found by its name, so its holder is built once;
+hold \`Server\` once, or serve the surface from the main locus with an \`as:\`
+per instance").
+
+**A call is an edge.** A client's method reaches the handler of the row it
+names, for a claim and an `effects(…)` destination, as a direct call of the
+handler would, beside the class `client(<Surface>)` every client's method
+carries: `Asker::run -> __ApiClient_Stored::store_run_one -> Store::run_one
+-> Secret::peek`. Before its handler, a call reaches the role source the
+exposure it names asks to admit it, as the exposure asks it: a revised
+source's `grants` for every call, an ordinary source's `holds` for a row
+that `requires` roles, whether the source is a param or written in place.
+The hand-off to the exposure is not followed, so a client
+of one surface reaches its own handlers and not what another surface's
+handlers reach, and a `forbid` that holds of direct calls cannot be passed
+by asking through a surface.
 
 **Waiting.** A caller whose call is not inline waits for its answer as a
 `recv` does: it parks its coroutine on an `async_io` pool and holds its
@@ -1010,15 +1165,14 @@ order with a ring, naming each step: "in-process calls can wait for each
 other: \`App::run\` holds main while it asks \`stored\`, which needs main.
 …". Refused, for example:
 
-- main's `run()` asks an exposure on main whose receiver runs on a pool
-  (its answer comes back through main's queue, which main, waiting, does
-  not run);
 - `orders` asks `stock`, and `stock` asks `orders`, whoever started either;
 - a receiver's handler asks the exposure that binds it.
 
-Allowed: main asking an exposure on main, its receivers main's (inline), and
-a handler on a classic pool asking an exposure that runs there with its
-receivers (inline).
+Allowed: main asking an exposure on main, its receivers main's (inline);
+main asking an exposure whose receivers run on a pool (the exposure runs
+there with them, and main, waiting, needs nothing main holds); and a handler
+on a classic pool asking an exposure that runs there with its receivers
+(inline).
 
 It is judged over every path, so a program whose calls would never in fact
 overlap is refused as well. Failure handling is kept out of every ring by a
@@ -3863,6 +4017,12 @@ locus Desk {
 }
 ```
 
+A `seam` routes the outcome as a set, a method of the client being a hop:
+its answer, its handler's error, `std::api::Refusal`,
+`std::api::ServerError`, `std::api::Lost` and, for a row that answers
+nothing, `std::api::Done`, each to the method that takes it
+(spec/semantics.md § Seams).
+
 **The site.** `NAME: api::Client = api::client(SURFACE, TRANSPORT);` in
 the params of its holder. The **surface** is one the program consumes
 (§ Imported surfaces) or a Hale surface whose rows the program declares
@@ -4209,6 +4369,13 @@ no default, so the question is asked at every write. `creates` is honestly
 idempotent only when the caller supplies the key. The spelling of the
 markers is a placeholder.
 
+For an immediate retry, `@idempotent` says that a second call with
+the same arguments preserves the state left by the first. Its reply
+can differ. A retry after another write requires separate evidence.
+`hale verify --lean` reports model proofs, counterexamples and open or
+assumed markers per method (see `verification.md`, “Immediate repetition
+of a repository method”). The marker remains required on writes.
+
 **Extra methods.** A method beyond the four (`find_by_customer`) is allowed
 and carries a class like any other; a transport cannot render it from its
 shape alone.
@@ -4347,15 +4514,6 @@ values).
   connection): the rpcs are carried (§ Rpcs on a hub), but the hub's
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
-- **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): the exposure placed with its receivers (it runs with its
-  holder: a holder on main and receivers on a pool hand every call to the
-  pool), a request passed by reference on an inline call (it crosses as
-  JSON today), an `api::Address` a client is handed
-  in place of a name, a list of receivers of one type, outcomes as a set
-  a `seam` can route, and a claim following a call through to the handler
-  it reaches (until then a claim sees the class `client(<Surface>)` and
-  not the handler's own effects).
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed
