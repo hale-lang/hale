@@ -12,9 +12,10 @@ pub(super) struct Counts {
     pub missed: u64,
     pub overlap: u64,
     pub boundary: u64,
+    pub cap: u64,
 }
 
-fn gate(p: &Condition<usize>, args: &[i64]) -> Result<(bool, bool)> {
+fn gate(p: &Condition<usize>, args: &[i64]) -> Result<(bool, bool, u64)> {
     let Condition::Compare(op, l, r) = p else {
         return Err("unsupported_comparison");
     };
@@ -26,7 +27,9 @@ fn gate(p: &Condition<usize>, args: &[i64]) -> Result<(bool, bool)> {
         Compare::Gt => x > y,
         _ => return Err("unsupported_comparison"),
     };
-    Ok((hit, x == y))
+    // Only positive gaps affect the squared longitudinal distance.
+    // A signed subtraction would lose a gap from MIN to MAX.
+    Ok((hit, x == y, if hit { x.abs_diff(y) } else { 0 }))
 }
 
 fn integer(t: &Term, args: &[i64]) -> Result<i64> {
@@ -52,7 +55,8 @@ impl Counts {
         let mut boundary = false;
         let mut first = true;
         while let Term::If(p, yes, no) = t {
-            let (hit, tie) = gate(p, args)?;
+            let (hit, tie, gap) = gate(p, args)?;
+            self.cap = self.cap.max(gap);
             integer(yes, args)?;
             if hit {
                 if hits == 0 {
@@ -121,7 +125,8 @@ mod tests {
                 later: 1,
                 missed: 1,
                 overlap: 1,
-                boundary: 3
+                boundary: 3,
+                cap: 0,
             }
         );
         let overflow = Term::If(
@@ -130,5 +135,9 @@ mod tests {
             Term::Add(Term::Lit(i64::MAX).into(), Term::Lit(1).into()).into(),
         );
         assert_eq!(c.add(&overflow, &[0]), Err("integer_overflow"));
+        let wide = Condition::Compare(Compare::Le, Term::Lit(i64::MIN), Term::Lit(i64::MAX));
+        assert_eq!(gate(&wide, &[]), Ok((true, false, u64::MAX)));
+        let reversed = Condition::Compare(Compare::Lt, Term::Lit(i64::MAX), Term::Lit(i64::MIN));
+        assert_eq!(gate(&reversed, &[]), Ok((false, false, 0)));
     }
 }

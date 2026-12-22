@@ -95,6 +95,7 @@ theorem {certificate} (rounds : Nat) (positive : 0 < rounds) :
             missed,
             overlap,
             boundary,
+            cap,
         }) => {
             let theorem = format!("{name}_visibility");
             law.proof.push_str(&format!(
@@ -102,12 +103,18 @@ theorem {certificate} (rounds : Nat) (positive : 0 < rounds) :
 theorem {theorem} : HaleIR.Sampling.Visibility.Certified {command} {reference}
     ⟨{first},{later},{missed},{overlap},{boundary}⟩ :=
   HaleIR.Sampling.Visibility.certify {name}_output (by decide +kernel) (by decide +kernel)
+
+theorem {name}_depth : HaleIR.Sampling.Visibility.Depth.Traced {command} {reference} ({cap} : Nat) :=
+  HaleIR.Sampling.Visibility.Depth.certified {theorem} (by decide +kernel)
 "
             ));
             law.row["output"]["visibility"] = serde_json::json!({
               "status":"checked","theorem":theorem,"first":first,"later":later,"missed":missed,
               "overlap":overlap,"boundary":boundary,
               "priority":"first_satisfied","integer_model":"checked_all_alternatives",
+              "depth":{"theorem":format!("{name}_depth"),"gap_upper_bound":cap,
+                "interpretation":"squared_distance_along_ray",
+                "requires":["separated_slabs","half_width_squared_at_least_gap_bound"]},
               "numerical_requires":["exact_or_error_below_abs_gap","bounded_selected_value_error","bounded_normalization_error"]
             });
         }

@@ -157,8 +157,17 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                             {
                                 return Err(format!("invalid visibility proof for claim {id}"));
                             }
+                            if let Some(depth) = v.get("depth") {
+                                let name_in_package = theorem(depth, "theorem")?;
+                                if name_in_package != format!("{name}_depth")
+                                    || !roots.insert(name_in_package)
+                                    || depth["gap_upper_bound"].as_u64().is_none()
+                                {
+                                    return Err(format!("invalid depth proof for claim {id}"));
+                                }
+                            }
                         }
-                        Some("open") if v.get("theorem").is_none() => {}
+                        Some("open") if v.get("theorem").is_none() && v.get("depth").is_none() => {}
                         _ => return Err(format!("invalid visibility status for claim {id}")),
                     }
                 }
@@ -502,6 +511,11 @@ mod tests {
             .unwrap()
             .0
             .contains("c_3_sampling_1_visibility"));
+        m["sampling"][0]["output"]["visibility"]["depth"] =
+            json!({"theorem":"c_3_sampling_1_depth","gap_upper_bound":10});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_depth"));
+        m["sampling"][0]["output"]["visibility"]["depth"]["gap_upper_bound"] = json!(-1);
+        assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["visibility"]["status"] = json!("open");
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["visibility"] =
