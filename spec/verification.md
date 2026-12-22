@@ -2537,6 +2537,37 @@ same initial observation, input and specified transition. It says
 nothing about equality of replies, failures or other effects. Matching
 claim verdicts alone do not establish the transition premise.
 
+### Replies, effects and loss over a retry history
+
+The separate conditional `storage.history` roots are `reports_F` and
+`history_F`. A physical action relates a store, input, resulting store,
+notice and ordered list of externally selected events. A notice is an
+answer, a refusal before execution, or loss of the reply. An answer
+can contain a source-level rejection such as a conflict. Such a
+rejection follows the guarded method and preserves the logical state.
+
+In addition to `Implements`, these roots require `Reports` at the named
+leaf. A completed invocation must account for the method's actual
+reply (unless lost) and every selected event in order. The alternative
+is a refused or lost attempt which did not run, had no selected effects
+and preserved the observation. The event projection is a parameter.
+An empty projection proves nothing about real-world effects. In
+particular the state contract alone does not account for acknowledgements
+or authorize forgetting an extra write. The runtime must also realize
+the lifted call, including its reply and the preservation of the parent
+frame.
+
+`Simulates` is inclusion of observed actions. It composes with a further
+projection and lifts through a child or a call on the same receiver.
+It does not assert that another implementation allows all the same
+actions. For every finite history of immediate attempts, `Service`
+preserves the notice and event list of each attempt, with multiplicity.
+The last observed state is either the initial one (all attempts were
+refused or lost) or the single-step result (some attempt was answered
+or lost). An answer forces the single-step result. Loss alone does not.
+These results include the empty history and assume no intervening
+operation. They impose no progress or eventual delivery condition.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:

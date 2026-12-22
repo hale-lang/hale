@@ -291,6 +291,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid storage evidence for function {id}"));
                 }
+                if let Some(history) = storage.get("history") {
+                    let reports = theorem(history, "reports")?;
+                    let trace = theorem(history, "theorem")?;
+                    if history["status"] != "conditional" || reports != format!("reports_{id}")
+                        || trace != format!("history_{id}") || !roots.insert(reports)
+                        || !roots.insert(trace)
+                    {
+                        return Err(format!("invalid history evidence for function {id}"));
+                    }
+                }
                 stores.insert(id, leaf);
             }
             match method["status"].as_str() {
@@ -391,7 +401,23 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
                 Some(target) => format!("implements_{target}"),
                 None => format!("method_projection_{id}"),
             };
-            for (src, needed) in [(project, step.as_str()), (root, project), (root, name)] {
+            let mut dependencies = vec![(project, step.as_str()), (root, project), (root, name)];
+            let prior;
+            if let Some(history) = storage.get("history") {
+                let reports = theorem(history, "reports")?;
+                let trace = theorem(history, "theorem")?;
+                match method["callee"].as_u64() {
+                    Some(target) => {
+                        prior = format!("reports_{target}");
+                        dependencies.push((reports, &prior));
+                    }
+                    None => {
+                        dependencies.extend([(reports, step.as_str()), (reports, project)]);
+                    }
+                }
+                dependencies.extend([(trace, reports), (trace, name)]);
+            }
+            for (src, needed) in dependencies {
                 if !declarations.get(src).is_some_and(|d| d.proof_uses.iter().any(|dep| dep == needed)) {
                     return Err(format!("storage dependency mismatch for {src} -> {needed}"));
                 }

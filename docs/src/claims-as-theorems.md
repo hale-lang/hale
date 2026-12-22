@@ -510,6 +510,15 @@ unchanged. Both cases preserve the first result in storage, even if the
 journal or reply changes. A lost reply alone cannot establish that the
 first write committed.
 
+The `history` entry goes further when the store can also account for
+the ordered events and replies. Start at the first request. If an
+attempt is refused before reaching the method, the observation stays
+unchanged. If the reply is lost, both outcomes remain possible. A
+delivered answer, even an application error, fixes the final state to
+that of one execution. The theorem keeps each attempt's actual notice
+and event sequence. It allows a changed reply on retry and needs the
+external observer to name every event it wants to track.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields

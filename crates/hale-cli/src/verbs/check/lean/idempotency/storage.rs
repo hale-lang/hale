@@ -23,6 +23,8 @@ pub(super) fn rules(out: &mut String) {
             .strip_prefix("import HaleCore.Model\nimport Language.Adapter\n")
             .unwrap(),
     );
+    let attempts = include_str!("../../../../../../../lean/HaleCore/Language/Attempt.lean");
+    out.push_str(attempts.strip_prefix("import Language.Boundary\n").unwrap());
 }
 
 impl Contract {
@@ -91,7 +93,61 @@ theorem after_commit_{id} {store} {requires} :
   HaleCore.Retry.Implements.retries (implements_{id} b h) {stable}"
         )
         .unwrap();
+        // Reported attempts carry the complete projected reply, including
+        // error variants. This is a stronger assumption than state alone.
+        let run = format!("(run : HaleCore.Retry.Attempt Store Event {source})");
+        let effects = format!("(events : ({state}) → ({args}) → List Event)");
+        let info = format!("(info : HaleCore.Retry.Reports b {leaf} run {source} events)");
+        let (actual, visible, trace) = if let Some(a) = call {
+            let target = a.target.index();
+            let (rule, route) = if a.child.is_some() {
+                (
+                    "child",
+                    format!("fun s x => events_{target} events (Prod.snd s) (prepare_{id} (Prod.fst s) x)"),
+                )
+            } else {
+                (
+                    "localCall",
+                    format!("fun s x => events_{target} events s (prepare_{id} x)"),
+                )
+            };
+            (
+                format!("HaleCore.Retry.Action.{rule} (action_{target} run) prepare_{id} reply_{id}"),
+                route,
+                format!("HaleCore.Retry.Simulates.{rule} (reports_{target} b h run events info) prepare_{id} reply_{id}"),
+            )
+        } else {
+            (
+                "run".to_owned(),
+                "events".to_owned(),
+                format!("by\n  rw [method_projection_{id}] at info\n  exact HaleCore.Retry.Implements.reports (implements_{id} b h) info"),
+            )
+        };
+        let signature = format!("{store} {requires} {{Event : Type}} {run} {effects} {info}");
+        writeln!(
+            out,
+            "
+def action_{id} {{Store Event : Type}} {run} := {actual}
+def events_{id} {{Event : Type}} {effects} := {visible}
+
+theorem reports_{id} {signature} :
+    HaleCore.Retry.Simulates (boundary_{id} b).observe (action_{id} run)
+      (HaleCore.Retry.allowed method_{id} (events_{id} events)) :=
+  {trace}
+
+theorem history_{id} {signature} :
+    HaleCore.Retry.Service (boundary_{id} b).observe (action_{id} run)
+      method_{id} (events_{id} events) :=
+  HaleCore.Retry.Simulates.service (reports_{id} b h run events info) {stable}"
+        )
+        .unwrap();
         row["storage"] = json!({
+            "history":{
+                "status":"conditional",
+                "reports":format!("reports_{id}"), "theorem":format!("history_{id}"),
+                "requires":"each attempt accounts for its reply or refusal, any reply loss, and every event of the chosen observation",
+                "scope":"finite serialized attempts of the same request including the first, with no intervening writes"
+            },
             "status":"conditional", "operation":leaf,
             "projection":format!("implements_{id}"), "theorem":format!("after_commit_{id}"),
             "requires":"every committed action of the named store operation realizes the observed state of its projected execution",

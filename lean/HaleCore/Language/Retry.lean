@@ -1,4 +1,4 @@
-import Language.Boundary
+import Language.Attempt
 
 namespace HaleCore.Retry
 
@@ -52,5 +52,28 @@ example : ¬ AfterCommit mixed 1 := by
 -- A different parent would prepare a different request on the retry.
 example : ¬ (logged.child 5 3 Nat.add).committed 5 (1,0,0) 2 (2,3,1) :=
   fun h => (by decide : (2 : Nat) ≠ 1) h.2.1
+
+-- Refusal, rejection and loss have different observable meanings.
+private def issued (s x : Nat) : List Nat := [s, x]
+
+example : allowed put issued 2 4 4 (.answer 2) [2, 4] := .inl ⟨rfl, .inl rfl, rfl⟩
+example : allowed put issued 2 4 2 .lost [] := .inr ⟨rfl, .inr rfl, rfl⟩
+example : allowed put issued 2 4 4 .lost [2, 4] := .inl ⟨rfl, .inr rfl, rfl⟩
+
+-- Equal post-states cannot justify a changed reply or different effects.
+example : ¬ allowed put issued 2 4 4 (.answer 4) [2, 4] := by simp [allowed, put]
+example : ¬ allowed put issued 2 4 4 (.answer 2) [4, 2] := by simp [allowed, put, issued]
+example : ¬ allowed put issued 2 4 4 .refused [] := by simp [allowed, put]
+example : ¬ allowed put issued 2 4 7 .lost [] := by simp [allowed, put]
+
+-- Refusal before the operation, acknowledgement loss after it, and
+-- an answer on the next execution. The reply changes on repetition.
+example : History (allowed put issued) 4 2
+    [(.refused, []), (.lost, [2,4]), (.answer 4, [4,4])] 4 := by
+  have a : History (allowed put issued) 4 2 [(.refused, [])] 2 :=
+    .next (log := []) .start (.inr ⟨rfl, .inl rfl, rfl⟩)
+  have b : History (allowed put issued) 4 2 [(.refused, []), (.lost, [2,4])] 4 :=
+    .next (log := [(.refused, [])]) a (.inl ⟨rfl, .inr rfl, rfl⟩)
+  exact .next (log := [(.refused, []), (.lost, [2,4])]) b (.inl ⟨rfl, .inl rfl, rfl⟩)
 
 end HaleCore.Retry

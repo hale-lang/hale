@@ -319,6 +319,16 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
         assert_eq!(caller["edge_source"], "full");
         assert_eq!(caller["storage"]["status"], "conditional");
         assert_eq!(caller["storage"]["operation"], install["function"]);
+        let evidence = &caller["storage"]["history"];
+        assert_eq!(evidence["status"], "conditional");
+        assert_eq!(
+            evidence["reports"],
+            format!("reports_{}", caller["function"])
+        );
+        assert_eq!(
+            evidence["theorem"],
+            format!("history_{}", caller["function"])
+        );
         assert_eq!(
             caller["storage"]["theorem"],
             format!("after_commit_{}", caller["function"])
@@ -358,6 +368,31 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
         assert_eq!(code, 1, "{out} {err}");
         assert!(err.contains("invalid storage evidence"), "{err}");
         assert!(!dir.join("wrong-store/coverage.json").exists());
+
+        // A store's state-only evidence cannot stand in for a proof
+        // accounting for replies and effects through the whole call path.
+        let mut incomplete = m.clone();
+        let operation = incomplete["idempotency"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["function"] == apply["function"])
+            .unwrap();
+        operation["storage"]["history"]["theorem"] = apply["storage"]["theorem"].clone();
+        fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "no-reply",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("invalid history evidence"), "{err}");
 
         let mut bypass = m.clone();
         let rows = bypass["idempotency"].as_array_mut().unwrap();
