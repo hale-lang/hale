@@ -27,6 +27,13 @@ fn term(v: &Value) -> String {
     match v {
         Value::Slot(i) => format!("x{i}"),
         Value::Lit(x) => literal(*x),
+        Value::IfEqual(test, yes, no) => format!(
+            "(if {} = {} then {} else {})",
+            term(&test[0]),
+            term(&test[1]),
+            term(yes),
+            term(no)
+        ),
         Value::Binary(op, a, b) => {
             let sym = match op {
                 Op::Add => "+",
@@ -144,10 +151,20 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
   exact h (fun i => ([{env}] : List (BitVec 64)).get i)").unwrap();
             rules.push(name);
         }
-        let mut defs = defs.clone();
-        for rule in &rules {
-            write!(defs, ", {rule}").unwrap();
-        }
+        // First expose the case equations. Then try the whole word
+        // before its children. A route for a payload may otherwise
+        // rewrite part of the guard before the guard's own rule fires.
+        let guards = "eq_self, BitVec.reduceEq, ite_true, ite_false";
+        let route = if rules.is_empty() {
+            String::new()
+        } else {
+            let first = rules
+                .iter()
+                .map(|r| format!("↓{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("\n  all_goals simp only [{first}, {guards}, *] <;> try rfl")
+        };
 
         let vars = lemma
             .params
@@ -171,11 +188,11 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             )
         };
         let (left, right) = (term(&lemma.left), term(&lemma.right));
-        let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul");
+        let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}");
         writeln!(
             out,
             "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general} <;> simp only [{defs}, *]
+  induction x0{general} <;> simp only [{defs}, *] <;> try rfl{route}
 theorem returns_{i} : HaleIR.{relation} f{i} f{reference} := by
   intro x0 _
   simpa only [{defs}] using induction_{i} x0{args}"

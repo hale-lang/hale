@@ -227,6 +227,19 @@ recovery law even when the first length is correct. The constructor
 and its arguments are observable, so replacing a terminal error with
 an ordinary end also changes the result.
 
+In `tests/lean/verification/length_stream.hl`, the readers receive
+individual bytes. A reader can finish between fields, run out of bytes
+partway through a field, or reject a bad complement. Both readers
+preserve the same prefix and report the same terminal result. The
+checker discovers that the phase and three pending bytes agree between
+the readers, then checks their updates at recursive calls. It also
+checks that each reader recovers the original low 16 bits from every
+encoded sequence. These checks cover the length fields alone. They
+leave block framing, payload processing and buffer capacity open.
+
+The change counter in `crates/hale-cli/tests/fixtures/samples/main.hl`
+uses the same reasoning with a previous value and a running count.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

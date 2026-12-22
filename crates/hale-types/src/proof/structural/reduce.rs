@@ -9,6 +9,7 @@ fn size(v: &Value) -> usize {
     match v {
         Slot(_) | Lit(_) => 1,
         Binary(_, x, y) => 1 + size(x) + size(y),
+        IfEqual(test, yes, no) => 1 + size(&test[0]) + size(&test[1]) + size(yes) + size(no),
         Apply(_, xs) | Construct(_, _, xs) => 1 + xs.iter().map(size).sum::<usize>(),
     }
 }
@@ -31,6 +32,11 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
         }
         Lit(k) => Lit(*k),
         Binary(op, x, y) => Binary(*op, sub(x)?.into(), sub(y)?.into()),
+        IfEqual(test, yes, no) => IfEqual(
+            Box::new([sub(&test[0])?, sub(&test[1])?]),
+            sub(yes)?.into(),
+            sub(no)?.into(),
+        ),
         Apply(i, xs) => Apply(*i, xs.iter().map(sub).collect::<Checked<_>>()?),
         Construct(t, i, xs) => Construct(*t, *i, xs.iter().map(sub).collect::<Checked<_>>()?),
     })
@@ -49,6 +55,7 @@ fn matches<'a>(pattern: &Value, term: &'a Value, args: &mut [Option<&'a Value>])
                 true
             }
         }
+        (Lit(a), Lit(b)) => a == b,
         (Apply(f, xs), Apply(g, ys)) if f == g => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, v)| matches(p, v, args))
         }
@@ -103,6 +110,21 @@ fn reduce(
                 i,
                 xs.into_iter().map(sub).collect::<Checked<_>>()?,
             ))
+        }
+        IfEqual(test, yes, no) => {
+            let [a, b] = *test;
+            let (x, y) = (sub(a)?, sub(b)?);
+            if x == y {
+                return sub(*yes);
+            }
+            if matches!((&x, &y), (Lit(_), Lit(_))) {
+                return sub(*no);
+            }
+            return Ok(IfEqual(
+                Box::new([x, y]),
+                sub(*yes)?.into(),
+                sub(*no)?.into(),
+            ));
         }
         Binary(op, x, y) => {
             let (x, y) = (sub(*x)?, sub(*y)?);
@@ -200,6 +222,19 @@ fn equal(x: &Value, y: &Value, laws: &mut Vec<BitLaw>) -> bool {
             && xs.len() == ys.len()
             && xs.iter().zip(ys).all(|(a, b)| equal(a, b, laws));
     }
+    match (x, y) {
+        (IfEqual(a, left, right), IfEqual(b, yes, no)) => {
+            return equal(&a[0], &b[0], laws)
+                && equal(&a[1], &b[1], laws)
+                && equal(left, yes, laws)
+                && equal(right, no, laws);
+        }
+        // A guard known true for every assignment can be removed.
+        // Prove the comparison in the same environment as its branch.
+        (IfEqual(a, yes, _), _) => return equal(&a[0], &a[1], laws) && equal(yes, y, laws),
+        (_, IfEqual(b, yes, _)) => return equal(&b[0], &b[1], laws) && equal(x, yes, laws),
+        _ => {}
+    }
     let mut inputs = vec![];
     let (Some(left), Some(right)) = (word(x, &mut inputs), word(y, &mut inputs)) else {
         return false;
@@ -246,6 +281,7 @@ fn has_input(v: &Value) -> bool {
         Slot(_) => true,
         Lit(_) => false,
         Binary(_, x, y) => has_input(x) || has_input(y),
+        IfEqual(test, yes, no) => test.iter().any(has_input) || has_input(yes) || has_input(no),
         Apply(_, xs) | Construct(_, _, xs) => xs.iter().any(has_input),
     }
 }
@@ -331,11 +367,30 @@ pub(super) fn discover(
     if unfolded.left != direct.left && induct(ir, family, &mut unfolded, &mut fuel)? {
         return Ok(unfolded);
     }
+    // Two traversals can carry additional state. Generalize corresponding
+    // arguments independently, even if several start with the same value.
+    // The induction hypothesis still has to match on each recursive call.
+    let mut params = vec![];
+    let left = abstract_context(ir, &normal, &mut params)?;
+    if !params.is_empty() {
+        let mut other = vec![];
+        if let Ok(right) = abstract_context(ir, &unfolded.right, &mut other) {
+            if params == other {
+                let mut shared = Lemma {
+                    bits: vec![],
+                    left: left.clone(),
+                    right,
+                    params: params.clone(),
+                };
+                if induct(ir, family, &mut shared, &mut fuel)? {
+                    return Ok(shared);
+                }
+            }
+        }
+    }
     if ir.functions[spec].result != Sort::Word {
         return Err("induction did not establish the complete returned value");
     }
-    let mut params = vec![];
-    let left = abstract_context(ir, &normal, &mut params)?;
     if params.is_empty() {
         return Err("induction does not establish all constructor cases");
     }

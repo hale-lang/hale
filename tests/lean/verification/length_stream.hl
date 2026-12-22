@@ -1,0 +1,105 @@
+// Aligned sequences of the four length bytes of stored DEFLATE blocks.
+// Each input word contributes its low byte. Keep a decoded prefix and
+// distinguish truncated input from a failed complement check.
+type Octets { node: Octet = Octet::End; }
+type Octet = enum { End, Next(Int, Octets) };
+type Codes { node: Code = Code::End; }
+type Code = enum { End, More(Int, Codes) };
+type Output { node: Answer = Answer::End; }
+type Answer = enum { End, Next(Int, Output), Truncated, Corrupt };
+
+fn pair(a: Int, b: Int) -> Int { return (a & 255) | ((b & 255) << 8); }
+
+fn scalar(xs: Octets, phase: Int, a: Int, b: Int, c: Int) -> Output {
+    return match xs.node {
+        Octet::End -> if phase == 0 {
+            Output { node: Answer::End }
+        } else {
+            Output { node: Answer::Truncated }
+        },
+        Octet::Next(d, rest) ->
+            if phase == 0 { scalar(rest, 1, d, 0, 0) } else {
+                if phase == 1 { scalar(rest, 2, a, d, 0) } else {
+                    if phase == 2 { scalar(rest, 3, a, b, d) } else {
+                        if pair((~a) ^ c, (~b) ^ d) == 0 {
+                            Output { node: Answer::Next(pair(a, b), scalar(rest, 0, 0, 0, 0)) }
+                        } else { Output { node: Answer::Corrupt } }
+                    }
+                }
+            },
+    };
+}
+fn read(xs: Octets) -> Output { return scalar(xs, 0, 0, 0, 0); }
+
+fn packed(xs: Octets, phase: Int, a: Int, b: Int, c: Int) -> Output {
+    return match xs.node {
+        Octet::End -> if phase != 0 {
+            Output { node: Answer::Truncated }
+        } else {
+            Output { node: Answer::End }
+        },
+        Octet::Next(d, rest) ->
+            if phase == 0 { packed(rest, 1, d, 0, 0) } else {
+                if phase == 1 { packed(rest, 2, a, d, 0) } else {
+                    if phase == 2 { packed(rest, 3, a, b, d) } else {
+                        if ((pair(a, b) ^ 65535) ^ pair(c, d)) != 0 {
+                            Output { node: Answer::Corrupt }
+                        } else {
+                            Output { node: Answer::Next(pair(a, b), packed(rest, 0, 0, 0, 0)) }
+                        }
+                    }
+                }
+            },
+    };
+}
+fn compact(xs: Octets) -> Output { return packed(xs, 0, 0, 0, 0); }
+
+fn encode(xs: Codes) -> Octets {
+    return match xs.node {
+        Code::End -> Octets { node: Octet::End },
+        Code::More(x, rest) -> Octets { node: Octet::Next(x & 255,
+            Octets { node: Octet::Next((x >> 8) & 255,
+                Octets { node: Octet::Next((~x) & 255,
+                    Octets { node: Octet::Next(((~x) >> 8) & 255, encode(rest)) }) }) }) },
+    };
+}
+fn normalized(xs: Codes) -> Output {
+    return match xs.node {
+        Code::End -> Output { node: Answer::End },
+        Code::More(x, rest) -> Output { node: Answer::Next(x & 65535, normalized(rest)) },
+    };
+}
+fn direct(xs: Codes) -> Output { return read(encode(xs)); }
+fn fast(xs: Codes) -> Output { return compact(encode(xs)); }
+
+group readers = { compact };
+group paths = { direct, fast };
+claims {
+    same_errors: require refines(all readers, read);
+    roundtrip: require refines(all paths, normalized);
+}
+
+fn tag(xs: Output) -> Int {
+    return match xs.node {
+        Answer::End -> -1,
+        Answer::Next(x, rest) -> x,
+        Answer::Truncated -> -2,
+        Answer::Corrupt -> -3,
+    };
+}
+fn main() {
+    let empty = Octets { };
+    let cut = Octets { node: Octet::Next(17, empty) };
+    let bad = Octets {
+        node: Octet::Next(
+            254,
+            Octets { node: Octet::Next(88, Octets { node: Octet::Next(1, cut) }) },
+        ),
+    };
+    let data = Codes { node: Code::More(12817, Codes { node: Code::More(65535, Codes { }) }) };
+    std::test::assert(tag(direct(data)) == 12817, "length");
+    std::test::assert(tag(fast(data)) == 12817, "compact");
+    std::test::assert(tag(compact(cut)) == -2, "truncated");
+    std::test::assert(tag(read(bad)) == -3, "corrupt");
+    std::test::assert(tag(compact(bad)) == -3, "bad complement");
+}

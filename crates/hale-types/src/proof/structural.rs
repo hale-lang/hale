@@ -45,6 +45,11 @@ fn callees(v: &Value, out: &mut BTreeSet<usize>) {
     }
     match v {
         Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| callees(x, out)),
+        IfEqual(test, yes, no) => {
+            test.iter().for_each(|x| callees(x, out));
+            callees(yes, out);
+            callees(no, out);
+        }
         Binary(_, a, b) => {
             callees(a, out);
             callees(b, out);

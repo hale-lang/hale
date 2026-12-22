@@ -2037,6 +2037,14 @@ checked observation as a scalar claim. Each distinct word slot has
 its own input. At most 32 distinct bit equalities per lemma are
 attempted. A mismatch in a constructor, field or tail needs its own
 resolution. Checking a prefix cannot establish the whole result.
+For a pair of recursive calls with equal initial word arguments, discovery
+can generalize the two copies of each such argument to one arbitrary word.
+The induction must reestablish that relation on the arguments actually
+passed to each child. For a test of equality or disequality the two
+programs can use opposite branches. The proof must justify agreement
+of their tests after accounting for polarity, then prove both outcomes.
+Even when both tests are false, both selected results remain observable.
+
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.

@@ -175,3 +175,66 @@ fn unrelated_tagged_streams_preserve_the_error_and_distinct_payloads() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn guarded_streams_compare_all_errors_and_the_whole_prefix() {
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();
+    let dir = scratch("guarded-stream");
+    let proof = check(&dir, &source);
+    assert!(proof.contains("generalizing x1 x2 x3 x4"));
+    assert!(proof.contains("HaleIR.Bits.checked"));
+    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
+    if let Some(lake) = lake() {
+        // Change one phase test while leaving every bit certificate intact.
+        let bad = proof.replacen(" = (2#64) then", " = (3#64) then", 1);
+        assert_ne!(bad, proof);
+        fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let check = Command::new(lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            !check.status.success() && log.contains("unsolved goals"),
+            "{log}"
+        );
+    }
+    for (from, to, verdict, remaining) in [
+        ("if phase != 0", "if phase == 0", "violated", vec![]),
+        ("((~x) >> 8)", "(x >> 8)", "violated", vec![0]),
+        ("if phase != 0", "if phase < 0", "uncertified", vec![]),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(bad, source);
+        refuse(&dir, &bad, verdict, &remaining);
+    }
+    // Bad routing can leave agreement open on short inputs. Even then
+    // the producer-consumer law has its own concrete counterexample.
+    let bad = source.replace("pair(c, d)) != 0", "pair(c, c)) != 0");
+    assert_ne!(bad, source);
+    refuse(&dir, &bad, "uncertified", &[]);
+    let m: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shared_initial_values_do_not_identify_distinct_accumulators() {
+    let dir = scratch("shared-state");
+    let source = include_str!("../fixtures/samples/main.hl");
+    let proof = check(&dir, source);
+    assert!(proof.contains("generalizing x1 x2"));
+    for (from, to) in [
+        ("changes(rest, n + 1, v)", "changes(rest, n + 1, old)"),
+        ("if v != old", "if v == old"),
+        ("changes(xs, 0, 0)", "changes(xs, 0, 1)"),
+    ] {
+        let bad = source.replace(from, to);
+        assert_ne!(bad, source);
+        refuse(&dir, &bad, "violated", &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
