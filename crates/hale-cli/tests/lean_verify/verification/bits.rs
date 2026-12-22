@@ -3,14 +3,8 @@ use super::{fs, lake, manifest, repo, run, scratch};
 #[test]
 fn linked_bit_contracts_keep_positional_inputs_and_extra_binders() {
     let dir = scratch("positional-bits");
-    let src = r#"fn identity(x: Int) -> Int { return x; }
-group ids = { identity };
-claims {
-    masked: require ensures(all ids, result == (x ^ 0));
-    extra: require ensures(all ids, forall(k, result == (x | (k & 0))));
-}
-fn main() { }
-"#;
+    let src =
+        fs::read_to_string(repo().join("tests/lean/verification/positional_bits.hl")).unwrap();
     fs::write(dir.join("main.hl"), src).unwrap();
     let (code, out, err) = run(
         &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
