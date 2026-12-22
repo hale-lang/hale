@@ -1,0 +1,85 @@
+// GH #2534 (#2589 review): an instance the entry supplies as a choice of
+// literals. Each literal the field's value may be states the instance's
+// number and path, so `live` serves `live.stored` whichever arm built it.
+// Both instances run on main here: the deadlock check reads a receiver's
+// thread by its type, and with one instance on a pool it would take
+// main's own call for one that waits on main.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    params { tag: Int = 0; }
+    fn run_one(w: Work) -> Answer { return Answer { value: w.key + self.tag }; }
+}
+api Stored { rpc Store::run_one; }
+
+locus Server {
+    params {
+        tag: Int = 0;
+        store: Store = Store { tag: self.tag };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
+    }
+}
+
+locus Request {
+    params {
+        at: api::Address = api::Address { };
+        want: Int = 0;
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: self.at, timeout: 5s },
+        );
+    }
+    run() {
+        match self.db.store_run_one(Work { key: 1 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                self.want,
+                "a request asks the instance it was handed",
+            ),
+            _ -> std::test::assert(false, "the instance's exposure answers"),
+        }
+    }
+}
+
+main locus App {
+    params {
+        live: Server = Server { tag: 100 };
+        admin: Server = Server { tag: 200 };
+        a: Request = Request { at: self.live.api, want: 101 };
+        b: Request = Request { at: self.admin.api, want: 201 };
+        by_path: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "admin.stored", timeout: 5s },
+        );
+    }
+    placement {
+        a: cooperative(pool = edge) where async_io;
+        b: cooperative(pool = edge) where async_io;
+    }
+    run() {
+        match self.by_path.store_run_one(Work { key: 2 }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                202,
+                "an instance named by its path answers",
+            ),
+            _ -> std::test::assert(false, "the path names an instance's exposure"),
+        }
+        std::time::sleep(500ms);
+    }
+}
+
+// `live` is supplied by the entry, in place of its default, and is an
+// instance as the default would be
+fn main() {
+    let c = std::env::var("ALT") == "1";
+    App { live: if c { Server { tag: 100 } } else { Server { tag: 100 } } };
+}

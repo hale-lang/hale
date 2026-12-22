@@ -2444,16 +2444,9 @@ pub fn expand(
                     let LocusMember::Params(pb) = mem else { continue };
                     for param in pb.params.iter_mut() {
                         let Some(k) = fields.iter().position(|f| *f == param.name.name) else { continue };
-                        let ParamInit::Value(Expr::Struct { inits, span, .. }) = &mut param.init else { continue };
-                        let sp = *span;
-                        for (name, value) in [
-                            (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
-                            (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(param.name.name.clone()), sp)),
-                        ] {
-                            if !inits.iter().any(|i| i.name.name == name) {
-                                inits.push(StructInit { name: Ident::new(&name, sp), value, span: sp });
-                            }
-                        }
+                        let field = param.name.name.clone();
+                        let ParamInit::Value(v) = &mut param.init else { continue };
+                        number_instance(v, &plan.site.serving, id, k, &field);
                     }
                 }
             }
@@ -2461,6 +2454,7 @@ pub fn expand(
         // (#2589 review) a literal of the main locus that supplies an
         // instance in place of its default writes the instance's number and
         // path as well
+        let serving = plan.site.serving.clone();
         let mains: Vec<String> = programs
             .iter()
             .flat_map(|p| p.items.iter())
@@ -2478,16 +2472,7 @@ pub fn expand(
                 for i in inits.iter_mut() {
                     let Some(k) = fields.iter().position(|f| *f == i.name.name) else { continue };
                     let field = i.name.name.clone();
-                    let Expr::Struct { inits: inner, span, .. } = &mut i.value else { continue };
-                    let sp = *span;
-                    for (name, value) in [
-                        (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
-                        (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(field.clone()), sp)),
-                    ] {
-                        if !inner.iter().any(|x| x.name.name == name) {
-                            inner.push(StructInit { name: Ident::new(&name, sp), value, span: sp });
-                        }
-                    }
+                    number_instance(&mut i.value, &serving, id, k, &field);
                 }
             });
         }
@@ -3044,6 +3029,28 @@ fn find_locus_mut<'a>(items: &'a mut [TopDecl], name: &str) -> Option<&'a mut Lo
 
 /// Write `key_param: key` into the literal that builds `self.<field>`: the
 /// param's own, and the right-hand side of each `self.<field> = T { … }`.
+/// GH #2534: the instance `k` (0-based) of `holder` at the main locus's field
+/// `field`: every literal of the holder the field's value may be (the value
+/// itself, an `if`'s or a `match`'s arms) states the instance's number and
+/// path, which name its exposure.
+fn number_instance(value: &mut Expr, holder: &str, id: i64, k: usize, field: &str) {
+    walk_expr_mut(value, &mut |e| {
+        let Expr::Struct { path, inits, span, .. } = e else { return };
+        if path.segments.last().map(|s| s.name.as_str()) != Some(holder) {
+            return;
+        }
+        let sp = *span;
+        for (name, v) in [
+            (format!("__rpc_inst_{id}"), lit_int(k as i64 + 1, sp)),
+            (format!("__rpc_path_{id}"), Expr::Literal(Literal::String(field.to_string()), sp)),
+        ] {
+            if !inits.iter().any(|x| x.name.name == name) {
+                inits.push(StructInit { name: Ident::new(&name, sp), value: v, span: sp });
+            }
+        }
+    });
+}
+
 /// GH #2534: a receiver of an instance's exposure keys under the instance's
 /// number: `key + self.__rpc_inst_<id> * 100000` (`SLOT_RADIX` times the
 /// exposure's `1000 * inst`), in the literals of the holder that build it.
