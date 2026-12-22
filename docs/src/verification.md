@@ -56,6 +56,18 @@ copies, account for aliases and synchronize handoffs. To check the
 [proofs and counterexamples](https://github.com/hale-lang/hale/blob/main/lean/HaleCore/Language/Ownership.lean),
 run `lake build` in `lean/HaleCore`.
 
+In a linked record package, look for `ownership` in each artifact
+entry. The theorem uses a live allocation map for the receiver and its
+records. It checks the full eight bytes of each word and requires a
+bound on what runtime calls can change. A loan to a child prevents
+inferring exclusive access just from the owner's lifetime.
+
+For a keyed handler, `runtime.abort` names the separate proof for a
+failed publication. It establishes one attempt and no marker store.
+A visible external reply remains possible unless the dispatch contract
+excludes one. Both results are conditional. Run `hale ingest-lean` on
+the package to include the named roots in the dependency audit.
+
 ### Bus Topology & Design Rules
 
 | Check | Severity | Condition Flagged |
