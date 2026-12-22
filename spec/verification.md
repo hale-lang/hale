@@ -3236,9 +3236,9 @@ model also needs a connection to the observations of interest.
 |---|---|---|
 | Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks also require the combined closure check above. |
 | `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Observation` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
-| `depends`, `bound` | Subjects along reflexive upstream paths and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
+| `depends`, `bound` | Subjects along reflexive upstream paths, observable incoming subjects when checked, and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
 | Endpoints, counts, seed coverage, key coverage | Witnesses and cardinality in the endpoint, topic and registration tables. Key coverage counts registrations and consults out-of-group filters for fallback. | Actual instance population and delivery must respect these tables. |
-| Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
+| Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group, and conditional accounting of queue removals. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
 | Sealing, listeners, attribution, domain separation | Structural tests on declarations, bind addresses, classes and placement rows. | Extraction, actual binding and scheduling must respect those rows. |
 | Construction and explicit flow exclusions | Closure of the build walk and exclusion of bad dependent nodes under checked call summaries. | Complete build and dependency rows. Implicit flows and timing channels need other observations. |
 | `always`, `before`, `concurrent`, `eventually`, `conserves` | Reachable counters, enabled steps, progress and preservation in `Sys`. Progress assumes the stated fairness, birth and teardown conditions. | A simulation of actual events by the projected counter transitions. `Sys` and `Exec` describe different observations. |
@@ -3259,6 +3259,48 @@ charges one pass over the edges. For `causes` the charge is the
 edge count times one plus the closure size. An over-budget check or
 a delivery outside the permitted effects leaves the slice theorem
 intact and records the missing execution theorem in `runs_skipped`.
+
+With `--lean-derive`, a `depends` declaration also admits a direct
+execution check. Starting with every function assigned to the locus,
+the compiler closes a set of functions backwards over calls and bus
+edges. This includes carried calls and helpers with no declaring locus.
+The kernel checks the roots, all incoming edges and all relevant
+subscriptions on the lower tables. A literal adapter needs a declared
+pattern matching its wire. The result, `Execution.Ingress`, covers
+each concrete subject in the call and delivery ancestry of a visible
+frame on the locus. Supervision starts a separate chain. The additional
+check can fail even if the structural upstream slice passed. It charges
+the number of edge, membership, subscription and binding rows times
+the combined size of the closure and declaration (at least one),
+plus the product of binding, declaration and pattern counts.
+
+For either `no_silent_loss` form, `Execution.Delivery` checks the claim
+on the complete route table and verifies that topic identifiers select
+unique rows. For a group the route set must be nonempty. The kernel
+derives the absence of three permissions for each claimed route. A
+matching message cannot be swallowed, its sender has no discard
+permission at a send site on that subject, and no matching subscriber
+can shed it. The overlap proof uses the concrete subject, including
+wildcard matches. This check charges the topic count times the sum of
+the topic, route, send and subscription counts.
+
+`Execution.Journal` annotates an arbitrary finite execution of `Trans`
+from the initial configuration. It counts copies separately by frame
+and concrete wire subject. A delivery leaves the copy pending. A drop
+removes one copy. The runtime must faithfully attribute copies to the
+observed route and label each removal with any actual completion or
+reported failure. `Journal.honors` permits a removal without such a
+report only under one of the declared loss permissions. Under this
+contract, the number posted equals the number still pending plus
+completed and failed removals. An unreported drop can be a valid
+`Trans` step and violate the contract. The equality implies neither
+eventual delivery nor successful receipt by each subscriber. It says
+nothing about attempts before enqueueing. The execution row records
+`loss_permissions`, `balance` and `requires` separately.
+
+For all three declarations, the execution theorem is `c_<ordinal>_runs`.
+An over-budget check goes in `derivation.runs_skipped` without removing
+the underlying structural law.
 
 The separate term statements described above have their own domains.
 Return, state and history proofs quantify over the projected functions,

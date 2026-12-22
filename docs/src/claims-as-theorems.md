@@ -986,6 +986,27 @@ faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
 
+### Following a message
+
+```sh
+hale verify tests/lean/verification/watch.hl --lean watch-proof --lean-derive --check-lean watch-proof
+```
+
+The gauge publishes on `buoy.north`. The receiving locus declares a
+dependency on `buoy.**`. The kernel checks the concrete subject against
+the declared pattern. It also checks every incoming path to a method of
+the locus, including calls through helpers. The same check on
+`tests/lean/pilot/annotations.hl` follows the archive's input back to
+the earlier planning message. A supervision failure starts a new chain.
+
+The gauge also asks for `no_silent_loss`. The manifest distinguishes
+two results. The source sites exclude swallowing, shedding and
+discarding on the selected route. Counting what happens at runtime
+also needs `Execution.Journal.honors`. Under that contract two
+identical publications can leave one copy pending and one reported
+failure. An unexplained removal violates the contract. A pending
+copy can stay pending indefinitely.
+
 ## The transition system
 
 The temporal tier (RFC #2332, LN4) reads a program as a transition
