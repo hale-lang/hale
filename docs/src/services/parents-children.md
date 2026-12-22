@@ -36,6 +36,14 @@ A locus declares that it can parent dynamic instances of `Child` by implementing
 2. The runtime invokes `Room.accept(g)` before `g.birth()` runs. `accept` can inspect `g`'s initialized `params` and update parent state, but cannot reject the child.
 3. The runtime executes `g.birth()` and `g.run()`.
 
+A locus can expose a computed budget with a method returning
+`self.k_max`. This field is read-only. Declare the four inputs `B`,
+`c`, `sigma` and `phi` before a default that reads it, even across
+separate `params` blocks. The first three use `Int` or `Float`, and
+`phi` uses `Float`. For a `@sealed` locus,
+call the method from outside. An external field read would reach
+all four confined parameters.
+
 ### `self.children` and Single-Clause Rule
 
 - **Built-in `self.children` tracking**: Every locus exposes `self.children.count` and `self.children.is_empty` to query currently live accepted children.

@@ -8329,6 +8329,15 @@ dynamic	C	on main	in the seed
 row	Parent@main1	Parent	main	default
 dynamic	Child	on main	in the seed
 
+== crates/hale-types/tests/reserved_locus_members.rs#5a6d29f4
+row	Room@main1	Room	main	default
+
+== crates/hale-types/tests/reserved_locus_members.rs#f01ba5b5
+row	Box@main1	Box	main	default
+
+== crates/hale-types/tests/reserved_locus_members.rs#2d1e4c2d
+row	Pool_Int@main1	Pool_Int	main	default
+
 == crates/hale-types/tests/sealability_survey.rs#4bbb095f
 root	App
 row	App@literal1	App	main	default
