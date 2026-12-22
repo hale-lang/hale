@@ -8,13 +8,13 @@ type Answer { value: Int; }
 type DbError { why: String; }
 
 locus Database {
-    fn run(w: Work) -> Answer fallible(DbError) {
+    fn query(w: Work) -> Answer fallible(DbError) {
         if w.key < 0 { fail DbError { why: "negative key" }; }
         return Answer { value: w.key * 2 };
     }
 }
 
-api DatabaseApi { rpc Database::run; }
+api DatabaseApi { rpc Database::query; }
 
 locus Server {
     params {
@@ -28,12 +28,12 @@ locus Request {
         db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: "db", timeout: 2s });
     }
     run() {
-        match self.db.database_run(Work { key: 21 }) {
-            DatabaseApiDatabaseRunOutcome::Result(a) -> println(to_string(a.value)),
-            DatabaseApiDatabaseRunOutcome::HandlerError(e) -> println("failed: " + e.why),
-            DatabaseApiDatabaseRunOutcome::Refusal(r) -> println("did not run: " + r.reason),
-            DatabaseApiDatabaseRunOutcome::ServerError -> println("the handler violated"),
-            DatabaseApiDatabaseRunOutcome::Lost(why) -> println("may have run: " + why),
+        match self.db.database_query(Work { key: 21 }) {
+            DatabaseApiDatabaseQueryOutcome::Result(a) -> println(to_string(a.value)),
+            DatabaseApiDatabaseQueryOutcome::HandlerError(e) -> println("failed: " + e.why),
+            DatabaseApiDatabaseQueryOutcome::Refusal(r) -> println("did not run: " + r.reason),
+            DatabaseApiDatabaseQueryOutcome::ServerError -> println("the handler violated"),
+            DatabaseApiDatabaseQueryOutcome::Lost(why) -> println("may have run: " + why),
         }
     }
 }
@@ -44,6 +44,7 @@ main locus App {
         server: cooperative(pool = db) where async_io;
         request: cooperative(pool = edge) where async_io;
     }
+    run() { std::time::sleep(100ms); }
 }
 
 fn main() { App { }; }
@@ -178,7 +179,7 @@ locus Front {
         db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: "db", timeout: 2s });
         reply: Reply = Reply { };
     }
-    seam ask(w: Work) -> Int { w -> self.db.database_run -> self.reply; }
+    seam ask(w: Work) -> Int { w -> self.db.database_query -> self.reply; }
 }
 ```
 
