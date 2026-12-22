@@ -186,6 +186,42 @@ pub fn intra_ring_laws(
             })
         })
         .collect();
+    // GH #2534: an in-process exposure is found by its name, which its
+    // serve site writes, so its holder is built once: two instances would
+    // be two exposures of one name, each taking the other's calls
+    for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+        let Some(name) = &s.name else { continue };
+        let built: BTreeSet<(String, Option<u32>)> = placement
+            .instances
+            .iter()
+            .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
+            .map(|(k, _)| (k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."), k.replica))
+            .collect();
+        let dynamic = placement.dynamic.iter().any(|d| d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus));
+        if built.len() > 1 || dynamic {
+            let how = if dynamic {
+                "builds it as the program runs, so it may be built more than once".to_string()
+            } else {
+                let paths: Vec<String> = built
+                    .iter()
+                    .map(|(p, r)| match r {
+                        Some(r) => format!("`{p}` (replica {r})"),
+                        None => format!("`{p}`"),
+                    })
+                    .collect();
+                format!("builds it {} times ({})", built.len(), paths.join(", "))
+            };
+            diags.push(Diag::ty(
+                s.span,
+                format!(
+                    "exposure `{name}` over `intra_process::Rpc` is held by `{}`, and the program {how}: an \
+                     exposure is found by its name, so its holder is built once; hold `{}` once, or serve the \
+                     surface from the main locus with an `as:` per instance",
+                    s.serving_locus, s.serving_locus
+                ),
+            ));
+        }
+    }
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;

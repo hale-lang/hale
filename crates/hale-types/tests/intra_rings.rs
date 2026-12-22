@@ -312,3 +312,33 @@ fn a_classic_pool_asking_its_own_pool_runs_inline() {
     let ds = diags_for(&src);
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
+
+/// An in-process exposure is found by its name, which its serve site
+/// writes, so a holder built twice would be two exposures of one name, each
+/// taking the other's calls (it checked, and a call went unanswered).
+#[test]
+fn an_in_process_exposures_holder_is_built_once() {
+    let src = |main: &str| {
+        format!(
+            r#"{SURFACE}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        main locus App {{
+            params {{ {main} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&src("live: Server = Server { }; admin: Server = Server { };"));
+    assert!(
+        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`admin`, `live`)")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&src("live: Server = Server { };"));
+    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "built once: {ds:?}");
+}
