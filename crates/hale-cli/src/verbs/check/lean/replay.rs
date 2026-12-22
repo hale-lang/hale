@@ -6,7 +6,7 @@ use hale_types::proof::Evidence;
 mod program;
 pub(super) mod refinement;
 
-pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
+pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
     let child = |x| expr(x, changed);
     match t {
         Term::Arg(i) if Some(*i) == changed => "other".into(),
@@ -37,7 +37,7 @@ pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
     }
 }
 
-pub(super) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
+pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
     let sub = |p| condition(p, changed);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),

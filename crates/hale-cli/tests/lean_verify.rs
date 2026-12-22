@@ -1982,6 +1982,8 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
 
 #[path = "lean_verify/ingest.rs"]
 mod ingest;
+#[path = "lean_verify/translation.rs"]
+mod translation;
 
 #[path = "lean_verify/verification.rs"]
 mod verification;

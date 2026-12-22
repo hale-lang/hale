@@ -68,6 +68,39 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Translating arithmetic and claims from Lean
+
+Run the following commands inside a trusted Lake project with its modules
+already built. The example uses Lean's own library. Choose a new directory.
+
+```sh
+hale ingest-lean --translate --module Init Int64.add Int64.le_trans Nat.add_comm -o words
+hale ingest-lean --check-translation words --module Init Int64.add Int64.le_trans Nat.add_comm
+hale verify words/main.hl --lean proofs --lean-derive --check-lean proofs
+```
+
+Open `words/coverage.json`. Look up `Int64.add` to find the exported
+function's symbol. Its parameters and result carry the same 64 bits as
+Lean. `Int64.le_trans` becomes a universally quantified claim with both
+hypotheses intact. `Nat.add_comm` stays in `expressions.jsonl` with an
+unsupported status in the report. A wrapping machine word cannot represent
+every natural number.
+
+The first command checks each translation against the compiled module.
+The second repeats extraction and compares the generated files. The third
+asks the ordinary Hale verifier to discover proofs. A correctly translated
+statement can still be open in Hale. For example, on the pinned toolchain
+`Int64.sub_le` translates with both premises but can exceed the verifier's
+arithmetic budget. Use the dependency audit separately to check what the
+source proof relies on.
+
+For the coverage denominator, run
+`python3 ../../scripts/lean-translation-coverage.py --hale ../../target/release/hale`
+from `lean/HaleCore` after a release build. The script selects explicitly
+named `Int64` definitions and theorems in the installed toolchain's
+`Init/Data/SInt` sources and checks the returned inventory against the
+selection. It reports translation, independently of proof search.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
@@ -139,20 +172,23 @@ A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
 
-## Checking one method
+## Understanding an open proof
 
-In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
-selects just the write method. A separate logging method can use stdio
-without invalidating the effect bound on the writer. The reference
-function takes both fields at entry followed by the request. It returns
-the previous balance.
+```sh
+hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof --lean-derive
+```
 
-The postconditions observe the balance after the call and check that
-the other field stayed unchanged. Changing addition to subtraction
-breaks the update law while leaving the return comparison true.
-Changing just the return to the new balance breaks both reply claims
-and preserves the state laws. The selected observations determine
-which proofs apply.
+This command deliberately leaves one claim open. The clause comes from
+`Int64.sub_le`. Hale has both `0 <= p1` and `p1 <= p0` when it tries to
+prove `p0 - p1 <= p0`. It spends five of 1024 proof steps. The missing
+step is reasoning about signed order through wrapping subtraction.
+Giving the search more steps alone cannot supply that rule.
+
+Inspect `proof.obligation`, `proof.assumptions` and `proof.budgets` on
+the JSON diagnostic. Group failures by `proof.kind` and use
+`proof.unsupported` to distinguish missing operations. The same object
+is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
+The other claim still gets its own theorem.
 
 ## Value and control proofs
 
@@ -1029,3 +1065,18 @@ wrong invariant has no such certificate for some step, and the compiler
 names that step at the claim; a certificate tampered with in the package
 is refused by Lean, which is reported as a soundness bug, never a
 verdict.
+
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.

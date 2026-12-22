@@ -1,8 +1,13 @@
 //! A bounded case split with exact wrapping affine normalization. A sample
 //! can only refute a universal statement. Exhaustion is always unknown.
-use super::{affine, value, Evidence, Refusal};
+use super::{
+    affine,
+    diagnostic::{limit, oversized, Search, INPUTS, NODES},
+    value, Evidence, Refusal,
+};
 use hale_model::proof::{Body, Compare, Condition, Formula, Reference, Term};
-use Refusal::{Invalid, Missing, Violated};
+use hale_syntax::error::ProofBudget;
+use Refusal::{Invalid, Violated};
 type Goal = Condition<usize>;
 
 pub(super) fn contract<'a>(
@@ -20,16 +25,18 @@ pub(super) fn contract<'a>(
         )));
     }
     let inputs = b.inputs.len() + spec.binders.len();
-    let mut fuel = 16384usize;
+    let mut fuel = NODES;
     let goal = spec.body.bind(&mut |v| match v {
         Reference::Count(..) | Reference::Element(..) => {
             Err(Invalid("list observations require receiver state".into()))
         }
         Reference::Reply(_) => Err(Invalid("requires a method returning a record".into())),
         Reference::Result => {
-            fuel = fuel
-                .checked_sub(term.nodes())
-                .ok_or_else(|| Missing("expanded formula is too large".into()))?;
+            fuel = fuel.checked_sub(term.nodes()).ok_or_else(|| {
+                let mut b = limit("substitution_nodes", NODES, NODES - fuel + term.nodes());
+                b.consumed = NODES - fuel;
+                oversized(name, spec.to_string(), b)
+            })?;
             Ok(term.clone())
         }
         Reference::Current(x) => b
@@ -41,17 +48,40 @@ pub(super) fn contract<'a>(
             .ok_or_else(|| Invalid(format!("`{name}` has no parameter `{x}`"))),
         Reference::Old(x) => super::argument(name, b, x).map(Term::Arg),
     })?;
-    check(name, inputs, goal)
+    let names: Vec<_> = b
+        .inputs
+        .iter()
+        .chain(&spec.binders)
+        .map(String::as_str)
+        .collect();
+    checked(name, inputs, goal, &names)
 }
 
 pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidence<'a>, Refusal> {
-    if inputs > 128 || goal.nodes() > 16384 {
-        return Err(Missing(
-            "verification condition exceeds the projection budget".into(),
+    checked(name, inputs, goal, &[])
+}
+
+fn checked<'a>(
+    name: &str,
+    inputs: usize,
+    goal: Goal,
+    names: &[&str],
+) -> Result<Evidence<'a>, Refusal> {
+    if inputs > INPUTS || goal.nodes() > NODES {
+        let b = if inputs > INPUTS {
+            limit("inputs", INPUTS, inputs)
+        } else {
+            limit("condition_nodes", NODES, goal.nodes())
+        };
+        return Err(oversized(
+            name,
+            super::diagnostic::render(&goal, true, names),
+            b,
         ));
     }
+    let mut search = Search::new(true);
     if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
-        || proves(&goal, true, &mut vec![], inputs, &mut 1024)
+        || proves(&goal, true, &mut vec![], inputs, &mut search)
     {
         return Ok(Evidence::Universal { inputs, goal });
     }
@@ -60,9 +90,7 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
-    Err(Missing(format!(
-        "`{name}` could not be established within the arithmetic and case-split budgets"
-    )))
+    Err(search.refusal(name, names))
 }
 
 /// Sampling can supply a concrete refutation, never a proof.
@@ -95,21 +123,15 @@ fn same(a: &Term, b: &Term, n: usize) -> bool {
     matches!((affine(a,n),affine(b,n)),(Ok(a),Ok(b)) if a==b)
 }
 
-// Each bit denotes one possible ordering (less, equal, greater).
-pub(super) fn mask(op: Compare) -> u8 {
-    match op {
-        Compare::Lt => 1,
-        Compare::Eq => 2,
-        Compare::Gt => 4,
-        Compare::Le => 3,
-        Compare::Ne => 5,
-        Compare::Ge => 6,
-    }
-}
-
 // Only transfer a signed order through addition when both endpoints
 // are representable. With no such bounds, keep wrapping arithmetic.
-fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool {
+fn offset_order(
+    op: Compare,
+    a: &Term,
+    b: &Term,
+    facts: &[(Goal, bool)],
+    limits: &mut Vec<ProofBudget>,
+) -> bool {
     fn shift(t: &Term) -> (&Term, i64) {
         if let Term::Add(x, y) = t {
             if let Term::Lit(k) = y.as_ref() {
@@ -169,7 +191,7 @@ fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool
         Compare::Gt if i > j => Some(Compare::Ge),
         _ => None,
     };
-    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts)) {
+    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts, limits)) {
         return true;
     }
     match op {
@@ -180,7 +202,26 @@ fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool
     }
 }
 
-fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> bool {
+// Each bit denotes one possible ordering (less, equal, greater).
+pub(super) fn mask(op: Compare) -> u8 {
+    match op {
+        Compare::Lt => 1,
+        Compare::Eq => 2,
+        Compare::Gt => 4,
+        Compare::Le => 3,
+        Compare::Ne => 5,
+        Compare::Ge => 6,
+    }
+}
+
+fn simple(
+    op: Compare,
+    a: &Term,
+    b: &Term,
+    facts: &[(Goal, bool)],
+    n: usize,
+    limits: &mut Vec<ProofBudget>,
+) -> bool {
     if same(a, b, n) {
         return op.holds(0, 0);
     }
@@ -216,10 +257,10 @@ fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> 
             allowed &= mask(c.reverse())
         }
     }
-    if allowed & !mask(op) == 0 {
+    if allowed & !mask(op) == 0 || offset_order(op, a, b, facts, limits) {
         return true;
     }
-    if offset_order(op, a, b, facts) || super::algebra::entails(op, a, b, facts) {
+    if super::algebra::entails(op, a, b, facts, limits) {
         return true;
     }
     // Continue to support sparse chains exceeding the saturation matrix.
@@ -315,11 +356,11 @@ fn assume(facts: &mut Vec<(Goal, bool)>, p: &Goal, yes: bool) {
 }
 
 pub(super) fn follows(goal: &Goal, facts: &[Goal], inputs: usize) -> bool {
-    if inputs > 128 || goal.nodes() > 16384 {
+    if inputs > INPUTS || goal.nodes() > NODES {
         return false;
     }
     let mut known = facts.iter().cloned().map(|p| (p, true)).collect();
-    proves(goal, true, &mut known, inputs, &mut 1024)
+    proves(goal, true, &mut known, inputs, &mut Search::new(false))
 }
 
 fn proves(
@@ -327,17 +368,51 @@ fn proves(
     positive: bool,
     facts: &mut Vec<(Goal, bool)>,
     n: usize,
-    fuel: &mut usize,
+    fuel: &mut Search,
 ) -> bool {
-    if *fuel == 0 {
-        return false;
+    let had_leaf = fuel.has_leaf();
+    let ok = attempt(goal, positive, facts, n, fuel);
+    // A successful alternative discharges the whole goal. The failed
+    // attempt at its sibling no longer blocks any obligation.
+    if ok && !had_leaf {
+        fuel.clear();
     }
-    *fuel -= 1;
+    ok
+}
+
+// Ruling out the premise or a guard is optional. Its cost counts,
+// but a failed probe is not itself the outstanding obligation.
+fn probe(
+    goal: &Goal,
+    positive: bool,
+    facts: &mut Vec<(Goal, bool)>,
+    n: usize,
+    fuel: &mut Search,
+) -> bool {
+    let prior = fuel.record;
+    fuel.record = false;
+    let ok = proves(goal, positive, facts, n, fuel);
+    fuel.record = prior;
+    ok
+}
+
+fn attempt(
+    goal: &Goal,
+    positive: bool,
+    facts: &mut Vec<(Goal, bool)>,
+    n: usize,
+    fuel: &mut Search,
+) -> bool {
+    if fuel.remaining == 0 {
+        fuel.exhausted = true;
+        return fuel.fail(goal, positive, facts, vec![]);
+    }
+    fuel.remaining -= 1;
     if facts.iter().any(|(p, b)| p == goal && *b == positive) {
         return true;
     }
     match goal {
-        Goal::Bool(b) => *b == positive,
+        Goal::Bool(b) => *b == positive || fuel.fail(goal, positive, facts, vec![]),
         Goal::Not(p) => proves(p, !positive, facts, n, fuel),
         Goal::And(a, b) | Goal::Or(a, b) => {
             if positive == matches!(goal, Goal::And(..)) {
@@ -350,7 +425,7 @@ fn proves(
             proves(a, true, facts, n, fuel) && proves(b, false, facts, n, fuel)
         }
         Goal::Implies(a, b) => {
-            if proves(a, false, facts, n, fuel) {
+            if probe(a, false, facts, n, fuel) {
                 return true;
             }
             let size = facts.len();
@@ -361,15 +436,16 @@ fn proves(
         }
         Goal::Compare(op, a, b) => {
             let op = if positive { *op } else { op.negate() };
-            if simple(op, a, b, facts, n) {
+            let mut limits = vec![];
+            if simple(op, a, b, facts, n, &mut limits) {
                 return true;
             }
             let Some(guard) = split(a).or_else(|| split(b)) else {
-                return false;
+                return fuel.fail(goal, positive, facts, limits);
             };
             let guard = &guard;
             [true, false].into_iter().all(|yes| {
-                if proves(guard, !yes, facts, n, fuel) {
+                if probe(guard, !yes, facts, n, fuel) {
                     return true;
                 }
                 let sub = Goal::Compare(op, select(a, guard, yes), select(b, guard, yes));
