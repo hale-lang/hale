@@ -2715,6 +2715,57 @@ not check the manifest against source. Run `hale verify` with
 `--lean-check` for freshness and `--check-lean` for kernel checking of
 the original package.
 
+### Streaming verification of closed audit projections
+
+`--verify-architecture APP ROOT -o DIR` accepts only the canonical
+unfolded, single-root audit fragment. Both passes over the dump must
+match by digest. Every declaration must be reachable, all declaration
+references resolved, the binding witnesses valid and all five trust
+effects absent. Compute the same ownership quotient as ingestion.
+Compare the source bytes with canonical emission in order and parse
+the actual bytes with the Hale parser and one shared effect table.
+Check every typed method shape, branch, argument, statement and proof
+receiver, owner, parameter initializer, group, law and entry point.
+A discrepancy prevents certification. This is a closed grammar with
+direct calls and no bus, adapters or carried dispatch. Whole-seed
+elaboration of arbitrary programs is outside this mode.
+
+The package contains the compiler's embedded HaleCore and the
+complete lower rows read by these laws. Method ordinals are `3*d`,
+`3*d+1`, `3*d+2` for declaration, statement and proof methods of
+declaration `d`. Empty relations have no method. Free ordinals are
+`3*n` for the headline and `3*n+1` for main. The source-to-model map
+renumbers functions injectively by ordinal and owner layer. A
+membership carries both. Free functions have rank one above the
+maximum. Direct sites include the two entry calls, each nonempty
+relation's dispatch and every distinct use in each relation.
+The target layer and the nonnegative source minus target layer
+accompany each endpoint pair. Cross-owner calls must strictly descend
+between theories. No site is removed by the rank check. The only direct
+effect label in an accepted source is main's allocation.
+
+`Data.lean` holds ordered lists of base64url digits. Each natural
+uses five payload bits per character in little-endian order, with bit
+five marking continuation. Each block ends after 8192 complete rows or
+at table end. The three tables carry (locus, layer), (method, owner,
+layer) and (caller, callee, target layer, layer difference). File
+comparison enforces the exact encoding, including block boundaries.
+Lean decodes every block and proves the complete direct-call derivation
+using HaleCore. A path induction establishes non-increasing rank for
+arbitrary path lengths, including paths crossing blocks or cycles.
+The package checks all upward exclusions, all trust exclusions, the
+horizon mask and sealing, with execution consequences for every
+reachability exclusion over programs with this lower relation.
+No independent list of selected proof roots, reachability slice,
+execution-size cutoff or native decision oracle is used.
+
+`--check-architecture DIR APP ROOT` regenerates these sources, checks
+every expected file and the manifest, and compiles the fresh sources
+only. Extra files do not participate. The source correspondence check
+and kernel checks are separate obligations. The claim concerns the
+architecture of a supplied graph. The validity of Lean declarations
+and the extraction provenance require independent evidence.
+
 ### Determinism
 
 - **The program's fields and the toolchain's.** Every top-level field of

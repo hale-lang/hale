@@ -2,12 +2,15 @@
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
 mod audit;
+mod frontend;
 mod kernel;
 mod lower;
 mod package;
+mod packed;
 mod roundtrip;
 mod tower;
 mod translate;
+mod verify_tower;
 use super::check::lean::lake;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,6 +28,10 @@ hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
 hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-kernel DIR --module MODULE ROOT [ROOT ...]
+hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR
+hale ingest-lean --check-architecture PROOF_DIR APP ROOT
+  --verify-architecture checks the complete canonical closed single-root audit.
+  --check-architecture regenerates the proof inputs and checks them with Lean.
   --kernel projects scoped expression graphs as ordinary Hale data.
   --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
@@ -333,6 +340,15 @@ fn project(
 }
 
 fn ingest(args: &[String]) -> Result<(), String> {
+    match args {
+        [flag, app, root, out, dir] if flag == "--verify-architecture" && out == "-o" => {
+            return verify_tower::run(app, root, dir, false)
+        }
+        [flag, dir, app, root] if flag == "--check-architecture" => {
+            return verify_tower::run(app, root, dir, true)
+        }
+        _ => (),
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")

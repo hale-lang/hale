@@ -52,6 +52,50 @@ fn declaration(src: &mut String, id: usize, node: &Node, tower: &Tower) {
 }
 
 pub(super) fn emit(nodes: &[Node], roots: &[usize], tower: &Tower) -> Result<String, String> {
+    let mut result = String::new();
+    stream(
+        roots,
+        tower,
+        |src, i| declaration(src, i, &nodes[i], tower),
+        |chunk| {
+            result.push_str(chunk);
+            Ok(())
+        },
+    )?;
+    Ok(result)
+}
+
+pub(super) fn emit_into(
+    nodes: &[super::frontend::Node],
+    roots: &[usize],
+    tower: &Tower,
+    emit: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    stream(
+        roots,
+        tower,
+        |src, i| {
+            let n = &nodes[i];
+            let node = Node {
+                tags: EFFECTS
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| ((n.flags & (1 << i)) != 0).then_some(t))
+                    .collect(),
+                edges: std::array::from_fn(|j| n.out[j].iter().map(|&id| id as usize).collect()),
+            };
+            declaration(src, i, &node, tower)
+        },
+        emit,
+    )
+}
+
+fn stream(
+    roots: &[usize],
+    tower: &Tower,
+    mut method: impl FnMut(&mut String, usize),
+    mut emit: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
     let format = |s: &str| {
         hale_syntax::fmt::format_source(s)
             .map_err(|e| format!("cannot format generated proof architecture: {e:?}"))
@@ -62,16 +106,17 @@ pub(super) fn emit(nodes: &[Node], roots: &[usize], tower: &Tower) -> Result<Str
     for tag in EFFECTS {
         writeln!(out, "effect lean_{tag};").unwrap();
     }
+    emit(&out)?;
     // Keep the formatter's token buffers local to each ownership boundary.
     let mut src = String::new();
     for (i, l) in tower.loci.iter().enumerate() {
         writeln!(src, "@sealed\nlocus {} {{", l.symbol).unwrap();
         tower.params(i, &mut src);
         for &id in &l.members {
-            declaration(&mut src, id, &nodes[id], tower);
+            method(&mut src, id);
         }
         src.push_str("}\n");
-        out.push_str(&format(&src)?);
+        emit(&format(&src)?)?;
         src.clear();
     }
     let mut entry = BTreeSet::new();
@@ -99,6 +144,6 @@ pub(super) fn emit(nodes: &[Node], roots: &[usize], tower: &Tower) -> Result<Str
     src.push_str("}\n}\nfn main() {\n");
     tower.assemble(&mut src, "ProofArchitecture", &entry);
     src.push_str("headline_entry(tower, 1);\n}\n");
-    out.push_str(&format(&src)?);
-    Ok(out)
+    emit(&format(&src)?)?;
+    Ok(())
 }
