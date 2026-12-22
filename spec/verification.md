@@ -3501,7 +3501,9 @@ pre- and post-indexed pair on the stack pointer on ARM64, and a jump
 out of the function as a tail call. A tail call needs the frame gone
 and the callee-saved registers as at entry. They read the addition and
 subtraction of two whole registers and of a small literal, and a
-conditional move or select on equality or a signed order. On x86-64 an
+conditional move or select on equality or a signed order. On ARM64
+the second register of a sum or difference may be shifted left by one,
+which is that register added to itself. On x86-64 an
 addition, a subtraction, an increment or a decrement can be of a word
 in memory: that is a load and a store of the same word, in that order.
 A compare there can be of a word in memory with a register, which is a

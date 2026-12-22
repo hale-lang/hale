@@ -476,11 +476,13 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     | 12 => return .fork {c with rel := .le} (pc+4) target s
     | 13 => return .fork {c with rel := .le} target (pc+4) s
     | _ => none
-  if w &&& 0xff20fc00 == 0x8b000000 || w &&& 0xff20fc00 == 0xcb000000 then
-    -- ADD and SUB Xd,Xn,Xm with no shift.
+  if w &&& 0xffe0f800 == 0x8b000000 || w &&& 0xffe0f800 == 0xcb000000 then
+    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left by one,
+    -- which is Xm added to itself.
     let rm := (w >>> 16) % 32
     guard (rd != 31 && rn != 31 && rm != 31)
-    let v := if w >>> 30 == 2 then Term.add (s.get rn) (s.get rm) else .sub (s.get rn) (s.get rm)
+    let m := if (w >>> 10) % 2 == 1 then Term.add (s.get rm) (s.get rm) else s.get rm
+    let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
     return .go (pc+4) (s.put rd v)
   if w &&& 0xffe00c00 == 0x9a800000 then
     -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
