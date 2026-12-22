@@ -925,7 +925,8 @@ source a surface whose rows write `requires` needs, as over the Unix
 transport; the compiler adds its `name`, the exposure's `as:`. A call's
 caller is the principal `{mode: "intra_process", name: <as>}`. A call's
 payload and its answer's body are the Unix transport's JSON, carried in
-memory.
+memory, an inline call's as well: there the JSON is about a tenth of the
+call's cost, and a request is not passed by reference.
 
 **The exposure runs on its receivers' thread**, not its holder's. A locus
 below the main locus runs where its holder does, so there the two are one;
@@ -4490,9 +4491,8 @@ values).
   live description lists its streams only; the full document of a surface
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
-  PR #2536): a request passed by reference on an inline call (it crosses as
-  JSON today), and a holder held more than once (its exposures named by
-  their paths, `live.api`).
+  PR #2536): a holder held more than once (its exposures named by their
+  paths, `live.api`).
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

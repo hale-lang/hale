@@ -1,0 +1,174 @@
+// GH #2534 (#2587 review): a call slot keeps its caller's wake pipe for the
+// next call, and at most sixteen freed slots keep one. Forty calls in flight
+// at once open forty pipes; once they are answered, the process holds no
+// more than sixteen of them, however many it opened.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    fn run_one(w: Work) -> Answer {
+        // the burst's calls hold their slots while one receiver takes them
+        // in turn; the calls after it are answered at once
+        if w.key < 1000 { std::time::sleep(50ms); }
+        return Answer { value: w.key };
+    }
+}
+api Stored { rpc Store::run_one; }
+
+locus Asker {
+    params {
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 10s },
+        );
+        key: Int = 0;
+    }
+    run() {
+        match self.db.store_run_one(Work { key: self.key }) {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                self.key,
+                "the burst is answered",
+            ),
+            _ -> std::test::assert(false, "a call of the burst is answered"),
+        }
+    }
+}
+
+/// The descriptors the process holds: `/dev/fd` on macOS, `/proc/self/fd` on Linux.
+fn open_fds() -> Int {
+    let linux = std::io::fs::list_dir_count("/proc/self/fd") or {
+        return std::io::fs::list_dir_count("/dev/fd") or { return -1; };
+    };
+    return linux;
+}
+
+main locus App {
+    params {
+        before: Int = open_fds();
+        store: Store = Store { };
+        ask: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 10s },
+        );
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 64,
+            on_full: wait
+        );
+        a0: Asker = Asker { key: 0 };
+        a1: Asker = Asker { key: 1 };
+        a2: Asker = Asker { key: 2 };
+        a3: Asker = Asker { key: 3 };
+        a4: Asker = Asker { key: 4 };
+        a5: Asker = Asker { key: 5 };
+        a6: Asker = Asker { key: 6 };
+        a7: Asker = Asker { key: 7 };
+        a8: Asker = Asker { key: 8 };
+        a9: Asker = Asker { key: 9 };
+        a10: Asker = Asker { key: 10 };
+        a11: Asker = Asker { key: 11 };
+        a12: Asker = Asker { key: 12 };
+        a13: Asker = Asker { key: 13 };
+        a14: Asker = Asker { key: 14 };
+        a15: Asker = Asker { key: 15 };
+        a16: Asker = Asker { key: 16 };
+        a17: Asker = Asker { key: 17 };
+        a18: Asker = Asker { key: 18 };
+        a19: Asker = Asker { key: 19 };
+        a20: Asker = Asker { key: 20 };
+        a21: Asker = Asker { key: 21 };
+        a22: Asker = Asker { key: 22 };
+        a23: Asker = Asker { key: 23 };
+        a24: Asker = Asker { key: 24 };
+        a25: Asker = Asker { key: 25 };
+        a26: Asker = Asker { key: 26 };
+        a27: Asker = Asker { key: 27 };
+        a28: Asker = Asker { key: 28 };
+        a29: Asker = Asker { key: 29 };
+        a30: Asker = Asker { key: 30 };
+        a31: Asker = Asker { key: 31 };
+        a32: Asker = Asker { key: 32 };
+        a33: Asker = Asker { key: 33 };
+        a34: Asker = Asker { key: 34 };
+        a35: Asker = Asker { key: 35 };
+        a36: Asker = Asker { key: 36 };
+        a37: Asker = Asker { key: 37 };
+        a38: Asker = Asker { key: 38 };
+        a39: Asker = Asker { key: 39 };
+    }
+    placement {
+        store: cooperative(pool = db) where async_io;
+        a0: cooperative(pool = edge) where async_io;
+        a1: cooperative(pool = edge) where async_io;
+        a2: cooperative(pool = edge) where async_io;
+        a3: cooperative(pool = edge) where async_io;
+        a4: cooperative(pool = edge) where async_io;
+        a5: cooperative(pool = edge) where async_io;
+        a6: cooperative(pool = edge) where async_io;
+        a7: cooperative(pool = edge) where async_io;
+        a8: cooperative(pool = edge) where async_io;
+        a9: cooperative(pool = edge) where async_io;
+        a10: cooperative(pool = edge) where async_io;
+        a11: cooperative(pool = edge) where async_io;
+        a12: cooperative(pool = edge) where async_io;
+        a13: cooperative(pool = edge) where async_io;
+        a14: cooperative(pool = edge) where async_io;
+        a15: cooperative(pool = edge) where async_io;
+        a16: cooperative(pool = edge) where async_io;
+        a17: cooperative(pool = edge) where async_io;
+        a18: cooperative(pool = edge) where async_io;
+        a19: cooperative(pool = edge) where async_io;
+        a20: cooperative(pool = edge) where async_io;
+        a21: cooperative(pool = edge) where async_io;
+        a22: cooperative(pool = edge) where async_io;
+        a23: cooperative(pool = edge) where async_io;
+        a24: cooperative(pool = edge) where async_io;
+        a25: cooperative(pool = edge) where async_io;
+        a26: cooperative(pool = edge) where async_io;
+        a27: cooperative(pool = edge) where async_io;
+        a28: cooperative(pool = edge) where async_io;
+        a29: cooperative(pool = edge) where async_io;
+        a30: cooperative(pool = edge) where async_io;
+        a31: cooperative(pool = edge) where async_io;
+        a32: cooperative(pool = edge) where async_io;
+        a33: cooperative(pool = edge) where async_io;
+        a34: cooperative(pool = edge) where async_io;
+        a35: cooperative(pool = edge) where async_io;
+        a36: cooperative(pool = edge) where async_io;
+        a37: cooperative(pool = edge) where async_io;
+        a38: cooperative(pool = edge) where async_io;
+        a39: cooperative(pool = edge) where async_io;
+    }
+    run() {
+        // forty calls in flight at once, one receiver taking them in turn:
+        // answered within about two seconds
+        std::time::sleep(4s);
+        let after = open_fds();
+        std::test::assert(self.before > 0, "the process can count its descriptors");
+        std::test::assert(
+            after - self.before <= 2 * 16 + 8,
+            "no more than sixteen idle pipes stay open after a burst",
+        );
+        // calls one after another after the burst take a wake a freed slot
+        // gave back, and are answered: the count does not grow
+        let mut i = 0;
+        while i < 100 {
+            match self.ask.store_run_one(Work { key: 1000 + i }) {
+                StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                    a.value,
+                    1000 + i,
+                    "a call after the burst is answered",
+                ),
+                _ -> std::test::assert(false, "a call after the burst is admitted"),
+            }
+            i = i + 1;
+        }
+        std::test::assert(open_fds() <= after, "calls after the burst reuse the wakes they find")
+    }
+}
+
+fn main() { App { }; }
