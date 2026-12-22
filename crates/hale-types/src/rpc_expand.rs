@@ -2125,6 +2125,31 @@ pub fn expand(
         let grpc = is_grpc_site(l, transport);
         let mcp = is_mcp_site(l, transport);
         let is_main = l.is_main;
+        // GH #2534: one exposure per instance of a holder the main locus
+        // holds more than once, numbered and named by the instance
+        let instanced = instanced.contains_key(&site.serving)
+            && transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)))
+            && id < 1000;
+        if instanced {
+            let src = format!(
+                "locus __Tmp {{ params {{ __rpc_inst_{id}: Int = 0; __rpc_path_{id}: String = \"\"; }} }}\n"
+            );
+            let added: Vec<ParamDecl> = parse_members(&src)
+                .into_iter()
+                .filter_map(|m| match m {
+                    LocusMember::Params(pb) => Some(pb.params),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            if let Some(LocusMember::Params(pb)) = l.members.iter_mut().find(|m| matches!(m, LocusMember::Params(_))) {
+                for (k, a) in added.into_iter().enumerate() {
+                    if !pb.params.iter().any(|p| p.name.name == a.name.name) {
+                        pb.params.insert(k, a);
+                    }
+                }
+            }
+        }
         // A TCP listener the compiler adds (over http / mcp / grpc) states
         // the address it was bound to, its name, `host:<bound port>`, so a
         // `bind:` of port 0 is described by the port the kernel gave it. The
@@ -2139,7 +2164,9 @@ pub fn expand(
             (http_bind.is_some() && is_main).then(|| format!(", address: std::str::clone(self.__rpc_{kind}_{id}.listener)"));
         // the exposure: the param as declared, its init the exposure it builds
         let src = format!(
-            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = {literal} {{ id: {id}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            "main locus __Tmp {{ params {{ {param}: std::api::Exposure = {literal} {{ id: {id_expr}, name: {name}, surface: {surface}, digest: {digest}, bound: {bound}, rows: __RpcSurface_{id} {{ }}{address} }}; }} }}\n",
+            // an instance's exposure: its own number, and its path for a name
+            id_expr = if instanced { format!("{id} + 1000 * self.__rpc_inst_{id}") } else { id.to_string() },
             // GH #2534: an in-process exposure the main locus holds is placed
             // by a row (its receivers', below), so its literal names the
             // runtime's locus, which the placement table resolves
@@ -2151,7 +2178,7 @@ pub fn expand(
             address = bound_listener.as_deref().unwrap_or(""),
             param = exposure.param,
             id = id,
-            name = q(&site.name),
+            name = if instanced { format!("self.__rpc_path_{id} + {}", q(&format!(".{}", site.name))) } else { q(&site.name) },
             surface = q(&site.surface),
             digest = q(&hale_model::surface::digest_text(plan.digest)),
             bound = site.bound,
@@ -2169,7 +2196,21 @@ pub fn expand(
                     if let Expr::Struct { path, inits, .. } = &mut e {
                         path.segments = ["std", "api", "intra_process", "Rpc"].iter().map(|n| Ident::new(*n, span)).collect();
                         inits.retain(|i| i.name.name != "name");
-                        inits.push(StructInit { name: Ident::new("name", span), value: Expr::Literal(Literal::String(site.name.clone()), span), span });
+                        let value = if instanced {
+                            Expr::Binary {
+                                op: hale_syntax::ast::BinOp::Add,
+                                left: Box::new(Expr::Field {
+                                    receiver: Box::new(Expr::KwSelf(span)),
+                                    name: Ident::new(&format!("__rpc_path_{id}"), span),
+                                    span,
+                                }),
+                                right: Box::new(Expr::Literal(Literal::String(format!(".{}", site.name)), span)),
+                                span,
+                            }
+                        } else {
+                            Expr::Literal(Literal::String(site.name.clone()), span)
+                        };
+                        inits.push(StructInit { name: Ident::new("name", span), value, span });
                     }
                     push("transport", e);
                     if site.wait_full {
@@ -2267,6 +2308,10 @@ pub fn expand(
             let key = id * SLOT_RADIX + slot as i64;
             let key_param = format!("__rpc_s_{id}");
             inject_key(l, field, &key_param, key, span);
+            // an instance's receivers key under its exposure's number
+            if instanced {
+                offset_key(l, field, &key_param, id, span);
+            }
         }
         // a holder below a main locus: each main locus that holds it gets
         // the listener, after the param the chain starts at (so its address
@@ -2725,6 +2770,45 @@ fn take_listener_row(l: &mut LocusDecl, field: &str) -> Option<hale_syntax::ast:
         return Some(pb.entries.remove(at));
     }
     None
+}
+
+/// GH #2534: the holders of an in-process exposure a main locus holds more
+/// than once, each in a param built by a literal of its own: holder ->
+/// those params, in declaration order. Each instance's exposure is its own,
+/// numbered by the instance and named by its path (`live.stored`), so a
+/// library ships a service locus that a program holds as often as it needs.
+pub(crate) fn instanced_holders(programs: &[&Program], renames: &[(Vec<String>, String)]) -> BTreeMap<String, Vec<String>> {
+    let mut holders: BTreeSet<String> = BTreeSet::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Locus(l) = d else { continue };
+            if crate::surfaces::locus_serve_sites(l)
+                .iter()
+                .any(|(_, site)| matches!(site.transport, Some(Expr::Struct { path, .. }) if is_intra_rpc(path)))
+            {
+                holders.insert(l.name.name.clone());
+            }
+        }
+    }
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in programs {
+        for d in p.items.iter() {
+            let TopDecl::Locus(m) = d else { continue };
+            if !m.is_main {
+                continue;
+            }
+            for (param, _) in params_in_order(m) {
+                let ParamInit::Value(Expr::Struct { path, .. }) = &param.init else { continue };
+                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                let named = renames.iter().find(|(p, _)| *p == segs).map(|(_, to)| to.clone()).unwrap_or_else(|| segs.join("::"));
+                if holders.contains(&named) {
+                    out.entry(named).or_default().push(param.name.name.clone());
+                }
+            }
+        }
+    }
+    out.retain(|_, fields| fields.len() > 1);
+    out
 }
 
 /// The thread a main locus's param runs on, by its placement row.
