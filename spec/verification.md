@@ -2162,6 +2162,26 @@ Every explicit constructor override is associated with the resolved
 locus name, including a qualified path through an import. A local locus
 of the same short name has its own set of initial states.
 
+A direct child locus can contribute signed fields to this same
+induction. For example, `probe.peak` names a child field and
+`old(probe.peak)` its value before the current write. Every parent
+default and override must create the child with a fresh literal and
+closed inputs. The child has one to 64 signed scalar fields and the
+combined state fits the same 64-slot bound. A reference, replacement,
+unknown alias, deeper child, or unresolved call prevents this projection.
+
+Each individual child write is a transition on the joint state,
+framing the other fields. Induction includes every child method with
+arbitrary inputs, even methods the parent never calls. This can leave
+an invariant open if it needs a call-site precondition. The checker
+also composes direct unit calls and acyclic same-receiver forwarding
+in dependency order, including expanded seams. Each call captures its
+arguments before applying the callee's sequential update. Immutable
+bindings may depend on request words and pure calculations. Callees
+must agree with the type checker's resolved call sites. State proofs
+still quantify over individual writes. The receiver layout for a
+linked proof needs separate child storage and dispatch evidence.
+
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to
 its value before a write in a two-state law. A quantified binder cannot
