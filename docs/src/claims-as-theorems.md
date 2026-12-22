@@ -530,7 +530,10 @@ own contracts.
 ### Checking a handler through a seam
 
 In the same package, follow `method_projections` from `Panel::apply`
-through `Panel::commit` to `Register::install`. The seam must return
+through `Panel::commit` to `Register::install`. The two sets of proofs
+share the request and reply calculations. Follow `capture_F` and
+`request_F` to the call, then `resume_F` to see which local receives
+the returned word and which bindings use it. The seam must return
 the old level. The handler must put that value in `result.previous`,
 install key 7 and store the requested level clamped below at zero.
 The receipt can be wrong even when both attempts leave identical

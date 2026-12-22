@@ -1,7 +1,7 @@
 //! Check a normalized method observation by executing its original writes
 //! or its direct call. The call theorem consumes the callee's projection
 //! proof even when immediate repetition is refuted or unclaimed.
-use super::{adapter::value, projection, step, tuple, ty};
+use super::{projection, step, tuple, ty};
 use hale_model::{
     proof::{Adapter, Method, MethodSource},
     ApplicationModel, FunctionId,
@@ -17,10 +17,9 @@ fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, e
     let d = callee.fields.len();
     let k = a.offset;
     let field = |i| slot("s", if i < k { i } else { i + d });
-    let mut env: Vec<_> = (0..a.frame.len()).map(field).collect();
-    env.extend((0..a.arguments.len()).map(|i| slot("a", i)));
+    let parent = tuple(a.frame.len(), field);
     let before = tuple(d, |i| slot("s", k + i));
-    let request = tuple(a.prepare.len(), |i| value(&a.prepare[i], &env));
+    let request = format!("(request_{id} {parent} a)");
     let after = tuple(m.fields.len(), |i| {
         if (k..k + d).contains(&i) {
             slot("o.1", i - k)
@@ -28,8 +27,7 @@ fn call(out: &mut String, id: usize, m: &Method, a: &Adapter, callee: &Method, e
             slot("s", i)
         }
     });
-    env.push("v".to_owned());
-    let result = value(&a.response, &env);
+    let result = format!("(resume_{id} {parent} a v)");
     let (rt, reply) = if a.result_field.is_some() {
         (ty(1), format!("({result}, ())"))
     } else {
@@ -58,7 +56,7 @@ theorem method_behavior_{id} :
   change Functional.invoke_{id} s a = some (Functional.method_{id} s a)
   unfold Functional.invoke_{id}
   rw [HaleIR.ReturnsStep.at_call {law}]
-  first | rfl | simp [Functional.method_{target}, Functional.method_{id}, HaleIR.eval] <;> grind"
+  first | rfl | simp [Functional.method_{target}, Functional.method_{id}, request_{id}, resume_{id}, capture_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval] <;> grind"
     )
     .unwrap();
 }
@@ -72,11 +70,6 @@ pub(in crate::verbs::check::lean) fn emit(
     let methods = &facts.subjects;
     if !methods.values().any(Result::is_ok) {
         return String::new();
-    }
-    if !facts.methods.values().any(Result::is_ok) {
-        out.push_str(include_str!(
-            "../../../../../../../lean/Verification/Writes.lean"
-        ));
     }
     let edges = if derived {
         "full.edges"

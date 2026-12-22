@@ -2486,6 +2486,15 @@ returns one word. The adapter returns a word or a one-field record.
 The input to the callee cannot depend on mutable child storage.
 These conditions are sufficient for composition, not necessary.
 
+`capture_F` runs the request-side bindings in order with
+`HaleIR.runWrites`. `request_F` reads the callee inputs from that
+frame. `resume_F` saves the reply into its own slot, runs the
+remaining bindings and evaluates the final result. The retry and
+functional proofs refer to these same definitions. This checks the
+substitution of locals and the reply used in postconditions against
+the actual call frame. It assumes that the ordered bindings, their
+slots and the call target were extracted from the checked source.
+
 `HaleIR.eval` evaluates the adapters. The emitted step applies the
 selected callee's definition once, keeps its entire resulting state
 and adapts its reply. `HaleCore.Retry.throughChild_repeat` and

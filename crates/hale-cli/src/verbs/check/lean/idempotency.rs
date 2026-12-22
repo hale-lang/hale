@@ -3,6 +3,7 @@
 //! applies it twice, so a bug in the discovery engine's substitution
 //! cannot make a false idempotence claim replay.
 mod adapter;
+mod call;
 pub(super) mod functional;
 use super::replay;
 use hale_model::{
@@ -65,18 +66,17 @@ pub(super) fn emit(
     proofs: &mut String,
     derived: bool,
 ) -> (String, Option<String>) {
-    let methods = &model.analyses.proof_bodies.methods;
+    let facts = &model.analyses.proof_bodies;
+    let methods = &facts.methods;
+    if methods.values().any(Result::is_ok) || facts.subjects.values().any(Result::is_ok) {
+        call::emit(proofs, facts);
+    }
     if methods.is_empty() {
         return (String::new(), None);
     }
     proofs.push_str(include_str!(
         "../../../../../../lean/Verification/Immediate.lean"
     ));
-    if methods.values().any(Result::is_ok) {
-        proofs.push_str(include_str!(
-            "../../../../../../lean/Verification/Writes.lean"
-        ));
-    }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
     if methods.values().any(Result::is_ok) {

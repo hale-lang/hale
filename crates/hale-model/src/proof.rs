@@ -178,7 +178,8 @@ pub struct Rejection {
 }
 
 /// A pure request adapter followed by one resolved method and a pure
-/// reply adapter. Slot order is frame, request, then the returned word.
+/// reply adapter. Slots contain the frame, request, earlier bindings,
+/// returned word and later bindings in that order.
 /// The selected child's storage is opaque to the adapters.
 #[derive(Clone, Debug)]
 pub struct Adapter {
@@ -192,9 +193,13 @@ pub struct Adapter {
     pub frame: Vec<String>,
     /// Caller request paths in declaration order, after the frame slots.
     pub arguments: Vec<String>,
-    /// Actual inputs to the callee over the frame and request slots.
+    /// Ordered locals evaluated before forming the request.
+    pub before: Vec<Term>,
+    /// Actual inputs to the callee over the captured frame.
     pub prepare: Vec<Term>,
-    /// Caller reply over the same slots followed by the callee's result.
+    /// Ordered locals evaluated after binding the returned word.
+    pub after: Vec<Term>,
+    /// Caller reply over the completed frame.
     pub response: Term,
     /// A single-field record result retains its field name.
     pub result_field: Option<String>,

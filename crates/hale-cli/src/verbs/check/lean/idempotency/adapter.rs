@@ -1,20 +1,10 @@
 //! The caller theorem depends on the actual callee theorem, not on its
 //! annotation or a second copy of its update. Arguments and replies are
 //! evaluated as typed IR in the same order as the projected slots.
-use super::{replay, tuple};
-use hale_model::{
-    proof::{Adapter, Term},
-    ApplicationModel,
-};
+use super::ty;
+use hale_model::{proof::Adapter, ApplicationModel};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
-
-pub(super) fn value(t: &Term, env: &[String]) -> String {
-    let code = replay::refinement::word(t);
-    let n = env.len();
-    let slots = env.join(", ");
-    format!("(@HaleIR.eval {n} (fun i => ([{slots}] : List (BitVec 64)).get i) .word {code})")
-}
 
 /// The outer frame of a child step remains the outer frame through
 /// same-receiver adapters. Keep its type separate from the leaf state.
@@ -38,22 +28,16 @@ impl Storage {
 
 fn emit_step(out: &mut String, id: usize, a: &Adapter, derived: bool, nested: bool, framed: bool) {
     let target = a.target.index();
-    let ty = |n| format!("{}Unit", "BitVec 64 × ".repeat(n));
-    let mut env = vec![];
-    let mut bind = String::new();
-    if a.child.is_some() {
-        bind = format!(" (p : {})", ty(a.frame.len()));
-        env.extend((0..a.frame.len()).map(|i| format!("p{}.1", ".2".repeat(i))));
-    }
-    write!(bind, " (a : {})", ty(a.arguments.len())).unwrap();
-    env.extend((0..a.arguments.len()).map(|i| format!("a{}.1", ".2".repeat(i))));
-    let prepared = tuple(a.prepare.len(), |i| value(&a.prepare[i], &env));
-    writeln!(out, "def prepare_{id}{bind} := {prepared}").unwrap();
-    env.push("v".to_owned());
-    let response = value(&a.response, &env);
+    let (bind, parent) = if a.child.is_some() {
+        (format!(" (p : {})", ty(a.frame.len())), "p")
+    } else {
+        (String::new(), "()")
+    };
+    let bind = format!("{bind} (a : {})", ty(a.arguments.len()));
+    writeln!(out, "def prepare_{id}{bind} := request_{id} {parent} a").unwrap();
     writeln!(
         out,
-        "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (fun v => {response})"
+        "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (resume_{id} {parent} a)"
     )
     .unwrap();
     let (rule, respond) = if a.child.is_some() {

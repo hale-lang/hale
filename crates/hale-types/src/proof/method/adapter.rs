@@ -260,41 +260,58 @@ pub(in crate::proof) fn project(
         return Err("adapter slot budget exhausted");
     }
     let mut eval = Evaluator::new(BTreeMap::new());
+    // Preserve the order of every binding. The reply occupies the
+    // slot between the request-side and response-side locals.
+    let mut before = Vec::new();
+    let mut after = Vec::new();
     let mut prepare = None;
     let mut fuel = 8192usize;
-    let mut value = |v: &Expr, scope: &BTreeMap<String, Term>| -> Result<Term> {
-        let mut pure = |e| {
-            let t = eval.expression(e, scope)?;
-            fuel = fuel
-                .checked_sub(t.nodes())
-                .ok_or("adapter term budget exhausted")?;
-            Ok(t)
-        };
-        if std::ptr::eq(v, calls[0]) {
-            prepare = Some(args.iter().map(&mut pure).collect::<Result<Vec<_>>>()?);
-            Ok(Term::Arg(n))
-        } else {
-            pure(v)
-        }
+    let mut pure = |e: &Expr, scope: &BTreeMap<String, Term>| {
+        let t = eval.expression(e, scope)?;
+        fuel = fuel
+            .checked_sub(t.nodes())
+            .ok_or("adapter term budget exhausted")?;
+        Ok::<_, &'static str>(t)
     };
-    for (key, v) in bindings {
+    for (i, (key, v)) in bindings.into_iter().enumerate() {
         if scope
             .keys()
             .any(|k| k == key || k.split('.').next() == Some(key))
         {
             return Err("an adapter binding shadows another value");
         }
-        let t = value(v, &scope)?;
-        scope.insert(key.to_owned(), t);
+        if std::ptr::eq(v, calls[0]) {
+            prepare = Some(
+                args.iter()
+                    .map(|arg| pure(arg, &scope))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+        } else if prepare.is_none() {
+            before.push(pure(v, &scope)?);
+        } else {
+            after.push(pure(v, &scope)?);
+        }
+        scope.insert(key.to_owned(), Term::Arg(n + i));
     }
-    let response = value(output, &scope)?;
+    let response = if std::ptr::eq(output, calls[0]) {
+        prepare = Some(
+            args.iter()
+                .map(|arg| pure(arg, &scope))
+                .collect::<Result<Vec<_>>>()?,
+        );
+        Term::Arg(n + before.len())
+    } else {
+        pure(output, &scope)?
+    };
     Ok(Adapter {
         target,
         child,
         offset,
         frame,
         arguments,
+        before,
         prepare: prepare.ok_or("missing call")?,
+        after,
         response,
         result_field,
     })

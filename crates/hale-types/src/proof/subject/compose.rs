@@ -107,6 +107,9 @@ fn instantiate(a: Adapter, target: &Method) -> Step {
         .map(|i| Term::Arg(if i < a.offset { i } else { i + width }))
         .collect();
     let mut input: Vec<_> = (a.offset..a.offset + width).map(Term::Arg).collect();
+    for t in &a.before {
+        outer.push(method::apply(t, &outer, &mut fuel)?);
+    }
     for t in &a.prepare {
         input.push(method::apply(t, &outer, &mut fuel)?);
     }
@@ -115,6 +118,9 @@ fn instantiate(a: Adapter, target: &Method) -> Step {
         after[a.offset + i] = method::apply(t, &input, &mut fuel)?;
     }
     outer.push(method::apply(result, &input, &mut fuel)?);
+    for t in &a.after {
+        outer.push(method::apply(t, &outer, &mut fuel)?);
+    }
     Ok(Method {
         fields,
         arguments: a.arguments.clone(),

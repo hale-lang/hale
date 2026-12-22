@@ -14,7 +14,8 @@ locus Station {
     fn adjust(n: Int) -> Int {
         let t = n * self.multiplier + self.bias;
         let prev = self.slot.exchange(t);
-        return prev + self.bias;
+        let receipt = prev + self.bias;
+        return receipt;
     }
     fn submit(input: Request) -> Ticket {
         let res = self.adjust(input.amount + input.offset);

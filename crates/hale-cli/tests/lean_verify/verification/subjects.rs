@@ -94,6 +94,10 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
     assert!(result.contains(&format!("Functional.invoke_{id} ")));
     assert!(result.contains(&format!("method_behavior_{id}.1")));
     assert!(result.contains("∃"));
+    let inner = methods[1]["function"].as_u64().unwrap();
+    assert!(original.contains(&format!("def capture_{inner} ")));
+    assert!(original.contains(&format!("def request_{inner} ")));
+    assert!(original.contains(&format!("def resume_{inner} ")));
     if let Some(lake) = lake() {
         let (code, out, err) = run(
             &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
@@ -105,7 +109,7 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
         let wrong = result.replacen("x10 =", "x9 =", 1);
         assert_ne!(wrong, result, "{result}");
         fs::write(pkg.join("Stale.lean"), original.replace(result, &wrong)).unwrap();
-        let check = std::process::Command::new(lake)
+        let check = std::process::Command::new(&lake)
             .args(["env", "lean", "Stale.lean"])
             .current_dir(&pkg)
             .output()
@@ -114,6 +118,21 @@ fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
             !check.status.success(),
             "an arbitrary field replaced the reply"
         );
+        // Misroute the callee's result to the first input slot. The
+        // same final observation still has to follow from the actual call.
+        let broken = original.replacen(
+            "let resumed := HaleIR.write ⟨⟨4, by decide⟩, .lit v⟩ saved",
+            "let resumed := HaleIR.write ⟨⟨0, by decide⟩, .lit v⟩ saved",
+            1,
+        );
+        assert_ne!(broken, original);
+        fs::write(pkg.join("LostReply.lean"), broken).unwrap();
+        let check = std::process::Command::new(lake)
+            .args(["env", "lean", "LostReply.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!check.status.success(), "a misrouted reply was accepted");
         let mut changed = m.clone();
         changed["method_projections"][2]["callee"] = methods[0]["function"].clone();
         fs::write(
