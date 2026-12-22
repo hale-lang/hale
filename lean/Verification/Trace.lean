@@ -9,6 +9,16 @@
    symbolic: there is no theorem over every machine state here. -/
 namespace HaleTrace
 
+/-- How two values are compared: equal, signed less, or signed at most. -/
+inductive Rel where
+  | eq
+  | lt
+  | le
+  deriving DecidableEq, Repr
+
+/-- A word a register can hold. `add` and `sub` wrap. `pick` is `t`
+    where `a` and `b` compare as `rel` at `bytes` bytes, and `f`
+    elsewhere: a conditional move. -/
 inductive Term where
   | arg (r : Nat)
   | lit (n : Nat)
@@ -18,6 +28,9 @@ inductive Term where
   | read (site : Nat)
   | result (site : Nat)
   | fresh (n : Nat)
+  | add (a b : Term)
+  | sub (a b : Term)
+  | pick (bytes : Nat) (rel : Rel) (a b t f : Term)
   deriving DecidableEq, Repr
 
 inductive Event where
@@ -26,11 +39,13 @@ inductive Event where
   | call (target : Int) (args : List Term) (passed : List (Int × Nat × Term))
   deriving DecidableEq, Repr
 
-/-- `a` and `b` compared for equality as `bytes`-wide values. -/
+/-- `a` and `b` compared as `bytes`-wide values. The signed orders are
+    read only on whole words. -/
 structure Test where
   bytes : Nat
   a : Term
   b : Term
+  rel : Rel
   deriving DecidableEq, Repr
 
 inductive Tree where
@@ -80,8 +95,8 @@ inductive Operand where
 
 /-- ModRM at `p`, with `tail` immediate bytes after the operand. Gives
     the register field, the operand and the position after it. Forms:
-    register, [base], [base+disp8], [base+disp32], [RSP+disp] and
-    [RIP+disp32]. An index register is refused. -/
+    register, [base], [base+disp8], [base+disp32], [RSP+disp],
+    [R12+disp] and [RIP+disp32]. An index register is refused. -/
 def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
     Option (Nat × Operand × Nat) := do
   let m ← code[p]?
@@ -90,8 +105,14 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
   let rm := m % 8
   if mode == 3 then return (reg, .reg (rm + 8 * (rex % 2)), p+1)
   if rm == 4 then
-    -- Only the stack pointer with no index.
-    guard (code[p+1]? == some 0x24 && rex % 2 == 0 && rex / 2 % 2 == 0)
+    -- A SIB byte with no index names the stack pointer, or R12 with
+    -- REX.B.
+    guard (code[p+1]? == some 0x24 && rex / 2 % 2 == 0)
+    if rex % 2 == 1 then
+      let b := s.get 12
+      if mode == 0 then return (reg, .mem b, p+2)
+      if mode == 1 then return (reg, .mem (b.offset (signed (← code[p+2]?) 8)), p+3)
+      return (reg, .mem (b.offset (signed (← le32 code (p+2)) 32)), p+6)
     if mode == 0 then return (reg, .mem (.frame s.sp), p+2)
     if mode == 1 then return (reg, .mem (.frame (s.sp + signed (← code[p+2]?) 8)), p+3)
     return (reg, .mem (.frame (s.sp + signed (← le32 code (p+2)) 32)), p+6)
@@ -106,6 +127,7 @@ def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
 inductive Next where
   | go (pc : Nat) (s : State)
   | emit (e : Event) (pc : Nat) (s : State)
+  | emit2 (first second : Event) (pc : Nat) (s : State)
   | fork (c : Test) (equal other : Nat) (s : State)
   | done (t : Tree)
 
@@ -128,16 +150,17 @@ def State.compare (s : State) (bytes : Nat) (a : Term) (imm : Nat) : Test :=
   match a with
   | .read site =>
     match s.widths.lookup site with
-    | some n => if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm⟩ else ⟨bytes, a, .lit imm⟩
-    | none => ⟨bytes, a, .lit imm⟩
-  | a => ⟨bytes, a, .lit imm⟩
+    | some n =>
+      if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm, .eq⟩ else ⟨bytes, a, .lit imm, .eq⟩
+    | none => ⟨bytes, a, .lit imm, .eq⟩
+  | a => ⟨bytes, a, .lit imm, .eq⟩
 
 /-- A compare of memory with an immediate. -/
 def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Next :=
   match a with
   | .frame _ => none
   | a => some (.emit (.load a bytes) pc
-      {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm⟩})
+      {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm, .eq⟩})
 
 /-- What a store of `bytes` bytes keeps of a value. A literal is
     truncated to those bytes. Any other value narrower than a word is
@@ -158,6 +181,25 @@ def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Opt
     guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
     return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
   | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
+
+/-- A compare of a word in memory with a register. `c` makes the test
+    from the word. -/
+def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option Next :=
+  match a with
+  | .frame o => do
+    let (n,v) ← s.frame.lookup o
+    guard (n == 8)
+    return .go pc {s with flags := some (c v)}
+  | a => some (.emit (.load a 8) pc
+      {s with site := s.site+1, widths := (s.site,8) :: s.widths, flags := some (c (.read s.site))})
+
+/-- A whole word of memory read, changed and written back by one
+    instruction. The stack is not changed this way. -/
+def State.modify (s : State) (a : Term) (f : Term → Term) (pc : Nat) : Option Next :=
+  match a with
+  | .frame _ => none
+  | a => some (.emit2 (.load a 8) (.store a 8 (f (.read s.site))) pc
+      {s with site := s.site+2, widths := (s.site,8) :: s.widths, flags := none})
 
 def State.raise (s : State) (sp : Int) : State :=
   {s with
@@ -193,10 +235,24 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       {s with regs, frame := [], flags := none, site := s.site+1}
   if b0 == 0xeb then
     return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
-  if b0 == 0x74 || b0 == 0x75 then
+  if b0 == 0xe9 then
+    let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
+    let near : Int := target - (base : Int)
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A jump out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && preserved.all fun r => s.get r == .arg r)
+    let args := [7,6,2,1,8,9].map s.get ++ [Term.fresh (64 * s.site + 40)]
+    return .done (.step (.call target args []) (if noreturn.contains target then .halt else .ret))
+  if b0 == 0x74 || b0 == 0x75 || (0x7c ≤ b0 && b0 ≤ 0x7f) then
     let c ← s.flags
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
-    return if b0 == 0x74 then .fork c target (pc+2) s else .fork c (pc+2) target s
+    -- JE and JNE test equality. JL, JGE, JLE and JG test the signed
+    -- order of a whole-word compare.
+    let rel ← if b0 < 0x76 then some Rel.eq else
+      if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
+    let c := {c with rel}
+    return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
   let p := if rex == 0 then pc else pc+1
   let op ← code[p]?
@@ -228,7 +284,7 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let (reg,operand,next) ← modrm base code (p+1) rex 0 s
     let .reg r := operand | none
     guard (r == reg)
-    return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0⟩}
+    return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0, .eq⟩}
   if op == 0x80 || op == 0xc6 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let .mem a := operand | none
@@ -249,16 +305,60 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       return ← s.probe a bytes imm (next+1)
     | .reg r, 7 =>
       guard (r != 4 && imm < 128)
-      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm⟩}
+      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm, .eq⟩}
     | .reg 4, 5 =>
       guard (wide && imm < 128 && imm % 8 == 0)
       return .go (next+1) {s with sp := s.sp - imm, flags := none}
     | .reg 4, 0 =>
       guard (wide && imm < 128 && imm % 8 == 0 && s.sp + imm ≤ 0)
       return .go (next+1) {s.raise (s.sp + imm) with flags := none}
+    | .reg r, 0 =>
+      -- ADD and SUB of a non-negative imm8 to a whole register or word.
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset imm) with flags := none}
+    | .reg r, 5 =>
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset (-(imm : Int))) with flags := none}
+    | .mem a, 0 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset imm) (next+1)
+    | .mem a, 5 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset (-(imm : Int))) (next+1)
     | _, _ => none
   -- Everything below has a 64-bit operand size.
   guard wide
+  if op == 0x0f then
+    -- CMOVcc r64,r64 on the recorded comparison: equal, not equal and
+    -- the signed orders of a whole-word compare.
+    let cc ← code[p+1]?
+    let (reg,operand,next) ← modrm base code (p+2) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4 && reg != 4)
+    let c ← s.flags
+    let (rel, moves) ← match cc with
+      | 0x44 => some (Rel.eq, true)
+      | 0x45 => some (Rel.eq, false)
+      | 0x4c => if c.bytes == 8 then some (Rel.lt, true) else none
+      | 0x4d => if c.bytes == 8 then some (Rel.lt, false) else none
+      | 0x4e => if c.bytes == 8 then some (Rel.le, true) else none
+      | 0x4f => if c.bytes == 8 then some (Rel.le, false) else none
+      | _ => none
+    let v := if moves then Term.pick c.bytes rel c.a c.b (s.get r) (s.get reg)
+      else Term.pick c.bytes rel c.a c.b (s.get reg) (s.get r)
+    return .go next (s.put reg v)
+  if op == 0xff then
+    -- INC and DEC of a whole register or word.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let d : Int ← match reg % 8 with
+      | 0 => some 1
+      | 1 => some (-1)
+      | _ => none
+    match operand with
+    | .reg r =>
+      guard (r != 4)
+      return .go next {s.put r ((s.get r).offset d) with flags := none}
+    | .mem a => return ← s.modify a (·.offset d) next
   if op == 0xc7 then
     let (reg,operand,next) ← modrm base code (p+1) rex 4 s
     let .mem a := operand | none
@@ -271,6 +371,42 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
   | 0x89, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next (s.put r (s.get reg))
+  | 0x89, .mem a =>
+    guard (reg != 4)
+    return ← s.store a 8 (s.get reg) next
+  | 0x39, .reg r =>
+    -- CMP r/m64,r64 compares the first operand with the second.
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get r, s.get reg, .eq⟩}
+  | 0x3b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get reg, s.get r, .eq⟩}
+  | 0x01, .reg r =>
+    -- ADD and SUB of two registers, or of a register to a word.
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.add (s.get r) (s.get reg)) with flags := none}
+  | 0x29, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.sub (s.get r) (s.get reg)) with flags := none}
+  | 0x03, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.add (s.get reg) (s.get r)) with flags := none}
+  | 0x2b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.sub (s.get reg) (s.get r)) with flags := none}
+  | 0x39, .mem a =>
+    -- CMP of a word in memory with a register, and the reverse.
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, v, s.get reg, .eq⟩) next
+  | 0x3b, .mem a =>
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, s.get reg, v, .eq⟩) next
+  | 0x01, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.add · (s.get reg)) next
+  | 0x29, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.sub · (s.get reg)) next
   | 0x8b, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next (s.put reg (s.get r))
@@ -317,15 +453,76 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     return .emit e (pc+4)
       {s with regs, frame := [], flags := none, site := s.site+1}
   if w >>> 26 == 0x05 then
-    return .go (← inside code ((pc : Int) + 4 * signed (w % 2^26) 26)) s
+    let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A branch out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
+    let target : Int := ((base : Nat) : Int) + near
+    let args := [0,1,2,3,4,5,6].map s.get
+    return .done (.step (.call target args []) (if noreturn.contains target then .halt else .ret))
   if w &&& 0xff000010 == 0x54000000 then
-    -- B.EQ and B.NE on the recorded comparison.
+    -- B.EQ and B.NE test equality. B.GE, B.LT, B.GT and B.LE test the
+    -- signed order of a whole-word compare.
     let c ← s.flags
     let target ← inside code ((pc : Int) + 4 * field w 5 19)
-    match w % 16 with
-    | 0 => return .fork c target (pc+4) s
-    | 1 => return .fork c (pc+4) target s
+    let cond := w % 16
+    if cond == 0 then return .fork c target (pc+4) s
+    if cond == 1 then return .fork c (pc+4) target s
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .fork {c with rel := .lt} (pc+4) target s
+    | 11 => return .fork {c with rel := .lt} target (pc+4) s
+    | 12 => return .fork {c with rel := .le} (pc+4) target s
+    | 13 => return .fork {c with rel := .le} target (pc+4) s
     | _ => none
+  if w &&& 0xffe0f800 == 0x8b000000 || w &&& 0xffe0f800 == 0xcb000000 then
+    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left by one,
+    -- which is Xm added to itself.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    let m := if (w >>> 10) % 2 == 1 then Term.add (s.get rm) (s.get rm) else s.get rm
+    let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe00c00 == 0x9a800000 then
+    -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
+    -- condition says, Xm elsewhere. Register 31 is the zero register.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31)
+    let c ← s.flags
+    let n := if rn == 31 then Term.lit 0 else s.get rn
+    let m := if rm == 31 then Term.lit 0 else s.get rm
+    let cond := (w >>> 12) % 16
+    if cond == 0 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b n m))
+    if cond == 1 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b m n))
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b m n))
+    | 11 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b n m))
+    | 12 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b m n))
+    | 13 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b n m))
+    | _ => none
+  if w &&& 0xffe0fc1f == 0xeb00001f then
+    -- CMP Xn,Xm.
+    let rm := (w >>> 16) % 32
+    guard (rn != 31 && rm != 31)
+    return .go (pc+4) {s with flags := some ⟨8, s.get rn, s.get rm, .eq⟩}
+  if w >>> 22 == 0x2a6 then
+    -- STP Xt1,Xt2,[SP,#imm]!: lower SP, then save the pair there.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let o := s.sp + 8 * field w 15 7
+    guard (o + 16 ≤ s.sp && o ≥ -4096 && o % 16 == 0)
+    return .go (pc+4) {s with sp := o, saved := (o, s.get rd) :: (o+8, s.get rt2) :: s.saved}
+  if w >>> 22 == 0x2a3 then
+    -- LDP Xt1,Xt2,[SP],#imm: restore the pair at SP, then raise SP.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let a ← s.saved.lookup s.sp
+    let b ← s.saved.lookup (s.sp+8)
+    let o := s.sp + 8 * field w 15 7
+    guard (o ≥ s.sp + 16 && o ≤ 0 && o % 16 == 0)
+    return .go (pc+4) (((s.put rd a).put rt2 b).raise o)
   if w &&& 0x7e000000 == 0x34000000 then
     -- CBZ and CBNZ compare a register with zero.
     guard (rd != 31)
@@ -379,12 +576,15 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     -- LDRB, LDR, STRB and STR with an unsigned scaled offset.
     let size := w >>> 30
     let opc := (w >>> 22) % 4
-    guard (rd != 31 && (size == 0 || size == 2 || size == 3) && opc ≤ 1)
+    guard ((size == 0 || size == 2 || size == 3) && opc ≤ 1)
     let bytes := 2^size
     let d : Int := (((w >>> 10) % 4096) * bytes : Nat)
     let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
-    if opc == 1 then return ← s.load a bytes rd (pc+4)
-    return ← s.store a bytes (s.get rd) (pc+4)
+    if opc == 1 then
+      guard (rd != 31)
+      return ← s.load a bytes rd (pc+4)
+    -- Register 31 as the source of a store is the zero register.
+    return ← s.store a bytes (if rd == 31 then .lit 0 else s.get rd) (pc+4)
   none
 
 end Arm
@@ -396,6 +596,7 @@ def explore (step : Nat → State → Option Next) : Nat → Nat → State → T
     | none => .stuck pc
     | some (.go pc' s') => explore step fuel pc' s'
     | some (.emit e pc' s') => .step e (explore step fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
     | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
     | some (.done t) => t
 
@@ -467,12 +668,12 @@ def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
     | .unset => p.sent.isSome && p.delivered && p.stored
   | .branch c equal other, p =>
     if p.mode == .undecided && p.retiredRead.isSome &&
-        c == ⟨8, .read (p.retiredRead.getD 0), .lit 0⟩ then
+        c == ⟨8, .read (p.retiredRead.getD 0), .lit 0, .eq⟩ then
       check rt self h equal p && check rt self h other {p with mode := .retired}
     else if p.mode == .undecided && p.flagRead.isSome &&
-        c == ⟨1, .read (p.flagRead.getD 0), .lit 1⟩ then
+        c == ⟨1, .read (p.flagRead.getD 0), .lit 1, .eq⟩ then
       check rt self h equal {p with mode := .set} && check rt self h other {p with mode := .unset}
-    else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0⟩ then
+    else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0, .eq⟩ then
       check rt self h equal {p with failed := true} &&
         check rt self h other {p with delivered := true}
     else check rt self h equal p && check rt self h other p
@@ -530,6 +731,14 @@ structure Env where
 def mask (bytes : Nat) : W :=
   if bytes ≥ 8 then BitVec.allOnes 64 else BitVec.ofNat 64 (2^(8*bytes) - 1)
 
+/-- Two words compared. Equality is of the low `bytes` bytes. The
+    signed orders are of the whole words. -/
+def Rel.test (rel : Rel) (bytes : Nat) (x y : W) : Bool :=
+  match rel with
+  | .eq => (x &&& mask bytes) == (y &&& mask bytes)
+  | .lt => x.slt y
+  | .le => x.sle y
+
 /-- `sp` names the stack pointer register. `w` gives the width of the
     load at each event so far: a load returns only that many bytes. -/
 def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
@@ -541,9 +750,13 @@ def Term.eval (sp : Nat) (w : Nat → Nat) (e : Env) : Term → W
   | .read s => e.oracle s &&& mask (w s)
   | .result s => e.oracle s
   | .fresh n => e.fresh n
+  | .add a b => a.eval sp w e + b.eval sp w e
+  | .sub a b => a.eval sp w e - b.eval sp w e
+  | .pick bytes rel a b t f =>
+    if rel.test bytes (a.eval sp w e) (b.eval sp w e) then t.eval sp w e else f.eval sp w e
 
 def Test.holds (sp : Nat) (w : Nat → Nat) (e : Env) (c : Test) : Bool :=
-  (c.a.eval sp w e &&& mask c.bytes) == (c.b.eval sp w e &&& mask c.bytes)
+  c.rel.test c.bytes (c.a.eval sp w e) (c.b.eval sp w e)
 
 /-- One thing the wrapper did, with the words involved. -/
 inductive Did where
@@ -889,11 +1102,11 @@ theorem Agree.commit {p : Path} {m : Mon} {w : Nat → Nat} {e : Env} (ag : Agre
     base.sent, ag.sent0, ag.delivered, ag.failed, rfl, ag.calm⟩
 
 theorem holds_read (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
-    Test.holds sp w e ⟨bytes, .read s, .lit n⟩ =
+    Test.holds sp w e ⟨bytes, .read s, .lit n, .eq⟩ =
       (low bytes (low (w s) (e.oracle s)) == low bytes (BitVec.ofNat 64 n)) := rfl
 
 theorem holds_result (sp : Nat) (w : Nat → Nat) (e : Env) (bytes s n : Nat) :
-    Test.holds sp w e ⟨bytes, .result s, .lit n⟩ =
+    Test.holds sp w e ⟨bytes, .result s, .lit n, .eq⟩ =
       (low bytes (e.oracle s) == low bytes (BitVec.ofNat 64 n)) := rfl
 
 theorem step_retired {c : Spec} {m : Mon} (hc : m.panicked = false) (hn : m.rv = none)
@@ -1280,6 +1493,209 @@ theorem sessionARM_runs {base : Nat} {rt : Runtime} {retired off key : Nat} {cod
       ((decodeARM base rt code).run 31 e 0 fun _ => 8).1
       ((decodeARM base rt code).run 31 e 0 fun _ => 8).2 {} = true :=
   certify_runs h 31 e
+
+/-! ### What an accepted run is to the session model
+
+`accepts` is stated on a run's own events. `HaleSession` is the model
+the claim was proved in: a worker that holds a live receiver publishes
+a reply where the ledger is unset and then stores the ledger, and
+publishes nothing where it is set. `run_serves` connects the two. An
+accepted run that returns, on a receiver whose retired word read as
+zero and whose marker read as the model's ledger, made exactly the
+publications the model's worker makes, each with the handler's
+payload and key, and the model ends with the ledger set and the
+receiver released. The state correspondence, marker for ledger, is a
+premise. A run that halts is outside it: the model has no failed
+publication. -/
+
+/-- The monitor after a run's events, where every one is allowed. -/
+def follow (c : Spec) : List Did → Mon → Option Mon
+  | [], m => some m
+  | d :: ds, m =>
+    match m.step c d with
+    | some m' => follow c ds m'
+    | none => none
+
+/-- The calls to the dispatch routine in a run: their arguments and
+    the frame words they passed. -/
+def publications (c : Spec) : List Did → List (List W × List (W × Nat × W))
+  | [] => []
+  | .call t args passed _ :: ds =>
+    if t == c.dispatch then (args, passed) :: publications c ds else publications c ds
+  | _ :: ds => publications c ds
+
+theorem accepts_follow {c : Spec} :
+    ∀ {ds : List Did} {m : Mon}, accepts c ds .ret m = true →
+      ∃ m', follow c ds m = some m' ∧ m'.panicked = false ∧ m'.returned = true := by
+  intro ds
+  induction ds with
+  | nil =>
+    intro m h
+    have h : (!m.panicked && m.returned) = true := h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨m, rfl, h.1, h.2⟩
+  | cons d ds ih =>
+    intro m h
+    simp only [accepts] at h
+    split at h
+    · rename_i m1 hs
+      obtain ⟨m', hf, hp, hr⟩ := ih h
+      exact ⟨m', by simp only [follow, hs]; exact hf, hp, hr⟩
+    · cases h
+
+/-- One allowed event is a publication with the handler's arguments,
+    the first of the run, or it leaves the publication's record as it
+    was. -/
+theorem step_sent {c : Spec} {m m' : Mon} {d : Did} (h : m.step c d = some m') :
+    (m.sent = none ∧ m'.sent.isSome = true ∧
+      ∃ args passed, publications c [d] = [(args, passed)] ∧ c.good args passed = true) ∨
+    (m'.sent = m.sent ∧ publications c [d] = []) := by
+  unfold Mon.step at h
+  split at h
+  · cases h
+  · cases d with
+    | load a b v =>
+      simp only at h
+      refine .inr ⟨?_, rfl⟩
+      split at h
+      · cases h; rfl
+      · split at h <;> cases h <;> rfl
+    | store a b v =>
+      simp only at h
+      refine .inr ⟨?_, rfl⟩
+      split at h
+      · cases h; rfl
+      · cases h
+    | call t args passed r =>
+      simp only at h
+      split at h
+      · rename_i ht
+        split at h
+        · rename_i hc
+          cases h
+          simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
+          refine .inl ⟨hc.1.1.1, rfl, args, passed, ?_, hc.2⟩
+          simp [publications, ht]
+        · cases h
+      · rename_i ht
+        have hne : (t == c.dispatch) = false := by simpa using ht
+        refine .inr ⟨?_, by simp [publications, hne]⟩
+        split at h
+        · split at h
+          · cases h; rfl
+          · cases h
+        · split at h
+          · cases h; rfl
+          · cases h
+
+theorem publications_cons (c : Spec) (d : Did) (ds : List Did) :
+    publications c (d :: ds) = publications c [d] ++ publications c ds := by
+  cases d with
+  | call t args passed r =>
+    simp only [publications]
+    split <;> simp
+  | load a b v => simp [publications]
+  | store a b v => simp [publications]
+
+/-- A run makes no publication and leaves the record as it was, or it
+    makes exactly one, the first. Each has the handler's arguments. -/
+theorem follow_sent {c : Spec} :
+    ∀ {ds : List Did} {m m' : Mon}, follow c ds m = some m' →
+      ((publications c ds = [] ∧ m'.sent = m.sent) ∨
+        (m.sent = none ∧ m'.sent.isSome = true ∧ (publications c ds).length = 1)) ∧
+      ∀ p ∈ publications c ds, c.good p.1 p.2 = true := by
+  intro ds
+  induction ds with
+  | nil =>
+    intro m m' h
+    simp only [follow, Option.some.injEq] at h
+    subst h
+    exact ⟨.inl ⟨rfl, rfl⟩, by intro p hp; cases hp⟩
+  | cons d ds ih =>
+    intro m m' h
+    simp only [follow] at h
+    split at h
+    · rename_i m1 hs
+      obtain ⟨rest, good⟩ := ih h
+      rw [publications_cons]
+      rcases step_sent hs with ⟨s0, s1, args, passed, pub, ok⟩ | ⟨same, none⟩
+      · rw [pub]
+        refine ⟨.inr ⟨s0, ?_, ?_⟩, ?_⟩
+        · rcases rest with ⟨_, keep⟩ | ⟨fresh, _, _⟩
+          · rw [keep]; exact s1
+          · rw [fresh] at s1; cases s1
+        · rcases rest with ⟨empty, _⟩ | ⟨fresh, _, _⟩
+          · rw [empty]; rfl
+          · rw [fresh] at s1; cases s1
+        · intro p hp
+          rcases List.mem_append.mp hp with here | later
+          · have e : p = (args, passed) := by simpa using here
+            subst e; exact ok
+          · exact good p later
+      · rw [none, List.nil_append]
+        refine ⟨?_, good⟩
+        rcases rest with ⟨empty, keep⟩ | ⟨fresh, has, one⟩
+        · exact .inl ⟨empty, keep.trans same⟩
+        · exact .inr ⟨same ▸ fresh, has, one⟩
+    · cases h
+
+/-- The session model's worker `w`, holding the receiver: it publishes,
+    and then stores the ledger, which does nothing where it published
+    no reply. -/
+def served (h : HaleSession.Handler) (s : HaleSession.Machine) (w : Nat) : HaleSession.Machine :=
+  (HaleSession.advance h (HaleSession.advance h s (.publish w)).1 (.store w)).1
+
+/-- An accepted run that returns is the model's worker. The run's
+    publications all carry the handler's arguments, and the model's
+    replies grow by the handler's payload once for each. -/
+theorem run_serves (h : HaleSession.Handler) {c : Spec} {ds : List Did}
+    (acc : accepts c ds .ret {} = true) :
+    ∃ m, follow c ds {} = some m ∧ (∀ p ∈ publications c ds, c.good p.1 p.2 = true) ∧
+      ∀ (s : HaleSession.Machine) (w : Nat), s.phase = .held w →
+        -- The receiver is live: its retired word, where read, was zero.
+        (∀ v, m.rv = some v → v = 0) →
+        -- The marker the run first read is the model's ledger.
+        s.seen = (m.mv == some 1) →
+        (served h s w).phase = .idle ∧ (served h s w).seen = true ∧
+        (served h s w).replies = (publications c ds).map (fun _ => h.payload) ++ s.replies := by
+  obtain ⟨m, hf, _, hr⟩ := accepts_follow acc
+  obtain ⟨count, good⟩ := follow_sent hf
+  refine ⟨m, hf, good, ?_⟩
+  intro s w held live agree
+  unfold Mon.returned at hr
+  rcases count with ⟨empty, keep⟩ | ⟨_, has, one⟩
+  · -- No publication: the marker read as set.
+    have sent : m.sent = none := keep
+    rw [sent] at hr
+    have set : (m.mv == some 1) = true := by
+      cases rv : m.rv with
+      | none => simpa [rv] using hr
+      | some v =>
+        have z := live v rv
+        subst z
+        simpa [rv] using hr
+    rw [set] at agree
+    rw [empty]
+    simp [served, HaleSession.advance, held, agree]
+  · -- One publication: the marker read as unset.
+    cases sent : m.sent with
+    | none => rw [sent] at has; cases has
+    | some r =>
+      rw [sent] at hr
+      simp only [Bool.and_eq_true] at hr
+      have unset : (m.mv == some 1) = false := by
+        have u := hr.1.1
+        unfold Mon.unset at u
+        cases mv : m.mv with
+        | none => rw [mv] at u; cases u
+        | some v =>
+          rw [mv] at u
+          have ne : v ≠ 1 := by simpa using u
+          simpa using ne
+      rw [unset] at agree
+      obtain ⟨p, hp⟩ := List.length_eq_one_iff.mp one
+      rw [hp]
+      simp [served, HaleSession.advance, held, agree]
 
 /-- What a linked wrapper adds to the session model. The wrapper
     decodes to the handler for `k`, the source rule is that handler's

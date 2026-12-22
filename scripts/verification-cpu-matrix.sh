@@ -10,11 +10,10 @@
 # the compiler selected, so a CPU that passes here is one whose builds
 # the decoders accept, and nothing more.
 #
-# Five fixtures are not expected to pass on any CPU. logging.hl needs
-# its adapter and obligations.hl is a negative fixture. record.hl,
-# refinement.hl and settings.hl carry claims that have no linked proof
-# yet: record state behind a pointer, `refines`, and a method reached
-# through a seam.
+# Four fixtures are not expected to pass on any CPU. logging.hl needs
+# its adapter and obligations.hl is a negative fixture. refinement.hl
+# and settings.hl carry claims that have no linked proof yet:
+# `refines`, and a method reached through a seam.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}
