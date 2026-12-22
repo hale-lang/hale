@@ -54,6 +54,8 @@ fn session_wrappers_are_followed_on_native_targets() {
         assert_eq!(entry["subject"], "replies");
         assert_eq!(entry["key"], 7);
         assert_eq!(entry["runtime"]["symbol"], DISPATCH);
+        // The protocol holds on every run of the wrapper's tree.
+        assert_eq!(entry["runtime"]["execution"], "c_0_runs");
         if source == "session.hl" {
             // Both wrappers and their edits, whichever host runs this.
             check_examples(&dir, "session-trace");
