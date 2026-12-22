@@ -523,3 +523,41 @@ fn every_trust_policy_survives_each_edge_relation_with_and_without_folding() {
         }
     }
 }
+
+#[test]
+fn signature_rendering_counts_repeated_occurrences_before_printing() {
+    let Some(lake) = lake() else {
+        return;
+    };
+    let dir = scratch("bounded-display");
+    fs::copy(
+        repo().join("lean/HaleCore/lean-toolchain"),
+        dir.join("lean-toolchain"),
+    )
+    .unwrap();
+    fs::write(dir.join("lakefile.toml"), "name = \"display\"\n").unwrap();
+    let mut src = fs::read_to_string(repo().join("lean/Verification/Dump.lean")).unwrap();
+    src.push_str(
+        r#"
+#eval show IO Unit from do
+  let atom := mkConst `Nat
+  unless signature? atom == some (toString atom) do
+    throw (IO.userError "lost ordinary type preview")
+  let shared := (List.range 32).foldl (fun e _ => mkApp e e) atom
+  unless (signature? shared).isNone do
+    throw (IO.userError "expanded a shared type")
+"#,
+    );
+    fs::write(dir.join("Guard.lean"), src).unwrap();
+    let output = std::process::Command::new(lake)
+        .args(["env", "lean", "Guard.lean"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

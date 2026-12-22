@@ -2392,7 +2392,11 @@ Module mode runs Lean in the current trusted, built Lake project. The
 extractor reads constants in the declaration type and in the body
 separately. It requests theorem and opaque bodies, follows constructors
 and mutual inductives, and inspects recursor rules. File mode accepts
-declaration rows without running Lean.
+declaration rows without running Lean. The dumper streams rows and
+visits each name once. A display signature whose expanded tree reaches
+8,192 occurrences or exceeds depth 128 is omitted with an empty
+`signature`, null `stmt_bytes` and `signature_omitted: true`. The
+kernel traversal of both dependency relations is independent of display.
 
 Each JSON line names a declaration with `name`, `module`, `kind`, a
 `signature` for display, Boolean `sorry`, `unsafe` and `native_decide`

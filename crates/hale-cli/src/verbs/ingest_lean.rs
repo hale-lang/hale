@@ -51,6 +51,8 @@ struct Decl {
     proof_uses: BTreeSet<String>,
     extraction: Option<String>,
     #[serde(default)]
+    signature_omitted: bool,
+    #[serde(default)]
     hypotheses: Option<Vec<Hypothesis>>,
     #[serde(default)]
     hypotheses_incomplete: bool,
@@ -292,6 +294,9 @@ fn project(
             "signature":decl.map(|d|&d.signature),"extraction":decl.and_then(|d|d.extraction.as_ref()),
             "type_uses":decl.map(|d|&d.type_uses),"proof_uses":decl.map(|d|&d.proof_uses)});
         if let Some(d) = decl {
+            if d.signature_omitted {
+                row["signature_omitted"] = json!(true);
+            }
             if let Some(slots) = &d.hypotheses {
                 row["hypotheses"] = json!(slots);
                 row["hypotheses_incomplete"] = json!(d.hypotheses_incomplete);
