@@ -12,8 +12,9 @@ use Refusal::{Invalid, Missing};
 /// A method can be named independently of a repository or retry marker.
 /// Only actual selected methods need a projection. Reuse any steps already
 /// extracted for the retry law but never transfer its verdict.
-pub(crate) fn derive(
-    programs: &[&Program],
+pub(crate) fn derive<'a>(
+    programs: &[&'a Program],
+    renames: &'a [(Vec<String>, String)],
     m: &mut ApplicationModel,
     function: impl Fn(NodeId) -> Option<FunctionId>,
 ) {
@@ -31,6 +32,7 @@ pub(crate) fn derive(
     if selected.is_empty() {
         return;
     }
+    let mut sites = None;
     let facts = &mut m.analyses.proof_bodies;
     for decl in programs.iter().flat_map(|p| &p.items) {
         let TopDecl::Locus(l) = decl else { continue };
@@ -57,7 +59,9 @@ pub(crate) fn derive(
                     .subjects
                     .insert(id, Err("needs a total method returning Int or unit"));
             } else if !facts.methods.contains_key(&id) {
-                facts.subjects.insert(id, method::project(l, f));
+                let sites =
+                    sites.get_or_insert_with(|| super::state::Sites::collect(programs, renames));
+                facts.subjects.insert(id, method::project(sites, l, f));
             }
         }
     }

@@ -11,13 +11,13 @@ use hale_model::{
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
 use Refusal::{Invalid, Missing, Violated};
-mod records;
+pub(super) mod records;
 
 #[derive(Default)]
 pub(super) struct Sites<'a> {
     renames: &'a [(Vec<String>, String)],
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
-    types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
+    pub(super) types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
     outside_lists: BTreeSet<&'a str>,
     indirect_fields: BTreeSet<&'a str>,
@@ -29,7 +29,7 @@ impl<'a> Sites<'a> {
     // Canonical names are the same post-merge symbols used to key
     // declarations. Dropping a qualifier loses imported overrides and
     // can also attach them to an unrelated local locus of the same name.
-    fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
+    pub(super) fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
         Self::resolve_with(self.renames, path)
     }
 

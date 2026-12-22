@@ -5,7 +5,7 @@ use hale_model::{
     FunctionId, GroupId,
 };
 
-fn word(t: &Term) -> String {
+pub(in crate::verbs::check::lean) fn word(t: &Term) -> String {
     match t {
         Term::Arg(i) => format!("(.arg ⟨{i}, by decide⟩)"),
         Term::Lit(k) => format!("(.lit ({k} : BitVec 64))"),
@@ -18,7 +18,7 @@ fn word(t: &Term) -> String {
     }
 }
 
-fn flag(p: &Condition<usize>) -> String {
+pub(in crate::verbs::check::lean) fn flag(p: &Condition<usize>) -> String {
     match p {
         Condition::Bool(b) => format!("(.flag {b})"),
         Condition::Compare(op, a, b) => {

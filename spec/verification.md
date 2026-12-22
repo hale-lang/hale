@@ -2243,13 +2243,43 @@ and owning locus. `@not_idempotent` asserts no such law. The report
 leaves ordinary checking, builds and claim verdicts unchanged.
 
 The scalar projection uses a monomorphic repository whose state consists
-of `Int` fields. It models an infallible method with explicit `Int`
-arguments, local bindings, direct or singly guarded field assignments
-and a unit or final `Int` reply. Arithmetic wraps at 64 bits. A local
+of `Int` fields. Explicit arguments and replies may be words or flat
+records of required words. Methods may also return unit. Record paths
+follow declaration order even if a constructor lists them in a different
+order. The body may contain local bindings and direct or singly guarded
+field assignments. Arithmetic wraps at 64 bits. A local
 captures the value at its definition. Every write sees earlier writes.
 The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
+
+For every projected method, including a refuted or unresolved retry,
+the package also states the sequential frame program. Each
+`HaleIR.Put` evaluates its right hand side in the preceding frame.
+The first slots hold the receiver and the arguments. Each binding
+uses a fresh local slot. `HaleIR.runWrites_bind` relates this execution
+to ordered substitution, and `runWrites_append` composes two sequences.
+The separate `method_projection_<id>` root checks the emitted update,
+return value and admission decision against typed execution for all
+inputs. The manifest names it in `projection_theorem`. Extraction of
+the ordered instructions, slot identities, guards and return expressions
+from the checked syntax is trusted. Substitution into the final
+expressions is checked by the kernel.
+
+A fallible method may begin with one or more guards that each exit
+with a named, payload-free error variant. In source order, the first
+matching guard selects the error and leaves the receiver unchanged.
+Otherwise the success update runs and returns its value. The generated
+`HaleRetry.guarded` step keeps both outcomes in `Except`. The separate
+`failure_preserves_<id>` theorem checks the state on rejection even
+when the repetition law is unresolved or refuted. The package records
+this root in `failure_theorem` and the ordered variants in `rejections`.
+Replay checks the actual guards twice. A positive proof needs equal
+post-states when both calls succeed. If the first call fails, the
+second sees the same inputs. If only the second fails, it leaves the
+first post-state intact. Any counterexample must survive both guards.
+The projection supplies no rollback after a write. In particular, a
+late failure or external write requires other evidence.
 
 To bound kernel reduction on large signed constants, the prover can
 generalize closed operands to additional words, prove the stronger
@@ -2261,14 +2291,55 @@ original step and a concrete state and request.
 |---|---|
 | `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
 | `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
-| `assumed` | An unprojected marker and a reason. Fallible methods, calls including external stores, records and collections require further evidence. |
+| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and collections require further evidence. |
 | `unresolved` | A projected step with no proof or counterexample within the search budget. |
 
-Only the first two statuses name roots in `Proofs.lean`. The kernel
+Only the first two statuses name repetition roots in `Proofs.lean`. The kernel
 checks both applications of the same definition. `--check-lean` checks
 the package, including counterexamples. Emission alone gives no kernel
 result. The source projection, exclusive access during the calls and
 the correspondence to runtime storage remain trusted.
+
+### Repetition through a method or callable seam
+
+The application model follows incoming method calls from annotated
+repository operations. It intersects the checked declaration at the
+call expression with the direct call relation. A callable seam has
+ordinary methods after expansion. Each hop must have one direct call,
+no loop or hidden default, and a complete pure projection for the
+remaining bindings, arguments and reply. An unused binding still
+executes. A failed hop leaves its dependent callers unresolved, without
+changing the evidence for its callee.
+
+A call on the same receiver can transform inputs and replies without
+reading receiver storage. A child call can also read the parent's
+other `Int` fields. Those fields form a frame, and the child supplies
+the rest of the state. An adapter takes explicit signed words or
+flat records of required signed words. Its callee takes words and
+returns one word. The adapter returns a word or a one-field record.
+The input to the callee cannot depend on mutable child storage.
+These conditions are sufficient for composition, not necessary.
+
+`HaleIR.eval` evaluates the adapters. The emitted step applies the
+selected callee's definition once, keeps its entire resulting state
+and adapts its reply. `HaleCore.Retry.throughChild_repeat` and
+`throughSelf_repeat` lift the callee's repetition theorem. With a
+nonempty parent frame the result also proves `HaleCore.Retry.frames`
+for every invocation. The frame result applies to that step only.
+It does not constrain unrelated methods of the parent.
+
+In the `idempotency` inventory a row with `source` equal to
+`composition` identifies a caller. Successful rows name the resolved
+callee, child field or same receiver, state paths, argument paths,
+reply field when present, and preserved outer fields. Each theorem
+checks its call edge in the projected slice or in `full.edges` when
+the derivation is present. The dependency audit requires the callee's
+proof first. Before folding imports, it also compares each reported
+callee with the direct method theorem dependency in the Lean proof
+body. A transitively reachable method cannot stand in for that callee.
+The checked body, its projection and the mapping of
+logical fields to runtime storage remain inputs. Neither a linked
+dispatch proof nor an external commit follows from the model.
 
 ## Claims as theorems: the generated Lean package (F.69)
 
@@ -2621,9 +2692,32 @@ claim over this model. Every nonempty path must have a last edge.
 edges for forbidden destinations. It separately tests the unmasked
 roots for destination membership or direct effects. This stronger sufficient condition
 allows a linear scan of the incoming edges for each forbidden label,
-without elaborating a list of all reachable vertices. `derivation_checked` still concerns the lower table
-of the contracted model. The package lists the missing execution lift
-of an expanded slice in `derivation.runs_skipped`.
+without elaborating a list of all reachable vertices.
+
+For an execution reading, the lower rows still derive the contracted
+graph. A library call may hide a gate on a path to a subscriber. It
+would be unsound to transfer an exclusion from the detailed graph to
+that contracted delivery without checking the shortcut.
+
+With `--lean-derive`, the compiler proposes a closure on the union of
+the contracted edges and this slice's edges. The kernel checks the
+same law over that union with the slice's groups and direct effects,
+including the labels on library occurrences. It also checks equality
+of the phase-selected source lists. `Execution.visible_reach` maps a
+selected, unmasked frame history into this union using the derived
+edges. It then appends any selected path in the detailed projection.
+Both parts may have length zero. The frame can be running or retained
+as the sender of a queued message.
+
+For a group exclusion, `c_<ordinal>_runs` rules out destination
+membership at every such endpoint. For an effect exclusion, that
+endpoint carries none of the forbidden atoms. The statement covers the
+frames of `Exec` and paths present in the projected slice. Extraction
+of the library interiors, their labels and their correspondence to
+library execution remain trusted. The extra certificate is checked in
+`c_<ordinal>_combined`. A reachable forbidden endpoint in the union or
+a combined closure above `--lean-runs-budget` leaves the original
+model theorem intact and records a reason in `derivation.runs_skipped`.
 
 A certified row outside this projection — a group with a stdlib-module
 selector in an unsupported position, a `cover keys` without `in LO..=HI`
@@ -2927,8 +3021,8 @@ the runtime is the semantics', and the semantics is what the RFC bounds.
 
 **In a package.** With `--lean-derive`, `Lower.lean` also states `prog`
 (the lower rows with the instances, the tower, the hooks and the
-supervision edges), and `Derivation.lean` states, for each `forbid
-reaches` theorem over a group or effect destination, `c_<ordinal>_full` — the
+supervision edges). For a contracted `forbid reaches` theorem over a
+group or effect destination, `Derivation.lean` states `c_<ordinal>_full` — the
 theorem lifted from its slice to `full` through `sliceOk`, decided by the
 kernel: the slice's edges are the whole's, every edge from an unmasked root
 or the closure is kept, and every selected non-avoided edge from an unmasked root or the
@@ -2956,8 +3050,8 @@ model also needs a connection to the observations of interest.
 
 | Family | Checked meaning | Further premises for an application |
 |---|---|---|
-| Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks have no execution lift here. |
-| `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Execution` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
+| Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks also require the combined closure check above. |
+| `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Observation` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
 | `depends`, `bound` | Subjects along reflexive upstream paths and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
 | Endpoints, counts, seed coverage, key coverage | Witnesses and cardinality in the endpoint, topic and registration tables. Key coverage counts registrations and consults out-of-group filters for fallback. | Actual instance population and delivery must respect these tables. |
 | Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
@@ -2965,7 +3059,7 @@ model also needs a connection to the observations of interest.
 | Construction and explicit flow exclusions | Closure of the build walk and exclusion of bad dependent nodes under checked call summaries. | Complete build and dependency rows. Implicit flows and timing channels need other observations. |
 | `always`, `before`, `concurrent`, `eventually`, `conserves` | Reachable counters, enabled steps, progress and preservation in `Sys`. Progress assumes the stated fairness, birth and teardown conditions. | A simulation of actual events by the projected counter transitions. `Sys` and `Exec` describe different observations. |
 
-`lean/HaleCore/Language/Execution.lean` proves `history_edges` for every
+`lean/HaleCore/Language/Observation.lean` proves `history_edges` for every
 call and delivery in the ancestry of a running frame or queued sender.
 The sender may have finished. A failure retains its child's history
 without adding a call to the supervisor. `onlyEdges_semantics` proves
@@ -2974,7 +3068,13 @@ label on such an edge has a grant. A concrete subject need not identify
 a unique topic. `causes_semantics` covers delivery by the root itself
 or by a sender reached through calls and deliveries. It constrains
 the handler's known effect labels. These generic results require
-`derivationOk` and the full-model law. They add no package ordinals.
+`derivationOk` and the full-model law. With `--lean-derive` the compiler
+checks the law again on `full` and emits `c_<ordinal>_runs` using
+`Execution.Observes`. This uses the existing ordinal. The grant check
+charges one pass over the edges. For `causes` the charge is the
+edge count times one plus the closure size. An over-budget check or
+a delivery outside the permitted effects leaves the slice theorem
+intact and records the missing execution theorem in `runs_skipped`.
 
 The separate term statements described above have their own domains.
 Return, state and history proofs quantify over the projected functions,
@@ -3543,7 +3643,8 @@ handler's rules:
 * The only store through a pointer is 1 to the marker, once, after a
   publication whose result tested nonzero.
 * A publication whose result tested zero ends in the root panic and
-  never reaches the return. The root panic is called nowhere else.
+  never reaches the return. The root panic is called nowhere else, and
+  nothing follows it on its path.
 * Every other call resolves to an arena routine, the observer note,
   the runtime's stop routine or the receiver's reclaim routine.
 * No path meets an instruction outside the interpreter's set or a
@@ -3557,9 +3658,39 @@ the target CPU's instruction scheduling. The tested tunings are
 `znver4`, and `scripts/verification-cpu-matrix.sh` repeats the check on
 any list of them.
 
-The evaluation is symbolic. There is no theorem that relates the tree
-to every machine state, so the interpreter's reading of each
-instruction is trusted. The premises are these. The arena and observer
+The check is decided on the tree, and a theorem carries it to every
+run. A run supplies the registers at entry, the word each load returns
+and the result of each call. `check_sound` proves, once, that a tree
+the check accepts follows the live-session protocol on every run, and
+`c_N_runs` states that for the linked wrapper. The protocol is the
+function `HaleTrace.accepts`, a monitor that takes a run's events in
+order and refuses the run at the first one it does not allow:
+
+* The first eight-byte load at the retired word's address is the
+  retired read, and the first one-byte load at the marker's address is
+  the marker read. Neither can be passed over, and a later load of the
+  same word does not replace it. Every other load passes.
+* A publication needs a marker read as unset, well-formed arguments,
+  no earlier publication and no store before it.
+* The one store is 1 to the marker, after a publication whose result
+  was nonzero.
+* The root panic needs a publication whose result was zero and no
+  store, and no event follows it.
+* Any other call is to one of the known routines.
+* A run that returns called no panic and returned in one of the three
+  ways above. A run that halts halted in the root panic. No run ends
+  at an instruction the reader could not follow.
+
+A run names addresses as machine words, so two terms of the tree can
+name one address. Until the retired read has happened, the check
+refuses an eight-byte load at any address it cannot show to differ
+from the retired word's, and it does the same for one-byte loads and
+the marker. The only addresses it takes as different are the
+receiver's own plus another offset below 4096.
+
+What stays trusted is the reader: its
+translation of each instruction into the tree. The premises are
+these. The arena and observer
 routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not

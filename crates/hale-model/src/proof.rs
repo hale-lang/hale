@@ -112,8 +112,55 @@ pub struct Method {
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.
     pub after: Vec<Term>,
-    /// The returned word, or None for a unit method.
-    pub reply: Option<Term>,
+    /// Success reply in declaration order. Empty for unit.
+    pub reply: Vec<Term>,
+    /// Record layout, if the success reply is a record.
+    pub reply_fields: Option<Vec<String>>,
+    /// Typed frame instructions and return expressions before substitution.
+    pub program: MethodProgram,
+    /// First matching pre-write guard wins. Otherwise the update runs.
+    pub rejections: Vec<Rejection>,
+}
+
+/// A frame starts with fields and arguments, followed by fresh let slots.
+#[derive(Clone, Debug)]
+pub struct MethodProgram {
+    /// Number of slots, including request words and all local bindings.
+    pub width: usize,
+    /// Each destination and unmodified right hand side in program order.
+    pub writes: Vec<(usize, Term)>,
+    /// Final reply words evaluated in the last frame, empty for unit.
+    pub returns: Vec<Term>,
+}
+
+/// A typed, payload-free failure before any mutation of the receiver.
+#[derive(Clone, Debug)]
+pub struct Rejection {
+    /// Condition on the receiver and request before the first write.
+    pub guard: Condition<usize>,
+    /// Canonical error type and nullary constructor.
+    pub variant: String,
+}
+
+/// A pure request adapter followed by one resolved method and a pure
+/// reply adapter. Slot order is frame, request, then the returned word.
+/// The selected child's storage is opaque to the adapters.
+#[derive(Clone, Debug)]
+pub struct Adapter {
+    /// Resolved identity of the direct callee.
+    pub target: crate::FunctionId,
+    /// None for a call on the same receiver.
+    pub child: Option<String>,
+    /// Outer receiver fields preserved across the child update.
+    pub frame: Vec<String>,
+    /// Caller request paths in declaration order, after the frame slots.
+    pub arguments: Vec<String>,
+    /// Actual inputs to the callee over the frame and request slots.
+    pub prepare: Vec<Term>,
+    /// Caller reply over the same slots followed by the callee's result.
+    pub response: Term,
+    /// A single-field record result retains its field name.
+    pub result_field: Option<String>,
 }
 
 /// One visible assignment. Inputs are the prior fields followed by parameters.
@@ -246,6 +293,8 @@ pub struct Facts {
     /// Methods asserting @idempotent, keyed by the model's resolved function id.
     /// Each projection or refusal concerns only that method.
     pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
+    /// Callers of annotated operations, in callee-before-caller order.
+    pub adapters: Vec<(crate::FunctionId, Result<Adapter, &'static str>)>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type
