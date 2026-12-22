@@ -2058,6 +2058,7 @@ mod artifact;
 mod expanded;
 mod idempotency;
 mod replay;
+pub(crate) use replay::{expr as word_expression, condition as claim_expression};
 
 enum Proof {
     Graph { claim:String, cert:String },
