@@ -21,6 +21,81 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository root")
 }
 
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[path = "../src/verbs/check/lean/allocator_lock.rs"]
+mod allocator_lock;
+
+#[test]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn linked_allocator_lock_rejects_calling_lock_in_place_of_unlock() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("allocator-lock");
+    std::fs::copy(repo().join("tests/lean/verification/ordinary.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) = run(&["build", "main.hl", "--target-cpu", "portable", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let image = dir.join("app");
+    let pkg = dir.join("pkg");
+    allocator_lock::check(&image, &pkg).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pkg.join("MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["roots"][0], "allocator_lock");
+    assert_eq!(manifest["whole_program"], false);
+    let output = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(repo().join("tests/lean/verification/lock.lean"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+
+    // Retarget the actual direct call. Keep both imports, the argument
+    // preparation, every branch and the frame restoration unchanged.
+    let mut bytes = std::fs::read(&image).unwrap();
+    let offset = manifest["offset"].as_u64().unwrap() as usize;
+    let size = manifest["window"].as_u64().unwrap() as usize;
+    let code = &mut bytes[offset..offset + size];
+    let base = manifest["address"].as_i64().unwrap();
+    let lock = manifest["targets"]["pthread_mutex_lock"].as_i64().unwrap();
+    let unlock = manifest["targets"]["pthread_mutex_unlock"].as_i64().unwrap();
+    let mut redirected = 0;
+    if cfg!(target_arch = "aarch64") {
+        for (i, word) in code.chunks_exact_mut(4).enumerate() {
+            let pc = base + 4 * i as i64;
+            let bl = |addr: i64| (0x9400_0000u32 | (((addr - pc) / 4) as u32 & 0x03ff_ffff)).to_le_bytes();
+            if word == bl(unlock) {
+                word.copy_from_slice(&bl(lock));
+                redirected += 1;
+            }
+        }
+    } else {
+        for i in 0..code.len().saturating_sub(4) {
+            let pc = base + i as i64 + 5;
+            let rel = |addr: i64| i32::try_from(addr - pc).unwrap().to_le_bytes();
+            if code[i] == 0xe8 && code[i + 1..i + 5] == rel(unlock) {
+                code[i + 1..i + 5].copy_from_slice(&rel(lock));
+                redirected += 1;
+            }
+        }
+    }
+    assert_eq!(redirected, 1);
+    let changed = dir.join("changed");
+    std::fs::write(&changed, bytes).unwrap();
+    let bad = dir.join("bad");
+    let refusal = allocator_lock::check(&changed, &bad).unwrap_err();
+    assert_eq!(refusal.to_string(), "allocator lock proof refused");
+    assert!(!bad.join("MANIFEST.json").exists());
+}
+
 fn pilot() -> PathBuf {
     repo().join("tests/lean/pilot")
 }
