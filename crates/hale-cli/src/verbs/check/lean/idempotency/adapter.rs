@@ -1,0 +1,166 @@
+//! The caller theorem depends on the actual callee theorem, not on its
+//! annotation or a second copy of its update. Arguments and replies are
+//! evaluated as typed IR in the same order as the projected slots.
+use super::{replay, tuple};
+use hale_model::{
+    proof::{Adapter, Term},
+    ApplicationModel,
+};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fmt::Write};
+
+fn value(t: &Term, env: &[String]) -> String {
+    let code = replay::refinement::word(t);
+    let n = env.len();
+    let slots = env.join(", ");
+    format!("(@HaleIR.eval {n} (fun i => ([{slots}] : List (BitVec 64)).get i) .word {code})")
+}
+
+/// The outer frame of a child step remains the outer frame through
+/// same-receiver adapters. Keep its type separate from the leaf state.
+pub(super) struct Storage {
+    fields: Vec<String>,
+    outer: Vec<String>,
+    composed: bool,
+}
+
+impl Storage {
+    pub(super) fn leaf(m: &super::Method) -> Self {
+        Self {
+            fields: m.fields.clone(),
+            outer: vec![],
+            composed: false,
+        }
+    }
+}
+
+fn emit_step(out: &mut String, id: usize, a: &Adapter, derived: bool, nested: bool, framed: bool) {
+    let target = a.target.index();
+    let ty = |n| format!("{}Unit", "BitVec 64 × ".repeat(n));
+    let mut env = vec![];
+    let mut bind = String::new();
+    if a.child.is_some() {
+        bind = format!(" (p : {})", ty(a.frame.len()));
+        env.extend((0..a.frame.len()).map(|i| format!("p{}.1", ".2".repeat(i))));
+    }
+    write!(bind, " (a : {})", ty(a.arguments.len())).unwrap();
+    env.extend((0..a.arguments.len()).map(|i| format!("a{}.1", ".2".repeat(i))));
+    let prepared = tuple(a.prepare.len(), |i| value(&a.prepare[i], &env));
+    writeln!(out, "def prepare_{id}{bind} := {prepared}").unwrap();
+    env.push("v".to_owned());
+    let response = value(&a.response, &env);
+    writeln!(
+        out,
+        "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (fun v => {response})"
+    )
+    .unwrap();
+    let (rule, respond) = if a.child.is_some() {
+        ("throughChild", format!("(fun p => reply_{id} p a)"))
+    } else {
+        ("throughSelf", format!("(reply_{id} a)"))
+    };
+    let stable = if nested {
+        format!("idempotent_{target}.1")
+    } else {
+        format!("idempotent_{target}")
+    };
+    let edges = if derived {
+        "full.edges"
+    } else {
+        "adapterEdges"
+    };
+    writeln!(out, "def method_{id} := fun s a => HaleCore.Retry.{rule} prepare_{id} method_{target} {respond} s a").unwrap();
+    let frame = if framed {
+        format!(" ∧\n    HaleCore.Retry.frames method_{id}")
+    } else {
+        String::new()
+    };
+    let kept = if framed { ", fun _ _ => rfl" } else { "" };
+    writeln!(out, "theorem idempotent_{id} : HaleRetry.idempotent method_{id} ∧\n    (⟨.calls, {id}, {target}, none⟩ : Edge) ∈ {edges}{frame} := by").unwrap();
+    writeln!(out, "  refine ⟨?_, by decide +kernel{kept}⟩\n  intro s a\n  exact HaleCore.Retry.{rule}_repeat prepare_{id} {respond} {stable} s a").unwrap();
+}
+
+pub(super) fn emit(
+    model: &ApplicationModel,
+    proofs: &mut String,
+    rows: &mut Vec<Value>,
+    derived: bool,
+    mut proven: BTreeMap<hale_model::FunctionId, Storage>,
+) -> String {
+    let facts = &model.analyses.proof_bodies;
+    if facts.adapters.is_empty() {
+        return String::new();
+    }
+    proofs.push_str(include_str!(
+        "../../../../../../../lean/HaleCore/Language/Adapter.lean"
+    ));
+    if !derived {
+        let edges = facts
+            .adapters
+            .iter()
+            .filter_map(|(id, a)| {
+                a.as_ref()
+                    .ok()
+                    .map(|a| format!("⟨.calls, {}, {}, none⟩", id.index(), a.target.index()))
+            })
+            .collect::<Vec<_>>();
+        writeln!(
+            proofs,
+            "def adapterEdges : List Edge := [{}]",
+            edges.join(", ")
+        )
+        .unwrap();
+    }
+    let mut count = 0;
+    for (fid, projection) in &facts.adapters {
+        let id = fid.index();
+        let f = &model.entities.functions[id];
+        let mut row = json!({"function":id,"owner":f.owner.map(|i|i.index()),"method":f.display,
+            "source":"composition","theorem":null,"status":"unresolved"});
+        match projection {
+            Err(why) => row["reason"] = json!(why),
+            Ok(a) => {
+                let target = a.target.index();
+                row["callee"] = json!(target);
+                row["child"] = json!(a.child);
+                row["frame"] = json!(a.frame);
+                row["arguments"] = json!(a.arguments);
+                row["reply_field"] = json!(a.result_field);
+                if let Some(storage) = proven.get(&a.target) {
+                    let mut fields = a.frame.clone();
+                    fields.extend(storage.fields.iter().map(|f| match &a.child {
+                        Some(name) => format!("{name}.{f}"),
+                        None => f.clone(),
+                    }));
+                    let outer = if a.child.is_some() {
+                        a.frame.clone()
+                    } else {
+                        storage.outer.clone()
+                    };
+                    emit_step(proofs, id, a, derived, storage.composed, !outer.is_empty());
+                    row["preserved_fields"] = json!(outer);
+                    row["status"] = json!("proved");
+                    row["theorem"] = json!(format!("idempotent_{id}"));
+                    row["fields"] = json!(fields);
+                    row["edge_source"] = json!(if derived { "full" } else { "slice" });
+                    proven.insert(
+                        *fid,
+                        Storage {
+                            fields,
+                            outer,
+                            composed: true,
+                        },
+                    );
+                    count += 1;
+                } else {
+                    row["reason"] = json!("the selected callee has no repetition proof");
+                }
+            }
+        }
+        rows.push(row);
+    }
+    format!(
+        ". Composed callers — {count} proved, {} unresolved",
+        facts.adapters.len() - count
+    )
+}

@@ -2340,7 +2340,13 @@ fn expanded_reach_checks_library_gates_and_deliveries() {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     assert_eq!(m["theorems"].as_array().unwrap().len(), 3, "{m}");
-    assert_eq!(m["derivation"]["runs_skipped"].as_array().unwrap().len(), 3);
+    assert_eq!(m["derivation"]["runs"].as_array().unwrap().len(), 3);
+    assert_eq!(m["derivation"]["runs_skipped"], serde_json::json!([]));
+    let derived = fs::read_to_string(dir.join("pkg/Derivation.lean")).unwrap();
+    for id in 0..3 {
+        assert!(derived.contains(&format!("theorem c_{id}_combined ")));
+        assert!(derived.contains(&format!("theorem c_{id}_runs ")));
+    }
     let model = fs::read_to_string(dir.join("pkg/Model.lean")).unwrap();
     let expanded = model
         .split("def expanded_2_0")
@@ -2419,11 +2425,40 @@ example : ¬ InScope ⟨true,true⟩ [2] 2 (.call (.root 2 none) 4 none) := fun 
     }
     let path = dir.join("main.hl");
     let source = fs::read_to_string(&path).unwrap();
-    fs::write(
-        &path,
-        source.replace("self.sent += 1;", "println(0); self.sent += 1;"),
-    )
-    .unwrap();
+    // The direct delivery can bypass the masked library vertex. It is
+    // unsound to reuse the expanded certificate on the contracted graph.
+    let noisy = source.replace("self.sent += 1;", "println(0); self.sent += 1;");
+    fs::write(&path, noisy.replace("reaches(program,", "reaches(writers,")).unwrap();
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let partial = manifest(&dir);
+    assert_eq!(partial["theorems"].as_array().unwrap().len(), 3);
+    assert_eq!(partial["derivation"]["runs"].as_array().unwrap().len(), 2);
+    let skipped = partial["derivation"]["runs_skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["ordinal"], 0);
+    assert!(skipped[0]["reason"].as_str().unwrap().contains("contracted edge"));
+    let proof = fs::read_to_string(dir.join("pkg/Derivation.lean")).unwrap();
+    assert!(!proof.contains("theorem c_0_runs"));
+    assert!(proof.contains("theorem c_2_runs"));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--lean-runs-budget", "0"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let limited = manifest(&dir);
+    assert_eq!(limited["theorems"].as_array().unwrap().len(), 3);
+    assert_eq!(limited["derivation"]["runs"], serde_json::json!([]));
+    assert_eq!(limited["derivation"]["runs_skipped"].as_array().unwrap().len(), 3);
+
+    fs::write(&path, noisy).unwrap();
     let (code, out, err) = run(&args, &dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("structured"), "{out} {err}");
