@@ -126,34 +126,6 @@ pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option
     out
 }
 
-/// Whether a literal of `locus` builds `holder`: it is the holder, or a
-/// param of it is built by default (a literal in its declaration) as a
-/// locus that does.
-fn builds_by_default(bundle: &Bundle<'_>, locus: &str, holder: &str, seen: &mut BTreeSet<String>) -> bool {
-    if locus == holder {
-        return true;
-    }
-    if !seen.insert(locus.to_string()) {
-        return false;
-    }
-    let Some(l) = bundle.programs.values().flat_map(|p| p.items.iter()).find_map(|d| match d {
-        TopDecl::Locus(l) if l.name.name == locus => Some(l),
-        _ => None,
-    }) else {
-        return false;
-    };
-    l.members.iter().any(|m| {
-        let LocusMember::Params(pb) = m else { return false };
-        pb.params.iter().any(|p| match &p.init {
-            ParamInit::Value(Expr::Struct { path, .. }) => {
-                let ty = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
-                builds_by_default(bundle, &ty, holder, seen)
-            }
-            _ => false,
-        })
-    })
-}
-
 /// The domains a locus type runs in: each with its name and whether it
 /// waits by stopping. A type the table cannot place is taken as main, the
 /// thread every program has.
@@ -225,6 +197,9 @@ pub fn intra_ring_laws(
             .instances
             .iter()
             .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
+            // a value handed into a field is the construction it was built
+            // as (`built_by`), counted there once
+            .filter(|(_, r)| r.built_by.is_none())
             .map(|(k, _)| {
                 (
                     format!("{:?}", k.origin),
@@ -241,7 +216,8 @@ pub fn intra_ring_laws(
         // a locus built as the program runs builds what its defaults build,
         // which the table does not expand: followed here
         let dynamic = placement.dynamic.iter().any(|d| {
-            d.realizes.as_ref().is_some_and(|r| builds_by_default(bundle, &r.lowered, &s.serving_locus, &mut BTreeSet::new()))
+            d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus)
+                || d.template.iter().any(|t| *t == s.serving_locus)
         });
         if built.len() > 1 || dynamic || looped {
             let how = if dynamic || looped {

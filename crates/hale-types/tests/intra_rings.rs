@@ -353,4 +353,12 @@ fn an_in_process_exposures_holder_is_built_once() {
         .replace("fn main() { App { }; }", "fn main() { let a = Server { }; let b = Server { }; App { }; }");
     let ds = diags_for(&entry);
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
+    // (#2583 review) a server handed into the root's field is built once
+    let handed = src("live: Server = Server { };").replace("fn main() { App { }; }", "fn main() { let srv = Server { }; App { live: srv }; }");
+    let ds = diags_for(&handed);
+    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "a handed-off server: {ds:?}");
+    // (#2583 review) a composite default of a locus built as the program runs
+    let arrayed = wrapped.replace("params { server: Server = Server { }; }", "params { servers: [Server; 2] = [Server { }, Server { }]; }");
+    let ds = diags_for(&arrayed);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
 }
