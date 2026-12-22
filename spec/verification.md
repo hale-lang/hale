@@ -2412,6 +2412,61 @@ preserves unsupported rows and reproduces the recorded verdicts. Open
 claims do not fail correspondence. Regenerate a directory from an older
 emitter before comparing the new source layout and report.
 
+### Scoped kernel data
+
+`hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o DIR`
+selects exactly those declarations in a trusted, compiled Lake project.
+This projection is independent of the word fragment and of proof search.
+It emits `Expressions.lean`, `expressions.jsonl`, `main.hl` and
+`coverage.json`. The corresponding `--check-kernel DIR --module MODULE
+ROOT [ROOT ...]` regenerates all four files in a fresh directory.
+Neither path runs source from a supplied replay directory.
+
+The raw schema 1 expression DAG above is the syntax prefix of each
+row. In this mode it also contains the right hand sides of recursor
+rules in constructor order. Rule roots, field counts, inductive families,
+mutual blocks and recursor arities preserve the compiled form of
+recursion. A reference to a recursive declaration remains a constant.
+The extractor does not unroll it, reconstruct surface recursion, or
+read a theorem's proof body as a definition.
+
+A context is empty (zero) or a link to a preceding context and a
+binder. Only the body of a lambda, dependent function or let extends
+the context. Each distinct pair of syntax and context has one
+postorder occurrence. Its child edges follow the constructor's slots,
+and its type is another syntax index in that context. Inferred types
+may add nodes beyond `syntax_nodes`. They do not themselves require
+further occurrences. Lean instantiates the locals, infers the type,
+checks application domains and the result of substituting the actual
+argument in the dependent codomain, then abstracts the locals back
+to indices. `proof_binder` identifies a propositional domain, retaining
+its position even when later binders name data. Proof arguments and
+instance arguments occupy their original slots. An annotation failure
+keeps the raw graph and records a reason without partial typing evidence.
+
+Under the recursive design's H1, H2 and I4, one method on a sealed
+theory returns the finite data of one declaration. The types
+`ExprId`, `ContextId` and `UseId` use distinct integer indices. They
+index rows and impose no machine representation on mathematical
+values. Constructor-specific records carry positional links.
+Attribute strings carry JSON for the other labels, including structured
+names, universe expressions and literal payloads. Shared syntax has a
+single slot per declaration. Links to selected declarations join by
+structured name (H12). The module ownership graph condenses direct
+syntax references using the same tower as the dependency audit.
+References from inferred annotations are marked separately.
+Unselected names stay explicit at the selection horizon (H11, I8).
+Neither a constant reference nor a proof argument creates an event
+or an executable call edge.
+
+The compiler checks postorder, closed roots, scope, reachability and
+the correspondence between syntax children and contextual children.
+It then loads the generated application, reads each returned record
+back from the ordinary frontend at the declared owner, and requires
+exact equality with the extracted row. This checks structural
+correspondence relative to the extractor. No claim of mathematical
+validity, executability or absence of axioms follows from the graph.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`

@@ -110,6 +110,35 @@ named `Int64` definitions and theorems in the installed toolchain's
 `Init/Data/SInt` sources and checks the returned inventory against the
 selection. It reports translation, independently of proof search.
 
+### Representing Lean expressions as Hale data
+
+To inspect a theorem even when there is no executable representation,
+run the following from a trusted, built Lake checkout.
+
+```sh
+hale ingest-lean --kernel --module Init Fin.ext List.rotateLeft Nat.rec -o terms
+hale ingest-lean --check-kernel terms --module Init Fin.ext List.rotateLeft Nat.rec
+hale verify terms/main.hl
+```
+
+Read each method in `terms/main.hl` as a finite graph. Its record
+contains the declaration type, any transparent definition value and
+recursor rules. `ExprId` identifies shared syntax. `ContextId` follows
+lexical scope. `UseId` identifies one expression in one context.
+For example, the same de Bruijn index zero can name an argument or a
+proof in different contexts. An application's children keep the
+function and argument in that order, including implicit arguments.
+Its inferred type includes the substitution of the argument into
+the result type.
+
+`terms/coverage.json` maps each declaration to its record and owning
+theory. An external reference names a declaration outside the selection.
+Request it as a root to inspect it too. If Lean cannot annotate a term,
+the raw graph remains available with a `kernel_error` and status
+`syntax`. Replay regenerates the source and compares all four files.
+The verification command checks the structural claims. It cannot
+establish any of the propositions represented by those records.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build

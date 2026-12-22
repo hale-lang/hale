@@ -37,7 +37,7 @@ fn io(e: std::io::Error) -> String {
 
 // Injective, independent of selection order, and outside the generated
 // scaffolding vocabulary. Binder names are scoped by declaration + position.
-fn symbol(name: &str) -> String {
+pub(super) fn symbol(name: &str) -> String {
     let mut s = String::from("lean_d_");
     for byte in name.bytes() {
         write!(s, "{byte:02x}").unwrap();
@@ -64,13 +64,16 @@ fn lean_name(s: &str) -> Result<String> {
         .map(|parts| parts.join("."))
 }
 
-fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)> {
+fn extract(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result<String> {
     let helper = dir.join("Expressions.lean");
     let output = dir.join("expressions.jsonl");
     fs::write(&helper, EXTRACTOR).map_err(io)?;
-    let ok = Command::new(lake().ok_or("lake not found")?)
-        .args(["env", "lean", "--run"])
-        .arg(&helper)
+    let mut cmd = Command::new(lake().ok_or("lake not found")?);
+    cmd.args(["env", "lean", "--run"]).arg(&helper);
+    if kernel {
+        cmd.arg("--kernel");
+    }
+    let ok = cmd
         .arg(module)
         .arg(&output)
         .args(roots)
@@ -79,7 +82,10 @@ fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)>
     if !ok.success() {
         return Err("failed to extract compiled declarations".into());
     }
-    let dump = fs::read_to_string(output).map_err(io)?;
+    fs::read_to_string(output).map_err(io)
+}
+
+fn word_rows(dump: &str, roots: &[String]) -> Result<Rows> {
     let mut rows = Rows::new();
     for (i, line) in dump.lines().enumerate() {
         let d: Declaration =
@@ -95,7 +101,7 @@ fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)>
     if selected.len() != roots.len() || selected != roots.iter().collect() {
         return Err("compiled declaration selection mismatch".into());
     }
-    Ok((dump, rows))
+    Ok(rows)
 }
 
 // Compile the target *before* importing the user's module. A project can
@@ -275,8 +281,12 @@ fn certify(module: &str, dir: &Path, items: &mut Items, rejected: &mut Rejected)
     }
 }
 
-fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
-    let (dump, rows) = extract(module, roots, dir)?;
+fn translate(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result<()> {
+    let dump = extract(module, roots, dir, kernel)?;
+    if kernel {
+        return super::kernel::project(module, roots, dir, &dump);
+    }
+    let rows = word_rows(&dump, roots)?;
     let mut items = Items::new();
     let mut rejected = Rejected::new();
     for (name, d) in &rows {
@@ -357,13 +367,22 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
 }
 
 pub(super) fn run(args: &[String]) -> Result<()> {
+    let kernel = matches!(
+        args.first().map(String::as_str),
+        Some("--kernel" | "--check-kernel")
+    );
     let (dir, module, roots, check) = match args {
         [flag, m, module, roots @ .., o, dir]
-            if flag == "--translate" && m == "--module" && o == "-o" =>
+            if matches!(flag.as_str(), "--translate" | "--kernel")
+                && m == "--module"
+                && o == "-o" =>
         {
             (dir, module, roots, false)
         }
-        [flag, dir, m, module, roots @ ..] if flag == "--check-translation" && m == "--module" => {
+        [flag, dir, m, module, roots @ ..]
+            if matches!(flag.as_str(), "--check-translation" | "--check-kernel")
+                && m == "--module" =>
+        {
             (dir, module, roots, true)
         }
         _ => return Err(USAGE.into()),
@@ -375,7 +394,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let dir = Path::new(dir);
     if !check {
         fs::create_dir(dir).map_err(io)?;
-        return translate(module, roots, &dir.canonicalize().map_err(io)?);
+        return translate(module, roots, &dir.canonicalize().map_err(io)?, kernel);
     }
 
     // Replay only fresh sources, never execute anything in the supplied directory.
@@ -389,8 +408,18 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     }
     let scratch = std::env::temp_dir().join(format!("hale-translation-{}", std::process::id()));
     fs::create_dir(&scratch).map_err(io)?;
-    let result = translate(module, roots, &scratch).and_then(|()| {
-        for file in FILES {
+    let result = translate(module, roots, &scratch, kernel).and_then(|()| {
+        let files: &[&str] = if kernel {
+            &[
+                "Expressions.lean",
+                "expressions.jsonl",
+                "main.hl",
+                "coverage.json",
+            ]
+        } else {
+            &FILES
+        };
+        for file in files {
             if fs::read(dir.join(file)).map_err(io)? != fs::read(scratch.join(file)).map_err(io)? {
                 return Err(format!("translation mismatch in {file}"));
             }
