@@ -126,7 +126,7 @@ main locus App {
 }
 ```
 
-An address is a plain value that says which exposure, nothing more, so any thread may hold it and pass it on in the literals it writes. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow (one read from a message or chosen by an `if`).
+An address is a plain value that says which exposure, nothing more, so any thread may hold it and pass it on in the literals it writes. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow (one read from a message or chosen by an `if`). An address is given in the literal that builds its locus and never written after, so what the check followed is what the call asks.
 
 ## A Service Held More Than Once
 
