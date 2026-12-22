@@ -196,6 +196,35 @@ A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
 
+### Measuring a project's declaration cone
+
+From the same trusted, built Lake checkout, set `HALE` to the Hale
+checkout and use the directory containing the project's Lean modules
+as `--src`. Install `ijson==3.4.0.post0` in a Python environment for
+streaming the audit. Use fresh output directories.
+
+```sh
+hale ingest-lean --module Example Example.headline -o seed
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --output report.json
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --replay --output repeat.json
+cmp report.json repeat.json
+```
+
+Keep the project and toolchain pinned across both commands. The script
+selects reachable definitions and theorems by module path, including
+private names. It invokes `--translate` on sorted batches. Replay calls
+`--check-translation` on each batch. The audit still trusts its input dump.
+
+Read `narrow_waists` as a graph measurement. Each count excludes the
+named theorem and counts other project declarations that lose every
+path from the root if that theorem is removed. Both edge kinds count.
+A theorem may have many direct users yet cut off very little.
+`ranked_first_blockers` counts the first refusal for each selected root.
+Removing that obstacle can expose others. Only translated claims enter
+`independent_proof`. These counts describe the verifier's judgments.
+Use `hale verify` with `--check-lean` for a kernel check of the emitted
+proofs.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the
