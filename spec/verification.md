@@ -6663,10 +6663,13 @@ proof or proof-dependency relation supplies a step. A theorem constant
 already inside the statement can occur in the copied arguments. Such
 references are reported separately.
 
-Kernel type inference on the complete term and kernel equality of
-the inferred proposition to the source are mandatory. A negative
-equality test refuses that attempt. A kernel failure produces an
-explicit failure or aborts replay. Neither proves the negation.
+The kernel checks a fresh theorem declaration with the original
+universe parameters, decoded type and generated term. Each check
+uses the immutable imported environment and discards the extension.
+A per-attempt limit of 200,000 raw kernel heartbeats and 2,048
+recursion levels bounds conversion. Type mismatch, exhausted heartbeats
+and exhausted recursion have distinct reports. Other kernel failures
+abort replay. Neither proves the negation.
 Evidence consists of the statement and the accepted instruction with
 a separate theorem inventory. Replay reconstructs and rechecks every
 term using the verifier from the trusted checkout. Removing a theorem

@@ -231,8 +231,9 @@ reflexivity on equality conclusions. A plan makes no proof claim.
 The checker rebuilds each statement from the graph and compares it to
 the original signature, including binder and level names. It checks
 the proposed proof term in the project kernel and tests definitional
-equality of its inferred type with the statement. Equalities requiring
-other reasoning remain open. The checker uses the project's definitions
+equality of its inferred type with the statement. Each attempt has a limit
+of 200,000 kernel heartbeats and 2,048 recursion levels. The report
+distinguishes exhaustion from a failed conversion. The checker uses the project's definitions
 and declarations for conversion. It never reads the source theorem's
 proof. The report lists theorem constants appearing inside statement
 arguments carried into the term. Such constants remain part of the

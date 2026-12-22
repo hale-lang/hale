@@ -157,14 +157,18 @@ private def check (env : Environment) (name : Name) (ty : Expr) (levels : List N
     if refs.contains name || refs.contains ``sorryAx || env.hasUnsafe term ||
         refs.any (fun n => n != ``Eq.refl && !allowed.contains n) then
       throw "unpermitted proof dependency"
-    let .ok inferred := Kernel.check env {} term
-      | return result "kernel check error"
-    match Kernel.isDefEq env {} inferred ty with
-    | .ok true =>
+    let proof : Declaration := .thmDecl {
+      name := `HaleStructural.candidate, levelParams := levels, type := ty, value := term }
+    -- One independent, bounded kernel judgment with the original type as
+    -- the expected type. Discard the extended environment immediately.
+    match env.checked.get.addDeclCore 200000 2048 proof none with
+    | .ok _ =>
       let thms := refs.filter fun n => (env.checked.get.find? n).any ConstantInfo.isTheorem
       return result "holds" (some step) ((thms.qsort Name.lt).map Name.toString)
-    | .ok false => status := "not definitionally equal"
-    | .error _ => return result "kernel comparison error"
+    | .error (.declTypeMismatch ..) => status := "not definitionally equal"
+    | .error .deterministicTimeout => return result "exhausted heartbeats"
+    | .error .deepRecursion => return result "exhausted recursion"
+    | .error _ => throw s!"kernel rejected proof request for {name}"
   return result status
 
 private def inspect (env : Environment) (r : Json) : IO (Name × Json) := do
@@ -192,6 +196,8 @@ def run (mod input output : String) : IO Unit := do
   if m.isAnonymous || m.toString != mod then throw (IO.userError "expected canonical module name")
   initSearchPath (← findSysroot)
   let env ← importModules #[{module := m}] {}
+  if env.contains `HaleStructural.candidate then
+    throw (IO.userError "reserved proof name already in use")
   let src ← IO.FS.Handle.mk input .read
   let dest ← IO.FS.Handle.mk output .write
   let mut seen : NameSet := {}

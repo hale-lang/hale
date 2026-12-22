@@ -87,6 +87,7 @@ def account(plans, out, inventory, require_all):
         require(inventory is not None and names == proof_names, "incomplete proof replay")
     (out / "proofs.json").write_text(json.dumps(proof_names, ensure_ascii=False, sort_keys=True) + "\n")
     return dict(theorems=len(names), statement_correspondence=len(names), equality=equality,
+                per_attempt=dict(kernel_heartbeats=200000, kernel_recursion=2048),
                 proof_recovery=status, methods=methods, proved=sorted(proof_names),
                 proofs_sha256=evidence.hexdigest(),
                 blockers=[dict(status=k[0], head=k[1], roots=v)
