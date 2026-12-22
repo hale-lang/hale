@@ -224,6 +224,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     // Neither belongs in the denominator of claims-block ordinals.
     if let Some(methods) = m.get("idempotency") {
         let mut functions = BTreeSet::new();
+        let mut proved = BTreeSet::new();
         for method in methods.as_array().ok_or("invalid idempotency inventory")? {
             let id = method["function"]
                 .as_u64()
@@ -233,6 +234,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             match method["status"].as_str() {
                 Some(status @ ("proved" | "refuted")) => {
+                    if method["source"] == "composition" {
+                        let target = method["callee"].as_u64().ok_or("missing callee")?;
+                        let source = if d["theorem"].is_null() { "slice" } else { "full" };
+                        if status != "proved" || !proved.contains(&target) || method["edge_source"] != source {
+                            return Err(format!("invalid repetition dependency {id} -> {target}"));
+                        }
+                    }
+                    if status == "proved" {
+                        proved.insert(id);
+                    }
                     let name = theorem(method, "theorem")?;
                     let prefix = if status == "proved" {
                         "idempotent"
@@ -369,6 +380,27 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["idempotency"][1]["status"] = json!("refuted");
         m["idempotency"][0]["theorem"] = Value::Null;
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn a_caller_needs_an_earlier_proof_of_its_resolved_callee() {
+        let mut m = json!({
+            "theorems": [], "not_emitted": [],
+            "idempotency": [
+                {"function":4,"status":"proved","theorem":"idempotent_4"},
+                {"function":7,"status":"refuted","theorem":"not_idempotent_7"},
+                {"function":2,"status":"proved","theorem":"idempotent_2",
+                 "source":"composition","callee":4,"edge_source":"slice"}
+            ]
+        });
+        assert_eq!(inventory(&m).unwrap().0.len(), 3);
+        for target in [2, 7, 99] {
+            m["idempotency"][2]["callee"] = json!(target);
+            assert!(inventory(&m).is_err());
+        }
+        m["idempotency"][2]["callee"] = json!(4);
+        m["idempotency"][2]["edge_source"] = json!("full");
         assert!(inventory(&m).is_err());
     }
 

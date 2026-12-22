@@ -160,3 +160,162 @@ fn proof_selection_uses_each_resolved_receiver_and_checks_discarded_calls() {
         .iter()
         .any(|r| r["method"] == "Archive::add"));
 }
+
+#[test]
+fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
+    let dir = scratch("forwarded-request");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/settings.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    let apply = row(&m, "Panel::apply");
+    let commit = row(&m, "Panel::commit");
+    let install = row(&m, "Register::install");
+    assert_eq!(apply["callee"], commit["function"]);
+    assert_eq!(commit["callee"], install["function"]);
+    assert_eq!(apply["arguments"], serde_json::json!(["change.level"]));
+    assert_eq!(apply["reply_field"], "previous");
+    assert_eq!(commit["child"], "store");
+    for caller in [apply, commit] {
+        assert_eq!(caller["status"], "proved", "{caller}");
+        assert_eq!(
+            caller["fields"],
+            serde_json::json!(["store.present", "store.key", "store.level"])
+        );
+        assert_eq!(caller["edge_source"], "full");
+    }
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let package = dir.join("pkg");
+        let proofs = fs::read_to_string(package.join("Proofs.lean")).unwrap();
+        let edge = format!(
+            "⟨.calls, {}, {}, none⟩",
+            apply["function"], commit["function"]
+        );
+        let forged = proofs.replace(
+            &edge,
+            &format!(
+                "⟨.calls, {}, {}, none⟩",
+                apply["function"], install["function"]
+            ),
+        );
+        assert_ne!(forged, proofs);
+        fs::write(package.join("Forged.lean"), forged).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "Forged.lean"])
+            .current_dir(&package)
+            .output()
+            .unwrap();
+        assert!(
+            !result.status.success(),
+            "a fabricated direct call bypassed the seam"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("decide"),
+            "{result:?}"
+        );
+    }
+    // Recompute on the same request with a changing key. The old
+    // theorem, the annotation, and the two graph claims cannot rescue it.
+    let broken = source.replace("self.key = 7;", "self.key = self.key + 1;");
+    fs::write(dir.join("main.hl"), broken).unwrap();
+    let (code, _, _) = run(
+        &["verify", "main.hl", "--lean-derive", "--lean-check", "pkg"],
+        &dir,
+    );
+    assert_ne!(code, 0);
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "changed"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m: Value =
+        serde_json::from_slice(&fs::read(dir.join("changed/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(row(&m, "Register::install")["status"], "refuted");
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    for name in ["Panel::commit", "Panel::apply"] {
+        assert_eq!(row(&m, name)["status"], "unresolved");
+        assert!(row(&m, name)["theorem"].is_null());
+    }
+}
+
+#[test]
+fn adapters_preserve_the_frame_and_reject_extra_writes_calls_and_changed_inputs() {
+    let dir = scratch("framed-request");
+    let base = fs::read_to_string(repo().join("tests/lean/regressions/repetition.hl")).unwrap();
+    let (declarations, _) = base.split_once("fn main()").unwrap();
+    let example = r#"type Draft { base: Int; offset: Int; }
+type Stamp { prior: Int; }
+
+locus Editor {
+    params { multiplier: Int = 3; data: Slot = Slot { }; }
+
+    fn scaled(x: Int) -> Int {
+        let v = x * self.multiplier;
+        let old = self.data.replace(v);
+        return old + x;
+    }
+
+    fn submit(d: Draft) -> Stamp {
+        let old = self.scaled(d.base + d.offset);
+        return Stamp { prior: old - d.offset };
+    }
+
+    fn counted(x: Int) -> Int {
+        self.multiplier = self.multiplier + 1;
+        return self.data.replace(x);
+    }
+
+    fn changing(x: Int) -> Int {
+        return self.data.replace(x + self.data.amount);
+    }
+
+    fn twice(x: Int) -> Int {
+        let discarded = self.data.add(x);
+        return self.data.replace(x);
+    }
+
+    fn unproved(x: Int) -> Int {
+        return self.data.add(x);
+    }
+}
+
+fn main() {
+    let edit = Editor { };
+    let request = Draft { offset: 4, base: 2 };
+    let first = edit.submit(request);
+    let retry = edit.submit(request);
+    std::test::assert(first.prior == 2 && retry.prior == 20, "reply transform");
+    std::test::assert(edit.data.amount == 18 && edit.multiplier == 3, "receiver frame");
+    let bad = edit.changing(1);
+    let again = edit.changing(1);
+    std::test::assert(bad == 18 && again == 19 && edit.data.amount == 20, "unstable input");
+}
+"#;
+    fs::write(dir.join("main.hl"), format!("{declarations}{example}")).unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = emit(&dir);
+    for name in ["scaled", "submit"] {
+        let r = row(&m, &format!("Editor::{name}"));
+        assert_eq!(r["status"], "proved", "{r}");
+        assert_eq!(r["edge_source"], "slice");
+        assert_eq!(
+            r["fields"],
+            serde_json::json!(["multiplier", "data.occupied", "data.key", "data.amount"])
+        );
+        assert_eq!(r["preserved_fields"], serde_json::json!(["multiplier"]));
+    }
+    for name in ["counted", "changing", "twice", "unproved"] {
+        let r = row(&m, &format!("Editor::{name}"));
+        assert_eq!(r["status"], "unresolved", "{r}");
+        assert!(r["theorem"].is_null() && r["reason"].is_string());
+    }
+    assert_eq!(row(&m, "Slot::add")["status"], "refuted");
+}

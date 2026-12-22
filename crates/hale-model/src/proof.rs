@@ -116,6 +116,22 @@ pub struct Method {
     pub reply: Option<Term>,
 }
 
+/// A pure request adapter followed by one resolved method and a pure
+/// reply adapter. Slot order is frame, request, then the returned word.
+/// The selected child's storage is opaque to the adapters.
+#[derive(Clone, Debug)]
+pub struct Adapter {
+    pub target: crate::FunctionId,
+    /// None for a call on the same receiver.
+    pub child: Option<String>,
+    pub frame: Vec<String>,
+    pub arguments: Vec<String>,
+    pub prepare: Vec<Term>,
+    pub response: Term,
+    /// A single-field record result retains its field name.
+    pub result_field: Option<String>,
+}
+
 /// One visible assignment. Inputs are the prior fields followed by parameters.
 #[derive(Clone, Debug)]
 pub struct Write {
@@ -238,6 +254,8 @@ pub struct Facts {
     /// Methods asserting @idempotent, keyed by the model's resolved function id.
     /// Each projection or refusal concerns only that method.
     pub methods: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
+    /// Callers of annotated operations, in callee-before-caller order.
+    pub adapters: Vec<(crate::FunctionId, Result<Adapter, &'static str>)>,
     /// Free functions by canonical symbol.
     pub functions: std::collections::BTreeMap<String, Body>,
     /// Only primitive annotations supply range facts. A printed type

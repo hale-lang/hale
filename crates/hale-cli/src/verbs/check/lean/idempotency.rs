@@ -2,6 +2,7 @@
 //! claims and their ordinal space. Emit the single step once. Lean
 //! applies it twice, so a bug in the discovery engine's substitution
 //! cannot make a false idempotence claim replay.
+mod adapter;
 use super::replay;
 use hale_model::{
     proof::{Method, Term},
@@ -41,7 +42,11 @@ fn step(proofs: &mut String, signature: &str, m: &Method) {
     writeln!(proofs, "  ({fields}, {reply})").unwrap();
 }
 
-pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Option<String>) {
+pub(super) fn emit(
+    model: &ApplicationModel,
+    proofs: &mut String,
+    derived: bool,
+) -> (String, Option<String>) {
     let methods = &model.analyses.proof_bodies.methods;
     if methods.is_empty() {
         return (String::new(), None);
@@ -50,6 +55,7 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
         "../../../../../../lean/Verification/Immediate.lean"
     ));
     let mut rows = Vec::new();
+    let mut proven = std::collections::BTreeMap::new();
     for (fid, projection) in methods {
         let id = fid.index();
         let f = &model.entities.functions[id];
@@ -72,6 +78,7 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
                     } => {
                         row["status"] = json!("proved");
                         row["theorem"] = json!(positive(proofs, id, &symbolic, &constants));
+                        proven.insert(*fid, adapter::Storage::leaf(m));
                     }
                     Repetition::Refuted(xs) => {
                         let d = m.fields.len();
@@ -101,13 +108,14 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
         rows.push(row);
     }
     let count = |status: &str| rows.iter().filter(|row| row["status"] == status).count();
-    let summary = format!(
+    let mut summary = format!(
         "@idempotent methods — {} proved, {} refuted, {} assumed, {} unresolved",
         count("proved"),
         count("refuted"),
         count("assumed"),
         count("unresolved")
     );
+    summary.push_str(&adapter::emit(model, proofs, &mut rows, derived, proven));
     (
         format!("  \"idempotency\": {},\n", json!(rows)),
         Some(summary),
