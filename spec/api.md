@@ -3876,6 +3876,12 @@ locus Desk {
 }
 ```
 
+A `seam` routes the outcome as a set, a method of the client being a hop:
+its answer, its handler's error, `std::api::Refusal`,
+`std::api::ServerError`, `std::api::Lost` and, for a row that answers
+nothing, `std::api::Done`, each to the method that takes it
+(spec/semantics.md § Seams).
+
 **The site.** `NAME: api::Client = api::client(SURFACE, TRANSPORT);` in
 the params of its holder. The **surface** is one the program consumes
 (§ Imported surfaces) or a Hale surface whose rows the program declares
@@ -4365,8 +4371,7 @@ values).
   holder: a holder on main and receivers on a pool hand every call to the
   pool), a request passed by reference on an inline call (it crosses as
   JSON today), an `api::Address` a client is handed
-  in place of a name, a list of receivers of one type, and outcomes as a set
-  a `seam` can route.
+  in place of a name, and a list of receivers of one type.
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

@@ -3415,3 +3415,70 @@ mod callee_row_tests {
         );
     }
 }
+
+mod seam_outcome_tests {
+    //! GH #2534: a seam routes a call's outcome. A client's method is a hop,
+    //! and what the call ends in is a set: the answer, the handler's error,
+    //! `std::api::Refusal`, `std::api::ServerError` and `std::api::Lost`.
+
+    use super::*;
+    use hale_syntax::parse_source;
+
+    fn errors(src: &str) -> Vec<String> {
+        let p = parse_source(src).unwrap_or_else(|d| panic!("parse: {:?}", d[0].message));
+        check_program(&p).into_iter().filter(|d| d.is_error()).map(|d| d.message).collect()
+    }
+
+    fn program(error: &str, reply: &str) -> String {
+        format!(
+            "type Work {{ key: Int; }}
+type Answer {{ value: Int; }}
+type Nope {{ why: String; }}
+locus Store {{ fn run_one(w: Work) -> Answer fallible({error}) {{ return Answer {{ value: 1 }}; }} }}
+api Stored {{ rpc Store::run_one; }}
+locus Server {{ params {{ store: Store = Store {{ }}; api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: \"stored\", bound: 8, on_full: wait); }} }}
+locus Reply {{ {reply} }}
+locus Front {{
+    params {{
+        db: api::Client = api::client(Stored, intra_process::Client {{ exposure: \"stored\" }});
+        reply: Reply = Reply {{ }};
+    }}
+    seam ask(w: Work) -> Int {{ w -> self.db.store_run_one -> self.reply; }}
+}}
+main locus App {{ params {{ server: Server = Server {{ }}; front: Front = Front {{ }}; }} }}
+fn main() {{ App {{ }}; }}
+"
+        )
+    }
+
+    const EVERY: &str = "fn answer(a: Answer) -> Int { return a.value; }
+    fn nope(n: Nope) -> Int { return -1; }
+    fn refused(r: std::api::Refusal) -> Int { return -2; }
+    fn server_error(e: std::api::ServerError) -> Int { return -3; }
+    fn lost(l: std::api::Lost) -> Int { return -4; }";
+
+    #[test]
+    fn a_seam_routes_every_way_a_call_ends() {
+        assert_eq!(errors(&program("Nope", EVERY)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_way_a_call_ends_has_an_eater() {
+        let reply = EVERY.replace("fn lost(l: std::api::Lost) -> Int { return -4; }", "");
+        let es = errors(&program("Nope", &reply));
+        assert!(
+            es.iter().any(|m| m.contains("`self.reply` has no method taking `std::api::Lost`, which reaches it from `self.db.store_run_one`")),
+            "{es:?}"
+        );
+    }
+
+    #[test]
+    fn an_answer_and_an_error_of_one_type_are_refused() {
+        let reply = EVERY.replace("fn nope(n: Nope) -> Int { return -1; }", "");
+        let es = errors(&program("Answer", &reply));
+        assert!(
+            es.iter().any(|m| m.contains("`self.db.store_run_one` ends in `Answer` two ways (its answer and its handler error)")),
+            "{es:?}"
+        );
+    }
+}

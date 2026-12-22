@@ -1,0 +1,61 @@
+// GH #2534: a seam routes a call's outcome. The client's method is a hop,
+// and what the call ends in is a set the next hop dispatches: the answer,
+// the handler's error, a refusal, a server error, a lost call. `Reply` has
+// a method for each, and the seam checks that it does.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+type Nope { why: String; }
+
+locus Store {
+    fn run_one(w: Work) -> Answer fallible(Nope) {
+        if w.key < 0 { fail Nope { why: "negative" }; }
+        return Answer { value: w.key * 2 };
+    }
+    fn slow(w: Work) -> Answer fallible(Nope) {
+        std::time::sleep(300ms);
+        return Answer { value: w.key };
+    }
+}
+api Stored { rpc Store::run_one; rpc Store::slow; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 8, on_full: wait);
+    }
+}
+
+locus Reply {
+    fn answer(a: Answer) -> Int { return a.value; }
+    fn nope(n: Nope) -> Int { return -1; }
+    fn refused(r: std::api::Refusal) -> Int { return -2; }
+    fn server_error(e: std::api::ServerError) -> Int { return -3; }
+    fn lost(l: std::api::Lost) -> Int { return -4; }
+}
+
+locus Front {
+    params {
+        db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 2s });
+        hurried: api::Client = api::client(Stored, intra_process::Client { exposure: "stored", timeout: 50ms });
+        reply: Reply = Reply { };
+    }
+    seam ask(w: Work) -> Int {
+        w -> self.db.store_run_one -> self.reply;
+    }
+    seam ask_slow(w: Work) -> Int {
+        w -> self.hurried.store_slow -> self.reply;
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; front: Front = Front { }; }
+    placement { server: cooperative(pool = db) where async_io; }
+    run() {
+        std::test::assert_eq_int(self.front.ask(Work { key: 21 }), 42, "the answer goes to `answer`");
+        std::test::assert_eq_int(self.front.ask(Work { key: -1 }), -1, "the handler's error goes to `nope`");
+        std::test::assert_eq_int(self.front.ask_slow(Work { key: 1 }), -4, "a call lost to its timeout goes to `lost`");
+    }
+}
+
+fn main() { App { }; }

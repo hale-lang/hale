@@ -259,12 +259,43 @@ impl<'a> Index<'a> {
 
     /// The set `key` names, as its members' keys and variant names.
     fn set(&self, key: &str) -> Option<Vec<(String, String)>> {
+        if let Some(arms) = self.outcome(key) {
+            return Some(arms.into_iter().map(|(member, variant, _)| (member, variant)).collect());
+        }
         let t = self.types.get(key)?;
         if !t.is_set() {
             return None;
         }
         let TypeDeclBody::Enum(vs) = &t.body else { return None };
         Some(vs.iter().map(|v| (self.key(&v.fields[0]), v.name.name.clone())).collect())
+    }
+
+    /// GH #2534: a call's outcome (the enum `client_expand` writes for a
+    /// row) is routed as the set of what it may end in: the answer, the
+    /// handler's error, `std::api::Refusal`, and `std::api::ServerError`,
+    /// `std::api::Lost` and (a row that answers nothing) `std::api::Done`
+    /// for the variants that carry no value of a type of their own. Each:
+    /// the member, the variant, and whether the variant carries the value.
+    fn outcome(&self, key: &str) -> Option<Vec<(String, String, Carried)>> {
+        let t = self.types.get(key)?;
+        if !crate::client_expand::is_client_pos(t.name.span.start.0) || !key.ends_with("Outcome") {
+            return None;
+        }
+        let TypeDeclBody::Enum(vs) = &t.body else { return None };
+        Some(
+            vs.iter()
+                .map(|v| {
+                    let (member, carried) = match (v.name.name.as_str(), v.fields.first()) {
+                        ("Result", None) => ("std::api::Done".to_string(), Carried::Built("std::api::Done { }")),
+                        ("ServerError", _) => ("std::api::ServerError".to_string(), Carried::Built("std::api::ServerError { }")),
+                        ("Lost", _) => ("std::api::Lost".to_string(), Carried::Why),
+                        (_, Some(f)) => (self.key(f), Carried::Value),
+                        (_, None) => (v.name.name.clone(), Carried::Built("")),
+                    };
+                    (member, v.name.name.clone(), carried)
+                })
+                .collect(),
+        )
     }
 
     /// The members a value of `key` may be: a set's members, or itself.
@@ -284,6 +315,17 @@ impl<'a> Index<'a> {
         let ms = self.members(want);
         self.members(got).iter().all(|g| ms.contains(g))
     }
+}
+
+/// How an outcome's variant gives the seam its member (`Index::outcome`).
+#[derive(Clone, Copy)]
+enum Carried {
+    /// It carries the member's value.
+    Value,
+    /// `Lost(why)`: the member is `std::api::Lost { why }`.
+    Why,
+    /// It carries nothing: the member is this literal.
+    Built(&'static str),
 }
 
 /// A method of a hop: its receiver as the chain spells it, and its
@@ -476,6 +518,20 @@ impl Gen<'_, '_> {
     /// The statements that run the chain from hop `k` on `var`, a value of
     /// `ty`; `from` names what produced it.
     fn chain(&mut self, k: usize, var: &str, ty: &str, from: &str, out: &mut String) {
+        if let Some(arms) = self.index.outcome(ty) {
+            let mut seen: BTreeSet<&str> = BTreeSet::new();
+            if let Some((member, ..)) = arms.iter().find(|(m, ..)| !seen.insert(m.as_str())) {
+                let span = self.spans.get(k).or(self.spans.last()).copied().unwrap_or(self.seam.span);
+                self.refuse(
+                    span,
+                    format!(
+                        "{from} ends in `{member}` two ways (its answer and its handler error), so a seam cannot \
+                         tell them apart; give the error a type of its own, or `match` the outcome"
+                    ),
+                );
+                return;
+            }
+        }
         if k == self.hops.len() {
             self.end(var, ty, from, out);
             return;
@@ -562,6 +618,26 @@ impl Gen<'_, '_> {
         out: &mut String,
         mut each: impl FnMut(&mut Self, usize, &str, &str, &mut String),
     ) {
+        // a call's outcome is an enum: its arms name it, and the variants
+        // that carry no member of their own build one
+        if let Some(arms) = self.index.outcome(ty) {
+            out.push_str(&format!("match {var} {{\n"));
+            for (member, variant, carried) in arms {
+                let x = self.var();
+                match carried {
+                    Carried::Value => out.push_str(&format!("{ty}::{variant}({x}) -> {{\n")),
+                    Carried::Why => {
+                        let w = self.var();
+                        out.push_str(&format!("{ty}::{variant}({w}) -> {{\nlet {x} = std::api::Lost {{ why: {w} }};\n"));
+                    }
+                    Carried::Built(lit) => out.push_str(&format!("{ty}::{variant} -> {{\nlet {x} = {lit};\n")),
+                }
+                each(self, k, &x, &member, out);
+                out.push_str("},\n");
+            }
+            out.push_str("}\n");
+            return;
+        }
         let members = self.index.set(ty).unwrap_or_default();
         out.push_str(&format!("match {var} {{\n"));
         for (member, variant) in members {
@@ -601,7 +677,8 @@ impl Gen<'_, '_> {
                 let uses = rest.match_indices(v.as_str()).filter(|(i, _)| {
                     !rest[i + v.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
                 });
-                let (v, rest) = if rest.starts_with(&head) && uses.count() == 1 {
+                // (a call's outcome is an enum, not a set: it is not fused)
+                let (v, rest) = if rest.starts_with(&head) && uses.count() == 1 && self.index.outcome(&ret).is_none() {
                     let s = v.replacen("__seam_v", "__seam_s", 1);
                     let rest = format!("match {s} {{\n{}", &rest[head.len()..]);
                     (s, rest)
