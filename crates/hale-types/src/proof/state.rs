@@ -10,7 +10,7 @@ use hale_model::{
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
 use Refusal::{Invalid, Missing, Violated};
-mod records;
+pub(super) mod records;
 
 #[derive(Default)]
 pub(super) struct Sites<'a> {

@@ -61,7 +61,7 @@ Every `@repo(T)` locus must implement the four standard CRUD methods (`get`, `cr
 | `deletes(T)` | `remove(id: K) fallible(E)` | Deletes record `T` at `id`. | **Yes** (`@idempotent` or `@not_idempotent`) |
 | `mutates(T)` | Custom transition (e.g., `increment`) | Modifies `T` where the resulting state depends on prior state (such as a counter increment or guarded state transition). | **Yes** (`@idempotent` or `@not_idempotent`) |
 
-Every method with a write-family effect (`creates(T)`, `writes(T)`, `deletes(T)`, or `mutates(T)`) **must** carry either `@idempotent` or `@not_idempotent`. The compiler never infers idempotency automatically; omitting the annotation on a write method is a compile error.
+Every method with a write-family effect (`creates(T)`, `writes(T)`, `deletes(T)`, or `mutates(T)`) **must** carry either `@idempotent` or `@not_idempotent`. Omitting the annotation on a write method is a compile error. Proving the law for a caller does not supply a missing annotation.
 
 ## Checking immediate retries
 
@@ -143,7 +143,17 @@ The two graph claims exclude the declared `creates` and `deletes`
 effects. They do allow `mutates`. Changing either exclusion to
 `mutates(Setting)` exposes the call from the seam to `install`.
 A graph verdict alone cannot establish the state update or the reply.
-Only a separately checked method theorem can justify a retry law.
+Look in `retry-proof/MANIFEST.json` under `idempotency`. Follow the
+`callee` field of `Panel::apply` to `Panel::commit` and then to
+`Register::install`. The generated proofs show that repeating the
+handler leaves `store.present`, `store.key` and `store.level` unchanged
+after the first request. The reply keeps its own value on each call.
+
+Try replacing `self.key = 7;` with `self.key = self.key + 1;` in
+a copy. The package then carries a counterexample for `install`.
+Both callers become unresolved. The two graph claims still hold.
+A method that prepares the request by reading the child's changing
+state would need a separate argument even with a proved child update.
 
 ### Replacing the in-memory store
 

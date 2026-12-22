@@ -124,7 +124,9 @@ def summarize(results, backend):
     missing = [{"fixture": fixture, **site} for fixture, site in sites
                if site["enclosing_theorem"] is None]
     methods = [m for r in rows for m in r.get("receivers", [])]
-    statuses = [m["status"] for r in rows for m in (r.get("idempotency") or [])]
+    retries = [m for r in rows for m in (r.get("idempotency") or [])]
+    statuses = [m["status"] for m in retries if m.get("source") != "composition"]
+    callers = [m["status"] for m in retries if m.get("source") == "composition"]
     # A template proof recognizes a fixed instruction sequence. An
     # interpreted one derives its model from the instructions.
     evidence = {k: sum(r.get("evidence", {}).get(k, 0) for r in rows)
@@ -139,6 +141,7 @@ def summarize(results, backend):
                 skipped_executions=sum(len(r["skipped_executions"] or []) for r in rows),
                 idempotency={k: statuses.count(k) for k in
                              ("proved", "refuted", "assumed", "unresolved")},
+                composed_callers={k: callers.count(k) for k in ("proved", "unresolved")},
                 linked_proofs_by_evidence=evidence,
                 receiver_methods=len(methods),
                 storage_proofs=sum(bool(m["storage"]) for m in methods),

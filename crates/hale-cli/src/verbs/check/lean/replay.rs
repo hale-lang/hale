@@ -3,7 +3,7 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
-mod refinement;
+pub(super) mod refinement;
 
 pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
     render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
@@ -212,25 +212,25 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 ),
                 "HaleHistory.byCommit (by grind)",
             ),
-            Evidence::Universal {inputs, goal: Condition::Compare(Compare::Eq, x, y)}
-                if hale_types::proof::bits::agrees(x,y) => (
-                    format!("(∀ ρ : HaleIR.Inputs {inputs}, (@HaleIR.eval {inputs} ρ .word {}) = (@HaleIR.eval {inputs} ρ .word {}))",refinement::word(x),refinement::word(y)),
-                    "HaleIR.Bits.checked (by decide +kernel)",
-                ),
             Evidence::Universal { inputs, goal } => {
-                let vars = (0..*inputs)
-                    .map(|i| format!("x{i}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let names = (0..*inputs).map(|i| format!("x{i}")).collect::<Vec<_>>();
+                let vars = names.join(" ");
                 let body = condition(goal, None);
-                (
-                    if vars.is_empty() {
-                        body
-                    } else {
-                        format!("(∀ {vars} : BitVec 64, {body})")
-                    },
-                    "by first | grind | grind [BitVec.eq_of_toInt_eq]",
-                )
+                // Linked consumers apply each source theorem to positional
+                // words. Keep the typed environment internal to the proof.
+                goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
+                if let Condition::Compare(Compare::Eq, x, y) = goal {
+                    if hale_types::proof::bits::agrees(x, y) {
+                        let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
+                        let a = refinement::word(x);
+                        let b = refinement::word(y);
+                        let args = names.join(", ");
+                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        continue;
+                    }
+                }
+                proofs.push("by first | grind | grind [BitVec.eq_of_toInt_eq]".to_owned());
+                continue;
             }
             Evidence::Equal {
                 inputs,
