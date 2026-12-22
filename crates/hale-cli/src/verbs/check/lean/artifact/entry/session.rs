@@ -88,6 +88,15 @@ pub(super) fn select(
     Ok(laws)
 }
 
+/// The session model and the instruction readers, once in a package.
+/// The record proofs read methods with the same readers.
+pub(super) fn readers(text: &mut String) {
+    if !text.contains(TRACE) {
+        text.push_str(SPEC);
+        text.push_str(TRACE);
+    }
+}
+
 pub(super) fn emit(
     laws: &[Law],
     target: TargetSpec,
@@ -99,8 +108,7 @@ pub(super) fn emit(
     if laws.is_empty() {
         return Ok(());
     }
-    text.push_str(SPEC);
-    text.push_str(TRACE);
+    readers(text);
     const DISPATCH: &str = "lotus_bus_dispatch_keyed_fallible_flat";
     const PANIC: &str = "lotus_root_panic";
     // What else the wrapper may call. The check resolves each call to
