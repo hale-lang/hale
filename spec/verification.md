@@ -3487,6 +3487,11 @@ and the method's arguments:
 * A path that halts, or that meets an instruction outside the readers'
   set, is refused.
 
+A value is a record word at entry, an argument, a literal, or a choice
+between two values by a test. The readers have no arithmetic yet, so a
+method that computes on a value, an addition for one, is refused and
+its claim has no linked proof.
+
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
 through a pointer, the zero register as the source of a store and the
@@ -3519,11 +3524,13 @@ The package then proves, for each method:
 
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'
-translation of each instruction, which includes that a store through
-a record's address does not write the method's own stack words, and
-the offsets in `cells`. Construction is outside these theorems, since
-the initial vectors are the model's, and so are the callers, concurrent
-observers and an interruption in the middle of a method.
+translation of each instruction and the offsets in `cells`. The
+readers keep a method's stack words to themselves: a store through a
+record's address is taken not to write them, and a store to the stack
+is no event of the run, so the stack is taken to share no byte with
+the records or the receiver. Construction is outside these theorems,
+since the initial vectors are the model's, and so are the callers,
+concurrent observers and an interruption in the middle of a method.
 
 ### Linked session handlers
 

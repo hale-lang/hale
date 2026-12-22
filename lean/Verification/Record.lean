@@ -46,6 +46,8 @@ theorem Mem.word_write (m : Mem) (a v : W) : (m.write a 8 v).word a = v := by
 /-- Two eight-byte words that share no byte. -/
 def apartW (a b : W) : Prop := 8 ≤ b - a ∧ 8 ≤ a - b
 
+instance (a b : W) : Decidable (apartW a b) := by unfold apartW; infer_instance
+
 theorem Mem.word_write_apart (m : Mem) {a b : W} (v : W) (h : apartW a b) :
     (m.write a 8 v).word b = m.word b := by
   have hk : ∀ k : W, k < 8 → (m.write a 8 v) (b + k) = m (b + k) := by

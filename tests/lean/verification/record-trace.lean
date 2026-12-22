@@ -171,6 +171,17 @@ example : update 7 [] one
     some [(⟨8,0⟩, .pick .lt (.cell ⟨8,0⟩) (.arg 6) (.arg 6) (.cell ⟨8,0⟩)),
       (⟨8,8⟩, .cell ⟨8,8⟩)] := by decide
 
+-- The premises can hold. A receiver at 4096 whose pointers at 8 and 16
+-- hold 8192 and 12288: the four record words and the two pointer words
+-- share no byte.
+private def laid : Mem := fun a => if a = 4105 then 0x20 else if a = 4113 then 0x30 else 0
+example : laid.word 4104 = 8192 ∧ laid.word 4112 = 12288 := by decide +kernel
+example : Sep 4096 laid scope := ⟨by decide +kernel, by decide +kernel⟩
+-- They fail when both pointers hold one address.
+private def shared : Mem := fun a => if a = 4105 then 0x20 else if a = 4113 then 0x20 else 0
+example : ¬ Sep 4096 shared scope := fun h =>
+  absurd (h.cells ⟨8,0⟩ (by decide) ⟨16,0⟩ (by decide) (by decide)) (by decide +kernel)
+
 -- Memory: a stored word is read back, and a word eight bytes away is kept.
 example (m : Mem) (a v : W) : (m.write a 8 v).word a = v := Mem.word_write m a v
 example (m : Mem) (a v : W) : (m.write a 8 v).word (a + 8) = m.word (a + 8) :=
