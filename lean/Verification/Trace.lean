@@ -451,16 +451,32 @@ def decodeARM (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
   explore (Arm.step base [rt.panic] code) 256 0 {}
 
 /-- The handler of a live session, read from a wrapper's tree. The
-    payload literal has to be the key. -/
+    marker sits at `off` in the receiver and the payload literal has to
+    be the key. -/
 def certify (rt : Runtime) (self off key : Nat) (t : Tree) : Option HaleSession.Handler :=
-  if check rt self ⟨(off : Int), key, key⟩ t {} then
-    some ⟨off, BitVec.ofNat 64 key, BitVec.ofNat 64 key⟩
-  else none
+  if check rt self ⟨(off : Int), key, key⟩ t {} then some ⟨BitVec.ofNat 64 key⟩ else none
 
 def sessionSysV (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
   certify rt 7 off key (decodeSysV base rt code)
 
 def sessionARM (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
   certify rt 0 off key (decodeARM base rt code)
+
+/-- What a linked wrapper adds to the session model. The wrapper
+    decodes to the handler for `k`, the source rule is that handler's
+    rule, and the model's theorem about every interleaving of a live
+    session then applies to it. The model is `HaleSession`, unchanged. -/
+def live (code : Option HaleSession.Handler) (k : HaleHistory.W) : Prop :=
+  code = some ⟨k⟩ ∧ HaleHistory.once k (HaleSession.Handler.rule ⟨k⟩) ∧
+  ∀ xs : List HaleSession.Action,
+    let s := HaleSession.schedule ⟨k⟩ xs
+    s.1.visible = HaleHistory.session (HaleSession.Handler.rule ⟨k⟩) s.2 ∧
+    s.1.replies = (if HaleHistory.Event.deliver ∈ s.2 then [k] else []) ∧
+    (s.1.acked = true → s.1.replies = [k])
+
+theorem live_checked {code : Option HaleSession.Handler} {k : HaleHistory.W}
+    (decoded : code = some ⟨k⟩) (src : HaleHistory.once k ⟨false,true,true,k⟩) :
+    live code k :=
+  ⟨decoded, src, fun xs => HaleSession.once_live ⟨k⟩ xs⟩
 
 end HaleTrace

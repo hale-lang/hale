@@ -3218,7 +3218,12 @@ excludes those executions.
 Wasm32 has no interpreter for the wrapper yet. There the claim keeps
 its model theorem.
 
-The linked theorem relates a machine with pending work and separate
+The linked theorem, `HaleTrace.live`, says three things: the wrapper
+decodes to the handler for the claim's key, the source rule is that
+handler's rule, and the session model's theorem about every interleaving
+then applies. The model is the one `scripts/check-runtime-models.sh`
+replays on its own, and the linked proof adds no definition to it.
+The model relates a machine with pending work and separate
 worker acquisition, publication and marker-store steps to the source
 session. Threads may submit requests during the publication gap, but
 only the holder can finish the update. Induction over arbitrary finite

@@ -27,7 +27,7 @@ private def leaves : Tree → Nat × Nat × Nat
 
 -- Twenty paths return, two end in the root panic and none is stuck.
 example : leaves (decodeSysV wrapperBase linked wrapper) = (20,2,0) := by decide +kernel
-example : sessionSysV wrapperBase linked 8 7 wrapper = some ⟨8,7,7⟩ := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 wrapper = some ⟨7⟩ := by decide +kernel
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
 example : sessionSysV wrapperBase linked 8 7 (patch wrapper 42 [0x75]) = none := by decide +kernel
@@ -73,7 +73,7 @@ private def word (w : Nat) : List Nat :=
   [w % 256, w / 256 % 256, w / 65536 % 256, w / 16777216]
 
 example : leaves (decodeARM armBase armLinked armWrapper) = (20,2,0) := by decide +kernel
-example : sessionARM armBase armLinked 8 7 armWrapper = some ⟨8,7,7⟩ := by decide +kernel
+example : sessionARM armBase armLinked 8 7 armWrapper = some ⟨7⟩ := by decide +kernel
 
 private def armPatch (index w : Nat) : List Nat :=
   armWrapper.take (4*index) ++ word w ++ armWrapper.drop (4*index+4)

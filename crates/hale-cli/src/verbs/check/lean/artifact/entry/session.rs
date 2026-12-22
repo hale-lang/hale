@@ -162,8 +162,8 @@ pub(super) fn emit(
 def handler_{n} : Option HaleSession.Handler :=
   HaleTrace.{decoder} {} ⟨{dispatch},{panic},{},{}⟩ {off} {key} {}
 
-theorem c_{n}_bytes : HaleSession.certified handler_{n} {off} ({key} : BitVec 64) :=
-  HaleSession.checked (by decide +kernel) c_{n}.1",
+theorem c_{n}_bytes : HaleTrace.live handler_{n} ({key} : BitVec 64) :=
+  HaleTrace.live_checked (by decide +kernel) c_{n}.1",
             entry.address,
             lean_list(&other),
             lean_list(&literals),

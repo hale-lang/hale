@@ -1,12 +1,10 @@
-/- Projection of a live keyed handler. A successful dispatch observes
-   the payload before the store to the one-byte sent flag. A rejected
-   dispatch takes the panic edge and cannot fall through to that store. -/
+/- A live receiver serializes the interval from acquisition through the
+   ledger store. Publication is the observation point. The model has no
+   crash, failed publication or durable store. -/
 namespace HaleSession
 open HaleHistory
 structure Handler where
-  offset : Nat
   payload : HaleHistory.W
-  key : HaleHistory.W
   deriving DecidableEq
 
 def Handler.rule (h : Handler) : Rule := ⟨false,true,true,h.payload⟩
@@ -84,23 +82,21 @@ theorem refinement (h : Handler) (xs : List Action) :
     | nil => rfl
     | cons e es step => simp [List.foldr,session,step]
 
-def certified (code : Option Handler) (off : Nat) (k : HaleHistory.W) :=
-  ∃ h, code = some h ∧ h.offset = off ∧ h.key = k ∧
-    once k h.rule ∧ ∀ xs : List Action,
-      let s := schedule h xs
-      s.1.visible = session h.rule s.2 ∧
-      s.1.replies = (if Event.deliver ∈ s.2 then [k] else []) ∧
-      (s.1.acked = true → s.1.replies = [k])
+/-- A worker that has published still owns the receiver. A contender
+    cannot consume a retry before the ledger store. -/
+theorem exclusive (h : Handler) (s : Machine) (owner contender : Nat)
+    (held : s.phase = .published owner) :
+    advance h s (.enter contender) = (s, []) := by
+  simp [advance, held]
 
-theorem checked {code : Option Handler} {off : Nat} {k : HaleHistory.W}
-    (decoded : code = some ⟨off,k,k⟩) (src : once k ⟨false,true,true,k⟩) :
-    certified code off k := by
-  let h : Handler := ⟨off,k,k⟩
-  refine ⟨h, decoded, rfl, rfl, src, ?_⟩
-  intro xs
+theorem once_live (h : Handler) (xs : List Action) :
+    let s := schedule h xs
+    s.1.visible = session h.rule s.2 ∧
+    s.1.replies = (if Event.deliver ∈ s.2 then [h.payload] else []) ∧
+    (s.1.acked = true → s.1.replies = [h.payload]) := by
   have sim := refinement h xs
   refine ⟨sim, ?_⟩
-  have hist : once k h.rule := src
+  have hist : once h.payload h.rule := deduplicated h.payload
   have facts := hist (schedule h xs).2
   rw [← sim] at facts
   exact facts
