@@ -299,7 +299,7 @@ checks that each reader recovers the original low 16 bits from every
 encoded sequence. These checks cover the length fields alone. They
 leave block framing, payload processing and buffer capacity open.
 
-The change counter in `crates/hale-cli/tests/fixtures/samples/main.hl`
+The change counter in `tests/lean/verification/samples.hl`
 uses the same reasoning with a previous value and a running count.
 
 The stored-block example adds a zlib header, payload processing and a
@@ -307,7 +307,7 @@ four-byte Adler-32 trailer. Its two claims compare the complete returned
 sequences including the final status. The compiler discovers that the
 two running sums must agree at a block boundary. For the damaged stream
 it proves the final comparison fails by identifying an inverted bit.
-The register tape in `crates/hale-cli/tests/fixtures/readouts/main.hl`
+The register tape in `tests/lean/verification/readouts.hl`
 uses the same discovery with three shared arguments and a different bit.
 
 ```sh
