@@ -393,4 +393,8 @@ fn an_in_process_exposures_holder_is_built_once() {
     );
     let ds = diags_for(&chosen);
     assert!(!ds.iter().any(|m| m.contains("type error")), "a choice of two holds one server: {ds:?}");
+    // (#2583 review) but two in one alternative are two
+    let two = chosen.replace("params { inner: Server = Server { }; }", "params { inner: Server = Server { }; spare: Server = Server { }; }");
+    let ds = diags_for(&two);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
 }

@@ -201,13 +201,9 @@ pub fn intra_ring_laws(
             // as (`built_by`), counted there once
             .filter(|(_, r)| r.built_by.is_none())
             .map(|(k, _)| {
-                // the alternatives of a choice (an `if` building one of two
-                // literals) are one instance however deep each holds the
-                // holder: the path is cut at the first step that chooses
-                let cut = k.path.iter().position(|st| st.alternative.is_some()).map_or(k.path.len(), |i| i + 1);
                 (
                     format!("{:?}", k.origin),
-                    k.path[..cut].iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
+                    k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."),
                     k.replica,
                 )
             })
@@ -216,6 +212,13 @@ pub fn intra_ring_laws(
         // a root constructed in a loop (or by a fn called in one), a
         // template `fn main` builds in a loop
         let templates = placement.templates();
+        // how many can be live at once: per template, the siblings within
+        // each alternative of a choice summed and the largest alternative
+        // taken (`per_occurrence`), the templates added
+        let holder = |_: &crate::placement::InstanceKey, r: &crate::placement::InstanceRow| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus) && r.built_by.is_none()
+        };
+        let live: u64 = templates.iter().map(|(t, _)| placement.per_occurrence(t, &holder)).sum();
         let looped = placement.instances.iter().any(|(k, r)| {
             r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
                 && r.built_by.is_none()
@@ -227,7 +230,7 @@ pub fn intra_ring_laws(
             d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus)
                 || d.template.iter().any(|t| *t == s.serving_locus)
         });
-        if built.len() > 1 || dynamic || looped {
+        if live > 1 || dynamic || looped {
             let how = if dynamic || looped {
                 "builds it as the program runs, so it may be built more than once".to_string()
             } else {
@@ -239,7 +242,7 @@ pub fn intra_ring_laws(
                         None => format!("`{p}`"),
                     })
                     .collect();
-                format!("builds it {} times ({})", built.len(), paths.join(", "))
+                format!("builds it {live} times ({})", paths.join(", "))
             };
             diags.push(Diag::ty(
                 s.span,
