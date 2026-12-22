@@ -8825,6 +8825,16 @@ row	~.store{a3}	Store	main	inherited	guarded
 row	~	Server	main	default	guarded
 row	~.store	Store	main	inherited	guarded
 
+== tests/hale/api/intra_process_instances_replace_test.hl
+root	App
+domain	pool:db	async_io
+row	App@literal1	App	main	default
+dynamic	Store	on pool:db	in the seed
+shared	App@literal1.admin	Server #b6b50467
+shared	App@literal1.live	Server #b6b50467
+shared	App@literal1.to_admin	__ApiClient_Stored #389c4415
+shared	App@literal1.to_live	__ApiClient_Stored #389c4415
+
 == tests/hale/api/intra_process_instances_test.hl
 root	App
 domain	pool:db	async_io

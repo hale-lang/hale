@@ -3128,15 +3128,24 @@ fn offset_key(l: &mut LocusDecl, field: &str, key_param: &str, id: i64, span: Sp
             }
         }
     };
+    // the holder's own literals of the receiver: its param's, and a
+    // replacement its bodies build (`self.store = Store { … }` in an
+    // `on_failure`: #2589 review), as `inject_key` numbers them
     for m in &mut l.members {
-        if let LocusMember::Params(pb) = m {
-            for p in &mut pb.params {
-                if p.name.name == field {
-                    if let ParamInit::Value(Expr::Struct { inits, .. }) = &mut p.init {
-                        offset(inits);
+        match m {
+            LocusMember::Params(pb) => {
+                for p in &mut pb.params {
+                    if p.name.name == field {
+                        if let ParamInit::Value(Expr::Struct { inits, .. }) = &mut p.init {
+                            offset(inits);
+                        }
                     }
                 }
             }
+            LocusMember::Lifecycle(lc) => inject_block(&mut lc.body, field, &offset),
+            LocusMember::Failure(fd) => inject_block(&mut fd.body, field, &offset),
+            LocusMember::Fn(f) => inject_block(&mut f.body, field, &offset),
+            _ => {}
         }
     }
 }
