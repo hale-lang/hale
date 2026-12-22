@@ -335,6 +335,7 @@ const CLI_DNA: &str = "crates/hale-cli/src/dna.rs";
 const V_RUN: &str = "crates/hale-cli/src/verbs/run.rs";
 const V_TEST: &str = "crates/hale-cli/src/verbs/test.rs";
 const V_REPLAY: &str = "crates/hale-cli/src/verbs/replay.rs";
+const V_LEAN_TRANSLATION: &str = "crates/hale-cli/src/verbs/ingest_lean/roundtrip.rs";
 const V_BENCH: &str = "crates/hale-cli/src/verbs/bench.rs";
 const TOPO_LAW: &str = "crates/hale-cli/src/topology_law.rs";
 const CLI_BUILD_RS: &str = "crates/hale-cli/build.rs";
@@ -2152,6 +2153,7 @@ pub const FAMILIES: &[Family] = &[
             consumer_at("test (a build config for the host, the dev profile)", V_TEST, "demand_lowering"),
             consumer_at("replay (the identity admitted before lowering)", V_REPLAY, "demand_lowering"),
             consumer_at("bench (the driver an overlay on the bench file)", V_BENCH, "demand_lowering"),
+            consumer_at("ingest-lean --translate (checks the generated seed against its word and claim projections)", V_LEAN_TRANSLATION, "demand_model"),
             consumer("the test harness (`tests/support/build.rs` of the codegen crate: `Snapshot::load` of text or a directory, `Snapshot::from_program` for a program a test made; lowering not gated on a check)"),
             consumer_at("lsp (the first publication: one snapshot per publish pass, its typing stage)", LSP, "demand_typing"),
             consumer_at("lsp (the typing stage reuses the seed's last typed snapshot, `State::typed`)", LSP, "reusing_typing"),
@@ -2188,7 +2190,7 @@ pub const FAMILIES: &[Family] = &[
         tests: &["crates/hale-types/tests/demand_gate.rs (a_build_derives_the_scope_and_each_graph_once_lowering_included: the lowering view derives no scope, graph, handler rows, flow rows or arrangement of its own, F.40 phase 3, C5 and phase 4, Q1; a_build_classifies_the_scratch_local_fns_once; law_selection_runs_once_per_snapshot_on_every_verb_path, phase 4, A2)", "crates/hale-types/tests/declaration_dependents.rs (a_declarations_dependents_cover_what_a_fresh_check_rederives, an_edit_to_a_declared_surface_escapes_the_families)","crates/hale-cli/tests/lsp.rs (the_check_is_its_typing_stage_followed_by_its_laws_stage, lsp_and_check_agree_over_a_seed_with_laws, lsp_publishes_the_typing_stage_first_and_the_laws_replace_it, the_incremental_typing_stage_is_the_full_one, the_incremental_typing_stage_is_the_full_one_over_the_dna_host, the_incremental_typing_stage_is_the_full_one_through_handler_and_initializer_calls, lsp_publishes_what_check_reports_after_a_helper_edit_through_handler_and_initializer_calls)", "crates/hale-cli/tests/lsp_latency.rs (lsp_latency_first_and_final_publication: the editor's latency, first and final publication apart; a measurement, ignored by default)", "crates/hale-frontend/src/snapshot.rs (a_changed_input_is_a_distinct_snapshot_and_shares_no_result, a_file_that_does_not_parse_blocks_the_scope_and_its_dependents, the_editor_scope_covers_the_members_that_parsed_and_names_the_hole, a_member_that_will_not_read_blocks_the_scope, a_program_that_does_not_typecheck_blocks_the_model, a_check_with_errors_blocks_the_lowering_view, the_lowering_view_is_resolved_once_after_the_check)", "crates/hale-lsp/src/lib.rs (a_request_builds_only_the_families_it_reads, a_request_over_a_seed_with_a_hole_answers_from_the_members_that_parsed, the_laws_replace_the_typing_stage_unless_a_newer_event_supersedes_them, a_pass_reuses_the_seeds_last_typed_snapshot)"],
         spec: &["spec/decisions.md F.40", "RFC #1212 § phase 2 (demand and readiness)"],
         seams: &[
-            Seam { symbol: "Snapshot::load(", allowed: &[(SNAPSHOT, 1), (V_CHECK, 1), (V_BUILD, 1), (V_RUN, 1), (V_TEST, 1), (V_REPLAY, 1), (V_BENCH, 1), (LSP, 1)] },
+            Seam { symbol: "Snapshot::load(", allowed: &[(SNAPSHOT, 1), (V_CHECK, 1), (V_BUILD, 1), (V_RUN, 1), (V_TEST, 1), (V_REPLAY, 1), (V_BENCH, 1), (V_LEAN_TRANSLATION, 1), (LSP, 1)] },
             Seam { symbol: "Snapshot::from_program(", allowed: &[] },
         ],
     },
