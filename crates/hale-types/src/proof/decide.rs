@@ -92,18 +92,6 @@ fn same(a: &Term, b: &Term, n: usize) -> bool {
     matches!((affine(a,n),affine(b,n)),(Ok(a),Ok(b)) if a==b)
 }
 
-// Each bit denotes one possible ordering (less, equal, greater).
-pub(super) fn mask(op: Compare) -> u8 {
-    match op {
-        Compare::Lt => 1,
-        Compare::Eq => 2,
-        Compare::Gt => 4,
-        Compare::Le => 3,
-        Compare::Ne => 5,
-        Compare::Ge => 6,
-    }
-}
-
 // Only transfer a signed order through addition when both endpoints
 // are representable. With no such bounds, keep wrapping arithmetic.
 fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool {
@@ -177,6 +165,18 @@ fn offset_order(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)]) -> bool
     }
 }
 
+// Each bit denotes one possible ordering (less, equal, greater).
+pub(super) fn mask(op: Compare) -> u8 {
+    match op {
+        Compare::Lt => 1,
+        Compare::Eq => 2,
+        Compare::Gt => 4,
+        Compare::Le => 3,
+        Compare::Ne => 5,
+        Compare::Ge => 6,
+    }
+}
+
 fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> bool {
     if same(a, b, n) {
         return op.holds(0, 0);
@@ -213,10 +213,10 @@ fn simple(op: Compare, a: &Term, b: &Term, facts: &[(Goal, bool)], n: usize) -> 
             allowed &= mask(c.reverse())
         }
     }
-    if allowed & !mask(op) == 0 {
+    if allowed & !mask(op) == 0 || offset_order(op, a, b, facts) {
         return true;
     }
-    if offset_order(op, a, b, facts) || super::algebra::entails(op, a, b, facts) {
+    if super::algebra::entails(op, a, b, facts) {
         return true;
     }
     // Continue to support sparse chains exceeding the saturation matrix.
