@@ -249,11 +249,11 @@ pub(super) fn select<'a>(
     Ok((out, reads))
 }
 
-fn words(xs: &[Term]) -> String {
+pub(super) fn words(xs: &[Term]) -> String {
     lean_list(&xs.iter().map(|x| replay::expr(x, None)).collect::<Vec<_>>())
 }
 
-fn key(l: usize, i: usize) -> String {
+pub(super) fn key(l: usize, i: usize) -> String {
     format!("l{l}_m{i}")
 }
 
@@ -308,7 +308,16 @@ theorem dispatch_{k} (s : Receiver) ({vars} : W)
     .unwrap();
 }
 
-fn claim(law: &Law<'_>, text: &mut String, bits: usize, offsets: &[usize]) -> Result<(), String> {
+/// `run` applies a method's decoded code to the state words and the
+/// arguments: `step` for a receiver's own words, the positional program
+/// for record words.
+fn claim(
+    law: &Law<'_>,
+    text: &mut String,
+    bits: usize,
+    offsets: &[usize],
+    run: &str,
+) -> Result<(), String> {
     let s = law.machine;
     let d = s.fields.len();
     let xs = arguments(d).join(" ");
@@ -381,12 +390,12 @@ theorem {label} : ∃ change : W → W → W,
             let all = names[..n].join(" ");
             let outputs = names[n..].join(" ");
             let prop = replay::condition(&goal, None);
-            cases.push(format!("(∀ {all} : W, ∃ after : List W, step code_{k} {list} = some after ∧ (fun {outputs} : W => {prop}) {post})"));
+            cases.push(format!("(∀ {all} : W, ∃ after : List W, {run} code_{k} {list} = some after ∧ (fun {outputs} : W => {prop}) {post})"));
             proofs.push(format!(
                 "by intro {all}; refine ⟨_, update_{k} {vars}, ?_⟩; simp [List.getD] <;> grind"
             ));
         } else {
-            cases.push(format!("(∀ {vars} : W, inv {xs} → ∀ after : List W, step code_{k} {list} = some after → inv {post})"));
+            cases.push(format!("(∀ {vars} : W, inv {xs} → ∀ after : List W, {run} code_{k} {list} = some after → inv {post})"));
             proofs.push(format!("by intro {vars} h after hstep; rw [update_{k}] at hstep; cases hstep; simp [List.getD] <;> grind"));
         }
     }
@@ -483,6 +492,29 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
         let l = law.locus;
         let name = &model.entities.loci[l].name;
         let s = law.machine;
+        if record::applies(s) {
+            // State in records behind the receiver's pointers: the
+            // methods are read as trees and held to the transition on
+            // every run.
+            if law.linear.is_some() {
+                return Err(format!(
+                    "`{name}` keeps its state in records, and a linearizable law over them has no linked proof yet"
+                ));
+            }
+            let cells = record::cells(model, name, s)?;
+            if emitted.insert(l) {
+                record::emit(model, target, bytes, text, entries, l, s, &cells)?;
+            }
+            claim(
+                law,
+                text,
+                bits,
+                &[],
+                &format!("HaleTrace.run {}", s.fields.len()),
+            )?;
+            bindings.push(json!({"ordinal":law.ordinal,"locus":l,"observation":"method-run","theorem":format!("c_{}_l{l}_bytes",law.ordinal)}));
+            continue;
+        }
         let locations = offsets(model, name, target)?;
         if emitted.insert(l) {
             for (i, u) in s.updates.iter().enumerate() {
@@ -519,7 +551,7 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                 entries.push(info);
             }
         }
-        claim(law, text, bits, &locations)?;
+        claim(law, text, bits, &locations, "step")?;
         bindings.push(json!({"ordinal":law.ordinal,"locus":l,"observation":"method-commit","theorem":format!("c_{}_l{l}_bytes",law.ordinal)}));
     }
     Ok(())

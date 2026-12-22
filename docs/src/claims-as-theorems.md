@@ -660,6 +660,33 @@ The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
 
+`tests/lean/verification/record.hl` keeps its state in two records,
+`active` and `backup`, and its claims name the fields by path. On
+Linux x86-64 and macOS ARM64 the same commands check them against the
+linked file. A receiver holds a pointer to each record, so Lean
+follows each method one instruction at a time, as it does for the
+session wrapper below, and works out what the method leaves in every
+record word. `cells` in the method entry gives the pointer's offset
+in the receiver and the word's offset in the record.
+`transition_l1_m0` is what the source says `record` does to the four
+state words. `update_l1_m0` says the linked method computes it, for
+every state and argument, and `commit_l1_m0` says the method realizes
+it on every run on a memory. That statement names no instruction: the
+x86-64 build branches where another build might select, and each owes
+the same transition. It has two premises you should read as
+assumptions: the records and the receiver's pointers to them share no
+byte, and the runtime routines the method calls leave them alone. Edit `self.active.last = 0;` to write `backup`
+and the `frame` claim fails before any linked file is read. Wasm32 has
+no reader for these methods yet.
+
+`tests/lean/verification/tally.hl` has methods that compute: `add`
+counts up and adds its argument to a total, `raise` keeps the larger of
+two values, `undo` subtracts, `cap` stores only past a limit. The
+linked code adds to a word in place
+and picks the larger value with a conditional move, and the proof
+follows both. Sums wrap, in the source's transition and in the linked
+method alike, which is why the fixture claims nothing about a sign.
+
 ## Checking restart behavior
 
 Use `tests/lean/verification/session.hl` for the keyed worker. Its
@@ -1080,18 +1107,3 @@ wrong invariant has no such certificate for some step, and the compiler
 names that step at the claim; a certificate tampered with in the package
 is refused by Lean, which is reported as a soundness bug, never a
 verdict.
-
-## Checking one method
-
-In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
-selects just the write method. A separate logging method can use stdio
-without invalidating the effect bound on the writer. The reference
-function takes both fields at entry followed by the request. It returns
-the previous balance.
-
-The postconditions observe the balance after the call and check that
-the other field stayed unchanged. Changing addition to subtraction
-breaks the update law while leaving the return comparison true.
-Changing just the return to the new balance breaks both reply claims
-and preserves the state laws. The selected observations determine
-which proofs apply.

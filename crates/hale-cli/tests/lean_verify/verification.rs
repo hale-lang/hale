@@ -10,6 +10,8 @@ mod diagnostics;
 mod commands;
 #[path = "verification/projection.rs"]
 mod projection;
+#[path = "verification/record.rs"]
+mod record;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/setter.rs"]
