@@ -185,9 +185,13 @@ private def inspect (env : Environment) (r : Json) : IO (Name × Json) := do
       Expr.equal (strip info.type) ty do
     throw (IO.userError s!"statement correspondence failed for {name}")
   let digest ← jsonIO (r.getObjValAs? String "expression_sha256")
-  let verdict ← match r.getObjVal? "plan" with
-    | .ok plan => jsonIO (check env name ty levels plan)
-    | .error _ => pure (result (← jsonIO (r.getObjValAs? String "refusal")))
+  -- The input is data. Only a successful kernel check can issue a
+  -- positive verdict. Never promote a user-supplied string to a status.
+  let verdict ← match r.getObjVal? "plan", r.getObjVal? "refusal" with
+    | .ok plan, .error _ => jsonIO (check env name ty levels plan)
+    | .error _, .ok (.str "annotation") => pure (result "annotation")
+    | .error _, .ok (.str "unsafe or partial") => pure (result "unsafe or partial")
+    | _, _ => throw (IO.userError s!"invalid plan or refusal for {name}")
   return (name, Json.mkObj [("name", toJson name.toString), ("expression_sha256", toJson digest),
     ("correspondence", toJson true), ("recovery", verdict)])
 

@@ -67,7 +67,8 @@ def account(plans, out, inventory, require_all):
             status[label] += 1
             if label == "holds":
                 step = recovery["proof"]
-                require(step in plan["attempts"], f"unplanned proof for {n}")
+                require(isinstance(step, dict) and step in plan.get("attempts", []),
+                        f"unplanned proof for {n}")
                 methods[step["op"]] += 1
                 proof_names[n] = names[n]
                 # Replay only the successful instruction, with the full typed statement.

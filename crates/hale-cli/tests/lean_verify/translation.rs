@@ -731,4 +731,13 @@ fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
     changed["nodes"][root]["components"] = serde_json::json!(["different"]);
     fs::write(dir.join("wrong.jsonl"), changed.to_string()).unwrap();
     assert!(!replay("wrong.jsonl").status.success());
+    let mut forged = plans
+        .iter()
+        .find(|r| r["name"] == "Nat.le_refl")
+        .unwrap()
+        .clone();
+    forged.as_object_mut().unwrap().remove("plan");
+    forged["refusal"] = serde_json::json!("holds");
+    fs::write(dir.join("wrong.jsonl"), forged.to_string()).unwrap();
+    assert!(!replay("wrong.jsonl").status.success());
 }
