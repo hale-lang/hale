@@ -3190,7 +3190,23 @@ fn inject_block(b: &mut Block, field: &str, init: &dyn Fn(&mut Vec<StructInit>))
             Stmt::If(i) => inject_if(i, field, init),
             Stmt::For { body, .. } | Stmt::While { body, .. } => inject_block(body, field, init),
             Stmt::Block(b) => inject_block(b, field, init),
+            // a `match`'s arms, a statement or an expression statement's
+            // (#2589 review: a replacement built in an arm went unkeyed)
+            Stmt::Match(m) => inject_match(m, field, init),
+            Stmt::Expr(Expr::Match(m)) => inject_match(m, field, init),
+            Stmt::Expr(Expr::If(i)) => inject_if(i, field, init),
+            Stmt::Expr(Expr::Block(b)) => inject_block(b, field, init),
             _ => {}
+        }
+    }
+}
+
+fn inject_match(m: &mut hale_syntax::ast::MatchStmt, field: &str, init: &dyn Fn(&mut Vec<StructInit>)) {
+    for arm in m.arms.iter_mut() {
+        match &mut arm.body {
+            hale_syntax::ast::MatchArmBody::Block(b) => inject_block(b, field, init),
+            hale_syntax::ast::MatchArmBody::Expr(Expr::Block(b)) => inject_block(b, field, init),
+            hale_syntax::ast::MatchArmBody::Expr(_) => {}
         }
     }
 }

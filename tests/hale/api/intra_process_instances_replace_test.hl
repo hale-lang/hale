@@ -31,9 +31,13 @@ locus Server {
             on_full: wait
         );
     }
+    // the replacement is built in an arm of a `match`: keyed there as well
     on_failure(c: Store, err: ClosureViolation) {
+        match self.replaced {
+            0 -> { self.store = Store { tag: self.tag }; },
+            _ -> { self.store = Store { tag: 0 }; },
+        }
         self.replaced = self.replaced + 1;
-        self.store = Store { tag: self.tag };
     }
 }
 
