@@ -58,7 +58,7 @@ pub(super) fn statement(
         body(reference)
     );
     let proof = entries.iter().fold("trivial".to_string(), |rest, _| {
-        format!("And.intro (by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]) ({rest})")
+        format!("And.intro (by intro ρ; simp only [HaleIR.eval] <;> exact ({})) ({rest})", super::SOLVE)
     });
     (
         goal,

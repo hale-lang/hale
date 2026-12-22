@@ -3225,6 +3225,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut structural_definitions = String::new();
+    let mut sampling = Vec::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3260,6 +3261,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
+                    if opts.derive.is_some() {
+                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
+                    }
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3861,6 +3865,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
     let (mut extra, idempotency) = idempotency::emit(model, &mut pr, with_derivation);
+    if with_derivation && !sampling.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
+        let mut rows = Vec::new();
+        for law in sampling {
+            pr.push_str(&law.proof);
+            rows.push(law.row);
+        }
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+    }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),
