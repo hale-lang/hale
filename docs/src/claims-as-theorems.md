@@ -139,6 +139,21 @@ A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
 
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the

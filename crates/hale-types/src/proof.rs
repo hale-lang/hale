@@ -8,6 +8,7 @@ pub mod formula;
 mod history;
 pub mod method;
 mod progress;
+pub(crate) mod subject;
 mod saturate;
 mod state;
 mod text;
@@ -690,12 +691,17 @@ pub fn evaluate<'a>(
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
             for member in xs {
-                let (name, b) = free(m, *member)?;
+                let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
+                    let (name, body) = step?;
+                    (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
+                } else {
+                    let (name, b) = free(m, *member)?;
+                    (name, b.inputs.len(), value(name, b)?)
+                };
                 let EntityRef::Function(f) = *member else { unreachable!() };
-                if inputs != b.inputs.len() {
+                if inputs != arity {
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
-                let actual = value(name, b)?;
                 equivalence(name, inputs, actual, expected.clone())?;
                 entries.push((f, actual));
             }
@@ -873,6 +879,11 @@ pub fn evaluate<'a>(
         }
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
+                if let Some(step) = subject::get(m, *x) {
+                    let (name, step) = step?;
+                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    continue;
+                }
                 let (name, b) = free(m, *x)?;
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {

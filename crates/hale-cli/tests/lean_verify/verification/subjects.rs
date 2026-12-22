@@ -1,0 +1,96 @@
+use super::{fs, lake, manifest, repo, run, scratch};
+
+#[test]
+fn a_selected_method_has_distinct_result_state_and_effect_observations() {
+    let dir = scratch("method-claims");
+    let original = fs::read_to_string(repo().join("tests/lean/verification/methods.hl")).unwrap();
+    let verify = |src: &str, ok: bool| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code == 0, ok, "{out} {err}");
+        manifest(&dir)
+    };
+    let m = verify(&original, true);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    for (from, to, failures) in [
+        ("return prior;", "return self.balance;", vec![0, 2]),
+        ("self.balance + n", "self.balance - n", vec![1]),
+        ("return prior;", "self.other = n; return prior;", vec![3]),
+    ] {
+        let m = verify(&original.replace(from, to), false);
+        let got = m["not_emitted"].as_array().unwrap();
+        assert!(got.iter().all(|r| r["verdict"] == "violated"), "{m}");
+        assert_eq!(
+            got.iter()
+                .map(|r| r["ordinal"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            failures,
+            "{m}"
+        );
+        let remaining: Vec<_> = (0..4).filter(|i| !failures.contains(i)).collect();
+        assert_eq!(m["term_proofs"], serde_json::json!(remaining), "{m}");
+    }
+    let m = verify(&original.replace("Ledger::apply", "Ledger::log"), false);
+    let open = m["not_emitted"].as_array().unwrap();
+    assert_eq!(open.len(), 5, "{m}");
+    assert!(
+        open.iter()
+            .filter(|r| r["verdict"] == "uncertified")
+            .count()
+            == 4,
+        "{m}"
+    );
+    assert!(
+        open.iter()
+            .any(|r| r["ordinal"] == 4 && r["verdict"] == "violated"),
+        "{m}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn method_paths_follow_the_named_seed_even_with_a_conflicting_importer() {
+    let dir = scratch("method-seed");
+    let file = dir.join("lib/ledger.hl");
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::create_dir(dir.join("host")).unwrap();
+    let original = fs::read_to_string(repo().join("tests/lean/verification/methods.hl")).unwrap();
+    let (lib, _) = original.split_once("fn main()").unwrap();
+    let host="import \"../lib\" as shop;\n\
+        locus Ledger { params { balance: Int = 0; other: Int = 3; } fn apply(n: Int) -> Int { return n; } }\n\
+        fn defined(x: Int, y: Int, z: Int) -> Int {return x;}\n\
+        group endpoints = { shop::Ledger::apply };\n\
+        claims { agrees: require refines(all endpoints, defined); }\n\
+        fn main() { }\n";
+    fs::write(&file, lib).unwrap();
+    let entry = dir.join("host/main.hl");
+    fs::write(&entry, host).unwrap();
+    let verify = || run(&["verify", "host/main.hl", "--lean", "pkg"], &dir);
+    let (code, out, err) = verify();
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["theorems"].as_array().unwrap().len(), 6);
+    fs::write(&entry, host.replace("locus Ledger", "locus Missing")).unwrap();
+    fs::write(
+        &file,
+        lib.replace("Ledger::apply", "Ledger::apply, Missing::apply"),
+    )
+    .unwrap();
+    let (code, _, err) = verify();
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("Missing::apply") && !err.contains("__unbound"),
+        "{err}"
+    );
+    assert_eq!(manifest(&dir)["not_emitted"].as_array().unwrap().len(), 5);
+    fs::remove_dir_all(dir).unwrap();
+}
