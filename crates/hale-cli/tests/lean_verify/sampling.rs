@@ -108,24 +108,7 @@ fn negative_contributions_and_a_nonleading_running_total() {
 #[test]
 fn constant_ranges_can_reduce_during_replay() {
     let dir = scratch("zero-signal");
-    let src = r#"
-    fn idle(x: Int) -> Int { return 0; }
-
-    fn update(a: Int, x: Int) -> Int { return a + idle(x); }
-
-    fn original(a: Int, x: Int) -> Int { return a; }
-
-    group values = { idle };
-    group updates = { update };
-    claims {
-        bounds: require ensures(all values, result >= 0 && result <= 0);
-        unchanged: require refines(all updates, original);
-    }
-
-    fn main() {
-        println(update(2, 3));
-    }
-    "#;
+    let src = include_str!("../fixtures/zero_signal/main.hl");
     let m = emit(&dir, src, true, true);
     let bound = &m["sampling"][0]["capacity"];
     assert_eq!(bound["minimum"], 0);

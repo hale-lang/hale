@@ -148,6 +148,7 @@ crates/hale-cli/tests/fixtures/xseed-own-warning/lib/quiet/q.hl 11667eb8874f013c
 crates/hale-cli/tests/fixtures/xseed-user-effects/app/main.hl e3135ddc8c784c58
 crates/hale-cli/tests/fixtures/xseed-user-effects/lib/pay/p.hl cec1c9e841766648
 crates/hale-cli/tests/fixtures/xseed-user-effects/lib/pii/p.hl 799b953b71426dd2
+crates/hale-cli/tests/fixtures/zero_signal/main.hl c4a9d1f30aab5d6c
 crates/hale-cli/tests/fleet_compose.rs#1 ec648850d46bf684
 crates/hale-cli/tests/fleet_compose.rs#2 a5da7acd381174a1
 crates/hale-cli/tests/fleet_compose.rs#3 03717487ef49826d
