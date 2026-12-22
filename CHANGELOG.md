@@ -8,6 +8,122 @@ behavior.
 
 ## Unreleased
 
+## v0.56.0 — requests and replies, finished (2026-12-22)
+
+**Requests and replies inside a program are finished.** v0.55.0 let one locus that owns something serve an `api` surface to the rest of its program, and the loci that need answers ask it through a client. This release completes it:
+
+- a list of receivers of one type is a connection pool: `receivers: { Conn: [self.a, self.b, self.c] }` hands each call to the first free connection, in the order calls came, and passes over one that fails;
+- a client can be handed the exposure it asks, as an `api::Address`, written from an exposure and passed on in literals, which `hale check` follows;
+- a library's service locus can be held more than once: each instance serves its own exposure, named by its path (`live.db`, `admin.db`);
+- an in-process exposure runs on its receivers' thread, so `main` may ask an exposure whose owner runs on a pool;
+- a `seam` can route a call's outcome, one method per way it can end;
+- a claim follows a call to the handler it names, and to the role source that admits it;
+- an in-process call is about 14% faster: a call slot keeps its wake pipe.
+
+The book has a new chapter, "Requests & Replies Inside a Program", and `AGENTS.md` the pattern.
+
+**Claims can state proof requirements**, and Lean checks more of them: `ensures`, `theorem`, `invariant`, `linearizable` and others in a `claims` block; linked native and Wasm entries against the theorems over the application model; `@idempotent` repository methods' immediate retries; `hale ingest-lean` turns a Lean theorem's dependencies into Hale claims.
+
+**Things to check when you upgrade** (each is under Breaking below, with its migration):
+
+- an in-process exposure the main locus holds is refused when its receivers are on two threads, `pinned`, or its role source runs elsewhere, and its handlers now run on the receivers' pool;
+- a holder of an in-process exposure built twice below the main locus, in a loop, or as the program runs is refused (the main locus holding it more than once is what is allowed now);
+- `k_max` reads, parameter defaults that read later parameters, library `theorem`/`linearizable` claims, imported groups and state claims over constructor overrides are checked more strictly.
+
+### Breaking
+
+- An in-process exposure the main locus holds is refused when its receivers are placed on two threads, when one is placed `pinned`, when its role source runs on another thread than its receivers, or when a placement row of its own puts it elsewhere. Each used to build, with the exposure on main handing every call across. Migrate by serving the receivers as two exposures, or placing them (and the role source) together; hold a `pinned` receiver and its exposure in one locus and place that.
+- Such an exposure's handlers and admission now run on the receivers' pool, not on main: a role source the main locus holds on main is refused (above), and code that relied on admission running on main runs on the pool.
+- A locus's `k_max` read needs `B`, `c` and `sigma` with `Int` or
+  `Float` representation and `phi` with `Float` representation.
+  Supply those parameters, and update the inputs instead of assigning
+  to `k_max`.
+- A parameter default must follow the parameters it reads, even
+  across separate `params` blocks. Move the default below its inputs
+  (all four for `self.k_max`) or supply its value at construction.
+- An outside read of a `@sealed` locus's `k_max` now fails like any
+  outside parameter read. Expose the quotient through a method if needed.
+- A library claim using `theorem` or `linearizable` can no longer
+  take a missing proof definition from the application importing it.
+  Declare the predicate or sequential function in the library seed.
+- State claims now include constructor overrides on imported loci.
+  A claim that relied on an overlooked override can fail. Correct the
+  initial value or state a law that covers it.
+- An imported group that relied on the caller declaring a missing
+  function or locus now fails to resolve. Declare it in the group's
+  seed, or import the defining seed there and write `alias::Name`.
+  A policy can instead leave a whole group for its adopter to declare.
+- A program that builds the holder of an `intra_process::Rpc` exposure twice, or in a body as it runs, is refused; it used to build, and its calls went astray. Migrate by holding the holder once, or by serving the surface from the main locus with an `as:` per instance.
+
+### Request and reply
+
+- A claim follows an in-process call to the handler of the row it names, as a direct call: `Asker::run -> __ApiClient_Stored::store_run_one -> Store::run_one`. It used to run through the exposure's runtime to every receiver of every exposure, so a client of one surface was blamed for what another surface's handlers reach.
+- An in-process exposure runs on its receivers' thread. One the main locus holds takes its receivers' placement row, so with `db: cooperative(pool = db) where async_io;` its calls are handed to pool `db` and answered there, and the main locus may ask it and wait (that was refused as a ring).
+- A `seam` routes a call's outcome. A method of an `api::Client` may be a hop, and what the call ends in is a set the next hop routes, one method per way it can end: the row's answer, its handler's error, `std::api::Refusal`, `std::api::ServerError`, `std::api::Lost` and, for a row that answers nothing, `std::api::Done`. The seam checks every one has an eater; a row whose answer and handler error are one type is refused there. A `match` on the outcome is unchanged.
+- An in-process client may be handed the exposure it asks, as an address: `intra_process::Client { exposure: self.at }` with `at: api::Address`, given by whoever builds it from an exposure param (`Front { at: self.live_api }`) and passed on in literals. `hale check` follows every literal to the exposures an address may be, and refuses one it cannot follow.
+- An in-process exposure hands calls to a list of receivers of one type: `receivers: { Conn: [self.a, self.b, self.c] }`. The oldest queued call goes to the first free receiver of the list, so calls start in the order accepted and as many run at once as there are receivers; on one `async_io` pool this is a connection pool. A receiver that fails is passed over while the others go on. A list over another transport, an empty one and a receiver listed twice are refused.
+- An in-process exposure's holder is built once. Two instances were two exposures of one name, each taking the other's calls, and a call went unanswered.
+- An in-process call is about 14% faster: a call slot keeps its caller's wake pipe for the next call instead of opening and closing one per call (an inline call on an M1 went from 11.6 µs to 9.95 µs). A request still crosses as JSON, a tenth of an inline call's cost.
+- A service locus that holds its own in-process exposure, as a library ships one, may be held by the main locus more than once: each instance serves an exposure of its own, named by its path (`live.stored`, `admin.stored`), and an address written from `self.live.api` names that one. The bare `as:` of such an exposure names two and is refused.
+- The book has a chapter on requests and replies inside a program (Part III, "Requests & Replies Inside a Program"), and `AGENTS.md` the pattern: one owner of a resource serving a surface in process, the loci that need answers holding clients.
+
+### Added
+
+- A `claims` block can state proof requirements: `ensures`, `theorem`, `equivalent`, `noninterference`, `invariant`, `preserves`, `terminates`, `deadlock_free`, `linearizable`, `exactly_once`, `constant_time`, `step_bound` and `deadline`. The compiler infers supporting invariants and emits a Lean theorem for each law it certifies over the application model. A law it cannot certify is named in the package manifest with its verdict and reason.
+- Lean can check `forbid reaches` through standard library calls, constructors and deliveries. Module gates and destinations retain their members inside the expanded graph.
+- The verification specification lists the new section, proof requirements in a claims block, as experimental.
+- Use `--lean-artifact` with `--check-lean` to check supported native and Wasm entries against the theorems over the application model. Lean interprets the linked instructions of each entry. The manifest binds the artifact digest and records which claims and callers have target evidence.
+- Lean checks signed updates beside read-only scalar fields on the same byte heap. It checks the order of independent calls and carries serialized `linearizable` histories through the decoded updates.
+- Lean follows private string calls through trim, ASCII case conversion, the copy into the caller arena and cleanup. It checks the original literal and printed bytes for an inlined call in a closed command.
+- Supported commands have a separate Lean proof of the printed integer, receiver fields, method count and exit code. The proof follows the linked `main` on Linux x86-64, macOS ARM64 and Wasm32 under explicit runtime contracts.
+- Native command proofs are checked for default builds, with LTO off, under LLD and under the system linker. The specification states which links and tunings the proofs are tested on.
+- A claim over a native `@export` callback, or over a native function that uses a scratch subregion, has no linked proof. It stays with its model theorem and the manifest lists it under `coverage.model_only_ordinals`.
+- `hale build --build-record` optionally writes tool versions, target settings and the output digest to `FILE.build.json`. Linked proof packages and refusals use a matching record or report tool information from ELF `.comment`, Wasm `producers` or Mach-O `LC_BUILD_VERSION`.
+- A caller with more integer arguments than the target's linked replay supports keeps its call site in the manifest without an enclosing proof. A claim over a group, or over both sides of an equivalence, binds only when every function in it does.
+- `scripts/verification-cpu-matrix.sh` checks the native fixtures across target CPUs.
+- The verification specification lists the new section, proofs about a linked artifact, as experimental.
+- Lean checks that loans down a live ownership chain keep the source arena alive and that single ownership with synchronized handoffs prevents data races in serial execution domains. The verification specification lists the source and runtime assumptions these results require.
+- Lean now checks the exact `k_max` accounting rule and its use with a
+  certified count. The guide explains when that count bounds total cost.
+  The floating-point field does not impose a limit on `accept`.
+- `hale ingest-lean` turns the statement and proof dependencies of a Lean
+  theorem or generated package into Hale claims that check for missing
+  dependencies, admissions, extra axioms, unsafe code and native evaluation.
+  The coverage report keeps unproved claims and unchecked callers visible.
+  This audits dependencies without reconstructing the original proof.
+- The language proofs now show how boundary grants and allowed handler
+  effects constrain calls and deliveries in a running frame or a
+  queued sender (#2572).
+- `hale check` now checks a locus's computed `k_max` where it is read.
+  It diagnoses missing or incompatible inputs, records the four
+  parameter accesses and flags writes to the computed field.
+- `hale verify --lean` now reports immediate retry proofs, counterexamples, assumptions and unresolved cases for individual `@idempotent` repository methods. `--check-lean` checks the emitted proofs and counterexamples for scalar receivers, allowing the second reply to differ.
+- `require refines(all G, spec)` checks every member of a nonempty
+  group against an ordinary Hale definition on all inputs in the
+  supported pure `Int` fragment. The Lean package checks the group
+  and evaluates both bodies (#2575).
+- The retried settings API example follows a write through a seam
+  to a child repository. The language proofs state when a retry
+  preserves parent and child state and which commitments an external
+  store must honor (#2576).
+- Verify invariants and two-state laws over required Int fields of local records, including signed constructor overrides and unchanged sibling fields (#2577).
+- Group members now keep the identity of the seed declaring the group.
+  A function named `program` can also appear in an imported group's
+  exclusion list.
+
+### Verification
+
+- Replay the arena, membership reader and live-session model theorems independently with `scripts/check-runtime-models.sh`. The package checks what follows from the stated runtime assumptions. It adds no linked claim bindings.
+- Check the private allocator reservation path in an unstripped Linux x86-64 or macOS ARM64 executable with the `check_reservation` example. The standalone Lean package checks cursor updates and leaves the continuation on a miss open.
+- Check the public allocator’s lock, core and unlock calls in a Linux x86-64 or macOS ARM64 executable with the `check_allocator_lock` example. The proof records what happens on null inputs and leaves the mutex implementation and failure handling open.
+- Check a Wasm32 allocator wrapper with `scripts/check-wasm-allocator.sh`. Lean checks the flag read, private call target, size and alignment conversions, and return value against a linked module. The private allocation and shared failure path remain open.
+
+### Fixed
+
+- On Wasm32, a handler can publish to a keyed topic without trapping. Messages reach the subscribers whose keys match.
+- The generated Wasm loader prints `U64` values in decimal through `18446744073709551615` instead of printing the literal `%llu`.
+- Execution proofs for `forbid reaches` name the program and model explicitly so Lean can elaborate large entries without unfolding the entire lower table to infer them.
+
 ## v0.55.1 — two v0.55.0 regressions fixed (2026-12-21)
 
 **Two regressions from v0.55.0, fixed.**
