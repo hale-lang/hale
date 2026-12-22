@@ -1999,6 +1999,12 @@ declares a function of the same name.
 
 The implementation group in `refines` must be nonempty.
 The scalar fragment has positional `Int` inputs and an `Int` result.
+A value-level `if` can appear inside a word expression. Its condition
+and its two value arms may use locals, literals, supported primitive
+operators and nested choices. Each arm must contain exactly one value.
+Calls, memory operations and statements inside a choice need separate
+evidence of their control flow and remain unsupported here. This keeps
+conditional work out of the sequence of unconditional actions.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
@@ -2121,6 +2127,10 @@ obligations.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
+Discovery visits at most 128 distinct definitions per comparison
+and at most 64 active dependencies along one path. Reusing a callee
+does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
+for a parser, dictionary builder and bounded decoder checked together.
 
 Ordered guards in constructor equations compare signed 64-bit words
 after evaluating both operands in source order. The execution trace
