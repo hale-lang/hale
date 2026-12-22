@@ -30,12 +30,16 @@ fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
     })
 }
 
+mod outcome;
+
 /// These assertions stand on their own, even without a claims block.
-pub(crate) fn derive(
-    programs: &[&Program],
+pub(crate) fn derive<'a>(
+    programs: &[&'a Program],
+    renames: &'a [(Vec<String>, String)],
     facts: &mut Facts,
     method_id: impl Fn(NodeId) -> Option<FunctionId>,
 ) {
+    let mut sites = None;
     for item in programs.iter().flat_map(|p| &p.items) {
         let TopDecl::Locus(l) = item else { continue };
         if l.repo.is_none() {
@@ -45,14 +49,16 @@ pub(crate) fn derive(
             let LocusMember::Fn(f) = member else { continue };
             if f.decorators.iter().any(|d| d.name == "idempotent") {
                 if let Some(id) = method_id(f.id) {
-                    facts.methods.insert(id, project(l, f));
+                    let sites =
+                        sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
+                    facts.methods.insert(id, project(sites, l, f));
                 }
             }
         }
     }
 }
 
-fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()
@@ -60,12 +66,11 @@ fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
         || f.export
         || f.rpc.is_some()
         || f.ffi.is_some()
-        || f.fallible.is_some()
         || f.decorators
             .iter()
             .any(|d| !matches!(d.name.as_str(), "effects" | "idempotent"))
     {
-        return Err("needs a local, monomorphic, infallible method");
+        return Err("needs a local, monomorphic method");
     }
     let mut fields = vec![];
     let mut scope = BTreeMap::new();
@@ -83,34 +88,37 @@ fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
     }
     let mut arguments = vec![];
     for p in &f.params {
-        if p.default.is_some() || !matches!(p.ty, TypeExpr::Primitive(PrimType::Int, _)) {
-            return Err("needs explicit Int arguments");
+        if p.default.is_some() {
+            return Err("needs explicit arguments");
         }
-        scope.insert(
-            p.name.name.clone(),
-            Term::Arg(fields.len() + arguments.len()),
-        );
-        arguments.push(p.name.name.clone());
+        let mut add = |name: String| {
+            scope.insert(name.clone(), Term::Arg(fields.len() + arguments.len()));
+            arguments.push(name);
+        };
+        if matches!(p.ty, TypeExpr::Primitive(PrimType::Int, _)) {
+            add(p.name.name.clone());
+        } else {
+            for name in outcome::record(sites, l, &p.ty)? {
+                add(format!("{}.{name}", p.name.name));
+            }
+        }
     }
     if fields.is_empty() || fields.len() + arguments.len() > 32 || f.body.stmts.len() > 64 {
         return Err("method state or body outside projection bounds");
     }
     let (stmts, reply) = match (&f.body.stmts[..], &f.body.tail, &f.ret) {
-        (
-            [xs @ .., Stmt::Return(Some(e), _)],
-            None,
-            Some(TypeExpr::Primitive(PrimType::Int, _)),
-        ) => (xs, Some(e)),
-        (xs, Some(e), Some(TypeExpr::Primitive(PrimType::Int, _))) => (xs, Some(e.as_ref())),
+        ([xs @ .., Stmt::Return(Some(e), _)], None, Some(_)) => (xs, Some(e)),
+        (xs, Some(e), Some(_)) => (xs, Some(e.as_ref())),
         (xs, None, None) => (xs, None),
-        _ => return Err("needs a unit or final Int return"),
+        _ => return Err("needs a unit or final return"),
     };
     // No callees are assumed pure. An unmodeled call even in a
     // discarded binding or a reply leaves the marker on trust.
     let mut eval = Evaluator::new(BTreeMap::new());
     let mut slots: Vec<_> = (0..fields.len() + arguments.len()).map(Term::Arg).collect();
     let mut fuel = 4096usize;
-    for stmt in stmts {
+    let (rejections, body) = outcome::prefix(sites, l, f, stmts, &mut eval, &scope)?;
+    for stmt in body {
         if let Stmt::Let {
             name,
             value,
@@ -118,6 +126,9 @@ fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
             ..
         } = stmt
         {
+            if f.params.iter().any(|p| p.name.name == name.name) {
+                return Err("a local shadows an argument");
+            }
             let value = apply(&eval.expression(value, &scope)?, &slots, &mut fuel)?;
             scope.insert(name.name.clone(), Term::Arg(slots.len()));
             slots.push(value);
@@ -126,15 +137,30 @@ fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
             slots[i] = apply(&rhs, &slots, &mut fuel)?;
         }
     }
-    let reply = reply
-        .map(|e| apply(&eval.expression(e, &scope)?, &slots, &mut fuel))
-        .transpose()?;
+    let (reply, reply_fields) = match (&f.ret, reply) {
+        (None, None) => (vec![], None),
+        (Some(TypeExpr::Primitive(PrimType::Int, _)), Some(e)) => (
+            vec![apply(&eval.expression(e, &scope)?, &slots, &mut fuel)?],
+            None,
+        ),
+        (Some(ty), Some(e)) => {
+            let names = outcome::record(sites, l, ty)?;
+            let words = outcome::reply(&names, e, &mut eval, &scope)?
+                .iter()
+                .map(|t| apply(t, &slots, &mut fuel))
+                .collect::<Result<_>>()?;
+            (words, Some(names))
+        }
+        _ => return Err("unmodeled reply"),
+    };
     slots.truncate(fields.len());
     Ok(Method {
         fields,
         arguments,
         after: slots,
         reply,
+        reply_fields,
+        rejections,
     })
 }
 
@@ -162,6 +188,13 @@ fn search(m: &Method, n: usize) -> Result<Option<Vec<i64>>> {
         let twice = apply(once, &slots, &mut fuel)?;
         let goal = Condition::Compare(Compare::Eq, twice, once.clone());
         if !decide::follows(&goal, &[], n) {
+            // Failure of either call cannot witness a refutation. A
+            // first failure repeats identically, a second preserves
+            // the state of the first success.
+            let goal = outcome::both_succeed(m, &slots, goal, &mut fuel)?;
+            if !m.rejections.is_empty() && decide::follows(&goal, &[], n) {
+                continue;
+            }
             if let Some(xs) = decide::counterexample(&goal, n) {
                 return Ok(Some(xs));
             }

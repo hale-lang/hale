@@ -112,8 +112,19 @@ pub struct Method {
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.
     pub after: Vec<Term>,
-    /// The returned word, or None for a unit method.
-    pub reply: Option<Term>,
+    /// Success reply in declaration order. Empty for unit.
+    pub reply: Vec<Term>,
+    /// Record layout, if the success reply is a record.
+    pub reply_fields: Option<Vec<String>>,
+    /// First matching pre-write guard wins. Otherwise the update runs.
+    pub rejections: Vec<Rejection>,
+}
+
+/// A typed, payload-free failure before any mutation of the receiver.
+#[derive(Clone, Debug)]
+pub struct Rejection {
+    pub guard: Condition<usize>,
+    pub variant: String,
 }
 
 /// One visible assignment. Inputs are the prior fields followed by parameters.

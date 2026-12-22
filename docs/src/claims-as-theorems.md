@@ -381,6 +381,23 @@ the assumptions under `artifact.command`. Runtime services have contracts.
 The command proof cannot tell you whether the allocator always succeeds
 or how a concurrent worker would affect the output.
 
+### Checking retries when a write can fail
+
+Try `hale verify tests/lean/verification/settings.hl --lean store --lean-derive --check-lean store`.
+Open the `idempotency` array of `store/MANIFEST.json`. A successful
+create stores the row and sets the presence flag. Retrying the same
+create now returns the conflict error. The receiver still holds the
+first row. Similarly, a successful remove can be followed by a
+missing-row error.
+
+Look for `failure_theorem` to check that rejection preserves every
+receiver field. It can stand even when the retry law fails. The
+compiler uses the actual guard order and projects flat record fields
+in declaration order. A failure after a write is outside this rule.
+These results assume consecutive, serialized calls on the in-memory
+receiver. Durability and externally managed transactions need their
+own contracts.
+
 ## Inferring supporting invariants
 
 In `tests/lean/verification/delivery.hl`, the programmer writes just one

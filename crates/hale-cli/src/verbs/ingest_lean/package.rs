@@ -231,6 +231,15 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             if !functions.insert(id) {
                 return Err(format!("duplicate method evidence for function {id}"));
             }
+            if method.get("failure_theorem").is_some() || method.get("rejections").is_some() {
+                let failure = theorem(method, "failure_theorem")?;
+                if failure != format!("failure_preserves_{id}") || !roots.insert(failure)
+                    || rows(method, "rejections")?.is_empty()
+                    || method["status"] == "assumed"
+                {
+                    return Err(format!("invalid failure theorem for function {id}"));
+                }
+            }
             match method["status"].as_str() {
                 Some(status @ ("proved" | "refuted")) => {
                     let name = theorem(method, "theorem")?;
@@ -362,6 +371,12 @@ mod tests {
         assert_eq!(summary["claims"], 0);
         assert_eq!(summary["model_theorems"], 0);
         assert_eq!(summary["idempotency"], m["idempotency"]);
+        m["idempotency"][3]["rejections"] = json!(["Failure::Busy"]);
+        assert!(inventory(&m).is_err());
+        m["idempotency"][3]["failure_theorem"] = json!("failure_preserves_5");
+        assert!(inventory(&m).is_err());
+        m["idempotency"][3]["failure_theorem"] = json!("failure_preserves_2");
+        assert!(inventory(&m).unwrap().0.contains("failure_preserves_2"));
         m["idempotency"][2]["theorem"] = json!("bogus");
         assert!(inventory(&m).is_err());
         m["idempotency"][2]["theorem"] = Value::Null;

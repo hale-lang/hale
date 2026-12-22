@@ -2,7 +2,7 @@
 //! resolved declaration, even when a constructor lists fields out of order.
 use super::*;
 
-pub(super) fn layout<'a>(
+pub(in crate::proof) fn layout<'a>(
     sites: &Sites<'a>,
     locus: &LocusDecl,
     path: &QualifiedName,
