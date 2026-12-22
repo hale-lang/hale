@@ -402,7 +402,8 @@ site**; it pairs one surface with one transport instance:
   policy for a request (§ The request lifecycle); a serve site that
   omits them is refused, as a topic binding without its bound is;
 - `receivers:` binds every locus type the surface's rows name to one
-  instance. The bound instance is the destination: its pool is the
+  instance, or, over `intra_process::Rpc` alone, to a list of them
+  (§ The in-process transport, several receivers of one type). The bound instance is the destination: its pool is the
   dispatch pool and its lifetime bounds the exposure. When the holder
   holds exactly one instance of a type, its binding may be elided and is
   inferred (both of `admin`'s above); two instances and no binding is an
@@ -972,6 +973,44 @@ time holds whoever asks. On an `async_io` pool an inline call runs in its
 caller's coroutine, and a handler that parks parks that coroutine. A call
 to a receiver on the exposure's own thread is never queued behind one, so
 on a thread that stops, nothing such a call needs is ever left unrun.
+
+**Several receivers of one type.** `receivers: { Conn: [self.a, self.b,
+self.c] }` binds a list, over this transport alone ("serve of \`Conns\` as
+\`conns\`: \`receivers:\` binds a list of \`Conn\`, and only an exposure
+over \`intra_process::Rpc\` hands calls to a list; bind one instance").
+Each is a param of the holder built by a literal and declared before the
+exposure, as one bound alone is, and listed once. The oldest queued call goes
+to the first receiver in the list with no call handed over, so calls start in
+the order accepted, as many run at once as there are receivers, and they may
+finish in any order. A call stays with the receiver that started it, so a
+transaction that is one call runs on one connection. On one `async_io` pool
+this is a connection pool: each receiver parks on its own socket, and one
+thread serves them all.
+
+```hale,fragment
+main locus App {
+    params {
+        a: Conn = Conn { url: "…" };
+        b: Conn = Conn { url: "…" };
+        api: api::Exposure = api::serve(ConnApi, intra_process::Rpc { }, as: "db", receivers: { Conn: [self.a, self.b] }, bound: 64, on_full: wait);
+    }
+    placement {
+        a: cooperative(pool = db) where async_io;
+        b: cooperative(pool = db) where async_io;
+    }
+}
+```
+
+The receivers of a list are interchangeable, so a queued call is accepted by
+the list and not by one of them: its generation is bound when it is handed
+over, to the incarnation that takes it, and not at admission. A receiver that
+fails or drains takes nothing more and is passed over until its next
+incarnation announces itself, which then takes calls like the others. The
+call it was running is answered as any is. When the last one up goes, every
+queued call is refused `unavailable`. For a list of one this is § Receiver
+failure and generations to the letter: a call accepted under one generation
+never runs under the next. Each receiver takes a slot of the exposure, so a
+list counts toward its 100.
 
 **The client.** `intra_process::Client { exposure, timeout }`: `exposure` is
 the `as:` of an exposure the program serves over `intra_process::Rpc`, a
@@ -4452,8 +4491,8 @@ values).
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
   PR #2536): a request passed by reference on an inline call (it crosses as
-  JSON today), a holder held more than once (its exposures named by their
-  paths, `live.api`), and a list of receivers of one type.
+  JSON today), and a holder held more than once (its exposures named by
+  their paths, `live.api`).
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

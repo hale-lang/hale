@@ -313,6 +313,148 @@ fn a_classic_pool_asking_its_own_pool_runs_inline() {
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
 
+/// A list of receivers of one type: over the in-process transport alone,
+/// never empty, each listed once, and (held by the main locus) all on the
+/// exposure's one thread.
+#[test]
+fn a_list_of_receivers_is_checked() {
+    let site = |receivers: &str, transport: &str, placement: &str| {
+        format!(
+            r#"{SURFACE}
+        main locus App {{
+            params {{
+                a: Store = Store {{ }};
+                b: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, {transport}, as: "stored", receivers: {{ Store: {receivers} }}, bound: 8, on_full: refuse);
+            }}
+            placement {{ {placement} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let intra = "intra_process::Rpc { }";
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = db) where async_io;"));
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a list on one pool: {ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", "unix::Rpc { path: \"/tmp/hale-list.sock\" }", ""));
+    assert!(
+        ds.iter().any(|m| m.contains("`receivers:` binds a list of `Store`, and only an exposure over `intra_process::Rpc` hands calls to a list")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&site("[]", intra, ""));
+    assert!(ds.iter().any(|m| m.contains("`receivers:` binds an empty list of `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.a]", intra, ""));
+    assert!(ds.iter().any(|m| m.contains("`self.a` is listed twice among the receivers of `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
+    assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+    // (#2582 review) a receiver of another row's type takes no slot of a list
+    let mixed = format!(
+        r#"{SURFACE}
+        locus Other {{ fn run_two(w: Work) -> Answer {{ return Answer {{ value: 2 }}; }} }}
+        api Both {{ rpc Store::run_one; rpc Other::run_two; }}
+        main locus App {{
+            params {{
+                a: Store = Store {{ }};
+                b: Other = Other {{ }};
+                c: Other = Other {{ }};
+                api: api::Exposure = api::serve(Both, intra_process::Rpc {{ }}, as: "both", receivers: {{ Store: [self.a, self.b], Other: self.c }}, bound: 8, on_full: wait);
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&mixed);
+    assert!(ds.iter().any(|m| m.contains("`self.b` is a `Other`, and the list binds `Store`")), "{ds:?}");
+    let ds = diags_for(&site("[self.a, self.b]", intra, "a: cooperative(pool = db) where async_io; b: cooperative(pool = io) where async_io;"));
+    assert!(ds.iter().any(|m| m.contains("binds `a` on pool `db` and `b` on pool `io`: its calls run on one thread")), "{ds:?}");
+}
+
+/// An in-process exposure is found by its name, which its serve site
+/// writes, so a holder built twice would be two exposures of one name, each
+/// taking the other's calls (it checked, and a call went unanswered).
+#[test]
+fn an_in_process_exposures_holder_is_built_once() {
+    let src = |main: &str| {
+        format!(
+            r#"{SURFACE}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        main locus App {{
+            params {{ {main} }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags_for(&src("live: Server = Server { }; admin: Server = Server { };"));
+    assert!(
+        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`admin`, `live`)")),
+        "{ds:?}"
+    );
+    let ds = diags_for(&src("live: Server = Server { };"));
+    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "built once: {ds:?}");
+    // (#2583 review) a holder built by the defaults of a locus the program
+    // builds as it runs, and two constructions in the entry
+    let wrapped = src("live: Server = Server { };")
+        .replace("main locus App {", "locus Wrapper { params { server: Server = Server { }; } }\n        main locus App {")
+        .replace("params { live: Server = Server { }; }", "params { } run() { let a = Wrapper { }; let b = Wrapper { }; }");
+    let ds = diags_for(&wrapped);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    let entry = src("live: Server = Server { };")
+        .replace("params { live: Server = Server { }; }", "params { }")
+        .replace("fn main() { App { }; }", "fn main() { let a = Server { }; let b = Server { }; App { }; }");
+    let ds = diags_for(&entry);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
+    // (#2583 review) a server handed into the root's field is built once
+    let handed = src("live: Server = Server { };").replace("fn main() { App { }; }", "fn main() { let srv = Server { }; App { live: srv }; }");
+    let ds = diags_for(&handed);
+    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "a handed-off server: {ds:?}");
+    // (#2583 review) a composite default of a locus built as the program runs
+    let arrayed = wrapped.replace("params { server: Server = Server { }; }", "params { servers: [Server; 2] = [Server { }, Server { }]; }");
+    let ds = diags_for(&arrayed);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) a root built by a factory called in a loop builds its
+    // one default holder each time
+    let factory = src("live: Server = Server { };").replace(
+        "fn main() { App { }; }",
+        "fn build() { App { }; }\n        fn main() { let mut i = 0; while i < 2 { build(); i = i + 1; } }",
+    );
+    let ds = diags_for(&factory);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) the two branches of a choice hold one server, at
+    // whatever depth each holds it
+    let chosen = format!(
+        r#"{SURFACE}
+        interface Shape {{ fn size() -> Int; }}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+            fn size() -> Int {{ return 1; }}
+        }}
+        locus Wrapped {{
+            params {{ inner: Server = Server {{ }}; }}
+            fn size() -> Int {{ return 2; }}
+        }}
+        main locus App {{
+            params {{ x: Shape = if std::env::var("WRAP") == "1" {{ Wrapped {{ }} }} else {{ Server {{ }} }}; }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&chosen);
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a choice of two holds one server: {ds:?}");
+    // (#2583 review) but two in one alternative are two
+    let two = chosen.replace("params { inner: Server = Server { }; }", "params { inner: Server = Server { }; spare: Server = Server { }; }");
+    let ds = diags_for(&two);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
+}
+
 /// An address a client asks by is followed through the literals that hand
 /// it on, to the exposures it may be: the check sees the calls through it
 /// as through a name, and refuses one it cannot follow.
@@ -458,90 +600,4 @@ fn an_address_is_followed_to_its_exposures() {
     let own = "type Address { unit: Int; }\nmain locus App {\n    params { home: Address = Address { unit: 1 }; }\n    run() { self.home = Address { unit: 2 }; }\n}\nfn main() { App { }; }\n";
     let ds = diags_for(own);
     assert!(!ds.iter().any(|m| m.contains("is an address")), "{ds:?}");
-}
-
-/// An in-process exposure is found by its name, which its serve site
-/// writes, so a holder built twice would be two exposures of one name, each
-/// taking the other's calls (it checked, and a call went unanswered).
-#[test]
-fn an_in_process_exposures_holder_is_built_once() {
-    let src = |main: &str| {
-        format!(
-            r#"{SURFACE}
-        locus Server {{
-            params {{
-                store: Store = Store {{ }};
-                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
-            }}
-        }}
-        main locus App {{
-            params {{ {main} }}
-        }}
-        fn main() {{ App {{ }}; }}
-    "#
-        )
-    };
-    let ds = diags_for(&src("live: Server = Server { }; admin: Server = Server { };"));
-    assert!(
-        ds.iter().any(|m| m.contains("exposure `stored` over `intra_process::Rpc` is held by `Server`, and the program builds it 2 times (`admin`, `live`)")),
-        "{ds:?}"
-    );
-    let ds = diags_for(&src("live: Server = Server { };"));
-    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "built once: {ds:?}");
-    // (#2583 review) a holder built by the defaults of a locus the program
-    // builds as it runs, and two constructions in the entry
-    let wrapped = src("live: Server = Server { };")
-        .replace("main locus App {", "locus Wrapper { params { server: Server = Server { }; } }\n        main locus App {")
-        .replace("params { live: Server = Server { }; }", "params { } run() { let a = Wrapper { }; let b = Wrapper { }; }");
-    let ds = diags_for(&wrapped);
-    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
-    let entry = src("live: Server = Server { };")
-        .replace("params { live: Server = Server { }; }", "params { }")
-        .replace("fn main() { App { }; }", "fn main() { let a = Server { }; let b = Server { }; App { }; }");
-    let ds = diags_for(&entry);
-    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
-    // (#2583 review) a server handed into the root's field is built once
-    let handed = src("live: Server = Server { };").replace("fn main() { App { }; }", "fn main() { let srv = Server { }; App { live: srv }; }");
-    let ds = diags_for(&handed);
-    assert!(!ds.iter().any(|m| m.contains("is held by `Server`")), "a handed-off server: {ds:?}");
-    // (#2583 review) a composite default of a locus built as the program runs
-    let arrayed = wrapped.replace("params { server: Server = Server { }; }", "params { servers: [Server; 2] = [Server { }, Server { }]; }");
-    let ds = diags_for(&arrayed);
-    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
-    // (#2583 review) a root built by a factory called in a loop builds its
-    // one default holder each time
-    let factory = src("live: Server = Server { };").replace(
-        "fn main() { App { }; }",
-        "fn build() { App { }; }\n        fn main() { let mut i = 0; while i < 2 { build(); i = i + 1; } }",
-    );
-    let ds = diags_for(&factory);
-    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
-    // (#2583 review) the two branches of a choice hold one server, at
-    // whatever depth each holds it
-    let chosen = format!(
-        r#"{SURFACE}
-        interface Shape {{ fn size() -> Int; }}
-        locus Server {{
-            params {{
-                store: Store = Store {{ }};
-                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
-            }}
-            fn size() -> Int {{ return 1; }}
-        }}
-        locus Wrapped {{
-            params {{ inner: Server = Server {{ }}; }}
-            fn size() -> Int {{ return 2; }}
-        }}
-        main locus App {{
-            params {{ x: Shape = if std::env::var("WRAP") == "1" {{ Wrapped {{ }} }} else {{ Server {{ }} }}; }}
-        }}
-        fn main() {{ App {{ }}; }}
-    "#
-    );
-    let ds = diags_for(&chosen);
-    assert!(!ds.iter().any(|m| m.contains("type error")), "a choice of two holds one server: {ds:?}");
-    // (#2583 review) but two in one alternative are two
-    let two = chosen.replace("params { inner: Server = Server { }; }", "params { inner: Server = Server { }; spare: Server = Server { }; }");
-    let ds = diags_for(&two);
-    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
 }

@@ -1832,8 +1832,36 @@ pub fn expand(
                     let params = crate::surfaces::param_types(l);
                     let mut fields: Vec<String> = Vec::new();
                     let mut ok = true;
+                    let literal_param = |f: &str| {
+                        l.members.iter().any(|m| {
+                            matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p|
+                                p.name.name == f && matches!(&p.init, ParamInit::Value(Expr::Struct { .. }))))
+                        })
+                    };
+                    // GH #2534: a list of receivers of one type (over the
+                    // in-process transport alone; the law refuses it over any
+                    // other) takes a slot per receiver, in the list's order
+                    let is_intra = site.transport.is_some_and(|t| matches!(t, Expr::Struct { path, .. } if is_intra_rpc(path)));
+                    let mut typed: Vec<String> = Vec::new();
                     for ty in &slots {
                         let bound_here = site.receivers().iter().find(|i| crate::surfaces::binds_type(i, ty, &params));
+                        if let Some(Expr::Array(items, _)) = bound_here.map(|i| &i.value) {
+                            let listed: Vec<Option<&str>> = items.iter().map(crate::surfaces::self_field).collect();
+                            let of_ty = |f: &str| params.get(f).is_some_and(|t| t == ty);
+                            if items.is_empty()
+                                || !is_intra
+                                || listed.iter().any(|f| !f.is_some_and(|f| literal_param(f) && of_ty(f)))
+                            {
+                                ok = false;
+                                break;
+                            }
+                            for f in listed.into_iter().flatten() {
+                                fields.push(f.to_string());
+                                typed.push(ty.clone());
+                            }
+                            continue;
+                        }
+                        typed.push(ty.clone());
                         let field = match bound_here {
                             Some(i) => crate::surfaces::self_field(&i.value).map(str::to_string),
                             None => {
@@ -1861,9 +1889,13 @@ pub fn expand(
                             }
                         }
                     }
-                    if !ok {
+                    if !ok || typed.len() > MAX_RECEIVERS || {
+                        let mut seen = BTreeSet::new();
+                        !fields.iter().all(|f| seen.insert(f.as_str()))
+                    } {
                         continue;
                     }
+                    let slots = typed;
                     // the exposure is born after the receivers it binds: each
                     // is a param declared before it (the law reports one after)
                     let order: Vec<&str> = params_in_order(l).into_iter().map(|(p, _)| p.name.name.as_str()).collect();
@@ -2079,6 +2111,11 @@ pub fn expand(
             &schemas,
         ));
         for (slot, ty) in plan.slots.iter().enumerate() {
+            // a list of receivers of one type is one binding, at its first slot
+            if plan.slots[..slot].contains(ty) {
+                continue;
+            }
+            let width = plan.slots.iter().filter(|t| *t == ty).count();
             let members: Vec<(usize, &Row)> = plan
                 .rows
                 .iter()
@@ -2088,6 +2125,7 @@ pub fn expand(
             bindings.entry(ty.clone()).or_default().push(Binding {
                 exposure: id,
                 slot,
+                width,
                 members: members.iter().map(|(m, r)| (*m, (*r).clone())).collect(),
                 grpc: plan.grpc,
                 surface: site.surface.clone(),
@@ -2387,6 +2425,9 @@ pub fn expand(
 struct Binding {
     exposure: i64,
     slot: usize,
+    /// GH #2534: how many receivers of the type a list binds (1 for one
+    /// instance); in a list each reads its slot off the key it was given.
+    width: usize,
     /// (member index in the surface's canonical order, the row).
     members: Vec<(usize, Row)>,
     /// the exposure is served over `grpc::Rpc`: its calls may arrive as protobuf.
@@ -2948,7 +2989,23 @@ fn surface_src(
             s.push_str(&format!("        if i == {i} {{ return {slot}; }}\n"));
         }
     }
-    s.push_str("        return 0;\n    }\n    fn check(i: Int, body: String) -> String {\n");
+    // GH #2534: a list of receivers of one type is a group of slots, from
+    // the first; a call is accepted by the group and handed to a free one
+    s.push_str("        return 0;\n    }\n    fn group(slot: Int) -> Int {\n");
+    for (k, t) in slots.iter().enumerate() {
+        let base = slots.iter().position(|u| u == t).unwrap_or(k);
+        if base != k {
+            s.push_str(&format!("        if slot == {k} {{ return {base}; }}\n"));
+        }
+    }
+    s.push_str("        return slot;\n    }\n    fn width(slot: Int) -> Int {\n");
+    for (k, t) in slots.iter().enumerate() {
+        let w = slots.iter().filter(|u| *u == t).count();
+        if w > 1 && slots.iter().position(|u| u == t) == Some(k) {
+            s.push_str(&format!("        if slot == {k} {{ return {w}; }}\n"));
+        }
+    }
+    s.push_str("        return 1;\n    }\n    fn check(i: Int, body: String) -> String {\n");
     for (i, r) in rows.iter().enumerate() {
         if let Some(te) = &r.request {
             let bail = "return \"wrong_type: payload\";";
@@ -3128,7 +3185,7 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
     let mut dissolve = String::new();
     for b in bs {
         let n = b.exposure;
-        let slot = b.slot;
+        let slot = if b.width > 1 { format!("(self.__rpc_s_{n} - {})", n * SLOT_RADIX) } else { b.slot.to_string() };
         params.push_str(&format!("__rpc_s_{n}: Int = 0;\n"));
         bus.push_str(&format!(
             "subscribe __ApiRpcCallT as __rpc_call_{n} where key == self.__rpc_s_{n};\nsubscribe __ApiRpcHelloT as __rpc_hello_{n} where key == self.__rpc_s_{n};\n"
@@ -3149,7 +3206,7 @@ fn extend_receiver(l: &mut LocusDecl, bs: &[Binding], codec: &Codec<'_>, pb: &Pb
         // outcome: a seam through `self`, whose dispatch is the
         // generator's. A body neither codec reads ends the seam, and the
         // call is `malformed`.
-        let (src, ty) = mirror_seam(n, &l.name.name, slot, b, codec, pb);
+        let (src, ty) = mirror_seam(n, &l.name.name, &slot, b, codec, pb);
         fns.push_str(&src);
         types.push_str(&ty);
         fns.push_str(&format!(
@@ -3247,7 +3304,7 @@ const MIRROR_BASE: u32 = API_SYNTH_BASE + 0x0D00_0000;
 ///
 /// These are the generator's own forms: no description, digest, export or
 /// client names them.
-fn mirror_seam(n: i64, receiver: &str, slot: usize, b: &Binding, codec: &Codec<'_>, pb: &PbCodec<'_>) -> (String, String) {
+fn mirror_seam(n: i64, receiver: &str, slot: &str, b: &Binding, codec: &Codec<'_>, pb: &PbCodec<'_>) -> (String, String) {
     // the types are the program's, so they name the receiver as well as the exposure
     let t = format!("{n}_{receiver}");
     let pbc = PbCodec { surface: &b.surface, ..*pb };
