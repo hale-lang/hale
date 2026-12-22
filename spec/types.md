@@ -1423,7 +1423,7 @@ compiler injects, readable by name from any method body:
 | Name | Type | Meaning |
 |---|---|---|
 | `children` | `[ChildType]` | the accept'd-child collection (F.11); `self.children.count` / `.is_empty` summarize it |
-| `k_max` | `Float` | the F.1 displacement bound computed from `B` / `c` / `sigma` / `phi` |
+| `k_max` | `Float` | the F.16 budget quotient computed from `B` / `c` / `sigma` / `phi` |
 | `draining` | `Bool` | the F.27 drain flag, true once the locus is winding down |
 
 `self.<name>` resolves the synthetic member **before** any
@@ -1879,17 +1879,42 @@ bind the value to a local first.
 
 ## k_max as a typing rule
 
-Per F.1 / F.3: the compiler computes
-`k_max = B / [(1 - phi) * c + phi * sigma]` from the locus's
-declared params. This determines the maximum coordinatees an
-`accept()` can attach.
+A read of `self.k_max` or `g.k_max` on a locus has type `Float` (F.16).
+Code generation loads the current parameters on each read. It needs
+`B`, `c` and `sigma` with `Int` or `Float` representation and
+`phi` with `Float` representation.
+It converts integer inputs to `Float` and computes
+`B / ((1 - phi) * c + phi * sigma)`. Lowering refuses missing or
+incompatible parameters. The runtime does not implement the
+zero-denominator guard described in the original F.16 design.
+The field supplies a value. Neither the compiler nor the runtime
+automatically limits `accept` by that value or raises `KMaxExceeded`.
 
-If params are constants (compile-time-known), k_max is a
-compile-time integer. The compiler may reject `accept` call
-sites that statically exceed k_max. (For dynamic params, the
-runtime checks at each accept; exceeding k_max raises a
-typed `KMaxExceeded` failure handled by the parent's
-`on_failure`.)
+**Exact accounting.** For one snapshot, let `B` be the budget,
+`c` and `sigma` two costs in the same units, and `phi` a weight. Use
+nonnegative rational inputs with `0 ≤ phi ≤ 1` and strictly positive
+charge `d = (1 - phi) * c + phi * sigma`. For a whole count `n`,
+
+```text
+n * d ≤ B    if and only if    n ≤ floor(B / d).
+```
+
+At `B = 100`, `c = 10`, `sigma = 1`, `phi = 1/2`, the charge is
+`11/2`. Eighteen children cost 99 units and nineteen cost 104.5.
+Changing `phi` to zero lowers the limit to ten. The earlier count
+then exceeds the budget, so a parameter change requires a fresh check.
+
+[`HaleCore.Budget`](../lean/HaleCore/Language/Budget.lean) proves the rule and
+its sharp boundary in exact arithmetic. `limit?` returns no bound
+outside the stated domain. `checked_accounting` uses an existing
+`checkAlways` certificate for a linear count between zero and this
+limit. At every reachable state of that transition system the total
+cost fits if the count covers the charged children and each child's
+cost is at most `d`. The correspondence of that count to live children,
+the cost bound and the applicability of the snapshot are premises.
+This theorem supplies no rounding guarantee for the machine quotient,
+automatic projection from locus parameters, or empirical bound on how
+many children a given system can coordinate.
 
 ## bounded[T; N] — fixed-capacity collections in types
 
@@ -3900,7 +3925,6 @@ Where each typing rule lives in the compiler pipeline:
   signature, generic instantiation, projection-class
   constraints.
 - **Locus-shape checking**: contract compatibility (F.8 / F.14),
-  k_max bounds (F.1 / runtime-checked when dynamic),
   lifecycle method signatures.
 - **Region-lifetime checking** (compile-time): no escape from
   shorter-lived to longer-lived scope; no sibling references.
