@@ -1,0 +1,17 @@
+fn rebate(price: Int, limit: Int, units: Int, cutoff: Int) -> Int {
+    if price > limit {
+        if (units + price) * (units + price) + (units - price) * (units - price) > cutoff { return 17; }
+        return 11;
+    }
+    return 3;
+}
+
+fn invoice(total: Int, price: Int, limit: Int, units: Int, cutoff: Int) -> Int {
+    return total - rebate(price, limit, units, cutoff);
+}
+
+group rebates = { rebate };
+claims {
+    range: require ensures(all rebates, result >= 3 && result <= 17);
+}
+fn main() { println(invoice(101, 33, 25, 8, 76)); }

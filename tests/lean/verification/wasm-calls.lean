@@ -26,3 +26,23 @@ example : observe (image (caller 0 1)) = some (41,13) := by decide +kernel
 example : observe (image (caller 5 2)) = none := by decide +kernel
 -- A reachable memory access cannot certify a pure word.
 example : observe (image (caller 0 2) [0,32,0,41,3,0,11]) = none := by decide +kernel
+
+-- The callee exits two nested blocks when its first word is smaller.
+-- With a different branch depth it always returns the second word.
+-- Padding the index tests instruction boundaries in the skipped code.
+private def chooseWord (depth : Nat) : List Nat :=
+  [0,2,64,2,64,32,1,32,2,83,13,depth,11,32,130,0,33,1,11,32,1,11]
+
+private def chooseResult (depth x y : Nat) := do
+  let e ← branchValue (image (caller 0 2) (chooseWord depth)) [102] 3
+  e.eval [BitVec.ofNat 64 x,BitVec.ofNat 64 y,41]
+
+example : chooseResult 1 13 9 = some 32 := by decide +kernel
+example : chooseResult 1 11 17 = some 30 := by decide +kernel
+example : chooseResult 0 13 9 = some 28 := by decide +kernel
+-- The joined result cannot be used as a fixed execution trace.
+example : (internal (image (caller 0 2) (chooseWord 1)) [102] 3).isNone := by decide +kernel
+-- A load in just one arm precludes even a value proof.
+example : (branchValue (image (caller 0 2)
+  [0,2,64,32,1,32,2,83,13,0,32,0,41,3,0,33,1,11,32,1,11]) [102] 3).isNone :=
+  by decide +kernel
