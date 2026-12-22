@@ -93,7 +93,7 @@ fn record(sites: &state::Sites<'_>, l: &LocusDecl, t: &TypeExpr) -> Result<Vec<S
     Ok(fields.iter().map(|f| f.name.name.clone()).collect())
 }
 
-fn project(
+pub(in crate::proof) fn project(
     sites: &state::Sites<'_>,
     typed: &TypedBodies,
     (l, f): Decl<'_>,
@@ -194,6 +194,7 @@ fn project(
     };
     let mut frame = vec![];
     let mut scope = BTreeMap::new();
+    let mut offset = 0;
     let child = match receiver.as_ref() {
         Expr::KwSelf(_) if std::ptr::eq(l, owner) => None,
         Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
@@ -219,6 +220,7 @@ fn project(
                         {
                             return Err("the child declaration must match the selected method");
                         }
+                        offset = frame.len();
                         found = true;
                     } else if p.ty.as_ref().is_some_and(scalar) {
                         scope.insert(format!("self.{}", p.name.name), Term::Arg(frame.len()));
@@ -289,6 +291,7 @@ fn project(
     Ok(Adapter {
         target,
         child,
+        offset,
         frame,
         arguments,
         prepare: prepare.ok_or("missing call")?,

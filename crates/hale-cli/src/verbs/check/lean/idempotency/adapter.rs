@@ -9,7 +9,7 @@ use hale_model::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
-fn value(t: &Term, env: &[String]) -> String {
+pub(super) fn value(t: &Term, env: &[String]) -> String {
     let code = replay::refinement::word(t);
     let n = env.len();
     let slots = env.join(", ");

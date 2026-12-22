@@ -2164,6 +2164,39 @@ failure leaves dependent functional obligations open. Selection and
 effect reachability still use the resolved method identity.
 The projection from checked statements to symbolic updates is trusted.
 
+For a total method returning a flat record, `result.field` names one
+field of that record. A record with one field still requires the selector.
+A scalar return comparison does not coerce a record. A request record
+contributes its declared fields in order. The receiver fields of a
+direct child occupy the child's position in the parent. Receiver
+and request words are read from the same input in the comparison.
+
+An ordinary wrapper may make one resolved, non-looping direct call
+on itself or an owned child, including a seam after expansion. It may
+compute the request from arguments and framed fields and transform
+the returned word into an Int or a one-field record. The caller's
+other storage is preserved. The call requires explicit Int parameters
+and a total Int reply. An unmodeled call, a failure exit or an
+unresolved implementation keeps dependent comparisons open.
+
+For projected frame and call subjects, a postcondition asserts the
+existence of the actual invocation outcome and the condition on that
+outcome. The checker derives an arithmetic witness by substitution.
+The emitted proof applies `HaleIR.ReturnsStep` on the original frame or
+the immediate callee, then checks that witness. The `method_projections`
+inventory identifies each `method_behavior_<id>` root. Each composed
+root includes the immediate edge from the derived graph or, without
+derivation, the projected slice. Ingestion checks its immediate proof
+dependency before folding imports.
+
+The functional guarantee observes the result and specified state
+fields on one successful invocation. Effect restrictions, failure
+handling, repetition and linked correspondence require separate
+evidence. A shared postcondition alone gives no replacement rule.
+Extraction of the checked call, its frame and the typed expressions
+remains trusted. The kernel checks execution of the emitted frame,
+argument substitution, reply transformation and the observed result.
+
 A signed state machine admits closed non-exported loci with one to 64
 `Int` fields, closed defaults and constructor overrides, and ordinary
 unit methods composed of assignments to `self.field`. A single assignment

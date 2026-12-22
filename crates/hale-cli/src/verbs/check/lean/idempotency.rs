@@ -3,6 +3,7 @@
 //! applies it twice, so a bug in the discovery engine's substitution
 //! cannot make a false idempotence claim replay.
 mod adapter;
+pub(super) mod functional;
 use super::replay;
 use hale_model::{
     proof::{Method, Term},

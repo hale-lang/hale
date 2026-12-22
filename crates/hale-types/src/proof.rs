@@ -536,6 +536,13 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    /// Projected outcome variables follow the entry words and binders.
+    Invocation {
+        function: hale_model::FunctionId,
+        method: &'a hale_model::proof::Method,
+        inputs: usize,
+        post: Condition<usize>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -711,6 +718,12 @@ pub fn evaluate<'a>(
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
                 equivalence(name, inputs, actual, expected.clone())?;
+                if let Some(step) = subject::get(m, *member) {
+                    let (_, method) = step?;
+                    let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                        Term::Arg(inputs + method.fields.len()), expected.clone());
+                    evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                }
                 entries.push((f, actual));
             }
             // The group table in the package is in FunctionId order.
@@ -898,7 +911,8 @@ pub fn evaluate<'a>(
                 }
                 if let Some(step) = subject::get(m, *x) {
                     let (name, step) = step?;
-                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    let EntityRef::Function(id) = *x else { unreachable!() };
+                    evidence.push(subject::contract(name, id, step, &q.predicate)?);
                     continue;
                 }
                 let (name, b) = free(m, *x)?;

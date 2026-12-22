@@ -219,6 +219,23 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             enclosed += 1;
         }
     }
+    if let Some(projections) = m.get("method_projections") {
+        let mut checked = BTreeSet::new();
+        for row in projections.as_array().ok_or("invalid method projections")? {
+            let id = row["function"].as_u64().ok_or("missing function identity")?;
+            let root = theorem(row, "theorem")?;
+            if let Some(callee) = row.get("callee") {
+                let target = callee.as_u64().ok_or("invalid projected callee")?;
+                let source = if d["theorem"].is_null() { "slice" } else { "full" };
+                if !checked.contains(&target) || row["edge_source"] != source {
+                    return Err(format!("invalid projection dependency {id} -> {target}"));
+                }
+            }
+            if !checked.insert(id) || root != format!("method_behavior_{id}") || !roots.insert(root) {
+                return Err(format!("invalid method projection {id}"));
+            }
+        }
+    }
     // Method annotations have resolved function identities of their
     // own. Both a proof and a counterexample can supply a theorem root.
     // Neither belongs in the denominator of claims-block ordinals.
@@ -293,7 +310,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "idempotency":m["idempotency"],
+        "idempotency":m["idempotency"],"method_projections":m["method_projections"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
@@ -305,6 +322,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
 /// constants before walking dependencies or folding imported modules.
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    for row in m["method_projections"].as_array().into_iter().flatten() {
+        let name = theorem(row, "theorem")?;
+        let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
+        let expected = row.get("callee").map(|c| format!("method_behavior_{c}"));
+        let direct = proof.proof_uses.iter().filter(|dep| dep.strip_prefix("method_behavior_")
+            .is_some_and(|id| id.parse::<u64>().is_ok()));
+        if !direct.eq(expected.iter()) {
+            return Err(format!("direct callee mismatch for {name}"));
+        }
+    }
     let Some(methods) = m["idempotency"].as_array() else {
         return Ok(());
     };

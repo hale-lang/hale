@@ -8,7 +8,9 @@ use super::{
 use std::fmt::Write;
 
 pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) -> String {
-    let frame = &m.program;
+    let hale_model::proof::MethodSource::Frame(frame) = &m.program else {
+        unreachable!("call steps have their own projection");
+    };
     let n = frame.width;
     let state = ty(m.fields.len());
     let args = ty(m.arguments.len());

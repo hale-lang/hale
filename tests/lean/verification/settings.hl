@@ -64,12 +64,24 @@ locus Panel {
 }
 api Settings { rpc Panel::apply; }
 
+fn previous_level(present: Int, key: Int, value: Int, request: Int) -> Int {
+    return value;
+}
+group commits = { Panel::commit };
+group changes = { Panel::apply };
 group panels = { Panel };
 main locus Device {
     params { panel: Panel = Panel { }; }
     claims {
         no_removal: forbid reaches(panels, effects(deletes(Setting)));
         no_insert: forbid reaches(panels, effects(creates(Setting)));
+        prior: require refines(all commits, previous_level);
+        receipt: require ensures(all changes, result.previous == old(store.level));
+        stored: require ensures(all changes, store.key == 7 && store.present == 1);
+        value: require ensures(
+            all changes,
+            store.level == choose(change.level < 0, 0, change.level)
+        );
     }
     run() {
         let request = Change { level: 18 };

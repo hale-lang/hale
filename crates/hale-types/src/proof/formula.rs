@@ -87,6 +87,9 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
     Ok(match e {
         Expr::Ident(id) if id.name == "result" => Word::Arg(Reference::Result),
         Expr::Ident(id) => Word::Arg(Reference::Current(id.name.clone())),
+        Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::Ident(r) if r.name == "result") => {
+            Word::Arg(Reference::Reply(name.name.clone()))
+        }
         Expr::Field { .. } => Word::Arg(Reference::Current(record_field(e)?)),
         Expr::Literal(Literal::Int(k), _) => Word::Lit(*k),
         Expr::Unary {

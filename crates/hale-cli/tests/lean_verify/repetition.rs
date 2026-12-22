@@ -390,11 +390,15 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
     );
     assert_ne!(code, 0);
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "changed"], &dir);
-    assert_eq!(code, 0, "{out} {err}");
+    assert_ne!(code, 0, "{out} {err}");
     let m: Value =
         serde_json::from_slice(&fs::read(dir.join("changed/MANIFEST.json")).unwrap()).unwrap();
     assert_eq!(row(&m, "Register::install")["status"], "refuted");
-    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 5);
+    assert_eq!(m["not_emitted"][0]["ordinal"], 4);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["term_proofs"], serde_json::json!([2, 3, 5]));
+    assert_eq!(m["method_projections"].as_array().unwrap().len(), 3);
     for name in ["Panel::commit", "Panel::apply"] {
         assert_eq!(row(&m, name)["status"], "unresolved");
         assert!(row(&m, name)["theorem"].is_null());

@@ -1,0 +1,46 @@
+locus Cell {
+    params { saved: Int = 11; tag: Int = 0; }
+    fn exchange(z: Int) -> Int {
+        let before = self.saved;
+        self.saved = z;
+        self.tag = self.tag + 1;
+        return before;
+    }
+}
+type Request { amount: Int; offset: Int; }
+type Ticket { old_value: Int; }
+locus Station {
+    params { multiplier: Int = 2; slot: Cell = Cell { }; bias: Int = 7; }
+    fn adjust(n: Int) -> Int {
+        let t = n * self.multiplier + self.bias;
+        let prev = self.slot.exchange(t);
+        return prev + self.bias;
+    }
+    fn submit(input: Request) -> Ticket {
+        let res = self.adjust(input.amount + input.offset);
+        return Ticket { old_value: res - input.offset };
+    }
+}
+fn reference(m: Int, v: Int, tag: Int, bias: Int, input: Int) -> Int { return v + bias; }
+group changes = { Station::submit };
+group steps = { Station::adjust };
+claims {
+    prior: require refines(all steps, reference);
+    before: require ensures(all changes, result.old_value == old(slot.saved) + bias - input.offset);
+    after: require ensures(
+        all changes,
+        slot.saved == (input.amount + input.offset) * multiplier + bias
+    );
+    count: require ensures(all changes, slot.tag == old(slot.tag) + 1);
+    frame: require ensures(all changes, multiplier == old(multiplier) && bias == old(bias));
+}
+fn main() {
+    let s = Station { };
+    let req = Request { offset: 3, amount: 9 };
+    let a = s.submit(req);
+    let b = s.submit(req);
+    std::test::assert(
+        a.old_value == 15 && b.old_value == 35 && s.slot.saved == 31 && s.slot.tag == 2,
+        "projection",
+    );
+}

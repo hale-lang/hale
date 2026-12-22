@@ -117,10 +117,19 @@ pub struct Method {
     pub reply: Vec<Term>,
     /// Record layout, if the success reply is a record.
     pub reply_fields: Option<Vec<String>>,
-    /// Typed frame instructions and return expressions before substitution.
-    pub program: MethodProgram,
+    /// Original operation before substitution of values or call arguments.
+    pub program: MethodSource,
     /// First matching pre-write guard wins. Otherwise the update runs.
     pub rejections: Vec<Rejection>,
+}
+
+/// Checked implementation of one receiver operation.
+#[derive(Clone, Debug)]
+pub enum MethodSource {
+    /// A sequence of local assignments and explicit returns.
+    Frame(MethodProgram),
+    /// A call on this receiver or its child, including both adapters.
+    Call(Adapter),
 }
 
 /// A frame starts with fields and arguments, followed by fresh let slots.
@@ -152,6 +161,8 @@ pub struct Adapter {
     pub target: crate::FunctionId,
     /// None for a call on the same receiver.
     pub child: Option<String>,
+    /// Position of the child among the caller fields, zero for self.
+    pub offset: usize,
     /// Outer receiver fields preserved across the child update.
     pub frame: Vec<String>,
     /// Caller request paths in declaration order, after the frame slots.

@@ -25,6 +25,7 @@ pub(super) fn contract<'a>(
         Reference::Count(..) | Reference::Element(..) => {
             Err(Invalid("list observations require receiver state".into()))
         }
+        Reference::Reply(_) => Err(Invalid("requires a method returning a record".into())),
         Reference::Result => {
             fuel = fuel
                 .checked_sub(term.nodes())

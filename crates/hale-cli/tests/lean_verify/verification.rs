@@ -967,7 +967,8 @@ fn retry_exercises_the_repository_seam_and_preserves_independent_evidence() {
     );
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
-    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 6);
+    assert_eq!(m["term_proofs"], serde_json::json!([2, 3, 4, 5]));
     assert_eq!(m["derivation"]["runs"].as_array().unwrap().len(), 2);
     if lake().is_some() {
         let (code, out, err) = run(

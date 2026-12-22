@@ -11,6 +11,8 @@ pub enum Reference {
     Count(String, bool),
     /// Inline list, pre-state flag, signed index and fallback value.
     Element(String, bool, i64, i64),
+    /// A field of the successful record reply, selected by name.
+    Reply(String),
     Result,
 }
 
@@ -191,6 +193,7 @@ impl Display for Reference {
             Self::Count(name, true) => write!(f, "old({name}.count())"),
             Self::Element(name, false, i, k) => write!(f, "({name}.at({i}) or {k})"),
             Self::Element(name, true, i, k) => write!(f, "old({name}.at({i}) or {k})"),
+            Self::Reply(field) => write!(f, "result.{field}"),
             Self::Result => write!(f, "result"),
         }
     }

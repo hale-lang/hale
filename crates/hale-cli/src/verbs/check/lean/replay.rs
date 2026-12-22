@@ -51,6 +51,7 @@ pub(super) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod structural;
+mod invocation;
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -164,6 +165,12 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Invocation { function, method, inputs, post } => {
+                let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Structural(p) => {
                 let (goal, proof) = structural::statement(definitions, ordinal, p);
                 goals.push(goal);

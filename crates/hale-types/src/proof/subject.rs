@@ -1,11 +1,12 @@
 //! Method contracts and functional comparison use the same complete
 //! method steps as the retry checker. No claim is a premise of another.
-use super::{decide, method, Evidence, Refusal};
+use super::{decide, Evidence, Refusal};
 use hale_model::{
     proof::{Compare, Condition, Formula, Method, Predicate, Reference, Term},
     ApplicationModel, EntityRef, FunctionId, FunctionKind,
 };
-use hale_syntax::ast::{LocusMember, NodeId, PrimType, Program, TopDecl, TypeExpr};
+use hale_syntax::ast::{LocusMember, NodeId, Program, TopDecl};
+mod compose;
 use std::collections::BTreeSet;
 use Refusal::{Invalid, Missing};
 
@@ -15,6 +16,7 @@ use Refusal::{Invalid, Missing};
 pub(crate) fn derive<'a>(
     programs: &[&'a Program],
     renames: &'a [(Vec<String>, String)],
+    typed: &crate::typed_bodies::TypedBodies,
     m: &mut ApplicationModel,
     function: impl Fn(NodeId) -> Option<FunctionId>,
 ) {
@@ -32,15 +34,18 @@ pub(crate) fn derive<'a>(
     if selected.is_empty() {
         return;
     }
-    let mut sites = None;
+    let sites = super::state::Sites::collect(programs, renames);
     let facts = &mut m.analyses.proof_bodies;
+    let mut decls = std::collections::BTreeMap::new();
     for decl in programs.iter().flat_map(|p| &p.items) {
         let TopDecl::Locus(l) = decl else { continue };
         for member in &l.members {
             let LocusMember::Fn(f) = member else { continue };
-            let Some(id) = function(f.id).filter(|i| selected.contains(i)) else {
+            let Some(id) = function(f.id) else { continue };
+            decls.insert(id, (l, f));
+            if !selected.contains(&id) {
                 continue;
-            };
+            }
             if f.ret.is_none() && f.fallible.is_none() {
                 if let Some(Ok(state)) = facts.states.get(&l.name.name) {
                     if let Some(index) = state.updates.iter().position(|w| w.method == f.name.name)
@@ -52,19 +57,9 @@ pub(crate) fn derive<'a>(
                     }
                 }
             }
-            if f.fallible.is_some()
-                || !matches!(&f.ret, None | Some(TypeExpr::Primitive(PrimType::Int, _)))
-            {
-                facts
-                    .subjects
-                    .insert(id, Err("needs a total method returning Int or unit"));
-            } else if !facts.methods.contains_key(&id) {
-                let sites =
-                    sites.get_or_insert_with(|| super::state::Sites::collect(programs, renames));
-                facts.subjects.insert(id, method::project(sites, l, f));
-            }
         }
     }
+    compose::derive(&sites, typed, &decls, &m.relations.calls, &selected, facts);
 }
 
 pub(super) fn get(
@@ -91,6 +86,11 @@ pub(super) fn get(
 }
 
 pub(super) fn reply<'a>(name: &str, step: &'a Method) -> Result<&'a Term, Refusal> {
+    if step.reply_fields.is_some() {
+        return Err(Invalid(format!(
+            "select a named field of the reply of `{name}`"
+        )));
+    }
     let [word] = step.reply.as_slice() else {
         return Err(Invalid(format!("`{name}` has no signed reply")));
     };
@@ -99,7 +99,8 @@ pub(super) fn reply<'a>(name: &str, step: &'a Method) -> Result<&'a Term, Refusa
 
 pub(super) fn contract<'a>(
     name: &str,
-    m: &Method,
+    function: FunctionId,
+    m: &'a Method,
     predicate: &Predicate,
 ) -> Result<Evidence<'a>, Refusal> {
     let d = m.fields.len();
@@ -112,18 +113,40 @@ pub(super) fn contract<'a>(
     };
     let mut names = BTreeSet::from(["result"]);
     for s in m.fields.iter().chain(&m.arguments) {
-        if !names.insert(s.as_str()) {
+        if s.starts_with("result.") || !names.insert(s.as_str()) {
             return Err(Invalid(format!("shadowed method binding `{s}`")));
         }
     }
+    let checked = |inputs: usize, post: Condition<usize>| {
+        let mut fuel = 16384usize;
+        let outputs: Vec<_> = m.after.iter().chain(&m.reply).collect();
+        let goal = post.bind(&mut |i| {
+            if *i < inputs {
+                return Ok(Term::Arg(*i));
+            }
+            let value = outputs[i - inputs];
+            fuel = fuel
+                .checked_sub(value.nodes())
+                .ok_or_else(|| Missing("expanded method contract exceeds budget".into()))?;
+            Ok::<_, Refusal>(value.clone())
+        })?;
+        decide::check(name, inputs, goal)?;
+        Ok(Evidence::Invocation {
+            function,
+            method: m,
+            inputs,
+            post,
+        })
+    };
     if let Predicate::Ensures(x, k) = predicate {
         let arg = lookup(x).ok_or_else(|| Invalid(format!("unknown method argument `{x}`")))?;
+        reply(name, m)?;
         let goal = Condition::Compare(
             Compare::Eq,
-            reply(name, m)?.clone(),
+            Term::Arg(arity + d),
             Term::Mul(arg.into(), Term::Lit(*k).into()),
         );
-        return decide::check(name, arity, goal);
+        return checked(arity, goal);
     }
     let Predicate::Contract(Formula { binders, body }) = predicate else {
         return Err(Missing("unsupported method property".into()));
@@ -131,19 +154,34 @@ pub(super) fn contract<'a>(
     if binders.iter().any(|b| !names.insert(b.as_str())) {
         return Err(Invalid("shadowed method contract binder".into()));
     }
-    let mut remaining = 16384usize;
+    let inputs = arity + binders.len();
     let goal = body.bind(&mut |r| {
         let arg = match r {
             Reference::Count(..) | Reference::Element(..) => {
                 return Err(Missing("needs projected inline list storage".into()))
             }
-            Reference::Result => reply(name, m)?.clone(),
+            Reference::Reply(field) => {
+                let Some(i) = m
+                    .reply_fields
+                    .as_ref()
+                    .and_then(|names| names.iter().position(|s| s == field))
+                else {
+                    return Err(Invalid(format!(
+                        "unknown reply field `{field}` on `{name}`"
+                    )));
+                };
+                Term::Arg(inputs + d + i)
+            }
+            Reference::Result => {
+                reply(name, m)?;
+                Term::Arg(inputs + d)
+            }
             Reference::Current(s) | Reference::Old(s) => {
                 if let Some(i) = m.fields.iter().position(|x| x == s) {
                     if matches!(r, Reference::Old(_)) {
                         Term::Arg(i)
                     } else {
-                        m.after[i].clone()
+                        Term::Arg(inputs + i)
                     }
                 } else if let Some(arg) = lookup(s) {
                     arg
@@ -158,10 +196,7 @@ pub(super) fn contract<'a>(
                 }
             }
         };
-        remaining = remaining
-            .checked_sub(arg.nodes())
-            .ok_or_else(|| Missing("expanded method contract exceeds budget".into()))?;
         Ok(arg)
     })?;
-    decide::check(name, arity + binders.len(), goal)
+    checked(inputs, goal)
 }

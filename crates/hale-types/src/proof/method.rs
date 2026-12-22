@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 /// Evaluate a term in the current symbolic snapshot. A saved local
 /// keeps the value at its definition even across subsequent writes.
-fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
+pub(super) fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
     let mut charge = |n| {
         *fuel = fuel
             .checked_sub(n)
@@ -170,7 +170,7 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
         after: slots,
         reply,
         reply_fields,
-        program,
+        program: hale_model::proof::MethodSource::Frame(program),
         rejections,
     })
 }
