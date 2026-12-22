@@ -2,7 +2,7 @@
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
-use hale_types::proof::structural::{Derivation, Lemma, Proof};
+use hale_types::proof::structural::{BitLaw, Derivation, Lemma, Prefix, Proof};
 use std::{collections::BTreeSet, fmt::Write};
 
 mod execution;
@@ -123,26 +123,9 @@ end {ns}"
     writeln!(out, "theorem {} : {goal} := {proof}", c.theorem(ordinal)).unwrap();
 }
 
-fn induction(
-    out: &mut String,
-    i: &str,
-    family: usize,
-    lemma: &Lemma,
-    stage: &str,
-    defs: &str,
-    guards: &str,
-) -> String {
+fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
     let mut rules = Vec::new();
-    let mut branches_checked = String::new();
-    for (k, law) in lemma.guarded.iter().enumerate() {
-        let name = format!("guarded_{i}_{k}");
-        guarded::emit(out, &name, law);
-        // Match the entire residual equation, before rewriting any of
-        // its subexpressions. An induction may have several cases.
-        let args = " _".repeat(law.slots.len());
-        write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
-    }
-    for (k, law) in lemma.bits.iter().enumerate() {
+    for (k, law) in laws.iter().enumerate() {
         let width = law.inputs;
         let name = format!("route_{i}_{k}");
         let args: Vec<_> = (0..width).map(|j| format!("x{j}")).collect();
@@ -180,7 +163,7 @@ fn induction(
     // First expose the case equations. Then try the whole word
     // before its children. A route for a payload may otherwise
     // rewrite part of the guard before the guard's own rule fires.
-    let route = if rules.is_empty() {
+    if rules.is_empty() {
         String::new()
     } else {
         // The generic mask of x also matches a mask of a shift.
@@ -196,8 +179,75 @@ fn induction(
             write!(passes, "\n  all_goals try simp only [{first}, {guards}, *]").unwrap();
         }
         format!("{passes}\n  all_goals try rfl")
-    };
+    }
+}
 
+// The equations compiler checks exhaustive coverage of all shorter
+// endings and structural decrease of the recursive theorem. Keep word
+// rewrite rules local to the prefix whose payloads they relate.
+fn prefixes(
+    out: &mut String,
+    i: usize,
+    reference: usize,
+    family: usize,
+    cases: &[Prefix],
+    defs: &str,
+    guards: &str,
+) {
+    let mut arms = String::new();
+    for (k, case) in cases.iter().enumerate() {
+        let id = format!("prefix_{i}_{k}");
+        let route = routes(out, &id, &case.laws, guards);
+        let mut binders = String::new();
+        let mut args = String::new();
+        for (j, t) in case.fields.iter().enumerate() {
+            let j = j + 1;
+            write!(binders, " (x{j} : {})", sort(*t)).unwrap();
+            write!(args, " x{j}").unwrap();
+        }
+        let mut prepare = String::new();
+        if let Some(j) = case.tail {
+            write!(binders, " (ih : f{i} x{j} = f{reference} x{j})").unwrap();
+            write!(args, " (induction_{i} x{j})").unwrap();
+            prepare = format!("\n  try simp only [{defs}] at ih");
+        }
+        let pat = term(&case.input);
+        writeln!(
+            out,
+            "theorem {id}{binders} : f{i} {pat} = f{reference} {pat} := by{prepare}
+  simp only [{defs}, *] <;> try rfl{route}"
+        )
+        .unwrap();
+        writeln!(arms, "  | {pat} => exact {id}{args}").unwrap();
+    }
+    writeln!(
+        out,
+        "theorem induction_{i} (x0 : D{family}) : f{i} x0 = f{reference} x0 := by
+  match x0 with
+{arms}termination_by structural x0"
+    )
+    .unwrap();
+}
+
+fn induction(
+    out: &mut String,
+    i: &str,
+    family: usize,
+    lemma: &Lemma,
+    stage: &str,
+    defs: &str,
+    guards: &str,
+) -> String {
+    let mut branches_checked = String::new();
+    for (k, law) in lemma.guarded.iter().enumerate() {
+        let name = format!("guarded_{i}_{k}");
+        guarded::emit(out, &name, law);
+        // Match the entire residual equation, before rewriting any of
+        // its subexpressions. An induction may have several cases.
+        let args = " _".repeat(law.slots.len());
+        write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
+    }
+    let route = routes(out, i, &lemma.bits, guards);
     let vars = lemma
         .params
         .iter()
@@ -414,6 +464,10 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             induction(out, name, data, l, &stage, &defs, guards)
         };
         let evidence = match derivation {
+            Derivation::Prefixes(cases) => {
+                prefixes(out, *i, reference, family, cases, &defs, guards);
+                format!("exact induction_{i} x0")
+            }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")

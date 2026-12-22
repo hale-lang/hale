@@ -436,6 +436,7 @@ fn tuples(
 }
 
 mod chain;
+mod prefix;
 
 pub(super) fn discover(
     ir: &Program,
@@ -452,6 +453,7 @@ pub(super) fn discover(
         Ok(l) => Ok(Derivation::Direct(l)),
         Err(why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
+            .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
             .ok_or(why),
     }
 }

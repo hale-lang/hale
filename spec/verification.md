@@ -2161,6 +2161,18 @@ by the end marker. Its proof needs to exclude the length, reserved
 and truncated outcomes on the writer's image. The bounded reader
 comparison covers all tapes independently of this round trip.
 
+**Induction over groups of constructors.** A unary function over a
+family with one recursive constructor and one or more terminal
+constructors may require a longer induction step. Discovery tries
+successive prefix lengths up to 16 with at most 32 cases in all.
+At each length it checks every shorter ending, including the empty
+prefix. Only the full prefix may use the equation on its remaining
+tail. Every payload position has its own binder. The replay package
+includes a lemma for each pattern and a structurally recursive
+comparison theorem. Lean checks coverage and strict descent. Failure
+to find a step leaves the claim open unless there is an actual
+counterexample. These limits never restrict the input sequence.
+
 **Composition of pure calls.** When the implementation
 and specification take the same intermediate input `p(x)` and pass
 the remaining arguments unchanged, the compiler first tries induction

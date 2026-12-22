@@ -17,6 +17,12 @@ fn show(xs: Output) {
         _ -> println(256 + status(xs)),
     }
 }
+fn outputBytes(xs: Octets) {
+    match xs.node {
+        Item::End -> println(-1),
+        Item::More(x, rest) -> { println(x); outputBytes(rest); },
+    }
+}
 fn checkBlock(xs: Octets, n: Int) {
     show(scalar(xs, n));
     show(decode(xs, n));
@@ -62,6 +68,13 @@ def vectors():
     yield bytes([0]), 0, b"", 2
 
 
+def octets(data):
+    xs = "Octets { }"
+    for b in reversed(data):
+        xs = f"put({b}, {xs})"
+    return xs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", type=Path, default=ROOT / "target/release/hale")
@@ -69,11 +82,15 @@ def main():
     calls = []
     expected = []
     for block, room, prefix, status in vectors():
-        data = "Octets { }"
-        for b in reversed(block):
-            data = f"put({b}, {data})"
-        calls.append(f"    checkBlock({data}, {room});")
+        calls.append(f"    checkBlock({octets(block)}, {room});")
         expected.extend([*prefix, 256 + status] * 2)
+    num_reads = len(calls)
+    calls.append("    println(-1);")
+    # Zero through seven nine-bit symbols exercise every possible
+    # amount of terminal padding in the literal writer.
+    messages = [b"", b"hello", bytes(range(13))]
+    messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
+    calls.extend(f"    outputBytes(encode({octets(m)}));" for m in messages)
     source, _ = SOURCE.read_text().rsplit("fn main()", 1)
     with tempfile.TemporaryDirectory() as path:
         (Path(path) / "main.hl").write_text(
@@ -82,12 +99,21 @@ def main():
                        cwd=path, check=True)
         for target, command in [("native", [hale, "run", "main.hl"]), ("wasm", ["node", "main.mjs"])]:
             result = subprocess.check_output(command, cwd=path, text=True)
-            actual = list(map(int, result.split()))
+            reads, *writes = result.strip().split("-1")
+            actual = list(map(int, reads.split()))
             if actual != expected:
                 n = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
                          min(len(actual), len(expected)))
                 raise ValueError(f"{target} at word {n} got {actual[n:n+5]}, expected {expected[n:n+5]}")
-            print(target, len(calls), "cases passed for both readers")
+            if len(writes) != len(messages) + 1 or writes[-1].strip():
+                raise ValueError(f"{target} emitted an unexpected number of blocks")
+            for text, message in zip(writes, messages):
+                block = bytes(map(int, text.split()))
+                decoder = zlib.decompressobj(-15)
+                if (not block or block[0] & 7 != 3 or decoder.decompress(block) != message
+                        or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail):
+                    raise ValueError(f"{target} emitted an invalid block for {message!r}")
+            print(target, num_reads, "cases passed for both readers and", len(messages), "writes")
 
 
 if __name__ == "__main__":

@@ -244,6 +244,47 @@ fn finite_word_laws_rewrite_whole_recursive_payloads() {
 }
 
 #[test]
+fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
+    let dir = scratch("triples");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/triples.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert_eq!(proof.matches("theorem prefix_").count(), 4);
+    assert!(proof.contains("termination_by structural x0"));
+    if let Some(lake) = lake() {
+        // Retain the individual prefix lemmas but forget the two-item
+        // ending. The kernel must not accept a partial case split.
+        let arm = proof
+            .lines()
+            .filter(|l| l.contains("=> exact prefix_"))
+            .nth(2)
+            .unwrap();
+        fs::write(dir.join("Partial.lean"), proof.replace(arm, "")).unwrap();
+        let out = Command::new(lake)
+            .args(["env", "lean", "../Partial.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !out.status.success() && log.to_lowercase().contains("missing cases"),
+            "{log}"
+        );
+    }
+    for (old, new, status) in [
+        ("push(x >> 10", "push(x >> 9", "violated"),
+        ("p | 31744", "p | 30720", "violated"),
+        ("p | 32736", "p | 31744", "violated"),
+        ("send(rest, 0, 0)", "send(rest, 1, 0)", "uncertified"),
+        ("% 3", "% 2", "violated"),
+    ] {
+        let bad = src.replace(old, new);
+        assert_ne!(src, bad);
+        refuse(&dir, &bad, status, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let dir = scratch("fixed-block");
     let source = fs::read_to_string(repo().join("tests/lean/verification/fixed_block.hl")).unwrap();
@@ -251,6 +292,9 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert!(proof.contains("theorem induction_input_"));
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem c_0_capacity"));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem c_2_projection"));
+    assert_eq!(proof.matches("theorem prefix_").count(), 9);
     let inventory = || -> serde_json::Value {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
     };
@@ -290,8 +334,28 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     ] {
         let bad = source.replacen(from, to, 1);
         assert_ne!(source, bad);
-        refuse(&dir, &bad, verdict, &[]);
+        refuse(&dir, &bad, verdict, &[1, 2]);
         assert!(inventory().get("sequence_bounds").is_none());
+    }
+    for (a, b, verdict, kept) in [
+        (
+            "p | ((x & 1) << 7)",
+            "p | ((x & 1) << 6)",
+            "violated",
+            vec![0],
+        ),
+        (
+            "else { put(p, Octets { node: Item::End }) }",
+            "else { Octets { node: Item::End } }",
+            "violated",
+            vec![0, 1],
+        ),
+        ("(n + 1) & 7", "(n + 1) & 3", "uncertified", vec![0, 1]),
+    ] {
+        let bad = source.replace(a, b);
+        assert_ne!(bad, source);
+        refuse(&dir, &bad, verdict, &kept);
+        assert_eq!(inventory()["sequence_bounds"][0]["ordinal"], 0);
     }
     // Equal readers with a shared missing decrement have no bound.
     let bad = source.replace("room - 1", "room");

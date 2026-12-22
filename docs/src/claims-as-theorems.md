@@ -363,10 +363,25 @@ invalid headers, reserved codes and unavailable history. The capacity
 root concerns returned bytes. It gives no bound on the temporary
 action sequence, memory use or stack depth.
 
+The example also writes a final block of literal codes. Two more
+claims check the packing operations independently. Unpacking a sequence
+of octets and packing it again recovers every low byte. Packing an
+arbitrary bit sequence and reading it back recovers each low bit plus
+exactly the zero padding needed to reach the next byte boundary. To
+check the second claim, the compiler discovers a step of eight cells.
+It proves every earlier ending and then the step with an arbitrary
+remaining tape.
+
+`tests/lean/verification/triples.hl` uses the same induction for a
+logger that sends three readings per packet. Each is five bits wide,
+and the idle value 31 fills missing slots. Omitting even one early
+ending makes the generated case split incomplete.
+
 The shared parser has an execution projection. Changing it in both
 readers can preserve their agreement. The script checks the wire format
 separately against host zlib, including truncated prefixes and reserved
-symbols, on native and Wasm. Those tests cannot prove conformance to
+symbols, on native and Wasm. It also asks zlib to decompress Hale's
+output for every possible padding length. Those tests cannot prove conformance to
 the standard. Multiple blocks, dynamic code trees, the zlib wrapper
 and trailing data after the marker are outside this example.
 

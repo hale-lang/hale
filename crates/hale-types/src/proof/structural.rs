@@ -58,6 +58,7 @@ pub struct Lemma {
 #[derive(Debug)]
 pub enum Derivation {
     Direct(Lemma),
+    Prefixes(Vec<Prefix>),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
     Precompose {
@@ -73,8 +74,19 @@ impl Derivation {
         match self {
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
+            Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
         }
     }
+}
+
+/// One constructor pattern in a complete recursive case split.
+/// Only the final case can assume the equation on a strict tail.
+#[derive(Debug)]
+pub struct Prefix {
+    pub input: Value,
+    pub fields: Vec<Sort>,
+    pub tail: Option<usize>,
+    pub laws: Vec<BitLaw>,
 }
 
 /// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)

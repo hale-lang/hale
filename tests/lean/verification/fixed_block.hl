@@ -210,6 +210,82 @@ claims {
     bounded: require refines(all readers, scalar);
 }
 
+// Serialize low bits into octets in arrival order. Unused bits in
+// the final cell are zero. No empty cell follows an exact boundary.
+fn place(n: Int, x: Int) -> Int {
+    return if n == 0 { x } else { if n == 1 { x << 1 }
+        else { if n == 2 { x << 2 } else { if n == 3 { x << 3 }
+            else { if n == 4 { x << 4 } else { if n == 5 { x << 5 }
+                else { if n == 6 { x << 6 } else { x << 7 } } } } } } };
+}
+fn pack(xs: Tape, n: Int, p: Int) -> Octets {
+    return match xs.node {
+        Bit::End -> if n == 0 { Octets { node: Item::End } }
+        else { put(p, Octets { node: Item::End }) },
+        Bit::Next(x, t) -> if n == 7 {
+            put(p | ((x & 1) << 7), pack(t, 0, 0))
+        } else { pack(t, n + 1, p | place(n, x & 1)) },
+    };
+}
+fn rebuild(xs: Octets) -> Octets { return pack(bits(xs), 0, 0); }
+fn octets(xs: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> put(x & 255, octets(t)),
+    };
+}
+fn seven(x: Int, t: Tape) -> Tape {
+    return bit(x >> 6, bit(x >> 5, bit(x >> 4, bit(x >> 3,
+        bit(x >> 2, bit(x >> 1, bit(x, t)))))));
+}
+fn eight(x: Int, t: Tape) -> Tape { return bit(x >> 7, seven(x, t)); }
+fn nine(x: Int, t: Tape) -> Tape { return bit(x >> 8, eight(x, t)); }
+fn literals(xs: Octets) -> Tape {
+    return match xs.node {
+        Item::End -> seven(0, Tape { node: Bit::End }),
+        Item::More(b, t) -> if (b & 255) < 144 {
+            eight((b & 255) + 48, literals(t))
+        } else { nine((b & 255) + 256, literals(t)) },
+    };
+}
+fn encode(xs: Octets) -> Octets { return pack(literals(xs), 3, 3); }
+
+group wires = { rebuild };
+claims {
+    packing: require refines(all wires, octets);
+}
+
+fn zeros(n: Int) -> Tape {
+    return if n == 0 { Tape { node: Bit::End } }
+    else {
+        if n == 1 {
+            bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))))))
+        }
+        else { if n == 2 { bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))))) }
+            else { if n == 3 { bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End }))))) }
+                else { if n == 4 { bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))) }
+                    else { if n == 5 { bit(0, bit(0, bit(0, Tape { node: Bit::End }))) }
+                        else {
+                            if n == 6 {
+                                bit(0, bit(0, Tape { node: Bit::End }))
+                            } else {
+                                bit(0, Tape { node: Bit::End })
+                            }
+                        } } } } } };
+}
+fn aligned(xs: Tape, n: Int) -> Tape {
+    return match xs.node {
+        Bit::End -> zeros(n),
+        Bit::Next(x, t) -> bit(x, aligned(t, (n + 1) & 7)),
+    };
+}
+fn padded(xs: Tape) -> Tape { return aligned(xs, 0); }
+fn unpacked(xs: Tape) -> Tape { return bits(pack(xs, 0, 0)); }
+group octetReaders = { unpacked };
+claims {
+    padding: require refines(all octetReaders, padded);
+}
+
 fn status(xs: Output) -> Int {
     return match xs.node {
         ResultCode::End -> 0,
@@ -229,6 +305,10 @@ fn totalBytes(xs: Output) -> Int {
 }
 fn main() {
     let end = Octets { };
+    let payload = put(143, put(144, put(255, put(0, end))));
+    let recovered = decode(encode(payload), 4);
+    std::test::assert(totalBytes(recovered) == 542, "two code widths");
+    std::test::assert(status(recovered) == 0, "trailing padding");
     let overlap = put(115, put(116, put(4, put(1, put(0, end)))));
     let s = decode(overlap, 6);
     std::test::assert(totalBytes(s) == 390, "overlapping copy");
