@@ -681,6 +681,76 @@ fn signed_record_paths_cover_all_constructors_and_writes() {
 }
 
 #[test]
+fn child_updates_support_inference_across_an_expanded_seam() {
+    let dir = scratch("child-induction");
+    let source = r#"locus Meter {
+    params { peak: Int = 0; }
+    fn feed(value: Int) {
+        if self.peak < value { self.peak = value; }
+    }
+}
+locus Gauge {
+    params { observed: Int = 0; probe: Meter = Meter { }; }
+    seam forward(value: Int) { value -> self.probe.feed; }
+    fn record(value: Int) {
+        self.forward(value);
+        self.observed = self.probe.peak;
+    }
+}
+group gauges = { Gauge };
+main locus Console {
+    params { gauge: Gauge = Gauge { }; }
+    claims {
+        ordered: require invariant(all gauges, observed <= probe.peak);
+        warm: require invariant(all gauges, observed >= 0);
+        growing: require preserves(all gauges, probe.peak >= old(probe.peak));
+    }
+    run() {
+        self.gauge.record(8);
+        self.gauge.record(3);
+        std::test::assert(self.gauge.observed == 8, "monotone");
+    }
+}
+fn main() { Console { }; }
+"#;
+    let verify = |src: &str, expected| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
+        assert_eq!(code, expected, "{out}\n{err}");
+        (manifest(&dir), err)
+    };
+    let (m, _) = verify(source, 0);
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 3);
+    let state = m["saturation"]["states"].as_array().unwrap().iter()
+        .find(|s| s["locus"] == "Gauge").unwrap();
+    assert_eq!(state["fixed_point"], true);
+    assert_eq!(state["writes"], 2);
+    assert_eq!(state["commits"], 2);
+    assert!(state["inferred"].as_array().unwrap().iter().any(|p| p == "(observed <= probe.peak)"));
+    assert_eq!(m["saturation"]["strengthened"][0]["ordinal"], 1);
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    // Even a child method absent from the parent's call sites must
+    // preserve the invariant. The lower bound survives independently.
+    let reset = source.replace("fn feed(", "fn clear() { self.peak = 0; } fn feed(");
+    let (m, err) = verify(&reset, 1);
+    assert!(err.contains("Gauge.probe.clear"), "{err}");
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 1);
+    assert_eq!(m["theorems"][0]["name"], "warm");
+    assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    let wrong = source.replace("Gauge = Gauge { }", "Gauge = Gauge { probe: Meter { peak: -1 } }");
+    let (m, err) = verify(&wrong, 1);
+    assert!(err.contains("Gauge initialization"), "{err}");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["theorems"][0]["name"], "growing");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn initialized_state_and_every_write_have_distinct_obligations() {
     let dir = fixture("state.hl", "state");
     let src = dir.join("main.hl");
