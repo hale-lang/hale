@@ -430,6 +430,13 @@ fn an_address_is_followed_to_its_exposures() {
     );
     let ds = diags_for(&through);
     assert_eq!(ds.iter().filter(|m| m.contains("`Asker.at` is an address")).count(), 2, "{ds:?}");
+    // (#2581 review) nor through a local handle to the locus
+    let local = src.replace("run() { let r = Asker { at: self.pick() }; }", "").replace(
+        "a: Asker = Asker { at: self.api };\n            }",
+        "a: Asker = Asker { at: self.api };\n            }\n            run() { let f = Asker { at: self.api }; f.at = std::api::Address { name: \"stored\" }; }",
+    );
+    let ds = diags_for(&local);
+    assert!(ds.iter().any(|m| m.contains("`Asker.at` is an address")), "a local handle: {ds:?}");
     // (#2581 review) a type of the program's own called `Address` is no address
     let own = "type Address { unit: Int; }\nmain locus App {\n    params { home: Address = Address { unit: 1 }; }\n    run() { self.home = Address { unit: 2 }; }\n}\nfn main() { App { }; }\n";
     let ds = diags_for(own);

@@ -311,22 +311,55 @@ pub fn address_laws(bundle: &Bundle<'_>) -> Vec<Diag> {
         for d in &p.items {
             let TopDecl::Locus(l) = d else { continue };
             let mut written: Vec<(String, String, Span)> = Vec::new();
+            // a local handle to a locus, by its `let` (its type, or the
+            // literal it is bound to) or a fn's parameter, so a write
+            // through it is read as a write through `self` is
+            let ty_of = |te: &hale_syntax::ast::TypeExpr| match te {
+                hale_syntax::ast::TypeExpr::Named { path, .. } => {
+                    Some(path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"))
+                }
+                _ => None,
+            };
+            let mut locals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for m in &l.members {
+                if let LocusMember::Fn(f) = m {
+                    for p in &f.params {
+                        if let Some(t) = ty_of(&p.ty) {
+                            locals.entry(p.name.name.clone()).or_default().insert(t);
+                        }
+                    }
+                }
+            }
             crate::listener_window::for_each_expression_root(std::slice::from_ref(d), &mut |root| {
                 let mut look = |v: crate::listener_window::Visited<'_>| {
-                    let crate::listener_window::Visited::Stmt(hale_syntax::ast::Stmt::Assign { target, .. }) = v else { return };
-                    if target.head.name != "self" {
+                    if let crate::listener_window::Visited::Stmt(hale_syntax::ast::Stmt::Let { name, ty, value, .. }) = v {
+                        let t = ty.as_ref().and_then(|t| ty_of(t)).or_else(|| match value {
+                            Expr::Struct { path, .. } => Some(path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")),
+                            _ => None,
+                        });
+                        if let Some(t) = t {
+                            locals.entry(name.name.clone()).or_default().insert(t);
+                        }
                         return;
                     }
+                    let crate::listener_window::Visited::Stmt(hale_syntax::ast::Stmt::Assign { target, .. }) = v else { return };
+                    let owners: Vec<String> = if target.head.name == "self" {
+                        vec![l.name.name.clone()]
+                    } else {
+                        locals.get(&target.head.name).map(|ts| ts.iter().cloned().collect()).unwrap_or_default()
+                    };
+                    for start in owners {
                     // each step's owner, from the locus that writes
-                    let mut owner = l.name.name.clone();
+                    let mut owner = start;
                     for seg in &target.tail {
-                        let hale_syntax::ast::LValueSeg::Field(f) = seg else { return };
-                        let Some((ty, address)) = params.get(&owner).and_then(|ps| ps.get(&f.name)) else { return };
+                        let hale_syntax::ast::LValueSeg::Field(f) = seg else { break };
+                        let Some((ty, address)) = params.get(&owner).and_then(|ps| ps.get(&f.name)) else { break };
                         if *address {
                             written.push((owner.clone(), f.name.clone(), target.span));
-                            return;
+                            break;
                         }
                         owner = ty.clone();
+                    }
                     }
                 };
                 match root {
