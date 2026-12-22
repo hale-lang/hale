@@ -431,7 +431,14 @@ pub(super) fn emit(
     {
         return Ok(None);
     }
-    let limit = if !wasm { NATIVE_LIMIT } else { super::LIMIT };
+    let limit = if !wasm {
+        NATIVE_LIMIT
+    } else if !sessions.is_empty() {
+        // Keyed delivery links the bus runtime into the module.
+        64 * 1024
+    } else {
+        super::LIMIT
+    };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))

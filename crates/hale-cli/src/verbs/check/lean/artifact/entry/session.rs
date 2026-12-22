@@ -3,6 +3,8 @@
 //! the wrapper's instructions and holds every path to the handler's
 //! rules: the guard, the payload, the route, the dispatch call and the
 //! ledger commit.
+#[path = "wasm_session.rs"]
+mod wasm;
 use super::*;
 use hale_types::proof::{evaluate, Evidence};
 
@@ -18,12 +20,13 @@ pub(super) struct Law {
     subject: String,
 }
 
-/// Linux x86-64 and macOS ARM64 have an interpreter for the wrapper.
-/// Wasm32 has none yet, and there the claim keeps its model theorem.
+/// Targets with an instruction reader for keyed handler wrappers.
 fn interpreted(target: TargetSpec) -> bool {
     matches!(
         (target.arch, target.os),
-        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+        (TargetArch::X86_64, TargetOs::Linux)
+            | (TargetArch::Aarch64, TargetOs::MacOs)
+            | (TargetArch::Wasm32, _)
     )
 }
 
@@ -109,6 +112,10 @@ pub(super) fn emit(
         return Ok(());
     }
     readers(text);
+    if target.arch == TargetArch::Wasm32 {
+        wasm::emit(laws, text, entries, bindings);
+        return Ok(());
+    }
     const DISPATCH: &str = "lotus_bus_dispatch_keyed_fallible_flat";
     const PANIC: &str = "lotus_root_panic";
     // What else the wrapper may call. The check resolves each call to

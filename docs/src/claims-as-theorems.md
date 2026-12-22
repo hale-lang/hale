@@ -588,8 +588,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 and macOS ARM64 you can check the same claim against
-the linked file.
+On Linux x86-64, macOS ARM64 and Wasm32 you can check the same claim
+against the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -599,8 +599,15 @@ registers hold at entry and whatever each load and call returns. The
 manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. Wasm32
-keeps the model theorem for this claim.
+receiver and the runtime contracts the specification lists.
+
+For Wasm, use `--target wasm32` on both commands and pass
+`--lean-artifact app.wasm` to the verifier. A branch on a marker byte
+treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
+to be zero or one. `c_0_serves` relates the publications of a returning
+wrapper to the model worker under the live receiver and ledger
+premises. A failed dispatch that ends in panic is a separate path.
+Nothing here guarantees that a remote observer received a reply.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
