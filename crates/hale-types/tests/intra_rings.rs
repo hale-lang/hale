@@ -416,4 +416,11 @@ fn an_address_is_followed_to_its_exposures() {
         ds.iter().any(|m| m.contains("`App` builds `Asker` without `at`, and its default names no exposure")),
         "an omitted address: {ds:?}"
     );
+    // (#2581 review) an address is not written after its literal gives it
+    let write = src.replace(
+        "run() {{ let r = Asker {{ at: self.pick() }}; }}",
+        "",
+    ).replace("run() { let r = Asker { at: self.pick() }; }", "run() { self.at = self.pick(); }");
+    let ds = diags_for(&write);
+    assert!(ds.iter().any(|m| m.contains("`self.at` is an address: it is given in the literal that builds `Asker`")), "{ds:?}");
 }

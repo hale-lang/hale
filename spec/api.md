@@ -1019,7 +1019,9 @@ check cannot follow (it is read from a value, or chosen as the program
 runs); give it an exposure, or an address param, in the literal", and so is
 one no literal gives an exposure ("… is given no exposure: no literal that
 builds \`Request\` names one"). An empty `api::Address { }`, a param's
-placeholder default, names nothing.
+placeholder default, names nothing, and a literal that leaves the address
+out gives its default. An address param is not written after its literal
+gives it (nor its `name`): the check follows it from that literal.
 
 **A call is an edge.** A client's method reaches the handler of the row it
 names, for a claim and an `effects(…)` destination, as a direct call of the
