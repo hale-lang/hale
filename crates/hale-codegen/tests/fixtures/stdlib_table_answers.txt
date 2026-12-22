@@ -825,6 +825,7 @@ std::api::BearerSource | lookup=api@2 | locus=false | effects=- | sig=- | parks=
 std::api::Client | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Client` | suggest=-
 std::api::ClientPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ClientPrincipals` | suggest=-
 std::api::Context | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Context` — `std::api` has `local_context` | suggest=-
+std::api::Done | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Done` | suggest=-
 std::api::ErrorClass | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ErrorClass` | suggest=-
 std::api::ExpiringBearerSource | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ExpiringBearerSource` | suggest=-
 std::api::Exposure | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Exposure` | suggest=-
@@ -832,6 +833,7 @@ std::api::Failure | lookup=api@2 | locus=false | effects=- | sig=- | parks=false
 std::api::Grants | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Grants` | suggest=-
 std::api::Handle | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Handle` | suggest=-
 std::api::HubRows | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::HubRows` | suggest=-
+std::api::Lost | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Lost` | suggest=-
 std::api::NoBearer | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::NoBearer` | suggest=-
 std::api::NoPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::NoPrincipals` | suggest=-
 std::api::Outcome | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Outcome` | suggest=-
@@ -849,6 +851,7 @@ std::api::RpcHello | lookup=api@2 | locus=false | effects=- | sig=- | parks=fals
 std::api::RpcIngress | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::RpcIngress` | suggest=-
 std::api::RpcLost | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::RpcLost` | suggest=-
 std::api::ServedContext | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ServedContext` | suggest=-
+std::api::ServerError | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ServerError` | suggest=-
 std::api::StaticRoles | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::StaticRoles` | suggest=-
 std::api::Surface | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Surface` | suggest=-
 std::api::VaultPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::VaultPrincipals` | suggest=-

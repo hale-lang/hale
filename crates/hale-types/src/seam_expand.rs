@@ -306,6 +306,16 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// Whether a locus hop's method whose parameter is `want` eats the member
+    /// `got`: a parameter of a call's outcome eats the outcome alone, and
+    /// no payload of it.
+    fn eats(&self, want: &str, got: &str) -> bool {
+        if self.outcome(want).is_some() {
+            return want == got;
+        }
+        self.members(want).iter().any(|m| m == got)
+    }
+
     /// Whether a value of `got` flows into a parameter of `want`: the same
     /// type, a member of the set it is, or a set all of whose members are.
     fn covers(&self, want: &str, got: &str) -> bool {
@@ -599,7 +609,7 @@ impl Gen<'_, '_> {
                         .iter()
                         .filter(|m| {
                             let want = self.index.key(&m.decl.params[0].ty);
-                            self.index.outcome(&want).is_none() && self.index.members(&want).contains(&got)
+                            self.index.outcome(&want).is_none() && self.index.eats(&want, &got)
                         })
                         .collect();
                     match takes.as_slice() {
@@ -735,7 +745,10 @@ impl Gen<'_, '_> {
                 // every member of the failure (a set's, or itself) has an
                 // eater there
                 Hop::Locus { methods, .. } => self.index.members(e).iter().all(|got| {
-                    methods.iter().any(|m| self.index.members(&self.index.key(&m.decl.params[0].ty)).contains(got))
+                    methods.iter().any(|m| {
+                        let want = self.index.key(&m.decl.params[0].ty);
+                        self.index.outcome(&want).is_none() && self.index.eats(&want, got)
+                    })
                 }),
             };
             if takes {

@@ -3498,6 +3498,14 @@ fn main() {{ App {{ }}; }}
             "fn first(o: StoredStoreRunOneOutcome) -> Int { return 1; } fn second(o: StoredStoreRunOneOutcome) -> Int { return 2; }",
         ));
         assert!(es.iter().any(|m| m.contains("both take `StoredStoreRunOneOutcome`: a member has one eater")), "{es:?}");
+        // (#2579 review) a failure of a payload's type passes an outcome's
+        // whole-eater by, to the next hop that takes it
+        let routed = program("Nope", "fn handle(o: StoredStoreRunOneOutcome) -> Answer { return Answer { value: 1 }; }").replace(
+            "seam ask(w: Work) -> Int { w -> self.db.store_run_one -> self.reply; }",
+            "fn prepare(w: Work) -> Work fallible(Answer) { return w; } fn finish(a: Answer) -> Int { return a.value; } \
+             seam ask(w: Work) -> Int { w -> self.prepare -> self.db.store_run_one -> self.reply -> self.finish; }",
+        );
+        assert_eq!(errors(&routed), Vec::<String>::new(), "a failure of `Answer` goes to `finish`");
     }
 
     #[test]
