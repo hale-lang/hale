@@ -28,6 +28,11 @@ pub enum Op {
     Add,
     Sub,
     Mul,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 /// Parameters have the first slots, then the bound payload fields.

@@ -10,12 +10,22 @@ use hale_model::{
 };
 use std::collections::BTreeSet;
 
+use hale_model::proof::Term;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BitLaw {
+    pub inputs: usize,
+    pub left: Term,
+    pub right: Term,
+}
+
 /// The arguments abstracted by the proof and their original specializations.
 #[derive(Debug)]
 pub struct Lemma {
     pub params: Vec<(Sort, Value)>,
     pub left: Value,
     pub right: Value,
+    pub bits: Vec<BitLaw>,
 }
 
 #[derive(Debug)]
@@ -97,9 +107,6 @@ pub(super) fn try_refinement<'a>(
     let [Sort::Data(family)] = &decl.inputs[..] else {
         return None;
     };
-    if decl.result != Sort::Word {
-        return None;
-    }
     let mut proof = Proof {
         program: ir,
         family: *family,

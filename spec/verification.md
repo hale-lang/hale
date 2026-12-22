@@ -2004,8 +2004,12 @@ or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
 the whole group.
 
-The structural fragment accepts one inductive argument and an `Int`
-result. A family is a monomorphic record wrapping one nonoptional enum
+The structural fragment accepts one inductive argument. The result is
+an `Int` or a value of a declared inductive family. The argument and
+result families may differ. Equality compares every constructor and
+payload recursively. For a sequence this fixes the order, length and
+contents, including any terminal error payload.
+A family is a monomorphic record wrapping one nonoptional enum
 field. A variant carries signed words or direct subtrees of that family.
 At least one variant has no recursive fields. Interpret values as finite
 trees. Each function returns a pure expression or matches the first
@@ -2014,7 +2018,9 @@ arm. Field bindings are positional. Constructors supply the payload
 explicitly. A call resolves to a single typed declaration and supplies all
 arguments. Self calls descend to immediate children of the first input.
 Other dependencies form an acyclic graph. Words wrap at 64 bits on
-addition, subtraction and multiplication. This semantics abstracts from
+addition, subtraction and multiplication. Bitwise operators have
+the same semantics as scalar word operations with literal logical
+shift counts from zero through 63. This semantics abstracts from
 sharing, allocation limits and the target call stack.
 
 For structural `refines`, the package reifies the typed equations before
@@ -2023,6 +2029,14 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+When wrappers unfold to a producer followed by a consumer, the
+induction hypothesis may relate the composed functions directly.
+After applying it to recursive children, the checker compares
+constructors positionally. A residual bit equality uses the same
+checked observation as a scalar claim. Each distinct word slot has
+its own input. At most 32 distinct bit equalities per lemma are
+attempted. A mismatch in a constructor, field or tail needs its own
+resolution. Checking a prefix cannot establish the whole result.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
@@ -2036,9 +2050,10 @@ compose. Two implementations satisfying common predicates can still
 disagree on an outcome. A comparison of state, events or failures must
 specify which observations matter and justify that comparison separately.
 
-`HaleIR.SameWord` observes just the return on all inputs. Both
-`Refines.sameWord` and `ReturnsLike.member` expose this relation for a
-selected function in the model. The latter checks the ordered group
+`HaleIR.SameResult` observes just the complete return on all inputs.
+`ReturnsLike.member` provides this relation for a selected entry.
+`HaleIR.SameWord` specializes it to words, as used by `Refines.sameWord`.
+`ReturnsLike` checks the ordered group
 against the reified entries for the structural fragment. To transport
 an output proof, `PrintsWord.transfer` also requires a target execution
 under its own explicit precondition, decoded stdout equal to the signed

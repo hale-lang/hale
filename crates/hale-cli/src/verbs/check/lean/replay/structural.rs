@@ -12,6 +12,12 @@ fn sort(s: Sort) -> String {
     }
 }
 
+// BitVec's identity lemmas use the explicit-width literal. Preserve
+// that form in both the equations and their payload rewrite rules.
+fn literal(x: i64) -> String {
+    format!("({}#64)", x as u64)
+}
+
 fn term(v: &Value) -> String {
     let args = |xs: &[Value]| {
         xs.iter()
@@ -20,12 +26,22 @@ fn term(v: &Value) -> String {
     };
     match v {
         Value::Slot(i) => format!("x{i}"),
-        Value::Lit(x) => format!("({}#64)", *x as u64),
+        Value::Lit(x) => literal(*x),
         Value::Binary(op, a, b) => {
             let sym = match op {
                 Op::Add => "+",
                 Op::Sub => "-",
                 Op::Mul => "*",
+                Op::BitAnd => "&&&",
+                Op::BitOr => "|||",
+                Op::BitXor => "^^^",
+                Op::Shl | Op::Shr => {
+                    let Value::Lit(k) = **b else {
+                        unreachable!("checked shift")
+                    };
+                    let shift = if matches!(op, Op::Shl) { "<<<" } else { ">>>" };
+                    return format!("({} {shift} ({k} : Nat))", term(a));
+                }
             };
             format!("({} {sym} {})", term(a), term(b))
         }
@@ -103,7 +119,36 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         .join(", ");
     let family = p.family;
     let (spec_id, reference) = p.spec;
+    let (relation, result) = match p.program.functions[reference].result {
+        Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
+        Sort::Data(k) => ("SameResult", format!("{ns}.D{k}")),
+    };
     for (_, i, lemma) in &p.entries {
+        let mut rules = Vec::new();
+        for (k, law) in lemma.bits.iter().enumerate() {
+            let width = law.inputs;
+            let name = format!("route_{i}_{k}");
+            let args: Vec<_> = (0..width).map(|j| format!("x{j}")).collect();
+            let bind = if width > 0 {
+                format!(" ({} : BitVec 64)", args.join(" "))
+            } else {
+                String::new()
+            };
+            let env = args.join(", ");
+            let lhs = super::render_expr(&law.left, None, literal);
+            let rhs = super::render_expr(&law.right, None, literal);
+            let a = super::refinement::word(&law.left);
+            let b = super::refinement::word(&law.right);
+            writeln!(out,"theorem {name}{bind} : {lhs} = {rhs} := by
+  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) = (@HaleIR.eval {width} ρ .word {b}) := HaleIR.Bits.checked (by decide +kernel)
+  exact h (fun i => ([{env}] : List (BitVec 64)).get i)").unwrap();
+            rules.push(name);
+        }
+        let mut defs = defs.clone();
+        for rule in &rules {
+            write!(defs, ", {rule}").unwrap();
+        }
+
         let vars = lemma
             .params
             .iter()
@@ -131,7 +176,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             out,
             "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
   induction x0{general} <;> simp only [{defs}, *]
-theorem returns_{i} : HaleIR.SameWord f{i} f{reference} := by
+theorem returns_{i} : HaleIR.{relation} f{i} f{reference} := by
   intro x0 _
   simpa only [{defs}] using induction_{i} x0{args}"
         )
@@ -152,7 +197,7 @@ theorem returns_{i} : HaleIR.SameWord f{i} f{reference} := by
             format!("And.intro {ns}.returns_{i} ({rest})")
         });
     let goal = format!(
-        "(@HaleIR.ReturnsLike {ns}.D{family} model {} ⟨{}, {ns}.f{reference}⟩ [{entries}])",
+        "(@HaleIR.ReturnsLike {ns}.D{family} {result} model {} ⟨{}, {ns}.f{reference}⟩ [{entries}])",
         p.group.index(),
         spec_id.index()
     );

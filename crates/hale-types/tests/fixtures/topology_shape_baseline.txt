@@ -58,6 +58,7 @@ crates/hale-cli/tests/fixtures/deploy/bare/main.hl de659712f90cbb84
 crates/hale-cli/tests/fixtures/deploy/demo/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/deploy/served/main.hl 041f02a49777f3ab
 crates/hale-cli/tests/fixtures/deploy/svc/main.hl 14896bf235f9ea8b
+crates/hale-cli/tests/fixtures/events/main.hl 954fe32772b3772c
 crates/hale-cli/tests/fixtures/fleet-locus/prod/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/fleet-locus/shared/topics.hl eacb157deb62e37c
 crates/hale-cli/tests/fixtures/fleet-locus/venue-unbound/main.hl 2f9ac565bf095b82

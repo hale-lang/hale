@@ -207,6 +207,26 @@ The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
+## Checking complete recursive results
+
+```sh
+hale verify tests/lean/verification/headers.hl --lean header-proof --lean-derive --check-lean header-proof
+```
+
+Here each input item supplies a length in its low 16 bits. The reference
+produces four bytes per item, in order. The implementation splits a
+packed word. The claims compare all four bytes in every group, recover
+the low 16 bits of every input, and check that every writer discrepancy
+is zero. This is an arbitrary finite sequence of aligned fields. It
+leaves framing, truncated byte streams and storage capacity open.
+
+The checker unfolds the composition in `roundtrip` and discovers the
+induction hypothesis for its tail. A separate, checked word equality
+justifies each payload comparison. Dropping the tail breaks the
+recovery law even when the first length is correct. The constructor
+and its arguments are observable, so replacing a terminal error with
+an ordinary end also changes the result.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

@@ -111,6 +111,11 @@ fn reduce(
                     Op::Add => a.wrapping_add(*b),
                     Op::Sub => a.wrapping_sub(*b),
                     Op::Mul => a.wrapping_mul(*b),
+                    Op::BitAnd => a & b,
+                    Op::BitOr => a | b,
+                    Op::BitXor => a ^ b,
+                    Op::Shl => a.wrapping_shl(*b as u32),
+                    Op::Shr => ((*a as u64) >> *b) as i64,
                 }));
             }
             return combine(op, x, y, fuel);
@@ -149,7 +154,72 @@ fn reduce(
     reduce(ir, body, hyp, d, fuel)
 }
 
-fn induct(ir: &Program, family: usize, lemma: &Lemma, fuel: &mut usize) -> Checked<bool> {
+// A residual word equality in a constructor case can use the scalar
+// verifier. Compact the payload slots without identifying distinct inputs.
+fn word(v: &Value, names: &mut Vec<usize>) -> Option<Term> {
+    Some(match v {
+        Slot(i) => {
+            let pos = names.iter().position(|x| x == i).unwrap_or_else(|| {
+                names.push(*i);
+                names.len() - 1
+            });
+            Term::Arg(pos)
+        }
+        Lit(x) => Term::Lit(*x),
+        Binary(op, a, b) => {
+            let x = Box::new(word(a, names)?);
+            let y = Box::new(word(b, names)?);
+            match op {
+                Op::BitAnd => Term::BitAnd(x, y),
+                Op::BitOr => Term::BitOr(x, y),
+                Op::BitXor => Term::BitXor(x, y),
+                Op::Shl | Op::Shr => {
+                    let Term::Lit(k @ 0..=63) = *y else {
+                        return None;
+                    };
+                    if matches!(op, Op::Shl) {
+                        Term::Shl(x, k as u8)
+                    } else {
+                        Term::Shr(x, k as u8)
+                    }
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn equal(x: &Value, y: &Value, laws: &mut Vec<BitLaw>) -> bool {
+    if x == y {
+        return true;
+    }
+    if let (Construct(f, i, xs), Construct(g, j, ys)) = (x, y) {
+        return f == g
+            && i == j
+            && xs.len() == ys.len()
+            && xs.iter().zip(ys).all(|(a, b)| equal(a, b, laws));
+    }
+    let mut inputs = vec![];
+    let (Some(left), Some(right)) = (word(x, &mut inputs), word(y, &mut inputs)) else {
+        return false;
+    };
+    if !crate::proof::bits::agrees(&left, &right) {
+        return false;
+    }
+    let law = BitLaw {
+        inputs: inputs.len(),
+        left,
+        right,
+    };
+    if !laws.contains(&law) {
+        laws.push(law);
+    }
+    laws.len() <= 32
+}
+
+fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
+    let mut laws = Vec::new();
     let n = lemma.params.len() + 1;
     for (tag, (_, fields)) in ir.families[family].variants.iter().enumerate() {
         let args = (0..fields.len()).map(|i| Slot(n + i)).collect();
@@ -163,10 +233,11 @@ fn induct(ir: &Program, family: usize, lemma: &Lemma, fuel: &mut usize) -> Check
             .collect();
         let h = Hypothesis { lemma, children };
         let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
-        if eval(&lemma.left)? != eval(&lemma.right)? {
+        if !equal(&eval(&lemma.left)?, &eval(&lemma.right)?, &mut laws) {
             return Ok(false);
         }
     }
+    lemma.bits = laws;
     Ok(true)
 }
 
@@ -239,15 +310,30 @@ pub(super) fn discover(
     let mut fuel = 131072;
     let call = Apply(target, vec![Slot(0)]);
     let reference = Apply(spec, vec![Slot(0)]);
-    let direct = Lemma {
+    let mut direct = Lemma {
+        bits: vec![],
         left: call.clone(),
         right: reference.clone(),
         params: vec![],
     };
-    if induct(ir, family, &direct, &mut fuel)? {
+    if induct(ir, family, &mut direct, &mut fuel)? {
         return Ok(direct);
     }
     let normal = reduce(ir, call, None, 96, &mut fuel)?;
+    let mut unfolded = Lemma {
+        left: normal.clone(),
+        right: reduce(ir, reference.clone(), None, 96, &mut fuel)?,
+        params: vec![],
+        bits: vec![],
+    };
+    // Wrappers over a producer and a consumer must recur on the
+    // composition. The recursive call need not mention the wrapper.
+    if unfolded.left != direct.left && induct(ir, family, &mut unfolded, &mut fuel)? {
+        return Ok(unfolded);
+    }
+    if ir.functions[spec].result != Sort::Word {
+        return Err("induction did not establish the complete returned value");
+    }
     let mut params = vec![];
     let left = abstract_context(ir, &normal, &mut params)?;
     if params.is_empty() {
@@ -261,12 +347,13 @@ pub(super) fn discover(
             // Specializing at the original argument recovers the
             // observation by the left or right identity law.
             for (a, b) in [(reference.clone(), Slot(1)), (Slot(1), reference.clone())] {
-                let candidate = Lemma {
+                let mut candidate = Lemma {
+                    bits: vec![],
                     left: left.clone(),
                     right: Binary(op, a.into(), b.into()),
                     params: params.clone(),
                 };
-                if induct(ir, family, &candidate, &mut fuel)? {
+                if induct(ir, family, &mut candidate, &mut fuel)? {
                     return Ok(candidate);
                 }
             }
@@ -307,12 +394,13 @@ pub(super) fn discover(
             if reduce(ir, specialized, None, 96, &mut fuel)? != reference {
                 continue;
             }
-            let lemma = Lemma {
+            let mut lemma = Lemma {
+                bits: vec![],
                 left: left.clone(),
                 right,
                 params: params.clone(),
             };
-            if induct(ir, family, &lemma, &mut fuel)? {
+            if induct(ir, family, &mut lemma, &mut fuel)? {
                 return Ok(lemma);
             }
         }
@@ -351,35 +439,49 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         render(ir, v)
     };
     let mut run = |f, v: &Value| {
-        let Lit(n) = reduce(ir, Apply(f, vec![v.clone()]), None, 96, &mut fuel).ok()? else {
-            return None;
-        };
-        Some(n)
+        let value = reduce(ir, Apply(f, vec![v.clone()]), None, 96, &mut fuel).ok()?;
+        Some(value)
     };
-    for seed in 0..leaves.len().clamp(3, 12) {
-        for (tag, (_, fields)) in variants.iter().enumerate() {
-            let args = fields
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    let n = i + seed;
-                    match t {
-                        Sort::Word => Lit([0, 1, -1][n % 3]),
-                        Sort::Data(_) => leaves[n % leaves.len()].clone(),
-                    }
-                })
-                .collect();
-            let input = Construct(family, tag, args);
-            let (a, b) = (run(actual, &input)?, run(spec, &input)?);
-            if a != b {
-                return Some(format!(
-                    "on {} `{}` returns {a}, `{}` returns {b}",
-                    display(&input),
-                    ir.functions[actual].name,
-                    ir.functions[spec].name
-                ));
+    // Sample a second layer as well. A function dropping the tail of
+    // a list can agree on every tree of depth one. Cap each frontier
+    // and charge both closed executions against the same fuel budget.
+    let mut children = leaves;
+    for _ in 0..2 {
+        let mut next = vec![];
+        for seed in 0..children.len().clamp(3, 12) {
+            for (tag, (_, fields)) in variants.iter().enumerate() {
+                let args = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let n = i + seed;
+                        match t {
+                            Sort::Word => Lit([0, 1, -1][n % 3]),
+                            Sort::Data(_) => children[n % children.len()].clone(),
+                        }
+                    })
+                    .collect();
+                let input = Construct(family, tag, args);
+                let (a, b) = (run(actual, &input)?, run(spec, &input)?);
+                if a != b {
+                    return Some(format!(
+                        "on {} `{}` returns {}, `{}` returns {}",
+                        display(&input),
+                        ir.functions[actual].name,
+                        display(&a),
+                        ir.functions[spec].name,
+                        display(&b)
+                    ));
+                }
+                if fields.iter().any(|t| matches!(t, Sort::Data(_))) && next.len() < 32 {
+                    next.push(input);
+                }
             }
         }
+        if next.is_empty() {
+            break;
+        }
+        children = next;
     }
     None
 }

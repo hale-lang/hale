@@ -149,9 +149,14 @@ theorem RefinesBy.restrict {I A B : Type} {p q : I → Prop}
     (h : RefinesBy p r a b) (weaken : ∀ i, q i → p i) : RefinesBy q r a b :=
   fun i hi => h i (weaken i hi)
 
-/-- This particular observation is the returned word, for all inputs. -/
-def SameWord {I : Type} (a b : I → BitVec 64) : Prop :=
+/-- Compare the complete returned value, including all constructors and
+their payloads. The implementation and specification may use distinct
+internal data structures. -/
+def SameResult {I O : Type} (a b : I → O) : Prop :=
   RefinesBy (fun _ => True) (fun _ x y => x = y) a b
+
+/-- The special case of one signed word, for all inputs. -/
+def SameWord {I : Type} (a b : I → BitVec 64) : Prop := SameResult a b
 
 theorem SameWord.at_input {I : Type} {a b : I → BitVec 64}
     (h : SameWord a b) (x : I) : a x = b x := h x True.intro
@@ -173,22 +178,22 @@ theorem PrintsWord.transfer {I O : Type} {stdout : O → String} {status : O →
   rw [← h.at_input i]
   exact linked i hi
 
-structure Entry (I : Type) where
+structure Entry (I O : Type) where
   fn : Fn
-  run : I → BitVec 64
+  run : I → O
 
-def MembersAgree {I : Type} (spec : Entry I) : List (Entry I) → Prop
+def MembersAgree {I O : Type} (spec : Entry I O) : List (Entry I O) → Prop
   | [] => True
-  | f :: fs => SameWord f.run spec.run ∧ MembersAgree spec fs
+  | f :: fs => SameResult f.run spec.run ∧ MembersAgree spec fs
 
-def ReturnsLike {I : Type} (m : Model) (g : Group) (spec : Entry I)
-    (entries : List (Entry I)) : Prop :=
+def ReturnsLike {I O : Type} (m : Model) (g : Group) (spec : Entry I O)
+    (entries : List (Entry I O)) : Prop :=
   m.groupFns g ≠ [] ∧ entries.map Entry.fn = m.groupFns g ∧ MembersAgree spec entries
 
-theorem ReturnsLike.member {I : Type} {m : Model} {g : Group} {spec : Entry I}
-    {entries : List (Entry I)} (h : ReturnsLike m g spec entries) {f : Fn}
+theorem ReturnsLike.member {I O : Type} {m : Model} {g : Group} {spec : Entry I O}
+    {entries : List (Entry I O)} (h : ReturnsLike m g spec entries) {f : Fn}
     (member : f ∈ m.groupFns g) :
-    ∃ e ∈ entries, e.fn = f ∧ SameWord e.run spec.run := by
+    ∃ e ∈ entries, e.fn = f ∧ SameResult e.run spec.run := by
   rcases h with ⟨_, ids, eq⟩
   rw [← ids] at member
   obtain ⟨e, he, hf⟩ := List.mem_map.mp member

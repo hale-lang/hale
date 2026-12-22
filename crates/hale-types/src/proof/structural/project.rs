@@ -260,6 +260,15 @@ impl Reader<'_, '_> {
                 .filter(|(_, t)| *t == ty)
                 .map(|(i, _)| Value::Slot(*i))
                 .ok_or("unbound or mistyped slot"),
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } if ty == Sort::Word => Ok(Value::Binary(
+                Op::BitXor,
+                self.expr(operand, ty, scope, d)?.into(),
+                Value::Lit(-1).into(),
+            )),
             Expr::Binary {
                 op, left, right, ..
             } if ty == Sort::Word => {
@@ -267,6 +276,18 @@ impl Reader<'_, '_> {
                     BinOp::Add => Op::Add,
                     BinOp::Sub => Op::Sub,
                     BinOp::Mul => Op::Mul,
+                    BinOp::BitAnd => Op::BitAnd,
+                    BinOp::BitOr => Op::BitOr,
+                    BinOp::BitXor => Op::BitXor,
+                    BinOp::Shl | BinOp::Shr
+                        if matches!(right.as_ref(), Expr::Literal(Literal::Int(0..=63), _)) =>
+                    {
+                        if matches!(op, BinOp::Shl) {
+                            Op::Shl
+                        } else {
+                            Op::Shr
+                        }
+                    }
                     _ => return Err("unsupported binary instruction"),
                 };
                 Ok(Value::Binary(

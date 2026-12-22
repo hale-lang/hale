@@ -101,3 +101,77 @@ fn ordinary_tree_folds_share_a_reference_but_need_individual_proofs() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn whole_sequences_preserve_every_payload_and_tail() {
+    let source = fs::read_to_string(repo().join("tests/lean/verification/headers.hl")).unwrap();
+    let dir = scratch("sequence-results");
+    let proof = check(&dir, &source);
+    assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
+    assert!(proof.contains("HaleIR.Bits.checked"));
+    if let Some(lake) = lake() {
+        // Keep all route certificates, change just the writer's last byte.
+        let bad = proof.replacen(">>> (24 : Nat)", ">>> (23 : Nat)", 1);
+        assert_ne!(bad, proof);
+        fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let done = Command::new(lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&done.stdout);
+        assert!(
+            !done.status.success() && log.contains("unsolved goals"),
+            "{log}"
+        );
+    }
+    for (from, to, verdict, kept) in [
+        ("packed(x) >> 24", "packed(x) >> 25", "violated", vec![1]),
+        (
+            "x & 65535, lengths(rest)",
+            "x & 65534, lengths(rest)",
+            "violated",
+            vec![0, 2],
+        ),
+        (
+            "extract(rest)",
+            "Lengths { list: LengthList::End }",
+            "violated",
+            vec![0, 2],
+        ),
+        ("~b", "~a", "violated", vec![0, 1]),
+        (
+            "(b & 255) << 8",
+            "(b & 255) << a",
+            "uncertified",
+            vec![0, 2],
+        ),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        refuse(&dir, &changed, verdict, &kept);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unrelated_tagged_streams_preserve_the_error_and_distinct_payloads() {
+    let dir = scratch("tagged-streams");
+    let source = include_str!("../fixtures/events/main.hl");
+    let proof = check(&dir, source);
+    assert!(proof.contains("HaleIR.SameResult"));
+    assert!(proof.contains("(x0 x1 : BitVec 64)"));
+    for (from, to) in [
+        ("joined(a, b) & 7", "joined(a, a) & 7"),
+        ("mapped(rest)", "Events { node: Event::Done }"),
+        (
+            "Event::Interrupted(code) },\n        Event::Done",
+            "Event::Done },\n        Event::Done",
+        ),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        refuse(&dir, &changed, "violated", &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

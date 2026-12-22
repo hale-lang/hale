@@ -6,13 +6,17 @@ use hale_types::proof::Evidence;
 mod refinement;
 
 pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
-    let child = |x| expr(x, changed);
+    render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let child = |x| render_expr(x, changed, literal);
     match t {
         Term::Arg(i) if Some(*i) == changed => "other".into(),
         Term::Arg(i) => format!("x{i}"),
-        Term::Lit(k) => format!("({k} : BitVec 64)"),
+        Term::Lit(k) => literal(*k),
         Term::Neg(x) => format!("(-{})", child(x)),
-        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
         Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
         Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
         Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
@@ -167,6 +171,7 @@ fn induction(
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
     use hale_types::proof::bits::agrees;
     match ev {
+        Evidence::Structural(p) => p.entries.iter().any(|(_,_,lemma)| !lemma.bits.is_empty()),
         Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
         Evidence::Refinement {entries, reference, ..} =>
             entries.iter().any(|(_,t)| agrees(t, reference.1)),
