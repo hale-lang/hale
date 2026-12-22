@@ -2634,6 +2634,44 @@ exact equality with the extracted row. This checks structural
 correspondence relative to the extractor. No claim of mathematical
 validity, executability or absence of axioms follows from the graph.
 
+### Proof recovery from scoped data
+
+The opt-in `--kernel --prove` pass consumes the records recovered from
+the Hale frontend. It does not change the record layout or the generated
+structural laws. Only closed, safe, monomorphic theorem statements with
+complete occurrence types are eligible. The projection maps an ordered
+telescope into the shared exact index statement. A proof binder keeps
+its slot in the de Bruijn environment and its position among the other
+binders. It never becomes a data argument. Each finite domain refers to
+an earlier natural argument. Natural sizes are unbounded even at zero,
+where a dependent finite domain is empty.
+
+The projection checks constructor identities, universes, argument
+sorts and supported instances, including the particular natural
+semiring for oddness. It stops expansion at the input limit published
+by the verifier. Unsupported structure is a projection failure.
+A projected statement is passed to the shared discovery entry point
+without the source name, proof or proof dependencies. Failure there
+carries the producer's reason, including unresolved search, unsupported
+reasoning or an exhausted budget. None implies a counterexample.
+
+The generated `HaleKernelProofs.lean` imports only Lean and is
+compiled separately with the project toolchain outside the project's
+search path. In a fresh environment the bridge checks each candidate's
+owner, imports and axiom inventory. A second environment loads the
+selected source module. It uses the kernel to typecheck the candidate
+statement and compare it by definitional equality with the original
+closed theorem type. A mismatch is a correspondence failure. Only a
+successful comparison of an independently checked proof earns a
+`holds` verdict. A compiler or replay failure aborts the command.
+The checked graph remains available with an incomplete proof run.
+The original theorem proof remains outside this process.
+
+`--check-kernel DIR --prove` regenerates the four graph files,
+`HaleKernelProofs.lean`, `KernelReplay.lean` and
+`correspondence.json`. Replay recompiles the fresh candidates. It
+does not load proof objects from the directory being checked.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
