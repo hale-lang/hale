@@ -6,7 +6,8 @@ use super::{
     roundtrip, sha, USAGE,
 };
 use crate::verbs::check::lean::{claim_expression, word_expression};
-use hale_model::proof::{Formula, Reference, Word};
+pub(super) mod application;
+use application::{constitution, Application, Body};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -274,73 +275,6 @@ fn certify(module: &str, dir: &Path, items: &mut Items, rejected: &mut Rejected)
     }
 }
 
-fn hale(items: &Items) -> Result<String> {
-    let mut functions = BTreeMap::new();
-    let mut claims = BTreeMap::new();
-    let mut src =
-        String::from("// Generated from compiled Lean. See coverage.json for source identities.\n");
-    for (name, item) in items {
-        let id = symbol(name);
-        let params = (0..item.parameters.len())
-            .map(|i| format!("p{i}"))
-            .collect::<Vec<_>>();
-        let mut bind = |i: &usize| {
-            params
-                .get(*i)
-                .cloned()
-                .map(|s| Word::Arg(Reference::Current(s)))
-                .ok_or("invalid parameter index")
-        };
-        match &item.translation {
-            Translation::Function(_, term) => {
-                let signature = params
-                    .iter()
-                    .map(|p| format!("{p}: Int"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let expr = term.bind(&mut bind)?;
-                writeln!(
-                    src,
-                    "@export\nfn {id}({signature}) -> Int {{ return {expr}; }}"
-                )
-                .unwrap();
-                functions.insert(id, (params, term.clone()));
-            }
-            Translation::Claim(p) => {
-                claims.insert(
-                    id,
-                    Formula {
-                        body: p.bind(&mut bind)?,
-                        binders: params,
-                    },
-                );
-            }
-        }
-    }
-    if !claims.is_empty() {
-        src.push_str(
-            "fn lean_anchor() -> Int { return 0; }\ngroup lean_domain = { lean_anchor };\n",
-        );
-    }
-    src.push_str("main locus LeanTranslation {\n");
-    if !claims.is_empty() {
-        src.push_str("    claims {\n");
-        for (name, formula) in &claims {
-            writeln!(
-                src,
-                "        {name}: require ensures(all lean_domain, {formula});"
-            )
-            .unwrap();
-        }
-        src.push_str("    }\n");
-    }
-    src.push_str("}\nfn main() { LeanTranslation { }; }\n");
-    let src = hale_syntax::fmt::format_source(&src)
-        .map_err(|e| format!("cannot format translated Hale: {e:?}"))?;
-    roundtrip::check(&src, &functions, &claims)?;
-    Ok(src)
-}
-
 fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
     let (dump, rows) = extract(module, roots, dir)?;
     let mut items = Items::new();
@@ -361,8 +295,11 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
             }
         }
     }
+    let lowered: BTreeSet<_> = items.keys().cloned().collect();
     let checked = certify(module, dir, &mut items, &mut rejected)?;
-    let src = hale(&items)?;
+    let app = Application::new(&rows, &items)?;
+    let src = app.source()?;
+    let proofs = roundtrip::check(&src, &app)?;
     let mut declarations = vec![];
     let mut translated = 0;
     for (name, d) in &rows {
@@ -372,7 +309,20 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
                 translated += 1;
             }
             row["status"] = json!("translated");
-            row["symbol"] = json!(symbol(name));
+            let id = symbol(name);
+            let binding = &app.bindings[&id];
+            let locus = &app.tower.loci[binding.owner];
+            row["symbol"] = json!(id);
+            row["locus"] = json!(locus.symbol);
+            row["layer"] = json!(locus.layer);
+            row["method"] = json!(binding.method);
+            if matches!(binding.body, Body::Claim(_)) {
+                row["constitution"] = json!(constitution(binding.owner));
+                row["independent_proof"] = proofs
+                    .get(&id)
+                    .ok_or_else(|| format!("missing proof verdict for {name}"))?
+                    .clone();
+            }
             row["binders"]=json!(item.parameters.iter().enumerate().map(|(i,(original,ty))|
                 json!({"position":i,"lean":original,"source_type":ty.lean(),"hale":format!("p{i}"),"target_type":"Int","representation":if *ty==Scalar::Bool {"equals_one"}else{"bits64"}})
             ).collect::<Vec<_>>());
@@ -383,13 +333,19 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
         } else {
             row["status"] = json!("unsupported");
             row["reason"] = json!(rejected[name]);
+            row["failure_stage"] = json!(if lowered.contains(name) {
+                "correspondence"
+            } else {
+                "lowering"
+            });
         }
         declarations.push(row);
     }
     let report = json!({"schema":1,"mode":"translation","module":module,"roots":roots.len(),
         "translated_roots":translated,"unsupported_roots":roots.len()-translated,
         "proof_reconstructed":false,"expressions_sha256":sha(dump.as_bytes()),"hale_sha256":sha(src.as_bytes()),
-        "target_sha256":sha(targets(&items).as_bytes()), "correspondence_sha256":sha(checked.as_bytes()),"declarations":declarations});
+        "target_sha256":sha(targets(&items).as_bytes()), "correspondence_sha256":sha(checked.as_bytes()),"declarations":declarations,
+        "loci":app.tower.coverage(&app.symbols)});
     fs::write(dir.join("main.hl"), src).map_err(io)?;
     fs::write(dir.join("coverage.json"), format!("{report:#}\n")).map_err(io)?;
     println!(

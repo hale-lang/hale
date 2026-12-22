@@ -54,8 +54,15 @@ private partial def intern (e : Expr) : StateM Graph Nat := do
     | .bvar i => pure (Json.mkObj [("op", toJson "bvar"), ("index", toJson i)])
     | .fvar i => pure (named "fvar" i.name)
     | .mvar i => pure (named "mvar" i.name)
-    | .lit (.natVal n) => pure (Json.mkObj [("op", toJson "nat"), ("value", toJson (toString n))])
-    | .lit (.strVal s) => pure (Json.mkObj [("op", toJson "str"), ("value", toJson s)])
+    | .lit lit =>
+      if let .natVal n := lit then
+        pure (Json.mkObj [("op", toJson "nat"), ("value", toJson (toString n))])
+      else if let .strVal s := lit then
+        pure (Json.mkObj [("op", toJson "str"), ("value", toJson s)])
+      else
+        -- Byte array literals appeared after the pinned toolchain. Retain
+        -- the constructor and escaped bytes, never interpret them as words.
+        pure (Json.mkObj [("op", toJson "literal"), ("repr", toJson (reprStr lit))])
     | .app f a => pure (Json.mkObj [("op", toJson "app"),
         ("fn", toJson (← intern f)), ("arg", toJson (← intern a))])
     | .forallE n t b bi | .lam n t b bi =>
@@ -135,6 +142,7 @@ def main (args : List String) : IO Unit := do
       | throw (IO.userError s!"unknown Lean declaration {n} in {moduleName}")
     selected := selected.insert n
   let mut queue := (roots.mergeSort Name.lt).toArray
+  let limit := queue.size + 512
   let mut seen := selected
   let out ← IO.FS.Handle.mk path .write
   let mut i := 0
@@ -150,7 +158,7 @@ def main (args : List String) : IO Unit := do
     for r in refs.mergeSort Name.lt do
       if seen.contains r then continue
       seen := seen.insert r
-      if queue.size >= roots.length + 512 then continue
+      if queue.size >= limit then continue
       let some (.defnInfo d) := env.checked.get.find? r | continue
       if d.safety == .safe && d.levelParams.isEmpty && firstOrder d.type then
         queue := queue.push r

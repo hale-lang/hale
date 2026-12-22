@@ -2329,7 +2329,9 @@ Lean version and revision, kind, safety, universe parameters, root status,
 type and definition value when present. Its postorder expression graph
 retains applications, binder names, kinds and domains, de Bruijn indices,
 lets, projections, universe levels, literals and structured name components.
-Metadata annotations and theorem proofs are omitted. The extractor also
+Newer kernel byte-array literals retain the constructor and escaped
+bytes in `literal.repr` and have no word interpretation. Metadata
+annotations and theorem proofs are omitted. The extractor also
 follows up to 512 safe monomorphic word helper definitions across imported
 modules. Other dependencies remain named references.
 
@@ -2342,6 +2344,20 @@ translator checks the generated source again through the ordinary
 frontend, matching function parameters and terms, claim subjects,
 binders and formulas. It never asks the proof search to accept a claim
 on the strength of a source theorem.
+
+Build the sealed ownership graph described below from translated
+declarations only. Its dependencies are named references in the
+extracted types and values between these declarations. No theorem
+proof edges are available in this mode. The original free exports
+remain the word bodies. Each owning locus exposes a typed method
+that calls its export with the original parameters in order. For
+a claim the method evaluates the pointwise Boolean predicate and
+the owning `TheoryLaw_N` constitution retains the quantified law.
+Reparse and check the call and argument order, or the pointwise
+formula with implication expressed as disjunction with the negated
+premise. Only the claim is submitted for universal proof. Adopt a
+separate `ProofLaw` for sealing and layering. An empty translation
+has no synthetic theory or structural claim.
 
 * Each `Int64`, `UInt64` or `BitVec 64` value uses the same 64 bits in
   Hale `Int`. Supported word operations include literals through 64 bits,
@@ -2377,12 +2393,24 @@ name. Parameter `pN` is local to that declaration and zero-based position.
 The mapping is stable when roots move or unrelated declarations are added.
 Names that cannot be rendered unambiguously remain unsupported.
 
+Each translated row adds `locus`, `layer` and `method`. Claims also
+identify their `constitution`. As in the audit, `loci` lists owners and
+their members, using translated symbols. Unsupported rows identify
+`failure_stage` as `lowering` or `correspondence`. A translated claim's
+`independent_proof` records the ordinary model judge's ordinal and verdict.
+When the frontend supplies a structured proof diagnostic it is copied
+unchanged under `diagnostic`, joined by ordinal. Without one, an
+`uncertified` verdict does not identify a search limit or unsupported
+reasoning. A `violated` verdict is a counterexample. A model verdict
+alone does not certify a Lean proof package.
+
 `hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]`
 regenerates the selection in a fresh directory, runs the same checks and
 compares all six files byte for byte. It does not execute supplied replay
 files. Run this in the original trusted project. A successful check
-preserves the unsupported rows and says nothing about whether Hale's
-ordinary verifier can establish the emitted claims.
+preserves unsupported rows and reproduces the recorded verdicts. Open
+claims do not fail correspondence. Regenerate a directory from an older
+emitter before comparing the new source layout and report.
 
 ### Auditing Lean proof dependencies
 

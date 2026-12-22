@@ -86,13 +86,22 @@ hypotheses intact. `Nat.add_comm` stays in `expressions.jsonl` with an
 unsupported status in the report. A wrapping machine word cannot represent
 every natural number.
 
-The first command checks each translation against the compiled module.
-The second repeats extraction and compares the generated files. The third
-asks the ordinary Hale verifier to discover proofs. A correctly translated
-statement can still be open in Hale. For example, on the pinned toolchain
-`Int64.sub_le` translates with both premises but can exceed the verifier's
-arithmetic budget. Use the dependency audit separately to check what the
-source proof relies on.
+Find each translated row's `locus` and `method` in the same report.
+The method forwards its arguments to the public export or evaluates
+one instance of the predicate. The owning constitution states the
+quantified claim. Evaluating one instance cannot establish it for all
+inputs.
+
+The first command checks correspondence with the compiled module and
+records the ordinary verifier's separate `independent_proof` verdict
+for each translated claim. The second repeats extraction and compares
+the generated files. Regenerate older directories before comparing
+across compiler versions. The third checks the emitted proof package.
+A claim can pass correspondence and remain `uncertified`. Read the
+producer's `diagnostic`, when present, to distinguish unsupported
+reasoning from an exhausted budget. A `violated` verdict indicates a
+counterexample. An unsupported translation instead has a `failure_stage`
+and no claim. Audit dependencies separately to inspect the source proof.
 
 For the coverage denominator, run
 `python3 ../../scripts/lean-translation-coverage.py --hale ../../target/release/hale`
