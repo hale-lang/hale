@@ -684,7 +684,7 @@ message OrderRequest {
 
 ### 6. Inside the Program (`intra_process::Rpc`)
 
-When one locus owns something that must take one request at a time (a database connection, a file) and other loci need it, serve its surface inside the program and give the others a client:
+When one locus owns something that must take one request at a time (a database connection, a file) and other loci need it, serve its surface inside the program and give the others a client ([Requests & Replies Inside a Program](./requests.md) is the full chapter):
 
 ```hale
 locus Server {
