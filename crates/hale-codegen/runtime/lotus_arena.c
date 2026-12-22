@@ -15838,6 +15838,11 @@ static lotus_rv_slot *g_rv;
 static int64_t g_rv_cap, g_rv_gen;
 static int64_t *g_rv_free;
 static int64_t g_rv_nfree;
+/* The freed slots that kept their wake (`lotus_rv_release`): at most
+ * `LOTUS_RV_IDLE_WAKES`, so a burst of calls leaves no more than that many
+ * pipes open once it has passed. */
+#define LOTUS_RV_IDLE_WAKES 16
+static int64_t g_rv_idle_wakes;
 
 typedef struct { char *name; int64_t id; } lotus_rv_named;
 static lotus_rv_named *g_rv_names;
@@ -15861,8 +15866,15 @@ static void lotus_rv_release(lotus_rv_slot *s) {
     free(s->text);
     s->text = NULL;
     if (s->fds[0] >= 0) {
-        char buf[64];
-        while (read(s->fds[0], buf, sizeof buf) > 0) {}
+        if (g_rv_idle_wakes < LOTUS_RV_IDLE_WAKES) {
+            char buf[64];
+            while (read(s->fds[0], buf, sizeof buf) > 0) {}
+            g_rv_idle_wakes++;
+        } else {
+            close(s->fds[0]);
+            close(s->fds[1]);
+            s->fds[0] = s->fds[1] = -1;
+        }
     }
     s->state = 0;
     g_rv_free[g_rv_nfree++] = (int64_t)(s - g_rv);
@@ -15919,6 +15931,7 @@ int64_t lotus_rv_open(int64_t timeout_ns) {
     if (s->fds[0] >= 0) {
         fds[0] = s->fds[0];
         fds[1] = s->fds[1];
+        g_rv_idle_wakes--;
     } else if (!lotus_rv_new_wake(fds)) {
         g_rv_free[g_rv_nfree++] = i;
         pthread_mutex_unlock(&g_rv_lock);

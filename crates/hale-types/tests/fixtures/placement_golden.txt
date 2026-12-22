@@ -8684,6 +8684,54 @@ row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 
+== tests/hale/api/intra_process_burst_fds_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.store	Store	pool:db	entry	off owner
+shared	App@literal1.a0	Asker #43ea0aa1
+shared	App@literal1.a1	Asker #43ea0aa1
+shared	App@literal1.a10	Asker #43ea0aa1
+shared	App@literal1.a11	Asker #43ea0aa1
+shared	App@literal1.a12	Asker #43ea0aa1
+shared	App@literal1.a13	Asker #43ea0aa1
+shared	App@literal1.a14	Asker #43ea0aa1
+shared	App@literal1.a15	Asker #43ea0aa1
+shared	App@literal1.a16	Asker #43ea0aa1
+shared	App@literal1.a17	Asker #43ea0aa1
+shared	App@literal1.a18	Asker #43ea0aa1
+shared	App@literal1.a19	Asker #43ea0aa1
+shared	App@literal1.a2	Asker #43ea0aa1
+shared	App@literal1.a20	Asker #43ea0aa1
+shared	App@literal1.a21	Asker #43ea0aa1
+shared	App@literal1.a22	Asker #43ea0aa1
+shared	App@literal1.a23	Asker #43ea0aa1
+shared	App@literal1.a24	Asker #43ea0aa1
+shared	App@literal1.a25	Asker #43ea0aa1
+shared	App@literal1.a26	Asker #43ea0aa1
+shared	App@literal1.a27	Asker #43ea0aa1
+shared	App@literal1.a28	Asker #43ea0aa1
+shared	App@literal1.a29	Asker #43ea0aa1
+shared	App@literal1.a3	Asker #43ea0aa1
+shared	App@literal1.a30	Asker #43ea0aa1
+shared	App@literal1.a31	Asker #43ea0aa1
+shared	App@literal1.a32	Asker #43ea0aa1
+shared	App@literal1.a33	Asker #43ea0aa1
+shared	App@literal1.a34	Asker #43ea0aa1
+shared	App@literal1.a35	Asker #43ea0aa1
+shared	App@literal1.a36	Asker #43ea0aa1
+shared	App@literal1.a37	Asker #43ea0aa1
+shared	App@literal1.a38	Asker #43ea0aa1
+shared	App@literal1.a39	Asker #43ea0aa1
+shared	App@literal1.a4	Asker #43ea0aa1
+shared	App@literal1.a5	Asker #43ea0aa1
+shared	App@literal1.a6	Asker #43ea0aa1
+shared	App@literal1.a7	Asker #43ea0aa1
+shared	App@literal1.a8	Asker #43ea0aa1
+shared	App@literal1.a9	Asker #43ea0aa1
+shared	App@literal1.api	__StdApiExposure #f57eacac
+
 == tests/hale/api/intra_process_deadline_test.hl
 root	App
 domain	pool:db	async_io
@@ -8776,15 +8824,7 @@ domain	pool:db	async_io
 domain	pool:edge	async_io
 row	App@literal1	App	main	default
 row	App@literal1.store	Store	pool:db	entry	off owner
--- App@literal1.api	__StdApiExposure
-row	~	__StdApiExposure	pool:db	entry	off owner
-row	~.bearer	__StdApiNoBearer	pool:db	inherited
-row	~.entries	__StdApiRpcEntries	pool:db	inherited
-row	~.expiring	__StdApiNoExpiry	pool:db	inherited
-row	~.revised	__StdApiNoRevision	pool:db	inherited
-row	~.roles	__StdApiNoRoles	pool:db	inherited
-row	~.rows	__RpcSurface_1	pool:db	inherited
-row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
+shared	App@literal1.api	__StdApiExposure #f57eacac
 shared	App@literal1.asker	Asker #43ea0aa1
 shared	App@literal1.db	__ApiClient_Stored #389c4415
 
@@ -19889,6 +19929,16 @@ row	~.t	Table	pool:io	inherited
 == shared __ApiClient_Stored #389c4415
 row	~	__ApiClient_Stored	main	default
 row	~.__transport	__StdApiIntraClient	main	inherited
+
+== shared __StdApiExposure #f57eacac
+row	~	__StdApiExposure	pool:db	entry	off owner
+row	~.bearer	__StdApiNoBearer	pool:db	inherited
+row	~.entries	__StdApiRpcEntries	pool:db	inherited
+row	~.expiring	__StdApiNoExpiry	pool:db	inherited
+row	~.revised	__StdApiNoRevision	pool:db	inherited
+row	~.roles	__StdApiNoRoles	pool:db	inherited
+row	~.rows	__RpcSurface_1	pool:db	inherited
+row	~.wait_room	__StdApiWaitRoom	pool:db	inherited
 
 == shared __StdApiHttpListener #80abdd5b
 row	~	__StdApiHttpListener	pool:__api_http	entry	off owner
