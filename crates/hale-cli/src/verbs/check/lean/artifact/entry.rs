@@ -19,6 +19,7 @@ use std::{
 mod command;
 mod heap;
 mod imports;
+mod record;
 mod session;
 mod text;
 const MEMORY: &str = concat!(
