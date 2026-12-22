@@ -3223,12 +3223,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
+    let mut structural_definitions = String::new();
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let mut has_refinement = false;
     let mut expanded_rows = None;
-    let mut structural_definitions = String::new();
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
             "holds" => "holds",
