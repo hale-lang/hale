@@ -160,6 +160,8 @@ crates/hale-types/tests/claims.rs#52	template_holds	forbid builds(tinter, Swatch
 crates/hale-types/tests/claims.rs#53	template_holds	forbid builds(handler, Swatch { shade })	Holds	None
 crates/hale-types/tests/claims.rs#57	no_prompt_in_the_stream	forbid flows(Request.prompt, args(stream_publish))	Holds	None
 crates/hale-types/tests/claims.rs#61	store_never_dials_http	forbid reaches(store_g, net_g)	Holds	None
+crates/hale-types/tests/claims.rs#62	asker_reaches_secret	forbid reaches(askers, secrets)	Violated	None
+crates/hale-types/tests/claims.rs#62	other_asker_reaches_secret	forbid reaches(other_askers, secrets)	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

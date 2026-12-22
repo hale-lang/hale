@@ -1469,6 +1469,63 @@ pub fn derive_application_model_over(
         }
     }
 
+    // GH #2534: a call through an in-process client is an edge to the
+    // handler of the row it names, as a direct call is (spec/api.md § The
+    // in-process transport, "A call is an edge"), and, for a row that
+    // `requires` roles, to the role source the exposure it names asks to
+    // admit it. The hop through the exposure's runtime is not followed (the
+    // publishes, below): it reaches the receivers of every exposure, where
+    // the call reaches its own.
+    {
+        let default_surface = crate::surfaces::seed_name(bundle);
+        let role_sources = crate::intra_rings::intra_role_sources(bundle);
+        // surface -> the role source types of the exposures its clients name
+        let mut surfaces: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (surface, named, ..) in crate::intra_rings::client_sites(bundle) {
+            let roles = surfaces.entry(surface).or_default();
+            if let Some(Some(r)) = role_sources.get(&named) {
+                roles.insert(r.clone());
+            }
+        }
+        let mut next_site: BTreeMap<FunctionId, u32> = BTreeMap::new();
+        for (from, _, _, site) in calls.keys() {
+            let n = next_site.entry(*from).or_insert(0);
+            *n = (*n).max(site + 1);
+        }
+        let key_of = |locus: &str, name: &str| {
+            merged.fns.keys().find(|k| k.locus.as_deref() == Some(locus) && k.fn_name == name).filter(|k| user_key(k))
+        };
+        for (surface, roles) in &surfaces {
+            let client = crate::client_expand::client_locus(surface);
+            for row in crate::rpc_expand::rows_of_surface(&programs, surface, &bundle.import_renames, &default_surface) {
+                let method = crate::api_names::snake(&row.member);
+                let Some(from) = key_of(&client, &method).and_then(|k| fid_of(k)) else { continue };
+                // the handler, then what admits the call, as the runtime asks
+                // it: a revised source's `grants` for every call (it states
+                // the revision whatever the row requires), an ordinary
+                // source's `holds` for a row that `requires` roles
+                let mut targets: Vec<FunctionId> = key_of(&row.locus, &row.method).and_then(|k| fid_of(k)).into_iter().collect();
+                for r in roles {
+                    match key_of(r, "grants") {
+                        Some(g) => targets.extend(fid_of(g)),
+                        None if !row.requires.is_empty() => targets.extend(key_of(r, "holds").and_then(|k| fid_of(k))),
+                        None => {}
+                    }
+                }
+                for to in targets {
+                    let pid = intern_synth(&mut records, "a call through an in-process client");
+                    let site = {
+                        let n = next_site.entry(from).or_insert(0);
+                        let s = *n;
+                        *n += 1;
+                        s
+                    };
+                    calls.insert((from, to, DispatchKind::Direct, site), (false, false, pid));
+                }
+            }
+        }
+    }
+
     // Publish dispositions: a span-indexed map of every authored
     // send statement's `or` disposition, joined to effect sites by
     // containment (sends do not nest). Walks EVERY statement
@@ -1600,6 +1657,9 @@ pub fn derive_application_model_over(
             continue;
         }
         let from = fid(k);
+        // The in-process client's hand-off to an exposure is no edge of the
+        // model: the call's edge is to its handler (above).
+        let intra_client = k.locus.as_deref() == Some("__StdApiIntraClient");
         // EVERY publish effect site consumes one source-order
         // ordinal — known-subject rows and computed-subject holes
         // share the space, so a consumer interleaving them by site
@@ -1613,6 +1673,7 @@ pub fn derive_application_model_over(
                 site += 1;
             }
             match &s.kind {
+                EffectSiteKind::Publish(Some(subj)) if intra_client && subj.text == "__ApiRpcIngressT" => {}
                 EffectSiteKind::Publish(Some(subj)) => {
                     let display = subj.text.clone();
                     let pid = intern_span(&mut records, s.span);
