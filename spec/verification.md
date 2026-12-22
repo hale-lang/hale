@@ -147,6 +147,36 @@ invariant permits inline scalar stores and field reads. Shared forms,
 foreign code and runtime internals need their own evidence wherever
 the premises do not cover them.
 
+**The cross-thread ring.** `lean/HaleCore/Language/Ring.lean` supplies
+that history for one runtime structure: the cells of the bounded ring
+that carries messages to a pool or a pinned thread (`lotus_mpsc_ring`).
+The model is an interleaving of the ring's steps. A producer reads a
+slot's sequence number, wins a position with a compare-and-swap on the
+producers' cursor, writes the cell and stores the sequence to publish
+it. The one consumer reads the sequence of the slot at its cursor,
+reads the cell and stores the sequence to free the slot for the next
+lap. `cell_history` proves that in every reachable state the accesses
+to a cell form a `History`, each hold by one actor on one domain and
+each handed to the next through a store of the sequence number and the
+load that reads it. `cell_race_free` follows from `History.safe`: no
+two accesses to a cell race, whatever the interleaving.
+
+The premises are these. A load of a sequence number synchronizes with
+the store whose value it takes, which is what a release store and an
+acquire load give. Each actor is placed on the domain it runs on, and
+an instance runs on one domain. The ring has at least two slots. With
+one, a published cell and a free slot carry the same sequence number,
+and a control reaches the state in which a second producer would win a
+cell that is full. The runtime's rings have at least 64.
+
+This is a theorem about the algorithm and not about the linked code.
+Nothing checks that the compiled routines take these steps and no
+others on a cell. The consumer's cursor is its own, so its update is
+folded into the release. Positions are unbounded in the model, where
+the runtime's are 64-bit. The ring's creation and its teardown, the
+bytes a cell points at, the spill queue behind a full ring and main's
+queue, which is under a mutex, are not modelled.
+
 ## Bus-graph property checks
 
 The bus topology is a typed directed graph in the source; these walk
