@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+pub mod bits;
 mod command;
 mod decide;
 mod execute;
@@ -367,6 +368,7 @@ fn affine(term: &Term, n: usize) -> Result<Affine, Refusal> {
         coefficients: vec![0; n],
     };
     match term {
+        Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) => Err(Missing("bit operation outside affine arithmetic".into())),
         Term::If(..) | Term::Repeat(..) => Err(Missing("needs branch analysis".into())),
         Term::Lit(k) => Ok(literal(*k)),
         Term::Arg(i) => {

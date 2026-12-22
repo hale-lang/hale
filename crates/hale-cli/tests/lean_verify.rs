@@ -1403,13 +1403,15 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     // Inferring P from P.lower can unfold thousands of rows on a large entry.
     assert!(derivation.contains("forbidReaches_semantics (P := prog) (m := full)"), "{derivation}");
     let runs: Vec<u64> = m["derivation"]["runs"].as_array().unwrap().iter().map(|r| r["ordinal"].as_u64().unwrap()).collect();
-    assert_eq!(runs, vec![isolated], "{}", m["derivation"]);
+    let boundary = m["theorems"].as_array().unwrap().iter().find(|t| t["name"] == "boundary").unwrap()["ordinal"].as_u64().unwrap();
+    assert_eq!(runs, vec![isolated, boundary], "{}", m["derivation"]);
+    assert!(derivation.contains("Execution.onlyEdges_semantics"), "{derivation}");
     assert_eq!(m["derivation"]["runs_skipped"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
     // Over the runs budget the reading is left unstated, and the manifest says so.
     let unread = dir.join("unread");
     let (code, out, _) = run(&["verify", "pilot.hl", "--lean", unread.to_str().unwrap(), "--lean-derive", "--lean-runs-budget", "1"], &pilot());
     assert_eq!(code, 0);
-    assert!(out.contains("0 forbid-reaches theorem(s) read over the executions, 1 not (over budget"), "{out}");
+    assert!(out.contains("0 graph theorem(s) read over the executions, 2 not (over budget"), "{out}");
     let mu = manifest(&unread);
     assert_eq!(mu["derivation"]["runs"].as_array().unwrap().len(), 0, "{}", mu["derivation"]);
     assert_eq!(mu["derivation"]["runs_skipped"][0]["ordinal"], isolated, "{}", mu["derivation"]);
@@ -1437,6 +1439,44 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     let (code, _, err) = run(&["verify", "pilot.hl", "--lean", wide.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "many"], &pilot());
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--lean-derive-budget takes a row count or `none`"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn delivery_effects_require_a_checked_full_graph_closure() {
+    let dir = scratch("delivery_effects");
+    let pkg = dir.join("pkg");
+    let path = pkg.to_str().unwrap();
+    let (code, out, err) = run(&["verify", "annotations.hl", "--lean", path, "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{out}\n{err}");
+    let m = manifest(&pkg);
+    let runs = m["derivation"]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    let n = runs[0]["ordinal"].as_u64().unwrap();
+    assert_eq!(m["theorems"][n as usize]["name"], "Planner::kick");
+    let file = pkg.join("Derivation.lean");
+    let proof = std::fs::read_to_string(&file).unwrap();
+    assert!(proof.contains(&format!("c_{n}_runs : Execution.Observes prog full claim_{n}")));
+    assert!(proof.contains("Execution.causes_semantics"));
+    if lake().is_some() {
+        let check = || run(&["verify", "annotations.hl", "--check-lean", path], &pilot());
+        let (code, out, err) = check();
+        assert_eq!(code, 0, "{out}\n{err}");
+        // Keep the valid sliced claim, but omit all reachable handlers
+        // from the additional certificate for the execution theorem.
+        let start = proof.find(&format!("check_sound claim_{n} full (.closure [")).unwrap();
+        let end = start + proof[start..].find(']').unwrap();
+        let forged = format!("{}check_sound claim_{n} full (.closure [{}", &proof[..start], &proof[end..]);
+        assert_ne!(proof, forged);
+        std::fs::write(file, &forged).unwrap();
+        let digest: String = openssl::sha::sha256(forged.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let mut record = manifest(&pkg);
+        record["files"]["Derivation.lean"] = serde_json::Value::String(digest);
+        std::fs::write(pkg.join("MANIFEST.json"), serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+        let (code, out, err) = check();
+        assert_eq!(code, 1, "Lean accepted the empty closure: {out}\n{err}");
+        assert!(err.contains("soundness bug"), "{err}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

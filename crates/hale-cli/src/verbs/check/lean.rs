@@ -130,7 +130,7 @@ pub(crate) enum Derivation {
     /// `Lower.lean` and `Derivation.lean` are written; the compiler's own
     /// comparison found these mismatches (none when it agrees with
     /// itself; the kernel's `derivation_checked` is the gate either way);
-    /// the `forbid reaches` theorems read over the executions, and those
+    /// the graph theorems read over the executions, and those
     /// left unread with why.
     Emitted { rows: usize, mismatches: Vec<String>, runs: Vec<u32>, runs_skipped: Vec<(u32, String)> },
     /// Over budget: nothing stated, and why.
@@ -3228,7 +3228,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let mut has_refinement = false;
+    let mut has_bits = false;
     let mut expanded_rows = None;
+    let mut histories = BTreeMap::new();
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
             "holds" => "holds",
@@ -3257,6 +3259,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
+                    has_bits |= evidence.iter().any(replay::uses_bits);
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3324,6 +3327,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     continue;
                 }
                 let (claim, mut cert) = lowered.lean();
+                match &lowered {
+                    Lowered::OnlyEdges { .. } => {
+                        histories.insert(row.ordinal, expanded::History::Boundary);
+                    }
+                    Lowered::Causes { root, allowed, .. } => {
+                        histories.insert(row.ordinal, expanded::History::Causes { root: *root, allowed: allowed.clone() });
+                    }
+                    _ => {}
+                }
                 let runs = match &lowered {
                     Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => {
                         Some(RunsOperands { s: *s, d: Destination::Group(*d), via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
@@ -3689,11 +3701,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         // F.69 (LN5b): each `forbid reaches` theorem's reading over the
         // executions, inside the budget `sliceOk` costs the kernel.
         let mut effects_loaded = prove_absence;
+        let mut observations_loaded = false;
         let runs_budget = opts.runs_budget.unwrap_or(RUNS_DEFAULT_BUDGET);
         for t in &theorems {
+            if let Some(history) = histories.get(&t.ordinal) {
+                match history.emit(&mut dv, &p, t.ordinal, runs_budget, &mut observations_loaded) {
+                    Ok(()) => runs_stated.push(t.ordinal),
+                    Err(why) => runs_skipped.push((t.ordinal, why)),
+                }
+                continue;
+            }
             let Some(ro) = &t.runs else { continue };
-            if matches!(t.slice, Slice::Expanded(_)) {
-                runs_skipped.push((t.ordinal, "the expanded call and delivery vertices are absent from the contracted execution model".into()));
+            if let Slice::Expanded(graph) = &t.slice {
+                match expanded::execution(&mut dv, &p, graph, ro, t.ordinal, runs_budget, &mut observations_loaded) {
+                    Ok(()) => runs_stated.push(t.ordinal),
+                    Err(why) => runs_skipped.push((t.ordinal, why)),
+                }
                 continue;
             }
             let cost = p.edges.len() * (ro.closure + p.roots(ro.s, ro.during).len()).max(1);
@@ -3752,8 +3775,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
-        if has_refinement {
+        if has_refinement || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
+        }
+        if has_bits {
+            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
         }
         pr.push('\n');
     }

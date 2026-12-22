@@ -42,6 +42,11 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
         .ok_or("formula exceeds the projection depth")?;
     let lower = |x| word(x, next).map(Box::new);
     Ok(match e {
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand,
+            ..
+        } => Word::BitNot(lower(operand)?),
         Expr::Ident(id) if id.name == "result" => Word::Arg(Reference::Result),
         Expr::Ident(id) => Word::Arg(Reference::Current(id.name.clone())),
         Expr::Field { .. } => Word::Arg(Reference::Current(record_field(e)?)),
@@ -60,6 +65,22 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
             BinOp::Add => Word::Add(lower(left)?, lower(right)?),
             BinOp::Sub => Word::Sub(lower(left)?, lower(right)?),
             BinOp::Mul => Word::Mul(lower(left)?, lower(right)?),
+            BinOp::BitAnd => Word::BitAnd(lower(left)?, lower(right)?),
+            BinOp::BitOr => Word::BitOr(lower(left)?, lower(right)?),
+            BinOp::BitXor => Word::BitXor(lower(left)?, lower(right)?),
+            BinOp::Shl | BinOp::Shr => {
+                let a = lower(left)?;
+                match word(right, next)? {
+                    Word::Lit(k @ 0..=63) => {
+                        if matches!(op, BinOp::Shl) {
+                            Word::Shl(a, k as u8)
+                        } else {
+                            Word::Shr(a, k as u8)
+                        }
+                    }
+                    _ => return Err("a proven logical shift requires a count in 0..=63"),
+                }
+            }
             _ => return Err("expected Int arithmetic"),
         },
         _ => match app(e) {

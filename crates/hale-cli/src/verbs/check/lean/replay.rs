@@ -12,6 +12,12 @@ pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
         Term::Arg(i) => format!("x{i}"),
         Term::Lit(k) => format!("({k} : BitVec 64)"),
         Term::Neg(x) => format!("(-{})", child(x)),
+        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
+        Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
+        Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
+        Term::BitOr(x,y) => format!("({} ||| {})",child(x),child(y)),
+        Term::BitXor(x,y) => format!("({} ^^^ {})",child(x),child(y)),
         Term::Add(x, y) => format!("({} + {})", child(x), child(y)),
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
@@ -68,7 +74,9 @@ fn flow(t: &Term) -> String {
         Term::Arg(_) | Term::Lit(_) => ".atom".into(),
         Term::Repeat(n, x, s) => format!("(.binary {} (.range {} {}))", flow(s), flow(n), flow(x)),
         Term::If(p, x, y) => format!("(.branch {} {} {})", control(p), flow(x), flow(y)),
-        Term::Neg(x) => format!("(.unary {})", flow(x)),
+        Term::Neg(x) | Term::BitNot(x) => format!("(.unary {})", flow(x)),
+        Term::Shl(x,_) | Term::Shr(x,_) => format!("(.binary {} .atom)",flow(x)),
+        Term::BitAnd(x,y) | Term::BitOr(x,y) | Term::BitXor(x,y) => format!("(.binary {} {})",flow(x),flow(y)),
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
             format!("(.binary {} {})", flow(x), flow(y))
         }
@@ -156,6 +164,16 @@ fn induction(
     )
 }
 
+pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
+    use hale_types::proof::bits::agrees;
+    match ev {
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Refinement {entries, reference, ..} =>
+            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+        _ => false,
+    }
+}
+
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
 pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
@@ -189,6 +207,11 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 ),
                 "HaleHistory.byCommit (by grind)",
             ),
+            Evidence::Universal {inputs, goal: Condition::Compare(Compare::Eq, x, y)}
+                if hale_types::proof::bits::agrees(x,y) => (
+                    format!("(∀ ρ : HaleIR.Inputs {inputs}, (@HaleIR.eval {inputs} ρ .word {}) = (@HaleIR.eval {inputs} ρ .word {}))",refinement::word(x),refinement::word(y)),
+                    "HaleIR.Bits.checked (by decide +kernel)",
+                ),
             Evidence::Universal { inputs, goal } => {
                 let vars = (0..*inputs)
                     .map(|i| format!("x{i}"))

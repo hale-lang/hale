@@ -397,15 +397,33 @@ impl<'a> Evaluator<'a> {
                 operand,
                 ..
             } => Term::Neg(self.word(operand, scope, next)?.into()),
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } => Term::BitNot(self.word(operand, scope, next)?.into()),
             Expr::Binary {
                 op, left, right, ..
             } => {
                 let a = self.word(left, scope, next)?.into();
-                let b = self.word(right, scope, next)?.into();
+                let b: Box<Term> = self.word(right, scope, next)?.into();
                 match op {
                     BinOp::Add => Term::Add(a, b),
                     BinOp::Sub => Term::Sub(a, b),
                     BinOp::Mul => Term::Mul(a, b),
+                    BinOp::BitAnd => Term::BitAnd(a, b),
+                    BinOp::BitOr => Term::BitOr(a, b),
+                    BinOp::BitXor => Term::BitXor(a, b),
+                    BinOp::Shl | BinOp::Shr => match *b {
+                        Term::Lit(k @ 0..=63) => {
+                            if matches!(op, BinOp::Shl) {
+                                Term::Shl(a, k as u8)
+                            } else {
+                                Term::Shr(a, k as u8)
+                            }
+                        }
+                        _ => return Err("a proven logical shift requires a count in 0..=63"),
+                    },
                     _ => return Err("unsupported arithmetic operator"),
                 }
             }
