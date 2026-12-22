@@ -31504,7 +31504,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 self.lower_std_io_file_read_line(args, scope)
             }
             Id::IoFsFileExists => {
-                self.lower_std_io_fs_file_exists(args, scope)
+                self.lower_std_io_fs_predicate("file_exists", "lotus_fs_file_exists", args, scope)
             }
             Id::IoFsIsDir => {
                 self.lower_std_io_fs_predicate("is_dir", "lotus_fs_is_dir", args, scope)

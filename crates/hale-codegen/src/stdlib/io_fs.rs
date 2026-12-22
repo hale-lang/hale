@@ -71,11 +71,6 @@ pub(crate) trait IoFsStdlib<'ctx> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError>;
-    fn lower_std_io_fs_file_exists(
-        &mut self,
-        args: &[Expr],
-        scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
     fn lower_std_io_fs_predicate(
         &mut self,
         name: &str,
@@ -813,58 +808,9 @@ impl<'ctx, 'p> IoFsStdlib<'ctx> for Cx<'ctx, 'p> {
         )
     }
 
-    /// Lower `std::io::fs::file_exists(path: String) -> Bool`.
-    /// Returns true if the path exists, false otherwise.
-    fn lower_std_io_fs_file_exists(
-        &mut self,
-        args: &[Expr],
-        scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
-        if args.len() != 1 {
-            return Err(CodegenError::Unsupported(format!(
-                "std::io::fs::file_exists takes 1 arg (path), got {}",
-                args.len()
-            )));
-        }
-        let (path_val, path_ty) = self.lower_expr(&args[0], scope)?;
-        if !matches!(path_ty, CodegenTy::String | CodegenTy::StringView) {
-            return Err(CodegenError::Unsupported(format!(
-                "std::io::fs::file_exists: path must be String, got {}",
-                path_ty
-            )));
-        }
-        let path_val = self.unpack_view_if_needed(path_val, &path_ty)?;
-        let i32_t = self.context.i32_type();
-        let i1_t = self.context.bool_type();
-        let f = self
-            .module
-            .get_function("lotus_fs_file_exists")
-            .expect("lotus_fs_file_exists declared");
-        let call = self
-            .builder
-            .build_call(f, &[path_val.into()], "fs.exists.ret")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        let ret_i32 = call
-            .try_as_basic_value()
-            .left()
-            .expect("returns i32")
-            .into_int_value();
-        // Truncate i32 0/1 to i1 for Hale Bool.
-        let ret_bool = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::NE,
-                ret_i32,
-                i32_t.const_zero(),
-                "exists.bool",
-            )
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        let _ = i1_t; // silence unused warning if any
-        Ok((ret_bool.into(), CodegenTy::Bool))
-    }
-
-    /// Lower `std::io::fs::is_dir(path)` / `is_file(path)` `-> Bool`
-    /// through the runtime's `runtime(path) -> i32` (0 or 1).
+    /// Lower `std::io::fs::file_exists(path)`, `is_dir(path)` and
+    /// `is_file(path)` `-> Bool` through the runtime's
+    /// `runtime(path) -> i32` (0 or 1).
     fn lower_std_io_fs_predicate(
         &mut self,
         name: &str,
