@@ -132,6 +132,9 @@ def {id} : HaleIR.Sampling.Visibility.Orthographic.Camera :=
 theorem {name}_scene : HaleIR.Sampling.Visibility.Orthographic.Certified {id} {command} {reference} ({cap} : Nat) :=
   HaleIR.Sampling.Visibility.Orthographic.certify {name}_output {theorem} {name}_depth
     (by decide +kernel) (by decide +kernel)
+
+theorem {name}_marginal : HaleIR.Sampling.Marginal.Transfer {id} {command} {reference} :=
+  HaleIR.Sampling.Marginal.certified {name}_scene {name}_output
 "));
                     camera.report(&name)
                 }

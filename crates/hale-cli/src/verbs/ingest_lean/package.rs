@@ -180,8 +180,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                                         {
                                             return Err(format!("invalid camera for claim {id}"));
                                         }
+                                        if let Some(host) = scene.get("host") {
+                                            let t = theorem(host, "theorem")?;
+                                            if t != format!("{name}_marginal")
+                                                || !roots.insert(t)
+                                                || host["status"] != "conditional"
+                                            {
+                                                return Err(format!("invalid marginal law for claim {id}"));
+                                            }
+                                        }
                                     }
-                                    Some("open") if scene.get("theorem").is_none() => {}
+                                    Some("open") if scene.get("theorem").is_none()
+                                        && scene.get("host").is_none() => {}
                                     _ => return Err(format!("invalid camera status for claim {id}")),
                                 }
                             }
@@ -539,6 +549,12 @@ mod tests {
             "background":0,"slab_half_width":4
         });
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_scene"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"] =
+            json!({"theorem":"c_3_sampling_1_marginal","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_marginal"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("conditional");
         m["sampling"][0]["output"]["visibility"]["scene"]["status"] = json!("open");
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["visibility"]["scene"] =
