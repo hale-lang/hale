@@ -386,8 +386,8 @@ The compiler uses other `refines` rows to suggest equations. Each
 candidate needs its own proof on all inputs in the current package.
 In particular neither a circular pair of declarations nor a verdict
 on another row can serve as a premise. The proof specializes an
-equation at the matched arguments and uses congruence at that one
-site. The kernel checks that the adjacent endpoints agree. Search tries
+equation at the matched arguments and uses congruence at the identical
+occurrences. The kernel checks that the adjacent endpoints agree. Search tries
 up to 32 distinct pairs, 16 matching proof attempts and eight
 substitutions. It follows the first verified match and stops on a
 repeated expression. Search failure leaves the dependent claim open
@@ -403,11 +403,45 @@ the second argument of a different traversal.
 The shared parser has an execution projection. Changing it in both
 readers can preserve their agreement. The script checks the wire format
 separately against host zlib, including truncated prefixes and reserved
-symbols, on native and Wasm. It also asks zlib to decompress Hale's
-output for every possible padding length. Those tests cannot prove
-conformance to the standard. This writer uses literals only. Multiple
-blocks, dynamic code trees, the zlib wrapper and trailing data after
-the marker are outside this example.
+symbols, on native and Wasm. It asks zlib to decompress both raw and
+framed Hale output for every possible padding length and checks the
+big-endian Adler-32 bytes. These tests cannot prove conformance to the
+standard.
+
+### A buffered zlib frame
+
+The same program accepts a two-byte header, one final fixed block and
+a four-byte checksum. `baseline` checks the full output before limiting
+it. `inflate` checks the bounded expansion. Both retain the same prefix
+and status for all inputs. An end marker with at least eight bits left
+before the checksum is a trailing-data error. The raw reader still stops
+at the first end marker. A preset dictionary is reported separately.
+The buffered interface reserves the last four bytes before parsing the
+body, even for cuts inside the trailer. A streaming host that starts
+producing data before obtaining those bytes may report a different
+prefix on truncated frames.
+
+The header and trailer induction reconstructs the complete embedded
+sequence and the low 32 bits of the supplied checksum. The checksum
+induction covers arbitrary initial accumulator words. The final
+`transferred` equation composes the physical write, split, payload
+decoding, expansion, output check and checksum. It checks every byte
+and whether the capacity suffices. This comparison needs no axiom
+about another claim. The compiler proves all seven substitutions
+again within the package. A context may use the same intermediate in
+multiple fields only at identical arguments.
+
+The fixed writer emits literal codes. Multiple blocks, dynamic trees,
+preset dictionary contents and policing distances against a smaller
+window advertised by a peer are outside this profile. Input extraction,
+target layout, resource limits and host integration remain separate.
+
+A constructor can now hold other supported inductive values. The
+projection resolves up to 32 layers in dependency order. Self-recursion
+still requires descent to an immediate child. Cross-family cycles stay
+open. The `parcel.hl` example checks two measurement sequences and a
+calibration stamp that occurs only in a field. Replacing the stamp or
+exchanging the two sequences refutes the claim.
 
 ## Checking complete recursive results
 

@@ -327,12 +327,14 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert!(proof.contains("theorem c_0_capacity"));
     assert!(proof.contains("theorem c_1_projection"));
     assert!(proof.contains("theorem c_2_projection"));
-    assert_eq!(proof.matches("theorem prefix_").count(), 18);
-    assert_eq!(proof.matches("namespace Cut_").count(), 4);
-    for i in 3..=5 {
+    assert_eq!(proof.matches("theorem prefix_").count(), 27);
+    assert_eq!(proof.matches("namespace Cut_").count(), 14);
+    for i in 3..=12 {
         assert!(proof.contains(&format!("theorem c_{i}_projection")));
     }
-    assert!(proof.contains("theorem c_5_capacity"));
+    for i in [5, 8, 9, 10, 11, 12] {
+        assert!(proof.contains(&format!("theorem c_{i}_capacity")));
+    }
     let inventory = || -> serde_json::Value {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
     };
@@ -343,119 +345,170 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     for name in ["parse", "bits", "copies", "load", "expand", "stream"] {
         assert!(functions.iter().any(|f| f["name"] == name), "{name}");
     }
-    for (from, to, verdict) in [
+    // Record the affected ordinals. Preserve every other result,
+    // including independent capacity and malformed-input guarantees.
+    let bounded = [0, 5, 8, 9, 10, 11, 12];
+    let cases: &[(&str, &str, &str, &[u32])] = &[
         (
             "stream(t, room - 1, put(load(h, d), h))",
             "stream(t, room - 1, h)",
             "uncertified",
+            &[0, 5, 10, 11, 12],
         ),
         (
             "stream(t, room - 1, put(x, h))",
             "stream(t, room, put(x, h))",
             "uncertified",
+            &[0, 5, 10, 11, 12],
         ),
         (
             "fused(block(xs), n)",
             "fused(block(put(0, xs)), n)",
             "violated",
+            &[0, 5],
         ),
         (
             "expected(block(xs), n)",
             "expected(block(xs), n + 1)",
             "uncertified",
+            &[0],
         ),
         (
             "Action::Short -> Output { node: ResultCode::Short }",
             "Action::Short -> Output { node: ResultCode::End }",
             "violated",
+            &[0, 5, 10, 11, 12],
         ),
-    ] {
-        let bad = source.replacen(from, to, 1);
-        assert_ne!(source, bad);
-        refuse(&dir, &bad, verdict, &[1, 2, 3, 4]);
-        assert!(inventory().get("sequence_bounds").is_none());
-    }
-    for (a, b, verdict, kept) in [
         (
             "p | ((x & 1) << 7)",
             "p | ((x & 1) << 6)",
             "violated",
-            vec![0, 3, 4],
+            &[1, 2, 5, 12],
         ),
         (
             "else { put(p, Octets { node: Item::End }) }",
             "else { Octets { node: Item::End } }",
             "violated",
-            vec![0, 1, 3, 4],
+            &[2, 5, 12],
         ),
-        (
-            "(n + 1) & 7",
-            "(n + 1) & 3",
-            "uncertified",
-            vec![0, 1, 3, 4],
-        ),
-    ] {
-        let bad = source.replace(a, b);
-        assert_ne!(bad, source);
-        refuse(&dir, &bad, verdict, &kept);
-        assert_eq!(inventory()["sequence_bounds"][0]["ordinal"], 0);
-    }
-    // A shared reader fault can preserve comparison. The round trip
-    // must recover actual octets through the header, code transitions,
-    // end marker, padding, physical writer and every output capacity.
-    for (from, to, status, kept) in [
+        ("(n + 1) & 7", "(n + 1) & 3", "uncertified", &[2, 5, 12]),
         (
             "(b & 255) + 256",
             "(b & 255) + 257",
             "violated",
-            vec![0, 1, 2, 4],
+            &[3, 5, 12],
         ),
         (
             "bit(1, bit(1, bit(0, literals(xs))))",
             "bit(1, bit(0, bit(0, literals(xs))))",
             "violated",
-            vec![0, 1, 2, 3, 4],
+            &[5, 12],
         ),
         (
             "decode(encode(xs), n)",
             "decode(encode(xs), n + 1)",
             "violated",
-            vec![0, 1, 2, 3, 4],
+            &[5],
         ),
         (
             "Action::Literal(b & 255, commands(t))",
             "Action::Literal(b & 254, commands(t))",
             "violated",
-            vec![0, 1, 2],
+            &[3, 4, 5, 12],
         ),
         (
             "(p * 2 + x) < 192",
             "(p * 2 + x) < 191",
             "uncertified",
-            vec![0, 1, 2, 4],
+            &[3, 5, 12],
+        ),
+        (
+            "(p * 2 + x) - 48",
+            "(p * 2 + x) - 49",
+            "violated",
+            &[3, 5, 12],
         ),
         (
             "seven(0, Tape { node: Bit::End })",
             "seven(1, Tape { node: Bit::End })",
             "violated",
-            vec![0, 1, 2, 4],
+            &[3, 5, 12],
         ),
         (
             "return expand(commands(xs), h)",
             "return expand(commands(h), xs)",
             "violated",
-            vec![0, 1, 2, 3],
+            &[4, 5, 12],
         ),
         (
             "padding: require refines(all octetReaders, padded);",
             "padding: require refines(all octetReaders, unpacked);",
             "uncertified",
-            vec![0, 1, 2, 3, 4],
+            &[5, 12],
         ),
-    ] {
+        (
+            "w | ((x & 255) << 16)",
+            "w | ((x & 255) << 15)",
+            "violated",
+            &[6, 12],
+        ),
+        (
+            "put(120, put(1, annex(xs, w)))",
+            "put(120, put(2, annex(xs, w)))",
+            "violated",
+            &[6, 12],
+        ),
+        (
+            "return wrap(encode(xs), adler(xs, 1, 0));",
+            "return wrap(encode(xs), adler(xs, 1, 0) ^ 1);",
+            "violated",
+            &[12],
+        ),
+        (
+            "inspect(t, w, aStep(a, x), bStep(b, a, x))",
+            "inspect(t, w, aStep(a, x), b)",
+            "violated",
+            &[7, 12],
+        ),
+        (
+            "paddingEnd(t, 7)",
+            "paddingEnd(t, 6)",
+            "violated",
+            &[3, 5, 12],
+        ),
+        (
+            "trailer(p), 1, 0));\n}\nfn baseline",
+            "trailer(p), 0, 0));\n}\nfn baseline",
+            "uncertified",
+            &[11, 12],
+        ),
+        (
+            "fused(framedBlock(compressed(p)), n)",
+            "fused(framedBlock(compressed(p)), n + 1)",
+            "uncertified",
+            &[11, 12],
+        ),
+        (
+            "Item::More(x, t) -> pushBack(split(t), x)",
+            "Item::More(x, t) -> pushBack(split(t), 0)",
+            "violated",
+            &[6, 12],
+        ),
+    ];
+    for &(from, to, verdict, missing) in cases {
         let bad = source.replacen(from, to, 1);
         assert_ne!(source, bad);
-        refuse(&dir, &bad, status, &kept);
+        let kept: Vec<_> = (0..13).filter(|n| !missing.contains(n)).collect();
+        refuse(&dir, &bad, verdict, &kept);
+        let expected: Vec<_> = bounded.into_iter().filter(|n| kept.contains(n)).collect();
+        let rows = inventory();
+        let actual: Vec<_> = rows["sequence_bounds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["ordinal"].as_u64().unwrap() as u32)
+            .collect();
+        assert_eq!(actual, expected, "{from}");
     }
     // Equal readers with a shared missing decrement have no bound.
     let bad = source.replace("room - 1", "room");
@@ -463,6 +516,29 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert!(agree.contains("theorem c_0_projection"));
     assert!(!agree.contains("theorem c_0_capacity"));
     assert!(inventory().get("sequence_bounds").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn embedded_families_preserve_calibration_and_both_payloads() {
+    let dir = scratch("nested");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/parcel.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0_projection"));
+    // Stamp is reachable only through a constructor field.
+    assert_eq!(proof.matches("inductive D").count(), 3);
+    for (from, to) in [
+        (
+            "cons(x, raw), cons(x * scale, scaled)",
+            "cons(x * scale, scaled), cons(x, raw)",
+        ),
+        (" * 5),", " * 6),"),
+        ("Label::Calibrated(k)", "Label::Calibrated(k + 1)"),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        assert_ne!(source, bad);
+        refuse(&dir, &bad, "violated", &[]);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

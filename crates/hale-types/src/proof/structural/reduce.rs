@@ -86,6 +86,9 @@ fn matches<'a>(pattern: &Value, term: &'a Value, args: &mut [Option<&'a Value>])
             }
         }
         (Lit(a), Lit(b)) => a == b,
+        (Binary(op, a, b), Binary(other, c, d)) if op == other => {
+            matches(a, c, args) && matches(b, d, args)
+        }
         (Construct(t, f, xs), Construct(u, g, ys)) if t == u && f == g => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, v)| matches(p, v, args))
         }
@@ -104,7 +107,7 @@ struct Hypothesis<'a> {
 // Right-associate the two monoid operations while preserving the
 // order of operands. The emitted proof invokes the corresponding
 // bit-vector laws, independently of this search.
-fn combine(op: Op, mut x: Value, mut y: Value, fuel: &mut usize) -> Checked<Value> {
+fn combine(op: Op, x: Value, mut y: Value, fuel: &mut usize) -> Checked<Value> {
     if op == Op::BitAnd && matches!(&x, Binary(Op::BitAnd, _, mask) if **mask == y) {
         return Ok(x);
     }
@@ -116,12 +119,22 @@ fn combine(op: Op, mut x: Value, mut y: Value, fuel: &mut usize) -> Checked<Valu
         if y == unit {
             return Ok(x);
         }
-        while matches!(&x, Binary(inner, _, _) if *inner == op) {
-            spend(fuel, 1)?;
-            let Binary(_, a, b) = x else { unreachable!() };
-            x = *a;
-            y = Binary(op, b, y.into());
+        // Attach the rightmost operand first. Moving only the left
+        // spine leaves (a * (b * c)) * d partially associated.
+        let mut pending = vec![x];
+        while let Some(term) = pending.pop() {
+            if matches!(&term, Binary(inner,_,_) if *inner == op) {
+                spend(fuel, 1)?;
+                let Binary(_, a, b) = term else {
+                    unreachable!()
+                };
+                pending.push(*a);
+                pending.push(*b);
+            } else {
+                y = Binary(op, term.into(), y.into());
+            }
         }
+        return Ok(y);
     }
     Ok(Binary(op, x.into(), y.into()))
 }
@@ -164,12 +177,11 @@ fn reduce_with(
             if let Some(taken) = mode.decision(op, &x, &y) {
                 return sub(if taken { *yes } else { *no });
             }
-            return Ok(Branch(
-                op,
-                Box::new([x, y]),
-                sub(*yes)?.into(),
-                sub(*no)?.into(),
-            ));
+            let (yes, no) = (sub(*yes)?, sub(*no)?);
+            if mode == Reduction::Induction && yes == no {
+                return Ok(yes);
+            }
+            return Ok(Branch(op, Box::new([x, y]), yes.into(), no.into()));
         }
         Binary(op, x, y) => {
             let (x, y) = (sub(*x)?, sub(*y)?);
@@ -714,11 +726,12 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
             .find(|(_, (_, fields))| fields.iter().all(|t| *t == Sort::Word))?;
         let leaf = Construct(id, tag, vec![Lit(n); fields.len()]);
         if n != 0 {
-            if let Some((tag, (_, fields))) = rows
-                .iter()
-                .enumerate()
-                .find(|(_, (_, fields))| fields.contains(&Sort::Data(id)))
-            {
+            if let Some((tag, (_, fields))) = rows.iter().enumerate().find(|(_, (_, fields))| {
+                fields.contains(&Sort::Data(id))
+                    && fields
+                        .iter()
+                        .all(|s| *s == Sort::Word || *s == Sort::Data(id))
+            }) {
                 // Distinct adjacent payloads expose an implementation
                 // that rereads its initial cursor after advancing.
                 let attach = |value: i64, child: &Value| {
@@ -749,17 +762,22 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         let mut next = vec![];
         for seed in 0..children.len().clamp(3, 12) {
             for (tag, (_, fields)) in variants.iter().enumerate() {
-                let args = fields
+                // An embedded family is an independent input. A value
+                // from the induction spine never witnesses its type.
+                let Some(args) = fields
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
                         let n = i + seed;
-                        match t {
-                            Sort::Word => Lit([0, 1, -1][n % 3]),
-                            Sort::Data(_) => children[n % children.len()].clone(),
+                        if *t == Sort::Data(family) {
+                            return children.get(n % children.len().max(1)).cloned();
                         }
+                        extra(*t, [0, 1, -1][n % 3])
                     })
-                    .collect();
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
                 let input = Construct(family, tag, args);
                 let samples: &[i64] = if inputs.len() == 1 {
                     &[0]

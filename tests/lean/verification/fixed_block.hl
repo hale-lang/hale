@@ -6,9 +6,20 @@ type Item = enum { End, More(Int, Octets) };
 type Tape { node: Bit = Bit::End; }
 type Bit = enum { End, Next(Int, Tape) };
 type Plan { node: Action = Action::End; }
-type Action = enum { End, Short, Header, Reserved, Literal(Int, Plan), Copy(Int, Plan) };
+type Action = enum { End, Short, Header, Reserved, Trailing, Literal(Int, Plan), Copy(Int, Plan) };
 type Output { node: ResultCode = ResultCode::End; }
-type ResultCode = enum { End, Short, Header, Reserved, Distance, Full, Byte(Int, Output) };
+type ResultCode = enum {
+    End,
+    Short,
+    Header,
+    Reserved,
+    Distance,
+    Full,
+    Checksum,
+    Dictionary,
+    Trailing,
+    Byte(Int, Output)
+};
 
 fn put(x: Int, t: Octets) -> Octets { return Octets { node: Item::More(x, t) }; }
 fn bit(x: Int, t: Tape) -> Tape { return Tape { node: Bit::Next(x & 1, t) }; }
@@ -100,59 +111,91 @@ fn distanceBase(c: Int) -> Int {
     return if c < 4 { c + 1 } else { (2 + (c & 1)) * power(distanceExtra(c)) + 1 };
 }
 
+// A framed stream has at most seven bits between its last symbol
+// and the checksum. Unframed decoding reports only the first block.
+fn paddingEnd(xs: Tape, room: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::End },
+        Bit::Next(x, t) -> if room == 0 { Plan { node: Action::Trailing } }
+        else { paddingEnd(t, room - 1) },
+    };
+}
+
 // Stages 0 through 4 read the header, a literal or length symbol,
 // length extension, distance code and distance extension respectively.
 // Codes use high bits first. Extra fields use low bits first.
-fn parse(xs: Tape, stage: Int, n: Int, p: Int, len: Int, weight: Int) -> Plan {
+fn parse(xs: Tape, stage: Int, n: Int, p: Int, len: Int, weight: Int, framed: Int) -> Plan {
     return match xs.node {
         Bit::End -> Plan { node: Action::Short },
         Bit::Next(x, t) -> if stage == 0 {
-            if n < 2 { parse(t, 0, n + 1, p * 2 + x, 0, 1) }
-            else { if p * 2 + x == 6 { parse(t, 1, 0, 0, 0, 1) }
+            if n < 2 { parse(t, 0, n + 1, p * 2 + x, 0, 1, framed) }
+            else { if p * 2 + x == 6 { parse(t, 1, 0, 0, 0, 1, framed) }
                 else { Plan { node: Action::Header } } }
         } else { if stage == 1 {
-            if n < 6 { parse(t, 1, n + 1, p * 2 + x, 0, 1) }
+            if n < 6 { parse(t, 1, n + 1, p * 2 + x, 0, 1, framed) }
             else { if n == 6 {
-                if (p * 2 + x) == 0 { Plan { node: Action::End } }
+                if (p * 2 + x) == 0 {
+                    if framed == 0 { Plan { node: Action::End } }
+                    else { paddingEnd(t, 7) }
+                }
                 else { if (p * 2 + x) < 24 {
                     if extra(256 + (p * 2 + x)) == 0 {
-                        parse(t, 3, 0, 0, lengthBase(256 + (p * 2 + x)), 1)
+                        parse(t, 3, 0, 0, lengthBase(256 + (p * 2 + x)), 1, framed)
                     } else {
-                        parse(t, 2, extra(256 + (p * 2 + x)), 0, lengthBase(256 + (p * 2 + x)), 1)
+                        parse(
+                            t,
+                            2,
+                            extra(256 + (p * 2 + x)),
+                            0,
+                            lengthBase(256 + (p * 2 + x)),
+                            1,
+                            framed,
+                        )
                     }
-                } else { parse(t, 1, 7, p * 2 + x, 0, 1) } }
+                } else { parse(t, 1, 7, p * 2 + x, 0, 1, framed) } }
             } else { if n == 7 {
                 if (p * 2 + x) < 192 {
-                    Plan { node: Action::Literal((p * 2 + x) - 48, parse(t, 1, 0, 0, 0, 1)) }
+                    Plan {
+                        node: Action::Literal((p * 2 + x) - 48, parse(t, 1, 0, 0, 0, 1, framed)),
+                    }
                 } else { if (p * 2 + x) < 198 {
                     if extra(88 + (p * 2 + x)) == 0 {
-                        parse(t, 3, 0, 0, lengthBase(88 + (p * 2 + x)), 1)
+                        parse(t, 3, 0, 0, lengthBase(88 + (p * 2 + x)), 1, framed)
                     } else {
-                        parse(t, 2, extra(88 + (p * 2 + x)), 0, lengthBase(88 + (p * 2 + x)), 1)
+                        parse(
+                            t,
+                            2,
+                            extra(88 + (p * 2 + x)),
+                            0,
+                            lengthBase(88 + (p * 2 + x)),
+                            1,
+                            framed,
+                        )
                     }
                 } else { if (p * 2 + x) < 200 { Plan { node: Action::Reserved } }
-                    else { parse(t, 1, 8, p * 2 + x, 0, 1) } } }
+                    else { parse(t, 1, 8, p * 2 + x, 0, 1, framed) } } }
             } else {
-                Plan { node: Action::Literal((p * 2 + x) - 256, parse(t, 1, 0, 0, 0, 1)) }
+                Plan { node: Action::Literal((p * 2 + x) - 256, parse(t, 1, 0, 0, 0, 1, framed)) }
             } } }
         } else { if stage == 2 {
-            if n == 1 { parse(t, 3, 0, 0, len + x * weight, 1) }
-            else { parse(t, 2, n - 1, 0, len + x * weight, weight * 2) }
+            if n == 1 { parse(t, 3, 0, 0, len + x * weight, 1, framed) }
+            else { parse(t, 2, n - 1, 0, len + x * weight, weight * 2, framed) }
         } else { if stage == 3 {
-            if n < 4 { parse(t, 3, n + 1, p * 2 + x, len, 1) }
+            if n < 4 { parse(t, 3, n + 1, p * 2 + x, len, 1, framed) }
             else { if p * 2 + x >= 30 { Plan { node: Action::Reserved } }
                 else { if p * 2 + x < 4 {
-                    copies(len, distanceBase(p * 2 + x), parse(t, 1, 0, 0, 0, 1))
+                    copies(len, distanceBase(p * 2 + x), parse(t, 1, 0, 0, 0, 1, framed))
                 } else {
-                    parse(t, 4, distanceExtra(p * 2 + x), distanceBase(p * 2 + x), len, 1)
+                    parse(t, 4, distanceExtra(p * 2 + x), distanceBase(p * 2 + x), len, 1, framed)
                 } } }
         } else {
-            if n == 1 { copies(len, p + x * weight, parse(t, 1, 0, 0, 0, 1)) }
-            else { parse(t, 4, n - 1, p + x * weight, len, weight * 2) }
+            if n == 1 { copies(len, p + x * weight, parse(t, 1, 0, 0, 0, 1, framed)) }
+            else { parse(t, 4, n - 1, p + x * weight, len, weight * 2, framed) }
         } } } },
     };
 }
-fn block(xs: Octets) -> Plan { return parse(bits(xs), 0, 0, 0, 0, 1); }
+fn block(xs: Octets) -> Plan { return parse(bits(xs), 0, 0, 0, 0, 1, 0); }
+fn framedBlock(xs: Octets) -> Plan { return parse(bits(xs), 0, 0, 0, 0, 1, 1); }
 
 fn at(h: Octets, d: Int) -> Int {
     return match h.node {
@@ -169,6 +212,7 @@ fn expand(s: Plan, h: Octets) -> Output {
         Action::Short -> Output { node: ResultCode::Short },
         Action::Header -> Output { node: ResultCode::Header },
         Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
         Action::Literal(x, t) -> Output { node: ResultCode::Byte(x, expand(t, put(x, h))) },
         Action::Copy(d, t) -> if load(h, d) == 256 {
             Output { node: ResultCode::Distance }
@@ -185,6 +229,9 @@ fn limit(xs: Output, room: Int) -> Output {
         ResultCode::Reserved -> Output { node: ResultCode::Reserved },
         ResultCode::Distance -> Output { node: ResultCode::Distance },
         ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Trailing -> Output { node: ResultCode::Trailing },
+        ResultCode::Checksum -> Output { node: ResultCode::Checksum },
+        ResultCode::Dictionary -> Output { node: ResultCode::Dictionary },
         ResultCode::Byte(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
         else { Output { node: ResultCode::Byte(x, limit(t, room - 1)) } },
     };
@@ -198,6 +245,7 @@ fn stream(s: Plan, room: Int, h: Octets) -> Output {
         Action::Short -> Output { node: ResultCode::Short },
         Action::Header -> Output { node: ResultCode::Header },
         Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
         Action::Literal(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
         else { Output { node: ResultCode::Byte(x, stream(t, room - 1, put(x, h))) } },
         Action::Copy(d, t) -> if load(h, d) == 256 {
@@ -301,9 +349,9 @@ fn commands(xs: Octets) -> Plan {
         Item::More(b, t) -> Plan { node: Action::Literal(b & 255, commands(t)) },
     };
 }
-fn relative(xs: Octets, phase: Int) -> Plan { return commands(xs); }
-fn tokens(xs: Octets, phase: Int) -> Plan {
-    return parse(aligned(literals(xs), phase), 1, 0, 0, 0, 1);
+fn relative(xs: Octets, phase: Int, framed: Int) -> Plan { return commands(xs); }
+fn tokens(xs: Octets, phase: Int, framed: Int) -> Plan {
+    return parse(aligned(literals(xs), phase), 1, 0, 0, 0, 1, framed);
 }
 group emitted = { tokens };
 claims { valid: require refines(all emitted, relative); }
@@ -325,6 +373,156 @@ fn observed(xs: Octets, n: Int) -> Output { return limit(normalized(xs), n); }
 group codecs = { receive };
 claims { roundtrip: require refines(all codecs, observed); }
 
+// RFC 1950 framing. The four trailer bytes are read from the right
+// so that no payload length, byte count or checksum has to be trusted.
+type Envelope { node: Field = Field::Missing; }
+type Field = enum {
+    Missing, Pending(Int, Int), Invalid, Preset, Body(Octets, Int)
+};
+fn pushBack(p: Envelope, x: Int) -> Envelope {
+    return match p.node {
+        Field::Missing -> Envelope { node: Field::Pending(1, x & 255) },
+        Field::Pending(n, w) -> if n == 1 {
+            Envelope { node: Field::Pending(2, w | ((x & 255) << 8)) }
+        } else { if n == 2 {
+            Envelope { node: Field::Pending(3, w | ((x & 255) << 16)) }
+        } else {
+            Envelope { node: Field::Body(Octets { node: Item::End }, w | ((x & 255) << 24)) }
+        } },
+        Field::Invalid -> Envelope { node: Field::Invalid },
+        Field::Preset -> Envelope { node: Field::Preset },
+        Field::Body(xs, w) -> Envelope { node: Field::Body(put(x, xs), w) },
+    };
+}
+fn split(xs: Octets) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> pushBack(split(t), x),
+    };
+}
+fn prefix(xs: Octets, phase: Int, cmf: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> if phase == 0 {
+            if (x & 143) == 8 { prefix(t, 1, x & 255) }
+            else { Envelope { node: Field::Invalid } }
+        } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
+            if (x & 32) == 0 { split(t) } else { Envelope { node: Field::Preset } }
+        } else { Envelope { node: Field::Invalid } } },
+    };
+}
+fn annex(xs: Octets, w: Int) -> Octets {
+    return match xs.node {
+        Item::End -> put((w >> 24) & 255, put((w >> 16) & 255, put((w >> 8) & 255,
+            put(w & 255, Octets { node: Item::End })))),
+        Item::More(x, t) -> put(x, annex(t, w)),
+    };
+}
+fn wrap(xs: Octets, w: Int) -> Octets { return put(120, put(1, annex(xs, w))); }
+fn openFrame(xs: Octets, w: Int) -> Envelope { return prefix(wrap(xs, w), 0, 0); }
+fn contents(xs: Octets, w: Int) -> Envelope {
+    return Envelope { node: Field::Body(xs, w & 4294967295) };
+}
+group frameReaders = { openFrame };
+claims { envelope: require refines(all frameReaders, contents); }
+
+fn aStep(a: Int, x: Int) -> Int { return (a + (x & 255)) % 65521; }
+fn bStep(b: Int, a: Int, x: Int) -> Int { return (b + aStep(a, x)) % 65521; }
+fn digest(a: Int, b: Int) -> Int { return ((b << 16) | (a & 65535)) & 4294967295; }
+fn adler(xs: Octets, a: Int, b: Int) -> Int {
+    return match xs.node {
+        Item::End -> digest(a, b),
+        Item::More(x, t) -> adler(t, aStep(a, x), bStep(b, a, x)),
+    };
+}
+fn inspect(xs: Output, w: Int, a: Int, b: Int) -> Output {
+    return match xs.node {
+        ResultCode::End -> if digest(a, b) == w { Output { node: ResultCode::End } }
+        else { Output { node: ResultCode::Checksum } },
+        ResultCode::Short -> Output { node: ResultCode::Short },
+        ResultCode::Header -> Output { node: ResultCode::Header },
+        ResultCode::Reserved -> Output { node: ResultCode::Reserved },
+        ResultCode::Distance -> Output { node: ResultCode::Distance },
+        ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Trailing -> Output { node: ResultCode::Trailing },
+        ResultCode::Checksum -> Output { node: ResultCode::Checksum },
+        ResultCode::Dictionary -> Output { node: ResultCode::Dictionary },
+        ResultCode::Byte(x, t) -> Output { node: ResultCode::Byte(x,
+            inspect(t, w, aStep(a, x), bStep(b, a, x))) },
+    };
+}
+fn stamped(xs: Octets, a: Int, b: Int) -> Output {
+    return inspect(normalized(xs), adler(xs, a, b) & 4294967295, a, b);
+}
+fn original(xs: Octets, a: Int, b: Int) -> Output { return normalized(xs); }
+fn checkedPrefix(xs: Output, n: Int, w: Int, a: Int, b: Int) -> Output {
+    return inspect(limit(xs, n), w, a, b);
+}
+fn restricted(xs: Output, n: Int, w: Int, a: Int, b: Int) -> Output {
+    return limit(inspect(xs, w, a, b), n);
+}
+group sums = { stamped };
+group clipped = { checkedPrefix };
+claims {
+    stamp: require refines(all sums, original);
+    checked: require refines(all clipped, restricted);
+}
+
+fn compressed(p: Envelope) -> Octets {
+    return match p.node {
+        Field::Missing -> Octets { node: Item::End },
+        Field::Pending(n, w) -> Octets { node: Item::End },
+        Field::Invalid -> Octets { node: Item::End },
+        Field::Preset -> Octets { node: Item::End },
+        Field::Body(xs, w) -> xs,
+    };
+}
+fn trailer(p: Envelope) -> Int {
+    return match p.node {
+        Field::Missing -> 0,
+        Field::Pending(n, w) -> 0,
+        Field::Invalid -> 0,
+        Field::Preset -> 0,
+        Field::Body(xs, w) -> w,
+    };
+}
+fn deliver(p: Envelope, xs: Output) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w) -> xs,
+    };
+}
+fn clippedDelivery(p: Envelope, xs: Output, n: Int) -> Output {
+    return deliver(p, limit(xs, n));
+}
+fn delivery(p: Envelope, xs: Output, n: Int) -> Output { return limit(deliver(p, xs), n); }
+group boundedDelivery = { clippedDelivery };
+claims { failures: require refines(all boundedDelivery, delivery); }
+
+group expansions = { fused };
+claims { expansion: require refines(all expansions, expected); }
+
+fn allBytes(p: Envelope) -> Output {
+    return deliver(p, inspect(expand(framedBlock(compressed(p)), Octets { node: Item::End }),
+        trailer(p), 1, 0));
+}
+fn readBytes(p: Envelope, n: Int) -> Output {
+    return deliver(p, inspect(fused(framedBlock(compressed(p)), n), trailer(p), 1, 0));
+}
+fn baseline(xs: Octets, n: Int) -> Output { return limit(allBytes(prefix(xs, 0, 0)), n); }
+fn inflate(xs: Octets, n: Int) -> Output { return readBytes(prefix(xs, 0, 0), n); }
+fn compress(xs: Octets) -> Octets { return wrap(encode(xs), adler(xs, 1, 0)); }
+fn exchange(xs: Octets, n: Int) -> Output { return inflate(compress(xs), n); }
+group zReaders = { inflate };
+group zPairs = { exchange };
+claims {
+    boundedFrame: require refines(all zReaders, baseline);
+    transferred: require refines(all zPairs, observed);
+}
+
 fn status(xs: Output) -> Int {
     return match xs.node {
         ResultCode::End -> 0,
@@ -333,6 +531,9 @@ fn status(xs: Output) -> Int {
         ResultCode::Reserved -> 3,
         ResultCode::Distance -> 4,
         ResultCode::Full -> 5,
+        ResultCode::Checksum -> 6,
+        ResultCode::Dictionary -> 7,
+        ResultCode::Trailing -> 8,
         ResultCode::Byte(x, t) -> status(t),
     };
 }
@@ -348,6 +549,8 @@ fn main() {
     let recovered = decode(encode(payload), 4);
     std::test::assert(totalBytes(recovered) == 542, "two code widths");
     std::test::assert(status(recovered) == 0, "trailing padding");
+    std::test::assert(totalBytes(exchange(payload, 4)) == 542, "zlib wrapper");
+    std::test::assert(status(exchange(payload, 4)) == 0, "payload checksum");
     let overlap = put(115, put(116, put(4, put(1, put(0, end)))));
     let s = decode(overlap, 6);
     std::test::assert(totalBytes(s) == 390, "overlapping copy");

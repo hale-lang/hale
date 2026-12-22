@@ -70,7 +70,8 @@ pub struct Function {
 
 #[derive(Default, Clone, Debug)]
 pub struct Program {
-    /// Self-recursive or nonrecursive wrapper types.
+    /// Earlier families may occur as fields. A self-reference
+    /// denotes a recursive child of the current inductive family.
     pub families: Vec<Family>,
     /// Canonical declaration names mapped to function indices.
     pub symbols: BTreeMap<String, usize>,

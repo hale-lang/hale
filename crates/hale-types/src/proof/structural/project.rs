@@ -29,6 +29,7 @@ fn family(
     sites: &Sites<'_>,
     types: &BTreeMap<&str, Vec<&TypeDecl>>,
     def: &TypeDecl,
+    earlier: &BTreeMap<String, usize>,
     id: usize,
 ) -> Option<Family> {
     let TypeDeclBody::Struct(fs) = &def.body else {
@@ -57,18 +58,18 @@ fn family(
         for t in &v.fields {
             args.push(if word(t) {
                 Sort::Word
-            } else if named(sites, t)? == def.name.name {
-                Sort::Data(id)
             } else {
-                return None;
+                let name = named(sites, t)?;
+                Sort::Data(if name == def.name.name {
+                    id
+                } else {
+                    *earlier.get(name)?
+                })
             });
         }
         variants.push((v.name.name.clone(), args));
     }
-    if !variants
-        .iter()
-        .any(|(_, ts)| ts.iter().all(|t| *t == Sort::Word))
-    {
+    if !variants.iter().any(|(_, ts)| !ts.contains(&Sort::Data(id))) {
         return None;
     }
     Some(Family {
@@ -94,11 +95,28 @@ pub(in crate::proof) fn project(
             _ => (),
         }
     }
-    for defs in types.values() {
-        if let [t] = defs.as_slice() {
-            if let Some(f) = family(sites, &types, t, ir.families.len()) {
-                ir.families.push(f);
+    // Preserve the numbering of self-contained families. Each later
+    // layer may embed a fully resolved earlier family in any field.
+    // Mutually recursive and unresolved dependencies stay outside the
+    // projection without hiding the independent families.
+    let mut earlier = BTreeMap::new();
+    for _ in 0..32 {
+        let start = ir.families.len();
+        for (&name, defs) in &types {
+            if earlier.contains_key(name) {
+                continue;
             }
+            if let [t] = defs.as_slice() {
+                if let Some(f) = family(sites, &types, t, &earlier, ir.families.len()) {
+                    ir.families.push(f);
+                }
+            }
+        }
+        if start == ir.families.len() {
+            break;
+        }
+        for (i, f) in ir.families.iter().enumerate().skip(start) {
+            earlier.insert(f.record.clone(), i);
         }
     }
     if ir.families.is_empty() {

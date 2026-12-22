@@ -27,6 +27,10 @@ fn checkBlock(xs: Octets, n: Int) {
     show(scalar(xs, n));
     show(decode(xs, n));
 }
+fn checkFrame(xs: Octets, n: Int) {
+    show(baseline(xs, n));
+    show(inflate(xs, n));
+}
 """
 
 
@@ -68,6 +72,42 @@ def vectors():
     yield bytes([0]), 0, b"", 2
 
 
+def frames():
+    # The buffered API reserves four terminal bytes before decoding.
+    # Exercise every short cut, including incomplete checksums.
+    for payload in (b"", b"abc", bytes([143, 144, 255, 0]), b"A" * 6,
+                    b"xyz" * 20, b"abcdefghij" * 11, b"B" * 525):
+        encoder = zlib.compressobj(9, zlib.DEFLATED, 15, 8, zlib.Z_FIXED)
+        encoded = encoder.compress(payload) + encoder.flush()
+        if encoded[2] & 7 != 3 or zlib.decompress(encoded) != payload:
+            raise ValueError("expected a complete fixed block in a zlib frame")
+        end = len(payload)
+        for room in sorted({0, end // 2, end, end + 1}):
+            yield encoded, room, payload[:room], 5 if room < end else 0
+        for stop in range(len(encoded)):
+            part = encoded[:stop]
+            decoder = zlib.decompressobj(-15)
+            prefix = decoder.decompress(part[2:-4])
+            if decoder.eof:
+                raise ValueError("short frame had a complete reserved payload")
+            yield part, end, prefix, 1
+        for bad, status in [
+            (encoded[:-1] + bytes([encoded[-1] ^ 1]), 6),
+            (encoded[:-4] + b"\x5a" + encoded[-4:], 8),
+        ]:
+            try:
+                zlib.decompress(bad)
+            except zlib.error:
+                yield bad, end, payload, status
+                if end:
+                    yield bad, end - 1, payload[:-1], 5
+            else:
+                raise ValueError("host accepted damaged frame")
+    yield bytes([120, 2]), 0, b"", 2
+    yield bytes([136, 28]), 0, b"", 2
+    yield bytes([120, 32]), 0, b"", 7
+
+
 def octets(data):
     xs = "Octets { }"
     for b in reversed(data):
@@ -85,12 +125,17 @@ def main():
         calls.append(f"    checkBlock({octets(block)}, {room});")
         expected.extend([*prefix, 256 + status] * 2)
     num_reads = len(calls)
+    for frame, room, prefix, status in frames():
+        calls.append(f"    checkFrame({octets(frame)}, {room});")
+        expected.extend([*prefix, 256 + status] * 2)
+    num_frames = len(calls) - num_reads
     calls.append("    println(-1);")
     # Zero through seven nine-bit symbols exercise every possible
     # amount of terminal padding in the literal writer.
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
     calls.extend(f"    outputBytes(encode({octets(m)}));" for m in messages)
+    calls.extend(f"    outputBytes(compress({octets(m)}));" for m in messages)
     source, _ = SOURCE.read_text().rsplit("fn main()", 1)
     with tempfile.TemporaryDirectory() as path:
         (Path(path) / "main.hl").write_text(
@@ -105,7 +150,7 @@ def main():
                 n = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
                          min(len(actual), len(expected)))
                 raise ValueError(f"{target} at word {n} got {actual[n:n+5]}, expected {expected[n:n+5]}")
-            if len(writes) != len(messages) + 1 or writes[-1].strip():
+            if len(writes) != 2 * len(messages) + 1 or writes[-1].strip():
                 raise ValueError(f"{target} emitted an unexpected number of blocks")
             for text, message in zip(writes, messages):
                 block = bytes(map(int, text.split()))
@@ -113,7 +158,15 @@ def main():
                 if (not block or block[0] & 7 != 3 or decoder.decompress(block) != message
                         or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail):
                     raise ValueError(f"{target} emitted an invalid block for {message!r}")
-            print(target, num_reads, "cases passed for both readers and", len(messages), "writes")
+            for text, message in zip(writes[len(messages):], messages):
+                stream = bytes(map(int, text.split()))
+                decoder = zlib.decompressobj()
+                if (decoder.decompress(stream) != message or not decoder.eof
+                        or decoder.unused_data or decoder.unconsumed_tail
+                        or int.from_bytes(stream[-4:], "big") != zlib.adler32(message)):
+                    raise ValueError(f"{target} emitted an invalid zlib stream for {message!r}")
+            print(target, num_reads, "blocks,", num_frames, "frames passed for both readers and",
+                  len(messages) * 2, "writes")
 
 
 if __name__ == "__main__":

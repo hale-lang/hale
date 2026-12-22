@@ -27,24 +27,47 @@ fn expose(ir: &Program, v: Value, fuel: &mut usize, depth: u8) -> Checked<Value>
             d,
         );
     }
-    Ok(Apply(
-        i,
-        args.into_iter()
-            .map(|x| expose(ir, x, fuel, d))
-            .collect::<Checked<_>>()?,
-    ))
+    let args = args
+        .into_iter()
+        .map(|x| expose(ir, x, fuel, d))
+        .collect::<Checked<Vec<_>>>()?;
+    // A projection from a known constructor need not evaluate its
+    // other fields. Keep their producers intact for later equations.
+    if let (Ok(Equations::Cases(arms)), Some(Construct(_, tag, fields))) =
+        (&ir.functions[i].equations, args.first())
+    {
+        if let Some(Slot(k)) = arms.get(*tag) {
+            let value = args
+                .iter()
+                .chain(fields)
+                .nth(*k)
+                .ok_or("missing projection argument")?;
+            spend(fuel, size(value))?;
+            return expose(ir, value.clone(), fuel, d);
+        }
+    }
+    Ok(Apply(i, args))
 }
 
-// Locate one occurrence. The hole is a fresh slot after all public
-// arguments. Repeated formals in a rule must have identical bindings.
-fn site(
-    ir: &Program,
+// The context can mention its argument several times. Substitute
+// exactly the same typed expression at every use, including words
+// projected out of a shared aggregate.
+fn holes(v: &mut Value, needle: &Value, hole: usize) {
+    if v == needle {
+        *v = Slot(hole)
+    } else if let Apply(_, xs) = v {
+        for x in xs {
+            holes(x, needle, hole)
+        }
+    }
+}
+
+fn site<'a>(
     pattern: &Value,
-    v: &mut Value,
+    v: &'a Value,
     arity: usize,
-    hole: usize,
     fuel: &mut usize,
-) -> Checked<Option<Vec<Value>>> {
+) -> Checked<Option<(&'a Value, Vec<Value>)>> {
     spend(fuel, arity + 1)?;
     let mut bindings = vec![None; arity];
     if matches(pattern, v, &mut bindings) {
@@ -54,16 +77,13 @@ fn site(
                 spend(fuel, size(x))?;
                 args.push(x.clone());
             }
-            *v = Slot(hole);
-            return Ok(Some(args));
+            return Ok(Some((v, args)));
         }
     }
-    if let Apply(i, xs) = v {
-        for (x, sort) in xs.iter_mut().zip(&ir.functions[*i].inputs) {
-            if matches!(sort, Sort::Data(_)) {
-                if let Some(args) = site(ir, pattern, x, arity, hole, fuel)? {
-                    return Ok(Some(args));
-                }
+    if let Apply(_, xs) = v {
+        for x in xs {
+            if let Some(found) = site(pattern, x, arity, fuel)? {
+                return Ok(Some(found));
             }
         }
     }
@@ -123,10 +143,8 @@ pub(in crate::proof::structural) fn search(
         let mut found = false;
         for rule in &rules {
             spend(&mut fuel, size(&current)).ok()?;
-            let mut context = current.clone();
             let inputs = ir.functions[rule.entry].inputs.len();
-            let Some(args) =
-                site(ir, &rule.pattern, &mut context, inputs, arity, &mut fuel).ok()?
+            let Some((matched, args)) = site(&rule.pattern, &current, inputs, &mut fuel).ok()?
             else {
                 continue;
             };
@@ -144,6 +162,8 @@ pub(in crate::proof::structural) fn search(
             let Ok(proof) = discover(ir, rule.entry, rule.spec, &mut next) else {
                 continue;
             };
+            let mut context = current.clone();
+            holes(&mut context, matched, arity);
             let mut replace = (0..arity).map(Slot).collect::<Vec<_>>();
             replace.push(Apply(rule.spec, args.clone()));
             let substituted =
