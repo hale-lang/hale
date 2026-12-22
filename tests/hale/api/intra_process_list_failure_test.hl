@@ -39,12 +39,18 @@ locus Server {
 main locus App {
     params {
         server: Server = Server { };
-        ask: api::Client = api::client(Conns, intra_process::Client { exposure: "conns", timeout: 5s });
+        ask: api::Client = api::client(
+            Conns,
+            intra_process::Client { exposure: "conns", timeout: 5s },
+        );
     }
     placement { server: cooperative(pool = db) where async_io; }
     run() {
         match self.ask.conn_run_one(Work { key: 1 }) {
-            ConnsConnRunOneOutcome::ServerError -> std::test::assert(true, "the failed call is a server error"),
+            ConnsConnRunOneOutcome::ServerError -> std::test::assert(
+                true,
+                "the failed call is a server error",
+            ),
             _ -> std::test::assert(false, "the call `a` failed in is answered `ServerError`"),
         }
         let mut i = 2;

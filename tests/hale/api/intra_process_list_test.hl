@@ -20,7 +20,10 @@ api Conns { rpc Conn::run_one; }
 
 locus Asker {
     params {
-        db: api::Client = api::client(Conns, intra_process::Client { exposure: "conns", timeout: 10s });
+        db: api::Client = api::client(
+            Conns,
+            intra_process::Client { exposure: "conns", timeout: 10s },
+        );
         base: Int = 0;
     }
     run() {
