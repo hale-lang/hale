@@ -641,8 +641,15 @@ fn recover_real_finite_index_statements() {
         "New.eq_of_eq_rev",
         "New.odd_of_eq_rev",
         "New.Seesaw.ne_rev_of_not_odd",
+        // Meta-level unification declines a domain that the kernel
+        // accepts here. Its statement is outside the index fragment.
+        "New.Data.nonempty_unitarySignFrameY",
     ];
-    let dir = recover_indices(&project, "Main", &roots, &roots);
+    let dir = recover_indices(&project, "Main", &roots, &roots[..3]);
+    let coverage = report(&dir);
+    let other = row(&coverage, roots[3]);
+    assert_eq!(other["status"], "typed");
+    assert_eq!(other["failure_stage"], "projection");
     let source = read(&dir, "app/HaleKernelProofs.lean");
     assert!(!source.contains("import Main") && !source.contains("BitVec"));
     assert_eq!(source.matches("theorem proof_").count(), 3);

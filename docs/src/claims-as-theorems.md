@@ -163,6 +163,11 @@ the source project. `correspondence.json` identifies the original
 statement checked against each candidate and lists the axioms used.
 The source theorem's proof is never an input to discovery.
 
+When the elaborator cannot confirm an application domain, ingestion
+asks Lean's kernel to check definitional equality in the same scope.
+A successful check preserves the typed application. Proof discovery
+still has its own eligibility requirements.
+
 ### Surveying larger selections
 
 Run `hale ingest-lean --survey-kernel indices/expressions.jsonl -o survey.jsonl`
@@ -177,6 +182,27 @@ Survey rows always say `"correspondence":"unchecked"`. Re-extract the
 projected names using `--kernel --prove` in the trusted project, match
 the individual input line digests, and replay with `--check-kernel`.
 Only then count successful verdicts.
+
+For a complete benchmark, begin in a trusted compiled project, set
+`HALE` to a Hale checkout with a release build and use the unfolded
+audit dump. The extraction script selects local modules by paths under
+`--source` and follows both statement and proof edges through imports.
+It compiles the same extractor with the project's toolchain. Both
+output directories must be new.
+
+```sh
+python3 "$HALE/scripts/extract-lean-kernel.py" --module Main --root My.theorem \
+  --dump app/declarations.jsonl --source src --out inputs
+python3 "$HALE/scripts/lean-kernel-coverage.py" --hale "$HALE/target/release/hale" \
+  --module Main --inventory inputs/inventory.json --chunks inputs --out results
+```
+
+The benchmark checks one result per selected name, reports every
+first refusal, and re-extracts and replays all projected theorems.
+`results/declarations.jsonl` records each row. `results/coverage.json`
+keeps every selected theorem in the denominator. Private names and
+helper spellings remain in the count. These scripts require Python
+3.10 or newer and a project with Lean's native compiler available.
 
 ## Auditing proof dependencies
 

@@ -2709,6 +2709,13 @@ The original theorem proof remains outside this process.
 `correspondence.json`. Replay recompiles the fresh candidates. It
 does not load proof objects from the directory being checked.
 
+If Lean's meta-level comparison declines an inferred argument type
+against its application domain, ask the kernel for definitional equality
+in the same environment and local context. Only a positive kernel
+answer can recover that application. A mismatch or kernel exception
+keeps the original syntax with an annotation error. This fallback has
+no effect on execution eligibility or proof status by itself.
+
 ### Surveying a kernel extraction
 
 `hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE`
