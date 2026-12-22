@@ -129,4 +129,83 @@ theorem Refines.at_call {n k : Nat} {m : Model} {g : Group} {spec : Body n}
   obtain ⟨e, he, eq, agree⟩ := h.2 f hf
   exact ⟨e, he, eq, fun ρ => by rw [eval_subst, eval_subst, agree]⟩
 
+/-- Behavioral refinement on shared inputs. Effects, post-state or
+failure can be in either outcome type. The observation must say which
+of them matter and how two outcomes relate. -/
+def RefinesBy {Input Implementation Specification : Type}
+    (pre : Input → Prop) (observe : Input → Implementation → Specification → Prop)
+    (implementation : Input → Implementation) (specification : Input → Specification) : Prop :=
+  ∀ x, pre x → observe x (implementation x) (specification x)
+
+theorem RefinesBy.compose {I A B C : Type} {p : I → Prop}
+    {r : I → A → B → Prop} {s : I → B → C → Prop} {t : I → A → C → Prop}
+    {a : I → A} {b : I → B} {c : I → C}
+    (ab : RefinesBy p r a b) (bc : RefinesBy p s b c)
+    (step : ∀ i x y z, p i → r i x y → s i y z → t i x z) : RefinesBy p t a c :=
+  fun i hi => step i _ _ _ hi (ab i hi) (bc i hi)
+
+theorem RefinesBy.restrict {I A B : Type} {p q : I → Prop}
+    {r : I → A → B → Prop} {a : I → A} {b : I → B}
+    (h : RefinesBy p r a b) (weaken : ∀ i, q i → p i) : RefinesBy q r a b :=
+  fun i hi => h i (weaken i hi)
+
+/-- This particular observation is the returned word, for all inputs. -/
+def SameWord {I : Type} (a b : I → BitVec 64) : Prop :=
+  RefinesBy (fun _ => True) (fun _ x y => x = y) a b
+
+theorem SameWord.at_input {I : Type} {a b : I → BitVec 64}
+    (h : SameWord a b) (x : I) : a x = b x := h x True.intro
+
+/-- Command observation after the target adapter decodes its output.
+A non-returning or failed entry must not decode to a successful exit. -/
+def PrintsWord {I O : Type} (stdout : O → String) (status : O → Option Int)
+    (pre : I → Prop) (run : I → O) (value : I → BitVec 64) : Prop :=
+  RefinesBy pre (fun _ o w =>
+    stdout o = toString w.toInt ++ "\n" ∧ status o = some 0) run value
+
+/-- Transport a separately established command behavior. Equality of
+returned words alone supplies no evidence of output or termination. -/
+theorem PrintsWord.transfer {I O : Type} {stdout : O → String} {status : O → Option Int}
+    {pre : I → Prop} {run : I → O} {a b : I → BitVec 64}
+    (linked : PrintsWord stdout status pre run a) (h : SameWord a b) :
+    PrintsWord stdout status pre run b := by
+  intro i hi
+  rw [← h.at_input i]
+  exact linked i hi
+
+structure Entry (I : Type) where
+  fn : Fn
+  run : I → BitVec 64
+
+def MembersAgree {I : Type} (spec : Entry I) : List (Entry I) → Prop
+  | [] => True
+  | f :: fs => SameWord f.run spec.run ∧ MembersAgree spec fs
+
+def ReturnsLike {I : Type} (m : Model) (g : Group) (spec : Entry I)
+    (entries : List (Entry I)) : Prop :=
+  m.groupFns g ≠ [] ∧ entries.map Entry.fn = m.groupFns g ∧ MembersAgree spec entries
+
+theorem ReturnsLike.member {I : Type} {m : Model} {g : Group} {spec : Entry I}
+    {entries : List (Entry I)} (h : ReturnsLike m g spec entries) {f : Fn}
+    (member : f ∈ m.groupFns g) :
+    ∃ e ∈ entries, e.fn = f ∧ SameWord e.run spec.run := by
+  rcases h with ⟨_, ids, eq⟩
+  rw [← ids] at member
+  obtain ⟨e, he, hf⟩ := List.mem_map.mp member
+  refine ⟨e, he, hf, ?_⟩
+  clear ids member hf
+  induction entries with
+  | nil => contradiction
+  | cons x xs ih =>
+    rcases List.mem_cons.mp he with rfl | rest
+    · exact eq.1
+    · exact ih eq.2 rest
+
+theorem Refines.sameWord {n : Nat} {m : Model} {g : Group} {spec : Body n}
+    {entries : List (Body n)} (h : Refines m g spec entries) {f : Fn}
+    (member : f ∈ m.groupFns g) :
+    ∃ e ∈ entries, e.fn = f ∧ SameWord (fun ρ => eval ρ e.code) (fun ρ => eval ρ spec.code) := by
+  obtain ⟨e, he, hf, eq⟩ := h.2 f member
+  exact ⟨e, he, hf, fun ρ _ => eq ρ⟩
+
 end HaleIR

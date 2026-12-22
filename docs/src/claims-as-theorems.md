@@ -168,6 +168,28 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+For an example over recursive data, run
+
+```sh
+hale verify tests/lean/verification/expression.hl --lean expr-proof --lean-derive --check-lean expr-proof
+```
+
+The ordinary Hale definition `interpret` gives the result to compare
+against. The implementation `compiled` builds instructions and executes
+them. A proof restricted to the initial empty stack would say too little
+about recursive calls. The compiler discovers an equality for every
+expression, continuation and stack. Executing the generated instructions
+has the same result as resuming the continuation with the interpreted
+value pushed onto the stack. It proves each constructor case and
+specializes the equality to the original empty context.
+
+Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
+`Proofs.lean`. The equality holds for all finite trees of the declared
+type. Swapping the subtraction operands gives a counterexample on two
+literal leaves. This check trusts extraction of the constructor
+equations. Proving that the linked command prints the result and exits
+successfully also requires an entry and output proof.
+
 ## Checking packed bit fields
 
 In `tests/lean/verification/lengths.hl`, one writer assembles four bytes

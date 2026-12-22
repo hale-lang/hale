@@ -11,6 +11,7 @@ pub mod method;
 mod progress;
 mod saturate;
 mod state;
+pub mod structural;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -80,6 +81,7 @@ pub(crate) fn derive(
     );
     let sites = if terms {
         let s = state::Sites::collect(programs, renames);
+        facts.structural = structural::project(programs, &s, typed);
         for (id, span) in publication_spans {
             if let Some(fields) = s.sent_fields(*span) {
                 facts.published.insert(*id, fields);
@@ -532,6 +534,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Structural(Box<structural::Proof<'a>>),
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -688,6 +691,9 @@ pub fn evaluate<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
+            if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
+                return result.map(|e| vec![e]);
+            }
             let expected = value(label, reference)?;
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();

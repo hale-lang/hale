@@ -56,6 +56,8 @@ pub(super) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
     }
 }
 
+mod structural;
+
 fn control(p: &Condition<usize>) -> String {
     match p {
         Condition::Bool(_) => ".atom".into(),
@@ -174,12 +176,18 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>]) -> (String, String) {
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Structural(p) => {
+                let (goal, proof) = structural::statement(definitions, ordinal, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Refinement {
                 group,
                 inputs,

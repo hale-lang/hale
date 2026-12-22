@@ -2,6 +2,7 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod logic;
+pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -269,6 +270,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// First-order structural equations for refinement on inductive inputs.
+    pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     /// Complete command projection when every statement is supported.

@@ -1,0 +1,84 @@
+type Expr { node: ExprNode = ExprNode::Num(0); }
+type ExprNode = enum { Num(Int), Plus(Expr, Expr), Times(Expr, Expr), Minus(Expr, Expr) };
+type Code { node: CodeNode = CodeNode::Stop; }
+type CodeNode = enum { Stop, Push(Int, Code), Add(Code), Mul(Code), Sub(Code) };
+type Stack { node: StackNode = StackNode::Empty; }
+type StackNode = enum { Empty, Item(Int, Stack) };
+
+fn interpret(e: Expr) -> Int {
+    return match e.node {
+        ExprNode::Num(n) -> n,
+        ExprNode::Plus(l, r) -> interpret(l) + interpret(r),
+        ExprNode::Times(l, r) -> interpret(l) * interpret(r),
+        ExprNode::Minus(l, r) -> interpret(l) - interpret(r),
+    };
+}
+
+fn lower(e: Expr, k: Code) -> Code {
+    return match e.node {
+        ExprNode::Num(n) -> Code { node: CodeNode::Push(n, k) },
+        ExprNode::Plus(l, r) -> lower(l, lower(r, Code { node: CodeNode::Add(k) })),
+        ExprNode::Times(l, r) -> lower(l, lower(r, Code { node: CodeNode::Mul(k) })),
+        ExprNode::Minus(l, r) -> lower(l, lower(r, Code { node: CodeNode::Sub(k) })),
+    };
+}
+
+fn peek(s: Stack) -> Int {
+    return match s.node { StackNode::Empty -> 0, StackNode::Item(x, rest) -> x, };
+}
+
+fn pop(s: Stack) -> Stack {
+    return match s.node {
+        StackNode::Empty -> Stack { node: StackNode::Empty },
+        StackNode::Item(x, rest) -> rest,
+    };
+}
+
+fn execute(code: Code, s: Stack) -> Int {
+    return match code.node {
+        CodeNode::Stop -> peek(s),
+        CodeNode::Push(n, k) -> execute(k, Stack { node: StackNode::Item(n, s) }),
+        CodeNode::Add(k) -> execute(
+            k,
+            Stack { node: StackNode::Item(peek(pop(s)) + peek(s), pop(pop(s))) },
+        ),
+        CodeNode::Mul(k) -> execute(
+            k,
+            Stack { node: StackNode::Item(peek(pop(s)) * peek(s), pop(pop(s))) },
+        ),
+        CodeNode::Sub(k) -> execute(
+            k,
+            Stack { node: StackNode::Item(peek(pop(s)) - peek(s), pop(pop(s))) },
+        ),
+    };
+}
+
+fn compiled(e: Expr) -> Int {
+    return execute(lower(e, Code { node: CodeNode::Stop }), Stack { node: StackNode::Empty });
+}
+
+group machines = { compiled };
+claims {
+    translation: require refines(all machines, interpret);
+}
+
+fn main() {
+    let t = Expr {
+        node: ExprNode::Minus(
+            Expr {
+                node: ExprNode::Times(
+                    Expr { node: ExprNode::Num(9) },
+                    Expr { node: ExprNode::Num(3) },
+                ),
+            },
+            Expr {
+                node: ExprNode::Plus(
+                    Expr { node: ExprNode::Num(6) },
+                    Expr { node: ExprNode::Num(4) },
+                ),
+            },
+        ),
+    };
+    std::test::assert(compiled(t) == interpret(t), "compiler correctness");
+    println(compiled(t));
+}
