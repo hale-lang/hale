@@ -67,6 +67,9 @@ pub(super) fn offsets(
         .get(name)
         .and_then(|r| r.as_ref().ok())
         .ok_or("missing signed projection")?;
+    if machine.composed {
+        return Err("child receiver offsets require a linked storage proof".into());
+    }
     let bits = if target.arch == TargetArch::Wasm32 {
         32
     } else {

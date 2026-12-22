@@ -17,6 +17,8 @@ pub(crate) fn usage() {
     eprintln!("    hale verify <file.hl | dir>   check + FAIL on any advisory (discipline gate)");
     eprintln!("    hale ingest-lean [--fold-imports] <dump.jsonl | --module NAME> THEOREM -o DIR");
     eprintln!("    hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o DIR");
+    eprintln!("    hale ingest-lean --translate --module NAME ROOT [ROOT ...] -o DIR");
+    eprintln!("    hale ingest-lean --check-translation DIR --module NAME ROOT [ROOT ...]");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");
     eprintln!("    hale model dump <file.hl | dir> derive + print the canonical ApplicationModel (internal; experimental)");
     eprintln!("    hale model diff <a> <b>       semantic diff of two --dump-topology artifacts (--json|--text)");

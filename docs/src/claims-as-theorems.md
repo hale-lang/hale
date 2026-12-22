@@ -68,6 +68,39 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Translating arithmetic and claims from Lean
+
+Run the following commands inside a trusted Lake project with its modules
+already built. The example uses Lean's own library. Choose a new directory.
+
+```sh
+hale ingest-lean --translate --module Init Int64.add Int64.le_trans Nat.add_comm -o words
+hale ingest-lean --check-translation words --module Init Int64.add Int64.le_trans Nat.add_comm
+hale verify words/main.hl --lean proofs --lean-derive --check-lean proofs
+```
+
+Open `words/coverage.json`. Look up `Int64.add` to find the exported
+function's symbol. Its parameters and result carry the same 64 bits as
+Lean. `Int64.le_trans` becomes a universally quantified claim with both
+hypotheses intact. `Nat.add_comm` stays in `expressions.jsonl` with an
+unsupported status in the report. A wrapping machine word cannot represent
+every natural number.
+
+The first command checks each translation against the compiled module.
+The second repeats extraction and compares the generated files. The third
+asks the ordinary Hale verifier to discover proofs. A correctly translated
+statement can still be open in Hale. For example, on the pinned toolchain
+`Int64.sub_le` translates with both premises but can exceed the verifier's
+arithmetic budget. Use the dependency audit separately to check what the
+source proof relies on.
+
+For the coverage denominator, run
+`python3 ../../scripts/lean-translation-coverage.py --hale ../../target/release/hale`
+from `lean/HaleCore` after a release build. The script selects explicitly
+named `Int64` definitions and theorems in the installed toolchain's
+`Init/Data/SInt` sources and checks the returned inventory against the
+selection. It reports translation, independently of proof search.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
@@ -167,6 +200,28 @@ mapping from source definitions to expressions.
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
+
+For an example over recursive data, run
+
+```sh
+hale verify tests/lean/verification/expression.hl --lean expr-proof --lean-derive --check-lean expr-proof
+```
+
+The ordinary Hale definition `interpret` gives the result to compare
+against. The implementation `compiled` builds instructions and executes
+them. A proof restricted to the initial empty stack would say too little
+about recursive calls. The compiler discovers an equality for every
+expression, continuation and stack. Executing the generated instructions
+has the same result as resuming the continuation with the interpreted
+value pushed onto the stack. It proves each constructor case and
+specializes the equality to the original empty context.
+
+Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
+`Proofs.lean`. The equality holds for all finite trees of the declared
+type. Swapping the subtraction operands gives a counterexample on two
+literal leaves. This check trusts extraction of the constructor
+equations. Proving that the linked command prints the result and exits
+successfully also requires an entry and output proof.
 
 ## Checking the result and effects of the same function
 
@@ -405,6 +460,17 @@ receiver. Durability and externally managed transactions need their
 own contracts.
 
 ## Inferring supporting invariants
+
+A parent can refer to a direct child's fields. If a meter only raises
+its peak, a gauge can call it through a seam and then copy
+`self.probe.peak` into `self.observed`. For the claim
+`require invariant(all gauges, observed >= 0)`, the compiler can infer
+both `0 <= probe.peak` and `observed <= probe.peak`. The package checks
+the supporting bounds together over every constructor and write.
+Adding a child method that resets the peak to zero can break the
+ordering even when the parent never calls it. The lower bound can
+still hold. This reasoning assumes fresh child instances and leaves
+the linked layout open.
 
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
