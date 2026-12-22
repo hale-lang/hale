@@ -2,13 +2,43 @@
 //! type-preserving edits. The unrelated retry site stays outside it.
 use super::*;
 
-fn handler(source: &str, tag: &str, changed: bool) {
-    if lake().is_none()
-        || std::process::Command::new("wasm-ld")
+fn available() -> bool {
+    lake().is_some()
+        && std::process::Command::new("wasm-ld")
             .arg("--version")
             .output()
-            .is_err()
-    {
+            .is_ok()
+}
+
+fn build(dir: &std::path::Path) {
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+}
+
+fn prove(dir: &std::path::Path) -> (i32, String, String) {
+    run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app.wasm",
+            "--check-lean",
+            "pkg",
+        ],
+        dir,
+    )
+}
+
+fn handler(source: &str, tag: &str, changed: bool) {
+    if !available() {
         return;
     }
     let dir = fixture(source, tag);
@@ -30,29 +60,8 @@ fn handler(source: &str, tag: &str, changed: bool) {
         )
         .unwrap();
     }
-    let (code, out, err) = run(
-        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let verify = || {
-        run(
-            &[
-                "verify",
-                "main.hl",
-                "--target",
-                "wasm32",
-                "--lean",
-                "pkg",
-                "--lean-derive",
-                "--lean-artifact",
-                "app.wasm",
-                "--check-lean",
-                "pkg",
-            ],
-            &dir,
-        )
-    };
+    build(&dir);
+    let verify = || prove(&dir);
     let (code, out, err) = verify();
     assert_eq!(code, 0, "{out} {err}");
     let a = &manifest(&dir)["artifact"];
@@ -106,4 +115,26 @@ fn wasm_retry_uses_the_same_worker_obligation() {
 #[test]
 fn wasm_handler_resolves_another_owner_key_and_subject() {
     handler("session.hl", "wasm-different-route", true);
+}
+
+#[test]
+fn wasm_wider_reply_keeps_the_independent_word_proof() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("session.hl", "wasm-wide-reply");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replace("id: Int = 0;", "id: Int = 0; extra: Int = 11;")
+        .replace("main locus Demo", "fn twice(x: Int) -> Int { return x + x; }\ngroup doubles = { twice };\nmain locus Demo")
+        .replace("claims {", "claims {\n        doubled: require ensures(all doubles, result == x * 2);");
+    fs::write(&path, src).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["profile"], "hale-int64-v3");
+    assert_eq!(a["bindings"][0]["ordinal"], 0);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([1]));
 }

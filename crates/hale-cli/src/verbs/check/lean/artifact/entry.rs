@@ -433,8 +433,11 @@ pub(super) fn emit(
     }
     let limit = if !wasm {
         NATIVE_LIMIT
-    } else if !sessions.is_empty() {
-        // Keyed delivery links the bus runtime into the module.
+    } else if table.rows.iter().any(|row| {
+        matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
+    }) {
+        // The bus runtime is linked even when a wider reply leaves
+        // just the independent word claims eligible for checking.
         64 * 1024
     } else {
         super::LIMIT

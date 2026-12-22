@@ -3406,8 +3406,9 @@ fixture across a list of target CPUs.
   operand stack and checks that the address is aligned and in bounds.
   Wasm32 has no theorem over every state yet.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
-  A package with a linked session wrapper admits up to 64 KiB to
-  accommodate the bus runtime. The separate host-call profile keeps
+  A package with a keyed session claim admits up to 64 KiB to
+  accommodate the bus runtime, including when the reply layout
+  leaves that claim at the model level. The separate host-call profile keeps
   its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
@@ -3900,8 +3901,9 @@ never its saved registers or return address. The marker does not
 change between its read and the publication. The marker is the
 receiver's first field and the retired word is at offset 32 on native
 or 24 on Wasm32. The payload literal is the key, and the key fits in
-31 bits on x86-64 and Wasm32 or 16 on ARM64. No stack word of the wrapper is taken to survive a
-call, since a callee owns its incoming argument words. A store keeps
+31 bits on x86-64 and Wasm32 or 16 on ARM64. The native readers discard the
+wrapper’s stack words on calls because a callee owns its incoming
+argument words. A store keeps
 only the bytes it writes: a literal is truncated to the store's width,
 and any other value stored narrower than a word is not followed.
 
@@ -3919,7 +3921,14 @@ instructions per path. The receiver is local 0. The marker is at byte 4.
 Global 0 holds the mutable shadow stack pointer. The environment uses
 index 128 for its entry value, outside the admitted local indices.
 The reader follows stores into a private frame and discards its known
-contents when a frame address escapes to a call. Normal return requires
+contents when a frame address escapes to a call. A callee without a
+frame argument must have no access to the frame, including through a
+retained alias. Stable local routing, the correct queue and serializer
+and the behavior of the local dispatch routine are runtime contracts.
+The linked profile requires a single integer key as the entire reply.
+A wider payload keeps its model theorem and leaves independent entries
+eligible. A failed check on an eligible wrapper fails the package.
+Normal return requires
 the shadow stack pointer restored. Address arithmetic on frame pointers
 stays within 4096 bytes below the incoming pointer. Defined accesses,
 sufficient disjoint shadow stack space, preservation of the stack

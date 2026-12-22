@@ -78,7 +78,7 @@ theorem c_{n}_serves (e : HaleTrace.Env)
             "receiver_local":0, "retired_offset":retired, "marker_offset":marker,
             "runtime":{"symbol":"lotus_bus_dispatch_keyed_fallible_flat",
                 "theorem":format!("c_{n}_serves"), "execution":format!("c_{n}_runs")},
-            "requires":"validated module, defined accesses, private shadow stack with 4096 bytes of headroom, stable subject data, canonical Boolean reads, live serialized receiver, stable marker, successful arena calls and runtime frame contracts"
+            "requires":"validated module, defined accesses, private shadow stack with 4096 bytes of headroom, stable subject data and local route, correct queue and serializer, keyed local dispatch contract, canonical Boolean reads, live serialized receiver, stable marker, successful arena calls, preserved shadow stack pointer and private frame inaccessible to callees unless passed"
         }));
         bindings.push(json!({
             "ordinal":n, "function":index, "symbol":wrapper, "theorem":format!("c_{n}_bytes"),
