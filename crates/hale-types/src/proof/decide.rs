@@ -53,6 +53,46 @@ pub(super) fn contract<'a>(
     checked(name, inputs, goal, &names)
 }
 
+pub(super) fn buffer<'a>(
+    function: hale_model::FunctionId,
+    name: &str,
+    b: &Body,
+    buf: &'a hale_model::proof::Buffer,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
+    if b.inputs.iter().any(|p| p == "result") {
+        return Err(Invalid(format!("`{name}` shadows the result binder")));
+    }
+    if !spec.binders.is_empty() {
+        return Err(Refusal::Missing("expected a result-only array contract".into()));
+    }
+    let post = spec.body.bind(&mut |v| match v {
+        Reference::Result => Ok(Term::Arg(0)),
+        _ => Err(Refusal::Missing("expected a result-only array contract".into())),
+    })?;
+    let mut fuel = NODES;
+    let goal = post.bind(&mut |_| {
+        let size = buf.value.nodes();
+        fuel = fuel.checked_sub(size).ok_or_else(|| {
+            let mut b = limit("substitution_nodes", NODES, NODES - fuel + size);
+            b.consumed = NODES - fuel;
+            oversized(name, spec.to_string(), b)
+        })?;
+        Ok::<_, Refusal>(buf.value.clone())
+    })?;
+    let slots: Vec<_> = buf.reads.iter().map(|(p, index)| match index {
+        None => b.inputs[*p].clone(),
+        Some(j) => format!("{}[{j}]", b.inputs[*p]),
+    }).collect();
+    let names: Vec<_> = slots.iter().map(String::as_str).collect();
+    Ok(Evidence::Buffer {
+        source: buf,
+        function,
+        post,
+        scalar: checked(name, names.len(), goal, &names)?.into(),
+    })
+}
+
 pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidence<'a>, Refusal> {
     checked(name, inputs, goal, &[])
 }

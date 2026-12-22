@@ -58,6 +58,15 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 
 mod structural;
 mod interval;
+pub(super) mod buffer;
+
+pub(super) fn uses_interval(ev: &Evidence<'_>) -> bool {
+    match ev {
+        Evidence::Universal { interval: Some(_), .. } => true,
+        Evidence::Buffer { scalar, .. } => uses_interval(scalar),
+        _ => false,
+    }
+}
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -169,6 +178,7 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
     use hale_types::proof::bits::agrees;
     match ev {
         Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Buffer {scalar, ..} => uses_bits(scalar),
         Evidence::Refinement {entries, reference, ..} =>
             entries.iter().any(|(_,t)| agrees(t, reference.1)),
         _ => false,
@@ -178,11 +188,22 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
 pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
+    statements(rows, ordinal, 0, definitions)
+}
+
+fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &mut String) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Buffer {function, source, post, scalar} => {
+                let member = first + rows.len() - goals.len() - 1;
+                let (goal, proof) = buffer::statement(definitions, ordinal, member, function.index(), source, post, scalar);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Structural(p) => {
                 let (goal, proof) = structural::statement(definitions, ordinal, p);
                 goals.push(goal);
@@ -216,7 +237,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Some(cert) = interval {
-                    proofs.push(interval::statement(definitions, ordinal, rows.len() - goals.len(), &vars, goal, cert));
+                    proofs.push(interval::statement(definitions, ordinal, first + rows.len() - goals.len(), &vars, goal, cert));
                     continue;
                 }
                 if let Condition::Compare(Compare::Eq, x, y) = goal {

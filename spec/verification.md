@@ -2151,6 +2151,46 @@ Each `HaleIR.Range` application checks the original operands. The interval
 calculation and the choice of cancellation steps need no trust.
 Failure to find such a derivation gives no evidence against the claim.
 
+A result-only `ensures` contract may also select a pure function with
+one or more fixed `[Int; N]` inputs and optional scalar `Int` arguments.
+Extents must be integer literals. This projection admits statically
+resolved calls with explicit arguments, direct array parameter forwarding,
+immutable reads, local integer updates and finite literal ranges under
+the existing expansion budget. A subscript must be closed after local
+substitution and range expansion. Dynamic subscripts, branching access
+paths, array mutation, opaque callees and unsupported operations leave
+the dependent computation open.
+
+The model's `Buffer` records each parameter's extent or scalar kind,
+the positional input slots, each projected load, and the
+returned typed expression over the slots. Repeated reads of the same
+parameter and element share one slot. Every subscript keeps its closed
+word expression, including those of unused reads. `HaleIR.Buffer.loaded`
+checks that its interpreted signed value is nonnegative and strictly
+within the declared extent and that the chosen slot denotes that
+parameter and index. `Bounded` covers every one of the eight byte offsets
+within the array. A literal range records loads after expansion. A
+count-independent rate in a symbolic repeated addition uses its fixed
+read footprint once, even when the dynamic count is zero. No read
+multiplicity or timing claim follows. `HaleIR.Buffer.Ensures` states the result contract
+and unchanged memory for every read-only invocation. The generated
+proof specializes a universal word theorem to values supplied by the
+buffer view. It allows overlapping read-only arrays.
+
+For each projected array function F in a selected group,
+`MANIFEST.json.buffers` records its signature, footprint, number of
+loads, `bounds_F` root, and the assumptions for its ownership conclusion.
+The fixed-array access proof remains available independently of a
+failed result bound. Ingestion checks these roots separately from
+claim ordinals. Logical bounds require no runtime contract. Ownership
+requires a layout for every declared word, using `WordAt` in the
+current arena generation, and permission for the caller, including
+a loan if the holder is foreign. The theorem derives per-byte
+reachability and liveness and identifies the owner for private storage.
+The projection of the signature, actual expressions, calls and range
+iterations from checked syntax remains trusted. The runtime must bind
+the views, byte decoder and permissions to actual allocations.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

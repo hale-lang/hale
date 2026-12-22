@@ -103,9 +103,15 @@ pub(crate) fn derive(
                             .insert(f.name.name.clone(), (f.params.len(), condition));
                     }
                 }
+                let mut buffer_issue = None;
+                if terms && f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
+                    evaluator.issue = None;
+                    facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f));
+                    buffer_issue = evaluator.issue.take();
+                }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
-                let projection_issue = evaluator.issue.take();
+                let projection_issue = buffer_issue.or_else(|| evaluator.issue.take());
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
                 let ranked_value = if terms && term.is_err() && !scratch {
@@ -542,6 +548,12 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Buffer {
+        source: &'a hale_model::proof::Buffer,
+        function: hale_model::FunctionId,
+        post: Condition<usize>,
+        scalar: Box<Evidence<'a>>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -890,6 +902,16 @@ pub fn evaluate<'a>(
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
                 let (name, b) = free(m, *x)?;
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, x) {
+                    let symbol = &m.entities.functions[id.index()].name;
+                    if let Some(projection) = m.analyses.proof_bodies.buffers.get(symbol) {
+                        let buf = projection.as_ref().map_err(|why| {
+                            diagnostic::projection(name, why, b.projection_issue.as_ref())
+                        })?;
+                        evidence.push(decide::buffer(*id, name, b, buf, spec)?);
+                        continue;
+                    }
+                }
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
                         unreachable!()

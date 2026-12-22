@@ -282,6 +282,28 @@ the shared gain on the right. Both examples check results of pure
 word computations. Loading the correct weights, owning the storage
 and executing external code require separate evidence.
 
+## Checking array accesses
+
+```sh
+hale verify crates/hale-cli/tests/fixtures/strided/main.hl --lean samples --lean-derive --check-lean samples
+hale ingest-lean --fold-imports --package samples -o samples-audit
+```
+
+The example reads positions 1, 3 and 5 of a six-word buffer. It
+computes the subscript in a loop, passes it to a helper and swaps
+argument order in a wrapper. Lean recomputes the indices and checks
+the original parameter position and element of each load. Two reads
+of the same word share a value. Even a discarded load has to be safe.
+
+The `buffers` rows of `MANIFEST.json` point to `bounds_F` proofs.
+These include two distinct facts. Every recorded index is in bounds.
+Given a valid layout and the caller's permissions, each byte read is
+reachable in a live allocation. A private allocation requires its owner.
+With only read operations the returned result leaves memory unchanged.
+A change to the arithmetic bound can break the result claim while the
+load proofs still replay. A data-dependent subscript needs further
+evidence and leaves the affected function open.
+
 ## Checking the result and effects of the same function
 
 `tests/lean/verification/ordinary.hl` checks six properties of an ordinary function.

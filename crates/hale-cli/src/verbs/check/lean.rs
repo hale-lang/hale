@@ -3264,8 +3264,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
-                    has_interval |= evidence.iter().any(|e| matches!(e,
-                        hale_types::proof::Evidence::Universal {interval: Some(_), ..}));
+                    has_interval |= evidence.iter().any(replay::uses_interval);
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3784,7 +3783,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("import Lower\n");
     }
     pr.push_str("open HaleCore\n\n");
-    if has_terms || !restarts.is_empty() || adapters {
+    let arrays = replay::buffer::selected(model);
+    has_refinement |= !arrays.is_empty();
+    if has_terms || !restarts.is_empty() || adapters || !arrays.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
         c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
@@ -3820,6 +3821,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    let buffers = if arrays.is_empty() { Vec::new() } else {
+        replay::buffer::shapes(&mut pr, arrays)
+    };
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -3903,6 +3907,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !buffers.is_empty() {
+        extra.push_str(&format!("  \"buffers\": {},\n", serde_json::Value::Array(buffers)));
     }
     if has_terms {
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();

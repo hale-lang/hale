@@ -74,3 +74,65 @@ fn right_factor_and_noncontiguous_masks() {
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified", "{m}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn strided_reads_follow_the_actual_index_and_callee_arguments() {
+    let dir = scratch("stride-bounds");
+    let src = include_str!("../../fixtures/strided/main.hl");
+    let m = package(&dir, src, true);
+    check(&dir);
+    let buffers = m["buffers"].as_array().unwrap();
+    assert_eq!(buffers.len(), 3);
+    for (port, scalar) in [(0, 1), (1, 0)] {
+        let row = buffers
+            .iter()
+            .find(|b| b["widths"][port] == 6 && b["widths"].as_array().unwrap().len() == 2)
+            .unwrap();
+        assert_eq!(
+            row["reads"],
+            serde_json::json!([[scalar, null], [port, 1], [port, 3], [port, 5]])
+        );
+        assert_eq!(row["loads"], 3);
+        assert_eq!(row["ownership"], "conditional");
+    }
+    let reused = buffers
+        .iter()
+        .find(|b| b["widths"] == serde_json::json!([6]))
+        .unwrap();
+    assert_eq!(reused["reads"], serde_json::json!([[0, 2], [0, 3]]));
+    assert_eq!(reused["loads"], 3);
+
+    // The load at 2*i+1 no longer agrees with the chosen in-range slot.
+    if let Some(lake) = lake() {
+        let pkg = dir.join("pkg");
+        let text = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let bad = text.replacen("(0, some 5)", "(0, some 4)", 1);
+        assert_ne!(bad, text);
+        fs::write(pkg.join("Shifted.lean"), bad).unwrap();
+        let r = std::process::Command::new(lake)
+            .args(["env", "lean", "Shifted.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!r.status.success(), "a changed read index replayed");
+    }
+    for (from, to, remaining) in [
+        ("2 * i + 1", "2 * i + 2", 1),
+        ("2 * i + 1", "2 * i + bias", 1),
+        ("xs[2]", "xs[1 + 5]", 0),
+    ] {
+        let bad = src.replace(from, to);
+        assert_ne!(bad, src);
+        let m = package(&dir, &bad, false);
+        assert_eq!(m["not_emitted"][0]["verdict"], "uncertified", "{m}");
+        assert_eq!(m["term_proofs"], serde_json::json!([remaining]), "{m}");
+        assert_eq!(
+            m["not_emitted"][0]["proof"]["unsupported"],
+            serde_json::json!(["array_subscript"])
+        );
+    }
+    let m = package(&dir, &src.replace("<= 384", "<= 383"), false);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["buffers"].as_array().unwrap().len(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -2,6 +2,8 @@
 //! word. No unsupported statement or argument can disappear by inlining.
 use hale_model::proof::{Condition, ProjectionIssue, RankedValue, Ranking, Term};
 
+mod buffer;
+
 const WORK: usize = 4096;
 const DEPTH: u8 = 128;
 use hale_syntax::ast::{
@@ -17,6 +19,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(super) struct Evaluator<'a> {
     pub functions: BTreeMap<&'a str, &'a FnDecl>,
     stack: Vec<String>,
+    accesses: Option<buffer::Accesses>,
     remaining: usize,
     pub issue: Option<ProjectionIssue>,
     pub scratch: bool,
@@ -28,6 +31,7 @@ impl<'a> Evaluator<'a> {
         Self {
             functions,
             stack: Vec::new(),
+            accesses: None,
             remaining: 0,
             issue: None,
             scratch: false,
@@ -325,6 +329,10 @@ impl<'a> Evaluator<'a> {
                     scope.remove(&name.name);
                 }
                 Stmt::Return(Some(x), _) => return self.word(x, &scope, next),
+                Stmt::If(_) if self.accesses.is_some() => {
+                    self.issue = Some(ProjectionIssue::Unsupported("conditional_array_access"));
+                    return Err("a branching array computation requires a path-sensitive footprint");
+                }
                 Stmt::If(branch) => {
                     if fallback.is_none() && self.join(branch, &mut scope, next)? {
                         continue;
@@ -379,6 +387,18 @@ impl<'a> Evaluator<'a> {
         self.charge(1)?;
         Ok(match x {
             Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
+            Expr::Index {
+                receiver, index, ..
+            } if self.accesses.is_some() => {
+                let i = self.word(index, scope, next)?;
+                self.accesses
+                    .as_mut()
+                    .unwrap()
+                    .load(receiver, scope, i)
+                    .inspect_err(|_| {
+                        self.issue = Some(ProjectionIssue::Unsupported("array_subscript"));
+                    })?
+            }
             Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
                 scope
                     .get(&format!("self.{}", name.name))
@@ -462,6 +482,9 @@ impl<'a> Evaluator<'a> {
                     .functions
                     .get(c.name.as_str())
                     .ok_or("no checked body for callee")?;
+                if self.accesses.is_some() {
+                    return self.buffer_call(decl, args, scope, next);
+                }
                 let values = args
                     .iter()
                     .map(|a| self.word(a, scope, next))

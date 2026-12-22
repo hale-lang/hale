@@ -114,6 +114,15 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("buffers").is_some() {
+        for row in rows(m, "buffers")? {
+            let id = row["function"].as_u64().ok_or("invalid buffer function id")?;
+            let name = theorem(row, "theorem")?;
+            if name != format!("bounds_{id}") || !roots.insert(name) {
+                return Err(format!("invalid buffer root for function {id}"));
+            }
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {

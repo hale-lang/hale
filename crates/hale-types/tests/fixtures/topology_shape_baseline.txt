@@ -116,6 +116,7 @@ crates/hale-cli/tests/fixtures/requirements/api/main.hl cf1e14f1ffad189c
 crates/hale-cli/tests/fixtures/run-loop-reclaim/reclaimed.hl e8877add46668f7b
 crates/hale-cli/tests/fixtures/run-loop-reclaim/still_grows.hl 62cc4d85d14e99d0
 crates/hale-cli/tests/fixtures/sha256-stream/app.hl 2a84183cc5264aaa
+crates/hale-cli/tests/fixtures/strided/main.hl ff696f15c461dac6
 crates/hale-cli/tests/fixtures/three-hop-app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/three-hop-lib-mid/wrap.hl 6f502960693db966
 crates/hale-cli/tests/fixtures/three-hop-lib-util/box.hl f86b867c8ab3a29c

@@ -282,8 +282,25 @@ impl TextOp {
     }
 }
 
+/// A pure word computation over the finite footprint of fixed arrays.
+#[derive(Clone, Debug)]
+pub struct Buffer {
+    /// Signature in declaration order. Scalars have no array extent.
+    pub widths: Vec<Option<usize>>,
+    /// Each slot is an input parameter and optionally a word index.
+    /// Repeated reads share slots. Unused reads remain in the footprint.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// Each load, including repeats. Parameter, closed index expression,
+    /// and slot in the read footprint.
+    pub loads: Vec<(usize, Term, usize)>,
+    /// Positional word expression over those slots.
+    pub value: Term,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Immutable array projections indexed by canonical function name.
+    pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
