@@ -2562,9 +2562,32 @@ claim over this model. Every nonempty path must have a last edge.
 edges for forbidden destinations. It separately tests the unmasked
 roots for destination membership or direct effects. This stronger sufficient condition
 allows a linear scan of the incoming edges for each forbidden label,
-without elaborating a list of all reachable vertices. `derivation_checked` still concerns the lower table
-of the contracted model. The package lists the missing execution lift
-of an expanded slice in `derivation.runs_skipped`.
+without elaborating a list of all reachable vertices.
+
+For an execution reading, the lower rows still derive the contracted
+graph. A library call may hide a gate on a path to a subscriber. It
+would be unsound to transfer an exclusion from the detailed graph to
+that contracted delivery without checking the shortcut.
+
+With `--lean-derive`, the compiler proposes a closure on the union of
+the contracted edges and this slice's edges. The kernel checks the
+same law over that union with the slice's groups and direct effects,
+including the labels on library occurrences. It also checks equality
+of the phase-selected source lists. `Execution.visible_reach` maps a
+selected, unmasked frame history into this union using the derived
+edges. It then appends any selected path in the detailed projection.
+Both parts may have length zero. The frame can be running or retained
+as the sender of a queued message.
+
+For a group exclusion, `c_<ordinal>_runs` rules out destination
+membership at every such endpoint. For an effect exclusion, that
+endpoint carries none of the forbidden atoms. The statement covers the
+frames of `Exec` and paths present in the projected slice. Extraction
+of the library interiors, their labels and their correspondence to
+library execution remain trusted. The extra certificate is checked in
+`c_<ordinal>_combined`. A reachable forbidden endpoint in the union or
+a combined closure above `--lean-runs-budget` leaves the original
+model theorem intact and records a reason in `derivation.runs_skipped`.
 
 A certified row outside this projection — a group with a stdlib-module
 selector in an unsupported position, a `cover keys` without `in LO..=HI`
@@ -2868,8 +2891,8 @@ the runtime is the semantics', and the semantics is what the RFC bounds.
 
 **In a package.** With `--lean-derive`, `Lower.lean` also states `prog`
 (the lower rows with the instances, the tower, the hooks and the
-supervision edges), and `Derivation.lean` states, for each `forbid
-reaches` theorem over a group or effect destination, `c_<ordinal>_full` — the
+supervision edges). For a contracted `forbid reaches` theorem over a
+group or effect destination, `Derivation.lean` states `c_<ordinal>_full` — the
 theorem lifted from its slice to `full` through `sliceOk`, decided by the
 kernel: the slice's edges are the whole's, every edge from an unmasked root
 or the closure is kept, and every selected non-avoided edge from an unmasked root or the
@@ -2897,8 +2920,8 @@ model also needs a connection to the observations of interest.
 
 | Family | Checked meaning | Further premises for an application |
 |---|---|---|
-| Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks have no execution lift here. |
-| `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Execution` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
+| Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks also require the combined closure check above. |
+| `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Observation` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
 | `depends`, `bound` | Subjects along reflexive upstream paths and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
 | Endpoints, counts, seed coverage, key coverage | Witnesses and cardinality in the endpoint, topic and registration tables. Key coverage counts registrations and consults out-of-group filters for fallback. | Actual instance population and delivery must respect these tables. |
 | Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
@@ -2906,7 +2929,7 @@ model also needs a connection to the observations of interest.
 | Construction and explicit flow exclusions | Closure of the build walk and exclusion of bad dependent nodes under checked call summaries. | Complete build and dependency rows. Implicit flows and timing channels need other observations. |
 | `always`, `before`, `concurrent`, `eventually`, `conserves` | Reachable counters, enabled steps, progress and preservation in `Sys`. Progress assumes the stated fairness, birth and teardown conditions. | A simulation of actual events by the projected counter transitions. `Sys` and `Exec` describe different observations. |
 
-`lean/HaleCore/Language/Execution.lean` proves `history_edges` for every
+`lean/HaleCore/Language/Observation.lean` proves `history_edges` for every
 call and delivery in the ancestry of a running frame or queued sender.
 The sender may have finished. A failure retains its child's history
 without adding a call to the supervisor. `onlyEdges_semantics` proves
@@ -2915,7 +2938,13 @@ label on such an edge has a grant. A concrete subject need not identify
 a unique topic. `causes_semantics` covers delivery by the root itself
 or by a sender reached through calls and deliveries. It constrains
 the handler's known effect labels. These generic results require
-`derivationOk` and the full-model law. They add no package ordinals.
+`derivationOk` and the full-model law. With `--lean-derive` the compiler
+checks the law again on `full` and emits `c_<ordinal>_runs` using
+`Execution.Observes`. This uses the existing ordinal. The grant check
+charges one pass over the edges. For `causes` the charge is the
+edge count times one plus the closure size. An over-budget check or
+a delivery outside the permitted effects leaves the slice theorem
+intact and records the missing execution theorem in `runs_skipped`.
 
 The separate term statements described above have their own domains.
 Return, state and history proofs quantify over the projected functions,
