@@ -28,6 +28,7 @@ crates/hale-cli/tests/fixtures/imported-main-world/aacc/main.hl	a_touches_nothin
 crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
+crates/hale-cli/tests/fixtures/measurements/main.hl	bounds	require refines(all projections, expected)	Holds	None
 crates/hale-cli/tests/fixtures/readouts/main.hl	accepts	require refines(all completed, accept)	Holds	None
 crates/hale-cli/tests/fixtures/readouts/main.hl	refuses	require refines(all forged, reject)	Holds	None
 crates/hale-cli/tests/fixtures/samples/main.hl	counts	require refines(all scans, first)	Holds	None
