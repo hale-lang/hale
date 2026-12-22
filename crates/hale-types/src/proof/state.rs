@@ -1,6 +1,7 @@
 //! Signed field invariants and two-state laws. Constructors are roots.
 //! One assignment is one transition. A write is evaluated from arbitrary
 //! pre-state and arguments, without assuming a particular caller.
+mod child;
 use super::{decide, execute::Evaluator, Evidence, Refusal};
 use crate::listener_window::{for_each_expression_root, visit_block, visit_expr, Root, Visited};
 use hale_model::{
@@ -10,13 +11,14 @@ use hale_model::{
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
 use Refusal::{Invalid, Missing, Violated};
-mod records;
+pub(super) mod records;
 
 #[derive(Default)]
 pub(super) struct Sites<'a> {
     renames: &'a [(Vec<String>, String)],
+    loci: BTreeMap<&'a str, Vec<&'a LocusDecl>>,
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
-    types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
+    pub(super) types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
     indirect_fields: BTreeSet<&'a str>,
     pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,
@@ -27,7 +29,7 @@ impl<'a> Sites<'a> {
     // Canonical names are the same post-merge symbols used to key
     // declarations. Dropping a qualifier loses imported overrides and
     // can also attach them to an unrelated local locus of the same name.
-    fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
+    pub(super) fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
         Self::resolve_with(self.renames, path)
     }
 
@@ -55,6 +57,9 @@ impl<'a> Sites<'a> {
         };
         for p in programs {
             for d in &p.items {
+                if let TopDecl::Locus(l) = d {
+                    sites.loci.entry(&l.name.name).or_default().push(l);
+                }
                 if let TopDecl::Type(t) = d {
                     sites.types.entry(&t.name.name).or_default().push(t);
                 }
@@ -122,6 +127,7 @@ impl<'a> Sites<'a> {
         &self,
         l: &LocusDecl,
         eval: &mut Evaluator<'_>,
+        typed: Option<&crate::typed_bodies::TypedBodies>,
     ) -> Result<StateMachine, &'static str> {
         if !l.generics.is_empty() || l.export || !l.annotations.is_empty() {
             return Err("needs a closed monomorphic locus");
@@ -131,6 +137,7 @@ impl<'a> Sites<'a> {
         let mut default = vec![];
         let mut methods = vec![];
         let mut layouts = BTreeMap::new();
+        let mut children = BTreeMap::new();
         for member in &l.members {
             match member {
                 LocusMember::Params(b) => {
@@ -152,6 +159,29 @@ impl<'a> Sites<'a> {
                                 || self.outside_records.contains(p.name.name.as_str())
                             {
                                 return Err("generic record or possible external record write");
+                            }
+                            if let Some(defs) =
+                                self.resolve(path).and_then(|name| self.loci.get(name))
+                            {
+                                let [definition] = defs.as_slice() else {
+                                    return Err("ambiguous child locus");
+                                };
+                                if typed.is_none() || self.types.contains_key(definition.name.name.as_str())
+                                    || l.members.iter().any(|m| matches!(m, LocusMember::Type(t) if t.name.name == definition.name.name)) {
+                                    return Err("needs an unambiguous direct child locus");
+                                }
+                                let child =
+                                    child::Child::new(self, definition, fields.len(), eval)?;
+                                default.extend(child.initial(self, e, eval)?);
+                                fields.extend(
+                                    child
+                                        .state
+                                        .fields
+                                        .iter()
+                                        .map(|n| format!("{}.{n}", p.name.name)),
+                                );
+                                children.insert(p.name.name.as_str(), child);
+                                continue;
                             }
                             let ty = records::layout(self, l, path)?;
                             for (name, value) in records::values(self, ty, &p.name.name, e, eval)? {
@@ -220,6 +250,11 @@ impl<'a> Sites<'a> {
             }
             let mut values = default.clone();
             for init in *inits {
+                if let Some(child) = children.get(init.name.name.as_str()) {
+                    let slots = child.initial(self, &init.value, eval)?;
+                    values[child.offset..child.offset + slots.len()].clone_from_slice(&slots);
+                    continue;
+                }
                 if let Some(ty) = layouts.get(init.name.name.as_str()) {
                     for (name, value) in
                         records::values(self, ty, &init.name.name, &init.value, eval)?
@@ -252,6 +287,14 @@ impl<'a> Sites<'a> {
         }
         let mut writes = vec![];
         let mut updates = vec![];
+        // Overapproximate interleavings. All child writes (including
+        // calls made outside this parent) must preserve the invariant.
+        for (name, child) in &children {
+            child.lift(name, fields.len(), &mut writes)?;
+        }
+        if !children.is_empty() {
+            methods = child::ordered(methods)?;
+        }
         for f in methods {
             let normalized;
             let f = if layouts.is_empty() {
@@ -287,7 +330,50 @@ impl<'a> Sites<'a> {
             }
             let mut snapshot: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
             let mut budget = 16384usize;
-            for stmt in &f.body.stmts {
+            for (index, stmt) in f.body.stmts.iter().enumerate() {
+                if !children.is_empty() {
+                    if matches!(stmt, Stmt::Return(None, _)) && index + 1 == f.body.stmts.len() {
+                        continue;
+                    }
+                    if let Stmt::Let {
+                        name,
+                        value,
+                        is_mut: false,
+                        ty: None | Some(TypeExpr::Primitive(PrimType::Int, _)),
+                        ..
+                    } = stmt
+                    {
+                        // Restrict saved locals to immutable inputs. A reference
+                        // to mutable storage would need its own captured slot.
+                        let immutable = scope
+                            .iter()
+                            .filter(|(n, _)| !n.starts_with("self."))
+                            .map(|(n, v)| (n.clone(), v.clone()))
+                            .collect();
+                        let local = eval.expression(value, &immutable)?;
+                        budget = budget
+                            .checked_sub(local.nodes())
+                            .ok_or("too many saved inputs")?;
+                        scope.insert(name.name.clone(), local);
+                        continue;
+                    }
+                }
+                if let Stmt::Expr(call @ Expr::Call { .. }) = stmt {
+                    if children.is_empty() {
+                        return Err("unmodeled state transition");
+                    }
+                    child::invoke(
+                        &children,
+                        (l, &updates),
+                        typed.ok_or("nested child call")?,
+                        call,
+                        eval,
+                        &scope,
+                        &mut snapshot,
+                        &mut budget,
+                    )?;
+                    continue;
+                }
                 let (i, value) = assignment(stmt, eval, &scope, &fields, &framed)?;
                 let mut after: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
                 after[i] = value;
@@ -318,6 +404,7 @@ impl<'a> Sites<'a> {
         }
         Ok(StateMachine {
             saturation: super::saturate::infer(&initial, &writes),
+            composed: !children.is_empty(),
             fields,
             framed,
             initial,

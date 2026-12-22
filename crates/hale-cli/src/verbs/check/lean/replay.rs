@@ -3,7 +3,7 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
-mod refinement;
+pub(super) mod refinement;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
     let child = |x| expr(x, changed);
@@ -49,6 +49,8 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
         Condition::Implies(p, q) => format!("({} → {})", sub(p), sub(q)),
     }
 }
+
+mod structural;
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -156,12 +158,18 @@ fn induction(
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>]) -> (String, String) {
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Structural(p) => {
+                let (goal, proof) = structural::statement(definitions, ordinal, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Refinement {
                 group,
                 inputs,
