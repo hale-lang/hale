@@ -112,6 +112,7 @@ crates/hale-cli/tests/fixtures/p3-namespace-method-app/main.hl 4de89c1d8997d172
 crates/hale-cli/tests/fixtures/p3-namespace-method-lib/grid.hl 83dd3572f7c59f69
 crates/hale-cli/tests/fixtures/qualified-type-fwd-app/main.hl cacd1cb351f514df
 crates/hale-cli/tests/fixtures/qualified-type-fwd-lib/main.hl af67c9605fa68550
+crates/hale-cli/tests/fixtures/readouts/main.hl 23719640bbd2b199
 crates/hale-cli/tests/fixtures/requirements/api/main.hl cf1e14f1ffad189c
 crates/hale-cli/tests/fixtures/run-loop-reclaim/reclaimed.hl e8877add46668f7b
 crates/hale-cli/tests/fixtures/run-loop-reclaim/still_grows.hl 62cc4d85d14e99d0
