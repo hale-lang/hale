@@ -1494,6 +1494,209 @@ theorem sessionARM_runs {base : Nat} {rt : Runtime} {retired off key : Nat} {cod
       ((decodeARM base rt code).run 31 e 0 fun _ => 8).2 {} = true :=
   certify_runs h 31 e
 
+/-! ### What an accepted run is to the session model
+
+`accepts` is stated on a run's own events. `HaleSession` is the model
+the claim was proved in: a worker that holds a live receiver publishes
+a reply where the ledger is unset and then stores the ledger, and
+publishes nothing where it is set. `run_serves` connects the two. An
+accepted run that returns, on a receiver whose retired word read as
+zero and whose marker read as the model's ledger, made exactly the
+publications the model's worker makes, each with the handler's
+payload and key, and the model ends with the ledger set and the
+receiver released. The state correspondence, marker for ledger, is a
+premise. A run that halts is outside it: the model has no failed
+publication. -/
+
+/-- The monitor after a run's events, where every one is allowed. -/
+def follow (c : Spec) : List Did → Mon → Option Mon
+  | [], m => some m
+  | d :: ds, m =>
+    match m.step c d with
+    | some m' => follow c ds m'
+    | none => none
+
+/-- The calls to the dispatch routine in a run: their arguments and
+    the frame words they passed. -/
+def publications (c : Spec) : List Did → List (List W × List (W × Nat × W))
+  | [] => []
+  | .call t args passed _ :: ds =>
+    if t == c.dispatch then (args, passed) :: publications c ds else publications c ds
+  | _ :: ds => publications c ds
+
+theorem accepts_follow {c : Spec} :
+    ∀ {ds : List Did} {m : Mon}, accepts c ds .ret m = true →
+      ∃ m', follow c ds m = some m' ∧ m'.panicked = false ∧ m'.returned = true := by
+  intro ds
+  induction ds with
+  | nil =>
+    intro m h
+    have h : (!m.panicked && m.returned) = true := h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨m, rfl, h.1, h.2⟩
+  | cons d ds ih =>
+    intro m h
+    simp only [accepts] at h
+    split at h
+    · rename_i m1 hs
+      obtain ⟨m', hf, hp, hr⟩ := ih h
+      exact ⟨m', by simp only [follow, hs]; exact hf, hp, hr⟩
+    · cases h
+
+/-- One allowed event is a publication with the handler's arguments,
+    the first of the run, or it leaves the publication's record as it
+    was. -/
+theorem step_sent {c : Spec} {m m' : Mon} {d : Did} (h : m.step c d = some m') :
+    (m.sent = none ∧ m'.sent.isSome = true ∧
+      ∃ args passed, publications c [d] = [(args, passed)] ∧ c.good args passed = true) ∨
+    (m'.sent = m.sent ∧ publications c [d] = []) := by
+  unfold Mon.step at h
+  split at h
+  · cases h
+  · cases d with
+    | load a b v =>
+      simp only at h
+      refine .inr ⟨?_, rfl⟩
+      split at h
+      · cases h; rfl
+      · split at h <;> cases h <;> rfl
+    | store a b v =>
+      simp only at h
+      refine .inr ⟨?_, rfl⟩
+      split at h
+      · cases h; rfl
+      · cases h
+    | call t args passed r =>
+      simp only at h
+      split at h
+      · rename_i ht
+        split at h
+        · rename_i hc
+          cases h
+          simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
+          refine .inl ⟨hc.1.1.1, rfl, args, passed, ?_, hc.2⟩
+          simp [publications, ht]
+        · cases h
+      · rename_i ht
+        have hne : (t == c.dispatch) = false := by simpa using ht
+        refine .inr ⟨?_, by simp [publications, hne]⟩
+        split at h
+        · split at h
+          · cases h; rfl
+          · cases h
+        · split at h
+          · cases h; rfl
+          · cases h
+
+theorem publications_cons (c : Spec) (d : Did) (ds : List Did) :
+    publications c (d :: ds) = publications c [d] ++ publications c ds := by
+  cases d with
+  | call t args passed r =>
+    simp only [publications]
+    split <;> simp
+  | load a b v => simp [publications]
+  | store a b v => simp [publications]
+
+/-- A run makes no publication and leaves the record as it was, or it
+    makes exactly one, the first. Each has the handler's arguments. -/
+theorem follow_sent {c : Spec} :
+    ∀ {ds : List Did} {m m' : Mon}, follow c ds m = some m' →
+      ((publications c ds = [] ∧ m'.sent = m.sent) ∨
+        (m.sent = none ∧ m'.sent.isSome = true ∧ (publications c ds).length = 1)) ∧
+      ∀ p ∈ publications c ds, c.good p.1 p.2 = true := by
+  intro ds
+  induction ds with
+  | nil =>
+    intro m m' h
+    simp only [follow, Option.some.injEq] at h
+    subst h
+    exact ⟨.inl ⟨rfl, rfl⟩, by intro p hp; cases hp⟩
+  | cons d ds ih =>
+    intro m m' h
+    simp only [follow] at h
+    split at h
+    · rename_i m1 hs
+      obtain ⟨rest, good⟩ := ih h
+      rw [publications_cons]
+      rcases step_sent hs with ⟨s0, s1, args, passed, pub, ok⟩ | ⟨same, none⟩
+      · rw [pub]
+        refine ⟨.inr ⟨s0, ?_, ?_⟩, ?_⟩
+        · rcases rest with ⟨_, keep⟩ | ⟨fresh, _, _⟩
+          · rw [keep]; exact s1
+          · rw [fresh] at s1; cases s1
+        · rcases rest with ⟨empty, _⟩ | ⟨fresh, _, _⟩
+          · rw [empty]; rfl
+          · rw [fresh] at s1; cases s1
+        · intro p hp
+          rcases List.mem_append.mp hp with here | later
+          · have e : p = (args, passed) := by simpa using here
+            subst e; exact ok
+          · exact good p later
+      · rw [none, List.nil_append]
+        refine ⟨?_, good⟩
+        rcases rest with ⟨empty, keep⟩ | ⟨fresh, has, one⟩
+        · exact .inl ⟨empty, keep.trans same⟩
+        · exact .inr ⟨same ▸ fresh, has, one⟩
+    · cases h
+
+/-- The session model's worker `w`, holding the receiver: it publishes,
+    and then stores the ledger, which does nothing where it published
+    no reply. -/
+def served (h : HaleSession.Handler) (s : HaleSession.Machine) (w : Nat) : HaleSession.Machine :=
+  (HaleSession.advance h (HaleSession.advance h s (.publish w)).1 (.store w)).1
+
+/-- An accepted run that returns is the model's worker. The run's
+    publications all carry the handler's arguments, and the model's
+    replies grow by the handler's payload once for each. -/
+theorem run_serves (h : HaleSession.Handler) {c : Spec} {ds : List Did}
+    (acc : accepts c ds .ret {} = true) :
+    ∃ m, follow c ds {} = some m ∧ (∀ p ∈ publications c ds, c.good p.1 p.2 = true) ∧
+      ∀ (s : HaleSession.Machine) (w : Nat), s.phase = .held w →
+        -- The receiver is live: its retired word, where read, was zero.
+        (∀ v, m.rv = some v → v = 0) →
+        -- The marker the run first read is the model's ledger.
+        s.seen = (m.mv == some 1) →
+        (served h s w).phase = .idle ∧ (served h s w).seen = true ∧
+        (served h s w).replies = (publications c ds).map (fun _ => h.payload) ++ s.replies := by
+  obtain ⟨m, hf, _, hr⟩ := accepts_follow acc
+  obtain ⟨count, good⟩ := follow_sent hf
+  refine ⟨m, hf, good, ?_⟩
+  intro s w held live agree
+  unfold Mon.returned at hr
+  rcases count with ⟨empty, keep⟩ | ⟨_, has, one⟩
+  · -- No publication: the marker read as set.
+    have sent : m.sent = none := keep
+    rw [sent] at hr
+    have set : (m.mv == some 1) = true := by
+      cases rv : m.rv with
+      | none => simpa [rv] using hr
+      | some v =>
+        have z := live v rv
+        subst z
+        simpa [rv] using hr
+    rw [set] at agree
+    rw [empty]
+    simp [served, HaleSession.advance, held, agree]
+  · -- One publication: the marker read as unset.
+    cases sent : m.sent with
+    | none => rw [sent] at has; cases has
+    | some r =>
+      rw [sent] at hr
+      simp only [Bool.and_eq_true] at hr
+      have unset : (m.mv == some 1) = false := by
+        have u := hr.1.1
+        unfold Mon.unset at u
+        cases mv : m.mv with
+        | none => rw [mv] at u; cases u
+        | some v =>
+          rw [mv] at u
+          have ne : v ≠ 1 := by simpa using u
+          simpa using ne
+      rw [unset] at agree
+      obtain ⟨p, hp⟩ := List.length_eq_one_iff.mp one
+      rw [hp]
+      simp [served, HaleSession.advance, held, agree]
+
 /-- What a linked wrapper adds to the session model. The wrapper
     decodes to the handler for `k`, the source rule is that handler's
     rule, and the model's theorem about every interleaving of a live

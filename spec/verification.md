@@ -3646,6 +3646,18 @@ from the retired word's, and it does the same for one-byte loads and
 the marker. The only addresses it takes as different are the
 receiver's own plus another offset below 4096.
 
+`accepts` is stated on a run's own events. `run_serves` ties it to
+`HaleSession`, the model the claim was proved in, where a worker that
+holds a live receiver publishes a reply if the ledger is unset and
+then stores the ledger, and publishes nothing if it is set. An
+accepted run that returns, on a receiver whose retired word read as
+zero and whose marker read as the model's ledger, made exactly the
+publications the model's worker makes, each with the handler's
+subject, payload and key, and the model ends with the ledger set and
+the receiver released. That the marker byte stands for the model's
+ledger is a premise. A run that ends in the root panic is outside the
+theorem, since the model has no failed publication.
+
 What stays trusted is the reader: its
 translation of each instruction into the tree. The premises are
 these. The arena and observer
