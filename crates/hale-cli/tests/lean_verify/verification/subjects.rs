@@ -105,6 +105,56 @@ fn a_transitive_alias_cannot_replace_a_method_or_exclusion() {
     );
     assert_eq!(code, 0, "{out} {err}");
     assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+
+    let book = decls
+        .split_once("fn previous")
+        .unwrap()
+        .0
+        .replace("Ledger", "Book");
+    fs::write(dir.join("leaf/lib.hl"), book).unwrap();
+    let via = "import \"../bridge\" as via;\n";
+    let undeclared = groups.replace("Ledger::apply", "Ledger::Book::apply");
+    for imports in ["", via] {
+        let (code, out, err) = run_case(imports, &undeclared);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(err.contains("Ledger::Book::apply"), "{out} {err}");
+    }
+    // An invalid exclusion cannot hide a declared member either.
+    let direct = groups.replace("Ledger::apply", "direct::Book::apply");
+    let imports = format!("{via}import \"../leaf\" as direct;\n");
+    let except = direct.replace(
+        "except { direct::Book::apply",
+        "except { Ledger::Book::apply",
+    );
+    let (code, out, err) = run_case(&imports, &except);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("Ledger::Book::apply"), "{out} {err}");
+    let (code, out, err) = run_case(&imports, &direct);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+
+    // Move the same declarations to an imported seed. Both the
+    // mangled and unmangled paths must respect the declaring scope.
+    fs::create_dir(dir.join("host")).unwrap();
+    fs::write(
+        dir.join("host/main.hl"),
+        "import \"../entry\" as app;\nfn main() { }\n",
+    )
+    .unwrap();
+    for (body, valid) in [(&undeclared, false), (&except, false), (&direct, true)] {
+        let body = body.split_once("fn main()").unwrap().0;
+        fs::write(&entry, format!("{imports}{base}{body}")).unwrap();
+        let (code, out, err) = run(
+            &["verify", "host/main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code == 0, valid, "{out} {err}");
+        if valid {
+            assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+        } else {
+            assert!(err.contains("Ledger::Book::apply"), "{out} {err}");
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -2360,7 +2360,7 @@ impl Parser {
         if head.name == "role" && matches!(self.peek(), TokenKind::Ident(_)) {
             let role = self.expect_ident("role name after `role`")?;
             let span = head.span.merge(role.span);
-            return Ok(GroupMember { segments: vec![role], glob: false, role: true, receiver: false, span });
+            return Ok(GroupMember { segments: vec![role], glob: false, role: true, head: GroupHead::Unbound, span });
         }
         let mut segments = vec![head.clone()];
         let mut glob = false;
@@ -2395,7 +2395,7 @@ impl Parser {
             segments,
             glob,
             role: false,
-            receiver: false,
+            head: GroupHead::Unbound,
             span: head.span.merge(end_span),
         })
     }

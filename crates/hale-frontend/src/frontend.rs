@@ -611,17 +611,15 @@ pub fn link_checkable(
         );
         let aliases: std::collections::HashSet<String> =
             union_imports.iter().filter_map(|i| i.alias.clone()).collect();
-        // The entry seed is never mangled. Resolve receiver heads before
+        // The entry seed is never mangled. Bind every group path before
         // the merged alias table can see imports of its dependencies.
         for item in &mut merged_items[..entry_len] {
             if let hale_syntax::ast::TopDecl::Group(group) = item {
                 for member in group.members.iter_mut().chain(&mut group.except) {
-                    if let [owner, _] = &mut member.segments[..] {
-                        if !member.glob && !member.role && !aliases.contains(&owner.name) {
-                            member.receiver = true;
-                            if let Some(symbol) = listed.get(&owner.name) {
-                                owner.name = symbol.clone();
-                            }
+                    let imported = member.segments.first().is_some_and(|h| aliases.contains(&h.name));
+                    if let Some(owner) = member.bind_head(imported) {
+                        if let Some(symbol) = listed.get(&owner.name) {
+                            owner.name = symbol.clone();
                         }
                     }
                 }

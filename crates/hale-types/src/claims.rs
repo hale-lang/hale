@@ -651,7 +651,7 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
                         segments: prefix.split("::").map(|s| Ident::new(s.to_string(), at)).collect(),
                         glob: true,
                         role: false,
-                        receiver: false,
+                        head: GroupHead::Unbound,
                         span: at,
                     }],
                     None => Vec::new(),
@@ -1261,7 +1261,7 @@ fn resolve_member(
         let alias = &m.segments[0].name;
         let mut matched = false;
         for (key, mangled) in import_renames {
-            if key.len() == 2 && &key[0] == alias {
+            if m.head != GroupHead::Local && key.len() == 2 && &key[0] == alias {
                 matched = true;
                 // Only fn-bearing decls project into `reaches`;
                 // types/topics/consts in the seed are simply not
@@ -1302,7 +1302,8 @@ fn resolve_member(
         // Only an actual method declaration may supply a two-part path.
         // In particular a lifecycle hook is not a method subject.
         if !m.glob && locus_names.contains(&owner.name)
-            && (m.receiver || !import_renames.iter().any(|(path,_)| path.first() == Some(&owner.name)))
+            && (m.head == GroupHead::Local || (m.head == GroupHead::Unbound
+                && !import_renames.iter().any(|(path,_)| path.first() == Some(&owner.name))))
         {
             let mut declarations = programs.iter().flat_map(|p| &p.items).filter_map(|item| {
                 match item {
