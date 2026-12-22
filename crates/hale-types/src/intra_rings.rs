@@ -470,10 +470,21 @@ pub fn intra_ring_laws(
                 )
             })
             .collect();
+        // the template an instance is built under may be built many times:
+        // a root constructed in a loop (or by a fn called in one), a
+        // template `fn main` builds in a loop
+        let templates = placement.templates();
+        // how many can be live at once: per template, the siblings within
+        // each alternative of a choice summed and the largest alternative
+        // taken (`per_occurrence`), the templates added
+        let holder = |_: &crate::placement::InstanceKey, r: &crate::placement::InstanceRow| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus) && r.built_by.is_none()
+        };
+        let live: u64 = templates.iter().map(|(t, _)| placement.per_occurrence(t, &holder)).sum();
         let looped = placement.instances.iter().any(|(k, r)| {
             r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
-                && matches!(k.origin, crate::placement::Origin::Construction(site)
-                    if placement.entry_literals.iter().any(|c| c.literal == site && !matches!(c.bound, crate::placement::Bound::Once)))
+                && r.built_by.is_none()
+                && templates.iter().any(|(t, b)| t.origin == k.origin && !matches!(b, crate::placement::Bound::Once))
         });
         // a locus built as the program runs builds what its defaults build,
         // which the table does not expand: followed here
@@ -486,7 +497,7 @@ pub fn intra_ring_laws(
         let as_instances = instanced.get(&s.serving_locus).is_some_and(|fields| {
             built.iter().all(|(_, p, r)| r.is_none() && fields.iter().any(|f| f == p)) && built.len() == fields.len()
         });
-        if (built.len() > 1 || dynamic || looped) && !(as_instances && !dynamic && !looped) {
+        if (live > 1 || dynamic || looped) && !(as_instances && !dynamic && !looped) {
             let how = if dynamic || looped {
                 "builds it as the program runs, so it may be built more than once".to_string()
             } else {
@@ -498,7 +509,7 @@ pub fn intra_ring_laws(
                         None => format!("`{p}`"),
                     })
                     .collect();
-                format!("builds it {} times ({})", built.len(), paths.join(", "))
+                format!("builds it {live} times ({})", paths.join(", "))
             };
             diags.push(Diag::ty(
                 s.span,

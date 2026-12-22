@@ -513,6 +513,42 @@ fn an_in_process_exposures_holder_is_built_once() {
     let arrayed = wrapped.replace("params { server: Server = Server { }; }", "params { servers: [Server; 2] = [Server { }, Server { }]; }");
     let ds = diags_for(&arrayed);
     assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) a root built by a factory called in a loop builds its
+    // one default holder each time
+    let factory = src("live: Server = Server { };").replace(
+        "fn main() { App { }; }",
+        "fn build() { App { }; }\n        fn main() { let mut i = 0; while i < 2 { build(); i = i + 1; } }",
+    );
+    let ds = diags_for(&factory);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it as the program runs")), "{ds:?}");
+    // (#2583 review) the two branches of a choice hold one server, at
+    // whatever depth each holds it
+    let chosen = format!(
+        r#"{SURFACE}
+        interface Shape {{ fn size() -> Int; }}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+            }}
+            fn size() -> Int {{ return 1; }}
+        }}
+        locus Wrapped {{
+            params {{ inner: Server = Server {{ }}; }}
+            fn size() -> Int {{ return 2; }}
+        }}
+        main locus App {{
+            params {{ x: Shape = if std::env::var("WRAP") == "1" {{ Wrapped {{ }} }} else {{ Server {{ }} }}; }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&chosen);
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a choice of two holds one server: {ds:?}");
+    // (#2583 review) but two in one alternative are two
+    let two = chosen.replace("params { inner: Server = Server { }; }", "params { inner: Server = Server { }; spare: Server = Server { }; }");
+    let ds = diags_for(&two);
+    assert!(ds.iter().any(|m| m.contains("is held by `Server`, and the program builds it 2 times")), "{ds:?}");
 }
 
 /// A list of receivers of one type: over the in-process transport alone,
