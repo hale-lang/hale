@@ -135,51 +135,88 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     replay(&dir);
 
     if let Some(lake) = lake() {
-        // Try to accumulate a coordinate instead. Also replace independent
-        // draws with one draw repeated throughout the batch. Neither change
-        // alters the ordinary refinement. Check the proofs without digests.
         let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-        let (prefix, rest) = proof.rsplit_once("⟨0, by decide⟩ :=").unwrap();
-        let wrong_input = format!("{prefix}⟨1, by decide⟩ :={rest}");
-        let correlated = proof.replace(
-            "iid p n (fun xs => f (a :: xs))",
-            "f (List.replicate (n + 1) a)",
-        );
-        // A value shifted by one must fail even if all pointwise
-        // claims and the probability identities still hold.
-        let shifted = proof.replace("toString (value p)", "toString (value p + 1)");
-        let oversized = proof.replace("draws := 4\n", "draws := 41175768021673107\n");
-        let smaller = proof.replace("(67296 : Rat)", "(67295 : Rat)");
-        // The census checks hidden alternatives and the treatment of
-        // tangent rays independently of the radiance range.
-        let wrong_overlap = proof.replace("⟨49,61,146,20,16⟩", "⟨49,61,146,19,16⟩");
-        let strict = proof.replace(
-            "if closed then decide (0 ≤ score)",
-            "if closed then decide (0 < score)",
-        );
-        let narrow = proof.replace(
-            "(25 : Nat) :=\n  HaleIR.Sampling.Visibility.Depth.certified",
-            "(24 : Nat) :=\n  HaleIR.Sampling.Visibility.Depth.certified",
-        );
-        for bad in [
-            narrow,
-            wrong_input,
-            correlated,
-            shifted,
-            oversized,
-            smaller,
-            wrong_overlap,
-            strict,
-        ] {
-            assert_ne!(bad, proof);
-            fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let check = |source: &str, valid: bool| {
+            fs::write(dir.join("Changed.lean"), source).unwrap();
             let output = Command::new(&lake)
                 .args(["env", "lean", "../Changed.lean"])
                 .current_dir(dir.join("pkg"))
                 .output()
                 .unwrap();
             let log = String::from_utf8_lossy(&output.stdout);
-            assert!(!output.status.success() && log.contains("error"), "{log}");
+            assert_eq!(output.status.success(), valid, "{log}");
+            if !valid {
+                assert!(log.contains("error"), "{log}");
+            }
+        };
+
+        // Replay each changed declaration with the exact dependencies
+        // from the checked package. First check all unmodified copies so
+        // an extraction or import error cannot count as a rejection.
+        let block = |start: &str| proof.split("\n\n").find(|s| s.starts_with(start)).unwrap();
+        let output = format!(
+            "{}\n\n{}",
+            block("def sweep_0_0 "),
+            block("theorem c_0_sampling_0_output ")
+        )
+        .replace("sweep_0_0", "probe_sweep");
+        let imports = "import Proofs\nopen HaleCore\n";
+        let mut original = imports.to_string();
+        let mut changes = Vec::new();
+        for (declaration, before, after) in [
+            (
+                block("theorem c_0_sampling_0 :"),
+                "⟨0, by decide⟩ :=",
+                "⟨1, by decide⟩ :=",
+            ),
+            (
+                output.as_str(),
+                "draws := 4\n",
+                "draws := 41175768021673107\n",
+            ),
+            (
+                block("theorem c_0_sampling_0_error "),
+                "(67296 : Rat)",
+                "(67295 : Rat)",
+            ),
+            (
+                block("theorem c_0_sampling_0_visibility "),
+                "⟨49,61,146,20,16⟩",
+                "⟨49,61,146,19,16⟩",
+            ),
+            (
+                block("theorem c_0_sampling_0_depth "),
+                "(25 : Nat) :=",
+                "(24 : Nat) :=",
+            ),
+        ] {
+            let copy = declaration.replacen("theorem c_0_sampling_0", "theorem probe", 1);
+            assert!(copy.contains(before), "{before}");
+            original.push_str(&copy);
+            original.push('\n');
+            changes.push(format!("{imports}{}", copy.replace(before, after)));
+        }
+        check(&original, true);
+        for changed in &changes {
+            check(changed, false);
+        }
+
+        // Changes to the generic semantics need a fresh copy of the
+        // entire development, with no cached proof of those semantics.
+        for (before, after) in [
+            (
+                "iid p n (fun xs => f (a :: xs))",
+                "f (List.replicate (n + 1) a)",
+            ),
+            ("toString (value p)", "toString (value p + 1)"),
+            (
+                "if closed then decide (0 ≤ score)",
+                "if closed then decide (0 < score)",
+            ),
+        ] {
+            let bad = proof.replace(before, after);
+            assert_ne!(bad, proof);
+            check(&bad, false);
         }
     }
     // A different radiance at the origin violates the underlying
