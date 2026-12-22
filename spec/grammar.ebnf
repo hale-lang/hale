@@ -538,7 +538,7 @@ proof_requirement = "require" , (
     ("ensures" | "invariant" | "preserves") , "(" , "all" , group_operand , "," , expression , ")"
   | "exactly_once" , "(" , "topic" , topic_ref , "," , "topic" , topic_ref , "," , IDENTIFIER , [ "," , "session" ] , ")"
   | "equivalent" , "(" , group_operand , "," , group_operand , ")"
-  | ("noninterference" | "constant_time" | "linearizable" | "theorem") ,
+  | ("noninterference" | "constant_time" | "linearizable" | "theorem" | "refines") ,
       "(" , "all" , group_operand , "," , IDENTIFIER , ")"
   | ("terminates" | "deadlock_free") , "(" , "all" , group_operand , ")"
   | "step_bound" , "(" , "all" , group_operand , "," , INT_LIT , ")"

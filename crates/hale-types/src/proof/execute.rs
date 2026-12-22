@@ -372,12 +372,18 @@ impl<'a> Evaluator<'a> {
                     .clone()
             }
             Expr::Field { receiver, name, .. } => {
-                let Expr::Ident(owner) = receiver.as_ref() else {
-                    return Err("unmodeled field base");
+                let key = match receiver.as_ref() {
+                    Expr::Ident(owner) => format!("{}.{}", owner.name, name.name),
+                    Expr::Field {
+                        receiver,
+                        name: row,
+                        ..
+                    } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
+                        format!("self.{}.{}", row.name, name.name)
+                    }
+                    _ => return Err("unmodeled field base"),
                 };
-                let value = scope
-                    .get(&format!("{}.{}", owner.name, name.name))
-                    .ok_or("unknown private field")?;
+                let value = scope.get(&key).ok_or("unknown private field")?;
                 self.charge(value.nodes())?;
                 value.clone()
             }

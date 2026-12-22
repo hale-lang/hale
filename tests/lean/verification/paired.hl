@@ -1,0 +1,12 @@
+fn erase(secret: Int) -> Int { return secret - secret; }
+fn zero(x: Int) -> Int { return 0; }
+group erasers = { erase };
+group reference = { zero };
+
+main locus Demo {
+    claims {
+        secret_independent: require noninterference(all erasers, secret);
+        same: require equivalent(erasers, reference);
+    }
+}
+fn main() { Demo { }; }

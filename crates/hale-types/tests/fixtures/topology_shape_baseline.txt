@@ -2266,6 +2266,9 @@ crates/hale-types/tests/recognition_submodes.rs#0 e44ab1fd789cfdef
 crates/hale-types/tests/recognition_submodes.rs#1 e44ab1fd789cfdef
 crates/hale-types/tests/reserved_locus_members.rs#2 2ea7a916334f5fc0
 crates/hale-types/tests/reserved_locus_members.rs#3 d4275fdcef4d5b13
+crates/hale-types/tests/reserved_locus_members.rs#4 26105d6909208f59
+crates/hale-types/tests/reserved_locus_members.rs#6 85e3dc539a99ebe0
+crates/hale-types/tests/reserved_locus_members.rs#7 e14b7a97ab28ce65
 crates/hale-types/tests/sealability_survey.rs#0 f4d56c805acf3eb3
 crates/hale-types/tests/self_containing_locus.rs#12 0704c54b958b08cd
 crates/hale-types/tests/self_containing_locus.rs#14 8cdbd5fe6d658fa7

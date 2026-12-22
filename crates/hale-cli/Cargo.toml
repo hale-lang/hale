@@ -34,6 +34,9 @@ toml_edit = "0.22"
 # lotus_tls.c implements std::crypto's ES256 with it), so this
 # adds no second crypto provider to the system.
 openssl = "0.10"
+# Resolve arena and callback symbols in a linked executable, without a
+# disassembler or subprocess. Lean checks the selected instruction bytes.
+object = { version = "0.37.3", default-features = false, features = ["read_core", "elf", "macho", "std", "unaligned"] }
 libc = "0.2"
 # Release signatures (ML-DSA-65): the hosted toolchain download checks the
 # release's signature against the key built in from release/pubkey.

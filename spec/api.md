@@ -1020,6 +1020,15 @@ an exposure the program does not serve so is refused: "client of
 this program; \`exposure:\` is the \`as:\` of one". Its methods are every
 client's (§ Calling a surface), with the class `client(<Surface>)`.
 
+**A holder is built once.** A client finds its exposure by the name its
+serve site writes, so an in-process exposure's holder is built once: two
+instances would be two exposures of one name, each taking the other's calls.
+A program that builds the holder twice, or as it runs, is refused
+("exposure \`stored\` over \`intra_process::Rpc\` is held by \`Server\`,
+and the program builds it 2 times (\`admin\`, \`live\`): an exposure is
+found by its name, so its holder is built once; hold \`Server\` once, or
+serve the surface from the main locus with an \`as:\` per instance").
+
 **A call is an edge.** A client's method reaches the handler of the row it
 names, for a claim and an `effects(…)` destination, as a direct call of the
 handler would, beside the class `client(<Surface>)` every client's method
@@ -3942,6 +3951,12 @@ locus Desk {
 }
 ```
 
+A `seam` routes the outcome as a set, a method of the client being a hop:
+its answer, its handler's error, `std::api::Refusal`,
+`std::api::ServerError`, `std::api::Lost` and, for a row that answers
+nothing, `std::api::Done`, each to the method that takes it
+(spec/semantics.md § Seams).
+
 **The site.** `NAME: api::Client = api::client(SURFACE, TRANSPORT);` in
 the params of its holder. The **surface** is one the program consumes
 (§ Imported surfaces) or a Hale surface whose rows the program declares
@@ -4288,6 +4303,13 @@ no default, so the question is asked at every write. `creates` is honestly
 idempotent only when the caller supplies the key. The spelling of the
 markers is a placeholder.
 
+For an immediate retry, `@idempotent` says that a second call with
+the same arguments preserves the state left by the first. Its reply
+can differ. A retry after another write requires separate evidence.
+`hale verify --lean` reports model proofs, counterexamples and open or
+assumed markers per method (see `verification.md`, “Immediate repetition
+of a repository method”). The marker remains required on writes.
+
 **Extra methods.** A method beyond the four (`find_by_customer`) is allowed
 and carries a class like any other; a transport cannot render it from its
 shape alone.
@@ -4428,8 +4450,8 @@ values).
   and a hub together is the inventory's.
 - **The rest of the in-process transport** (GH #2534, the design in draft
   PR #2536): a request passed by reference on an inline call (it crosses as
-  JSON today), an `api::Address` a client is handed
-  in place of a name, and outcomes as a set a `seam` can route.
+  JSON today), and an `api::Address` a client is handed
+  in place of a name.
 - **A dispatch window wider than one call per receiver**: the exposure
   hands a receiver one call at a time (§ The runtime boundaries,
   dispatch) so that what it refuses is exactly what has not been handed

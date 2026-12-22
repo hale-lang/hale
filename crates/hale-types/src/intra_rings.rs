@@ -186,6 +186,71 @@ pub fn intra_ring_laws(
             })
         })
         .collect();
+    // GH #2534: an in-process exposure is found by its name, which its
+    // serve site writes, so its holder is built once: two instances would
+    // be two exposures of one name, each taking the other's calls
+    for s in surfaces.serves.iter().filter(|s| s.transport.as_ref().is_some_and(|t| t.kind == "intra_process")) {
+        let Some(name) = &s.name else { continue };
+        // one instance per construction, path and replica (the alternatives
+        // of an `if` are one); a construction in a loop builds many
+        let built: BTreeSet<(crate::placement::Origin, String, Option<u32>)> = placement
+            .instances
+            .iter()
+            .filter(|(_, r)| r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus))
+            // a value handed into a field is the construction it was built
+            // as (`built_by`), counted there once
+            .filter(|(_, r)| r.built_by.is_none())
+            .map(|(k, _)| {
+                (k.origin, k.path.iter().map(|st| st.field.as_str()).collect::<Vec<_>>().join("."), k.replica)
+            })
+            .collect();
+        // the template an instance is built under may be built many times:
+        // a root constructed in a loop (or by a fn called in one), a
+        // template `fn main` builds in a loop
+        let templates = placement.templates();
+        // how many can be live at once: per template, the siblings within
+        // each alternative of a choice summed and the largest alternative
+        // taken (`per_occurrence`), the templates added
+        let holder = |_: &crate::placement::InstanceKey, r: &crate::placement::InstanceRow| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus) && r.built_by.is_none()
+        };
+        let live: u64 = templates.iter().map(|(t, _)| placement.per_occurrence(t, &holder)).sum();
+        let looped = placement.instances.iter().any(|(k, r)| {
+            r.realizes.as_ref().is_some_and(|d| d.lowered == s.serving_locus)
+                && r.built_by.is_none()
+                && templates.iter().any(|(t, b)| t.origin == k.origin && !matches!(b, crate::placement::Bound::Once))
+        });
+        // a locus built as the program runs builds what its defaults build,
+        // which the table does not expand: followed here
+        let dynamic = placement.dynamic.iter().any(|d| {
+            d.realizes.as_ref().is_some_and(|r| r.lowered == s.serving_locus)
+                || d.template.iter().any(|t| *t == s.serving_locus)
+        });
+        if live > 1 || dynamic || looped {
+            let how = if dynamic || looped {
+                "builds it as the program runs, so it may be built more than once".to_string()
+            } else {
+                let paths: Vec<String> = built
+                    .iter()
+                    .map(|(_, p, r)| (if p.is_empty() { "the entry".to_string() } else { p.clone() }, r))
+                    .map(|(p, r)| match r {
+                        Some(r) => format!("`{p}` (replica {r})"),
+                        None => format!("`{p}`"),
+                    })
+                    .collect();
+                format!("builds it {live} times ({})", paths.join(", "))
+            };
+            diags.push(Diag::ty(
+                s.span,
+                format!(
+                    "exposure `{name}` over `intra_process::Rpc` is held by `{}`, and the program {how}: an \
+                     exposure is found by its name, so its holder is built once; hold `{}` once, or serve the \
+                     surface from the main locus with an `as:` per instance",
+                    s.serving_locus, s.serving_locus
+                ),
+            ));
+        }
+    }
     let clients = client_sites(bundle);
     if clients.is_empty() {
         return diags;
