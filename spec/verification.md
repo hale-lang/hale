@@ -2775,8 +2775,14 @@ visible step starts at the abstract post-state of its predecessor,
 transported across any private steps by the very same projection.
 `PrivateService` keeps the notice and event sequence per attempt,
 checks equality of the concatenated traces and classifies the final
-state. No observation may be discarded solely because the state was
-unchanged. This result does not prove that a particular runtime
+state. Its `record` proof can annotate every visible row with the
+projected post-state of that transition, even on refusal or loss.
+For every such annotated concrete execution the `states` proof
+preserves all those observations together in one abstract execution.
+The state labels stay separate from the ordered events. No observation
+may be discarded solely because the state was unchanged.
+
+This result does not prove that a particular runtime
 identifies all attempts correctly, that a private write never aliases
 observed storage, or that a store committed merely because a request
 lost its acknowledgement.

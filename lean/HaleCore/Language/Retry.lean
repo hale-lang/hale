@@ -107,6 +107,13 @@ example : visible ([(some (.lost : Notice Nat), []), (none, []),
     (some .refused, [4]), (some (.answer 7), [1,2])] : List (_ × List Nat)) =
     [(.lost, []), (.refused, [4]), (.answer 7, [1,2])] := rfl
 
+-- Loss of the reply does not permit changing the observed state
+-- attached to that row, even when a later attempt would overwrite it.
+example : ¬ withState id (allowed put issued) 2 4 4 (.lost, 2) [2,4] := by
+  intro h
+  have bad : (2 : Nat) = 4 := h.2
+  contradiction
+
 example : ¬ Silent (id : Nat → Nat) (fun s (_ : Nat) t (events : List Nat) =>
     t = s + 1 ∧ events = []) := by
   intro h

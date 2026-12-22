@@ -552,8 +552,10 @@ require the author to name the journal in any claim.
 
 A backend applies `private_history_F` to an attempt simulation and
 evidence that every private step preserves the observed state, carries
-no notice and emits no selected events. The implementation must
-account for the concrete delivery and journal steps. Running the
+no notice and emits no selected events. The resulting `states` proof
+also preserves every observed intermediate post-state in that same
+history, including the state just after a lost acknowledgement.
+The implementation must account for the concrete delivery and journal steps. Running the
 example with an ignored return value exercises the application logic
 without proving physical delivery or durable storage.
 

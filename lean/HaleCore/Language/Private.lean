@@ -5,12 +5,12 @@ A lost reply is a client notice. The latter case is private only
 if the state observation and the entire selected trace are preserved. -/
 namespace HaleCore.Retry
 
-variable {S T I R E P : Type}
+variable {S T I R E P N : Type}
 
 abbrev Internal (T I E : Type) := T → I → T → List E → Prop
 
-def steps (run : Action T I R E) (inner : Internal T I E)
-    (s : T) (x : I) (t : T) (note : Option (Notice R)) (events : List E) : Prop :=
+def steps (run : T → I → T → N → List E → Prop) (inner : Internal T I E)
+    (s : T) (x : I) (t : T) (note : Option N) (events : List E) : Prop :=
   match note with
   | some n => run s x t n events
   | none => inner s x t events
@@ -26,14 +26,16 @@ theorem Silent.map {obs : T → S} {inner : Internal T I E}
   have q := quiet s x t events h
   exact ⟨congrArg f q.1, q.2⟩
 
-def visible (trail : List (Option (Notice R) × List E)) : List (Notice R × List E) :=
+def visible (trail : List (Option N × List E)) : List (N × List E) :=
   trail.filterMap fun entry => entry.1.map fun n => (n, entry.2)
 
 /-- A single abstract run, with a shared intermediate state at every
 join. Erasing internal steps preserves the concatenated ordered events
 as well as each visible notice and its own list of events. -/
-theorem Simulates.explain {obs : T → S} {run : Action T I R E} {spec : Action S I R E}
-    {inner : Internal T I E} (h : Simulates obs run spec) (quiet : Silent obs inner)
+private theorem liftPath {obs : T → S} {run : T → I → T → N → List E → Prop}
+    {spec : S → I → S → N → List E → Prop} {inner : Internal T I E}
+    (h : ∀ s x t n events, run s x t n events → spec (obs s) x (obs t) n events)
+    (quiet : Silent obs inner)
     {x : I} {s t trail} (path : History (steps run inner) x s trail t) :
     History spec x (obs s) (visible trail) (obs t) ∧
     (visible trail).flatMap Prod.snd = trail.flatMap Prod.snd := by
@@ -53,21 +55,61 @@ theorem Simulates.explain {obs : T → S} {run : Action T I R E} {spec : Action 
         simp [visible] at ordered
         simp [visible, List.filterMap_append, ordered]
 
-def PrivateService (obs : T → S) (run : Action T I R E) (inner : Internal T I E)
-    (step : S → I → S × R) (emit stopped : S → I → List E) : Prop :=
-  ∀ x s trail t, History (steps run inner) x s trail t →
+theorem Simulates.explain {obs : T → S} {run : Action T I R E} {spec : Action S I R E}
+    {inner : Internal T I E} (h : Simulates obs run spec) (quiet : Silent obs inner)
+    {x : I} {s t trail} (path : History (steps run inner) x s trail t) :
+    History spec x (obs s) (visible trail) (obs t) ∧
+    (visible trail).flatMap Prod.snd = trail.flatMap Prod.snd :=
+  liftPath h quiet path
+
+/-- Record the post-state even on loss and refusal. This is an
+observation of that transition, never a new application event. -/
+def withState (obs : T → S) (run : Action T I R E)
+    (s : T) (x : I) (t : T) (row : Notice R × S) (events : List E) : Prop :=
+  run s x t row.1 events ∧ row.2 = obs t
+
+/-- Recording states does not require a stronger runtime assumption.
+Each row uses the actual post-state of the same concrete path. -/
+theorem History.record {run : Action T I R E} {inner : Internal T I E}
+    {x : I} {s t trail} (path : History (steps run inner) x s trail t) (obs : T → S) :
+    ∃ log, History (steps (withState obs run) inner) x s log t ∧
+      log.map (fun e => (e.1.map Prod.fst, e.2)) = trail := by
+  induction path with
+  | start => exact ⟨[], .start, rfl⟩
+  | @next log t u n events _ call ih =>
+    obtain ⟨prior, earlier, same⟩ := ih
+    cases n with
+    | none =>
+      exact ⟨_, .next (r := none) (events := events) earlier call, by simp [same]⟩
+    | some n =>
+      exact ⟨_, .next (r := some (n, obs u)) (events := events) earlier ⟨call, rfl⟩,
+        by simp [same]⟩
+
+structure PrivateService (obs : T → S) (run : Action T I R E) (inner : Internal T I E)
+    (step : S → I → S × R) (emit stopped : S → I → List E) : Prop where
+  attempts : ∀ x s trail t, History (steps run inner) x s trail t →
     History (allowedWith step emit stopped) x (obs s) (visible trail) (obs t) ∧
     Classified step x (obs s) (visible trail) (obs t) ∧
     (visible trail).flatMap Prod.snd = trail.flatMap Prod.snd
+  record : ∀ x s trail t, History (steps run inner) x s trail t →
+    ∃ log, History (steps (withState obs run) inner) x s log t ∧
+      log.map (fun e => (e.1.map Prod.fst, e.2)) = trail
+  states : ∀ x s trail t, History (steps (withState obs run) inner) x s trail t →
+    History (withState id (allowedWith step emit stopped)) x (obs s) (visible trail) (obs t)
 
 theorem Simulates.privateService {obs : T → S} {run : Action T I R E}
     {inner : Internal T I E} {step : S → I → S × R} {emit stopped : S → I → List E}
     (h : Simulates obs run (allowedWith step emit stopped)) (quiet : Silent obs inner)
     (stable : ∀ s x, (step (step s x).1 x).1 = (step s x).1) :
     PrivateService obs run inner step emit stopped := by
-  intro x s trail t path
-  obtain ⟨execution, ordered⟩ := h.explain quiet path
-  exact ⟨execution, execution.classify stable, ordered⟩
+  constructor
+  · intro x s trail t path
+    obtain ⟨execution, ordered⟩ := h.explain quiet path
+    exact ⟨execution, execution.classify stable, ordered⟩
+  · exact fun _ _ _ _ path => path.record obs
+  · intro x s trail t path
+    refine (liftPath (spec := withState id (allowedWith step emit stopped)) ?_ quiet path).1
+    exact fun u i v n events call => ⟨h u i v n.1 events call.1, call.2⟩
 
 /-- A model of completed calls with possible acknowledgement loss.
 The private journal can be any type. Its contents never enter the
