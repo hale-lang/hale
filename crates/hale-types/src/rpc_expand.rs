@@ -3929,7 +3929,7 @@ pub(crate) fn main_mounts(
 // ---- the literals that build a serving locus (a construction site) ----
 
 /// Every expression of `e`, pre-order, `f` first on each.
-fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub(crate) fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     f(e);
     match e {
         Expr::Binary { left, right, .. } => {
