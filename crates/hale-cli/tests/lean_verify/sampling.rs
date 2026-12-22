@@ -194,7 +194,7 @@ fn negative_contributions_and_a_nonleading_running_total() {
 
 #[test]
 fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
-    let src = include_str!("../fixtures/spectrum/main.hl");
+    let src = include_str!("../fixtures/demand_thresholds/main.hl");
     let dir = scratch("sampled-thresholds");
     let m = emit(&dir, src, true, true);
     let row = &m["sampling"][0];
