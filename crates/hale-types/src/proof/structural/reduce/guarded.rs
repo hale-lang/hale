@@ -24,6 +24,9 @@ fn compare(
         let mut proof = C::Same;
         for (x, y) in a.iter().zip(b) {
             let (this, step) = compare(x, y, names, fuel)?;
+            if matches!(&step, C::Impossible) {
+                return Some((zero(), C::Impossible));
+            }
             ok = Term::If(
                 Condition::Compare(Compare::Eq, ok, one()).into(),
                 this.into(),
@@ -45,7 +48,6 @@ fn compare(
             continue;
         };
         spend(fuel, size(&test[0]) + size(&test[1])).ok()?;
-        let p = Condition::Compare(*op, word(&test[0], names)?, word(&test[1], names)?);
         let mut child = |v| {
             if left {
                 compare(v, other, names, fuel)
@@ -55,11 +57,20 @@ fn compare(
         };
         let (a, t) = child(yes)?;
         let (b, f) = child(no)?;
+        // When neither branch can match, the entire result contributes
+        // zero. A surrounding guard must still exclude this path.
+        if matches!((&t, &f), (C::Impossible, C::Impossible)) {
+            return Some((zero(), C::Impossible));
+        }
+        let p = Condition::Compare(*op, word(&test[0], names)?, word(&test[1], names)?);
         let branch = if left { C::Left } else { C::Right };
         return Some((
             Term::If(p.into(), a.into(), b.into()),
             branch(t.into(), f.into()),
         ));
+    }
+    if matches!(x, Construct(..) | Apply(..)) || matches!(y, Construct(..) | Apply(..)) {
+        return Some((zero(), C::Impossible));
     }
     spend(fuel, size(x) + size(y)).ok()?;
     if let (Some(a), Some(b)) = (word(x, names), word(y, names)) {

@@ -697,7 +697,7 @@ pub fn evaluate<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
-            if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
+            if let Some(result) = structural::try_refinement(table, m, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
             }
             let expected = value(label, reference)?;

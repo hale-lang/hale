@@ -53,11 +53,22 @@ pub struct Lemma {
     pub guarded: Vec<Guarded>,
 }
 
-/// A direct induction, or two independent inductions with the same
-/// intermediate function. Neither assumes the other's conclusion.
+/// One equality used at a particular application site. The slot
+/// following the public parameters is the hole in the context.
+#[derive(Debug)]
+pub struct Rewrite {
+    pub entry: usize,
+    pub reference: usize,
+    pub context: Value,
+    pub args: Vec<Value>,
+    pub proof: Derivation,
+}
+
+/// A structural proof and every auxiliary induction on which it depends.
 #[derive(Debug)]
 pub enum Derivation {
     Direct(Lemma),
+    Rewrite(Vec<Rewrite>),
     Prefixes(Vec<Prefix>),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
@@ -73,6 +84,7 @@ impl Derivation {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
+            Self::Rewrite(steps) => steps.iter().any(|s| s.proof.uses_bits()),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
         }
@@ -290,7 +302,61 @@ fn visit(
     Ok(())
 }
 
+// A declaration can suggest a useful intermediate equality without
+// having a verdict yet. Resolve both sides in this model and reprove
+// any selected pair independently, even for forward references.
+fn hints(
+    model: &ApplicationModel,
+    table: &hale_model::ClaimIrTable,
+    ir: &Program,
+) -> Vec<(usize, usize)> {
+    let mut pairs = vec![];
+    for row in &table.rows {
+        let hale_model::ClaimIr::Proof(goal) = &row.law else {
+            continue;
+        };
+        let hale_model::proof::Predicate::Refines(name) = &goal.predicate else {
+            continue;
+        };
+        let [g] = goal.groups.as_slice() else {
+            continue;
+        };
+        let Some(group) = g
+            .group
+            .filter(|_| crate::judgment::domain_is_judgable(table, g))
+        else {
+            continue;
+        };
+        let Some(&reference) = ir.symbols.get(name) else {
+            continue;
+        };
+        let Ok(members) = super::members(model, group) else {
+            continue;
+        };
+        for member in members {
+            let EntityRef::Function(id) = member else {
+                continue;
+            };
+            let decl = &model.entities.functions[id.index()];
+            if decl.kind != hale_model::FunctionKind::Free {
+                continue;
+            }
+            let Some(&entry) = ir.symbols.get(&decl.name) else {
+                continue;
+            };
+            if !pairs.contains(&(entry, reference)) {
+                pairs.push((entry, reference));
+                if pairs.len() >= 32 {
+                    return pairs;
+                }
+            }
+        }
+    }
+    pairs
+}
+
 pub(super) fn try_refinement<'a>(
+    table: &hale_model::ClaimIrTable,
     model: &'a ApplicationModel,
     group: GroupId,
     reference: FunctionId,
@@ -338,13 +404,15 @@ pub(super) fn try_refinement<'a>(
                 )));
             }
             visit(ir, f, &mut proof.order, &mut active)?;
-            let lemma =
-                reduce::discover(ir, f, spec, &mut proof.order).map_err(
-                    |why| match reduce::witness(ir, *family, f, spec) {
-                        Some(example) => Refusal::Violated(example),
-                        None => Missing(format!("`{}`: {why}", imp.name)),
-                    },
-                )?;
+            let lemma = reduce::discover(ir, f, spec, &mut proof.order)
+                .or_else(|why| {
+                    reduce::rewrite::search(ir, f, spec, &mut proof.order, &hints(model, table, ir))
+                        .ok_or(why)
+                })
+                .map_err(|why| match reduce::witness(ir, *family, f, spec) {
+                    Some(example) => Refusal::Violated(example),
+                    None => Missing(format!("`{}`: {why}", imp.name)),
+                })?;
             proof.entries.push((id, f, lemma));
         }
         proof.capacity = Capacity::discover(ir, spec);

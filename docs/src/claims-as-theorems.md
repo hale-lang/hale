@@ -372,18 +372,42 @@ check the second claim, the compiler discovers a step of eight cells.
 It proves every earlier ending and then the step with an arbitrary
 remaining tape.
 
+The payload theorem decodes the writer's literals at any bit offset.
+A second induction expands the resulting literal sequence independently
+of any prior history. The final claim follows the actual write through
+the three header bits, packing, reading, parsing and bounded expansion.
+It returns precisely the low bytes up to the capacity and the same
+terminal status as limiting the normalized input. Filling the last
+slot exactly succeeds. A nonempty suffix produces `Full`. The capacity
+theorem counts emitted bytes using the unsigned interpretation of the
+room word.
+
+The compiler uses other `refines` rows to suggest equations. Each
+candidate needs its own proof on all inputs in the current package.
+In particular neither a circular pair of declarations nor a verdict
+on another row can serve as a premise. The proof specializes an
+equation at the matched arguments and uses congruence at that one
+site. The kernel checks that the adjacent endpoints agree. Search tries
+up to 32 distinct pairs, 16 matching proof attempts and eight
+substitutions. It follows the first verified match and stops on a
+repeated expression. Search failure leaves the dependent claim open
+unless the compiler finds a concrete refutation.
+
 `tests/lean/verification/triples.hl` uses the same induction for a
 logger that sends three readings per packet. Each is five bits wide,
 and the idle value 31 fills missing slots. Omitting even one early
-ending makes the generated case split incomplete.
+ending makes the generated case split incomplete. A further observation
+prepends an arbitrary existing log. This uses the packet equation under
+the second argument of a different traversal.
 
 The shared parser has an execution projection. Changing it in both
 readers can preserve their agreement. The script checks the wire format
 separately against host zlib, including truncated prefixes and reserved
 symbols, on native and Wasm. It also asks zlib to decompress Hale's
-output for every possible padding length. Those tests cannot prove conformance to
-the standard. Multiple blocks, dynamic code trees, the zlib wrapper
-and trailing data after the marker are outside this example.
+output for every possible padding length. Those tests cannot prove
+conformance to the standard. This writer uses literals only. Multiple
+blocks, dynamic code trees, the zlib wrapper and trailing data after
+the marker are outside this example.
 
 ## Checking complete recursive results
 

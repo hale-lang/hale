@@ -23,17 +23,31 @@ fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
     Ok(())
 }
 
-fn decision(op: Compare, a: &Value, b: &Value) -> Option<bool> {
-    match (a, b) {
-        (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
-        _ if a == b => Some(op.holds(0, 0)),
-        _ => None,
-    }
+// Replaying an induction can use algebraic rewrites. Matching two
+// adjacent endpoints of Eq.trans permits only definitional reduction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reduction {
+    Induction,
+    Conversion,
 }
 
 fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
+    bind_with(Reduction::Induction, term, args, fuel)
+}
+
+impl Reduction {
+    fn decision(self, op: Compare, a: &Value, b: &Value) -> Option<bool> {
+        match (a, b) {
+            (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
+            _ if self == Self::Induction && a == b => Some(op.holds(0, 0)),
+            _ => None,
+        }
+    }
+}
+
+fn bind_with(mode: Reduction, term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
     spend(fuel, 1)?;
-    let mut sub = |x: &Value| bind(x, args, fuel);
+    let mut sub = |x: &Value| bind_with(mode, x, args, fuel);
     Ok(match term {
         Slot(i) => {
             let x = args.get(*i).ok_or("missing equation argument")?;
@@ -47,7 +61,7 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
             // as the phase is bound. Avoid copying the other arms.
             let x = sub(&test[0])?;
             let y = sub(&test[1])?;
-            match decision(*op, &x, &y) {
+            match mode.decision(*op, &x, &y) {
                 Some(true) => sub(yes)?,
                 Some(false) => sub(no)?,
                 None => Branch(*op, Box::new([x, y]), sub(yes)?.into(), sub(no)?.into()),
@@ -72,6 +86,9 @@ fn matches<'a>(pattern: &Value, term: &'a Value, args: &mut [Option<&'a Value>])
             }
         }
         (Lit(a), Lit(b)) => a == b,
+        (Construct(t, f, xs), Construct(u, g, ys)) if t == u && f == g => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, v)| matches(p, v, args))
+        }
         (Apply(f, xs), Apply(g, ys)) if f == g => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, v)| matches(p, v, args))
         }
@@ -116,11 +133,22 @@ fn reduce(
     depth: u8,
     fuel: &mut usize,
 ) -> Checked<Value> {
+    reduce_with(Reduction::Induction, ir, term, hyp, depth, fuel)
+}
+
+fn reduce_with(
+    mode: Reduction,
+    ir: &Program,
+    term: Value,
+    hyp: Option<&Hypothesis<'_>>,
+    depth: u8,
+    fuel: &mut usize,
+) -> Checked<Value> {
     let d = depth
         .checked_sub(1)
         .ok_or("equation reduction depth exceeded")?;
     spend(fuel, 1)?;
-    let mut sub = |x| reduce(ir, x, hyp, d, fuel);
+    let mut sub = |x| reduce_with(mode, ir, x, hyp, d, fuel);
     let (index, args) = match term {
         Apply(f, xs) => (f, xs.into_iter().map(sub).collect::<Checked<Vec<_>>>()?),
         Construct(t, i, xs) => {
@@ -133,7 +161,7 @@ fn reduce(
         Branch(op, test, yes, no) => {
             let [a, b] = *test;
             let (x, y) = (sub(a)?, sub(b)?);
-            if let Some(taken) = decision(op, &x, &y) {
+            if let Some(taken) = mode.decision(op, &x, &y) {
                 return sub(if taken { *yes } else { *no });
             }
             return Ok(Branch(
@@ -159,17 +187,20 @@ fn reduce(
                     Op::Shr => ((*a as u64) >> *b) as i64,
                 }));
             }
+            if mode == Reduction::Conversion {
+                return Ok(Binary(op, x.into(), y.into()));
+            }
             return combine(op, x, y, fuel);
         }
         x => return Ok(x),
     };
     let f = &ir.functions[index];
     let body = match f.equations.as_ref().map_err(|e| *e)? {
-        Equations::Return(body) => bind(body, &args, fuel)?,
+        Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
-            if matches!(args.first(), Some(Branch(..))) {
+            if mode == Reduction::Induction && matches!(args.first(), Some(Branch(..))) {
                 let mut tail = args.into_iter();
                 let Some(Branch(op, test, yes, no)) = tail.next() else {
                     unreachable!()
@@ -181,7 +212,8 @@ fn reduce(
                     left.push(arg.clone());
                     right.push(arg);
                 }
-                return reduce(
+                return reduce_with(
+                    mode,
                     ir,
                     Branch(
                         op,
@@ -207,8 +239,8 @@ fn reduce(
                             spend(fuel, size(v))?;
                             actual.push(v.clone());
                         }
-                        let rhs = bind(&h.lemma.right, &actual, fuel)?;
-                        return reduce(ir, rhs, hyp, d, fuel);
+                        let rhs = bind_with(mode, &h.lemma.right, &actual, fuel)?;
+                        return reduce_with(mode, ir, rhs, hyp, d, fuel);
                     }
                 }
                 return Ok(residual);
@@ -216,10 +248,10 @@ fn reduce(
             let arm = cases.get(*tag).ok_or("missing constructor equation")?;
             let mut slots = args.clone();
             slots.extend_from_slice(fields);
-            bind(arm, &slots, fuel)?
+            bind_with(mode, arm, &slots, fuel)?
         }
     };
-    reduce(ir, body, hyp, d, fuel)
+    reduce_with(mode, ir, body, hyp, d, fuel)
 }
 
 // A residual word equality in a constructor case can use the scalar
@@ -437,6 +469,7 @@ fn tuples(
 
 mod chain;
 mod prefix;
+pub(super) mod rewrite;
 
 pub(super) fn discover(
     ir: &Program,
@@ -481,7 +514,11 @@ fn equation(
         right: reference.clone(),
         params: public.clone(),
     };
-    if induct(ir, family, &mut direct, &mut fuel)? {
+    // Only a constructor equation can match an induction hypothesis
+    // on its recursive calls. A nonrecursive entry always unfolds.
+    // Avoid normalizing all its cases twice against the same budget.
+    let recursive = matches!(&direct.left, Apply(i, _) if matches!(ir.functions[*i].equations, Ok(Equations::Cases(_))));
+    if recursive && induct(ir, family, &mut direct, &mut fuel)? {
         return Ok(direct);
     }
     let normal = reduce(ir, call, None, 96, &mut fuel)?;
@@ -494,7 +531,7 @@ fn equation(
     };
     // Wrappers over a producer and a consumer must recur on the
     // composition. The recursive call need not mention the wrapper.
-    if (unfolded.left != direct.left || unfolded.right != direct.right)
+    if (!recursive || unfolded.left != direct.left || unfolded.right != direct.right)
         && induct(ir, family, &mut unfolded, &mut fuel)?
     {
         return Ok(unfolded);

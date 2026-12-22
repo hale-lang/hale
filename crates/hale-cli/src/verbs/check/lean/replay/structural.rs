@@ -279,6 +279,120 @@ fn induction(
     args
 }
 
+struct Replay<'a> {
+    program: &'a hale_model::proof::structural::Program,
+    stage: &'a str,
+    defs: &'a str,
+    guards: &'a str,
+}
+
+impl Replay<'_> {
+    fn evidence(
+        &self,
+        out: &mut String,
+        i: usize,
+        reference: usize,
+        derivation: &Derivation,
+        extra: &str,
+    ) -> String {
+        let f = &self.program.functions[i];
+        let Sort::Data(family) = f.inputs[0] else {
+            unreachable!()
+        };
+        let arity = f.inputs.len();
+        let stage = if arity > 1 { self.stage } else { "" };
+        let (defs, guards) = (self.defs, self.guards);
+        let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
+            induction(out, name, data, l, &stage, &defs, guards)
+        };
+        match derivation {
+            Derivation::Rewrite(steps) => {
+                let mut terms = vec![];
+                for (j, step) in steps.iter().enumerate() {
+                    // Fresh names for auxiliary inductions. All steps use
+                    // the same types and the same executable definitions.
+                    let ns = format!("Cut_{i}_{j}");
+                    writeln!(out, "namespace {ns}").unwrap();
+                    let (a, b) = (step.entry, step.reference);
+                    let evidence = self.evidence(out, a, b, &step.proof, "");
+                    let entry = &self.program.functions[a];
+                    let binders = entry
+                        .inputs
+                        .iter()
+                        .enumerate()
+                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                        .collect::<String>();
+                    let args = (0..entry.inputs.len())
+                        .map(|n| format!(" x{n}"))
+                        .collect::<String>();
+                    writeln!(
+                        out,
+                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+end {ns}"
+                    )
+                    .unwrap();
+                    let actual = step
+                        .args
+                        .iter()
+                        .map(|v| format!(" {}", term(v)))
+                        .collect::<String>();
+                    let context = term(&step.context);
+                    let ty = sort(entry.result);
+                    terms.push(format!(
+                        "(congrArg (fun x{arity} : {ty} => {context}) ({ns}.equality{actual}))"
+                    ));
+                }
+                let proof = terms
+                    .into_iter()
+                    .reduce(|l, r| format!("(Eq.trans {l} {r})"))
+                    .expect("nonempty chain");
+                format!("exact {proof}")
+            }
+
+            Derivation::Prefixes(cases) => {
+                prefixes(out, i, reference, family, cases, &defs, guards);
+                format!("exact induction_{i} x0")
+            }
+            Derivation::Direct(lemma) => {
+                let args = prove(out, &i.to_string(), family, lemma);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Precompose { producer, outer } => {
+                let Sort::Data(mid) = self.program.functions[*producer].result else {
+                    unreachable!()
+                };
+                let args = prove(out, &format!("input_{i}"), mid, outer);
+                format!(
+                    "simpa only [{defs}{extra}] using induction_input_{i} (f{producer} x0){args}"
+                )
+            }
+            Derivation::Compose(c) => {
+                let (h, k, m, a, b) = (
+                    c.consumer,
+                    c.reference_consumer,
+                    c.intermediate,
+                    c.producer,
+                    c.reference_producer,
+                );
+                let Sort::Data(mid) = self.program.functions[a].result else {
+                    unreachable!()
+                };
+                let outer = prove(out, &format!("outer_{i}"), mid, &c.outer);
+                let inner = prove(out, &format!("inner_{i}"), family, &c.inner);
+                let args = (1..arity).map(|j| format!(" x{j}")).collect::<String>();
+                format!(
+                    "have first : f{h} (f{a} x0){args} = f{k} (f{m} (f{a} x0)){args} := by
+    simpa only [{defs}] using induction_outer_{i} (f{a} x0){outer}
+  have second : f{m} (f{a} x0) = f{b} x0 := by
+    simpa only [{defs}] using induction_inner_{i} x0{inner}
+  exact first.trans (congrArg (fun z => f{k} z{args}) second)"
+                )
+            }
+        }
+    }
+}
+
 pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
@@ -435,7 +549,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             cases.push(format!("f{i}"));
         }
     }
-    let stage = if arity > 1 && !branches.is_empty() && !cases.is_empty() {
+    let stage = if !branches.is_empty() && !cases.is_empty() {
         format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
     } else {
         String::new()
@@ -451,7 +565,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
   rw [BitVec.and_assoc, BitVec.and_self]"
     )
     .unwrap();
-    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
+    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceToInt, Int.reduceLT, Int.reduceLE, Int.reduceGT, Int.reduceGE, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
     let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
     for (_, i, derivation) in &p.entries {
         let target = run(*i);
@@ -460,50 +574,13 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         } else {
             String::new()
         };
-        let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
-            induction(out, name, data, l, &stage, &defs, guards)
+        let replay = Replay {
+            program: p.program,
+            stage: &stage,
+            defs: &defs,
+            guards,
         };
-        let evidence = match derivation {
-            Derivation::Prefixes(cases) => {
-                prefixes(out, *i, reference, family, cases, &defs, guards);
-                format!("exact induction_{i} x0")
-            }
-            Derivation::Direct(lemma) => {
-                let args = prove(out, &i.to_string(), family, lemma);
-                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
-            }
-            Derivation::Precompose { producer, outer } => {
-                let Sort::Data(mid) = p.program.functions[*producer].result else {
-                    unreachable!()
-                };
-                let args = prove(out, &format!("input_{i}"), mid, outer);
-                format!(
-                    "simpa only [{defs}{extra}] using induction_input_{i} (f{producer} x0){args}"
-                )
-            }
-            Derivation::Compose(c) => {
-                let (h, k, m, a, b) = (
-                    c.consumer,
-                    c.reference_consumer,
-                    c.intermediate,
-                    c.producer,
-                    c.reference_producer,
-                );
-                let Sort::Data(mid) = p.program.functions[a].result else {
-                    unreachable!()
-                };
-                let outer = prove(out, &format!("outer_{i}"), mid, &c.outer);
-                let inner = prove(out, &format!("inner_{i}"), family, &c.inner);
-                let args = (1..arity).map(|j| format!(" x{j}")).collect::<String>();
-                format!(
-                    "have first : f{h} (f{a} x0){args} = f{k} (f{m} (f{a} x0)){args} := by
-    simpa only [{defs}] using induction_outer_{i} (f{a} x0){outer}
-  have second : f{m} (f{a} x0) = f{b} x0 := by
-    simpa only [{defs}] using induction_inner_{i} x0{inner}
-  exact first.trans (congrArg (fun z => f{k} z{args}) second)"
-                )
-            }
-        };
+        let evidence = replay.evidence(out, *i, reference, derivation, &extra);
         writeln!(
             out,
             "theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by

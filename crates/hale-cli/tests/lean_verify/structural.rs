@@ -248,7 +248,9 @@ fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
     let dir = scratch("triples");
     let src = fs::read_to_string(repo().join("tests/lean/verification/triples.hl")).unwrap();
     let proof = check(&dir, &src);
-    assert_eq!(proof.matches("theorem prefix_").count(), 4);
+    assert_eq!(proof.matches("theorem prefix_").count(), 8);
+    assert!(proof.contains("namespace Cut_"));
+    assert!(proof.contains("theorem c_1_projection"));
     assert!(proof.contains("termination_by structural x0"));
     if let Some(lake) = lake() {
         // Retain the individual prefix lemmas but forget the two-item
@@ -258,8 +260,8 @@ fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
             .filter(|l| l.contains("=> exact prefix_"))
             .nth(2)
             .unwrap();
-        fs::write(dir.join("Partial.lean"), proof.replace(arm, "")).unwrap();
-        let out = Command::new(lake)
+        fs::write(dir.join("Partial.lean"), proof.replacen(arm, "", 1)).unwrap();
+        let out = Command::new(&lake)
             .args(["env", "lean", "../Partial.lean"])
             .current_dir(dir.join("pkg"))
             .output()
@@ -267,6 +269,25 @@ fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
         let log = String::from_utf8_lossy(&out.stdout);
         assert!(
             !out.status.success() && log.to_lowercase().contains("missing cases"),
+            "{log}"
+        );
+        // Keep the packet proof, substitute the *new* readings in
+        // place of the earlier log. This has exactly the right type.
+        let site = proof
+            .lines()
+            .find(|l| l.contains("exact (congrArg (fun x2"))
+            .unwrap();
+        let wrong = site.replace(" x1 x2)", " x0 x2)");
+        assert_ne!(site, wrong);
+        fs::write(dir.join("Wrong.lean"), proof.replace(site, &wrong)).unwrap();
+        let out = Command::new(lake)
+            .args(["env", "lean", "../Wrong.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !out.status.success() && log.to_lowercase().contains("mismatch"),
             "{log}"
         );
     }
@@ -281,6 +302,18 @@ fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
         assert_ne!(src, bad);
         refuse(&dir, &bad, status, &[]);
     }
+    let swapped = src.replace("append(earlier, replay(xs))", "append(xs, replay(earlier))");
+    refuse(&dir, &swapped, "violated", &[0]);
+    // A later declaration can suggest a cut too. No theorem name
+    // from another namespace is in scope at the point of use.
+    let start = src.find("group logs =").unwrap();
+    let end = src.find("// A second logger").unwrap();
+    let claim = &src[start..end];
+    let reordered = src
+        .replace(claim, "")
+        .replace("fn number(", &format!("{claim}fn number("));
+    let forward = check(&dir, &reordered);
+    assert!(forward.contains("namespace Cut_"));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -294,7 +327,12 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert!(proof.contains("theorem c_0_capacity"));
     assert!(proof.contains("theorem c_1_projection"));
     assert!(proof.contains("theorem c_2_projection"));
-    assert_eq!(proof.matches("theorem prefix_").count(), 9);
+    assert_eq!(proof.matches("theorem prefix_").count(), 18);
+    assert_eq!(proof.matches("namespace Cut_").count(), 4);
+    for i in 3..=5 {
+        assert!(proof.contains(&format!("theorem c_{i}_projection")));
+    }
+    assert!(proof.contains("theorem c_5_capacity"));
     let inventory = || -> serde_json::Value {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
     };
@@ -334,7 +372,7 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     ] {
         let bad = source.replacen(from, to, 1);
         assert_ne!(source, bad);
-        refuse(&dir, &bad, verdict, &[1, 2]);
+        refuse(&dir, &bad, verdict, &[1, 2, 3, 4]);
         assert!(inventory().get("sequence_bounds").is_none());
     }
     for (a, b, verdict, kept) in [
@@ -342,20 +380,82 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             "p | ((x & 1) << 7)",
             "p | ((x & 1) << 6)",
             "violated",
-            vec![0],
+            vec![0, 3, 4],
         ),
         (
             "else { put(p, Octets { node: Item::End }) }",
             "else { Octets { node: Item::End } }",
             "violated",
-            vec![0, 1],
+            vec![0, 1, 3, 4],
         ),
-        ("(n + 1) & 7", "(n + 1) & 3", "uncertified", vec![0, 1]),
+        (
+            "(n + 1) & 7",
+            "(n + 1) & 3",
+            "uncertified",
+            vec![0, 1, 3, 4],
+        ),
     ] {
         let bad = source.replace(a, b);
         assert_ne!(bad, source);
         refuse(&dir, &bad, verdict, &kept);
         assert_eq!(inventory()["sequence_bounds"][0]["ordinal"], 0);
+    }
+    // A shared reader fault can preserve comparison. The round trip
+    // must recover actual octets through the header, code transitions,
+    // end marker, padding, physical writer and every output capacity.
+    for (from, to, status, kept) in [
+        (
+            "(b & 255) + 256",
+            "(b & 255) + 257",
+            "violated",
+            vec![0, 1, 2, 4],
+        ),
+        (
+            "bit(1, bit(1, bit(0, literals(xs))))",
+            "bit(1, bit(0, bit(0, literals(xs))))",
+            "violated",
+            vec![0, 1, 2, 3, 4],
+        ),
+        (
+            "decode(encode(xs), n)",
+            "decode(encode(xs), n + 1)",
+            "violated",
+            vec![0, 1, 2, 3, 4],
+        ),
+        (
+            "Action::Literal(b & 255, commands(t))",
+            "Action::Literal(b & 254, commands(t))",
+            "violated",
+            vec![0, 1, 2],
+        ),
+        (
+            "(p * 2 + x) < 192",
+            "(p * 2 + x) < 191",
+            "uncertified",
+            vec![0, 1, 2, 4],
+        ),
+        (
+            "seven(0, Tape { node: Bit::End })",
+            "seven(1, Tape { node: Bit::End })",
+            "violated",
+            vec![0, 1, 2, 4],
+        ),
+        (
+            "return expand(commands(xs), h)",
+            "return expand(commands(h), xs)",
+            "violated",
+            vec![0, 1, 2, 3],
+        ),
+        (
+            "padding: require refines(all octetReaders, padded);",
+            "padding: require refines(all octetReaders, unpacked);",
+            "uncertified",
+            vec![0, 1, 2, 3, 4],
+        ),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        assert_ne!(source, bad);
+        refuse(&dir, &bad, status, &kept);
     }
     // Equal readers with a shared missing decrement have no bound.
     let bad = source.replace("room - 1", "room");
