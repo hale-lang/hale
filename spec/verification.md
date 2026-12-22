@@ -2130,6 +2130,30 @@ the expected sum of squared errors is at most twice the exact error
 expectation plus 2 × d² × P. This statement does not require independent
 rounding errors. A nonzero fixed display tolerance need not vanish.
 
+For a chain of ordered comparisons, `c_N_sampling_i_visibility`
+checks the alternatives at every coordinate and draw in the support.
+The relation uses mathematical integers. It checks that every input
+expression, guard operand, candidate and fallback fits a signed word,
+including hidden alternatives. The first satisfied comparison wins.
+The conclusion relates this selection to the exact contribution used
+for the image. For `x < y` or `x ≤ y` the
+signed margin is `y - x`. A zero margin satisfies only the closed
+comparison. The manifest records how often
+the first candidate, a later candidate or the fallback wins. Separate
+counts report multiple satisfied comparisons and any zero margin.
+
+A numerical implementation can supply the scores and candidate values
+through `Visibility.Errors`. For each score, require exact agreement or
+absolute perturbation strictly below the magnitude of the margin. This
+forces exact agreement at tangencies. Selection is then identical. If
+each selected value is within η of the exact value and normalization
+and display add at most δ per pixel, `Certified.numerical` establishes
+the image bound above with d = η + δ. All samples and pixels must be
+present. The model imposes no particular mechanism for computing or
+rounding approximate scores. When that total tolerance tends to zero
+with more frames, `Certified.converges` preserves convergence of the
+expected sum of absolute errors over the entire image.
+
 For small finite spaces, discovery also proposes a reduced rational
 value for the sum of coordinate variances. With D possible draws and
 signed signal values x, each coordinate contributes
@@ -2149,7 +2173,10 @@ coordinates and possible draws by the sum of the expression sizes,
 rank, coordinate count and population size. A data-dependent loop,
 excess work or a moment outside the calculator's range leaves a
 symbolic error identity with the reason recorded. These limits
-restrict the calculator alone.
+apply to the optional variance and visibility checks. Integer overflow,
+an unsupported comparison or an absent ordered choice leaves visibility
+open with a reason in `sampling[].output.visibility`. The word-level
+proof and any independently checked variance remain available.
 
 The application model treats a random call as a request for one
 answer on its input tape and a print as a successful line event. The

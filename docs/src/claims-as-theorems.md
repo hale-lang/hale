@@ -281,6 +281,25 @@ to 67,296. With four draws per pixel, one frame has expected total
 squared error 16,824 in squared intensity units. Averaging F frames
 under the same draw assumptions divides this value by F.
 
+The compiler checks the projected geometry in `c_0_sampling_0_visibility`.
+All the coordinate calculations and squared distances for these rays
+fit in signed words. Of the 256 possible rays, 49 see the nearer sphere,
+61 see the other sphere and 146 miss both. The counts include 20 rays
+that hit both spheres and 16 tangent to at least one sphere. A tangent
+to a hidden sphere still counts. These are counts over all possible
+origins, independent of the random answers in any one run.
+
+For an approximate intersection test use the squared radius minus
+the squared distance as the score. Exact scores work everywhere. An
+approximate score must differ by strictly less than the absolute
+exact score, so a tangent must use an exact zero. This suffices to
+preserve which sphere is visible. A bound of η on selected intensity
+error and δ on the final normalized output error gives a per-pixel
+tolerance of η + δ. This relation requires successful observations at
+every step. When the combined tolerance tends to zero over successive
+frames, the expected total absolute error again tends to zero. A
+fixed display tolerance only provides a bound.
+
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
 prove `HaleIR.Sampling.Close` for its pixel observations. The theorem

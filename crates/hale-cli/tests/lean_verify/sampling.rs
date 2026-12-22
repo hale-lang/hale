@@ -115,6 +115,13 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(image["theorem"], "c_0_sampling_0_output");
     assert_eq!(image["axes"], serde_json::json!([8, 8]));
     assert_eq!(image["draws"], 4);
+    let visible = &image["visibility"];
+    assert_eq!(visible["theorem"], "c_0_sampling_0_visibility");
+    assert_eq!(visible["first"], 49);
+    assert_eq!(visible["later"], 61);
+    assert_eq!(visible["missed"], 146);
+    assert_eq!(visible["overlap"], 20);
+    assert_eq!(visible["boundary"], 16);
     assert_eq!(image["draws_from_zero_below"], 4);
     assert_eq!(image["variance"]["theorem"], "c_0_sampling_0_error");
     assert_eq!(image["variance"]["numerator"], 67296);
@@ -141,7 +148,22 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
         let shifted = proof.replace("toString (value p)", "toString (value p + 1)");
         let oversized = proof.replace("draws := 4\n", "draws := 41175768021673107\n");
         let smaller = proof.replace("(67296 : Rat)", "(67295 : Rat)");
-        for bad in [wrong_input, correlated, shifted, oversized, smaller] {
+        // The census checks hidden alternatives and the treatment of
+        // tangent rays independently of the radiance range.
+        let wrong_overlap = proof.replace("⟨49,61,146,20,16⟩", "⟨49,61,146,19,16⟩");
+        let strict = proof.replace(
+            "if closed then decide (0 ≤ score)",
+            "if closed then decide (0 < score)",
+        );
+        for bad in [
+            wrong_input,
+            correlated,
+            shifted,
+            oversized,
+            smaller,
+            wrong_overlap,
+            strict,
+        ] {
             assert_ne!(bad, proof);
             fs::write(dir.join("Changed.lean"), bad).unwrap();
             let output = Command::new(&lake)
@@ -205,13 +227,49 @@ fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
     assert_eq!(row["output"]["draws_from_zero_below"], 7);
     assert_eq!(row["output"]["variance"]["numerator"], 256);
     assert_eq!(row["output"]["variance"]["denominator"], 7);
+    let visible = &row["output"]["visibility"];
+    assert_eq!(visible["theorem"], "c_1_sampling_1_visibility");
+    assert_eq!(visible["first"], 12);
+    assert_eq!(visible["later"], 0);
+    assert_eq!(visible["missed"], 9);
+    assert_eq!(visible["overlap"], 0);
+    assert_eq!(visible["boundary"], 3);
     assert_eq!(row["output"]["prefix_lines"], serde_json::json!([]));
+    replay(&dir);
+    // Signed overflow in a score input prevents the mathematical
+    // interpretation. The wrapping signal and image law still hold.
+    let overflow = src.replace("demand - 1", "demand + 9223372036854775807");
+    assert_ne!(overflow, src);
+    let m = emit(&dir, &overflow, true, true);
+    let image = &m["sampling"][0]["output"];
+    assert_eq!(
+        image["visibility"],
+        serde_json::json!({"status":"open", "reason":"integer_overflow"})
+    );
+    assert_eq!(image["variance"]["status"], "checked");
+    replay(&dir);
+    // Equality is a different comparison. It does not get a margin
+    // proof by treating a zero signed score as a closed inequality.
+    let equality = src
+        .replace("level > demand", "level != demand")
+        .replace("demand >= level", "demand == level");
+    let m = emit(&dir, &equality, true, true);
+    let image = &m["sampling"][0]["output"];
+    assert_eq!(
+        image["visibility"],
+        serde_json::json!({"status":"open", "reason":"unsupported_comparison"})
+    );
+    assert_eq!(image["variance"]["status"], "checked");
     replay(&dir);
     // A symbolic error identity does not require enumerating a large
     // domain to compute its value.
     let wide = src.replace("next_int(7)", "next_int(1000000)");
     let m = emit(&dir, &wide, true, true);
     assert_eq!(m["sampling"][0]["output"]["variance"]["status"], "symbolic");
+    assert_eq!(
+        m["sampling"][0]["output"]["visibility"]["reason"],
+        "finite_evaluation_budget"
+    );
     assert_eq!(
         m["sampling"][0]["output"]["theorem"],
         "c_1_sampling_1_output"
