@@ -411,6 +411,11 @@ fn refinement_references_cannot_be_supplied_by_an_importer() {
         let m = manifest(&dir);
         let open = m["not_emitted"].as_array().unwrap();
         assert_eq!(open.len(), 3, "{m}");
+        for (row, name) in open.iter().zip(["twice", "next_balance", "doubled_law"]) {
+            let report = &row["proof"];
+            assert!(!report.to_string().contains("__unbound$"), "{report}");
+            assert!(report["obligation"].as_str().unwrap().ends_with(name), "{report}");
+        }
         assert!(
             open.iter().all(|row| row["verdict"] == "uncertified"),
             "{m}"

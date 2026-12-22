@@ -45,6 +45,7 @@ impl Refusal {
             .unwrap_or_else(|| {
                 let mut s = law.to_owned();
                 if let Some(x) = arg {
+                    let x = hale_syntax::ast::unbound_group_name(x).unwrap_or(x);
                     s.push_str(&format!(" {x}"));
                 }
                 if let Some(n) = bound {
