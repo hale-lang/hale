@@ -86,13 +86,22 @@ hypotheses intact. `Nat.add_comm` stays in `expressions.jsonl` with an
 unsupported status in the report. A wrapping machine word cannot represent
 every natural number.
 
-The first command checks each translation against the compiled module.
-The second repeats extraction and compares the generated files. The third
-asks the ordinary Hale verifier to discover proofs. A correctly translated
-statement can still be open in Hale. For example, on the pinned toolchain
-`Int64.sub_le` translates with both premises but can exceed the verifier's
-arithmetic budget. Use the dependency audit separately to check what the
-source proof relies on.
+Find each translated row's `locus` and `method` in the same report.
+The method forwards its arguments to the public export or evaluates
+one instance of the predicate. The owning constitution states the
+quantified claim. Evaluating one instance cannot establish it for all
+inputs.
+
+The first command checks correspondence with the compiled module and
+records the ordinary verifier's separate `independent_proof` verdict
+for each translated claim. The second repeats extraction and compares
+the generated files. Regenerate older directories before comparing
+across compiler versions. The third checks the emitted proof package.
+A claim can pass correspondence and remain `uncertified`. Read the
+producer's `diagnostic`, when present, to distinguish unsupported
+reasoning from an exhausted budget. A `violated` verdict indicates a
+counterexample. An unsupported translation instead has a `failure_stage`
+and no claim. Audit dependencies separately to inspect the source proof.
 
 For the coverage denominator, run
 `python3 ../../scripts/lean-translation-coverage.py --hale ../../target/release/hale`
@@ -100,6 +109,35 @@ from `lean/HaleCore` after a release build. The script selects explicitly
 named `Int64` definitions and theorems in the installed toolchain's
 `Init/Data/SInt` sources and checks the returned inventory against the
 selection. It reports translation, independently of proof search.
+
+### Representing Lean expressions as Hale data
+
+To inspect a theorem even when there is no executable representation,
+run the following from a trusted, built Lake checkout.
+
+```sh
+hale ingest-lean --kernel --module Init Fin.ext List.rotateLeft Nat.rec -o terms
+hale ingest-lean --check-kernel terms --module Init Fin.ext List.rotateLeft Nat.rec
+hale verify terms/main.hl
+```
+
+Read each method in `terms/main.hl` as a finite graph. Its record
+contains the declaration type, any transparent definition value and
+recursor rules. `ExprId` identifies shared syntax. `ContextId` follows
+lexical scope. `UseId` identifies one expression in one context.
+For example, the same de Bruijn index zero can name an argument or a
+proof in different contexts. An application's children keep the
+function and argument in that order, including implicit arguments.
+Its inferred type includes the substitution of the argument into
+the result type.
+
+`terms/coverage.json` maps each declaration to its record and owning
+theory. An external reference names a declaration outside the selection.
+Request it as a root to inspect it too. If Lean cannot annotate a term,
+the raw graph remains available with a `kernel_error` and status
+`syntax`. Replay regenerates the source and compares all four files.
+The verification command checks the structural claims. It cannot
+establish any of the propositions represented by those records.
 
 ## Auditing proof dependencies
 
@@ -186,6 +224,36 @@ was faithful.
 A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
+
+### Measuring a project's declaration cone
+
+From the same trusted, built Lake checkout, set `HALE` to the Hale
+checkout and use the directory containing the project's Lean modules
+as `--src`. Install `ijson==3.4.0.post0` in a Python environment for
+streaming the audit. Use fresh output directories.
+
+```sh
+hale ingest-lean --module Example Example.headline -o seed
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --output report.json
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --replay --output repeat.json
+cmp report.json repeat.json
+```
+
+Keep the project and toolchain pinned across both commands. The script
+selects reachable definitions and theorems by module path, including
+private names. It invokes `--translate` on sorted batches. Replay calls
+`--check-translation` on each batch. The audit still trusts its input dump.
+
+Read `narrow_waists` as a graph measurement. Each count excludes the
+named theorem and counts other project declarations that lose every
+path from the root if that theorem is removed. Both edge kinds count,
+including paths that leave the project and later return.
+A theorem may have many direct users yet cut off very little.
+`ranked_first_blockers` counts the first refusal for each selected root.
+Removing that obstacle can expose others. Only translated claims enter
+`independent_proof`. These counts describe the verifier's judgments.
+Use `hale verify` with `--check-lean` for a kernel check of the emitted
+proofs.
 
 ## Understanding an open proof
 

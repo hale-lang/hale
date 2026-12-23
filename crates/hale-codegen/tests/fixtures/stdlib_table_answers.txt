@@ -394,6 +394,8 @@ ns std::io::fs open_prefixes=[]
   extension syscall
   file_exists syscall|block
   file_size syscall|block
+  is_dir syscall|block
+  is_file syscall|block
   list_dir_at syscall|block
   list_dir_count syscall|block
   mkdir syscall|block
@@ -1201,6 +1203,8 @@ std::io::fs::__write_private | lookup=io::fs@3 | locus=false | effects=syscall|b
 std::io::fs::extension | lookup=io::fs@3 | locus=false | effects=syscall | sig=(Str) -> Str | ret_ty=String | or=- | parks=false | holds=false | unknown=- | suggest=extension
 std::io::fs::file_exists | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bool | ret_ty=Bool | or=- | parks=true | holds=true | unknown=- | suggest=file_exists
 std::io::fs::file_size | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=file_size
+std::io::fs::is_dir | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bool | ret_ty=Bool | or=- | parks=true | holds=true | unknown=- | suggest=is_dir
+std::io::fs::is_file | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bool | ret_ty=Bool | or=- | parks=true | holds=true | unknown=- | suggest=is_file
 std::io::fs::list_dir_at | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Int) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=true | holds=true | unknown=- | suggest=list_dir_at
 std::io::fs::list_dir_count | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=list_dir_count
 std::io::fs::mkdir | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=mkdir
