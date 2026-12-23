@@ -247,6 +247,48 @@ fn a_recursive_reference_in_its_own_group_preserves_the_actual_print() {
 }
 
 #[test]
+fn product_reference_in_its_own_group_survives_dependency_audit() {
+    let dir = scratch("product-reflexive");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/product_command.hl")).unwrap();
+    let proof = replay(&dir, &source, "some 8");
+    assert!(proof.contains("def entry"));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "graph",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn signed_self_comparisons_replay_inside_the_induction() {
+    let dir = scratch("self-guard");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl")).unwrap();
+    let arm = "ExprNode::Num(n) -> ";
+    let guarded = source.replacen(
+        &format!("{arm}n,"),
+        &format!("{arm}if n < n {{ 0 }} else {{ n }},"),
+        1,
+    );
+    assert_ne!(source, guarded);
+    let proof = replay(&dir, &guarded, "some 17");
+    assert!(proof.contains("Int.lt_irrefl"));
+    let bad = guarded.replace("n < n", "n <= n");
+    super::refuse(&dir, &bad, "violated", &[]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn only_equations_covering_the_entry_can_replay_a_distinct_fold() {
     let dir = scratch("structural-fold-command");
     let source =
