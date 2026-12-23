@@ -1,0 +1,25 @@
+fn correction(sensor: Int, center: Int) -> Int {
+    if sensor > center { return 3; }
+    return -2;
+}
+
+fn accumulate(pivot: Int, total: Int, reading: Int) -> Int {
+    return correction(reading, pivot) + total;
+}
+
+fn reference(p: Int, a: Int, r: Int) -> Int {
+    if r <= p { return a - 2; }
+    return a + 3;
+}
+
+group corrections = { correction };
+group updates = { accumulate };
+claims {
+    range_check: require ensures(all corrections, result <= 3 && result >= -2);
+    accumulation: require refines(all updates, reference);
+}
+
+fn main() {
+    let total = accumulate(4, 0, 5);
+    println(accumulate(4, total, 4));
+}
