@@ -243,6 +243,11 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 proofs.push(proof);
                 continue;
             }
+            Evidence::Index(candidate) => {
+                goals.push(candidate.proposition.clone());
+                proofs.push(candidate.proof.clone());
+                continue;
+            }
             Evidence::Position(p) => {
                 let member = first + rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);

@@ -5,6 +5,7 @@ use hale_model::proof::index::{Binder, Expr, Proposition, Statement};
 use linear::Row;
 
 mod linear;
+mod witness;
 pub mod word;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +64,7 @@ struct Context {
     ext: bool,
     nodes: usize,
     meter: Meter,
+    witnesses: Option<witness::Pool>,
 }
 
 impl Context {
@@ -131,7 +133,11 @@ impl Context {
                 )
             }
         };
-        Ok(Value { lean, sort, value })
+        let result = Value { lean, sort, value };
+        if let Some(pool) = &mut self.witnesses {
+            pool.observe(e, &result);
+        }
+        Ok(result)
     }
 
     fn natural(&mut self, e: &Expr) -> Result<Value, Error> {
@@ -176,6 +182,9 @@ impl Context {
         use Proposition::*;
         self.node()?;
         match p {
+            ExistsNat(_) => Err(Error::Invalid(
+                "only leading existential goals are supported",
+            )),
             Not(p) => Ok(format!("(¬ {})", self.proposition(p, !positive)?)),
             Eq(x, y) => {
                 let a = self.expression(x)?;
@@ -220,17 +229,32 @@ const PARITY: &str = "  have parity (n : Nat) : (∃ k : Nat, n = 2*k+1) ↔ n%2
     · intro h; exact ⟨n/2,by omega⟩\n";
 
 /// Attempt a proof by contradiction in each branch of integer linear
-/// arithmetic. Replay works on the original dependent proposition.
+/// arithmetic. Leading existential goals use scoped natural witnesses,
+/// including pairwise sums, under the same shared arithmetic budget.
+/// Replay works on the original dependent proposition.
 pub fn discover(s: &Statement) -> Result<Candidate, Error> {
+    let first = s
+        .binders
+        .iter()
+        .filter(|b| !matches!(b, Binder::Assume(_)))
+        .count();
     let mut c = Context {
-        variables: s
-            .binders
-            .iter()
-            .filter(|b| !matches!(b, Binder::Assume(_)))
-            .count(),
+        variables: first,
         branches: vec![vec![]],
         ..Context::default()
     };
+    // Reserve the existential columns before any auxiliary variables are
+    // allocated. They are not in scope until after the last hypothesis.
+    let mut body = &s.conclusion;
+    while let Proposition::ExistsNat(p) = body {
+        c.node()?;
+        c.variables += 1;
+        body = p;
+    }
+    let count = c.variables - first;
+    if count > 0 {
+        c.witnesses = Some(witness::Pool::new(first));
+    }
     let mut proposition = String::new();
     for b in &s.binders {
         c.node()?;
@@ -258,15 +282,27 @@ pub fn discover(s: &Statement) -> Result<Candidate, Error> {
             }
         };
         c.require(Row::argument(i))?;
+        if let Some(pool) = &mut c.witnesses {
+            pool.argument(i, sort);
+        }
         c.data.push(sort);
     }
-    proposition.push_str(&c.proposition(&s.conclusion, false)?);
-    for branch in c.branches {
-        linear::contradiction(branch, c.variables, &mut c.meter)?;
+    for i in first..first + count {
+        proposition.push_str(&format!("(∃ x{i} : Nat, "));
+        c.data.push(Sort::Nat);
     }
+    proposition.push_str(&c.proposition(body, false)?);
+    proposition.push_str(&")".repeat(count));
     let mut proof = String::from("by\n");
-    if !s.binders.is_empty() {
-        proof.push_str("  intros\n");
+    if let Some(pool) = c.witnesses.take() {
+        proof.push_str(&pool.prove(s, count, &c.branches, c.variables, &mut c.meter)?);
+    } else {
+        for branch in c.branches {
+            linear::contradiction(branch, c.variables, &mut c.meter)?;
+        }
+        if !s.binders.is_empty() {
+            proof.push_str("  intros\n");
+        }
     }
     let mut rules = Vec::new();
     if c.ext {

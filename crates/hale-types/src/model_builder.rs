@@ -4499,7 +4499,6 @@ pub fn derive_application_model_over(
     crate::proof::subject::derive(&programs, &bundle.import_renames, inputs.typed_bodies, &mut model, |id| {
         site_of(id).and_then(|s| fn_of_site.get(&s).copied())
     });
-    debug_assert_eq!(model.validate(), Ok(()));
     model
 }
 

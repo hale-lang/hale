@@ -20,56 +20,104 @@ const CALLS: [&str; 4] = [
 ];
 const PANIC: &str = "lotus_root_panic";
 
-/// Signed state that sits in records behind the receiver's pointers.
+/// Signed state with a field in a record behind one of the receiver's
+/// pointers. The receiver's own signed words can sit beside it. A
+/// child locus's field has a dotted name as well, so this is also true
+/// of a locus with a child, which `cells` refuses.
 pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
 }
 
-/// The record word of each signed field: the offset of the receiver's
-/// pointer to the record, and the offset of the word in the record. A
+/// Where a signed field is: a word of the receiver itself, or a word
+/// of a record behind one of the receiver's pointers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Cell {
+    Direct(usize),
+    Behind(usize, usize),
+}
+
+impl Cell {
+    fn lean(self) -> String {
+        match self {
+            Cell::Direct(o) => format!(".direct {o}"),
+            Cell::Behind(p, i) => format!(".behind {p} {i}"),
+        }
+    }
+
+    fn json(self) -> serde_json::Value {
+        match self {
+            Cell::Direct(o) => json!([o]),
+            Cell::Behind(p, i) => json!([p, i]),
+        }
+    }
+}
+
+/// The word of each signed field. A field of the receiver is one of
+/// its own words. A field of a record is the offset of the receiver's
+/// pointer to the record and the offset of the word in the record: a
 /// record is a flat row of `Int` fields in declaration order and the
-/// receiver holds one pointer to it, after its header word. The linked
-/// methods are checked against these offsets, so a method that keeps
-/// its records anywhere else is refused there.
+/// receiver holds one pointer to it. The receiver's words follow its
+/// header word in its physical order. The linked methods are checked
+/// against these offsets, so a method that keeps its state anywhere
+/// else is refused there.
+///
+/// A child locus is not a record. Its words follow its own header, its
+/// methods are reached by dispatch, and nothing here says where either
+/// is. A locus whose signed state includes a child's is refused before
+/// any offset is assigned: a method that leaves a mistaken word alone
+/// would otherwise pass against it.
 pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
-) -> Result<Vec<(usize, usize)>, String> {
+) -> Result<Vec<Cell>, String> {
+    if machine.composed {
+        return Err("child receiver offsets require a linked storage proof".into());
+    }
     let layout = model
         .analyses
         .proof_bodies
         .layouts
         .get(name)
         .ok_or("missing receiver layout")?;
-    let mut rows = vec![];
-    for field in &machine.fields {
-        let (row, _) = field.split_once('.').ok_or_else(|| {
-            format!("`{name}` mixes scalar and record state, which has no linked proof yet")
-        })?;
-        rows.push(row);
-    }
-    let pointer = |row: &str| -> Result<usize, String> {
+    // The record each dotted field is in.
+    let rows = machine
+        .fields
+        .iter()
+        .map(|f| f.split_once('.').map(|(row, _)| row))
+        .collect::<Vec<_>>();
+    // The receiver's word for a parameter: a signed word of its own, or
+    // its pointer to a record.
+    let slot = |param: &str| -> Result<usize, String> {
         let mut cursor = 8usize;
         for (key, size) in layout {
             let n = match size {
                 Some(n) => *n as usize,
-                None if rows.contains(&key.as_str()) => 8,
-                None => return Err(format!("unsupported storage before {name}.{row}")),
+                None if rows.contains(&Some(key.as_str())) => 8,
+                None => return Err(format!("unsupported storage before {name}.{param}")),
             };
             cursor = cursor.next_multiple_of(n);
-            if key == row {
+            if key == param {
+                if n != 8 {
+                    return Err(format!("{name}.{param} is not a whole word"));
+                }
                 return Ok(cursor);
             }
             cursor += n;
         }
-        Err(format!("missing receiver field {name}.{row}"))
+        Err(format!("missing receiver field {name}.{param}"))
     };
-    rows.iter()
+    machine
+        .fields
+        .iter()
+        .zip(&rows)
         .enumerate()
-        .map(|(i, row)| {
-            let inner = rows[..i].iter().filter(|r| r == &row).count();
-            Ok((pointer(row)?, 8 * inner))
+        .map(|(i, (field, row))| match row {
+            Some(row) => {
+                let inner = rows[..i].iter().filter(|r| *r == &Some(*row)).count();
+                Ok(Cell::Behind(slot(row)?, 8 * inner))
+            }
+            None => Ok(Cell::Direct(slot(field)?)),
         })
         .collect()
 }
@@ -83,11 +131,13 @@ pub(super) fn emit(
     entries: &mut Vec<serde_json::Value>,
     l: usize,
     s: &StateMachine,
-    cells: &[(usize, usize)],
+    cells: &[Cell],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
     // The decoder, the register the receiver arrives in, the stack
-    // pointer's number and the registers the arguments arrive in.
+    // pointer's number and the registers the arguments arrive in. Both
+    // targets have eight-byte pointers, which is the `.eight` below. The
+    // proof itself also takes four-byte ones.
     let (decode, receiver, stack, registers): (&str, u32, u32, &[u32]) =
         match (target.arch, target.os) {
             (TargetArch::X86_64, TargetOs::Linux) => ("decodeSysV", 7, 4, &[6, 2, 1, 8, 9]),
@@ -118,14 +168,12 @@ pub(super) fn emit(
         }
     }
     let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
-    let scope = cells
-        .iter()
-        .map(|(p, i)| format!("⟨{p}, {i}⟩"))
-        .collect::<Vec<_>>();
+    let scope = cells.iter().map(|c| c.lean()).collect::<Vec<_>>();
+    let places = cells.iter().map(|c| c.json()).collect::<Vec<_>>();
     writeln!(
         text,
         "
-/-- The record words of `{name}`'s state, in field order. -/
+/-- The words of `{name}`'s state, in field order. -/
 def scope_l{l} : List HaleTrace.Cell := {}",
         lean_list(&scope)
     )
@@ -161,7 +209,7 @@ def scope_l{l} : List HaleTrace.Cell := {}",
 def method_{k} : List Nat := {}
 def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ method_{k}
 def code_{k} : Option (List HaleTrace.Pos) :=
-  HaleTrace.program {receiver} {calls} scope_l{l} {regs} tree_{k}
+  HaleTrace.program .eight {receiver} {calls} scope_l{l} {regs} tree_{k}
 
 /-- The projected transition of `{symbol}`: the state words after it,
     from the state words at entry followed by the arguments. It comes
@@ -187,14 +235,14 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
     receiver's pointers to them share no byte, and the called routines
     leave them unchanged. The statement names no instruction. -/
 theorem commit_{k} :
-    HaleTrace.Realizes {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+    HaleTrace.Realizes .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
   HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}
 
 /-- The same transition given the allocation map and a bound on the
     bytes that may change during each call. -/
 theorem owned_{k} :
-    HaleTrace.Owned {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
-  HaleTrace.Realizes.owned commit_{k}",
+    HaleTrace.Owned .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+  HaleTrace.Realizes.owned commit_{k} (by decide)",
             lean_list(w.bytes),
             w.address,
         )
@@ -202,7 +250,7 @@ theorem owned_{k} :
         targets.insert(PANIC.to_owned(), panic);
         entries.push(json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
-            "fields":s.fields,"cells":cells,"registers":&registers[..arity],
+            "fields":s.fields,"cells":places,"pointer_bytes":8,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
             "ownership":format!("owned_{k}"),
