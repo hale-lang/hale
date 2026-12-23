@@ -45,8 +45,19 @@ fn check_term_bounds(t: &Term, n: usize) -> Result<(), ReplayError> {
         Term::Arg(i) => (*i < n)
             .then_some(())
             .ok_or_else(|| err(format!("out-of-scope input x{i} (arity {n})"))),
-        Term::Neg(x) => check_term_bounds(x, n),
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+        Term::Neg(x) | Term::BitNot(x) => check_term_bounds(x, n),
+        Term::Shl(x, k) | Term::Shr(x, k) => {
+            if *k >= 64 {
+                return Err(err(format!("out-of-range shift {k}")));
+            }
+            check_term_bounds(x, n)
+        }
+        Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y)
+        | Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y) => {
             check_term_bounds(x, n)?;
             check_term_bounds(y, n)
         }
@@ -122,7 +133,14 @@ fn eval_term_over_atoms(
             let r = eval_term_over_atoms(y, atoms, fuel)?;
             p = poly_mul(fuel, &l, &r).ok_or_else(|| err("replay poly_mul exceeded limit"))?;
         }
-        Term::If(..) | Term::Repeat(..) => {
+        Term::If(..)
+        | Term::Repeat(..)
+        | Term::BitNot(..)
+        | Term::Shl(..)
+        | Term::Shr(..)
+        | Term::BitAnd(..)
+        | Term::BitOr(..)
+        | Term::BitXor(..) => {
             if let Some(pos) = atoms.iter().position(|a| a == &RingAtom::Opaque(t.clone())) {
                 p.insert(vec![pos], 1);
             } else {
@@ -1034,10 +1052,16 @@ pub(crate) fn select_branch(t: &Term, guard: &Condition<usize>, yes: bool) -> Te
         }
         Term::Repeat(n, x, start) => Term::Repeat(sub(n), sub(x), sub(start)),
         Term::Neg(x) => Term::Neg(sub(x)),
+        Term::BitNot(x) => Term::BitNot(sub(x)),
+        Term::Shl(x, k) => Term::Shl(sub(x), *k),
+        Term::Shr(x, k) => Term::Shr(sub(x), *k),
+        Term::BitAnd(x, y) => Term::BitAnd(sub(x), sub(y)),
+        Term::BitOr(x, y) => Term::BitOr(sub(x), sub(y)),
+        Term::BitXor(x, y) => Term::BitXor(sub(x), sub(y)),
         Term::Add(x, y) => Term::Add(sub(x), sub(y)),
         Term::Sub(x, y) => Term::Sub(sub(x), sub(y)),
         Term::Mul(x, y) => Term::Mul(sub(x), sub(y)),
-        _ => t.clone(),
+        Term::Lit(_) | Term::Arg(_) => t.clone(),
     }
 }
 
@@ -1086,8 +1110,15 @@ pub(crate) fn collect_erased_repeats_in_cond(
     ) -> Result<(), ReplayError> {
         match t {
             Term::Lit(_) | Term::Arg(_) => Ok(()),
-            Term::Neg(x) => walk_term(x, guard, domains, result_domain, c_spec, out),
-            Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+            Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => {
+                walk_term(x, guard, domains, result_domain, c_spec, out)
+            }
+            Term::Add(x, y)
+            | Term::Sub(x, y)
+            | Term::Mul(x, y)
+            | Term::BitAnd(x, y)
+            | Term::BitOr(x, y)
+            | Term::BitXor(x, y) => {
                 walk_term(x, guard, domains, result_domain, c_spec, out)?;
                 walk_term(y, guard, domains, result_domain, c_spec, out)
             }

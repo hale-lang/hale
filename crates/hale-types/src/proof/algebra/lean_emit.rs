@@ -18,6 +18,12 @@ pub fn render_word(t: &Term) -> String {
         Term::Arg(i) => format!("x{i}"),
         Term::Lit(k) => format!("({k} : BitVec 64)"),
         Term::Neg(x) => format!("(-{})", render_word(x)),
+        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))", render_word(x)),
+        Term::Shl(x, k) => format!("({} <<< ({k} : Nat))", render_word(x)),
+        Term::Shr(x, k) => format!("({} >>> ({k} : Nat))", render_word(x)),
+        Term::BitAnd(x, y) => format!("({} &&& {})", render_word(x), render_word(y)),
+        Term::BitOr(x, y) => format!("({} ||| {})", render_word(x), render_word(y)),
+        Term::BitXor(x, y) => format!("({} ^^^ {})", render_word(x), render_word(y)),
         Term::Add(x, y) => format!("({} + {})", render_word(x), render_word(y)),
         Term::Sub(x, y) => format!("({} - {})", render_word(x), render_word(y)),
         Term::Mul(x, y) => format!("({} * {})", render_word(x), render_word(y)),
@@ -93,7 +99,14 @@ fn render_ring_expr(t: &Term, atoms: &[RingAtom]) -> Result<String, ReplayError>
             render_ring_expr(x, atoms)?,
             render_ring_expr(y, atoms)?
         ),
-        Term::If(..) | Term::Repeat(..) => {
+        Term::If(..)
+        | Term::Repeat(..)
+        | Term::BitNot(..)
+        | Term::Shl(..)
+        | Term::Shr(..)
+        | Term::BitAnd(..)
+        | Term::BitOr(..)
+        | Term::BitXor(..) => {
             let idx = atoms
                 .iter()
                 .position(|a| a == &RingAtom::Opaque(t.clone()))
@@ -1116,13 +1129,21 @@ impl Emitter {
                     let pl = self.emit_derivation(l, a, false, domains, facts)?;
                     let pr = self.emit_derivation(r, b, false, domains, facts)?;
                     let hor = self.fresh("hor");
-                    Ok(format!("(fun {hor} => Or.elim {hor} {pl} {pr})"))
+                    Ok(format!(
+                        "(fun {hor} => Or.elim {hor} ({pl} : ¬ {}) ({pr} : ¬ {}))",
+                        render_cond(a),
+                        render_cond(b)
+                    ))
                 }
                 (Condition::Implies(a, b), false) => {
                     let pl = self.emit_derivation(l, a, true, domains, facts)?;
                     let pr = self.emit_derivation(r, b, false, domains, facts)?;
                     let himp = self.fresh("himp");
-                    Ok(format!("(fun {himp} => ({pr}) ({himp} {pl}))"))
+                    Ok(format!(
+                        "(fun {himp} => ({pr} : ¬ {}) ({himp} ({pl} : {})))",
+                        render_cond(b),
+                        render_cond(a)
+                    ))
                 }
                 _ => Err(ReplayError::Message("invalid Both".into())),
             },
@@ -1140,10 +1161,10 @@ impl Emitter {
                     let hand = self.fresh("hand");
                     if *left {
                         let p = self.emit_derivation(proof, a, false, domains, facts)?;
-                        Ok(format!("(fun {hand} => ({p}) {hand}.1)"))
+                        Ok(format!("(fun {hand} => ({p} : ¬ {}) {hand}.1)", render_cond(a)))
                     } else {
                         let p = self.emit_derivation(proof, b, false, domains, facts)?;
-                        Ok(format!("(fun {hand} => ({p}) {hand}.2)"))
+                        Ok(format!("(fun {hand} => ({p} : ¬ {}) {hand}.2)", render_cond(b)))
                     }
                 }
                 _ => Err(ReplayError::Message("invalid Either".into())),
@@ -1154,7 +1175,10 @@ impl Emitter {
                 };
                 let na = self.emit_derivation(refute_a, a, false, domains, facts)?;
                 let ha = self.fresh("ha");
-                Ok(format!("(fun {ha} => False.elim (({na}) {ha}))"))
+                Ok(format!(
+                    "(fun {ha} => False.elim (({na} : ¬ {}) {ha}))",
+                    render_cond(a)
+                ))
             }
             Derivation::Implies { body, .. } => {
                 let Condition::Implies(a, b) = goal else {
@@ -1351,8 +1375,13 @@ fn term_has_repeat(t: &Term) -> bool {
     match t {
         Term::Repeat(..) => true,
         Term::Arg(_) | Term::Lit(_) => false,
-        Term::Neg(x) => term_has_repeat(x),
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => term_has_repeat(x),
+        Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y)
+        | Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y) => {
             term_has_repeat(x) || term_has_repeat(y)
         }
         Term::If(p, x, y) => cond_has_repeat(p) || term_has_repeat(x) || term_has_repeat(y),

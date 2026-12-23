@@ -117,7 +117,14 @@ fn polynomial(t: &Term, aliases: &BTreeMap<usize, Term>, fuel: &mut Work<'_>) ->
                 }
             }
         }
-        Term::If(..) | Term::Repeat(..) => return None,
+        Term::BitAnd(..)
+        | Term::BitOr(..)
+        | Term::BitXor(..)
+        | Term::Shl(..)
+        | Term::Shr(..)
+        | Term::BitNot(..)
+        | Term::If(..)
+        | Term::Repeat(..) => return None,
     }
     Some(p)
 }
@@ -373,11 +380,16 @@ fn split_guard(t: &Term) -> Option<Condition<usize>> {
         Term::Repeat(n, ..) => {
             split_guard(n).or_else(|| Some(Condition::Compare(Compare::Gt, *n.clone(), Term::Lit(0))))
         }
-        Term::Neg(x) => split_guard(x),
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split_guard(x),
+        Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y)
+        | Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y) => {
             split_guard(x).or_else(|| split_guard(y))
         }
-        _ => None,
+        Term::Lit(_) | Term::Arg(_) => None,
     }
 }
 
@@ -998,6 +1010,64 @@ fn eval_word_in_domain(
                 EvalOutcome::Ambiguous => EvalOutcome::Ambiguous,
             }
         }
+        Term::BitNot(x) => {
+            match eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64) {
+                EvalOutcome::Value(v) if wraps_64 => EvalOutcome::Value(i128::from(!(v as i64))),
+                EvalOutcome::Violated => EvalOutcome::Violated,
+                _ => EvalOutcome::Ambiguous,
+            }
+        }
+        Term::Shl(x, k) => {
+            match eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64) {
+                EvalOutcome::Value(v) if wraps_64 && *k < 64 => {
+                    EvalOutcome::Value(i128::from((v as i64).wrapping_shl(u32::from(*k))))
+                }
+                EvalOutcome::Violated => EvalOutcome::Violated,
+                _ => EvalOutcome::Ambiguous,
+            }
+        }
+        Term::Shr(x, k) => {
+            match eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64) {
+                EvalOutcome::Value(v) if wraps_64 && *k < 64 => {
+                    EvalOutcome::Value(i128::from(((v as i64 as u64) >> u32::from(*k)) as i64))
+                }
+                EvalOutcome::Violated => EvalOutcome::Violated,
+                _ => EvalOutcome::Ambiguous,
+            }
+        }
+        Term::BitAnd(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64) & (b as i64)))
+                } else {
+                    EvalOutcome::Ambiguous
+                }
+            },
+        ),
+        Term::BitOr(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64) | (b as i64)))
+                } else {
+                    EvalOutcome::Ambiguous
+                }
+            },
+        ),
+        Term::BitXor(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64) ^ (b as i64)))
+                } else {
+                    EvalOutcome::Ambiguous
+                }
+            },
+        ),
         Term::Add(x, y) => bin(
             eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
             eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
@@ -1138,8 +1208,15 @@ fn collect_goal_literals(c: &Condition<usize>, out: &mut BTreeSet<i64>) {
                 out.insert(k.wrapping_neg());
             }
             Term::Arg(_) => {}
-            Term::Neg(x) => walk_term(x, out),
-            Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+            Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => {
+                walk_term(x, out)
+            }
+            Term::Add(x, y)
+            | Term::Sub(x, y)
+            | Term::Mul(x, y)
+            | Term::BitAnd(x, y)
+            | Term::BitOr(x, y)
+            | Term::BitXor(x, y) => {
                 walk_term(x, out);
                 walk_term(y, out);
             }
@@ -1714,6 +1791,40 @@ fn check_spec_domains(
                 }
                 FormulaVal::Typed(d) => Ok(FormulaVal::Typed(d)),
             },
+            Word::BitNot(x) | Word::Shl(x, _) | Word::Shr(x, _) => {
+                if matches!(t, Word::Shl(_, k) | Word::Shr(_, k) if *k >= 64) {
+                    return Err(Failure::InvalidFormula("shift amount out of range".into()));
+                }
+                let v = infer_word(x, param_domains, ret_dom, inputs, binders)?;
+                if !v.is_plain_integer() {
+                    return Err(Failure::InvalidFormula(
+                        "bitwise operations require plain integers".into(),
+                    ));
+                }
+                Ok(match v {
+                    FormulaVal::Typed(d) => FormulaVal::Typed(plain_of(&d)),
+                    _ => FormulaVal::RawLit,
+                })
+            }
+            Word::BitAnd(a, b) | Word::BitOr(a, b) | Word::BitXor(a, b) => {
+                let va = infer_word(a, param_domains, ret_dom, inputs, binders)?;
+                let vb = infer_word(b, param_domains, ret_dom, inputs, binders)?;
+                if !va.is_plain_integer() || !vb.is_plain_integer() {
+                    return Err(Failure::InvalidFormula(
+                        "bitwise operations require plain integers".into(),
+                    ));
+                }
+                match (va, vb) {
+                    (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => {
+                        d1.check_compatible(&d2).map_err(Failure::InvalidDomain)?;
+                        Ok(FormulaVal::Typed(plain_of(&d1)))
+                    }
+                    (FormulaVal::Typed(d), _) | (_, FormulaVal::Typed(d)) => {
+                        Ok(FormulaVal::Typed(plain_of(&d)))
+                    }
+                    _ => Ok(FormulaVal::RawLit),
+                }
+            }
             Word::Add(a, b) => match (
                 infer_word(a, param_domains, ret_dom, inputs, binders)?,
                 infer_word(b, param_domains, ret_dom, inputs, binders)?,

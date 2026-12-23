@@ -28,8 +28,15 @@ pub(crate) fn common_carrier(
             Term::Arg(i) => {
                 out.insert(*i);
             }
-            Term::Neg(x) => collect_args(x, out),
-            Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+            Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => {
+                collect_args(x, out)
+            }
+            Term::Add(x, y)
+            | Term::Sub(x, y)
+            | Term::Mul(x, y)
+            | Term::BitAnd(x, y)
+            | Term::BitOr(x, y)
+            | Term::BitXor(x, y) => {
                 collect_args(x, out);
                 collect_args(y, out);
             }
@@ -523,7 +530,14 @@ impl<'a> Builder<'a> {
                 }
                 self.try_ring_rewrite(term, limits)
             }
-            Term::If(..) | Term::Repeat(..) => self.try_ring_rewrite(term, limits),
+            Term::If(..)
+            | Term::Repeat(..)
+            | Term::BitNot(..)
+            | Term::Shl(..)
+            | Term::Shr(..)
+            | Term::BitAnd(..)
+            | Term::BitOr(..)
+            | Term::BitXor(..) => self.try_ring_rewrite(term, limits),
         }
     }
 
@@ -670,7 +684,14 @@ impl<'a> Builder<'a> {
                 Some(node)
             }
             Term::Mul(_, _) => self.try_certify_term(term, limits),
-            Term::If(..) | Term::Repeat(..) => None,
+            Term::If(..)
+            | Term::Repeat(..)
+            | Term::BitNot(..)
+            | Term::Shl(..)
+            | Term::Shr(..)
+            | Term::BitAnd(..)
+            | Term::BitOr(..)
+            | Term::BitXor(..) => None,
         }
     }
 

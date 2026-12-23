@@ -43,12 +43,17 @@ pub(crate) fn derive<'a>(
     let mut sites = None;
     for item in programs.iter().flat_map(|p| &p.items) {
         let TopDecl::Locus(l) = item else { continue };
-        if l.repo.is_none() {
+        if l.repo.is_none() && facts.ledgers.is_empty() {
             continue;
         }
         for member in &l.members {
             let LocusMember::Fn(f) = member else { continue };
-            if f.decorators.iter().any(|d| d.name == "idempotent") {
+            if !facts.ledgers.is_empty() && super::history::sender(l, f) {
+                if let Some(id) = method_id(f.id) {
+                    facts.senders.insert(id);
+                }
+            }
+            if l.repo.is_some() && f.decorators.iter().any(|d| d.name == "idempotent") {
                 if let Some(id) = method_id(f.id) {
                     let sites =
                         sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
@@ -272,7 +277,7 @@ impl Parameters {
                 return None;
             }
             // A method with a loop is outside this projection.
-            Term::Repeat(..) => return None,
+            Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) | Term::Repeat(..) => return None,
         };
         if u8::try_from(value).is_ok() {
             return Some(value);

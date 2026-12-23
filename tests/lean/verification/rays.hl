@@ -1,30 +1,42 @@
-// Orthographic camera looking along +z. Coordinates are integer
-// subpixels. The near sphere is in front of the far sphere. Both
-// are emissive. A tangent counts as a hit, a miss sees the sky.
-fn reference(sum: Int, x: Int, y: Int, cx: Int, cy: Int, radius: Int) -> Int {
-    let u = x - cx;
-    let v = y - cy;
-    if u * u + v * v <= radius * radius { return sum + 224; }
-    let dx = x - 10;
-    let dy = y - 7;
-    if dx * dx + dy * dy <= 25 { return sum + 96; }
+// Orthographic camera looking along +z. The near sphere is in front of
+// the far sphere. A tangent counts as a hit. The code selects one of
+// four integer subpixels within each fixed pixel, with replacement.
+fn lower(code: Int) -> Int {
+    if code < 2 { return 0; }
+    return 1;
+}
+
+fn reference(sum: Int, column: Int, row: Int, code: Int) -> Int {
+    let first = lower(code);
+    let x = column * 2 + (code - 2 * first);
+    let y = row * 2 + first;
+    let dx = x - 5;
+    let dy = y - 8;
+    if dx * dx + dy * dy <= 16 { return sum + 224; }
+    let u = x - 10;
+    let v = y - 7;
+    if u * u + v * v <= 25 { return sum + 96; }
     return sum + 16;
 }
 
 fn square(t: Int) -> Int { return t * t; }
 
-fn intensity(x: Int, y: Int, cx: Int, cy: Int, r: Int) -> Int {
-    let d = square(x - cx) + square(y - cy);
-    if d > square(r) {
+fn intensity(px: Int, py: Int, draw: Int) -> Int {
+    let j = lower(draw);
+    let i = draw - 2 * j;
+    let x = px * 2 + i;
+    let y = py * 2 + j;
+    if square(x - 5) + square(y - 8) > 16 {
         if square(x - 10) + square(y - 7) > 25 { return 16; }
         return 96;
     }
     return 224;
 }
 
-fn trace(total: Int, x: Int, y: Int, cx: Int, cy: Int, r: Int) -> Int {
-    return total + intensity(x, y, cx, cy, r);
+fn trace(total: Int, x: Int, y: Int, draw: Int) -> Int {
+    return total + intensity(x, y, draw);
 }
+
 group sensors = { intensity };
 group rays = { trace };
 claims {
@@ -32,9 +44,7 @@ claims {
     exposure: require ensures(all sensors, result >= 16 && result <= 224);
 }
 
-// P2 gray map. Four rays per pixel. Scale the maximum by the sample
-// count too, so the display ratio involves no integer division.
-// This deterministic preview visits every subpixel exactly once.
+// A P2 image preserves exact sums by scaling its maximum too.
 fn main() {
     println("P2");
     println("8 8");
@@ -42,10 +52,9 @@ fn main() {
     for y in 0..8 {
         for x in 0..8 {
             let mut total = 0;
-            for j in 0..2 {
-                for i in 0..2 {
-                    total = trace(total, x * 2 + i, y * 2 + j, 5, 8, 4);
-                }
+            for i in 0..4 {
+                let draw = std::rand::next_int(4);
+                total = trace(total, x, y, draw);
             }
             println(total);
         }
