@@ -5,6 +5,25 @@
 use super::{ByteOutput, Compare, Equations, Op, Proof, Sort, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod transport;
+pub use transport::{Fact, Transfer, Transport};
+
+type Proved = BTreeMap<usize, (Summary, BTreeSet<usize>)>;
+
+/// A conditional result still exposes each required input in Lean. It
+/// cannot discharge the byte precondition of the public buffer contract.
+#[derive(Debug)]
+pub struct Plan {
+    pub summaries: Vec<Summary>,
+    pub transport: Option<Transport>,
+}
+
+impl Plan {
+    pub fn unconditional(&self) -> bool {
+        self.transport.as_ref().is_none_or(|t| t.inputs.is_empty())
+    }
+}
+
 #[derive(Debug)]
 pub struct Summary {
     pub function: usize,
@@ -78,10 +97,48 @@ impl<'a> Guard<'a> {
     }
 }
 
+// Exclusion follows the exact resolved expression, including every
+// argument. A check on a neighboring index is not a check on this call.
+fn exclusion(guards: &[Option<Guard<'_>>], v: &Value, k: i64) -> Option<Exclusion> {
+    guards.iter().enumerate().rev().find_map(|(depth, guard)| {
+        let g = guard.as_ref()?;
+        (g.excluded == k && g.value == v).then_some(Exclusion {
+            depth,
+            reversed: g.reversed,
+        })
+    })
+}
+
+fn primitive(
+    v: &Value,
+    proved: &Proved,
+    dependencies: &mut BTreeSet<usize>,
+    guards: &[Option<Guard<'_>>],
+) -> Option<Bound> {
+    use Value::*;
+    match v {
+        Lit(0..=255) => Some(Bound::Literal),
+        Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
+        Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
+        Apply(i, _) => {
+            let Domain::Word { exception } = proved.get(i)?.0.domain else {
+                return None;
+            };
+            let guard = match exception {
+                None => None,
+                Some(k) => Some(exclusion(guards, v, k)?),
+            };
+            dependencies.insert(*i);
+            Some(Bound::Helper(guard))
+        }
+        _ => None,
+    }
+}
+
 struct Context<'a> {
     cell: &'a ByteOutput,
     result: usize,
-    proved: &'a BTreeMap<usize, (Summary, BTreeSet<usize>)>,
+    proved: &'a Proved,
     dependencies: BTreeSet<usize>,
     owner: usize,
     domain: Domain,
@@ -91,28 +148,9 @@ struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    // Exclusion follows the exact resolved expression, including every
-    // argument. A check on a neighboring index is not a check on this call.
-    fn exclusion(&self, v: &Value, k: i64) -> Option<Exclusion> {
-        self.guards
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(depth, guard)| {
-                let g = guard.as_ref()?;
-                (g.excluded == k && g.value == v).then_some(Exclusion {
-                    depth,
-                    reversed: g.reversed,
-                })
-            })
-    }
-
     fn bound(&mut self, v: &Value) -> Option<Bound> {
         use Value::*;
         match v {
-            Lit(0..=255) => Some(Bound::Literal),
-            Binary(Op::BitAnd, _, b) if matches!(**b, Lit(0..=255)) => Some(Bound::MaskRight),
-            Binary(Op::BitAnd, a, _) if matches!(**a, Lit(0..=255)) => Some(Bound::MaskLeft),
             Slot(i)
                 if matches!(
                     self.domain,
@@ -124,18 +162,7 @@ impl<'a> Context<'a> {
             {
                 Some(Bound::Head)
             }
-            Apply(i, _) => {
-                let Domain::Word { exception } = self.proved.get(i)?.0.domain else {
-                    return None;
-                };
-                let guard = match exception {
-                    None => None,
-                    Some(k) => Some(self.exclusion(v, k)?),
-                };
-                self.dependencies.insert(*i);
-                Some(Bound::Helper(guard))
-            }
-            _ => None,
+            _ => primitive(v, self.proved, &mut self.dependencies, &self.guards),
         }
     }
 
@@ -225,7 +252,7 @@ impl<'a> Context<'a> {
     }
 }
 
-pub(super) fn discover(proof: &Proof<'_>) -> Option<Vec<Summary>> {
+pub(super) fn discover(proof: &Proof<'_>) -> Option<Plan> {
     let result = proof.capacity.as_ref()?.result;
     let cell = proof.capacity.as_ref()?.byte_output(proof.program)?;
     let mut proved = BTreeMap::new();
@@ -282,17 +309,19 @@ pub(super) fn discover(proof: &Proof<'_>) -> Option<Vec<Summary>> {
         }
     }
     let reference = proof.spec.1;
-    if !matches!(
-        proved.get(&reference)?.0.domain,
-        Domain::Stream {
+    let (transport, mut selected) = if matches!(
+        proved.get(&reference).map(|(summary, _)| summary.domain),
+        Some(Domain::Stream {
             requires_input: false
-        }
+        })
     ) {
-        return None;
-    }
+        (None, BTreeSet::from([reference]))
+    } else {
+        let (transfer, scalars) = transport::discover(proof, &proved)?;
+        (Some(transfer), scalars)
+    };
     // Emit only summaries actually used by the result. Unrelated
     // helpers and calls buried in guards cannot affect this proof.
-    let mut selected = BTreeSet::from([reference]);
     let mut steps = Vec::new();
     for i in proof.order.iter().rev() {
         if !selected.contains(i) {
@@ -303,5 +332,8 @@ pub(super) fn discover(proof: &Proof<'_>) -> Option<Vec<Summary>> {
         steps.push(summary);
     }
     steps.reverse();
-    Some(steps)
+    Some(Plan {
+        summaries: steps,
+        transport,
+    })
 }

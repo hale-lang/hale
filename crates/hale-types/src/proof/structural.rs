@@ -209,7 +209,7 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
-    pub bytes: Option<Vec<range::Summary>>,
+    pub bytes: Option<range::Plan>,
 }
 
 /// A position in the result type contributing one element to its

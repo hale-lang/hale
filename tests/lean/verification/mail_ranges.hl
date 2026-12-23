@@ -1,0 +1,78 @@
+// The public mail stream carries unrestricted message IDs and status
+// words. Only a delivered sample becomes an output byte.
+type Source { event: Event = Event::Stop(0); }
+type Event = enum { Stop(Int), Ignore(Int, Source), Send(Int, Int, Source) };
+type Mail { action: Action = Action::Close(0); }
+type Action = enum { Close(Int), Skip(Int, Mail), Post(Mail, Int, Int) };
+type Log { data: Entry = Entry::Status(0); }
+type Entry = enum { Status(Int), Full, Append(Log, Int) };
+
+fn submit(id: Int, rest: Mail, sample: Int) -> Mail {
+    return Mail { action: Action::Post(rest, sample, id) };
+}
+fn pack(xs: Source) -> Mail {
+    return match xs.event {
+        Event::Stop(code) -> Mail { action: Action::Close(code) },
+        Event::Ignore(id, t) -> Mail { action: Action::Skip(id, pack(t)) },
+        Event::Send(id, x, t) -> submit(id, pack(t), x & 255),
+    };
+}
+fn collect(m: Mail) -> Log {
+    return match m.action {
+        Action::Close(code) -> Log { data: Entry::Status(code) },
+        Action::Skip(id, t) -> collect(t),
+        Action::Post(t, x, id) -> Log { data: Entry::Append(collect(t), x) },
+    };
+}
+fn trim(xs: Log, room: Int) -> Log {
+    return match xs.data {
+        Entry::Status(code) -> Log { data: Entry::Status(code) },
+        Entry::Full -> Log { data: Entry::Full },
+        Entry::Append(t, x) -> if room == 0 { Log { data: Entry::Full } }
+        else { Log { data: Entry::Append(trim(t, room - 1), x) } },
+    };
+}
+fn receive(xs: Mail, room: Int) -> Log {
+    return match xs.action {
+        Action::Close(code) -> Log { data: Entry::Status(code) },
+        Action::Skip(id, t) -> receive(t, room),
+        Action::Post(t, x, id) -> if room == 0 { Log { data: Entry::Full } }
+        else { Log { data: Entry::Append(receive(t, room - 1), x) } },
+    };
+}
+fn specified(xs: Mail, room: Int) -> Log { return trim(collect(xs), room); }
+fn archive(xs: Source, room: Int) -> Log { return receive(pack(xs), room); }
+fn complete(xs: Source, room: Int) -> Log { return trim(collect(pack(xs)), room); }
+
+fn seeded(xs: Mail, room: Int, first: Int) -> Log {
+    return receive(submit(0, xs, first), room);
+}
+fn withHeader(xs: Mail, room: Int, first: Int) -> Log {
+    return trim(collect(submit(0, xs, first)), room);
+}
+
+group receivers = { receive };
+group headers = { seeded };
+group archives = { archive };
+claims {
+    delivery: require refines(all receivers, specified);
+    incoming: require refines(all archives, complete);
+    initial: require refines(all headers, withHeader);
+}
+
+fn read(xs: Log, i: Int) -> Int {
+    return match xs.data {
+        Entry::Status(code) -> code,
+        Entry::Full -> -1,
+        Entry::Append(t, x) -> if i == 0 { x } else { read(t, i - 1) },
+    };
+}
+fn main() {
+    std::test::assert(read(seeded(Mail { }, 1, 1023), 0) == 1023, "unrestricted header");
+    let end = Source { event: Event::Stop(8193) };
+    let msg = Source { event: Event::Send(1003, 511, end) };
+    let inputs = Source { event: Event::Ignore(700, msg) };
+    std::test::assert(read(archive(inputs, 1), 0) == 255, "payload");
+    std::test::assert(read(archive(inputs, 1), 1) == 8193, "unrestricted terminal");
+    std::test::assert(read(archive(inputs, 0), 0) == -1, "insufficient room");
+}

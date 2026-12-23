@@ -863,6 +863,30 @@ uses a reversed comparison, `4097 != bucket(x, bias)`, even inside
 a nested saturation check. Both examples retain their terminal status
 when a reading fails.
 
+A compiler-generated predicate can also carry this guarantee across
+intermediate data types. To inspect the input conditions on expansion
+and the corresponding proof for a producer, run
+
+```sh
+hale verify tests/lean/verification/plan_ranges.hl --lean plans --lean-derive --check-lean plans
+```
+
+In `plans/Proofs.lean`, find `HaleIR.Equations0.conditionalReady`.
+The selected fields require each literal to fit a byte and each tail to
+satisfy the same predicate. A copy distance is a full word. The program
+still reports invalid distances, even when the output is full. A caller
+can also pass an unmasked literal of 511, so this theorem requires the
+input predicate and gives no `word_fit` entry.
+
+The third claim starts from raw instructions. The ordinary producer
+masks literals and preserves the tail condition through its copy
+builders. Its `c_2_capacity_bytes` theorem therefore applies to all
+instruction sequences. It leaves address fit, ownership and backend
+execution to the caller. In `mail_ranges.hl` the same search tracks a
+sample inside a message, skips the message ID and keeps the terminal
+status intact. A separate header word induces its own visible premise
+on the last claim.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

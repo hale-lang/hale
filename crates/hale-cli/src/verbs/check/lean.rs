@@ -3354,7 +3354,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                             "disjoint_live_inputs", "matching_stores_count_and_terminal"]
                                     });
                                 }
-                                if p.bytes.is_some() {
+                                if p.bytes.as_ref().is_some_and(|plan| plan.unconditional()) {
                                     record["word_fit"] = serde_json::json!({
                                         "theorem":format!("{parent}_bytes"), "adapter":format!("{parent}_buffer"),
                                         "proves":"each_word_fits_one_byte", "scope":"model"
