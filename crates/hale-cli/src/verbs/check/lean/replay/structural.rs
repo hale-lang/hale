@@ -8,6 +8,7 @@ use std::{collections::BTreeSet, fmt::Write};
 mod execution;
 mod guarded;
 mod measure;
+mod output;
 
 fn sort(s: Sort) -> String {
     match s {
@@ -659,6 +660,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     writeln!(out, "end {ns}\n").unwrap();
     capacity(out, n, p, &ns);
     execution::emit(out, p, n, &ns);
+    output::emit(out, n, p, &ns);
     let entries = p
         .entries
         .iter()

@@ -9,7 +9,9 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let proof = check(&dir, &source);
     for root in [
         "c_1_capacity",
+        "c_1_capacity_buffer",
         "c_9_capacity",
+        "c_9_capacity_buffer",
         "c_1_projection",
         "c_12_projection",
         "c_13_projection",
