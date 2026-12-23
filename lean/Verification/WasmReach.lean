@@ -72,7 +72,8 @@ structure Arrival where
   prior : List Prior := []
   -- Heap writes outside methods since the most recent return.
   writes : List (Nat × Nat) := []
-  test : TestState := {}
+  -- Only a pass can continue. A failure or diagnostic stops the reader.
+  passes : Nat := 0
   -- Positions after earlier method calls, newest first.
   passes : List Nat := []
 
@@ -148,7 +149,7 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     let (_,u) ← answer (runtime d.module.bytes) f [BitVec.ofNat 64 a] h
     return {s with frame := {t with stack := rest}, heap := u}
   | .test, [] =>
-    guard (t.world.phase == .ready && !s.test.failed)
+    guard (t.world.phase == .ready)
     return {s with frame := {t with stack := 0 :: rest}}
   | .zero, [p,x,k] =>
     if p < d.top then return {s with frame := ← runtimeCall d t f}
@@ -172,8 +173,8 @@ private def checkStep (d : Driver) (roles : Calls) (test : TestCalls) (outer : N
     return {s with frame := {t with stack := rest, sp := v}}
   if op == 16 then
     if test.passed == some a then
-      guard (!s.test.failed && s.test.log.isEmpty && s.test.count+1 < 2^63)
-      return {s with test := {s.test with count := s.test.count+1}}
+      guard (s.passes+1 < 2^63)
+      return {s with passes := s.passes+1}
     let some (_,kind,_) := d.calls.find? (fun r => r.1 == a) | none
     guard (kind == .subregion || kind == .destroy || kind == .setter || kind == .test)
     return ← startCall d roles s a
@@ -209,7 +210,7 @@ private def assertion (d : Driver) (targets : Calls) (s : Arrival) (f : Nat) :
   guard (!d.calls.any fun r => r.1 == f)
   guard ((targets.lookup f).isNone && f != s.target)
   let endState ← checkBody d targets test t.sp body.hi 512 p {s with frame := t}
-  guard (flag == 1 && endState.test.count == s.test.count+1)
+  guard (flag == 1 && endState.passes == s.passes+1)
   guard (endState.heap.live == s.heap.live && endState.heap.caller == s.heap.caller)
   return {endState with frame := {s.frame with stack := tail}, passes := s.prior.length :: s.passes}
 

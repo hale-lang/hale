@@ -1,9 +1,8 @@
 namespace HaleWasm.Trace
 open HaleTrace hiding W
 open HaleWord (W)
--- Bound only the number of nested activations. Branches consume
--- the already interpreted body. A failed read or a missing body
--- does not yield a numeric result.
+-- Follow the selected branch of the interpreted method. The caller
+-- supplies runtime responses and checks the final value and memory.
 abbrev Invoke := Int → List W → Storage → Option (W × Storage)
 
 private def effect (invoke : Invoke) (s : Storage) : Did → Option (W × Storage)
@@ -61,24 +60,5 @@ def driveTo {α : Type} (invoke : Invoke)
       guard (inside s addr.toNat k)
       driveTo invoke finish t e (i+1) widths s (i::holes)
   | _,_,_,_,_,_ => none
-
-def drive (invoke : Invoke) :=
-  driveTo invoke (fun _ v s _ => some (v,s))
-
-def execute (b : Bytes) (services : List (Int × Role)) : Nat → Invoke
-  | 0,_,_,_ => none
-  | depth+1,f,xs,s => do
-    if let some role := services.lookup f then return ← serve s role xs
-    guard (f ≥ 0)
-    let signature ← typed (← openModule b) f.toNat
-    guard (xs.length == signature.args.length)
-    for (x,k) in xs.zip signature.args do
-      guard (k == 126 || x.toNat < 2^32)
-    let t ← structuralBody b f.toNat
-    let e : Env := ⟨(fun i => xs[i]?.getD 0), fun _ => 0, fun _ => 0⟩
-    let (x,out) ← drive (execute b services depth) t e 0 (fun _ => 8) s []
-    guard (out.live == s.live && out.live.contains out.caller)
-    guard (signature.wide || x.toNat < 2^32)
-    return (x,out)
 
 end HaleWasm.Trace
