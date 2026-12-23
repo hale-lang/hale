@@ -139,6 +139,30 @@ the raw graph remains available with a `kernel_error` and status
 The verification command checks the structural claims. It cannot
 establish any of the propositions represented by those records.
 
+### Checking independent index proofs
+
+Pass `--prove` when you want to try the compiler's exact index
+verifier on the returned data. Run the following inside a trusted
+Lake project with a compatible Lean toolchain.
+
+```sh
+hale ingest-lean --kernel --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add -o indices
+hale ingest-lean --check-kernel indices --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add
+```
+
+Inspect `coverage.json` for three different results. The graph can
+be typed even if projection fails. The verifier can leave a projected
+statement uncertified. A successful proof also needs a kernel check
+that the generated proposition matches the original. For example,
+`Nat.mul_add` needs nonlinear multiplication. Its graph survives, but
+this projection cannot submit that theorem to the linear fragment.
+
+`HaleKernelProofs.lean` contains the compiler's candidates with
+positional names. It imports only Lean. Its compilation excludes
+the source project. `correspondence.json` identifies the original
+statement checked against each candidate and lists the axioms used.
+The source theorem's proof is never an input to discovery.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build

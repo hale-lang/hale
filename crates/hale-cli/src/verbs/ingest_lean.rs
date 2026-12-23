@@ -23,9 +23,10 @@ pub(crate) const USAGE: &str =
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
 hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
-hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
-hale ingest-lean --check-kernel DIR --module MODULE ROOT [ROOT ...]
+hale ingest-lean --kernel [--prove] --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
+hale ingest-lean --check-kernel DIR [--prove] --module MODULE ROOT [ROOT ...]
   --kernel projects scoped expression graphs as ordinary Hale data.
+  --prove asks the shared verifier about exact index obligations.
   --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
   --check-translation regenerates the selection and compares all six files.
