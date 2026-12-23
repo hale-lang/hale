@@ -948,3 +948,70 @@ fn unrelated_ground_seed_does_not_hide_delayed_universal_match() {
     assert_eq!(out_bw.lemmas.len(), 1);
     replay_search(&backward, &out_bw.lemmas, &out_bw.facts, ok_bw).unwrap();
 }
+
+#[test]
+fn universal_first_premise_does_not_block_later_ground_binding() {
+    let c = |name: &str| app("Node", name, vec![]);
+    let p = |x| app("Prop", "P", vec![x]);
+    let q = |x| app("Prop", "Q", vec![x]);
+    let g = app("Prop", "G", vec![]);
+    let ok = |id: &str, _: &Statement, _: &Table, r: Option<&Rule>| {
+        r.is_some() || matches!(id, "rule" | "all_p" | "pb" | "qa")
+    };
+    for assumptions in [vec![p(Var(0)), q(Var(0))], vec![q(Var(0)), p(Var(0))]] {
+        let mut t = Table::from([
+            (
+                "rule".into(),
+                Statement {
+                    binders: vec!["Node".into()],
+                    assumptions,
+                    conclusion: g.clone(),
+                },
+            ),
+            (
+                "all_p".into(),
+                Statement {
+                    binders: vec!["Node".into()],
+                    assumptions: vec![],
+                    conclusion: p(Var(0)),
+                },
+            ),
+            (
+                "qa".into(),
+                Statement {
+                    binders: vec![],
+                    assumptions: vec![],
+                    conclusion: q(c("a")),
+                },
+            ),
+            (
+                "goal".into(),
+                Statement {
+                    binders: vec![],
+                    assumptions: vec![],
+                    conclusion: g.clone(),
+                },
+            ),
+        ]);
+        let out = search(&t, SearchLimits::default(), ok).unwrap();
+        assert!(!out.exhausted);
+        assert!(out.facts.contains_key("goal"));
+        assert_eq!(out.facts["goal"].round, 1);
+        replay_search(&t, &out.lemmas, &out.facts, ok).unwrap();
+
+        // Also include an unrelated ground seed `P(b)` alongside `∀t. P(t)`.
+        t.insert(
+            "pb".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: p(c("b")),
+            },
+        );
+        let out_with_pb = search(&t, SearchLimits::default(), ok).unwrap();
+        assert!(!out_with_pb.exhausted);
+        assert!(out_with_pb.facts.contains_key("goal"));
+        assert_eq!(out_with_pb.facts["goal"].round, 1);
+        replay_search(&t, &out_with_pb.lemmas, &out_with_pb.facts, ok).unwrap();
+    }
+}

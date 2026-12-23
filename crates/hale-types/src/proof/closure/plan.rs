@@ -195,6 +195,8 @@ fn collect_unbound(t: &Term, args: &[Option<Term>], out: &mut BTreeSet<usize>) {
 
 // Match a donor premise `h` (with partially bound `args_d`) against a fact
 // conclusion `fc` (binding `args_f`) in `g`'s scope without guessing inhabitants.
+// Sets `*had_deferred` when matching stops only because unbound variables remain.
+#[allow(clippy::too_many_arguments)]
 fn bind_pair(
     d: &Statement,
     f: &Statement,
@@ -203,6 +205,7 @@ fn bind_pair(
     fc: &Term,
     args_d: &mut [Option<Term>],
     args_f: &mut [Option<Term>],
+    had_deferred: &mut bool,
     m: &mut Meter,
 ) -> Search<bool> {
     let mut queue = vec![(h, fc)];
@@ -277,6 +280,7 @@ fn bind_pair(
             }
         }
         if !progressed {
+            *had_deferred = true;
             return Ok(false);
         }
         queue = deferred;
@@ -461,6 +465,7 @@ impl Index {
         Ok(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn match_premise_step<R>(
         &self,
         stmts: Statements<'_>,
@@ -470,6 +475,7 @@ impl Index {
         args: &[Option<Term>],
         missing: usize,
         require_all: bool,
+        had_deferred: &mut bool,
         seen_partial: &mut BTreeSet<Vec<Option<Term>>>,
         seen_complete: &mut BTreeSet<Vec<Term>>,
         m: &mut Meter,
@@ -501,7 +507,17 @@ impl Index {
             let f = stmts.get(f_id);
             let mut next_d = args.to_vec();
             let mut args_f = vec![None; f.binders.len()];
-            if !bind_pair(d, f, g, h, &f.conclusion, &mut next_d, &mut args_f, m)? {
+            if !bind_pair(
+                d,
+                f,
+                g,
+                h,
+                &f.conclusion,
+                &mut next_d,
+                &mut args_f,
+                had_deferred,
+                m,
+            )? {
                 continue;
             }
             if next_d.iter().filter(|slot| slot.is_none()).count() >= missing {
@@ -513,6 +529,7 @@ impl Index {
                 }
             }
             let Some(complete_f) = args_f.into_iter().collect::<Option<Vec<_>>>() else {
+                *had_deferred = true;
                 continue;
             };
             if leaf(f_id, f, g, complete_f, m)?.is_none() {
@@ -537,6 +554,7 @@ impl Index {
         Ok(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn complete_args<R>(
         &self,
         stmts: Statements<'_>,
@@ -586,12 +604,13 @@ impl Index {
             }
             return Ok(None);
         }
-        // When every premise must discharge (forward apply), any single
-        // unary-unbound premise constrains its variable completely without
-        // needing to permute independent variables.
+        // When every premise must discharge (forward apply), any unary-unbound
+        // premise that matched without deferring a universal donor exhaustively
+        // constrains its variable, avoiding permutations of independent slots.
         if require_all {
-            if let Some(&(_, h)) = unary.first() {
-                return self.match_premise_step(
+            for &(_, h) in &unary {
+                let mut had_deferred = false;
+                if let Some(found) = self.match_premise_step(
                     stmts,
                     d,
                     g,
@@ -599,12 +618,38 @@ impl Index {
                     &args,
                     missing,
                     require_all,
+                    &mut had_deferred,
                     seen_partial,
                     seen_complete,
                     m,
                     take,
-                );
+                )? {
+                    return Ok(Some(found));
+                }
+                if !had_deferred {
+                    return Ok(None);
+                }
             }
+            for h in multi {
+                let mut had_deferred = false;
+                if let Some(found) = self.match_premise_step(
+                    stmts,
+                    d,
+                    g,
+                    h,
+                    &args,
+                    missing,
+                    require_all,
+                    &mut had_deferred,
+                    seen_partial,
+                    seen_complete,
+                    m,
+                    take,
+                )? {
+                    return Ok(Some(found));
+                }
+            }
+            return Ok(None);
         }
         // In backward expansion, a variable that appears only in unary
         // premises cannot be bound by any multi-variable premise, so trying
@@ -619,6 +664,7 @@ impl Index {
                 if v != isolated {
                     continue;
                 }
+                let mut had_deferred = false;
                 if let Some(found) = self.match_premise_step(
                     stmts,
                     d,
@@ -627,6 +673,7 @@ impl Index {
                     &args,
                     missing,
                     require_all,
+                    &mut had_deferred,
                     seen_partial,
                     seen_complete,
                     m,
@@ -640,6 +687,7 @@ impl Index {
         // Try unary premises first so single-variable seeds can unlock
         // delayed universal matches on multi-variable premises.
         for &(_, h) in &unary {
+            let mut had_deferred = false;
             if let Some(found) = self.match_premise_step(
                 stmts,
                 d,
@@ -648,6 +696,7 @@ impl Index {
                 &args,
                 missing,
                 require_all,
+                &mut had_deferred,
                 seen_partial,
                 seen_complete,
                 m,
@@ -657,6 +706,7 @@ impl Index {
             }
         }
         for h in multi {
+            let mut had_deferred = false;
             if let Some(found) = self.match_premise_step(
                 stmts,
                 d,
@@ -665,6 +715,7 @@ impl Index {
                 &args,
                 missing,
                 require_all,
+                &mut had_deferred,
                 seen_partial,
                 seen_complete,
                 m,
