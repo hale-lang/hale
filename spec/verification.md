@@ -6123,6 +6123,11 @@ nothing about a member's callers.
 reference and a third under another, and `folds.hl` has four counted
 loops against closed forms.
 
+Wasm32 uses the same member proof, including groups of more than two
+functions in model order. The reference is a model definition and can
+be absent from the link. Each member needs its own linked result.
+A counted loop also has a separate obligation for its region calls.
+
 ### Entries in a scratch subregion
 
 A free function with a counted loop lowers to arithmetic between two
@@ -6168,7 +6173,19 @@ is the contract's parent and the child the creation returned is fresh,
 the replay of a `Scratch` run ends with the regions as it found them.
 The subregion the entry opened is released before it returns, and
 nothing else was released. `scope_F` states the same balance on the
-decoded expression, as on Wasm32.
+decoded expression.
+
+On Wasm32 the hidden arena arrives in parameter zero and the words in
+parameters one through the arity. The reader follows each call with
+its own locals and operand stack, logging the two runtime calls and
+their actual operands. A private helper can return a word. The region
+handles cannot be used as words. The module supplies the function
+indices by name and signature. The same `bracket_checked` proof and
+`regions.execution` root apply to the arithmetic, repetition and
+whole-word selection fragment. The word reader also supports masks.
+Those keep the value and scope proofs without an extra event theorem
+because the shared event terms lack bitwise AND. No execution cost
+bound follows from the arithmetic result.
 
 Proved, for one artifact: the obligation and the balance above.
 Assumed: the reading of each instruction, where the arena and the

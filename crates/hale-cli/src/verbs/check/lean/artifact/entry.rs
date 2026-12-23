@@ -23,6 +23,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_scratch;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
@@ -293,12 +294,6 @@ fn select(
                         Property::Pair(*g)
                     }
                     Predicate::Refines(_) => {
-                        // The obligation is the same on every target. Wasm32
-                        // keeps the model theorem until its own tests hold
-                        // the binding there.
-                        if target.arch == TargetArch::Wasm32 {
-                            continue;
-                        }
                         // One reference law covers the group. Its position in
                         // the evidence can follow a checked source projection
                         // and is independent of the member's function id.
@@ -685,7 +680,10 @@ pub(super) fn emit<'a>(
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
-        let definitions = if wasm {
+        let definitions = if wasm && b.scratch && b.term.as_ref().is_ok_and(wasm_scratch::supported) {
+            let name = lean_list(entry.name.as_bytes());
+            wasm_scratch::emit(&mut text, &mut info, f, &name, arity, CREATE, RELEASE)
+        } else if wasm {
             let name = lean_list(entry.name.as_bytes());
             let code = if b.scratch {
                 format!(
