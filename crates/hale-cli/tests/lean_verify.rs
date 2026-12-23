@@ -2187,24 +2187,28 @@ fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
 #[test]
 fn large_slices_check_every_chunk_for_groups_and_effects() {
     let dir = scratch("slice_chunks");
-    let mut src = String::from("effect write;\n@effects(is: { write })\nfn commit() {}\n");
+    let mut leaves = String::new();
+    let mut calls = String::new();
     for i in 0..257 {
-        src.push_str(&format!("fn leaf_{i:03}() {{}}\n"));
+        leaves.push_str(&format!("fn leaf_{i:03}() {{}}\n"));
+        calls.push_str(&format!("    leaf_{i:03}();\n"));
     }
-    src.push_str("fn scan() {\n");
-    for i in 0..257 {
-        src.push_str(&format!("    leaf_{i:03}();\n"));
-    }
-    src.push_str(r#"}
-group tasks = { scan };
-group sinks = { commit };
-main locus App {
-    claims {
+    // Keep the generated program in a single template. The corpus
+    // extractor must never see the tail of scan as a standalone file.
+    let src = format!(r#"effect write;
+@effects(is: {{ write }})
+fn commit() {{}}
+{leaves}fn scan() {{
+{calls}}}
+group tasks = {{ scan }};
+group sinks = {{ commit }};
+main locus App {{
+    claims {{
         no_commit: forbid reaches(tasks, sinks);
         no_writes: forbid reaches(tasks, effects(write));
-    }
-}
-fn main() { App { }; scan(); }
+    }}
+}}
+fn main() {{ App {{ }}; scan(); }}
 "#);
     let source = dir.join("main.hl");
     std::fs::write(&source, &src).unwrap();
