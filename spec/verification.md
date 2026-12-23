@@ -1944,6 +1944,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 | `require constant_time(all G, secret)` | Varying that parameter must preserve the observations of a target leakage model. This requires paired machine traces. |
 | `require step_bound(all G, n)` | At most `n` source steps per invocation of each selected function. Linked replay independently checks the same bound on decoded instructions. |
 | `require deadline(all G, n ns)` | Each invocation must finish within a positive literal number of nanoseconds. This requires target costs and scheduling bounds. |
+| `require theorem(P)` | A standalone mathematical proposition, checked on request with `--lean-derive`. |
 | `require theorem(all G, Lemma)` | The compiler proves that the named Boolean Hale function holds on the inputs and return of each member. |
 
 `theorem` resolves a non-fallible free Hale function with a single pure
@@ -2158,6 +2159,28 @@ proposition using Lean natural numbers and finite indices. The kernel
 must check it independently. A client using the candidate on another
 statement must also establish their correspondence.
 
+The standalone form `require theorem(P)` shares the index statement
+and arithmetic search with imported declarations. A typed `forall`
+introduces a list of binders. Implications can separate binder groups.
+A `Fin<s>` requires an earlier `s: Nat`. Unknown, duplicate or wrongly
+indexed variables are type errors. The explicit command-line opt-in
+`--lean-derive` requests discovery. Ordinary checks report a deferred
+standalone claim as unchecked. It contributes no fact. The topology
+keeps an uncertified row even when the command succeeds. A malformed
+proposition or an existing failed law still blocks the command.
+
+A natural literal can range through the unsigned 64-bit maximum. The
+computed values have unbounded natural semantics. `Odd(n)` abbreviates
+`exists(k: Nat, n == 2 * k + 1)` only when `k` is fresh for `n`.
+General existential goals retain their bodies. Search tries witnesses
+from in-scope natural arguments, finite values, constants and sums.
+Replay supplies each witness and proves the instantiated obligation.
+A missed witness leaves the row open. Arbitrary existential assumptions
+and quantifier alternation require additional reasoning. Source parsing
+and correspondence of the generated proposition to the typed statement
+remain compiler trust boundaries. No executable behavior follows from a
+standalone mathematical theorem alone.
+
 For a guarded position contract, discovery can use this judgment for
 a conjunction of signed strict or nonstrict inequalities. Its guard
 compares arguments and nonnegative literals. Every used argument must
@@ -2253,6 +2276,22 @@ Boolean formula. Formulas contain Boolean literals, signed comparisons,
 is the return value. `old(x)` is the value of the input at entry or a
 field just before the update in `preserves`. Invariants only name the
 current state. Group members must bind every name with the right sort.
+
+Bitwise `&`, `|`, `^` and `~` operate on all 64 bits. Both `<<` and
+`>>` fill with zero. The count must project to a constant between
+zero and 63. A body with an unsupported shift leaves its consumers
+open. The verifier never reduces a shift count modulo the word size.
+
+For an equality of bit expressions with at most 256 nodes across
+both operands, the compiler traces each output bit to a Boolean
+expression on indexed input bits. It simplifies constant inputs to
+gates and cancels equal inputs to exclusive-or. Identical routes at
+all positions suffice for equality. Unequal routes alone cannot
+refute it. A counterexample still needs an actual input assignment.
+`HaleIR.Bits.checked` proves the route semantics from `HaleIR.eval`
+and checks every position by kernel reduction. This proof does not
+depend on a native computation oracle. The source projection, including
+the width of each operand, remains trusted.
 
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
@@ -3818,6 +3857,10 @@ fixture across a list of target CPUs.
   operand stack and checks that the address is aligned and in bounds.
   Wasm32 has no theorem over every state yet.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
+  A package with a keyed session claim admits up to 64 KiB to
+  accommodate the bus runtime, including when the reply layout
+  leaves that claim at the model level. The separate host-call profile keeps
+  its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
@@ -3980,9 +4023,16 @@ This check gives no guarantee about concurrent writers. An ARM64
 and refuses a symbolic pointer or runtime handle.
 On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
-its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
-constructors and the command body for up to 2048 instructions. The host
-invokes `main` on a fresh instance. An exported `_hale_start` may exist
+its upper lanes were also cleared.
+
+On Wasm32 the checker executes up to 256 instructions in the exported
+wrapper. It tracks the origins of both parameters and the command's
+return value through locals and the operand stack. The wrapper must
+invoke a checked constructor tree once, call the command with the
+original arguments in order and return its exit status. The constructor
+reader has a depth budget of 256. The command body has a budget of 2048
+instructions. The host invokes `main(0, 0)` on a fresh instance.
+An exported `_hale_start` may exist
 but has not run. A start section is refused. Replay collects the byte
 ranges that constructors can write across branches and nested calls.
 An overlap with the format string or input literal, including the
@@ -4108,23 +4158,57 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### The parts of a linked proof
+
+The two linked proofs below, of record state and of a session handler,
+have four parts, and each is named apart from the others.
+
+* The **reference** is a term of the application model. It comes from
+  the source and is the same for every artifact built from it:
+  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
+  keyed handler.
+* The **obligation** is a statement that relates a run of the linked
+  code to the reference: `HaleTrace.Realizes` for a method, and
+  `HaleTrace.accepts` with `run_serves` for a handler. It names no
+  instruction, no analysis and no target, and it covers what a run
+  does that an observer can tell: the state it leaves, the calls it
+  makes with their arguments, their order, and whether it returns.
+* The **discharge** proves the obligation for one artifact. Today it
+  is an instruction reader and an analysis with a soundness theorem,
+  evaluated by the kernel on the linked bytes.
+* The **trusted base** is what the obligation takes without proof: the
+  reader's translation of each instruction, and the representation,
+  which says where the model's state and arguments are in the machine.
+
+Another compiler, another optimization or another target changes the
+bytes the discharge is run on and nothing else. Two artifacts that
+share no instruction meet one obligation or are refused, and the tests
+hold x86-64 and ARM64 builds of one method to one transition. Checking
+an artifact that some other tool produced needs its symbols and a
+representation for it. The compiler supplies the representation today,
+from its own layout and calling convention.
+
+What the obligations do not yet cover is failure in a method, since
+`Realizes` requires the run to return, and anything the model has no
+term for, such as a failed publication in `HaleSession`.
+
 ### Record state behind the receiver's pointers
 
-A locus whose signed slots are fields of value records keeps each
-record behind a pointer in its receiver, and the receiver decoder above
-reads only the receiver's own words. On Linux x86-64 and macOS ARM64
-the methods of such a locus are read by the instruction readers of the
-session proof below, and their entries have
-`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
-linked check refuses the claim there. A locus that mixes scalar and
-record slots is refused, and so is a `linearizable` law over record
-slots.
+A locus with a signed slot in a value record keeps each record behind
+a pointer in its receiver, and the receiver decoder above reads only
+the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+of such a locus are read by the instruction readers of the session
+proof below, and their entries have `"abi": "hale-record-receiver"`.
+Its other signed slots can be the receiver's own words. Wasm32 has no
+reader for these methods and the linked check refuses the claim there.
+A `linearizable` law over such a locus is refused as well.
 
-`cells` in the entry gives, for each slot in field order, the offset
-of the receiver's pointer to the record and the offset of the word in
-the record: the header word, then one pointer for each record in the
-receiver's physical order, and in a record one word for each field in
-declaration order. A method that keeps its records anywhere else fails
+`cells` in the entry gives the word of each slot in field order. A
+slot of the receiver itself is one offset. A slot in a record is the
+offset of the receiver's pointer to the record and the offset of the
+word in the record. The receiver's words follow its header word in its
+physical order, a pointer for each record among them, and a record has
+one word for each field in declaration order. A method that keeps its records anywhere else fails
 the check. Nothing else ties these offsets to the source names, so
 they are trusted in the way the receiver offsets are.
 
@@ -4132,14 +4216,18 @@ they are trusted in the way the receiver offsets are.
 method leaves in each record word in scope, over the words at entry
 and the method's arguments:
 
-* An eight-byte load of one of the receiver's record pointers is that
+* An eight-byte load of a state word of the receiver itself is that
+  word's current value, which is the stored value after a store.
+* A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value, which is the stored value after a store.
+  current value in the same way. A pointer is eight bytes on both
+  targets that are read today.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
-* A store has to be a whole word, of a followed value, to a record
-  word in scope. A store to the receiver, through an argument, or to
-  a word outside the scope is refused.
+* A store has to be a whole word, of a followed value, to a state
+  word in scope. A store to any other word of the receiver, a pointer
+  to a record among them, through an argument, or to a word outside
+  the scope is refused.
 * A test has to compare two followed values as whole words, for
   equality or signed order. The two sides are joined word by word.
 * A call has to be to `lotus_arena_create_subregion`,
@@ -4199,11 +4287,23 @@ one that loads, adds and stores, and a build for another processor
 each meet the same statement or are refused. `update` and `program`
 are one way to meet it.
 
-The representation is part of the statement: `cells`, and `registers`,
-where the arguments arrive. Today the compiler supplies both from its
-own layout and calling convention, and they are trusted. An artifact
-that keeps its records elsewhere would need its own, and nothing reads
-one from an artifact yet.
+The representation is part of the statement: the width of a pointer,
+`cells`, and `registers`, where the arguments arrive. Today the
+compiler supplies all three from its own layout and calling
+convention, and they are trusted. An artifact that keeps its records
+elsewhere would need its own, and nothing reads one from an artifact
+yet.
+
+The width of a pointer is the first argument of `Realizes`, and of
+`update`, `program`, `Sep` and `Keeps`: `.eight`, or `.four` for a
+target whose addresses are 32 bits. A state word is eight bytes at
+either width. A record's address is the pointer's bytes read as an
+unsigned number, a load is a pointer load only when it reads exactly
+those bytes, and separation is stated over them: a state word may
+begin where a four-byte pointer ends. The entry gives the width as
+`pointer_bytes`. Both native targets use `.eight`. The four-byte case
+is proved and exercised on trees written by hand, and no reader
+produces one from a linked file yet.
 
 The package then proves, for each method:
 
@@ -4250,11 +4350,11 @@ concurrent observers and an interruption in the middle of a method.
 
 For a checked literal-key `exactly_once` law with `session`, `hale-session-v1`
 resolves the private subscription wrapper of the keyed handler. On
-Linux x86-64 and macOS ARM64 `Trace.lean` follows the wrapper one
+Linux x86-64, macOS ARM64 and Wasm32 the reader follows the wrapper one
 instruction at a time from its entry and builds a tree of the loads,
 stores and calls it performs and the tests it branches on. Registers
-hold terms over the entry registers, the values loaded and the results
-of calls. Each target has its own instruction reader. The tree and the
+or locals hold terms over the incoming arguments, the values loaded
+and the results of calls. Each target has its own instruction reader. The tree and the
 check are the same. Lean then holds every path of that tree to the
 handler's rules:
 
@@ -4349,10 +4449,11 @@ routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not
 change between its read and the publication. The marker is the
-receiver's first field and the retired word is at offset 32. The
-payload literal is the key, and the key fits in 31 bits on x86-64 and
-in 16 on ARM64. No stack word of the wrapper is taken to survive a
-call, since a callee owns its incoming argument words. A store keeps
+receiver's first field and the retired word is at offset 32 on native
+or 24 on Wasm32. The payload literal is the key, and the key fits in
+31 bits on x86-64 and Wasm32 or 16 on ARM64. The native readers discard the
+wrapper’s stack words on calls because a callee owns its incoming
+argument words. A store keeps
 only the bytes it writes: a literal is truncated to the store's width,
 and any other value stored narrower than a word is not followed.
 
@@ -4363,8 +4464,36 @@ their calls, so a publication placed there is refused. It claims
 nothing about what the two routines do. The live-receiver premise below
 excludes those executions.
 
-Wasm32 has no interpreter for the wrapper yet. There the claim keeps
-its model theorem.
+On Wasm32, `WasmTrace.lean` resolves the wrapper and runtime callees by
+linker name, function index and signature. It follows the operand stack,
+locals, empty blocks, branches, loads, stores and calls for up to 512
+instructions per path. The receiver is local 0. The marker is at byte 4.
+Global 0 holds the mutable shadow stack pointer. The environment uses
+index 128 for its entry value, outside the admitted local indices.
+The reader follows stores into a private frame and discards its known
+contents when a frame address escapes to a call. A callee without a
+frame argument must have no access to the frame, including through a
+retained alias. Stable local routing, the correct queue and serializer
+and the behavior of the local dispatch routine are runtime contracts.
+The linked profile requires a single integer key as the entire reply.
+A wider payload keeps its model theorem and leaves independent entries
+eligible. A failed check on an eligible wrapper fails the package.
+Normal return requires
+the shadow stack pointer restored. Address arithmetic on frame pointers
+stays within 4096 bytes below the incoming pointer. Defined accesses,
+sufficient disjoint shadow stack space, preservation of the stack
+pointer across calls and stable subject bytes from the checked data
+segment are premises. The other immutable i32 globals used by the
+wrapper are read from the module.
+
+A Wasm branch on a byte tests for nonzero. The shared monitor tests
+whether the marker equals one. `WasmSession.lean` uses a normalized tree
+for the check and proves that its run agrees with the original under
+`Canonical`, which requires the bytes actually tested as Booleans to be
+zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
+`run_serves` to each normal return under that same premise. The dispatch
+implementation, transport and any observation after a terminal panic
+remain outside this result.
 
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that
@@ -4612,6 +4741,42 @@ topics and instances in a common table.
 | Application endpoint | The witness remains in the group and keeps its endpoint. A fleet needs a deployed witness on the correct side of a matching route with a nonempty opposite side. |
 | `cover keys` | Group membership and the entire registration list for the topic are unchanged. A new explicit match outside the group can take a key away from a fallback inside it. |
 
+`Language.Substitution` constructs a joined certificate when a filled
+hole **is reachable**. `Composition.Part` carries the model slice,
+claim and certificate used by an existing check, plus a function
+mapping local function indices into the joined table. `compose?` takes
+a list of those parts, the joined model and the desired claim. It
+accepts group and direct-effect exclusions. It checks all of the
+following conditions.
+
+1. Each part has a `Cert.closure` accepted by `HaleCore.check`. Its
+   region consists of the unmasked, phase-selected roots and that
+   closure, qualified into the joined table.
+2. Each selected joined root is a qualified part root. Every selected
+   step out of the union of the regions either goes to a part root or
+   matches the qualified endpoints of a selected step from a part's
+   region. These tests include callback cycles and new route edges.
+3. On each supplied vertex any forbidden joined observation must
+   already be forbidden in the supplying part. This includes paths of
+   length zero. Group membership and direct effects are checked in
+   their own tables.
+
+On success `compose_checked` establishes that the ordinary checker
+accepts the returned closure. `compose_sound` derives the joined law.
+The result can itself be a part. Failure leaves the claim open to
+other evidence. Even a safe join can fail these sufficient conditions,
+for example when it adds a root in a part's interior. Only parts used
+for this claim need to be supplied.
+
+For visible frames and queued senders, `compose_group_runs` and
+`compose_effects_runs` check the union of the contracted and detailed
+edges in `Execution.combined`. They require the existing lower-row
+derivation and equality of the selected source roots before masking.
+They cover every in-scope frame history followed by a selected
+detailed suffix. Qualification and matching selected endpoints suffice
+for these reachability claims alone. These checks do not establish
+routing policy, wire identity or behavioral equivalence.
+
 `Fleet.count_sound` uses one row per distinct deployed instance for
 a resolved wire subject and direction. The lower bound counts known
 hits. The upper bound adds every as yet uncounted instance lacking
@@ -4619,6 +4784,14 @@ the relevant completeness. For every completion of those rows a
 decided comparison is correct in both directions. An undecided
 comparison supplies no verdict. A second possible publisher can
 preserve a minimum of one while reopening equality to one.
+
+For the same population, `Fleet.narrows` checks distinct instance ids
+and compares rows by identity, allowing reordering. Every known hit
+must remain known and every new possibility must have been possible
+before. `Fleet.prior_completion` shows that any completion of the new
+rows also completes the old rows. `Fleet.count_stable` preserves every
+decided equality, upper bound or lower bound, including refutations.
+Adding or removing a replica requires a fresh count.
 
 These results are checked by `lake build` in `lean/HaleCore`. Artifact
 admission, identity qualification, coverage of changed sites, route
