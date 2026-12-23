@@ -3875,6 +3875,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     extra.push_str(&methods);
     pr.push_str(&inferred);
     idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
+    if linked_history && !lifecycle.is_empty() {
+        let partition = include_str!("../../../../../lean/Verification/Partition.lean");
+        if !pr.contains(partition) {
+            pr.push_str(partition);
+        }
+    }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -3961,7 +3967,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if let Some(path) = opts.artifact {
         let (module, meta) =
-            artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle)?;
+            artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);

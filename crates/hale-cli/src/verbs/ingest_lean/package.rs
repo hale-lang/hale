@@ -241,6 +241,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             for key in [
                 "invocation",
+                "commit",
+                "routed",
                 "update",
                 "storage",
                 "exchange",
@@ -266,6 +268,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                         || !roots.insert(root)
                     {
                         return Err(format!("unmatched caller segment {root}"));
+                    }
+                    if segment["store"].is_object() {
+                        let routed = theorem(&segment["store"], "routed")?;
+                        if routed != format!("{root}_routed") || !roots.insert(routed) {
+                            return Err(format!("unmatched Wasm routed interval {routed}"));
+                        }
+                    }
+                    if segment.get("verified").is_some() {
+                        let checked = theorem(segment, "verified")?;
+                        if checked != format!("{root}_verified") || !roots.insert(checked) {
+                            return Err(format!("unmatched Wasm execution witness {checked}"));
+                        }
                     }
                 }
             }
@@ -634,6 +648,7 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
         }
     }
     for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        wasm::dependencies(m, entry, declarations)?;
         for segment in entry["caller_segments"].as_array().into_iter().flatten() {
             let root = theorem(segment, "theorem")?;
             let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;

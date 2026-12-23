@@ -111,6 +111,14 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
             row["registered"],
             format!("{}_registered", row["theorem"].as_str().unwrap())
         );
+        assert_eq!(
+            row["outcome"],
+            format!("{}_outcome", row["theorem"].as_str().unwrap())
+        );
+        assert_eq!(
+            row["verified"],
+            format!("{}_verified", row["theorem"].as_str().unwrap())
+        );
         let pairs = row["pairs"].as_str().unwrap();
         assert_eq!(
             row["arrival"],
@@ -223,8 +231,16 @@ example : earlier artifactBytes =
 def switched : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{cmp}))}}
 example : byte switched {cmp} = 0x52 := by decide +kernel
 example : earlier switched = none := by decide +kernel
+open WasmService1 in
+def latePair (b : Bytes) :=
+  (Dispatch.linked b {:?}).bind (Dispatch.replayPair b wasmServiceCalls
+    locations (HaleWasm.Trace.service b {:?}) lifecycleTrace_0 lifecycle_0_10_1_segment
+    (27,()) (wasm_lifecycle_0_10_1_cursor 0))
+example : latePair changed = none := by decide +kernel
+example : latePair switched = none := by decide +kernel
 def wrongNotice : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ ({flip} <<< (8*{pass}))}}
 example : earlier wrongNotice = none := by decide +kernel
+example : latePair wrongNotice = none := by decide +kernel
 example : ((Dispatch.linked wrongNotice {:?}).bind fun xs =>
     (Dispatch.capture wrongNotice wasmServiceCalls lifecycleTrace_0 lifecycle_0_0_1_segment
       (18,()) (wasm_lifecycle_0_0_1_cursor 2) xs).map Prod.snd) = some none := by decide +kernel
@@ -241,7 +257,7 @@ example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor
 example : journalEffects changed =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
 ",
-        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
+        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
     );
     check_interval_lean(dir, &check);
 }
@@ -249,10 +265,37 @@ example : journalEffects changed =
 fn reject(dir: &Path) {
     let (code, out, err) = prove(dir);
     assert_ne!(code, 0, "{out} {err}");
-    assert!(
-        format!("{out}{err}").contains("Artifact.lean:"),
-        "{out} {err}"
-    );
+    // A broken support module also makes Lean reject the package. Only
+    // count a failed obligation inside the generated method simulation.
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let mut failed = false;
+    for line in err.lines().chain(out.lines()) {
+        let Some((_, site)) = line.split_once("Artifact.lean:") else {
+            continue;
+        };
+        let Some((number, message)) = site.split_once(':') else {
+            continue;
+        };
+        let Some(at) = number.parse::<usize>().ok() else {
+            continue;
+        };
+        let enclosing = proof
+            .lines()
+            .take(at)
+            .filter(|s| {
+                ["theorem ", "def ", "end ", "namespace "]
+                    .iter()
+                    .any(|prefix| s.starts_with(prefix))
+            })
+            .last();
+        assert!(
+            enclosing.is_some_and(|s| s.starts_with("theorem answered :"))
+                && message.contains("`grind` failed"),
+            "unexpected Lean failure at {enclosing:?}\n{line}"
+        );
+        failed = true;
+    }
+    assert!(failed, "missing method failure\n{out} {err}");
 }
 
 fn dial(tag: &str) -> PathBuf {
@@ -311,6 +354,9 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
 example : wasm_lifecycle_0_0_1_registered.isNone = true := by decide +kernel
+example : wasm_lifecycle_0_0_1_outcome = none := by decide +kernel
+example : wasm_lifecycle_0_0_1_available.val = false := rfl
+example : wasm_lifecycle_0_0_1_outcome = none := wasm_lifecycle_0_0_1_verified
 ",
     );
 }
@@ -357,6 +403,49 @@ example : prior changed = some ([(19,0),(19,19)],19,some 0) := by decide +kernel
         b"Panel.apply",
     );
     check_interval_lean(&dir, &check);
+}
+
+// Keep the same ABI and independently relink each different transition.
+// Build with the matching law, then check against the original claims.
+#[test]
+fn wasm_service_rejects_changed_key_receipt_and_clamp() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-commit-control");
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    for (body, replacement, law, adjusted) in [
+        (
+            "self.key = 7;",
+            "self.key = 6;",
+            "store.key == 7",
+            "store.key == 6",
+        ),
+        (
+            "previous: prior }",
+            "previous: prior + 1 }",
+            "result.previous == old(store.level)",
+            "result.previous == old(store.level) + 1",
+        ),
+        (
+            "self.level = 0; } else",
+            "self.level = 1; } else",
+            "choose(change.level < 0, 0,",
+            "choose(change.level < 0, 1,",
+        ),
+    ] {
+        assert_eq!(original.matches(body).count(), 1);
+        assert_eq!(original.matches(law).count(), 1);
+        fs::write(
+            &path,
+            original.replace(body, replacement).replace(law, adjusted),
+        )
+        .unwrap();
+        build(&dir);
+        fs::write(&path, &original).unwrap();
+        reject(&dir);
+    }
 }
 
 // Swapping private state with the child link leaves all application
@@ -435,6 +524,42 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert_eq!(write["profile"], "wasm-direct");
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
+    // Frame transfers cover the two adapters over this storage
+    // operation. The directly callable leaf keeps its own guarantees.
+    for name in ["Panel.apply", "Panel.commit"] {
+        let entry = service["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["symbol"] == name)
+            .unwrap();
+        let id = entry["function"].as_u64().unwrap();
+        assert_eq!(entry["execution"], format!("service_{id}_session"));
+        assert_eq!(entry["commit"], format!("service_{id}_commit"));
+        assert_eq!(entry["routed"], format!("service_{id}_routed"));
+        assert_eq!(
+            entry["frame_transfer"]["source"],
+            format!("frame_retry_{id}")
+        );
+        assert_eq!(entry["frame_transfer"]["operation"], write["function"]);
+    }
+    let panel = service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Panel.apply")
+        .unwrap();
+    for row in panel["caller_segments"].as_array().unwrap() {
+        assert_eq!(row["store"]["operation"], write["function"]);
+        assert_eq!(row["store"]["agreement"], "retry_view_1");
+        assert_eq!(row["store"]["provider"], "reports_1");
+        assert_eq!(row["store"]["session"], "frame_session_1");
+        assert_eq!(
+            row["store"]["routed"],
+            format!("{}_routed", row["theorem"].as_str().unwrap())
+        );
+    }
+    assert!(write["frame_transfer"].is_null());
     check_caller_layout(&dir);
     check_examples(&dir, "wasm-service");
     let [sites, branches, span] = dispatches(&dir, &[true, false, true], Some(18));
@@ -491,6 +616,8 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : wasm_lifecycle_2_0_1_registered.map (fun (c,_,j) => (c.localId,c.link,j)) =
     some (2,28,none) := by decide +kernel
+example : wasm_lifecycle_2_0_1_outcome =
+    some ⟨11,7,none,[10],[6],[6]⟩ := by decide +kernel
 ",
     );
     // Redirect just the second request from the original pointer to
