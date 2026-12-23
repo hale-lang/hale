@@ -547,6 +547,10 @@ fn wasm_service_checks_record_state_reply_and_parent() {
         assert_eq!(row["store"]["agreement"], "retry_view_1");
         assert_eq!(row["store"]["provider"], "reports_1");
         assert_eq!(row["store"]["session"], "frame_session_1");
+        assert_eq!(
+            row["store"]["routed"],
+            format!("{}_routed", row["theorem"].as_str().unwrap())
+        );
     }
     assert!(write["frame_transfer"].is_null());
     check_examples(&dir, "wasm-service");

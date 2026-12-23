@@ -135,6 +135,19 @@ pub(super) fn select(
         .collect()
 }
 
+// The single invocation and the checked caller interval quantify
+// over exactly the same store, event and queue contracts.
+fn provider_parameters(id: usize, leaf: u64) -> String {
+    format!("{{Store Event World Key : Type}} [DecidableEq Key]
+    (b : Backend Store execute_{leaf}) (h : Implements b {leaf} execute_{leaf})
+    (run : Attempt Store Event execute_{leaf}) (events stopped : Emission Event execute_{leaf})
+    (info : ReportsWith b {leaf} run execute_{leaf} events stopped (fun _ _ => False))
+    (read : Cells (action_{id} run) World Key)
+    (traffic : Traffic (action_{id} run) World Key)
+    (inner : Internal World Unit Event)
+    (routing : Routes (unpack_{id} ∘ (boundary_{id} b).observe) read traffic inner (action_{id} run))")
+}
+
 pub(super) fn emit(
     services: &[Service],
     model: &ApplicationModel,
@@ -389,7 +402,6 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
 "
             )
             .unwrap();
-            lifecycle::emit(model, service, lifecycle, retry, text, &mut meta);
             meta["dispatch"] = json!(format!("service_{id}_dispatch"));
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),
@@ -478,16 +490,12 @@ theorem service_{id}_commit (e : Env) (m n : Mem)
                 let session = retry["session"]["theorem"]
                     .as_str()
                     .expect("emitted session");
-                writeln!(text,"
+                let premises = provider_parameters(*id, leaf);
+                writeln!(
+                    text,
+                    "
 open WasmService{id} HaleWasm.Trace HaleCore.Retry HaleCore.Retry.Partition in
-theorem service_{id}_routed {{Store Event World Key : Type}} [DecidableEq Key]
-    (b : Backend Store execute_{leaf}) (h : Implements b {leaf} execute_{leaf})
-    (run : Attempt Store Event execute_{leaf}) (events stopped : Emission Event execute_{leaf})
-    (info : ReportsWith b {leaf} run execute_{leaf} events stopped (fun _ _ => False))
-    (read : Cells (action_{id} run) World Key)
-    (traffic : Traffic (action_{id} run) World Key)
-    (inner : Internal World Unit Event)
-    (routing : Routes (unpack_{id} ∘ (boundary_{id} b).observe) read traffic inner (action_{id} run))
+theorem service_{id}_routed {premises}
     (e : HaleTrace.Env) (m n : HaleTrace.Mem)
     (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1)
     (a z : World) (k : Key) (notice : Notice (Option (BitVec 64))) (es : List Event)
@@ -504,7 +512,9 @@ theorem service_{id}_routed {{Store Event World Key : Type}} [DecidableEq Key]
   obtain ⟨p,ret,call,commit⟩ := service_{id}_commit e m n ok
   have session := {session} b h run events stopped info read traffic inner routing
   exact ⟨p,ret,commit,routedAnswer session before call sent⟩
-").unwrap();
+"
+                )
+                .unwrap();
                 meta["routed"] = json!(format!("service_{id}_routed"));
             }
             meta["execution"] = json!(format!("service_{id}_session"));
@@ -513,6 +523,9 @@ theorem service_{id}_routed {{Store Event World Key : Type}} [DecidableEq Key]
                 "operation": retry["session"]["operation"],
                 "scope":"one serialized live receiver, reachable entry for bounds, faithful delivery notices and ordered observations. Retry classification requires a repeated input. No durable storage or independent receiver routing is inferred."
             });
+        }
+        if !*scalar {
+            lifecycle::emit(model, service, lifecycle, retry, text, &mut meta);
         }
         entries.push(meta);
     }

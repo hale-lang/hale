@@ -173,6 +173,39 @@ theorem {theorem}_verified :
       {theorem}_available.val :=
   Dispatch.verified {theorem}_available.property (fun xs h => ({theorem} xs h).2.1)
 ").unwrap();
+        // A checked local pair and the provider schedule are separate.
+        // The adapter compares them using the same two concrete receipts.
+        if let (Some(transfer), Some(provider)) = (retry, session) {
+            const ROUTED: &str =
+                include_str!("../../../../../../../../../lean/Verification/WasmRouted.lean");
+            if !text.contains(ROUTED) {
+                text.push_str(ROUTED);
+            }
+            let projection = transfer["projection"].as_str().expect("checked projection");
+            let checked = transfer["theorem"].as_str().expect("checked transfer");
+            let leaf = provider["operation"].as_u64().expect("storage operation");
+            let law = provider["theorem"].as_str().expect("provider session");
+            let premises = provider_parameters(id, leaf);
+            writeln!(
+                text,
+                "
+open WasmService{id} HaleWasm.Trace HaleCore.Retry HaleCore.Retry.Partition in
+theorem {theorem}_routed {premises} :
+    Dispatch.Verified service_{id}_intervals
+      (Dispatch.replayPair artifactBytes wasmServiceCalls locations serviceTree
+        lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor 0))
+      (fun xs y => Dispatch.RoutedReplay artifactBytes wasmServiceCalls locations serviceTree view
+        lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor 0) xs y
+        (events_{id} events ∘ pack_{id}) (events_{id} stopped ∘ pack_{id})
+        (fun t k => unpack_{id} ((boundary_{id} b).observe (read t k))) traffic inner)
+      {theorem}_available.val :=
+  Dispatch.Verified.map {theorem}_verified fun _ _ ok =>
+    Dispatch.Completed.routed (p := {projection}) ok
+      ({law} b h run events stopped info read traffic inner routing) {checked}.1
+"
+            )
+            .unwrap();
+        }
         proofs.push(json!({
             "theorem":theorem, "source":source,
             "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
@@ -181,6 +214,7 @@ theorem {theorem}_verified :
             "verified":format!("{theorem}_verified"),
             "store":session.map(|s| json!({
                 "operation":s["operation"], "agreement":s["agreement"],
+                "routed":format!("{theorem}_routed"),
                 "provider":s["provider"], "session":s["theorem"],
                 "scope":"both logical updates and returned words via the checked adapter chain. A physical provider requires Implements and ReportsWith for this operation, and Routes for its queue. No restart guarantee"
             })),

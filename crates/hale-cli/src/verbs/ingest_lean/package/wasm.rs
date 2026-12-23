@@ -128,6 +128,15 @@ pub(super) fn dependencies(
                         .all(|k| store[*k] == s[*k]) =>
             {
                 require(root, theorem(s, "agreement")?)?;
+                let routed = theorem(store, "routed")?;
+                if routed != format!("{root}_routed") {
+                    return Err(format!("mismatched Wasm provider for interval {root}"));
+                }
+                require(routed, &checked)?;
+                require(routed, theorem(s, "theorem")?)?;
+                require(routed, theorem(&entry["frame_transfer"], "source")?)?;
+                require(routed, "HaleWasm.Trace.Dispatch.Verified.map")?;
+                require(routed, "HaleWasm.Trace.Dispatch.Completed.routed")?;
             }
             None if store.is_null() => {}
             _ => return Err(format!("mismatched Wasm store for {root}")),
@@ -319,7 +328,7 @@ mod tests {
             "routed":"service_4_routed","commit":"service_4_commit","invocation":"service_4_invoke",
             "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
             "caller_segments":[{"theorem":"pair","outcome":"pair_outcome","verified":"pair_verified",
-                "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
+                "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4","routed":"pair_routed",
                 "session":"frame_session_4"}}]});
         let decl = |name: &str, uses: &[&str]| -> Decl {
             serde_json::from_value(json!({
@@ -358,6 +367,19 @@ mod tests {
             ),
             ("pair".to_owned(), decl("pair", &[replay, "retry_view_4"])),
             (
+                "pair_routed".to_owned(),
+                decl(
+                    "pair_routed",
+                    &[
+                        "pair_verified",
+                        "frame_session_4",
+                        "frame_retry_4",
+                        "HaleWasm.Trace.Dispatch.Verified.map",
+                        "HaleWasm.Trace.Dispatch.Completed.routed",
+                    ],
+                ),
+            ),
+            (
                 "pair_verified".to_owned(),
                 decl(
                     "pair_verified",
@@ -373,6 +395,7 @@ mod tests {
             ("/invocation", json!("service_3_invoke")),
             ("/frame_transfer/source", json!("frame_retry_3")),
             ("/caller_segments/0/store/operation", json!(7)),
+            ("/caller_segments/0/store/routed", json!("other_routed")),
             ("/caller_segments/0/store/agreement", json!("retry_view_3")),
             ("/caller_segments/0/store/provider", json!("reports_3")),
             ("/caller_segments/0/store/session", json!("frame_session_3")),
@@ -416,6 +439,11 @@ mod tests {
         proofs.insert("pair".to_owned(), automatic);
         proofs.insert("pair_verified".to_owned(), witness);
         for (root, dep) in [
+            ("pair_routed", "pair_verified"),
+            ("pair_routed", "frame_session_4"),
+            ("pair_routed", "frame_retry_4"),
+            ("pair_routed", "HaleWasm.Trace.Dispatch.Verified.map"),
+            ("pair_routed", "HaleWasm.Trace.Dispatch.Completed.routed"),
             ("pair_verified", "pair"),
             ("pair_verified", "pair_available"),
             ("pair_verified", "HaleWasm.Trace.Dispatch.verified"),

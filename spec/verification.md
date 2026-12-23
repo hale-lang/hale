@@ -5130,6 +5130,19 @@ The named runtime calls preserve application bytes and emit no events
 under the chosen observer. Runtime metadata is separate. Unavailable
 outcomes leave the interval and independent method proofs intact.
 
+For a caller segment with that provider contract, `store.routed`
+specializes the verified outcome to two attempts for the selected key
+and request. At entry the provider projection must equal the linked
+receiver state. Between attempts, a history with no visible rows must
+preserve every key and have an empty event list. These properties
+follow from the routed session. Both attempts preserve every other
+key. A first completion uses the first linked receipt and makes the
+second linked receipt available on a completed retry. A first stop
+leaves the state unchanged, so a completed retry uses the first
+receipt instead. A lost notice admits both cases. Each attempt keeps
+the corresponding ordered completion or stop events. This comparison
+does not turn a dropped local return into a transport observation.
+
 The resulting `Lifecycle.run` equation uses the actual child state and
 receipt bytes, both ordered observations, the source's saved replies
 and the projected private word at entry and exit. It describes the
