@@ -3223,6 +3223,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         p.sys = Some((sys, names));
     }
+    let mut sampling = Vec::new();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
@@ -3262,6 +3263,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             // from the same model and refuse any disagreement.
             let reason = match hale_types::proof::evaluate(&table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
+                    if opts.derive.is_some() {
+                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
+                    }
                     for (member, ev) in evidence.iter().enumerate() {
                         positions |= replay::uses_position(ev);
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
@@ -3917,6 +3921,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
     let (mut extra, idempotency) = idempotency::emit(model, &mut pr, with_derivation);
+    if with_derivation && !sampling.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
+        let mut rows = Vec::new();
+        for law in sampling {
+            pr.push_str(&law.proof);
+            rows.push(law.row);
+        }
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+    }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),

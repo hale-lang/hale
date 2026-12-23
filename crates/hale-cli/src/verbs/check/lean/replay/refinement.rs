@@ -65,9 +65,9 @@ pub(super) fn statement(
     );
     let proof = entries.iter().rev().fold("trivial".to_string(), |rest, (_, actual)| {
         let proof = if hale_types::proof::bits::agrees(actual, reference.1) {
-            "HaleIR.Bits.checked (by decide +kernel)"
+            "HaleIR.Bits.checked (by decide +kernel)".to_owned()
         } else {
-            "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]"
+            format!("by intro ρ; simp only [HaleIR.eval] <;> exact ({})", super::SOLVE)
         };
         format!("And.intro ({proof}) ({rest})")
     });

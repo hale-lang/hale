@@ -33,6 +33,7 @@ crates/hale-cli/tests/fixtures/strided/main.hl	extrema	require ensures(all shift
 crates/hale-cli/tests/fixtures/strided/main.hl	same_cell	require ensures(all duplicate, (result == 0))	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	apart	forbid reaches(stores, workers) via { calls }	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	one_writer	count publishers(topic Readings) <= 1	Holds	None
+crates/hale-cli/tests/fixtures/weighted/main.hl	signed_dose	require refines(all readings, balance)	Holds	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	host_clean	forbid builds(host_fetch, Reader { bearer })	Holds	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_builds_no_host_reader	forbid builds(imported_fetch, Reader { bearer })	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_clean	forbid builds(imported_fetch, app::Reader { bearer })	Invalid	None
@@ -80,8 +81,6 @@ crates/hale-cli/tests/lean_verify.rs#5	two	count subscribers(topic Pings) == 1	H
 crates/hale-cli/tests/lean_verify/verification.rs#0	growing	require preserves(all gauges, (probe.peak >= old(probe.peak)))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(all gauges, (observed <= probe.peak))	Holds	None
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
-crates/hale-cli/tests/lean_verify/verification/bits.rs#0	extra	require ensures(all ids, forall(k, (result == (x | (k & 0)))))	Holds	None
-crates/hale-cli/tests/lean_verify/verification/bits.rs#0	masked	require ensures(all ids, (result == (x ^ 0)))	Holds	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None
 crates/hale-cli/tests/placement_artifact.rs#0	separated	require separate_domains(all left, all right)	Holds	None
