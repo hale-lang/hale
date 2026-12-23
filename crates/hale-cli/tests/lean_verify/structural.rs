@@ -466,7 +466,7 @@ fn common_tests_do_not_hide_a_different_tail_or_calendar_rule() {
 #[test]
 fn distribute_conditional_results_before_unfolding_lookups() {
     let dir = scratch("structural-catalog");
-    let source = fs::read_to_string(repo().join("tests/lean/verification/catalog.hl")).unwrap();
+    let source = fs::read_to_string(repo().join("tests/lean/verification/catalog_lookup.hl")).unwrap();
     let proof = check(&dir, &source);
     assert!(proof.contains("theorem c_0_projection"));
     let changed = source.replacen("authorized == 0", "authorized == 1", 1);

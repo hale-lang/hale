@@ -2357,7 +2357,7 @@ the public equation, replay unfolds data helpers while keeping word
 lookups opaque. Constructor equations leave the consumer visible until
 its argument has distributed over the condition. This works for
 recursive and nonrecursive matches such as the catalog lookup in
-`tests/lean/verification/catalog.hl`. The same induction and original
+`tests/lean/verification/catalog_lookup.hl`. The same induction and original
 public equation must still typecheck.
 
 Ordered guards in constructor equations compare signed 64-bit words
