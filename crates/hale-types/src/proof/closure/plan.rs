@@ -178,10 +178,18 @@ fn all_bound(t: &Term, args: &[Option<Term>]) -> bool {
     }
 }
 
-fn mentions_var(t: &Term, target: usize) -> bool {
+fn collect_unbound(t: &Term, args: &[Option<Term>], out: &mut BTreeSet<usize>) {
     match t {
-        Term::Var(i) => *i == target,
-        Term::App { args: xs, .. } => xs.iter().any(|x| mentions_var(x, target)),
+        Term::Var(i) => {
+            if args[*i].is_none() {
+                out.insert(*i);
+            }
+        }
+        Term::App { args: xs, .. } => {
+            for x in xs {
+                collect_unbound(x, args, out);
+            }
+        }
     }
 }
 
@@ -453,12 +461,89 @@ impl Index {
         Ok(None)
     }
 
+    fn match_premise_step<R>(
+        &self,
+        stmts: Statements<'_>,
+        d: &Statement,
+        g: &Statement,
+        h: &Term,
+        args: &[Option<Term>],
+        missing: usize,
+        require_all: bool,
+        seen_partial: &mut BTreeSet<Vec<Option<Term>>>,
+        seen_complete: &mut BTreeSet<Vec<Term>>,
+        m: &mut Meter,
+        take: &mut impl FnMut(Vec<Term>, &mut Meter) -> Search<Option<R>>,
+    ) -> Search<Option<R>> {
+        for local_h in &g.assumptions {
+            m.visit()?;
+            let mut next = args.to_vec();
+            if bind(d, g, h, local_h, &mut next, m)?
+                && next.iter().filter(|slot| slot.is_none()).count() < missing
+                && seen_partial.insert(next.clone())
+            {
+                if let Some(found) = self.complete_args(
+                    stmts,
+                    d,
+                    g,
+                    next,
+                    require_all,
+                    seen_partial,
+                    seen_complete,
+                    m,
+                    take,
+                )? {
+                    return Ok(Some(found));
+                }
+            }
+        }
+        for f_id in lookup(&self.conclusions, &self.var_conclusions, h) {
+            let f = stmts.get(f_id);
+            let mut next_d = args.to_vec();
+            let mut args_f = vec![None; f.binders.len()];
+            if !bind_pair(d, f, g, h, &f.conclusion, &mut next_d, &mut args_f, m)? {
+                continue;
+            }
+            if next_d.iter().filter(|slot| slot.is_none()).count() >= missing {
+                continue;
+            }
+            if f.binders == g.binders {
+                for (i, slot) in args_f.iter_mut().enumerate() {
+                    slot.get_or_insert(Term::Var(i));
+                }
+            }
+            let Some(complete_f) = args_f.into_iter().collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            if leaf(f_id, f, g, complete_f, m)?.is_none() {
+                continue;
+            }
+            if seen_partial.insert(next_d.clone()) {
+                if let Some(found) = self.complete_args(
+                    stmts,
+                    d,
+                    g,
+                    next_d,
+                    require_all,
+                    seen_partial,
+                    seen_complete,
+                    m,
+                    take,
+                )? {
+                    return Ok(Some(found));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn complete_args<R>(
         &self,
         stmts: Statements<'_>,
         d: &Statement,
         g: &Statement,
         args: Vec<Option<Term>>,
+        require_all: bool,
         seen_partial: &mut BTreeSet<Vec<Option<Term>>>,
         seen_complete: &mut BTreeSet<Vec<Term>>,
         m: &mut Meter,
@@ -472,93 +557,120 @@ impl Index {
             }
             return Ok(None);
         }
-        let mut any_premise_mentions = false;
-        for target in 0..args.len() {
-            if args[target].is_some() {
-                continue;
-            }
-            let mut matched_target = false;
-            for h in &d.assumptions {
-                if !mentions_var(h, target) {
-                    continue;
+        let mut unary: Vec<(usize, &Term)> = vec![];
+        let mut multi: Vec<&Term> = vec![];
+        let mut multi_vars = BTreeSet::new();
+        for h in &d.assumptions {
+            let mut vars = BTreeSet::new();
+            collect_unbound(h, &args, &mut vars);
+            match vars.len() {
+                0 => (),
+                1 => unary.push((*vars.iter().next().unwrap(), h)),
+                _ => {
+                    multi_vars.extend(vars);
+                    multi.push(h);
                 }
-                any_premise_mentions = true;
-                for local_h in &g.assumptions {
-                    m.visit()?;
-                    let mut next = args.clone();
-                    if bind(d, g, h, local_h, &mut next, m)?
-                        && next.iter().filter(|slot| slot.is_none()).count() < missing
-                    {
-                        matched_target = true;
-                        if seen_partial.insert(next.clone()) {
-                            if let Some(found) = self.complete_args(
-                                stmts,
-                                d,
-                                g,
-                                next,
-                                seen_partial,
-                                seen_complete,
-                                m,
-                                take,
-                            )? {
-                                return Ok(Some(found));
-                            }
-                        }
-                    }
-                }
-                for f_id in lookup(&self.conclusions, &self.var_conclusions, h) {
-                    let f = stmts.get(f_id);
-                    let mut next_d = args.clone();
-                    let mut args_f = vec![None; f.binders.len()];
-                    if !bind_pair(d, f, g, h, &f.conclusion, &mut next_d, &mut args_f, m)? {
-                        continue;
-                    }
-                    if next_d.iter().filter(|slot| slot.is_none()).count() >= missing {
-                        continue;
-                    }
-                    if f.binders == g.binders {
-                        for (i, slot) in args_f.iter_mut().enumerate() {
-                            slot.get_or_insert(Term::Var(i));
-                        }
-                    }
-                    let Some(complete_f) = args_f.into_iter().collect::<Option<Vec<_>>>() else {
-                        continue;
-                    };
-                    if leaf(f_id, f, g, complete_f, m)?.is_none() {
-                        continue;
-                    }
-                    matched_target = true;
-                    if seen_partial.insert(next_d.clone()) {
-                        if let Some(found) = self.complete_args(
-                            stmts,
-                            d,
-                            g,
-                            next_d,
-                            seen_partial,
-                            seen_complete,
-                            m,
-                            take,
-                        )? {
-                            return Ok(Some(found));
-                        }
-                    }
-                }
-            }
-            // Every complete substitution must bind `target`; once at least
-            // one premise binds it, avoid permuting independent slots.
-            if matched_target {
-                return Ok(None);
             }
         }
-        if !any_premise_mentions && d.binders == g.binders {
-            let mut weakened = args;
-            for (i, slot) in weakened.iter_mut().enumerate() {
-                slot.get_or_insert(Term::Var(i));
-            }
-            if let Some(complete) = weakened.into_iter().collect::<Option<Vec<_>>>() {
-                if seen_complete.insert(complete.clone()) {
-                    return take(complete, m);
+        if unary.is_empty() && multi.is_empty() {
+            if d.binders == g.binders {
+                let mut weakened = args;
+                for (i, slot) in weakened.iter_mut().enumerate() {
+                    slot.get_or_insert(Term::Var(i));
                 }
+                if let Some(complete) = weakened.into_iter().collect::<Option<Vec<_>>>() {
+                    if seen_complete.insert(complete.clone()) {
+                        return take(complete, m);
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        // When every premise must discharge (forward apply), any single
+        // unary-unbound premise constrains its variable completely without
+        // needing to permute independent variables.
+        if require_all {
+            if let Some(&(_, h)) = unary.first() {
+                return self.match_premise_step(
+                    stmts,
+                    d,
+                    g,
+                    h,
+                    &args,
+                    missing,
+                    require_all,
+                    seen_partial,
+                    seen_complete,
+                    m,
+                    take,
+                );
+            }
+        }
+        // In backward expansion, a variable that appears only in unary
+        // premises cannot be bound by any multi-variable premise, so trying
+        // all its unary premises is complete and avoids permuting unrelated
+        // slots.
+        if let Some(isolated) = unary
+            .iter()
+            .map(|(v, _)| *v)
+            .find(|v| !multi_vars.contains(v))
+        {
+            for &(v, h) in &unary {
+                if v != isolated {
+                    continue;
+                }
+                if let Some(found) = self.match_premise_step(
+                    stmts,
+                    d,
+                    g,
+                    h,
+                    &args,
+                    missing,
+                    require_all,
+                    seen_partial,
+                    seen_complete,
+                    m,
+                    take,
+                )? {
+                    return Ok(Some(found));
+                }
+            }
+            return Ok(None);
+        }
+        // Try unary premises first so single-variable seeds can unlock
+        // delayed universal matches on multi-variable premises.
+        for &(_, h) in &unary {
+            if let Some(found) = self.match_premise_step(
+                stmts,
+                d,
+                g,
+                h,
+                &args,
+                missing,
+                require_all,
+                seen_partial,
+                seen_complete,
+                m,
+                take,
+            )? {
+                return Ok(Some(found));
+            }
+        }
+        for h in multi {
+            if let Some(found) = self.match_premise_step(
+                stmts,
+                d,
+                g,
+                h,
+                &args,
+                missing,
+                require_all,
+                seen_partial,
+                seen_complete,
+                m,
+                take,
+            )? {
+                return Ok(Some(found));
             }
         }
         Ok(None)
@@ -578,19 +690,7 @@ impl Index {
         if !bind(d, g, &d.conclusion, &g.conclusion, &mut args, m)? {
             return Ok(None);
         }
-        // Reject immediately if any already-bound premise cannot discharge.
-        for h in &d.assumptions {
-            if !all_bound(h, &args) {
-                continue;
-            }
-            let Some(p) = instantiate_partial(h, &args, m)? else {
-                return Ok(None);
-            };
-            if self.premise(stmts, g, &p, m)?.is_none() {
-                return Ok(None);
-            }
-        }
-        if !premise_guided {
+        if !premise_guided || args.iter().all(Option::is_some) {
             let Some(arguments) = args.into_iter().collect::<Option<Vec<_>>>() else {
                 return Ok(None);
             };
@@ -611,6 +711,18 @@ impl Index {
             };
             return Ok(accept(&r).then_some(r));
         }
+        // Reject immediately if any already-bound premise cannot discharge.
+        for h in &d.assumptions {
+            if !all_bound(h, &args) {
+                continue;
+            }
+            let Some(p) = instantiate_partial(h, &args, m)? else {
+                return Ok(None);
+            };
+            if self.premise(stmts, g, &p, m)?.is_none() {
+                return Ok(None);
+            }
+        }
         let mut seen_partial = BTreeSet::new();
         let mut seen_complete = BTreeSet::new();
         self.complete_args(
@@ -618,6 +730,7 @@ impl Index {
             d,
             g,
             args,
+            true,
             &mut seen_partial,
             &mut seen_complete,
             m,
@@ -897,6 +1010,7 @@ impl Index {
                     d,
                     g,
                     args,
+                    false,
                     &mut seen_partial,
                     &mut seen_complete,
                     m,

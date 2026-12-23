@@ -818,3 +818,133 @@ fn subgoal_cap_bounds_peak_pending_during_expansion() {
     assert_eq!(peak_five, peak_five_again);
     assert_eq!(out_five, out_five_again);
 }
+
+#[test]
+fn legacy_saturate_does_not_double_charge_premises() {
+    let atom = |name: String| app("Prop", &name, vec![]);
+    let hyps: Vec<Term> = (0..1024).map(|i| atom(format!("H{i}"))).collect();
+    let mut goal_hyps = hyps.clone();
+    goal_hyps.push(atom("Extra".into()));
+    let t = Table::from([
+        (
+            "rule".into(),
+            Statement {
+                binders: vec![],
+                assumptions: hyps,
+                conclusion: atom("G".into()),
+            },
+        ),
+        (
+            "goal".into(),
+            Statement {
+                binders: vec![],
+                assumptions: goal_hyps,
+                conclusion: atom("G".into()),
+            },
+        ),
+    ]);
+    let ok = |id: &str, r: Option<&Rule>| r.is_some() || id == "rule";
+    let out = saturate(&t, Limits::default(), ok).unwrap();
+    assert!(!out.exhausted);
+    assert!(out.facts.contains_key("goal"));
+    assert_eq!(out.work, 525_829);
+    replay(&t, &out.facts, ok).unwrap();
+}
+
+#[test]
+fn unrelated_ground_seed_does_not_hide_delayed_universal_match() {
+    let c = |name: &str| app("Node", name, vec![]);
+    let f = |x| app("Node", "f", vec![x]);
+    let r = |x, y| app("Prop", "R", vec![x, y]);
+    let p = |x| app("Prop", "P", vec![x]);
+    let g = app("Prop", "G", vec![]);
+    let base = Table::from([
+        (
+            "rule".into(),
+            Statement {
+                binders: vec!["Node".into(), "Node".into()],
+                assumptions: vec![r(Var(0), Var(1)), p(Var(1))],
+                conclusion: g.clone(),
+            },
+        ),
+        (
+            "univ".into(),
+            Statement {
+                binders: vec!["Node".into()],
+                assumptions: vec![],
+                conclusion: r(f(Var(0)), Var(0)),
+            },
+        ),
+        (
+            "pa".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: p(c("a")),
+            },
+        ),
+        (
+            "goal".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: g,
+            },
+        ),
+    ]);
+    let mut with_distractor = base.clone();
+    with_distractor.insert(
+        "rbc".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: r(c("b"), c("c")),
+        },
+    );
+    let ok = |id: &str, _: &Statement, _: &Table, rule: Option<&Rule>| {
+        rule.is_some() || matches!(id, "rule" | "univ" | "pa" | "rbc")
+    };
+    for table in [&base, &with_distractor] {
+        let out = search(table, SearchLimits::default(), ok).unwrap();
+        assert!(!out.exhausted);
+        assert!(out.facts.contains_key("goal"));
+        replay_search(table, &out.lemmas, &out.facts, ok).unwrap();
+    }
+
+    // Also verify backward expansion when P(a) must be synthesized via A(a) -> P(a)
+    // alongside the distractor R(b, c).
+    let mut backward = with_distractor.clone();
+    backward.remove("pa");
+    backward.insert(
+        "aa".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: app("Prop", "A", vec![c("a")]),
+        },
+    );
+    backward.insert(
+        "ap".into(),
+        Statement {
+            binders: vec!["Node".into()],
+            assumptions: vec![app("Prop", "A", vec![Var(0)])],
+            conclusion: p(Var(0)),
+        },
+    );
+    backward.insert(
+        "r_fa".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: r(f(c("a")), c("a")),
+        },
+    );
+    let ok_bw = |id: &str, _: &Statement, _: &Table, rule: Option<&Rule>| {
+        rule.is_some() || matches!(id, "rule" | "univ" | "rbc" | "aa" | "ap" | "r_fa")
+    };
+    let out_bw = search(&backward, SearchLimits::default(), ok_bw).unwrap();
+    assert!(!out_bw.exhausted);
+    assert!(out_bw.facts.contains_key("goal"));
+    assert_eq!(out_bw.lemmas.len(), 1);
+    replay_search(&backward, &out_bw.lemmas, &out_bw.facts, ok_bw).unwrap();
+}
