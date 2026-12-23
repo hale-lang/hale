@@ -50,7 +50,7 @@ pub(super) fn derive(
                     {
                         if let Some(&dest) = decls.get(&call.to) {
                             if let Ok(a) =
-                                method::adapter::project(sites, typed, (l, f), dest, call.to)
+                                method::adapter::project(sites, typed, (l, f), dest, call)
                             {
                                 chain.push((id, a));
                                 id = call.to;

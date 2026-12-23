@@ -2598,7 +2598,7 @@ three separately auditable results for caller F.
 
 For example, `lease.hl` matches a saved local and three stores in
 `Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
-the eight-write receiver table. This transfer covers only that call.
+the eight-write receiver table. The prefix proof covers that call.
 Other table entries, extraction of the typed frame and constructor
 vectors, and the source ownership model remain trusted. A mismatch in
 the number of entry witnesses omits the prefix transfer. The induction
@@ -2635,6 +2635,49 @@ failure between a list operation's internal instructions. Extraction of
 the source operation boundaries and list layout is trusted. The result
 concerns logical storage and establishes neither native offsets nor
 persistence.
+
+**Callers and rejection outcomes.** After checking a direct child
+frame, the compiler may also emit `induction.transfers`. A transfer
+identifies the calling function F, the resolved site ordinal I within
+that function, and the direct target T. It records its immediate
+prerequisite in `prior`. The first step uses `frame_result_F`. Each
+successive step consumes the preceding transfer at the request
+computed by its own adapter. Caller and callee must have the same
+receiver and list layout at each such step. These adapters may bind
+pure locals or transform the reply. Each must make exactly one
+direct, non-looping call and leave the receiver to that callee.
+
+`frame_transfer_F_I_T` checks the site triple against the caller's
+projected call table and checks the complete invocation against its
+method result. With `--lean-derive` it also checks the typed endpoint
+pair in `lower.callSites`. The source ordinal comes from the model's
+call relation. Extracting that relation remains trusted.
+`HaleIR.sameReceiver` transfers reachability and the inferred bounds
+across an equality of receiver observations. It allows different
+result types on the two sides. Each caller's own method proof still
+checks its actual returned value.
+
+For fallible leaves, `frame_rejection_F` evaluates the first matching
+leaf guard on the original receiver and the successively adapted
+request. Its ordered alternatives are recorded in `rejections`.
+For every selected tag, the transfer proves membership in those
+alternatives and an invocation returning the **unchanged complete
+receiver** and the exact fallback, including every enclosing reply
+transformation. `frame_recovery_F` retains that calculation even when
+the public caller returns an ordinary record. For example,
+`Kiosk::submit` in `lease.hl` reaches `Vault::reserve` through
+`Kiosk::forward` and `Kiosk::open`. A full store and a negative
+quantity can select different failures while producing the same
+public ticket. Both alternatives preserve every field.
+
+`ingest-lean` checks the site, immediate dependency, compatible layout
+and ordered failure data for each row. It checks the prior result and
+the caller's method proof in the term dependencies before folding
+imports. A missing transfer leaves independently checked frame and
+claim results available. These results concern serialized invocations
+of projected methods. Durable storage, crash behavior, delivery and
+visible external effects continue to require their own contracts.
+An inferred bound gives no independent evidence of retry stability.
 
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting

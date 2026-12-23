@@ -174,4 +174,12 @@ theorem Batches.privateChange (ok : Batches reachable view locals lists ws t ste
           exact Or.inl rfl
         | cons q rest => exact listBatch.privateChange shape i
 
+/-- A total wrapper may adapt the reply. If the two invocations agree
+    on the projected receiver, its post-state laws transfer unchanged. -/
+theorem sameReceiver {A B : Type} {outer : Option (S × A)} {inner : Option (S × B)}
+    {a : S × A} {b : S × B} (run : outer = some a) (called : inner = some b)
+    (step : outer.map Prod.fst = inner.map Prod.fst) : a.1 = b.1 := by
+  rw [run, called] at step
+  exact Option.some.inj step
+
 end HaleIR

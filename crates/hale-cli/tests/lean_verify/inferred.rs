@@ -22,6 +22,100 @@ fn receiver<'a>(m: &'a Value, name: &str) -> &'a Value {
         .unwrap()
 }
 
+fn check_transfers(m: &Value, owner: &str, calls: &[&str], errors: Value) {
+    let proof = &receiver(m, owner)["induction"];
+    let hops = proof["transfers"].as_array().unwrap();
+    assert_eq!(hops.len(), calls.len());
+    let mut prior = &proof["prefixes"][0]["theorem"];
+    for (hop, name) in hops.iter().zip(calls) {
+        let row = m["method_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["method"] == *name)
+            .unwrap();
+        let id = &row["function"];
+        assert_eq!(hop["function"], *id);
+        assert_eq!(hop["site"], row["site"]);
+        assert_eq!(hop["callee"], row["callee"]);
+        assert_eq!(hop["prior"], *prior);
+        assert_eq!(
+            hop["theorem"],
+            format!("frame_transfer_{id}_{}_{}", row["site"], row["callee"])
+        );
+        assert_eq!(hop["rejections"], errors);
+        if !errors.is_null() {
+            assert_eq!(hop["admission"], format!("frame_rejection_{id}"));
+            assert_eq!(hop["recovery"], format!("frame_recovery_{id}"));
+        }
+        prior = &hop["theorem"];
+    }
+}
+
+// Recheck only the outer transfer against the already compiled prefix,
+// inner call and method proofs, so failures cannot come from a new input.
+fn reject_forged_transfers(lake: &Path, pkg: &Path, proof: &str, hop: &Value) {
+    let id = &hop["function"];
+    let site = format!("[({id}, {}, {})]", hop["site"], hop["callee"]);
+    let start = proof.find(&format!("def frame_sites_{id} ")).unwrap();
+    let body = proof[start..].split("\n\n").next().unwrap();
+    let prior = body
+        .lines()
+        .find(|line| line.starts_with("  have prior :="))
+        .unwrap();
+    let shifted = prior.replace(&format!("(request_{id} (()) a)"), "(a.1 + 1, ())");
+    let reply = format!("frame_recovery_{id} s a e, ()");
+    let mut file = String::from("import Proofs\nopen HaleCore\n");
+    let mut sections = vec![];
+    for (name, bad) in [
+        ("ForgeSite", body.replacen(&site, "[]", 1)),
+        ("ShiftRequest", body.replacen(prior, &shifted, 1)),
+        (
+            "ChangeReceipt",
+            body.replacen(&reply, &format!("frame_recovery_{id} s a e + 1, ()"), 1),
+        ),
+        (
+            "OmitError",
+            body.replacen(
+                "[\"Failure::Full\", \"Failure::Missing\"]",
+                "[\"Failure::Full\"]",
+                1,
+            ),
+        ),
+    ] {
+        assert_ne!(bad, body);
+        let theorem = bad.lines().position(|l| l.starts_with("theorem ")).unwrap();
+        let from = file.lines().count() + theorem + 2;
+        file.push_str(&format!("namespace {name}\n{bad}\nend {name}\n"));
+        sections.push((name, from..file.lines().count()));
+    }
+    fs::write(pkg.join("Changed.lean"), file).unwrap();
+    let result = Command::new(lake)
+        .args(["env", "lean", "Changed.lean"])
+        .current_dir(pkg)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        !result.status.success() && !log.contains("timeout"),
+        "{log}"
+    );
+    for (name, mut lines) in sections {
+        assert!(
+            lines.any(|line| log.lines().any(|msg| msg
+                .starts_with(&format!("Changed.lean:{line}:"))
+                && [
+                    "Application type mismatch",
+                    "Tactic `rewrite` failed",
+                    "Tactic `rfl` failed"
+                ]
+                .iter()
+                .any(|reason| msg.contains(reason)))),
+            "{name}: {log}"
+        );
+    }
+}
+
 #[test]
 fn inferred_induction_covers_all_constructors_and_lifted_writes() {
     let dir = scratch("inferred-state");
@@ -222,6 +316,14 @@ fn a_bounded_child_commits_on_the_last_install_only() {
         }
         assert_eq!(link["write_rows"], json!(writes));
         assert_eq!(link["list_writes"], ranges);
+        if owner == "Desk" {
+            check_transfers(
+                &m,
+                owner,
+                &["Desk::submit", "Desk::send", "Desk::reserve"],
+                json!(["Fault::Busy", "Fault::Negative"]),
+            );
+        }
         let target = m["method_projections"]
             .as_array()
             .unwrap()
@@ -245,6 +347,12 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
     let source = fs::read_to_string(repo().join("tests/lean/verification/list_commit.hl")).unwrap();
     assert!(!source.contains("invariant("));
     let m = emit(&dir, &source, true, 0);
+    check_transfers(
+        &m,
+        "Monitor",
+        &["Monitor::record", "Monitor::forward", "Monitor::measure"],
+        Value::Null,
+    );
     let state = receiver(&m, "Monitor");
     let link = &state["induction"]["prefixes"][0];
     assert_eq!(link["list_writes"], json!([[1, 5], [5, 7], [7, 11]]));
@@ -301,11 +409,23 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
             let log = String::from_utf8_lossy(&result.stdout);
             let first = log.lines().find(|l| l.contains("error:")).unwrap_or("");
             assert!(
-                !result.status.success() && first.contains(&format!("{file}:{failed_line}:")),
+                !result.status.success()
+                    && !log.contains("timeout")
+                    && first.contains(&format!("{file}:{failed_line}:")),
                 "{name}: {first}"
             );
         }
     }
+    // A second call invalidates the wrapper, regardless of whether its
+    // reply is read. Both independent method claims remain available.
+    let multiple = source.replace("let shifted = n + 4;", "let shifted = self.forward(n);");
+    let unsupported = emit(&dir, &multiple, false, 1);
+    assert_eq!(unsupported["term_proofs"], json!([0, 1]));
+    assert!(unsupported["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["method"] != "Monitor::measure"));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -314,6 +434,12 @@ fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
     let dir = scratch("frame-prefix-lease");
     let source = fs::read_to_string(repo().join("tests/lean/verification/lease.hl")).unwrap();
     let m = emit(&dir, &source, true, 0);
+    check_transfers(
+        &m,
+        "Kiosk",
+        &["Kiosk::open", "Kiosk::forward", "Kiosk::submit"],
+        json!(["Failure::Full", "Failure::Missing"]),
+    );
     let link = &receiver(&m, "Kiosk")["induction"]["prefixes"][0];
     assert_eq!(link["offset"], 1);
     assert_eq!(link["write_rows"], json!([null, 5, 6, 7]));
@@ -345,6 +471,12 @@ fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
             &dir,
         );
         assert_eq!(code, 0, "{out} {err}");
+        reject_forged_transfers(
+            &lake,
+            &pkg,
+            &proof,
+            &receiver(&m, "Kiosk")["induction"]["transfers"][2],
+        );
         for (name, body) in [("OutOfOrder", reordered), ("WrongChild", wrong_slot)] {
             fs::write(dir.join(format!("{name}.lean")), body).unwrap();
             let result = Command::new(&lake)
