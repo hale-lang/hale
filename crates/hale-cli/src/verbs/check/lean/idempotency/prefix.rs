@@ -21,6 +21,8 @@ struct Plan {
     width: usize,
     steps: String,
     coverage: String,
+    indices: String,
+    selected: String,
     rows: Vec<Option<usize>>,
 }
 
@@ -49,6 +51,8 @@ fn plan(
     let mut rows = Vec::new();
     let mut steps = Vec::new();
     let mut coverage = Vec::new();
+    let mut indices = Vec::new();
+    let mut selected = Vec::new();
     let mut old = BTreeSet::new();
     let d = state.fields.len();
     let count = state.initial.len() + state.writes.len();
@@ -92,6 +96,8 @@ fn plan(
                 return None;
             }
             rows.push(None);
+            indices.push("none".to_owned());
+            selected.push("rfl".to_owned());
             steps.push(step("id"));
             coverage.push("fun _ h => h".to_owned());
             continue;
@@ -122,6 +128,13 @@ fn plan(
         ));
         rows.resize(at - 1, None);
         rows.push(Some(index));
+        // Unlike the reachability proof this has no access to any
+        // other conjunct, including an identical update elsewhere.
+        indices.push(format!("some {index}"));
+        selected.push(format!(
+            "⟨_, rfl, fun t _ rule h => rule {} h⟩",
+            inputs.join(" ")
+        ));
         old.extend(changed);
     }
     if groups.next().is_some() || candidates.next().is_some() {
@@ -131,6 +144,13 @@ fn plan(
         width: frame.width,
         rows,
         steps: steps.join(",\n    "),
+        indices: indices.join(", "),
+        selected: selected
+            .into_iter()
+            .rev()
+            .fold("True.intro".to_string(), |tail, proof| {
+                format!("⟨{proof}, {tail}⟩")
+            }),
         coverage: coverage.into_iter().rev().fold(
             if batched { "rfl" } else { "True.intro" }.to_string(),
             |tail, proof| {
@@ -202,7 +222,25 @@ pub(in crate::verbs::check::lean) fn emit(
                 .enumerate()
                 .map(|(i, v)| format!("let x{i} := {v}; "))
                 .collect::<String>();
-            writeln!(out,"\ndef frame_reachable_{locus} (s : {}) : Prop :=\n  HaleHistory.reachable {} (fun inv => inv {})\ndef frame_bounds_{locus} (s : {}) : Prop :=\n  {bindings}{}",ty(d),replay::table(state),fields.join(" "),ty(d),replay::basis(state)).unwrap();
+            let pred = "BitVec 64 → ".repeat(d);
+            writeln!(
+                out,
+                "
+{}
+def frame_holds_{locus} (s : {}) (inv : {pred}Prop) : Prop :=
+  inv {}
+def frame_reachable_{locus} (s : {}) : Prop :=
+  HaleHistory.reachable frame_closed_{locus} (frame_holds_{locus} s)
+def frame_bounds_{locus} (s : {}) : Prop :=
+  {bindings}{}",
+                replay::frame_rules(state, locus),
+                ty(d),
+                fields.join(" "),
+                ty(d),
+                ty(d),
+                replay::basis(state)
+            )
+            .unwrap();
         }
         let id = fid.index();
         render(out, locus, id, caller, adapter, callee, &plan);
@@ -256,6 +294,9 @@ fn render(
     };
     let steps = &plan.steps;
     let cover = &plan.coverage;
+    let indices = &plan.indices;
+    let selected = &plan.selected;
+    let mut actions = format!("(frame_steps_{id} s b)");
     let transform = format!("({s}) → ({s})");
     let mut kind = "Covers";
     let mut step_type = transform.clone();
@@ -270,6 +311,7 @@ fn render(
     let mut fast = "first | rfl | ";
     if !callee.bounded.is_empty() {
         kind = "Batches";
+        actions = format!("({actions}.map Prod.snd)");
         // Several typed inputs feed one operation. Expose the evaluated
         // guards before asking for equality of their selected words.
         fast = "";
@@ -284,14 +326,14 @@ fn render(
             .join(", ");
         layout = format!(" {locals} [{lists}]");
         cut = format!("(HaleIR.committed (frame_steps_{id} s b) i)");
-        complete = format!("(frame_checked_{id} s {request}).complete, ");
+        complete = format!("(frame_checked_{id} s {request}).covered.complete, ");
         unchanged = format!(
             " ∧
     HaleIR.PrivateChange{layout}
       (HaleIR.runWrites (Functional.writes_{target}.take i) (frame_input_{id} s b))
       (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))"
         );
-        witness = format!("refine ⟨?_, (frame_checked_{id} s b).privateChange i⟩\n  ");
+        witness = format!("refine ⟨?_, (frame_checked_{id} s b).covered.privateChange i⟩\n  ");
         result = format!("({result}).1");
         reduce = format!(", HaleIR.runWrites, Functional.writes_{target}, List.take, List.drop");
     }
@@ -305,15 +347,16 @@ def frame_steps_{id} (s : {s}) (b : {b}) : List ({step_type}) :=
   [ {steps} ]
 
 {proof_options}theorem frame_checked_{id} (s : {s}) (b : {b}) :
-    HaleIR.{kind} frame_reachable_{locus} (frame_view_{id} s b){layout}
-      Functional.writes_{target} (frame_input_{id} s b) (frame_steps_{id} s b) := by
-  refine {cover}
+    HaleIR.IndexedFrame frame_rules_{locus} frame_holds_{locus} [{indices}] {actions}
+      (HaleIR.{kind} frame_reachable_{locus} (frame_view_{id} s b){layout}
+        Functional.writes_{target} (frame_input_{id} s b) (frame_steps_{id} s b)) := by
+  refine ⟨{cover}, {selected}⟩
   all_goals {fast}(simp only [frame_view_{id}, frame_input_{id}{guards}{reduce}, HaleIR.write, HaleIR.eval, ite_true, ite_false, decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true, decide_eq_false_iff_not] <;> first | rfl | simp <;> grind)
 
 theorem frame_prefix_{id} (s : {s}) (b : {b}) (h : frame_reachable_{locus} s) (i : Nat) :
     frame_reachable_{locus} (frame_view_{id} s b
       (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))){unchanged} := by
-  {witness}apply (frame_checked_{id} s b).prefix _ i
+  {witness}apply (frame_checked_{id} s b).covered.prefix _ i
   first | exact h | (unfold frame_view_{id}; split <;> exact h)
 
 theorem frame_result_{id} (s : {s}) (a : {args}) (h : frame_reachable_{locus} s) :

@@ -34,18 +34,42 @@ example (s : {state}Unit) (a : {input}Unit) : {state}Unit :=
     )
     .unwrap();
     let mut boundaries = vec![true; count];
-    if link.get("list_writes").is_some() {
-        batches(target, link, id, callee, locus, &mut boundaries, text)?;
-    } else {
-        writeln!(
-            text,
-            "
-example : ∀ s b, HaleIR.Covers frame_reachable_{locus} (frame_view_{id} s b)
-    Functional.writes_{callee} (frame_input_{id} s b)
-    (frame_steps_{id} s b) := frame_checked_{id}"
+    let (kind, actions) = if link.get("list_writes").is_some() {
+        let layout = batches(target, link, id, &mut boundaries, text)?;
+        (
+            format!("Batches frame_reachable_{locus} (frame_view_{id} s b) {layout}"),
+            format!("((frame_steps_{id} s b).map Prod.snd)"),
         )
-        .unwrap();
-    }
+    } else {
+        (
+            format!("Covers frame_reachable_{locus} (frame_view_{id} s b)"),
+            format!("(frame_steps_{id} s b)"),
+        )
+    };
+    // An index belongs to a completed step. Interior list instructions
+    // were checked to have no index by the inventory.
+    let indices = writes
+        .iter()
+        .zip(&boundaries)
+        .filter(|(_, end)| **end)
+        .map(|(row, _)| {
+            if row.is_null() {
+                Ok("none".to_owned())
+            } else {
+                index(row).map(|i| format!("some {i}"))
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .join(", ");
+    writeln!(
+        text,
+        "
+example : ∀ s b, HaleIR.IndexedFrame frame_rules_{locus} frame_holds_{locus}
+    [{indices}] {actions}
+    (HaleIR.{kind} Functional.writes_{callee} (frame_input_{id} s b)
+      (frame_steps_{id} s b)) := frame_checked_{id}"
+    )
+    .unwrap();
     // Even a correct partition can mislabel a local as a commit. At each
     // boundary consult the destination of the actual last instruction.
     let commits = writes.iter().map(|row| !row.is_null()).collect::<Vec<_>>();
@@ -65,11 +89,9 @@ fn batches(
     target: &Value,
     link: &Value,
     id: usize,
-    callee: usize,
-    locus: usize,
     boundaries: &mut [bool],
     text: &mut String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let count = boundaries.len();
     // Include ordinary one-instruction steps and private saves. The
     // inventory has already checked nonoverlap and the final transition.
@@ -96,15 +118,12 @@ fn batches(
     writeln!(
         text,
         "
-example : ∀ s b, HaleIR.Batches frame_reachable_{locus} (frame_view_{id} s b)
-    {locals} {lists:?} Functional.writes_{callee} (frame_input_{id} s b)
-    (frame_steps_{id} s b) := frame_checked_{id}
 example : ∀ s b, (frame_steps_{id} s b).map Prod.fst = {widths:?} := by
   intros
   rfl"
     )
     .unwrap();
-    Ok(())
+    Ok(format!("{locals} {lists:?}"))
 }
 
 pub(in crate::verbs::ingest_lean::package) fn statements(
@@ -113,7 +132,17 @@ pub(in crate::verbs::ingest_lean::package) fn statements(
 ) -> Result<(), String> {
     for state in m["saturation"]["states"].as_array().into_iter().flatten() {
         let proof = &state["induction"];
-        for link in proof["prefixes"].as_array().into_iter().flatten() {
+        let Some(links) = proof["prefixes"].as_array().filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        let locus = index(&proof["locus_id"])?;
+        let count = index(&state["writes"])?;
+        writeln!(
+            text,
+            "example : frame_rules_{locus}.length = {count} := rfl"
+        )
+        .unwrap();
+        for link in links {
             compare(m, proof, link, text)?;
         }
     }

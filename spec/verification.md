@@ -2981,10 +2981,12 @@ compiler matches the resolved callee to candidate rows, supplies the
 original request and earlier field values as witnesses, and emits
 three separately auditable results for caller F.
 
-* `frame_checked_F` proves `HaleIR.Covers` for every initial receiver
-  and child request. Each observed store must equal the nominated
-  update on the previous observation. Closure of that update uses its
-  conjunct in the same constructor and transition table. The observation
+* `frame_checked_F` proves `HaleIR.IndexedFrame` for every initial
+  receiver and child request. It contains `HaleIR.Covers` and the exact
+  transition indices. Each observed store must equal the nominated
+  update on the previous observation. In addition to closure under the
+  complete table, each update must preserve any predicate closed under
+  its selected rule alone. Private steps must be identities. The observation
   keeps all outer fields and checks admission on the entry state.
   Rejection observes the unchanged parent at every prefix.
 * `frame_prefix_F` applies `Covers.prefix` to an arbitrary instruction
@@ -3035,9 +3037,13 @@ witness. Without list ranges, Lean requires `HaleIR.Covers` for the
 same receiver, input, steps and callee. The importer also checks the
 receiver and argument widths against the callee and compares each
 reported commit position with the destination of the last instruction
-at that boundary. Deleting the list inventory, moving an installation
-into the saves or reporting a local write as a scalar commit fails
-before coverage is reported.
+at that boundary. Lean checks the number of writes and matches the
+ordered indices against the imported theorem type. Each completed
+batch contributes one index. A private step contributes `none`.
+Replacing rows 5–7 with 0–2 in `lease.hl` fails even though the commit
+positions and lengths stay the same. Deleting the list inventory,
+moving an installation into the saves or reporting a local write as
+a scalar commit also fails before coverage is reported.
 
 For example, `catalog.hl` projects `Sensor::replace` through
 `Gauge::apply` and checks each clear and push. In `reservations.hl`

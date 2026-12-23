@@ -5,6 +5,32 @@ namespace HaleIR
 
 variable {n : Nat} {S : Type}
 
+/-- The same right-associated conjunction as the transition portion
+    of the induction hypothesis. Positions count writes only. -/
+def frameRules {P : Type} : List (P → Prop) → P → Prop
+  | [], _ => True
+  | [r], p => r p
+  | r :: q :: rs, p => r p ∧ frameRules (q :: rs) p
+
+/-- Check a store with only the selected rule in scope. A private step
+    is the identity. A completed list batch selects one rule, even when
+    the implementation saved and installed many words. -/
+def selects {P : Type} (rules : List (P → Prop)) (holds : S → P → Prop) :
+    List (Option Nat) → List (S → S) → Prop
+  | [], [] => True
+  | none :: is, f :: fs => f = id ∧ selects rules holds is fs
+  | some i :: is, f :: fs =>
+    (∃ r, rules[i]? = some r ∧ ∀ x p, r p → holds x p → holds (f x) p) ∧
+      selects rules holds is fs
+  | _, _ => False
+
+/-- Keep the row sequence in the theorem type, even for two identical
+    updates. Both obligations use the same observed sequence of steps. -/
+structure IndexedFrame {P : Type} (rules : List (P → Prop)) (holds : S → P → Prop)
+    (rows : List (Option Nat)) (steps : List (S → S)) (coverage : Prop) : Prop where
+  covered : coverage
+  selected : selects rules holds rows steps
+
 def Covers (reachable : S → Prop) (view : Inputs n → S) :
     List (Put n) → Inputs n → List (S → S) → Prop
   | [], _, [] => True

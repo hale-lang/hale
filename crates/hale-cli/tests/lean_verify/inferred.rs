@@ -490,7 +490,14 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
             1,
         );
         let shifted = actual.replacen("[(0, 1)]", "[(1, 1)]", 1);
-        for (name, change) in [("Premature", premature), ("Shifted", shifted)] {
+        // Keep every actual instruction, batch and commit position,
+        // but try to authorize the push with the rule for a set.
+        let wrong_rule = actual.replacen("none, some 0, some 1", "none, some 1, some 0", 1);
+        for (name, change) in [
+            ("Premature", premature),
+            ("Shifted", shifted),
+            ("WrongRule", wrong_rule),
+        ] {
             assert_ne!(change, actual);
             let file = format!("{name}.lean");
             let failed_line = change
@@ -582,6 +589,17 @@ fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
         let file = pkg.join("MANIFEST.json");
         let original = fs::read(&file).unwrap();
         reject_frame(&dir, &early, "local");
+        // Keep the legal commit mask and substitute a different in-range,
+        // consecutive run from the same table. No Lean file has changed.
+        let mut shifted = m.clone();
+        let kiosk = shifted["saturation"]["states"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["locus"] == "Kiosk")
+            .unwrap();
+        kiosk["induction"]["prefixes"][0]["write_rows"] = json!([null, 0, 1, 2]);
+        reject_frame(&dir, &shifted, "different-rows");
         fs::write(file, original).unwrap();
         reject_forged_transfers(
             &lake,
