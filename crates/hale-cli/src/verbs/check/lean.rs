@@ -3263,7 +3263,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let reason = match hale_types::proof::evaluate(&table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     for (member, ev) in evidence.iter().enumerate() {
-                        positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
+                        positions |= replay::uses_position(ev);
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }

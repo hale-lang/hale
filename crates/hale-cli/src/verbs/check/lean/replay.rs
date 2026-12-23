@@ -61,6 +61,14 @@ mod structural;
 mod interval;
 pub(super) mod buffer;
 
+pub(super) fn uses_position(ev: &Evidence<'_>) -> bool {
+    match ev {
+        Evidence::Position(_) => true,
+        Evidence::Buffer { scalar, .. } => uses_position(scalar),
+        _ => false,
+    }
+}
+
 pub(super) fn uses_interval(ev: &Evidence<'_>) -> bool {
     match ev {
         Evidence::Universal { interval: Some(_), .. } => true,

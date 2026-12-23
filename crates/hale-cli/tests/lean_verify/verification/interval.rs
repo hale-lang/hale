@@ -22,6 +22,24 @@ fn check(dir: &Path) {
 }
 
 #[test]
+fn checked_array_loads_keep_each_members_position_derivation() {
+    let dir = scratch("array-positions");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/array_offsets.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    for i in 0..2 {
+        assert!(proof.contains(&format!("theorem position_0_{i} :")));
+        assert!(proof.contains(&format!("compute_0_{i} ")));
+    }
+    check(&dir);
+    let broken = src.replace("result * 3 < 196", "result * 3 < 4");
+    let m = package(&dir, &broken, false);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn signed_differences_include_the_exact_integer_error() {
     let dir = scratch("signed-error");
     let src = fs::read_to_string(repo().join("tests/lean/verification/quantized.hl")).unwrap();
