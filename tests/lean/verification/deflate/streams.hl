@@ -1,0 +1,96 @@
+// Block boundaries carry the actual unread suffix. Compressed blocks
+// need not start on an octet boundary. Stored blocks skip to the next
+// boundary using the length modulo eight of the unconsumed tape.
+fn offset(xs: Tape) -> Int {
+    return match xs.node {
+        Bit::End -> 0,
+        Bit::Next(x, t) -> (offset(t) + 1) & 7,
+    };
+}
+fn storedBlock(xs: Tape, skip: Int, n: Int, p: Int, w: Int, left: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if skip != 0 { storedBlock(t, skip - 1, 0, 0, 1, 0) }
+        else { if left == 0 {
+            if n < 31 { storedBlock(t, 0, n + 1, p + x * w, w * 2, 0) }
+            else { if (p & 65535) + (p >> 16) + (x << 15) != 65535 {
+                Plan { node: Action::Length }
+            } else { if (p & 65535) == 0 { Plan { node: Action::Boundary(t) } }
+                else { storedBlock(t, 0, 0, 0, 1, p & 65535) } } }
+        } else { if n < 7 { storedBlock(t, 0, n + 1, p + x * w, w * 2, left) }
+            else { Plan { node: Action::Literal(p + x * w, if left == 1 {
+                Plan { node: Action::Boundary(t) }
+            } else { storedBlock(t, 0, 0, 0, 1, left - 1) }) } } } },
+    };
+}
+fn suffix(p: Plan) -> Tape {
+    return match p.node {
+        Action::End -> Tape { node: Bit::End },
+        Action::Short -> Tape { node: Bit::End },
+        Action::Header -> Tape { node: Bit::End },
+        Action::Reserved -> Tape { node: Bit::End },
+        Action::Length -> Tape { node: Bit::End },
+        Action::Trailing -> Tape { node: Bit::End },
+        Action::Boundary(t) -> t,
+        Action::Literal(x, t) -> suffix(t),
+        Action::Copy(d, t) -> suffix(t),
+    };
+}
+
+// Preserve earlier errors. Only a successful boundary may continue
+// with the next block, without resetting the output history.
+fn joinBlocks(p: Plan, next: Plan, last: Int) -> Plan {
+    return match p.node {
+        Action::End -> Plan { node: Action::End },
+        Action::Short -> Plan { node: Action::Short },
+        Action::Header -> Plan { node: Action::Header },
+        Action::Reserved -> Plan { node: Action::Reserved },
+        Action::Length -> Plan { node: Action::Length },
+        Action::Trailing -> Plan { node: Action::Trailing },
+        Action::Boundary(t) -> if last == 0 { next } else { paddingEnd(t, 7) },
+        Action::Literal(x, t) -> Plan { node: Action::Literal(x, joinBlocks(t, next, last)) },
+        Action::Copy(d, t) -> Plan { node: Action::Copy(d, joinBlocks(t, next, last)) },
+    };
+}
+fn endBody(p: Plan, last: Int) -> Plan {
+    return if last == 0 { p } else { joinBlocks(p, Plan { node: Action::End }, 1) };
+}
+fn highTag(xs: Tape, lo: Int, last: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if x == 0 {
+            if lo == 0 { endBody(storedBlock(t, offset(t), 0, 0, 1, 0), last) }
+            else { parse(t, 1, 0, 0, 0, 1, 1, last) }
+        } else { if lo == 0 {
+            endBody(header(t, 3, 0, 8, 30), last)
+        } else { Plan { node: Action::Header } } },
+    };
+}
+fn choose(xs: Tape, last: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> highTag(t, x, last),
+    };
+}
+fn one(xs: Tape) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> choose(t, x),
+    };
+}
+fn finalBit(xs: Tape) -> Int {
+    return match xs.node {
+        Bit::End -> 1,
+        Bit::Next(x, t) -> x,
+    };
+}
+// At least the three header bits must be consumed to continue.
+// A separate copy of the input spine bounds the number of steps.
+fn blocks(fuel: Tape, xs: Tape) -> Plan {
+    return match fuel.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if finalBit(xs) == 1 { one(xs) }
+        else { joinBlocks(one(xs), blocks(t, suffix(one(xs))), 0) },
+    };
+}
+fn framedBlock(xs: Octets) -> Plan { return blocks(bits(xs), bits(xs)); }

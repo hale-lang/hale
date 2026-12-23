@@ -1,0 +1,37 @@
+import "./deflate" as wire {
+    Tape,
+    Plan,
+    parse,
+    endBody,
+    bit,
+    seven,
+    eight,
+    status,
+    totalBytes,
+    fused
+};
+
+// Compare complete plans from any point in a framed fixed block.
+// One parser checks the end inline, the other keeps the unread tail.
+fn inlineFinal(t: Tape, stage: Int, n: Int, p: Int, len: Int, weight: Int) -> Plan {
+    return parse(t, stage, n, p, len, weight, 1, 1);
+}
+fn separately(t: Tape, stage: Int, n: Int, p: Int, len: Int, weight: Int) -> Plan {
+    return endBody(parse(t, stage, n, p, len, weight, 1, 0), 1);
+}
+group readers = { inlineFinal };
+claims {
+    fixed: require refines(all readers, separately);
+}
+fn main() {
+    let end = seven(0, Tape { });
+    let trailer = seven(0, eight(1, Tape { }));
+    let again = seven(1, bit(0, bit(0, bit(0, bit(0, bit(0, end))))));
+    let sample = eight(113, again);
+    let a = fused(inlineFinal(sample, 1, 0, 0, 0, 1), 4);
+    let b = fused(separately(sample, 1, 0, 0, 0, 1), 4);
+    std::test::assert(status(a) == 0 && totalBytes(a) == 260, "overlapping match");
+    std::test::assert(status(b) == 0 && totalBytes(b) == 260, "delayed final");
+    std::test::assert(status(fused(separately(again, 1, 0, 0, 0, 1), 4)) == 4, "missing history");
+    std::test::assert(status(fused(inlineFinal(trailer, 1, 0, 0, 0, 1), 4)) == 8, "trailing byte");
+}

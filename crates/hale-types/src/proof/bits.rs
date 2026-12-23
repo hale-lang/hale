@@ -5,7 +5,7 @@ use hale_model::proof::Term;
 
 mod window;
 pub use window::{window, Window};
-pub(super) use window::{search, Outcome};
+pub(super) use window::{search, Outcome, CANDIDATES, VALUES};
 
 pub fn certifies(x: &Term, y: &Term) -> bool {
     agrees(x, y) || window(x, y).is_some()

@@ -27,9 +27,19 @@ mkdir -p "$out"; out=$(realpath "$out")
 one() {
   src=$1; cpu=$2; dir=$out/$src-$cpu
   mkdir -p "$dir"; cd "$dir" || return
-  cp "$fixtures/$src.hl" main.hl
+  cp "$fixtures/$src.hl" main.hl || return
+  # Stage sibling modules and seed directories for transitive imports.
+  # Keep the selected entry at main.hl, as in verification-coverage.py.
+  for seed in "$fixtures"/*; do
+    if [[ -d "$seed" ]] && compgen -G "$seed/*.hl" >/dev/null; then
+      cp -R "$seed" . || return
+    elif [[ -f "$seed" && "$seed" == *.hl &&
+            "$seed" != "$fixtures/$src.hl" && "$seed" != "$fixtures/main.hl" ]]; then
+      cp "$seed" . || return
+    fi
+  done
   flag=(); [ "$cpu" != native ] && flag=(--target-cpu "$cpu")
-  if ! "$hale" build main.hl "${flag[@]}" -o app >build.log 2>&1; then
+  if ! "$hale" build --lean-derive main.hl "${flag[@]}" -o app >build.log 2>&1; then
     echo "$src $cpu BUILD-FAIL"; return
   fi
   if "$hale" verify main.hl --lean pkg --lean-derive --lean-artifact app \
