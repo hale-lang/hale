@@ -4,9 +4,8 @@ open HaleTrace
 -- Record request and reply pointers cross the Wasm32 method boundary.
 -- Reads and writes remain visible, including any copy to the caller's
 -- arena. There is no implicit successful answer for a stuck path.
-private def serviceImpl (b : Bytes) (name : List Nat) : Option Tree := do
+private def serviceAt (b : Bytes) (f : Nat) : Option Tree := do
   let m ← openModule b
-  let f ← privateIndex b name
   let body ← entryBody m f [96,2,127,127,1,127]
   let initial ← start b body [127,127]
   let targets ← calls m (arenaCalls ++ [
@@ -16,7 +15,7 @@ private def serviceImpl (b : Bytes) (name : List Nat) : Option Tree := do
   return follow b body.hi targets 512 {initial with result := .ptr}
 
 def service (b : Bytes) (name : List Nat) : Tree :=
-  (serviceImpl b name).getD (.stuck 0)
+  ((privateIndex b name).bind (serviceAt b)).getD (.stuck 0)
 
 def returns : Tree → Bool
   | .ret _ => true

@@ -4930,20 +4930,165 @@ indirect call or other service may intervene. The manifest names the
 interval computation. A missing or empty result provides no dispatch
 evidence and leaves the separate method theorems available.
 
-Control must reach the decoded start with the supplied locals. Both
-calls must return on the same live receiver. A caller-arena setter
+The optional entry replay starts from a fresh exported call with
+arguments (0, 0). It follows up to 4095 command instructions, including
+the branches before the selected pair. It uses the same command frames,
+shadow stack, world and live allocation checks as the command proofs.
+It stops only on the active path at the selected interval's start with an
+empty operand stack. The local values at that point supply the argument
+expressions. The request must be initialized and come from a local.
+At the join, all known bytes and complete pointer and word loads from
+the allocation and stack logs must agree with the supplied byte memory.
+Both calls must honor the resulting caller-arena override. The proof
+derives agreement of intervening setter operands with this override
+from the interpreted events and the values of the entry locals.
+The joined caller arena must be live. A matched receiver must have a
+nonzero pointer and a header naming a live arena. Below the active
+stack, replay records only distinct aligned registrations of the
+initial root handle, queue or frame pointer. The host must identify
+these slots as reserved and disjoint from runtime-private state.
+
+This prefix assumes enough memory growth for a monotone, 16-byte aligned
+schedule above the initial stack, including fresh opaque handle values
+and the effective fallback arena. Initialization and unwind registration
+must succeed without invoking teardown, revealing events or modifying
+application bytes. Runtime-private storage, including TLS, must be
+disjoint from application accesses. An unsupported prefix or a skipped
+pair provides no entry evidence. The general interval theorem remains available under
+an explicit reachability assumption with supplied locals.
+
+Both calls must return on the same live receiver. A caller-arena setter
 may update only the runtime override, with the same live handle, and
 must be silent for this observer. A separate byte replay checks loads
 and stores between the calls. The private-step proof requires each
 write to miss the protected headers, link, fields and retained receipts.
+A separate projection applies the shared four-byte record interpreter
+to the intervening memory effects. Given separation for a chosen scope
+and a successful symbolic evaluation, its result equals those words in
+the byte replay just before the second invocation. The endpoint calls
+remain in the event numbering but their bodies are outside this range.
+A private journal can thus have an independently checked update.
+
 The two invocation equations use the actual request words at the two
 boundaries. Reuse of a request local is derived from interpreted
 operands. It proves equal requests when intervening stores also miss
 that word. Equal requests yield one ordered retry history including
 both receipts. Each visible row also records the projected state at
 the return of that call, even on loss. Dropping a result does
-not establish transport loss. These intervals leave source-site
-matching, enclosing control flow and command completion open.
+not establish transport loss.
+
+Where the inferred parent frame has a checked retry projection,
+`service_F_session` applies `Partition.bind` to the linked method's
+simulation. A single live receiver has one routing key. Every attempt
+carries its own input and the actual receipt observation, including
+when the transport loses the acknowledgement. A returned record
+contributes its word at the result pointer. A scalar seam contributes
+its returned word. Injectivity is proved for each reply encoding.
+A private step has to preserve the observed state and emit nothing.
+Bounds require a reachable initial state. Classification of a retry
+requires the same input throughout that history. This gives no routing
+guarantee for different receivers and assumes no durable store.
+
+When the frame names a store operation, `service_F_commit` uses the
+same invocation for the projected update and the word returned by the
+linked method. The additional `service_F_routed` theorem takes a
+provider attempt starting at that projection with the same request.
+It applies the source's `frame_session_F`, which requires `Implements`
+and `ReportsWith` for the resolved operation and `Routes` for the
+queue. A completed attempt gives the linked post-state at the routed
+key, the returned word or a loss notice, and the provider's ordered
+completion events. An attempt stopped before entry leaves that key
+unchanged and carries a refusal or loss and its own event sequence.
+Every other key keeps its projected state in both cases. A lost
+notice alone cannot distinguish these outcomes. These assumptions
+neither supply a physical provider nor cover restarts.
+
+With a derived caller proof, `caller_segments` names separate Wasm
+theorems for the hook's checked pairs. The caller must reach the pair on
+the specified child of the live owner. Given the hook mapping and
+preservation of direct call order, a check compares the count and
+ordinal among **all** direct uses of this target, including uses outside
+the supported intervals. It requires the two instruction addresses, a
+reused request local and the source's private update. The `registered` reader
+finds the unique stack address registered at startup and the unique
+i32 local holding the outer frame base. It adds their displacement to
+the source layout, checks the live owner header and requires the child
+pointer to be the start of a block allocated in that arena. The child
+has its own live header. This assumes faithful startup registration.
+The reader also reloads the root, queue and owner pointers from their
+registered slots. A missing or ambiguous registration leaves the
+conditional interval proof with a supplied owner local available.
+
+The `entry` result describes the first decoded interval. Each
+`arrival` replays from the command entry to the interval selected by
+the two source sites. Earlier calls to the same method run against
+the evolving allocation log. The replay records their input and
+receipt words, pointers and ordered instruction events, even for
+dropped results. It requires initialized loads, successful allocation,
+truthful arena membership, and restoration of the live caller arena.
+Destroying the active arena clears the override. A query before the
+next setter is unsupported. Reaching a boundary alone gives no
+history theorem about the earlier calls or their transport notices.
+
+The optional `outcome` continues through both calls and the gap. It
+checks the request and owner link at entry, executes the linked method
+for each call, and reads both replies from the returned addresses.
+Each initialized read used at the join must agree with the individual
+bytes of the allocation log or stack. This supplies a concrete initial
+byte memory. The theorem also applies to every memory agreeing on these
+reads. It replays the stores on a single memory, checks the repository
+fields in declaration order at entry and after each call, and checks
+that the first reply remains readable after the second call. Each
+earlier receipt must still be readable at its own address at the join
+and at exit. The two new receipts extend that list in return order
+even if the transport loses a reply. A private
+increment requires the initial and final journal words. Replay checks
+the intermediate and final fields against the interpreter's heaps.
+
+The kernel checks whether the linked reader returned an outcome.
+The generated `verified` theorem is a separate replay root. On success
+it supplies the decoded intervals, the concrete outcome and the
+execution proof. Otherwise it establishes that the outcome is absent.
+Independent method evidence is available in either case.
+
+For the same receiver, every earlier call in the prefix now contributes
+its actual request, reply and repository post-state to one ordered
+`Partition.stamp` history through both attempts. The checker compares
+the child pointer and projected words at each join. Intervening caller
+writes must miss the headers, link, observed words and retained receipts.
+The history takes a notice for each earlier return and both attempts.
+A later request may change the state again. Only the selected repeated
+pair receives the source retry classification. The history covers the
+method observations under a silent host for the intervening operations.
+It does not establish execution of the rest of the enclosing command.
+
+With a composed retry view, the same steps give the nested repository
+update and actual reply at each call. An external store still needs `Implements`
+and `ReportsWith` for the named operation and a routed schedule needs
+`Routes`. The direct-call replay assumes a quiescent installed queue,
+serialized execution, fresh aligned allocations and live arenas.
+The named runtime calls preserve application bytes and emit no events
+under the chosen observer. Runtime metadata is separate. Unavailable
+outcomes leave the interval and independent method proofs intact.
+
+The resulting `Lifecycle.run` equation uses the actual child state and
+receipt bytes, both ordered observations, the source's saved replies
+and the projected private word at entry and exit. It describes the
+source bindings. Later use of saved values by the command is outside
+this interval. A separate loss history requires a transport observation.
+No match gives no caller result. Method proofs remain separate.
+The prefix can cross inlined lookups and successful assertion calls.
+It follows the linked assertion body using the live caller and shadow
+stack, checks the Boolean operand and records a pass at its position
+among method calls. The test state must start clear and the runtime
+must honor the pass and status contracts. A report or unwind stops
+this replay. In `settings.hl` the later journal pair requires four
+earlier calls, a lookup and four passes. The source keeps assertions
+as barriers. Each pair has its own prefix. The later pair changes
+the level from 18 to 27 and then leaves it at 27. The respective
+receipts are 18 and 27. Its journal advances from 0 to 1. Discarding
+the first receipt supplies no evidence of transport loss.
+Whole-command completion and restart behavior remain open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
@@ -4976,8 +5121,8 @@ live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
 request, headers, child link and state words are protected across
 runtime calls. Allocations are fresh and successful, caller queries
 return the effective handle, and a successful subregion creation
-returns a nonzero handle. Clearing the override or releasing the active
-handle permits the next query to return the fallback. The routing proof checks the actual operands
+returns a nonzero handle. Clearing the override permits the next query
+to return the fallback. The routing proof checks the actual operands
 for creation, restoration, release and receipt allocation. The proof
 does not establish allocator correctness or availability.
 

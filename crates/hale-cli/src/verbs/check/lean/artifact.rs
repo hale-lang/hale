@@ -20,6 +20,8 @@ pub(super) fn emit(
     theorems: &[Theorem],
     model_of: &BTreeMap<u32, String>,
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
+    lifecycle: &[serde_json::Value],
+    inferred_states: &[serde_json::Value],
 ) -> Result<(String, String), String> {
     let target = snap
         .demand_target()
@@ -33,6 +35,8 @@ pub(super) fn emit(
         theorems,
         model_of,
         stable,
+        lifecycle,
+        inferred_states,
     )? {
         return Ok(package);
     }

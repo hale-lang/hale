@@ -12,6 +12,7 @@ use std::{
 
 mod inferred;
 mod lifecycle;
+mod wasm;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -240,6 +241,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             for key in [
                 "invocation",
+                "commit",
+                "routed",
                 "update",
                 "storage",
                 "exchange",
@@ -250,6 +253,28 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
+                }
+            }
+            if entry.get("caller_segments").is_some() {
+                for segment in rows(entry, "caller_segments")? {
+                    let source = theorem(segment, "source")?;
+                    let root = theorem(segment, "theorem")?;
+                    if root != format!("wasm_{source}")
+                        || !rows(m, "lifecycle_pairs")?.iter().any(|row| {
+                            row["function"] == entry["function"] && row["theorem"] == source
+                                && ["hook", "position", "ordinal"].iter().all(|&k| row[k] == segment[k])
+                                && segment["sites"] == json!([row["first_site"], row["second_site"]])
+                        })
+                        || !roots.insert(root)
+                    {
+                        return Err(format!("unmatched caller segment {root}"));
+                    }
+                    if segment.get("verified").is_some() {
+                        let checked = theorem(segment, "verified")?;
+                        if checked != format!("{root}_verified") || !roots.insert(checked) {
+                            return Err(format!("unmatched Wasm execution witness {checked}"));
+                        }
+                    }
                 }
             }
             for key in ["execution", "abort"] {
@@ -612,6 +637,18 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             for (src, needed) in dependencies {
                 if !declarations.get(src).is_some_and(|d| d.proof_uses.iter().any(|dep| dep == needed)) {
                     return Err(format!("storage dependency mismatch for {src} -> {needed}"));
+                }
+            }
+        }
+    }
+    for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        wasm::dependencies(m, entry, declarations)?;
+        for segment in entry["caller_segments"].as_array().into_iter().flatten() {
+            let root = theorem(segment, "theorem")?;
+            let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;
+            for dep in [theorem(segment, "source")?, theorem(entry, "dispatch")?] {
+                if !proof.proof_uses.contains(dep) {
+                    return Err(format!("missing direct caller dependency {root} -> {dep}"));
                 }
             }
         }

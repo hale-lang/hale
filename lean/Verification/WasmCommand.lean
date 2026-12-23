@@ -95,7 +95,7 @@ private def decodeArg (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
     guard (a ≤ align)
     read b q
   else if [2,12,13,16,32,33,34,35,36].contains op then read b p
-  else if [11,26,69,80,81,82,106,107,132].contains op then return (0,p)
+  else if [11,26,69,80,81,82,106,107,113,124,125,132].contains op then return (0,p)
   else none
 
 private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
@@ -156,6 +156,9 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
     | 82 => some (if u == v then 0 else 1)
     | 106 => some ((u+v) % 2^32)
     | 107 => some ((u+2^32-v) % 2^32)
+    | 113 => if u < 2^32 && v < 2^32 then some (u &&& v) else none
+    | 124 => some ((u+v) % 2^64)
+    | 125 => some ((u+2^64-v) % 2^64)
     | 132 => some (u ||| v)
     | _ => none
   return {s with stack := z::tail}
@@ -192,9 +195,9 @@ private def staticLimit (b : Bytes) : Option Nat := do
   guard (cursor == data.hi)
   return bound
 
-def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+private def prepared (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
     (literal : Option HaleText.Text) :
-    Option HaleCommand.Result := do
+    Option (Driver × Nat × Nat × Frame) := do
   let m ← openModule b
   let i ← findSection b 2 8 64
   let sig := [96,2,127,127,1,127]
@@ -216,6 +219,11 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let calls ← resolveCalls m literal.isSome names
   let d := Driver.mk m top limit layout calls boot.writes
   let world : World := {literal}
-  runCommand d p body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
+  return (d,p,body.hi,⟨world,top,List.replicate (n+2) 0,[],0,0⟩)
+
+def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+    (literal : Option HaleText.Text) : Option HaleCommand.Result := do
+  let (d,p,stop,initial) ← prepared b layout names literal
+  runCommand d p stop initial 2048
 
 end HaleWasm

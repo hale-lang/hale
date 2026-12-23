@@ -68,34 +68,7 @@ namespace HaleWasm.Trace
 open HaleTrace
 local instance (a p : W) : Decidable (misses a p) := by unfold misses; infer_instance
 
-def proper : Did → Bool
-  | .call _ _ _ r => decide (r.toNat < 2^32)
-  | _ => true
-
-def correct (rt : Runtime) (cur : Option W) : List Did → Bool
-  | [] => true
-  | .call f xs _ r :: ds =>
-    if f = rt.query then
-      decide (r ≠ 0 ∧ (cur = none ∨ cur = some r)) && correct rt (some r) ds
-    else if f = rt.set then correct rt (if xs.head? = some 0 then none else xs.head?) ds
-    else if f = rt.create then decide (r ≠ 0) && correct rt cur ds
-    else if f = rt.release then correct rt (if xs.head? = cur then none else cur) ds
-    else correct rt cur ds
-  | _ :: ds => correct rt cur ds
-
-theorem checked {rt : Runtime} {cur : Option W} {ds : List Did} (h : correct rt cur ds) :
-    truthful rt cur ds := by
-  induction ds generalizing cur with
-  | nil => trivial
-  | cons d ds ih =>
-    cases d with
-    | call f xs passed r =>
-      simp only [correct,truthful] at *
-      split at h <;> simp_all
-      split at h <;> simp_all
-      split at h <;> simp_all
-      split at h <;> simp_all
-    | _ => exact ih h
+open Dispatch (proper correct checked)
 
 def Sample (l : Layout) (rt : Runtime) (t : Tree) (copy : Bool) : Prop :=
   let m := (trial l).mem
@@ -179,6 +152,7 @@ example {S : Type} (rt : HaleWasm.Trace.Runtime) (body : Tree) (a : Env)
 -- the request cannot serve as a live Wasm32 address. A negative request
 -- also exercises the signed select on a distinct stored word.
 namespace HaleWasm.Trace.Scalar
+open HaleWasm.Trace.Dispatch (proper correct checked)
 open HaleTrace
 local instance (a p : W) : Decidable (misses a p) := by unfold misses; infer_instance
 
@@ -235,3 +209,53 @@ example : ∃ (e : Env) (m n : Mem), e.reg 1 = -4 ∧
     Scalar.Ready WasmService5.locations (runtime artifactBytes) e m n
       (WasmService5.serviceTree.run 128 e 0 (fun _ => 8)).1 :=
   Scalar.sample (by decide +kernel)
+
+-- The generated proof exported for each pair selected the successful
+-- branch. The exact words and journal below are independent checks.
+example : wasm_lifecycle_0_0_1_available.val = true := rfl
+example : wasm_lifecycle_0_10_1_available.val = true := rfl
+
+-- Each replay reaches its source pair and threads one heap through
+-- both calls. The source orders the fields as present, key, level.
+example : wasm_lifecycle_0_0_1_outcome =
+    some ⟨0,18,none,[0,0,0],[1,7,18],[1,7,18]⟩ := by decide +kernel
+example : wasm_lifecycle_0_10_1_outcome =
+    some ⟨18,27,some 1,[1,7,18],[1,7,27],[1,7,27]⟩ := by decide +kernel
+
+-- Change a prior reply at its retained address in the final heap.
+-- The later pair and both of its own receipts stay unchanged.
+open HaleWasm.Trace HaleWasm.Trace.Dispatch in
+def priorWords : Option (List HaleWord.W × Bool × Bool) := do
+  let (cursor,pre,_) ← wasm_lifecycle_0_10_1_registered
+  let xs ← service_1_intervals
+  let i ← xs.find? (selected artifactBytes lifecycleTrace_0 lifecycle_0_10_1_segment cursor)
+  let e ← followPair artifactBytes i pre
+  let earlier ← pre.prior.head?
+  let h := e.finish.heap
+  let world := h.world.write earlier.pointer 8 (earlier.receipt+1)
+  let changed := {e.finish with heap := {h with world}}
+  return (pre.receipts.reverse,pre.readable e.finish,pre.readable changed)
+
+example : priorWords = some ([0,18,18,0],true,false) := by decide +kernel
+
+open HaleWasm.Trace HaleWasm.Trace.Dispatch WasmService1 in
+def earlierConnections : Option (List (Nat × Nat) × Bool × Bool × Bool × Bool) := do
+  let (cursor,pre,_) ← wasm_lifecycle_0_10_1_registered
+  let xs ← service_1_intervals
+  let i ← xs.find? (selected artifactBytes lifecycleTrace_0 lifecycle_0_10_1_segment cursor)
+  let e ← followPair artifactBytes i pre
+  let p :: older := pre.prior | none
+  let test := fun (z : Arrival) => connected locations (runtime artifactBytes) serviceTree cursor
+    (e.env z) e.first z.prior z
+  -- Touch an old receipt and restore it. A final byte comparison
+  -- alone cannot distinguish these two overlapping caller stores.
+  let overwritten := {pre with writes := (p.pointer,8) :: (p.pointer,8) :: pre.writes}
+  let stale := {pre with prior := {p with before := p.after} :: older}
+  let wrong := {p.env with reg := fun k => if k == 0 then p.env.reg 0 + 4 else p.env.reg k}
+  let moved := {pre with prior := {p with env := wrong} :: older}
+  return (pre.prior.reverse.map (fun d => (d.request,d.receipt)),
+    test pre,test overwritten,test stale,test moved)
+
+example : earlierConnections =
+    some ([(18,0),(18,18),(2^64-9,18),(18,0)],true,false,false,false) := by
+  decide +kernel
