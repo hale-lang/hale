@@ -48,6 +48,11 @@ pub(super) fn select(
             continue;
         }
         let evidence = evaluate(table, model, q).map_err(|_| "missing keyed session proof")?;
+        // The literal wrapper interpreter does not establish a collection
+        // operation on a dynamic key. Preserve its model theorem only.
+        if matches!(&evidence[..], [Evidence::KeyedSession { .. }]) {
+            continue;
+        }
         let [Evidence::Session { key, .. }] = &evidence[..] else {
             return Err("missing keyed handler".into());
         };

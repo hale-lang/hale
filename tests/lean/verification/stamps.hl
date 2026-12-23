@@ -28,6 +28,8 @@ locus Warehouse {
         publish Stamps;
     }
 
+    // One record per distinct serial for this live session.
+    @unbounded
     fn process(item: Order) {
         let ticket = item.serial;
         if !self.fulfilled.has(ticket) {
