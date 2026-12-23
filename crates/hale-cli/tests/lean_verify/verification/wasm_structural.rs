@@ -44,6 +44,7 @@ fn accepts(dir: &Path, member: bool) {
     let m = manifest(dir);
     let a = &m["artifact"];
     assert_eq!(a["command"]["theorem"], "command_checked");
+    assert_eq!(a["command"]["input_frame"], "command_input");
     assert_eq!(a["command"]["prints"], "command_prints");
     assert_eq!(a["command"]["assertions"], 1);
     assert_eq!(a["coverage"]["whole_program"], false);
@@ -100,6 +101,7 @@ fn structural_entry_rejects_different_data_with_the_same_print() {
     let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-weights.hl")).unwrap();
     fs::write(&path, &source).unwrap();
     accepts(&dir, true);
+    check_examples(&dir, "wasm-image");
     // Both recursive entries still return -13. An all-input theorem
     // about either entry alone would accept this different invocation.
     let other = source
@@ -120,6 +122,7 @@ fn checked_outcome(dir: &Path, checks: usize) {
     let a = &pkg["artifact"];
     assert_eq!(a["command"]["assertions"], checks);
     assert_eq!(a["command"]["theorem"], "command_checked");
+    assert_eq!(a["command"]["input_frame"], "command_input");
     assert!(a["command"].get("prints").is_none());
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("Accounts artifactBytes checks (decode 64)"));

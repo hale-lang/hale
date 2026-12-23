@@ -141,6 +141,84 @@ def decode : Nat → HaleWasm.Trace.Storage → Nat → Option D{family}
     writeln!(text, "    | _ => none").unwrap();
 }
 
+/// Prove a decoder lemma by induction on the source family. The same
+/// index and field order used by the source equations determine both
+/// the memory relation and the induction hypotheses for pointer slots.
+fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32) {
+    let variants = &program.families[family].variants;
+    writeln!(
+        text,
+        "\nopen HaleWasm.Heap\ndef image : D{family} → Heap.Image"
+    )
+    .unwrap();
+    let mut cases = String::new();
+    for (tag, (_, fields)) in variants.iter().enumerate() {
+        let mut args = String::new();
+        let mut hypotheses = String::new();
+        let mut slots = String::new();
+        let mut reads = String::from("decode, wrapper.2.2, label.2.2");
+        let mut images = Vec::new();
+        for (i, field) in fields.iter().enumerate() {
+            write!(args, " x{i}").unwrap();
+            let offset = 4 + 8 * i;
+            let value = match field {
+                Sort::Word => format!(".word x{i}"),
+                Sort::Data(_) => format!(".ref (image x{i})"),
+            };
+            writeln!(slots, "      have slot{i} : Stored heap lo hi n ({value}) (q+{offset}) := slots {i} _ rfl").unwrap();
+            images.push(value);
+            match field {
+                Sort::Word => write!(reads, ", slot{i}.word_read").unwrap(),
+                Sort::Data(_) => {
+                    write!(hypotheses, " ih{i}").unwrap();
+                    writeln!(
+                        slots,
+                        "      obtain ⟨child{i},ptr{i},sub{i}⟩ := slot{i}.pointer"
+                    )
+                    .unwrap();
+                    write!(reads, ", ptr{i}, ih{i} sub{i}").unwrap();
+                }
+            }
+        }
+        writeln!(
+            text,
+            "  | .c{tag}{args} => .node {tag} {}",
+            lean_list(&images)
+        )
+        .unwrap();
+        writeln!(
+            cases,
+            "  | c{tag}{args}{hypotheses} =>
+    simp only [image] at h
+    cases h with
+    | @node n _ q _ _ wrapper label slots =>
+{slots}      simp [{reads}]"
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "
+theorem readback {{lo hi fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
+    (h : Stored heap lo hi fuel (image x) p) : decode fuel heap p = some x := by
+  induction x generalizing p fuel with
+{cases}end WasmCommand
+
+open WasmCommand HaleWasm HaleWasm.Heap HaleIR.Equations{ordinal} in
+theorem command_input {{lo hi fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
+    (h : Stored heap lo hi fuel (image x) p)
+    (c : WordCall) (args : c.args = [p]) (frame : Outside lo hi heap c.before) :
+    decode fuel heap p = some x ∧
+    actual (decode fuel) (.call c) = some (.call c.target x c.result) := by
+  refine ⟨readback h,?_⟩
+  simp [actual, args, readback (h.keep frame.keeps)]
+
+namespace WasmCommand
+open HaleWasm HaleIR.Equations{ordinal}"
+    )
+    .unwrap();
+}
+
 pub(super) fn emit(
     model: &ApplicationModel,
     table: &ClaimIrTable,
@@ -191,6 +269,7 @@ pub(super) fn emit(
             include_str!("../../../../../../../../lean/Verification/WasmProgram.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmPrint.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmLedger.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmImage.lean"),
         ] {
             text.push_str(lib);
         }
@@ -207,6 +286,7 @@ open HaleWasm HaleIR.Equations{n}"
         )
         .unwrap();
         decoder(text, program, k);
+        input_frame(text, program, k, n);
         // Keep the actual call ledger in terms of the original program.
         // Transport the optional word only after replaying its execution.
         let outcome = p.observation(source).map(|_| format!("c_{n}_outcome"));
@@ -251,7 +331,7 @@ theorem command_checked :
             .unwrap();
             checked.insert(main, "command_checked".into());
             return Some(
-                json!({"function":main,"symbol":"main","theorem":"command_checked",
+                json!({"function":main,"symbol":"main","theorem":"command_checked","input_frame":"command_input",
                 "evidence":"instruction-semantics","ordinal":n,"reference_outcome":outcome,
                 "assertions":source.equalities.len(),"dependencies":source.order,
                 "observation":"closed execution through first failed equality with diagnostic arguments and export status one, or signed print and export status zero",
@@ -308,7 +388,7 @@ theorem command_prints :
         .unwrap();
         checked.insert(main, "command_checked".into());
         return Some(
-            json!({"function":main,"symbol":"main","theorem":"command_checked",
+            json!({"function":main,"symbol":"main","theorem":"command_checked","input_frame":"command_input",
             "prints":"command_prints","evidence":"instruction-semantics","ordinal":n,"reference_outcome":outcome,
             "assertions":pairs.len(),"dependencies":source.order,"reference":reference,
             "observation":"closed invocation, ordered calls with decoded inputs and results, passing assertions, signed output and zero exit",

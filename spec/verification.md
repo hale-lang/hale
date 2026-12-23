@@ -2408,6 +2408,16 @@ establish source binding identity. The stronger direct member-to-reference
 observation requires the final call separately. Diagnostic arguments and
 the final printed word must be read from the active stack frame.
 
+The separate Wasm `command_input` theorem quantifies over represented
+trees of the projected family and a bounded interval of live storage.
+It follows the four-byte wrapper and tag, the active word fields and
+the pointers to child wrappers. Given enough decoder depth, the call
+ledger recovers the same input after successful reservations and writes
+wholly outside that interval. This includes a wrapper initialized below
+a child after constructing it. A partial overlapping store or a released
+arena falls outside this guarantee. This is an input representation
+theorem. It does not prove a recursive compiler correct on every input.
+
 A successful check sequence must reach a signed print of the projected
 word and return zero. For the assertion profile, a first unequal pair
 must stop with an actual failed report and return one. The report

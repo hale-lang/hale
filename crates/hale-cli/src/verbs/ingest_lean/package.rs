@@ -294,8 +294,10 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         }
         if let Some(command) = a.get("command") {
             roots.insert(theorem(command, "theorem")?);
-            if command.get("prints").is_some() {
-                roots.insert(theorem(command, "prints")?);
+            for key in ["prints", "input_frame"] {
+                if command.get(key).is_some() {
+                    roots.insert(theorem(command, key)?);
+                }
             }
             tally(&mut evidence, command);
         }
@@ -1019,6 +1021,14 @@ mod tests {
         assert!(roots.contains("command_prints"));
         assert_eq!(roots.len(), old_count + 1);
         assert_eq!(summary["linked_claims"], 0);
+        manifest["artifact"]["command"]["input_frame"] = json!("command_input");
+        let (roots, summary) = inventory(&manifest).unwrap();
+        assert!(roots.contains("command_input"));
+        assert_eq!(roots.len(), old_count + 2);
+        assert_eq!(summary["linked_claims"], 0);
+        manifest["artifact"]["command"]["input_frame"] = Value::Null;
+        assert!(inventory(&manifest).unwrap_err().contains("invalid input_frame"));
+        manifest["artifact"]["command"]["input_frame"] = json!("command_input");
         manifest["artifact"]["command"]["prints"] = Value::Null;
         assert!(inventory(&manifest).unwrap_err().contains("invalid prints"));
     }
