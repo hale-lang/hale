@@ -10,30 +10,6 @@ use std::{
     process::Command,
 };
 
-// The manifest digest identifies the supplied file. Only an equality
-// against the imported definition also binds it to the interpreted bytes.
-// Encode the complete sequence, including trailing zeros, in the same
-// little-endian representation as HaleWasm.Bytes.
-fn wasm_input(target: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
-    use std::fmt::Write;
-    let wasm = target.as_str().is_some_and(|s| s.starts_with("wasm32-"));
-    if wasm != bytes.starts_with(b"\0asm\x01\0\0\0") {
-        return Err("linked Wasm input does not match the artifact target".into());
-    }
-    if !wasm {
-        return Ok(None);
-    }
-    let mut check = format!(
-        "import Main\nexample : artifactBytes = (⟨{}, 0x01",
-        bytes.len()
-    );
-    for byte in bytes.iter().rev() {
-        write!(check, "{byte:02x}").unwrap();
-    }
-    check.push_str("⟩ : HaleWasm.Bytes) := rfl\n");
-    Ok(Some(check))
-}
-
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
         .as_object()
@@ -427,7 +403,6 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     {
         return Err("Lean did not build the package".into());
     }
-    check_files(dir, &manifest)?;
     if let Some(input) = wasm {
         let check = path.join("WasmInput.lean");
         fs::write(&check, input).map_err(io)?;
@@ -442,6 +417,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
             return Err("could not match the supplied Wasm file to imported artifactBytes".into());
         }
     }
+    check_files(dir, &manifest)?;
     if !Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
@@ -466,6 +442,30 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     fs::write(path.join("main.hl"), src).map_err(io)?;
     fs::write(path.join("coverage.json"), format!("{coverage:#}\n")).map_err(io)?;
     Ok(())
+}
+
+// The manifest digest identifies the supplied file. Only an equality
+// against the imported definition also binds it to the interpreted bytes.
+// Encode the complete sequence, including trailing zeros, in the same
+// little-endian representation as HaleWasm.Bytes.
+fn wasm_input(target: &Value, bytes: &[u8]) -> Result<Option<String>, String> {
+    use std::fmt::Write;
+    let wasm = target.as_str().is_some_and(|s| s.starts_with("wasm32-"));
+    if wasm != bytes.starts_with(b"\0asm\x01\0\0\0") {
+        return Err("linked Wasm input does not match the artifact target".into());
+    }
+    if !wasm {
+        return Ok(None);
+    }
+    let mut check = format!(
+        "import Main\nexample : artifactBytes = (⟨{}, 0x01",
+        bytes.len()
+    );
+    for byte in bytes.iter().rev() {
+        write!(check, "{byte:02x}").unwrap();
+    }
+    check.push_str("⟩ : HaleWasm.Bytes) := rfl\n");
+    Ok(Some(check))
 }
 
 #[cfg(test)]
