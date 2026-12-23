@@ -735,6 +735,9 @@ pub(crate) fn identity_options(
                 if !facts.measured.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
                     super::wasm_quantity::retain(&mut o.proof_roots, model, &table);
                 }
+                if !facts.senders.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
+                    super::wasm_sender::retain(&mut o.proof_roots, model, &table);
+                }
             }
         }
     }

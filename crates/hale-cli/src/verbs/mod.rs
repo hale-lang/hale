@@ -13,6 +13,7 @@ pub(crate) mod fmt;
 pub(crate) mod help;
 pub(crate) mod ingest_lean;
 pub(crate) mod init;
+mod lean_evidence;
 pub(crate) mod misc;
 pub(crate) mod model;
 pub(crate) mod replay;
