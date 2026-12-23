@@ -1182,6 +1182,41 @@ parent points to. Its entry has an `under` object with the child's
 locus and the parent's pointer. A parent's method that calls the
 child's as a separate routine is refused for now.
 
+An `@idempotent` method of a repository has one more linked theorem,
+and it needs no claim. The model gives such a method a step,
+`method_N`: the state after it and its reply, from the state before it
+and the request. `handles_N` says the linked method does that step on
+every run: it leaves its state words as `method_N` gives them and
+delivers the reply `method_N` gives. Where the model proved the step
+idempotent, `repeats_N` says the linked method repeats: run again at
+once on the same receiver with the same request, it leaves the state
+as the first run left it. `repeats_N` is not a second proof of
+idempotence on the instructions. The linked method does the step, and
+the step repeats.
+
+The same holds one level up. The model composes a step for a caller
+that adapts a request, makes one call to such a method and adapts the
+reply, and the linked check holds the caller to it. In
+`tests/lean/verification/settings.hl`, `Register::install` is the
+method, `Panel::commit` a seam into it, and `Panel::apply` the API
+handler over the seam: it takes a `Change` record and replies a
+`Receipt`. All three have `handles_N` and `repeats_N`. The handler's
+linked body reads the request record through the pointer it arrives
+as, changes the child's state behind its own pointer to the child, and
+returns a record it has just made, and its theorem is about the
+composed step: that request, that state, that reply.
+`tests/lean/verification/desk.hl` has a caller of another shape, which
+keeps a field of its own beside the child, takes a request of two
+words and replies a word it computes from the callee's.
+
+`artifact.methods` in the manifest has a row for each method with a
+step. `"status": "linked"` names the theorems. `"status": "open"`
+gives a reason, and means the linked check says nothing of that
+method: it keeps what the model proved, and the rest of the package is
+checked as usual. Open today are a method that can fail and a method
+of its own that replies a record. `tests/lean/verification/store.hl`
+has five methods that are linked and three that are open.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The

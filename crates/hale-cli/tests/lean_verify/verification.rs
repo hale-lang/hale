@@ -6,6 +6,8 @@ mod build_record;
 mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
+#[path = "verification/handlers.rs"]
+mod handlers;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/projection.rs"]

@@ -606,7 +606,10 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       | .frame _ => none
       | a =>
         if (w >>> 22) % 2 == 1 then
-          if rd != rt2 && rd != rn && rt2 != rn then
+          -- Both addresses come from the base as it was, so a load into
+          -- the base register itself is followed: this form has no
+          -- writeback. Loading one register twice is not defined.
+          if rd != rt2 then
             let s' := {s with site := s.site+2,
                               widths := (s.site+1,8) :: (s.site,8) :: s.widths}
             some (.emit2 (.load a 8) (.load (a.offset 8) 8) (pc+4)

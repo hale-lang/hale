@@ -5150,19 +5150,21 @@ sequence needs a checked interpretation before it can pass.
 ### The parts of a linked proof
 
 The linked proofs below, of a `refines` claim, of an entry in a scratch
-subregion, of record state and of a session handler, have four parts,
-and each is named apart from the others.
+subregion, of record state, of a method's model step and of a session
+handler, have four parts, and each is named apart from the others.
 
 * The **reference** is a term of the application model. It comes from
   the source and is the same for every artifact built from it: the
   reference function's typed body for a `refines` claim,
-  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
-  keyed handler.
+  `transition_lL_mM` for a method under a state claim, `method_N` for
+  a method with a model step, and `HaleSession`'s worker for a keyed
+  handler.
 * The **obligation** is a statement that relates a run of the linked
   code to the reference: `HaleReference.Computes` for a `refines`
   claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
-  `HaleTrace.Realizes` for a method, and `HaleTrace.accepts` with
-  `run_serves` for a handler. It names no instruction, no analysis and
+  `HaleTrace.Realizes` for a method under a state claim,
+  `HaleTrace.Answers` for a method with a model step, and
+  `HaleTrace.accepts` with `run_serves` for a keyed handler. It names no instruction, no analysis and
   no target, and it covers what a run does that an observer can tell:
   the word it returns, the state it leaves, the calls it makes with
   their arguments, their order, and whether it returns.
@@ -5192,8 +5194,10 @@ returning run leaves in the return register. Nothing in that file
 reads an instruction, and every obligation above that mentions a tree
 is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
 has the x86-64 and ARM64 readers that build a tree from linked bytes.
-`Trace.lean` has the session protocol and its check. A reader for
-another target has to produce a tree and nothing else.
+`Trace.lean` has the session protocol and its check. `Record.lean` and
+`Reply.lean` have the analyses of a method's tree and what they owe,
+and need nothing of the session protocol. A reader for another target
+has to produce a tree and nothing else.
 
 Another compiler, another optimization or another target changes the
 bytes the discharge is run on and nothing else. Two artifacts that
@@ -5824,6 +5828,129 @@ run on another instance of the child's locus, are outside the
 statement. Not covered: a child that keeps records or children of its
 own, a `linearizable` law, a parent's call to a child's method that
 was not inlined, and callers of either.
+
+### A method's model step on its linked body
+
+The model gives each `@idempotent` method one step, `method_N`: the
+state after it and its reply, from the state before it and the request
+(see [Immediate repetition of a repository method](#immediate-repetition-of-a-repository-method)).
+It composes a step for a caller that adapts a request, makes one call
+to such a method and adapts the reply: a seam into a child's method,
+or an API handler over that seam. On Linux x86-64 and macOS ARM64 the
+linked check holds each of these methods' instructions to its step,
+whether or not a claim names its locus. The compiler keeps such a
+method in the linked file for the check to read.
+
+The method is read as a tree of events, as a record method is, and
+`HaleTrace.respond` gives what every run of it leaves in its state
+words and what it returns. Three things a handler does are followed
+beyond what a record method does.
+
+- It reads a request record. A record argument arrives as a pointer,
+  and its fields are *given words*: the register the pointer arrives
+  in, and an offset. A whole-word load of a given word is that word as
+  it was at entry. The method stores to none of them.
+- It makes a reply record. A call to an allocating arena routine
+  returns a fresh object, whose size is the call's second argument. A
+  store through that pointer is recorded, and returning the pointer
+  replies the record's words. Every word of the record has to have
+  been stored.
+- Its state can be its child's. A caller's state words are its
+  callee's: behind the caller's pointer to the child where the call
+  goes through one, with the fields the caller keeps beside them.
+
+What the method owes is
+
+```lean
+def HaleTrace.Answers (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) (F : List W → List W)
+    (G : List W → Reply W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)).delivered m'
+      (t.value sp e 0 fun _ => 8)
+```
+
+On every run replayed on the memory it started with, the method leaves
+the state words as `F` gives them, leaves the receiver's pointers to
+them as they were, and delivers the reply `G` gives. `F` and `G` are
+over the state words at entry followed by the method's inputs: the
+words its argument registers hold, then the given words. A `Reply` is
+a word, the words of a fresh record, or `other`, which says only that
+the run returned. A record is delivered where the run returns an
+address and the words at that address are the record's.
+
+`handles_N` is `Answers` with `F` and `G` taken from `method_N` itself:
+`hstate_N` is the state half of `method_N` on the listed words, and
+`hreply_N` its reply. A method that returns nothing owes its state
+alone. The statement names no instruction, and the model's definition
+is the one the model's own theorems are about. For a composed caller
+`method_N` is the composition the model wrote, so its `handles_N` is
+about the whole handler: the request adapted, the callee's step, the
+reply adapted.
+
+Where the model proved the step idempotent, the linked method inherits
+the law:
+
+```lean
+def HaleTrace.Repeats (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) : Prop :=
+  ∀ (e e' : Env) (m0 m1 m2 : Mem), e'.reg self = e.reg self →
+    inputs e' m1 regs givens = inputs e m0 regs givens → Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Apart p (e.reg self) m1 scope e' givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m1 →
+    Lives p (e.reg self) m1 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
+      (t.run sp e' 0 fun _ => 8).1 m2 →
+    state p (e.reg self) m1 m2 scope = state p (e.reg self) m1 m1 scope
+```
+
+Two runs in a row on the same receiver with the same inputs, the
+second starting on the memory the first left: the second leaves every
+state word as the first left it. The two runs may differ in everything
+else, where the request record is among them. `repeats_N` is
+`HaleTrace.Answers.repeats` applied to `handles_N` and to
+`idempotent_N`, the model's theorem. Nothing about idempotence is
+proved a second time on the instructions: the linked method owes the
+step, the step repeats, and the first run left the pointers to the
+state where the second run finds them.
+
+`artifact.methods` has a row for every method with a model step. A row
+with `"status": "linked"` names `handles_N`, and `repeats_N` under
+`repetition` where there is one. A row with `"status": "open"` gives a
+reason: the method keeps its model evidence, the linked check says
+nothing of it, and nothing is refused on its account. Read today: a
+method with no rejection whose reply is nothing or one integer, on a
+receiver whose signed fields are its own words, and a caller the model
+composes a step for over such a method. Open: a method that can fail,
+which writes its result through a pointer, a method of its own that
+replies a record, a record inside a request record, a child of a
+child, and a seam the compiler folded into its caller, which has no
+body of its own to read.
+
+A method in a read shape whose instructions the readers do not follow,
+or whose linked body does not agree with its step, refuses the
+artifact proof, as every linked entry does.
+
+Assumed: the premises of `Answers`. `Sep`: the state words share no
+byte with each other or with the receiver's pointers to them. `Apart`:
+no given word shares a byte with either. `Lives`: the routines the
+method calls leave the state, the pointers and the given words
+unchanged, and an allocation returns memory that shares no byte with
+any of them or with an earlier allocation, which later calls leave
+unchanged. That last is the allocator's contract and is not proved
+here. A given word is taken to be a word of the record the model
+names: that the pointer in the register is the request the caller
+meant is the caller's. Not covered: the method's callers, the dispatch
+that reaches it, a second request that arrives while the first is
+running, and Wasm32.
 
 ### Linked session handlers
 

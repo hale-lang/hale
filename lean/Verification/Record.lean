@@ -152,6 +152,7 @@ inductive Val where
   | add (a b : Val)
   | sub (a b : Val)
   | pick (rel : Rel) (a b t e : Val)
+  | given (r : Nat) (d : Int)
   deriving DecidableEq, Repr
 
 /-- What the word loaded at an event is: a record's address, or a value. -/
@@ -295,6 +296,7 @@ def Val.eval (p : Pointer) (e : Env) (self : W) (m : Mem) : Val → W
   | .pick rel a b t f =>
     if rel.holds (a.eval p e self m) (b.eval p e self m) then t.eval p e self m
     else f.eval p e self m
+  | .given r d => m.word (e.reg r + BitVec.ofInt 64 d)
 
 /-- Separation. The state words in scope share no byte with each
     other or with the receiver's pointers to the records among them. -/
@@ -829,6 +831,7 @@ def Val.pos (scope : List Cell) (regs : List Nat) : Val → Option Pos
     match a.pos scope regs, b.pos scope regs, t.pos scope regs, f.pos scope regs with
     | some a, some b, some t, some f => some (.pick rel a b t f)
     | _, _, _, _ => none
+  | .given _ _ => none
 
 def Pos.eval (xs args : List W) : Pos → W
   | .state i => xs.getD i 0
@@ -943,6 +946,7 @@ theorem pos_eval {q : Pointer} {scope : List Cell} {regs : List Nat} {e : Env} {
       cases h
       simp only [Pos.eval, Val.eval, iha ha, ihb hb, iht ht, ihf hf]
     · cases h
+  | given r d => intro p h; simp only [Val.pos] at h; cases h
 
 theorem collect_map {α β γ : Type} (f : α → Option β) (g : β → γ) (k : α → γ)
     (hyp : ∀ a b, f a = some b → g b = k a) :

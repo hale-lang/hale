@@ -17,6 +17,7 @@ use std::{
 };
 
 mod command;
+mod handler;
 mod heap;
 mod imports;
 mod record;
@@ -491,12 +492,14 @@ pub(super) fn emit(
     } else {
         Vec::new()
     };
+    let handlers = handler::select(model, target);
     if selected.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
         && services.is_empty()
         && strings.is_empty()
+        && handlers.is_empty()
     {
         return Ok(None);
     }
@@ -1021,7 +1024,14 @@ theorem {label}_bytes : noHost linked_{f} ∧
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
-    let only_text = bindings.is_empty() && services.is_empty();
+    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    // Methods that are all open leave nothing to check on the linked
+    // file. With no bound claim either, there is no artifact proof to
+    // write, as when the program has no such method at all.
+    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+        return Ok(None);
+    }
+    let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
         text::emit(
@@ -1093,6 +1103,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
+    }
+    if !methods.is_empty() {
+        meta["methods"] = json!(methods);
     }
     Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
 }
