@@ -1,0 +1,60 @@
+// Each sample is held for 32 ticks. A pause adds 32 quiet ticks.
+// The trace consumer records each level and retains the original order.
+type Samples { item: Reading = Reading::Stop; }
+type Reading = enum { Stop, Live(Int, Samples), Level(Int, Samples) };
+type Pulses { item: Pulse = Pulse::Stop; }
+type Pulse = enum { Stop, Tick(Int, Pulses) };
+type Trace { item: Entry = Entry::Stop; }
+type Entry = enum { Stop, Mark(Trace, Int) };
+
+fn tick(x: Int, t: Pulses) -> Pulses { return Pulses { item: Pulse::Tick(x, t) }; }
+fn two(x: Int, t: Pulses) -> Pulses { return tick(x, tick(x, t)); }
+fn four(x: Int, t: Pulses) -> Pulses { return two(x, two(x, t)); }
+fn eight(x: Int, t: Pulses) -> Pulses { return four(x, four(x, t)); }
+fn sixteen(x: Int, t: Pulses) -> Pulses { return eight(x, eight(x, t)); }
+fn hold(x: Int, t: Pulses) -> Pulses { return sixteen(x, sixteen(x, t)); }
+fn pulses(s: Samples) -> Pulses {
+    return match s.item {
+        Reading::Stop -> Pulses { item: Pulse::Stop },
+        Reading::Live(x, rest) -> hold(x, pulses(rest)),
+        Reading::Level(x, rest) -> hold(x, hold(0, pulses(rest))),
+    };
+}
+fn record(t: Pulses) -> Trace {
+    return match t.item {
+        Pulse::Stop -> Trace { item: Entry::Stop },
+        Pulse::Tick(x, rest) -> Trace { item: Entry::Mark(record(rest), x & 31) },
+    };
+}
+
+fn mark(t: Trace, x: Int) -> Trace { return Trace { item: Entry::Mark(t, x) }; }
+fn group4(t: Trace, x: Int) -> Trace { return mark(mark(mark(mark(t, x), x), x), x); }
+fn group8(t: Trace, x: Int) -> Trace { return group4(group4(t, x), x); }
+fn run32(t: Trace, x: Int) -> Trace { return group8(group8(group8(group8(t, x), x), x), x); }
+fn pattern(s: Samples) -> Trace {
+    return match s.item {
+        Reading::Stop -> Trace { item: Entry::Stop },
+        Reading::Live(x, rest) -> run32(pattern(rest), x & 31),
+        Reading::Level(x, rest) -> run32(run32(pattern(rest), 0), x & 31),
+    };
+}
+fn measured(s: Samples) -> Trace { return record(pulses(s)); }
+group monitors = { measured };
+claims { levels: require refines(all monitors, pattern); }
+
+fn level(t: Trace, i: Int) -> Int {
+    return match t.item {
+        Entry::Stop -> -1,
+        Entry::Mark(r, x) -> if i == 0 { x } else { level(r, i - 1) },
+    };
+}
+fn main() {
+    let end = Samples { };
+    let a = Samples { item: Reading::Live(-1, end) };
+    let b = Samples { item: Reading::Level(35, a) };
+    let output = measured(b);
+    std::test::assert(level(output, 31) == 3, "sample");
+    std::test::assert(level(output, 32) == 0, "quiet");
+    std::test::assert(level(output, 64) == 31, "next sample");
+    std::test::assert(level(output, 96) == -1, "end");
+}

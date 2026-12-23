@@ -3263,9 +3263,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
     let mut has_structural_command = false;
+    let mut has_offsets = false;
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
     let mut positions = false;
+    // Derive fresh evidence independently of the topology judgments.
+    let replay_checks = hale_types::proof::Evaluation::new(laws.derive_theorems, &table, model);
     let mut restarts = Vec::new();
     let mut keyed = false;
     let mut measured = false;
@@ -3305,7 +3308,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
+            let reason = match replay_checks.evaluate(q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
                         sample_bounds.record(&evidence, row.ordinal);
@@ -3331,6 +3334,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     has_bits |= evidence.iter().any(replay::uses_bits);
                     for e in &evidence {
                         if let hale_types::proof::Evidence::Structural(p) = e {
+                            has_offsets |= p.entries.iter().any(|(_, _, d)| d.uses_offsets());
                             let functions: Vec<_> = p.order.iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
@@ -3354,13 +3358,40 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                                     projection["outcome"] = serde_json::json!(format!("c_{}_outcome",row.ordinal));
                                 }
                             }
+                            let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
+                                if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {
+                                    Some(serde_json::json!({"index":index,"round":round}))
+                                } else {
+                                    None
+                                }
+                            }).collect();
+                            if !rounds.is_empty() {
+                                projection["closure"] = serde_json::json!(rounds);
+                            }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
-                                sequence_bounds.push(serde_json::json!({
-                                    "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
+                                let parent = bound.theorem(row.ordinal);
+                                let mut record = serde_json::json!({
+                                    "ordinal": row.ordinal, "theorem": parent,
                                     "argument": bound.budget, "unit": "nonterminal_constructor",
                                     "interpretation": "unsigned"
-                                }));
+                                });
+                                if bound.byte_output(p.program).is_some() {
+                                    record["byte_output"] = serde_json::json!({
+                                        "theorem": format!("{parent}_buffer"), "capacity": parent,
+                                        "scope": "model", "conditional": true,
+                                        "requires": ["address_and_room_fit", "each_word_fits_one_byte"],
+                                        "backend_requires": ["input_mapping", "owned_writable_span",
+                                            "disjoint_live_inputs", "matching_stores_count_and_terminal"]
+                                    });
+                                }
+                                if p.bytes.as_ref().is_some_and(|plan| plan.unconditional()) {
+                                    record["word_fit"] = serde_json::json!({
+                                        "theorem":format!("{parent}_bytes"), "adapter":format!("{parent}_buffer"),
+                                        "proves":"each_word_fits_one_byte", "scope":"model"
+                                    });
+                                }
+                                sequence_bounds.push(record);
                             }
                         }
                     }
@@ -3969,8 +4000,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    // Artifact imports Proofs. A caller buffer and a linked heap
+    // must refer to the same byte span and replacement operation.
+    if !sequence_bounds.is_empty() || opts.artifact.is_some() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Spans.lean"));
+    }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+        if has_offsets {
+            pr.push_str(include_str!("../../../../../lean/Verification/Offsets.lean"));
+        }
         if has_structural_command {
             pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
         }

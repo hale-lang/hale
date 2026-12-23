@@ -1,0 +1,48 @@
+// A request constructor wraps a guarded producer. Redaction must
+// distribute through the producer before simplifying the lookup.
+type Catalog { node: Item = Item::Empty; }
+type Item = enum { Empty, Cost(Int, Catalog) };
+type Request { node: Key = Key::NoKey; }
+type Key = enum { NoKey, Pick(Int) };
+type Quote { node: Price = Price::Absent; }
+type Price = enum { Absent, Blocked, Offer(Int) };
+
+fn seek(c: Catalog, i: Int) -> Int {
+    return match c.node {
+        Item::Empty -> 100,
+        Item::Cost(x, tail) -> if i == 0 { x } else { seek(tail, i - 1) },
+    };
+}
+fn lookup(c: Catalog, i: Int) -> Int {
+    return if i < 0 { 100 } else { seek(c, i) };
+}
+fn request(i: Int) -> Request { return Request { node: Key::Pick(i) }; }
+fn fetch(r: Request, c: Catalog, high: Int) -> Quote {
+    return match r.node {
+        Key::NoKey -> Quote { node: Price::Absent },
+        Key::Pick(i) -> if i > high { Quote { node: Price::Blocked } }
+        else { if lookup(c, i) == 100 { Quote { node: Price::Absent } }
+            else { Quote { node: Price::Offer(lookup(c, i)) } } },
+    };
+}
+fn screen(q: Quote, authorized: Int) -> Quote {
+    return match q.node {
+        Price::Blocked -> Quote { node: Price::Blocked },
+        Price::Absent -> Quote { node: Price::Absent },
+        Price::Offer(x) -> if authorized == 0 { Quote { node: Price::Blocked } }
+        else { Quote { node: Price::Offer(x) } },
+    };
+}
+fn offer(c: Catalog, i: Int, high: Int, owner: Int) -> Quote {
+    return screen(fetch(request(i), c, high), owner);
+}
+fn visible(c: Catalog, i: Int, high: Int, owner: Int) -> Quote {
+    if i > high { return Quote { node: Price::Blocked }; }
+    return if lookup(c, i) == 100 { Quote { node: Price::Absent } }
+    else { if owner == 0 { Quote { node: Price::Blocked } }
+        else { Quote { node: Price::Offer(lookup(c, i)) } } };
+}
+group offers = { offer };
+claims { privacy: require refines(all offers, visible); }
+
+fn main() { }

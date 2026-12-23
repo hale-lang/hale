@@ -1,0 +1,49 @@
+import "./deflate" as wire {
+    Octets,
+    put,
+    status,
+    rawScalar,
+    frameScalar,
+    observed,
+    padded,
+    unpacked,
+    relative,
+    tokens,
+    restored,
+    payload,
+    openFrame,
+    contents,
+    stamped,
+    original
+};
+
+// Compare every emitted byte and the terminal outcome across the
+// raw and framed routes. Compare the status separately as a consumer.
+fn rawStatus(xs: Octets, n: Int) -> Int { return status(rawScalar(xs, n)); }
+fn frameStatus(xs: Octets, n: Int) -> Int { return status(frameScalar(xs, n)); }
+
+group octetReaders = { unpacked };
+group emitted = { tokens };
+group literalReaders = { restored };
+group frameReaders = { openFrame };
+group sums = { stamped };
+group raw = { rawScalar };
+group framed = { frameScalar };
+group terminal = { rawStatus };
+claims {
+    sameStatus: require refines(all terminal, frameStatus);
+    sameBytes: require refines(all raw, frameScalar);
+    padding: require refines(all octetReaders, padded);
+    valid: require refines(all emitted, relative);
+    content: require refines(all literalReaders, payload);
+    envelope: require refines(all frameReaders, contents);
+    stamp: require refines(all sums, original);
+    rawRound: require refines(all raw, observed);
+    frameRound: require refines(all framed, observed);
+}
+
+fn main() {
+    let xs = put(143, put(144, Octets { }));
+    std::test::assert(rawStatus(xs, 2) == 0 && frameStatus(xs, 2) == 0, "full payload");
+    std::test::assert(rawStatus(xs, 1) == 5 && frameStatus(xs, 1) == 5, "output full");
+}
