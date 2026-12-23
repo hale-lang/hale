@@ -88,8 +88,11 @@ def Ordered (l : Layout) (w : Worker) (x : Input) (e : Env) (ds : List Did) : Pr
         sent w.wrapper.rt e x.id args frame
     else rest = []
 
+def Worker.separate (w : Worker) : Prop :=
+  w.has ≠ w.wrapper.rt.dispatch ∧ w.insert ≠ w.wrapper.rt.dispatch
+
 def Follows (l : Layout) (w : Worker) : Prop :=
-  ∀ e x, let run := w.wrapper.tree.run 128 e 0 (fun _ => 8)
+  w.separate ∧ ∀ e x, let run := w.wrapper.tree.run 128 e 0 (fun _ => 8)
          Active l x e run.1 → run.2 = .ret ∧ Ordered l w x e run.1
 
 theorem fits (a : W) (n : Nat) (fits : a.toNat + n < 2^32) :
@@ -152,16 +155,42 @@ theorem sent.key {rt : HaleTrace.Runtime} {e : Env} {k : W} {args : List W}
 variable {w : Worker} {x : Input} {l : Layout} {e : Env} {ds : List Did}
   {s t : State} {value : W → W} {r : Rule}
 
-theorem Ordered.delivery (order : Ordered l w x e ds)
+-- Preserve the sequence, including malformed publications. A missing
+-- key does not disappear, even when the next request has ID zero.
+def observed (w : Worker) (e : Env) (ds : List Did) : List (Option W) :=
+  let c := spec w.wrapper.rt 0 ⟨0,0,0,0⟩ e
+  (publications c ds).map (fun p => p.1[5]?)
+
+theorem observed.visible (w : Worker) (e : Env) (ds : List Did) :
+    observed w e ds = observed w e (ds.filter w.important) := by
+  unfold observed
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    cases d with
+    | call f args frame result =>
+      by_cases eq : f = w.wrapper.rt.dispatch
+      · simp [Worker.important,publications,spec,eq] at ih ⊢
+        exact ih
+      · simp [List.filter_cons,Worker.important,publications,spec,eq] at ih ⊢
+        split <;> simpa [publications,eq] using ih
+    | _ => simpa [List.filter_cons,Worker.important,publications] using ih
+
+theorem Ordered.delivery (diff : w.separate) (order : Ordered l w x e ds)
     (key : value x.message = x.id)
     (host : Contract w (x.handle l) value ds s t) (source : Checked r) :
-    t = HaleHistory.Keyed.step r s x.id .deliver ∧ ∀ y, x.id ≠ y → t.atKey y = s.atKey y := by
-  suffices effect : t = HaleHistory.Keyed.step r s x.id .deliver from
-    ⟨effect, fun y distinct => by rw [effect]; exact source.other s _ y _ distinct⟩
+    t = HaleHistory.Keyed.step r s x.id .deliver ∧
+    (∀ y, x.id ≠ y → t.atKey y = s.atKey y) ∧
+    t.replies.map some = observed w e ds ++ s.replies.map some := by
+  suffices effect : t = HaleHistory.Keyed.step r s x.id .deliver ∧
+      t.replies.map some = observed w e ds ++ s.replies.map some from
+    ⟨effect.1, (fun y distinct => by rw [effect.1]; exact source.other s _ y _ distinct), effect.2⟩
   obtain ⟨p,a,rest,trace,choice⟩ := order
   have host := host.visible
   unfold Visible at host
   rw [trace] at host
+  rw [observed.visible,trace]
+  obtain ⟨different,other⟩ := diff
   simp only [List.foldr_cons,Responds] at host
   obtain ⟨u,⟨check,_,_⟩,host⟩ := host
   obtain ⟨absent,back⟩ := check trivial p x.id rfl List.mem_cons_self
@@ -173,10 +202,13 @@ theorem Ordered.delivery (order : Ordered l w x e ds)
     simp only [List.foldr_cons,List.foldr_nil] at host
     obtain ⟨v,⟨_,dispatch,_⟩,z,⟨_,_,put⟩,rfl⟩ := host
     rw [put trivial _ _ rfl,dispatch trivial e x.id reply reply.key,key]
-    simp [publish,mark,direct,State.setAck,List.insert,absent.mp zero]
+    simp [publish,mark,direct,State.setAck,List.insert,absent.mp zero,
+      observed,publications,spec,different,other,reply.key]
   · subst rest
     have present := Classical.byContradiction (fun miss => ‹low 4 a ≠ 0› (absent.mpr miss))
-    simpa [present] using (Eq.symm (show s = t from host))
+    have stay : s = t := host
+    subst t
+    simp [present,observed,publications,spec,different]
 
 end HaleWasm.Trace.Keyed
 namespace HaleWasm.Trace.Keyed
@@ -215,58 +247,75 @@ structure Pair where
   input : Input
   value : W → W
 
-structure Live (l : Layout) (a : Sender) (w : Worker) (owner child : W)
+-- Identity of the queue and stability across dispatch and drain are
+-- external. The linked proof checks the common load slot separately.
+def Queue (q : W) (used : Int → Prop) (ds : List Did) : Prop :=
+  ∀ f args frame out, Did.call f args frame out ∈ ds → used f → args.head? = some q
+
+def replies (w : Worker) (p : Pair) :=
+  observed w p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
+
+structure Live (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
     (p : Pair) (s t : State) : Prop where
   receiver : p.input.parent = owner
   ledger : p.input.child = child
+  valid : queue ≠ 0 ∧ queue.toNat < 2^32
+  requests : Queue queue (fun f => f = a.rt.dispatch ∨ f = a.drain)
+    (a.tree.run 128 p.send 0 (fun _ => 8)).1
+  publications : Queue queue (· = w.wrapper.rt.dispatch)
+    (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
   copy : Copied a p.send p.input
   stable : p.value p.input.message = p.input.id
   reads : Active l p.input p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
   host : Contract w (p.input.handle l) p.value (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1 s t
 
-variable {l : Layout} {a : Sender} {w : Worker} {r : Rule} {owner child : W}
+variable {l : Layout} {a : Sender} {w : Worker} {r : Rule} {owner child queue : W}
   {s t : State} {p : Pair}
 
 theorem Live.delivers (source : Checked r) (send : Submits a) (exec : Follows l w)
-    (live : Live l a w owner child p s t) :
+    (live : Live l a w owner child queue p s t) :
     let k := p.send.reg 1
     p.input.id = k ∧
     (∃ args frame, outgoing a p.send = [(args,frame)] ∧ args[5]? = some k) ∧
     (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
-    t = HaleHistory.Keyed.step r s k .deliver ∧ ∀ y, k ≠ y → t.atKey y = s.atKey y := by
+    t = HaleHistory.Keyed.step r s k .deliver ∧
+    (∀ y, k ≠ y → t.atKey y = s.atKey y) ∧
+    t.replies.map some = replies w p ++ s.replies.map some := by
   obtain ⟨_,_,args,frame,h,request⟩ := send p.send
   obtain ⟨ptr,loc,key⟩ := request.payload
   have same := live.copy args frame (by simp [h]) ptr _ loc key
-  obtain ⟨ret,order⟩ := exec p.handle p.input live.reads
-  have result := order.delivery live.stable live.host source
+  obtain ⟨ret,order⟩ := exec.2 p.handle p.input live.reads
+  have result := order.delivery exec.1 live.stable live.host source
   rw [same] at result
   exact ⟨same,⟨args,frame,h,request.key⟩,ret,result⟩
 
 -- Newest first, like the shared history. The transport must account
 -- separately for refusal, acknowledgement, loss and session resumption.
-inductive Matched (l : Layout) (a : Sender) (w : Worker) (owner child : W)
-    (r : Rule) : History → State → Prop where
-  | start : Matched l a w owner child r [] empty
-  | delivery {h s t p} : Matched l a w owner child r h s →
-      Live l a w owner child p s t →
-      Matched l a w owner child r ((p.send.reg 1,.deliver) :: h) t
-  | transport {h s t k ev} : Matched l a w owner child r h s → ev ≠ .deliver →
-      t = HaleHistory.Keyed.step r s k ev → Matched l a w owner child r ((k,ev) :: h) t
+inductive Matched (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
+    (r : Rule) : History → State → List (Option W) → Prop where
+  | start : Matched l a w owner child queue r [] empty []
+  | delivery {h s t p actual} : Matched l a w owner child queue r h s actual →
+      Live l a w owner child queue p s t →
+      Matched l a w owner child queue r ((p.send.reg 1,.deliver) :: h) t (replies w p ++ actual)
+  | transport {h s t k ev actual} : Matched l a w owner child queue r h s actual → ev ≠ .deliver →
+      t = HaleHistory.Keyed.step r s k ev → Matched l a w owner child queue r ((k,ev) :: h) t actual
 
 theorem histories (source : Checked r) (send : Submits a) (exec : Follows l w)
-    {h : History} (matched : Matched l a w owner child r h t) :
-    t = run r h ∧ t.replies = t.ledger ∧ t.ledger.Nodup ∧
+    {h : History} {actual : List (Option W)}
+    (matched : Matched l a w owner child queue r h t actual) :
+    t = run r h ∧ actual = t.replies.map some ∧ t.replies = t.ledger ∧ t.ledger.Nodup ∧
       ∀ k, Exact (t.atKey k) k (restrict k h) := by
-  suffices same : t = run r h from by
-    subst t
-    exact ⟨rfl,(source.stream h).1,(source.stream h).2,source.once h⟩
+  suffices same : t = run r h ∧ actual = t.replies.map some from by
+    obtain ⟨rfl,rfl⟩ := same
+    exact ⟨rfl,rfl,(source.stream h).1,(source.stream h).2,source.once h⟩
   induction matched with
-  | start => rfl
+  | start => exact ⟨rfl,rfl⟩
   | delivery _ live ih =>
-    rw [(live.delivers source send exec).2.2.2.1,ih]
-    rfl
-  | transport _ _ effect ih =>
-    rw [effect,ih]
-    rfl
+    obtain ⟨_,_,_,effect,_,calls⟩ := live.delivers source send exec
+    exact ⟨by rw [effect,ih.1]; rfl, by rw [calls,ih.2]⟩
+  | @transport h s t k ev actual _ skip effect ih =>
+    refine ⟨by rw [effect,ih.1]; rfl, ?_⟩
+    rw [effect,ih.2]
+    cases ev <;> first | rfl | contradiction
 
 end HaleWasm.Trace.Keyed

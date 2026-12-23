@@ -5579,6 +5579,44 @@ arena operations and the local dispatch contract. It does not prove
 queue implementation, worker scheduling, eventual completion or
 survival across crashes.
 
+### Wasm32 session entries with runtime keys
+
+For the private set case of `HaleHistory.Keyed.Checked`, the Wasm
+binding takes a single-word request and reply, unbounded local topics
+with exhaustive routing, one called sender and one serialized worker.
+The sender has a receiver in local zero and an arbitrary signed
+64-bit argument in local one. The worker has a receiver and a pointer
+to a queue-owned copy. See `tests/lean/regressions/wasm-runtime-keys.hl`.
+The driver supplies examples. No proof depends on their values or order.
+
+* `c_N_submit` interprets the retained sender. It checks the subject,
+  eight payload bytes, both key halves and the drain. `c_N_queue`
+  traces the queue arguments of both dispatches and the drain back to
+  a common four-byte load slot.
+* `c_N_runs` interprets the worker. The live receiver has an intact
+  child link and zero quarantine and drain words. Membership uses the
+  stack copy of the input ID. A hit returns without publishing or
+  inserting. A miss publishes that ID and inserts the original message
+  into the same table. A store outside the private frame, a stop or
+  reclamation cannot be hidden on either path.
+* `c_N_paired` relates these two runs to the source delivery step.
+  It preserves every other key. `c_N_bytes` relates a finite series
+  of matched invocations to the shared history, including the ordered
+  list of actual reply key operands. Both lists are newest first.
+  An absent operand has its own observation. Each key has exactly one
+  publication if delivered and none otherwise.
+
+The host supplies a validated module with defined accesses, a
+disjoint shadow stack, stable subject data, a nonzero stable queue,
+faithful routing and copying, and a private initially empty set with
+successful lookup and insertion by word contents. Each hidden load
+or arena call must preserve the observed state. Publication must
+succeed and insertion must complete without interruption or reentry.
+Transport events, including refusals before publication and lost
+acknowledgements, require their own transition witnesses. The proof
+does not establish which invocations are scheduled, receipt by the
+listener, survival across restart or either graph claim about loss.
+
 ## The transition system (F.69, LN4; F.41)
 
 The temporal tier of the claims (RFC #2332, Tier 2) reads a program as a

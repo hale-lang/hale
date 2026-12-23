@@ -143,22 +143,23 @@ theorem c_{n}_submit : Submits sender_{n} := by
 theorem c_{n}_queue : Route.sameQueue sender_{n} worker_{n}.wrapper = true := by
   decide +kernel
 
-theorem c_{n}_paired {{owner child : HaleTrace.W}} {{p : Pair}} {{s t : HaleHistory.Keyed.State}}
-    (live : Live layout_{n} sender_{n} worker_{n} owner child p s t) :
+theorem c_{n}_paired {{owner child queue : HaleTrace.W}} {{p : Pair}} {{s t : HaleHistory.Keyed.State}}
+    (live : Live layout_{n} sender_{n} worker_{n} owner child queue p s t) :
     let k := p.send.reg 1
     p.input.id = k ∧
     (∃ args frame, outgoing sender_{n} p.send = [(args,frame)] ∧ args[5]? = some k) ∧
     (worker_{n}.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
     t = HaleHistory.Keyed.step HaleHistory.Keyed.direct s k .deliver ∧
-    ∀ y, k ≠ y → t.atKey y = s.atKey y :=
+    (∀ y, k ≠ y → t.atKey y = s.atKey y) ∧
+    t.replies.map some = replies worker_{n} p ++ s.replies.map some :=
   live.delivers c_{n} c_{n}_submit c_{n}_runs
 
-theorem c_{n}_bytes {{owner child : HaleTrace.W}} {{h : HaleHistory.Keyed.History}}
-    {{t : HaleHistory.Keyed.State}}
-    (matched : Matched layout_{n} sender_{n} worker_{n} owner child HaleHistory.Keyed.direct h t) :
+theorem c_{n}_bytes {{owner child queue : HaleTrace.W}} {{h : HaleHistory.Keyed.History}}
+    {{t : HaleHistory.Keyed.State}} {{actual : List (Option HaleTrace.W)}}
+    (matched : Matched layout_{n} sender_{n} worker_{n} owner child queue HaleHistory.Keyed.direct h t actual) :
     Route.sameQueue sender_{n} worker_{n}.wrapper = true ∧
     t = HaleHistory.Keyed.run HaleHistory.Keyed.direct h ∧
-    t.replies = t.ledger ∧ t.ledger.Nodup ∧
+    actual = t.replies.map some ∧ t.replies = t.ledger ∧ t.ledger.Nodup ∧
     ∀ k, HaleHistory.Keyed.Exact (t.atKey k) k (HaleHistory.Keyed.restrict k h) :=
   ⟨c_{n}_queue, histories c_{n} c_{n}_submit c_{n}_runs matched⟩
 end"

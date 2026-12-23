@@ -3,6 +3,7 @@
   clear hw
   conv at formed => rhs; cbv
   subst actual
+  refine ⟨by unfold Worker.separate; decide +kernel, ?_⟩
   intro e x
   dsimp only
   intro active
