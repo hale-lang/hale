@@ -137,3 +137,74 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wasm_scratch_and_output_writes_share_one_byte_heap() {
+    if lake().is_none()
+        || std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        return;
+    }
+    let dir = super::scratch("wasm-scratch-buffer");
+    let source = r#"
+fn total(x: Int) -> Int {
+    let mut n = 0;
+    for i in 0..4 { n += x; }
+    return n;
+}
+fn four(x: Int) -> Int { return x * 4; }
+fn save(dst: [Int; 2], sample: Int) -> Int {
+    dst[1] = sample & 31;
+    return dst[1];
+}
+
+group writes = { save };
+group totals = { total };
+claims {
+    small: require ensures(all writes, result >= 0 && result <= 31);
+    count: require refines(all totals, four);
+}
+fn main() { }
+"#;
+    fs::write(dir.join("main.hl"), source).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+
+    // Proofs imports the shared byte heap for the store. Artifact needs
+    // the same definitions for the scratch call and must reuse them.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app.wasm",
+            "--check-lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    assert_eq!(m["buffers"][0]["bounds"], "proved");
+    assert_eq!(m["buffers"][0]["execution"]["status"], "proved");
+    let artifact = &m["artifact"];
+    assert_eq!(artifact["coverage"]["model_only_ordinals"], json!([0]));
+    assert_eq!(artifact["bindings"][0]["ordinal"], 1);
+    assert_eq!(artifact["bindings"][0]["reference_symbol"], "four");
+    let entry = &artifact["entries"][0];
+    assert_eq!(entry["symbol"], "total");
+    assert!(entry["regions"]["execution"].is_string());
+    fs::remove_dir_all(&dir).unwrap();
+}

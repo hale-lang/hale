@@ -23,6 +23,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_scratch;
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
 const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
@@ -31,6 +32,7 @@ const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
 const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
+mod wasm_count;
 const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
@@ -43,6 +45,7 @@ const WINDOW: u64 = 128;
 
 #[path = "../native_window.rs"]
 mod native_window;
+mod wasm_keyed;
 use native_window::{window_size, Window};
 
 fn window<'a>(
@@ -289,12 +292,6 @@ fn select(
                         Property::Pair(*g)
                     }
                     Predicate::Refines(_) => {
-                        // The obligation is the same on every target. Wasm32
-                        // keeps the model theorem until its own tests hold
-                        // the binding there.
-                        if target.arch == TargetArch::Wasm32 {
-                            continue;
-                        }
                         // One reference law covers the group. Its position in
                         // the evidence can follow a checked source projection
                         // and is independent of the member's function id.
@@ -482,12 +479,16 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
     if selected.is_empty()
+        && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && keyed.is_empty()
         && strings.is_empty()
         && handlers.is_empty()
     {
@@ -681,7 +682,10 @@ pub(super) fn emit(
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
-        let definitions = if wasm {
+        let definitions = if wasm && b.scratch && b.term.as_ref().is_ok_and(wasm_scratch::supported) {
+            let name = lean_list(entry.name.as_bytes());
+            wasm_scratch::emit(&mut text, &mut info, f, &name, arity, CREATE, RELEASE)
+        } else if wasm {
             let name = lean_list(entry.name.as_bytes());
             let code = if b.scratch {
                 format!(
@@ -1023,7 +1027,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
@@ -1049,7 +1055,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"

@@ -75,6 +75,7 @@ private def signedCmp : Nat → Option Cmp
 -- pointers distinct also rules out releasing the parent or passing a
 -- zero-initialized local in place of a live arena.
 private inductive Slot where
+  | bits (value : Expr)
   | receiver
   | parent
   | child
@@ -195,8 +196,8 @@ private inductive Scope where
 
 -- One fuel account and one trace for the entire call tree, including
 -- each call and each end. A recursive or over-budget path fails closed.
-private def wordCode (m : Module) (s : Activation) (callers : List Activation)
-    (scope : Scope) (trace : List Nat) : Nat → Option Entry
+private def wordExecution (m : Module) (s : Activation) (callers : List Activation)
+    (scope : Scope) (trace : List Nat) : Nat → Option (Entry × List (Nat × Slot))
   | 0 => none
   | fuel+1 => do
     guard (s.pc < s.stop)
@@ -208,25 +209,31 @@ private def wordCode (m : Module) (s : Activation) (callers : List Activation)
       match callers with
       | [] =>
         match scope with
-        | .plain | .closed => return ⟨x,path.reverse,0⟩
+        | .plain | .closed => return (⟨x,path.reverse,0⟩,[])
         | _ => none
       | caller :: rest =>
-        wordCode m {caller with stack := .word x :: caller.stack} rest scope path fuel
+        wordExecution m {caller with stack := .word x :: caller.stack} rest scope path fuel
     else if op == 0x10 then
       let (f,q) ← read m.bytes (s.pc+1)
       if let .ready create release := scope then
         if f == create then
           let .parent :: xs := s.stack | none
-          return ← wordCode m {s with pc := q, stack := .child :: xs} callers
-            (.live release) path fuel
+          let (entry,calls) ← wordExecution m {s with pc := q, stack := .child :: xs}
+            callers (.live release) path fuel
+          return (entry, (f, .parent) :: calls)
       if let .live release := scope then
         if f == release then
           let .child :: xs := s.stack | none
-          return ← wordCode m {s with pc := q, stack := xs} callers .closed path fuel
+          let (entry,calls) ← wordExecution m {s with pc := q, stack := xs} callers .closed path fuel
+          return (entry, (f, .child) :: calls)
       let (callee,caller) ← enterWord m f {s with pc := q}
-      wordCode m callee (caller :: callers) scope path fuel
+      wordExecution m callee (caller :: callers) scope path fuel
     else
-      wordCode m (← wordOp m.bytes op s) callers scope path fuel
+      wordExecution m (← wordOp m.bytes op s) callers scope path fuel
+
+private def wordCode (m : Module) (s : Activation) (callers : List Activation)
+    (scope : Scope) (trace : List Nat) (fuel : Nat) : Option Entry :=
+  (wordExecution m s callers scope trace fuel).map Prod.fst
 
 private def inputs (n : Nat) : List Slot :=
   (List.range n).map fun i => .word (.input i)
@@ -248,6 +255,12 @@ def internal (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
   let frame ← activate b s (.parent :: inputs arity)
   wordCode m frame [] .plain [] 4096
 
+-- The loader selects the public word ABI by this export even when
+-- optimization has removed every use of the scratch parent.
+private def exportStart (m : Module) (q exports : Nat) : Option Span := do
+  let start ← findExport m.bytes ("_hale_start".toList.map Char.toNat) q exports
+  entryBody m start [0x60,0,0]
+
 /-- Host callers supply words only. A leading void constructor tree
     executes before the straight-line computation and has its own
     public cost bound. A direct call returning a word is ordinary code. -/
@@ -255,8 +268,7 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
   let m ← openModule b
   let e ← findSection b 7 8 64
   let (exports,q) ← read b e.lo
-  let start ← findExport b [95,104,97,108,101,95,115,116,97,114,116] q exports
-  let _ ← entryBody m start [0x60,0,0]
+  let _ ← exportStart m q exports
   let f ← findExport b name q exports
   guard (arity ≤ 32)
   let sig := [0x60,arity] ++ List.replicate arity 0x7e ++ [1,0x7e]
@@ -274,7 +286,8 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
 
 -- Resolve the two external contracts once. The run must acquire a
 -- child from the incoming parent and release that very child once.
-def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : Option Entry := do
+private def regionRun (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) :
+    Option (Entry × List (Nat × Slot)) := do
   let m ← openModule b
   let s ← namedBody b name arity true
   let create ← privateIndex b createName
@@ -282,7 +295,10 @@ def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : 
   let _ ← entryBody m create [0x60,1,0x7f,1,0x7f]
   let _ ← entryBody m release [0x60,1,0x7f,0]
   let frame ← activate b s (.parent :: inputs arity)
-  wordCode m frame [] (.ready create release) [] 4096
+  wordExecution m frame [] (.ready create release) [] 4096
+
+def region (b : Bytes) (createName releaseName name : List Nat) (arity : Nat) : Option Entry :=
+  (regionRun b createName releaseName name arity).map Prod.fst
 
 -- The field observation permits exactly one load through the incoming
 -- receiver. Local moves preserve both the base and the returned span.

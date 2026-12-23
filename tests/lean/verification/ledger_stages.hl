@@ -1,0 +1,234 @@
+// Three packed journal batch widths (3, 5 and 7 entries per word) share
+// two independent 6-bit reference normalizers without direct bridge claims
+// between the 3-entry and 7-entry pipelines.
+type Ledger { node: Entry = Entry::End; }
+type Entry = enum { End, Post(Int, Ledger) };
+type Journal { node: Batch = Batch::End; }
+type Batch = enum { End, Chunk(Int, Int, Journal) };
+
+fn post(x: Int, rest: Ledger) -> Ledger {
+    return Ledger { node: Entry::Post(x, rest) };
+}
+
+fn postSix(x: Int, rest: Ledger) -> Ledger {
+    return Ledger { node: Entry::Post(x & 63, rest) };
+}
+
+fn putChunk(count: Int, word: Int, rest: Journal) -> Journal {
+    return Journal { node: Batch::Chunk(count, word, rest) };
+}
+
+fn slotWord(x: Int, idx: Int) -> Int {
+    return if idx == 0 {
+        (x >> 2) & 63
+    } else {
+        if idx == 1 {
+            ((x >> 2) & 63) << 6
+        } else {
+            if idx == 2 {
+                ((x >> 2) & 63) << 12
+            } else {
+                if idx == 3 {
+                    ((x >> 2) & 63) << 18
+                } else {
+                    if idx == 4 {
+                        ((x >> 2) & 63) << 24
+                    } else {
+                        if idx == 5 {
+                            ((x >> 2) & 63) << 30
+                        } else {
+                            ((x >> 2) & 63) << 36
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+fn packBatches(xs: Ledger, width: Int, count: Int, word: Int) -> Journal {
+    return match xs.node {
+        Entry::End -> if count == 0 {
+            Journal { node: Batch::End }
+        } else {
+            putChunk(count, word, Journal { node: Batch::End })
+        },
+        Entry::Post(x, rest) -> if count + 1 == width {
+            putChunk(width, word | slotWord(x, count), packBatches(rest, width, 0, 0))
+        } else {
+            packBatches(rest, width, count + 1, word | slotWord(x, count))
+        },
+    };
+}
+
+fn unpackChunk(count: Int, word: Int, rest: Ledger) -> Ledger {
+    return if count == 1 {
+        postSix(word, rest)
+    } else {
+        if count == 2 {
+            postSix(word, postSix(word >> 6, rest))
+        } else {
+            if count == 3 {
+                postSix(word, postSix(word >> 6, postSix(word >> 12, rest)))
+            } else {
+                if count == 4 {
+                    postSix(
+                        word,
+                        postSix(word >> 6, postSix(word >> 12, postSix(word >> 18, rest))),
+                    )
+                } else {
+                    if count == 5 {
+                        postSix(
+                            word,
+                            postSix(
+                                word >> 6,
+                                postSix(word >> 12, postSix(word >> 18, postSix(word >> 24, rest))),
+                            ),
+                        )
+                    } else {
+                        if count == 6 {
+                            postSix(
+                                word,
+                                postSix(
+                                    word >> 6,
+                                    postSix(
+                                        word >> 12,
+                                        postSix(
+                                            word >> 18,
+                                            postSix(word >> 24, postSix(word >> 30, rest)),
+                                        ),
+                                    ),
+                                ),
+                            )
+                        } else {
+                            postSix(
+                                word,
+                                postSix(
+                                    word >> 6,
+                                    postSix(
+                                        word >> 12,
+                                        postSix(
+                                            word >> 18,
+                                            postSix(
+                                                word >> 24,
+                                                postSix(word >> 30, postSix(word >> 36, rest)),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+fn readJournal(js: Journal) -> Ledger {
+    return match js.node {
+        Batch::End -> Ledger { node: Entry::End },
+        Batch::Chunk(count, word, rest) -> unpackChunk(count, word, readJournal(rest)),
+    };
+}
+
+fn stageA(xs: Ledger) -> Ledger {
+    return readJournal(packBatches(xs, 3, 0, 0));
+}
+
+fn stageB(xs: Ledger) -> Ledger {
+    return readJournal(packBatches(xs, 5, 0, 0));
+}
+
+fn stageC(xs: Ledger) -> Ledger {
+    return readJournal(packBatches(xs, 7, 0, 0));
+}
+
+fn normOne(xs: Ledger) -> Ledger {
+    return match xs.node {
+        Entry::End -> Ledger { node: Entry::End },
+        Entry::Post(x, t) -> post((x & 252) >> 2, normOne(t)),
+    };
+}
+
+fn normTwo(xs: Ledger) -> Ledger {
+    return match xs.node {
+        Entry::End -> Ledger { node: Entry::End },
+        Entry::Post(x, t) -> post(((x & 508) >> 2) & 63, normTwo(t)),
+    };
+}
+
+fn concat(first: Ledger, second: Ledger) -> Ledger {
+    return match first.node {
+        Entry::End -> second,
+        Entry::Post(x, t) -> post(x, concat(t, second)),
+    };
+}
+
+fn revInto(xs: Ledger, acc: Ledger) -> Ledger {
+    return match xs.node {
+        Entry::End -> acc,
+        Entry::Post(x, t) -> revInto(t, post(x, acc)),
+    };
+}
+
+fn reverse(xs: Ledger) -> Ledger {
+    return revInto(xs, Ledger { node: Entry::End });
+}
+
+fn tally(xs: Ledger) -> Int {
+    return match xs.node {
+        Entry::End -> 0,
+        Entry::Post(x, t) -> x + 64 * tally(t),
+    };
+}
+
+fn auditA(xs: Ledger, prior: Ledger) -> Int {
+    return tally(concat(prior, stageA(xs)));
+}
+
+fn auditC(xs: Ledger, prior: Ledger) -> Int {
+    return tally(concat(prior, stageC(xs)));
+}
+
+fn pairA(xs: Ledger, ys: Ledger) -> Ledger {
+    return concat(stageA(xs), stageA(ys));
+}
+
+fn pairC(xs: Ledger, ys: Ledger) -> Ledger {
+    return concat(stageC(xs), stageC(ys));
+}
+
+fn revAuditA(xs: Ledger, prior: Ledger) -> Int {
+    return tally(concat(prior, stageA(reverse(xs))));
+}
+
+fn revAuditC(xs: Ledger, prior: Ledger) -> Int {
+    return tally(concat(prior, stageC(reverse(xs))));
+}
+
+group firstPair = { stageA, stageB };
+group secondPair = { stageB, stageC };
+group endStage = { stageA };
+group audits = { auditA };
+group pairs = { pairA };
+group reversedAudits = { revAuditA };
+
+claims {
+    endToEnd: require refines(all endStage, stageC);
+    audited: require refines(all audits, auditC);
+    paired: require refines(all pairs, pairC);
+    reversed: require refines(all reversedAudits, revAuditC);
+    firstBridge: require refines(all firstPair, normOne);
+    secondBridge: require refines(all secondPair, normTwo);
+}
+
+fn main() {
+    let empty = Ledger { };
+    let xs = post(20, post(39, empty));
+    let prior = post(2, empty);
+    std::test::assert(auditA(xs, prior) == 37186, "four-hop nested ledger tally");
+    std::test::assert(auditC(xs, prior) == 37186, "matching end-stage tally");
+    std::test::assert(tally(pairA(xs, prior)) == 581, "paired ledger stream");
+    std::test::assert(revAuditA(xs, prior) == 21058, "reversed ledger tally");
+}
