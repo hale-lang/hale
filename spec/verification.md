@@ -2368,6 +2368,17 @@ reference. These statements concern calls with the same scalar inputs
 and no intervening transitions. Repeated *external* calls still need
 the device and frame contracts on each invocation.
 
+If the ordered execution and component transfer are both available,
+`trajectory_F` composes them. Its `observe` field runs the actual
+`Source.Routine` on the memory returned by every previous invocation.
+After any number of prior calls it proves the next return, updated heap
+and unchanged bytes outside the writes. For each reported component it
+also proves the decoded value and signed error under the placement
+premises. The optional `trajectory` entry in the transfer names this
+theorem and the ordered execution root. Ingestion checks their function
+indices and includes both bodies. An open execution removes this joint
+root while leaving independent component and frame proofs intact.
+
 The `transfer_buffer_F` root is attached to the function. It remains
 available if an aggregate return contract is unresolved or refuted.
 It carries `origin: "buffer"` and has no claim ordinal. A transfer

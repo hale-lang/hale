@@ -419,6 +419,7 @@ hold.
 ```sh
 hale verify tests/lean/verification/rounded_layer.hl --lean rounded --lean-derive --check-lean rounded
 hale ingest-lean --fold-imports --package rounded -o rounded-graph
+python3 scripts/check-rounded-layer.py
 ```
 
 Each input word holds four offset-binary bytes in its low 32 bits.
@@ -433,13 +434,20 @@ over four lanes gives [−2032, 2048]. The second channel's error lies in
 [−4064, 4096]. The sum lies in [−6096, 6144]. The component bounds are
 checked against the actual decoded outputs at indices 1 and 3.
 
+Start with `trajectory_0` in `rounded/Proofs.lean`. It uses the
+ordered calls in `execution_0` and the signed bounds, memory and
+external contracts in `transfer_buffer_0`. Its proof feeds the
+updated memory of every call to the next invocation.
+
 The frame theorem keeps indices 0, 2 and 4 unchanged across any number
 of calls. With a fixed valid layout, nonwrapping extents and a private
 destination separate from the inputs, every reported result on another
 call equals the first and satisfies the same bound. This assumes no
 intervening updates. It imposes no behavior on an external device.
 The example operates on packed input bytes. It computes the lower
-precision values after loading them.
+precision values after loading them. The Python check runs the same
+40 calls on native and Wasm. It compares every written and untouched
+word, the inputs and the return against an integer division reference.
 
 In `tests/lean/verification/dither.hl`, the bias comes from another
 input and the two cleared bits are separated. The same rules prove a

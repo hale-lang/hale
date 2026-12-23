@@ -104,6 +104,14 @@ pub(in crate::verbs::check::lean) fn shapes(
         out.push_str(include_str!(
             "../../../../../../../lean/Verification/BufferSource.lean"
         ));
+        if sources
+            .values()
+            .any(|b| multiple(b) && matches!(b.source, Some(Ok(_))))
+        {
+            out.push_str(include_str!(
+                "../../../../../../../lean/Verification/BufferTrajectory.lean"
+            ));
+        }
     }
     let mut rows = Vec::new();
     for (id, b) in sources {
@@ -138,8 +146,14 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
         if let Some(update) = &b.assignment {
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
-                transfers.extend(scatter::transfer(out, id, b.reads.len(), update));
                 row["execution"] = source::emit(out, model, id, b);
+                transfers.extend(scatter::transfer(
+                    out,
+                    id,
+                    b.reads.len(),
+                    update,
+                    row["execution"]["status"] == "proved",
+                ));
                 rows.push(row);
                 continue;
             }

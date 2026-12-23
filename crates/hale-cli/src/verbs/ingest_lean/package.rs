@@ -211,7 +211,23 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid component transfer for function {function}"));
                 }
                 component_coverage(row, indices)?;
+                if let Some(run) = row.get("trajectory") {
+                    let ordered = theorem(run, "execution")?;
+                    let root = theorem(run, "theorem")?;
+                    if ordered != format!("execution_{function}")
+                        || !roots.contains(ordered)
+                        || root != format!("trajectory_{function}")
+                        || !roots.insert(root)
+                    {
+                        return Err(format!(
+                            "invalid repeated execution for function {function}"
+                        ));
+                    }
+                }
             } else {
+                if row.get("trajectory").is_some() {
+                    return Err(format!("missing component stores for function {function}"));
+                }
                 let id = ordinal(row)?;
                 let member = row["member"].as_u64().ok_or("invalid transfer member")?;
                 if !claims.get(&id).is_some_and(|c| !c["model"].is_null())
@@ -601,6 +617,17 @@ mod tests {
                 "complete":false,"unresolved_slots":[0]}]
         });
         assert_eq!(inventory(&m).unwrap().1["linked_claims"], 0);
+        let mut joined = m.clone();
+        joined["external_transfers"][0]["trajectory"] =
+            json!({"execution":"execution_7","theorem":"trajectory_7"});
+        assert!(inventory(&joined).is_err());
+        joined["buffers"][0]["execution"] = json!({"status":"proved","theorem":"execution_7"});
+        assert!(inventory(&joined).unwrap().0.contains("trajectory_7"));
+        for (key, bad) in [("execution", "execution_8"), ("theorem", "trajectory_8")] {
+            let mut wrong = joined.clone();
+            wrong["external_transfers"][0]["trajectory"][key] = json!(bad);
+            assert!(inventory(&wrong).is_err());
+        }
         for (key, bad) in [
             ("ordinal", json!(2)),
             ("origin", json!("claim")),

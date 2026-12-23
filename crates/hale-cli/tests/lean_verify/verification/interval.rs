@@ -606,6 +606,12 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
             {"slot":1,"index":3,"error":[-4064,4096]},
         ])
     );
+    assert_eq!(t["trajectory"]["execution"], row["execution"]["theorem"]);
+    assert_eq!(
+        t["trajectory"]["theorem"],
+        format!("trajectory_{}", row["function"])
+    );
+    assert_eq!(t["trajectory"]["requires"], bytes["requires"]);
     assert_eq!(t["repeated"]["scope"], "source");
     assert_eq!(t["repeated"]["status"], "conditional");
     assert_eq!(
@@ -634,6 +640,18 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
         assert_eq!(changed["buffers"][0], *row);
         assert_eq!(changed["external_transfers"][0], *t);
     }
+    // The wrong filter invalidates both scalar endpoints. The
+    // other decoded component still has a repeated execution proof.
+    let swapped = src.replacen("0, 4, -8", "1, 4, -8", 1);
+    assert_ne!(src, swapped);
+    let wrong = package(&dir, &swapped, false);
+    for ordinal in 0..2 {
+        assert_eq!(wrong["not_emitted"][ordinal]["verdict"], "violated");
+    }
+    let partial = &wrong["external_transfers"][0];
+    assert_eq!(partial["unresolved_slots"], json!([0]));
+    assert_eq!(partial["components"], json!([t["components"][1]]));
+    assert_eq!(partial["trajectory"], t["trajectory"]);
     for line in ["output[1] = b;", "output[5] = b;"] {
         let bad = src.replacen("output[3] = b;", line, 1);
         assert_ne!(src, bad);
@@ -693,7 +711,18 @@ fn only_explicit_component_differences_receive_external_contracts() {
         .as_str()
         .unwrap()
         .contains("128-operation limit"));
-    assert_eq!(limited["external_transfers"][0], *t);
+    // Only the joint root depends on a successful ordered trace.
+    let mut abstract_only = t.clone();
+    let trajectory = abstract_only
+        .as_object_mut()
+        .unwrap()
+        .remove("trajectory")
+        .unwrap();
+    assert_eq!(
+        trajectory["execution"],
+        m["buffers"][0]["execution"]["theorem"]
+    );
+    assert_eq!(limited["external_transfers"][0], abstract_only);
 
     let unrelated = src.replace("(source - dst[3]) + ", "");
     let proved = package(&dir, &unrelated, true);
@@ -716,7 +745,7 @@ fn only_explicit_component_differences_receive_external_contracts() {
     assert_eq!(still["term_proofs"], json!([0]));
     assert_eq!(still["buffers"][0]["execution"]["status"], "open");
     assert!(still["buffers"][0]["execution"].get("theorem").is_none());
-    assert_eq!(still["external_transfers"][0], *t);
+    assert_eq!(still["external_transfers"][0], abstract_only);
 
     // Even when earlier stores exist, a data-dependent loop cannot
     // silently project another by evaluating its body once.
