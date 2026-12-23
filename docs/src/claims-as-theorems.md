@@ -845,7 +845,11 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
-On Wasm the command check follows the constructors first. A constructor
+On Wasm the host passes two zeros to the exported command. Lean tracks
+each argument separately through the wrapper, including local spills.
+It checks that the wrapper forwards both arguments in order and returns
+the implementation's exit status. It also follows the constructor calls
+that run before the implementation. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.
 It also checks that the command drops the host print result before any
@@ -1013,6 +1017,11 @@ returned by the preceding call. The command checks all four values,
 so changing the category alone invalidates the proof even though both
 versions print `22`.
 
+On Wasm32, follow `runtime.execution` to `arenaSlot_runs`. For any
+caller arena pointer, the linked setter writes its four bytes in
+little-endian order and leaves every other byte alone. This check
+does not establish that the pointer names a live arena.
+
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
@@ -1036,6 +1045,12 @@ byte, and the runtime routines the method calls leave them alone. Edit `self.act
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 
+The statement begins with the width of a pointer, `.eight` on both of
+those targets, and the entry repeats it as `pointer_bytes`. The proof
+behind it also holds at `.four`, for a target with 32-bit addresses,
+where a record's address is four bytes of the receiver and a state
+word is still eight.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -1051,8 +1066,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 and macOS ARM64 you can check the same claim against
-the linked file.
+On Linux x86-64, macOS ARM64 and Wasm32 you can check the same claim
+against the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -1062,8 +1077,15 @@ registers hold at entry and whatever each load and call returns. The
 manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. Wasm32
-keeps the model theorem for this claim.
+receiver and the runtime contracts the specification lists.
+
+For Wasm, use `--target wasm32` on both commands and pass
+`--lean-artifact app.wasm` to the verifier. A branch on a marker byte
+treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
+to be zero or one. `c_0_serves` relates the publications of a returning
+wrapper to the model worker under the live receiver and ledger
+premises. A failed dispatch that ends in panic is a separate path.
+Nothing here guarantees that a remote observer received a reply.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
@@ -1095,6 +1117,42 @@ that export avoids the host and unknown code. Unsupported instructions
 or an incomplete reachable region prevent the proof from checking.
 The result concerns those bytes and that export. It says nothing about
 who built the module or whether it calculates the right price.
+
+## Standalone mathematical claims
+
+A theorem can quantify over natural numbers and finite positions without
+naming an executable function. For example, reversing a sequence can
+leave a position unchanged only when its size is odd.
+
+```text
+claims {
+    mirror: require theorem(
+        forall(s: Nat, b: Fin<s>,
+            implies(b == b.rev(), exists(k: Nat, s == 2 * k + 1)))
+    );
+}
+```
+
+`Nat` has no upper bound. `Fin<s>` ranges over positions strictly below
+a previously bound natural `s`. Use `b.val` for a natural value,
+`b.rev()` for reversal, `!(...)` for negation and `implies(p, q)` for
+a local assumption. The size index is part of the type.
+
+An ordinary check typechecks the statement and reports it as unchecked.
+To request discovery and check the emitted proof, run
+
+```sh
+src=tests/lean/verification/finite_positions.hl
+hale verify "$src" --lean positions --lean-derive --check-lean positions
+hale ingest-lean --fold-imports --package positions -o positions-audit
+```
+
+Without `--lean-derive`, `--lean` lists the deferred law under
+`not_emitted` with diagnostic kind `unchecked`. The `--json` flag exposes
+the same status and assumptions. The topology retains an uncertified row.
+Ordinary `Int` contracts, untyped `forall` in those contracts and
+`theorem(all group, predicate)` keep their existing semantics. The
+quantified types introduce no runtime representation.
 
 ## Who is trusted
 
@@ -1415,6 +1473,32 @@ whose known effects belong to the allowed set. These readings assume
 faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
+
+### Reusing a checked exclusion
+
+`Language.Substitution` in `lean/HaleCore` can join the compiler's
+existing closure certificates across a binding, including a callback
+through a reachable hole. Each part uses its own generated
+`model_<ordinal>`, `claim_<ordinal>` and `cert_<ordinal>`. For instance,
+with the `Model`, `Claims` and `Certs` modules of the `pilot.hl` package
+and `Language.Substitution` imported, this checks the identity binding.
+
+```lean
+open HaleCore HaleCore.Composition
+def parts : List Part := [{ model := model_2, claim := claim_2, cert := cert_2 }]
+#guard (compose? parts model_2 claim_2).isSome
+```
+
+For multiple components, give each part a `qualify` function mapping
+its local indices into the common function table. Supply the full
+joined model and desired group or effect exclusion to `compose?`. It
+checks root coverage, selected steps and forbidden observations before
+returning a standard certificate. `none` leaves the claim unresolved.
+The caller remains responsible for supplying the actual joined tables.
+
+Run `scripts/check-composition.sh` to exercise the compiler pilots, or
+pass a trusted local package directory and the ordinal of an exclusion.
+The script checks the returned certificate and rejects a missing one.
 
 ### Following a message
 

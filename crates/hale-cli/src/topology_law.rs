@@ -2203,7 +2203,8 @@ pub fn decode_law(
         Some("proof") => {
             only_keys(law, "proof", &["kind", "predicate", "groups", "topics", "operand", "number"], &[])?;
             let word = law["predicate"].as_str().ok_or("missing proof predicate")?;
-            let is_formula = matches!(word,"ensures" | "invariant" | "preserves") && law["number"].is_null()
+            let standalone = word == "theorem" && law["groups"].as_array().is_some_and(Vec::is_empty);
+            let is_formula = standalone || matches!(word,"ensures" | "invariant" | "preserves") && law["number"].is_null()
                 || word == "deadline" && !law["operand"].is_null();
             let operand = match &law["operand"] {
                 Value::String(s) if is_formula => Some(s.as_str()),
@@ -2216,8 +2217,14 @@ pub fn decode_law(
                 else { Some(law["number"].as_i64().ok_or("invalid proof number")?) };
             let predicate = if is_formula {
                 let text = operand.ok_or("missing formula")?;
-                let expr = hale_syntax::parser::proof_expression(text).ok_or("invalid formula")?;
-                let p = hale_types::proof::formula::lower(word, &expr, number);
+                let p = if standalone {
+                    if number.is_some() { return Err("unexpected theorem number".into()); }
+                    let prop = hale_syntax::parser::proof_proposition(text).ok_or("invalid theorem")?;
+                    hale_types::proof::proposition::lower(&prop)
+                } else {
+                    let expr = hale_syntax::parser::proof_expression(text).ok_or("invalid formula")?;
+                    hale_types::proof::formula::lower(word, &expr, number)
+                };
                 if p.operand_expression().as_deref() != Some(text) {
                     return Err("invalid or noncanonical formula".into());
                 }
