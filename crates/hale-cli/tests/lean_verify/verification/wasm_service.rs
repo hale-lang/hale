@@ -814,6 +814,59 @@ fn cleared_override_can_query_the_fallback_but_is_not_the_issued_subregion() {
 }
 
 #[test]
+fn imported_scalar_receiver_uses_the_canonical_method_with_its_own_history() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-knob-library");
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-knob.hl")).unwrap();
+    let (leaf, owner) = source.split_once("locus Board {").unwrap();
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::write(dir.join("lib/knob.hl"), leaf).unwrap();
+    let owner = owner.replace("Knob", "dial::Knob");
+    fs::write(
+        dir.join("main.hl"),
+        format!("import \"./lib\" as dial;\nlocus Board {{{owner}"),
+    )
+    .unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let leaf = package["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["method"] == "dial::Knob::replace")
+        .unwrap();
+    let entry = package["artifact"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["function"] == leaf["function"])
+        .unwrap();
+    let canonical = leaf["canonical_method"].as_str().unwrap();
+    assert_ne!(canonical, leaf["method"].as_str().unwrap());
+    let (owner, method) = canonical.rsplit_once("::").unwrap();
+    assert_eq!(entry["symbol"], format!("{owner}.{method}"));
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "imported-knob",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(dir.join("imported-knob/coverage.json").exists());
+}
+
+#[test]
 fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
     if !available() {
         return;

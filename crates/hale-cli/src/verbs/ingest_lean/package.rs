@@ -13,6 +13,7 @@ use std::{
 mod inferred;
 mod lifecycle;
 mod wasm;
+mod wasm_receiver;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -670,6 +671,7 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     let frame_end = text.len();
     lifecycle::statements(m, &mut text)?;
     let calls_end = text.len();
+    text.push_str(&wasm_receiver::statements(m)?);
     wasm::statements(m, &mut text)?;
     if text.is_empty() {
         return Ok(());
@@ -756,6 +758,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
     check_callees(&manifest, &rows)?;
+    wasm_receiver::histories(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
