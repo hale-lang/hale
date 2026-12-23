@@ -267,7 +267,7 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
   let n := 15 - b2/8%16
   let o ← match b2%4 with | 1 => some Op.shl | 2 => some .sar | 3 => some .shr | _ => none
   guard (r != 4 && n != 4)
-  match finish s true o (s.get r) (s.get n) reg next false with
+  match finish s true o (s.get r) (lowByte (s.get n)) reg next false with
   | some (.all es p t) => return .all es p {t with flags := s.flags}
   | _ => none
 

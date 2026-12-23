@@ -630,8 +630,34 @@ command must print that word in signed decimal followed by a newline
 and exit with status zero. The theorem then gives that exact command
 behavior for the interpreter's result. The package audit checks the
 types of the closed command proofs and both premises of the print
-transfer in order. The linked claim stays open until a target supplies
-those proofs.
+transfer in order.
+
+On Linux x86-64 and macOS ARM64 the command itself can be checked in
+the linked file:
+
+```sh
+src=tests/lean/verification/expression.hl
+hale build "$src" -o expr
+hale verify "$src" --lean expr-linked --lean-derive --lean-artifact expr --check-lean expr-linked
+```
+
+Lean follows the instructions of `main` and of the functions it calls,
+including the loops and the arena blocks that hold the instruction
+list and the stack. `command_prints` in `Artifact.lean` then says that
+this file prints the interpreter's word, 17, and exits with status
+zero. The run also has to pass the program's assertion, and every
+linked call of a source function has to match a call that
+`command_calls` proves the source makes. A binary that reaches 17 from
+a different expression is refused.
+
+`tests/lean/verification/freight.hl` is an unrelated program checked
+the same way. It prices the legs of a delivery route and prints a
+negative total.
+
+The linked proof covers the expression in `main`. The equality for all
+expressions is still a theorem about the source, so its ordinal stays in
+`model_only_ordinals`. The runtime's allocator, its assertion counter
+and `printf` are trusted under the assumptions in `requires` and `host`.
 
 The program and equation both depend on the compiler reading the
 resolved source correctly. The proof covers pure calls and their

@@ -422,7 +422,7 @@ fn inventory_with_origins<'a>(
         }
         if let Some(command) = a.get("command") {
             roots.insert(origins.read(command, "theorem")?);
-            for key in ["prints", "input_frame"] {
+            for key in ["prints", "input_frame", "calls"] {
                 if command.get(key).is_some() {
                     roots.insert(origins.read(command, key)?);
                 }
@@ -674,6 +674,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     for row in manifest["structural_projections"].as_array().into_iter().flatten() {
         structural::check(row, &rows)?;
     }
+    structural::linked(&manifest["artifact"]["command"], &rows)?;
     structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
     sampling::check(&manifest, &rows)?;

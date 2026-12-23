@@ -49,7 +49,10 @@ fn log(v: &Value) -> String {
         ),
         Value::Construct(_, _, xs) => sequence(&xs.iter().collect::<Vec<_>>(), "[]".into()),
         Value::Apply(i, xs) => {
-            let args = xs.iter().map(|x| format!(" {}", term(x))).collect::<String>();
+            let args = xs
+                .iter()
+                .map(|x| format!(" {}", term(x)))
+                .collect::<String>();
             sequence(
                 &xs.iter().collect::<Vec<_>>(),
                 format!("(⟨_,Request.r{i}{args}⟩ :: calls{i}{args})"),
@@ -59,7 +62,9 @@ fn log(v: &Value) -> String {
 }
 
 fn evidence(v: &Value, owner: usize) -> String {
-    Evaluation::lower(v, owner).evidence.replace("(run_", "(trace_")
+    Evaluation::lower(v, owner)
+        .evidence
+        .replace("(run_", "(trace_")
 }
 
 fn definitions(out: &mut String, p: &Proof<'_>, order: &[usize]) {
@@ -157,18 +162,17 @@ pub(in crate::verbs::check::lean) fn calls(
         text,
         "def commandCalls : List (Σ A : Type, Request A) := {list}
 def sourcePrinted : BitVec 64 := {printed}
+end {ns}
+open {ns} HaleIR.Structural in
 theorem command_calls : Command.Traced source command sourcePrinted commandCalls := by
   unfold command commandCalls sourcePrinted
-  exact {proof}
-end {ns}"
+  exact {proof}"
     )
     .unwrap();
     Some(Ok(Calls {
         ns,
         text,
-        reference: p
-            .observation(c)
-            .map(|o| (term(&o.printed), o.checks.len())),
+        reference: p.observation(c).map(|o| (term(&o.printed), o.checks.len())),
         checks: c.equalities.len(),
     }))
 }
@@ -236,9 +240,7 @@ fn run(
             };
             go(if taken { yes } else { no })?
         }
-        Value::Construct(_, k, xs) => {
-            Datum::Node(*k, xs.iter().map(go).collect::<Result<_, _>>()?)
-        }
+        Value::Construct(_, k, xs) => Datum::Node(*k, xs.iter().map(go).collect::<Result<_, _>>()?),
         Value::Apply(i, xs) => {
             let mut inner = xs.iter().map(go).collect::<Result<Vec<_>, _>>()?;
             if *left == 0 || depth == DEPTH {
@@ -247,7 +249,11 @@ fn run(
                 ));
             }
             *left -= 1;
-            let body = match program.functions[*i].equations.as_ref().map_err(|e| e.to_string())? {
+            let body = match program.functions[*i]
+                .equations
+                .as_ref()
+                .map_err(|e| e.to_string())?
+            {
                 Equations::Return(v) => v,
                 Equations::Cases(rows) => {
                     let Datum::Node(k, fields) = inner[0].clone() else {

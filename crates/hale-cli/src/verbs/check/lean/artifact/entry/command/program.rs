@@ -155,7 +155,10 @@ fn routines<'a>(
     let mut found = BTreeMap::new();
     let mut open = targets(main, arm);
     while let Some(address) = open.pop_first() {
-        let Some(symbol) = local.get(&address).filter(|_| !found.contains_key(&address)) else {
+        let Some(symbol) = local
+            .get(&address)
+            .filter(|_| !found.contains_key(&address))
+        else {
             continue;
         };
         // A name defined twice names no function of the source.
@@ -181,7 +184,11 @@ fn routines<'a>(
 /// Immutable data at every address the code forms from its own: LEA
 /// with a RIP displacement, or ADRP and the ADD or load that completes it. An
 /// address found in the middle of an instruction only adds true bytes.
-fn tables(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<Vec<(u64, Vec<u8>)>, String> {
+fn tables(
+    file: &object::File<'_>,
+    w: &Window<'_>,
+    arm: bool,
+) -> Result<Vec<(u64, Vec<u8>)>, String> {
     let mut formed = BTreeSet::new();
     if arm {
         let words = w
@@ -197,7 +204,11 @@ fn tables(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<Vec<(u64
                 formed.insert(pc.wrapping_add_signed(signed));
             } else if x & 0x9f00_0000 == 0x9000_0000 {
                 let page = (pc & !4095).wrapping_add_signed(signed << 12);
-                for y in words[i + 1..].iter().take(16).filter(|y| **y >> 5 & 31 == x & 31) {
+                for y in words[i + 1..]
+                    .iter()
+                    .take(16)
+                    .filter(|y| **y >> 5 & 31 == x & 31)
+                {
                     let imm = u64::from(y >> 10 & 4095);
                     // ADD, or a load of 16, 8 or 4 bytes from the page.
                     let offset = match y & 0xffc0_0000 {
@@ -278,7 +289,9 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
         )
         .unwrap();
         for (tag, (_, fields)) in program.families[k].variants.iter().enumerate() {
-            let xs = (0..fields.len()).map(|i| format!(" x{i}")).collect::<String>();
+            let xs = (0..fields.len())
+                .map(|i| format!(" x{i}"))
+                .collect::<String>();
             let checks = fields
                 .iter()
                 .enumerate()
@@ -310,17 +323,29 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Opt
     for i in order {
         let f = &program.functions[*i];
         let Some(address) = linked.get(i) else {
-            writeln!(text, "  | ⟨_,.r{i}{}⟩ => false", " _".repeat(f.inputs.len())).unwrap();
+            writeln!(
+                text,
+                "  | ⟨_,.r{i}{}⟩ => false",
+                " _".repeat(f.inputs.len())
+            )
+            .unwrap();
             continue;
         };
-        let xs = (0..f.inputs.len()).map(|j| format!(" x{j}")).collect::<String>();
+        let xs = (0..f.inputs.len())
+            .map(|j| format!(" x{j}"))
+            .collect::<String>();
         write!(text, "  | ⟨_,.r{i}{xs}⟩ => t == {address}").unwrap();
         // The first argument of a linked function is its arena.
         for (j, s) in f.inputs.iter().enumerate() {
             let place = format!("(args[{}]?.join)", j + 1);
             write!(text, " && {}", holds(s, "h", &format!("x{j}"), &place)).unwrap();
         }
-        writeln!(text, " && {}", holds(&f.result, "next", &format!("(f{i}{xs})"), "v")).unwrap();
+        writeln!(
+            text,
+            " && {}",
+            holds(&f.result, "next", &format!("(f{i}{xs})"), "v")
+        )
+        .unwrap();
     }
     let addresses = json!(linked.values().collect::<Vec<_>>());
     writeln!(
@@ -361,7 +386,10 @@ pub(in super::super) fn emit(
     for (symbol, role) in SERVICES {
         // A service the linker dropped has no caller.
         if native_window::defined(target, bytes, symbol, true)? {
-            roles.push((window_size(target, bytes, symbol, true, WINDOW)?.address, role));
+            roles.push((
+                window_size(target, bytes, symbol, true, WINDOW)?.address,
+                role,
+            ));
         }
     }
 
@@ -407,7 +435,11 @@ pub(in super::super) fn emit(
         }
         info.push(row);
     }
-    let order = if arm { "[0,1,2,3,4,5,6]" } else { "[7,6,2,1,8,9]" };
+    let order = if arm {
+        "[0,1,2,3,4,5,6]"
+    } else {
+        "[7,6,2,1,8,9]"
+    };
     let services = roles
         .iter()
         .map(|(a, r)| format!("({a},.{r})"))
@@ -420,7 +452,15 @@ pub(in super::super) fn emit(
     )
     .unwrap();
     let formats = literal_addresses(bytes, b"%lld\n\0")?;
-    let run = native::encode(runtime_symbols(), &formats, "[]", WINDOW, target, bytes, text)?;
+    let run = native::encode(
+        runtime_symbols(),
+        &formats,
+        "[]",
+        WINDOW,
+        target,
+        bytes,
+        text,
+    )?;
     writeln!(
         text,
         "
@@ -438,7 +478,7 @@ theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
     )
     .unwrap();
     let mut command = json!({"function":index,"symbol":"main","theorem":"command_checked",
-        "evidence":"instruction-semantics","ordinal":ordinal,"calls":format!("{ns}.command_calls"),
+        "evidence":"instruction-semantics","ordinal":ordinal,"calls":"command_calls",
         "observation":"one signed line, exit code zero, passed assertions, and the arguments and result of every linked call of a source function",
         "requires":"quiescent runtime, valid stack, successful runtime contracts and host calls, and arena blocks that are fresh and disjoint",
         "host":"successful signed decimal formatting with one trailing newline and no other output",

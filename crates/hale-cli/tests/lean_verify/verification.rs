@@ -10,6 +10,8 @@ mod diagnostics;
 mod handlers;
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/programs.rs"]
+mod programs;
 #[path = "verification/record.rs"]
 mod record;
 #[path = "verification/scratch.rs"]
