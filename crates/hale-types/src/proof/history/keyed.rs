@@ -1,6 +1,7 @@
 //! Project private membership operations, independently of any claim,
 //! endpoint name, caller or request value. Interpret both outcomes of
 //! the initial lookup. No other guard, publication or mutation escapes.
+pub(in crate::proof) mod send;
 use super::Sites;
 use crate::typed_bodies::{AccessKind, CalleeRef, TypedBodies, ViewTypes};
 use hale_model::proof::meaning::{Carrier, Kind, Meaning, Meanings};

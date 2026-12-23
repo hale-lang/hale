@@ -4434,7 +4434,8 @@ pub fn derive_application_model_over(
     }
 
     let proof_bodies = crate::proof::derive(&programs, &bundle.import_renames, &publication_spans,
-        inputs.typed_bodies, || crate::proof::meaning::derive(bundle, inputs, &e.topics,
+        inputs.typed_bodies, &r.publishes, |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+        || crate::proof::meaning::derive(bundle, inputs, &e.topics,
             |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
             |span| intern_span(&mut records, span)));
     prov.records = records;
