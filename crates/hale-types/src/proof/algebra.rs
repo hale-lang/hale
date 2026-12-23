@@ -19,7 +19,7 @@ use super::{
 };
 use hale_model::{
     proof::{
-        algebra::{Derivation, DomainError, InputDomain, Limits, Proof},
+        algebra::{Derivation, DomainError, InputDomain, Limits, Proof, SignedProof, WellDefined},
         meaning::{ConversionKind, Kind, Meaning, Meanings, Overflow, Returned, Site},
         Body, Compare, Condition, Formula, Reference, Term,
     },
@@ -381,6 +381,150 @@ fn split_guard(t: &Term) -> Option<Condition<usize>> {
     }
 }
 
+fn prove_erased_repeats_defined(
+    cond: &Condition<usize>,
+    guard: &Condition<usize>,
+    domains: &[InputDomain],
+    facts: &[(Condition<usize>, bool)],
+    cfg: &Limits,
+) -> Option<Vec<SignedProof>> {
+    let mut erased = Vec::new();
+    replay::collect_erased_repeats_in_cond(cond, guard, domains, &mut erased).ok()?;
+    let mut certs = Vec::with_capacity(erased.len());
+    for (c_spec, x_term) in erased {
+        let mut limits = Vec::new();
+        let sp = signed::certify_compare_defined(
+            &x_term,
+            &x_term,
+            Some(c_spec),
+            domains,
+            facts,
+            cfg,
+            &mut limits,
+        )?;
+        certs.push(sp);
+    }
+    Some(certs)
+}
+
+fn prove_cond_defined(
+    cond: &Condition<usize>,
+    domains: &[InputDomain],
+    facts: &mut Vec<(Condition<usize>, bool)>,
+    cfg: &Limits,
+    depth: usize,
+    search: &mut ProofSearch,
+) -> Option<WellDefined> {
+    if ring::cond_is_total_wrapping_i64(cond, domains) {
+        return Some(WellDefined::Total);
+    }
+    if search.remaining == 0 {
+        search.exhausted = true;
+        return None;
+    }
+    search.remaining -= 1;
+    if depth > cfg.max_depth {
+        return None;
+    }
+
+    match cond {
+        Condition::Bool(_) => Some(WellDefined::Total),
+        Condition::Not(p) => {
+            let inner = prove_cond_defined(p, domains, facts, cfg, depth + 1, search)?;
+            Some(WellDefined::Not(inner.into()))
+        }
+        Condition::And(a, b) | Condition::Implies(a, b) => {
+            if let Some(sc) = probe_derivation(a, false, domains, facts, cfg, depth + 1, search) {
+                return Some(WellDefined::AlwaysShortCircuits(sc.into()));
+            }
+            let left = prove_cond_defined(a, domains, facts, cfg, depth + 1, search)?;
+            let saved = facts.len();
+            replay::assume_push(facts, a, true);
+            let right_res = prove_cond_defined(b, domains, facts, cfg, depth + 1, search);
+            facts.truncate(saved);
+            Some(WellDefined::ShortCircuit {
+                left: left.into(),
+                right: right_res?.into(),
+            })
+        }
+        Condition::Or(a, b) => {
+            if let Some(sc) = probe_derivation(a, true, domains, facts, cfg, depth + 1, search) {
+                return Some(WellDefined::AlwaysShortCircuits(sc.into()));
+            }
+            let left = prove_cond_defined(a, domains, facts, cfg, depth + 1, search)?;
+            let saved = facts.len();
+            replay::assume_push(facts, a, false);
+            let right_res = prove_cond_defined(b, domains, facts, cfg, depth + 1, search);
+            facts.truncate(saved);
+            Some(WellDefined::ShortCircuit {
+                left: left.into(),
+                right: right_res?.into(),
+            })
+        }
+        Condition::Compare(_, a, b) => {
+            let mut limits = Vec::new();
+            if let Some(sp) =
+                signed::certify_compare_defined(a, b, None, domains, facts, cfg, &mut limits)
+            {
+                return Some(WellDefined::Compare(Box::new(sp)));
+            }
+            if let Some(unreach) = probe_derivation(
+                &Condition::Bool(false),
+                true,
+                domains,
+                facts,
+                cfg,
+                depth + 1,
+                search,
+            ) {
+                return Some(WellDefined::Unreachable(unreach.into()));
+            }
+            let guard = split_guard(a).or_else(|| split_guard(b))?;
+            let guard_defined =
+                prove_cond_defined(&guard, domains, facts, cfg, depth + 1, search)?;
+
+            let sub_true = replay::select_cond_branch(cond, &guard, true);
+            let saved = facts.len();
+            replay::assume_push(facts, &guard, true);
+            let wt_res = prove_cond_defined(&sub_true, domains, facts, cfg, depth + 1, search);
+            facts.truncate(saved);
+            let when_true = wt_res?;
+
+            let sub_false = replay::select_cond_branch(cond, &guard, false);
+            replay::assume_push(facts, &guard, false);
+            let erased_res = prove_erased_repeats_defined(cond, &guard, domains, facts, cfg);
+            let wf_res = if erased_res.is_some() {
+                prove_cond_defined(&sub_false, domains, facts, cfg, depth + 1, search)
+            } else {
+                None
+            };
+            facts.truncate(saved);
+            Some(WellDefined::Branch {
+                guard,
+                guard_defined: guard_defined.into(),
+                erased_defined: erased_res?,
+                when_true: when_true.into(),
+                when_false: wf_res?.into(),
+            })
+        }
+    }
+}
+
+fn probe_cond_defined(
+    cond: &Condition<usize>,
+    domains: &[InputDomain],
+    facts: &mut Vec<(Condition<usize>, bool)>,
+    cfg: &Limits,
+    depth: usize,
+    search: &mut ProofSearch,
+) -> Option<WellDefined> {
+    let saved = search.record;
+    search.record = false;
+    let res = prove_cond_defined(cond, domains, facts, cfg, depth, search);
+    search.record = saved;
+    res
+}
+
 fn probe_derivation(
     goal: &Condition<usize>,
     positive: bool,
@@ -471,16 +615,25 @@ fn attempt_goal(
             {
                 Some(Derivation::Either {
                     left: true,
+                    left_defined: None,
                     proof: da.into(),
                 })
-            } else if let Some(db) =
-                probe_derivation(b, positive, domains, facts, cfg, depth + 1, search)
-            {
-                Some(Derivation::Either {
-                    left: false,
-                    proof: db.into(),
-                })
             } else {
+                let Some(a_defined) =
+                    probe_cond_defined(a, domains, facts, cfg, depth + 1, search)
+                else {
+                    search.fail(goal, positive, facts, vec![]);
+                    return None;
+                };
+                if let Some(db) =
+                    probe_derivation(b, positive, domains, facts, cfg, depth + 1, search)
+                {
+                    return Some(Derivation::Either {
+                        left: false,
+                        left_defined: Some(a_defined.into()),
+                        proof: db.into(),
+                    });
+                }
                 // Classical disjunction / De Morgan: prove `b` (with `positive`) under `(a, !positive)`!
                 let saved = facts.len();
                 replay::assume_push(facts, a, !positive);
@@ -489,31 +642,35 @@ fn attempt_goal(
                 let db = db_res?;
                 let hyp = (**a).clone();
                 if positive {
-                    // `Or(a, b)` true: `when_true` has `(a, true)` at `saved`; `when_false` uses `db`!
                     Some(Derivation::ClassicalSplit {
                         hypothesis: hyp,
+                        defined: a_defined.clone().into(),
                         when_true: Derivation::Either {
                             left: true,
+                            left_defined: None,
                             proof: Derivation::ExactAssumption(saved).into(),
                         }
                         .into(),
                         when_false: Derivation::Either {
                             left: false,
+                            left_defined: Some(a_defined.into()),
                             proof: db.into(),
                         }
                         .into(),
                     })
                 } else {
-                    // `And(a, b)` false: `when_true` has `(a, true)` -> uses `db`; `when_false` has `(a, false)` at `saved`!
                     Some(Derivation::ClassicalSplit {
                         hypothesis: hyp,
+                        defined: a_defined.clone().into(),
                         when_true: Derivation::Either {
                             left: false,
+                            left_defined: Some(a_defined.into()),
                             proof: db.into(),
                         }
                         .into(),
                         when_false: Derivation::Either {
                             left: true,
+                            left_defined: None,
                             proof: Derivation::ExactAssumption(saved).into(),
                         }
                         .into(),
@@ -532,11 +689,20 @@ fn attempt_goal(
             {
                 return Some(Derivation::VacuousImplies(refute_a.into()));
             }
+            let Some(premise_defined) =
+                probe_cond_defined(a, domains, facts, cfg, depth + 1, search)
+            else {
+                search.fail(goal, positive, facts, vec![]);
+                return None;
+            };
             let saved = facts.len();
             replay::assume_push(facts, a, true);
             let res = derive_goal(b, true, domains, facts, cfg, depth + 1, search);
             facts.truncate(saved);
-            Some(Derivation::Implies(res?.into()))
+            Some(Derivation::Implies {
+                premise_defined: premise_defined.into(),
+                body: res?.into(),
+            })
         }
         Condition::Compare(op, a, b) => {
             let eff = if positive { *op } else { op.negate() };
@@ -587,26 +753,43 @@ fn attempt_goal(
                     let sub_live = replay::select_cond_branch(goal, &guard, live_polarity);
                     let saved = facts.len();
                     replay::assume_push(facts, &guard, live_polarity);
-                    let live_res = derive_goal(
-                        &sub_live,
-                        positive,
-                        domains,
-                        facts,
-                        cfg,
-                        depth + 1,
-                        search,
-                    );
+                    let erased_opt = if live_polarity {
+                        Some(Vec::new())
+                    } else {
+                        prove_erased_repeats_defined(goal, &guard, domains, facts, cfg)
+                    };
+                    let live_res = if erased_opt.is_some() {
+                        derive_goal(
+                            &sub_live,
+                            positive,
+                            domains,
+                            facts,
+                            cfg,
+                            depth + 1,
+                            search,
+                        )
+                    } else {
+                        None
+                    };
                     facts.truncate(saved);
-                    if let Some(live_proof) = live_res {
+                    if let (Some(erased_defined), Some(live_proof)) = (erased_opt, live_res) {
                         return Some(Derivation::DeadBranch {
                             guard,
                             live_polarity,
+                            erased_defined,
                             dead_proof: dead_proof.into(),
                             live_proof: live_proof.into(),
                         });
                     }
                 }
             }
+
+            let Some(guard_defined) =
+                probe_cond_defined(&guard, domains, facts, cfg, depth + 1, search)
+            else {
+                search.fail(goal, positive, facts, limits);
+                return None;
+            };
 
             let sub_true = replay::select_cond_branch(goal, &guard, true);
             let saved = facts.len();
@@ -617,12 +800,20 @@ fn attempt_goal(
 
             let sub_false = replay::select_cond_branch(goal, &guard, false);
             replay::assume_push(facts, &guard, false);
-            let df = derive_goal(&sub_false, positive, domains, facts, cfg, depth + 1, search);
+            let erased_opt = prove_erased_repeats_defined(goal, &guard, domains, facts, cfg);
+            let df = if erased_opt.is_some() {
+                derive_goal(&sub_false, positive, domains, facts, cfg, depth + 1, search)
+            } else {
+                search.fail(goal, positive, facts, vec![]);
+                None
+            };
             facts.truncate(saved);
             let when_false = df?;
 
             Some(Derivation::CaseSplit {
                 guard,
+                guard_defined: guard_defined.into(),
+                erased_defined: erased_opt?,
                 when_true: when_true.into(),
                 when_false: when_false.into(),
             })
@@ -648,9 +839,6 @@ fn eval_word_in_domain(
     cmax: i128,
     wraps_64: bool,
 ) -> EvalOutcome {
-    if wraps_64 {
-        return EvalOutcome::Value(i128::from(t.eval(&|i| xs[*i])));
-    }
     let check = |v: i128| {
         if v < cmin || v > cmax {
             EvalOutcome::Violated
@@ -660,6 +848,9 @@ fn eval_word_in_domain(
     };
     match t {
         Term::Arg(i) => {
+            if wraps_64 {
+                return EvalOutcome::Value(i128::from(xs[*i]));
+            }
             let dom = &domains[*i];
             let val = if !dom.carrier.signed && dom.carrier.bits == 64 {
                 i128::from(xs[*i] as u64)
@@ -668,8 +859,17 @@ fn eval_word_in_domain(
             };
             check(val)
         }
-        Term::Lit(k) => check(i128::from(*k)),
+        Term::Lit(k) => {
+            if wraps_64 {
+                EvalOutcome::Value(i128::from(*k))
+            } else {
+                check(i128::from(*k))
+            }
+        }
         Term::Neg(x) => match eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64) {
+            EvalOutcome::Value(v) if wraps_64 => {
+                EvalOutcome::Value(i128::from((v as i64).wrapping_neg()))
+            }
             EvalOutcome::Value(v) => v.checked_neg().map_or(EvalOutcome::Violated, check),
             EvalOutcome::Violated => EvalOutcome::Violated,
         },
@@ -677,6 +877,9 @@ fn eval_word_in_domain(
             eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
             eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
         ) {
+            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
+                EvalOutcome::Value(i128::from((a as i64).wrapping_add(b as i64)))
+            }
             (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
                 a.checked_add(b).map_or(EvalOutcome::Violated, check)
             }
@@ -686,6 +889,9 @@ fn eval_word_in_domain(
             eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
             eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
         ) {
+            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
+                EvalOutcome::Value(i128::from((a as i64).wrapping_sub(b as i64)))
+            }
             (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
                 a.checked_sub(b).map_or(EvalOutcome::Violated, check)
             }
@@ -695,6 +901,9 @@ fn eval_word_in_domain(
             eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
             eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
         ) {
+            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
+                EvalOutcome::Value(i128::from((a as i64).wrapping_mul(b as i64)))
+            }
             (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
                 a.checked_mul(b).map_or(EvalOutcome::Violated, check)
             }
@@ -705,6 +914,14 @@ fn eval_word_in_domain(
             eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
             eval_word_in_domain(s, xs, domains, cmin, cmax, wraps_64),
         ) {
+            (EvalOutcome::Value(cn), EvalOutcome::Value(vx), EvalOutcome::Value(vs))
+                if wraps_64 =>
+            {
+                let count = (cn as i64).max(0);
+                EvalOutcome::Value(i128::from(
+                    (vs as i64).wrapping_add(count.wrapping_mul(vx as i64)),
+                ))
+            }
             (EvalOutcome::Value(cn), EvalOutcome::Value(vx), EvalOutcome::Value(vs)) => {
                 let count = cn.max(0);
                 count
@@ -1215,6 +1432,262 @@ fn resolve_function_term<'a>(
     }
 }
 
+#[derive(Clone, Debug)]
+enum FormulaVal {
+    ZeroLit,
+    RawLit,
+    Typed(InputDomain),
+}
+
+impl FormulaVal {
+    fn is_plain_integer(&self) -> bool {
+        matches!(self, Self::ZeroLit | Self::RawLit)
+            || matches!(
+                self,
+                Self::Typed(d) if matches!(d.kind, None | Some(Kind::Range))
+            )
+    }
+}
+
+fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Result<(), Failure> {
+    fn plain_of(d: &InputDomain) -> InputDomain {
+        InputDomain {
+            meaning: Meaning::Integer(d.carrier),
+            carrier: d.carrier,
+            range: None,
+            kind: None,
+            dimension: None,
+            unit: None,
+            scale: None,
+            frame: None,
+            origin: None,
+        }
+    }
+
+    fn delta_of(point: &InputDomain) -> InputDomain {
+        InputDomain {
+            meaning: point.meaning.clone(),
+            carrier: point.carrier,
+            range: None,
+            kind: Some(Kind::Quantity),
+            dimension: point.dimension.clone(),
+            unit: point.unit.clone(),
+            scale: point.scale.clone(),
+            frame: None,
+            origin: None,
+        }
+    }
+
+    fn same_unit_delta(point: &InputDomain, qty: &InputDomain) -> Result<(), Failure> {
+        delta_of(point)
+            .check_compatible(qty)
+            .map_err(Failure::InvalidDomain)
+    }
+
+    fn infer_term(t: &Term, domains: &[InputDomain]) -> Result<FormulaVal, Failure> {
+        match t {
+            Term::Lit(0) => Ok(FormulaVal::ZeroLit),
+            Term::Lit(_) => Ok(FormulaVal::RawLit),
+            Term::Arg(i) => domains
+                .get(*i)
+                .cloned()
+                .map(FormulaVal::Typed)
+                .ok_or_else(|| Failure::InvalidFormula(format!("out-of-scope input #{i}"))),
+            Term::Neg(x) => match infer_term(x, domains)? {
+                FormulaVal::ZeroLit => Ok(FormulaVal::ZeroLit),
+                FormulaVal::RawLit => Ok(FormulaVal::RawLit),
+                FormulaVal::Typed(d) if d.kind == Some(Kind::Point) => {
+                    Err(Failure::InvalidFormula("cannot negate an affine point".into()))
+                }
+                FormulaVal::Typed(d) => Ok(FormulaVal::Typed(d)),
+            },
+            Term::Add(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+                (FormulaVal::ZeroLit, other) | (other, FormulaVal::ZeroLit) => Ok(other),
+                (FormulaVal::RawLit, FormulaVal::RawLit) => Ok(FormulaVal::RawLit),
+                (FormulaVal::Typed(d), FormulaVal::RawLit)
+                | (FormulaVal::RawLit, FormulaVal::Typed(d)) => {
+                    if matches!(d.kind, None | Some(Kind::Range)) {
+                        Ok(FormulaVal::Typed(plain_of(&d)))
+                    } else {
+                        Err(Failure::InvalidFormula(
+                            "cannot add a raw integer literal to a unit quantity or point".into(),
+                        ))
+                    }
+                }
+                (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => match (d1.kind, d2.kind) {
+                    (Some(Kind::Point), Some(Kind::Point)) => Err(Failure::InvalidFormula(
+                        "cannot add two affine points".into(),
+                    )),
+                    (Some(Kind::Point), Some(Kind::Quantity)) => {
+                        same_unit_delta(&d1, &d2)?;
+                        Ok(FormulaVal::Typed(d1))
+                    }
+                    (Some(Kind::Quantity), Some(Kind::Point)) => {
+                        same_unit_delta(&d2, &d1)?;
+                        Ok(FormulaVal::Typed(d2))
+                    }
+                    _ => {
+                        d1.check_compatible(&d2).map_err(Failure::InvalidDomain)?;
+                        Ok(FormulaVal::Typed(d1))
+                    }
+                },
+            },
+            Term::Sub(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+                (other, FormulaVal::ZeroLit) => Ok(other),
+                (FormulaVal::ZeroLit, FormulaVal::Typed(d)) if d.kind == Some(Kind::Point) => {
+                    Err(Failure::InvalidFormula(
+                        "cannot subtract an affine point from zero".into(),
+                    ))
+                }
+                (FormulaVal::ZeroLit, other) => Ok(other),
+                (FormulaVal::RawLit, FormulaVal::RawLit) => Ok(FormulaVal::RawLit),
+                (FormulaVal::Typed(d), FormulaVal::RawLit)
+                | (FormulaVal::RawLit, FormulaVal::Typed(d)) => {
+                    if matches!(d.kind, None | Some(Kind::Range)) {
+                        Ok(FormulaVal::Typed(plain_of(&d)))
+                    } else {
+                        Err(Failure::InvalidFormula(
+                            "cannot mix a raw integer literal with a unit quantity or point".into(),
+                        ))
+                    }
+                }
+                (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => match (d1.kind, d2.kind) {
+                    (Some(Kind::Point), Some(Kind::Point)) => {
+                        d1.check_compatible(&d2).map_err(Failure::InvalidDomain)?;
+                        Ok(FormulaVal::Typed(delta_of(&d1)))
+                    }
+                    (Some(Kind::Point), Some(Kind::Quantity)) => {
+                        same_unit_delta(&d1, &d2)?;
+                        Ok(FormulaVal::Typed(d1))
+                    }
+                    (_, Some(Kind::Point)) => Err(Failure::InvalidFormula(
+                        "cannot subtract an affine point from a non-point".into(),
+                    )),
+                    _ => {
+                        d1.check_compatible(&d2).map_err(Failure::InvalidDomain)?;
+                        Ok(FormulaVal::Typed(d1))
+                    }
+                },
+            },
+            Term::Mul(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+                (FormulaVal::Typed(d), _) | (_, FormulaVal::Typed(d))
+                    if d.kind == Some(Kind::Point) =>
+                {
+                    Err(Failure::InvalidFormula(
+                        "cannot multiply an affine point".into(),
+                    ))
+                }
+                (FormulaVal::ZeroLit, FormulaVal::ZeroLit | FormulaVal::RawLit)
+                | (FormulaVal::RawLit, FormulaVal::ZeroLit) => Ok(FormulaVal::ZeroLit),
+                (FormulaVal::RawLit, FormulaVal::RawLit) => Ok(FormulaVal::RawLit),
+                (FormulaVal::ZeroLit | FormulaVal::RawLit, FormulaVal::Typed(d))
+                | (FormulaVal::Typed(d), FormulaVal::ZeroLit | FormulaVal::RawLit) => {
+                    Ok(FormulaVal::Typed(d))
+                }
+                (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => {
+                    if d1.carrier != d2.carrier {
+                        return Err(Failure::InvalidDomain(DomainError::IncompatibleCarrier {
+                            left: d1.carrier,
+                            right: d2.carrier,
+                        }));
+                    }
+                    match (d1.kind, d2.kind) {
+                        (None | Some(Kind::Range), None | Some(Kind::Range)) => {
+                            Ok(FormulaVal::Typed(plain_of(&d1)))
+                        }
+                        (Some(Kind::Quantity), None | Some(Kind::Range)) => {
+                            Ok(FormulaVal::Typed(d1))
+                        }
+                        (None | Some(Kind::Range), Some(Kind::Quantity)) => {
+                            Ok(FormulaVal::Typed(d2))
+                        }
+                        _ => Err(Failure::InvalidFormula(
+                            "multiplying two unit quantities changes dimension".into(),
+                        )),
+                    }
+                }
+            },
+            Term::Repeat(n, x, s) => {
+                let vn = infer_term(n, domains)?;
+                if !vn.is_plain_integer() {
+                    return Err(Failure::InvalidFormula(
+                        "loop count must be a plain integer".into(),
+                    ));
+                }
+                infer_term(&Term::Add(s.clone(), x.clone()), domains)
+            }
+            Term::If(p, x, y) => {
+                check_cond(p, domains)?;
+                match (infer_term(x, domains)?, infer_term(y, domains)?) {
+                    (FormulaVal::ZeroLit, other) | (other, FormulaVal::ZeroLit)
+                        if !matches!(&other, FormulaVal::Typed(d) if d.kind == Some(Kind::Point)) =>
+                    {
+                        Ok(other)
+                    }
+                    (FormulaVal::RawLit, FormulaVal::RawLit) => Ok(FormulaVal::RawLit),
+                    (FormulaVal::Typed(d), FormulaVal::RawLit)
+                    | (FormulaVal::RawLit, FormulaVal::Typed(d))
+                        if matches!(d.kind, None | Some(Kind::Range)) =>
+                    {
+                        Ok(FormulaVal::Typed(plain_of(&d)))
+                    }
+                    (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => {
+                        d1.check_compatible(&d2).map_err(Failure::InvalidDomain)?;
+                        Ok(FormulaVal::Typed(d1))
+                    }
+                    _ => Err(Failure::InvalidFormula(
+                        "incompatible branch domains in conditional expression".into(),
+                    )),
+                }
+            }
+        }
+    }
+
+    fn check_cond(c: &Condition<usize>, domains: &[InputDomain]) -> Result<(), Failure> {
+        match c {
+            Condition::Bool(_) => Ok(()),
+            Condition::Not(p) => check_cond(p, domains),
+            Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
+                check_cond(a, domains)?;
+                check_cond(b, domains)
+            }
+            Condition::Compare(_, a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?)
+            {
+                (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => {
+                    d1.check_compatible(&d2).map_err(Failure::InvalidDomain)
+                }
+                (FormulaVal::Typed(d), FormulaVal::ZeroLit)
+                | (FormulaVal::ZeroLit, FormulaVal::Typed(d)) => {
+                    if d.kind == Some(Kind::Point) {
+                        Err(Failure::InvalidFormula(
+                            "cannot compare an affine point directly with zero".into(),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                }
+                (FormulaVal::Typed(d), FormulaVal::RawLit)
+                | (FormulaVal::RawLit, FormulaVal::Typed(d)) => {
+                    if matches!(d.kind, None | Some(Kind::Range)) {
+                        Ok(())
+                    } else {
+                        Err(Failure::InvalidFormula(
+                            "cannot compare a unit quantity or point with a raw integer literal"
+                                .into(),
+                        ))
+                    }
+                }
+                (
+                    FormulaVal::ZeroLit | FormulaVal::RawLit,
+                    FormulaVal::ZeroLit | FormulaVal::RawLit,
+                ) => Ok(()),
+            },
+        }
+    }
+
+    check_cond(goal, domains)
+}
+
 /// Prove a `Formula` contract on a resolved function in `Meanings`, preserving
 /// parameter meanings, ranges, units, carriers, expression sites, returns and
 /// conversion evidence.
@@ -1225,7 +1698,7 @@ pub fn prove_function_contract(
     spec: &Formula,
     cfg: Limits,
 ) -> Result<Proof, Failure> {
-    let (mut domains, ret_dom) =
+    let (mut domains, _ret_dom) =
         validate_function_meanings(meanings, fn_id, body).map_err(Failure::InvalidDomain)?;
     let term = resolve_function_term(meanings, fn_id, body)?;
     if body
@@ -1237,9 +1710,10 @@ pub fn prove_function_contract(
             "parameter shadowed by contract binder".into(),
         ));
     }
-    let binder_dom = ret_dom.unwrap_or_else(InputDomain::int_word);
+    // Unannotated `forall(x, ...)` binders in `Formula` denote plain 64-bit `Int` words
+    // and never inherit any range refinement, unit or checked carrier from the result type.
     for _ in &spec.binders {
-        domains.push(binder_dom.clone());
+        domains.push(InputDomain::int_word());
     }
     let mut fuel = NODES;
     let goal = spec
@@ -1275,6 +1749,7 @@ pub fn prove_function_contract(
                 .map(Term::Arg)
                 .ok_or_else(|| Failure::InvalidFormula(format!("unknown parameter `{x}`"))),
         })?;
+    check_formula_domains(&domains, &goal)?;
     prove_typed(&domains, &goal, cfg)
 }
 
@@ -1603,7 +2078,7 @@ mod tests {
             and_c(
                 and_c(
                     cmp_c(Compare::Ge, x.clone(), Term::Lit(-1000)),
-                    cmp_c(Compare::Le, x, Term::Lit(1000)),
+                    cmp_c(Compare::Le, x.clone(), Term::Lit(1000)),
                 ),
                 and_c(
                     cmp_c(Compare::Ge, y.clone(), Term::Lit(-1000)),
@@ -1613,12 +2088,121 @@ mod tests {
             cancel_goal,
         );
         let i32_proof = prove_typed(
-            &[i32_dom.clone(), i32_dom],
+            &[i32_dom.clone(), i32_dom.clone()],
             &bounded_i32_cancel,
             Limits::default(),
         )
         .unwrap();
         assert!(replay(&i32_proof).is_ok());
+
+        // 1b. Constant-only arithmetic on checked carrier `I32` must respect intermediate `I32` bounds:
+        //     `(2147483647 + 1) - 1 == 2147483647` traps on the addition!
+        let const_i32_trap = cmp_c(
+            Compare::Eq,
+            sub_t(add_t(Term::Lit(i64::from(i32::MAX)), Term::Lit(1)), Term::Lit(1)),
+            Term::Lit(i64::from(i32::MAX)),
+        );
+        assert!(matches!(
+            prove_typed(std::slice::from_ref(&i32_dom), &const_i32_trap, Limits::default()),
+            Err(Failure::Counterexample(_))
+        ));
+        let forged_const_ring = Proof {
+            domains: vec![i32_dom.clone()],
+            goal: const_i32_trap.clone(),
+            root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
+                atoms: vec![],
+                factors: vec![],
+            }),
+        };
+        assert!(replay(&forged_const_ring).is_err());
+        let forged_mixed_const_ring = Proof {
+            domains: vec![InputDomain::int_word(), i32_dom.clone()],
+            goal: const_i32_trap,
+            root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
+                atoms: vec![],
+                factors: vec![],
+            }),
+        };
+        assert!(replay(&forged_mixed_const_ring).is_err());
+        // Non-overflowing constant-only `I32` equality still proves via `SignedFits`:
+        let const_i32_ok = cmp_c(
+            Compare::Eq,
+            sub_t(add_t(Term::Lit(100), Term::Lit(1)), Term::Lit(1)),
+            Term::Lit(100),
+        );
+        let const_i32_proof =
+            prove_typed(std::slice::from_ref(&i32_dom), &const_i32_ok, Limits::default()).unwrap();
+        assert!(replay(&const_i32_proof).is_ok());
+
+        // 1c. Logical shortcuts and branch splits must never hide a trap on an evaluated path:
+        let trap_cmp = cmp_c(Compare::Gt, add_t(x.clone(), Term::Lit(1)), x.clone());
+        let trap_or_true = Condition::Or(trap_cmp.clone().into(), Condition::Bool(true).into());
+        match prove_typed(std::slice::from_ref(&i32_dom), &trap_or_true, Limits::default()) {
+            Err(Failure::Counterexample(ce)) => assert_eq!(ce, vec![i64::from(i32::MAX)]),
+            other => panic!("expected i32::MAX trap counterexample on (x + 1 > x) || true, got {other:?}"),
+        }
+        // Forged `Either { left: false }` with `None` or `WellDefined::Total` on `I32` is rejected by replay!
+        for bad_wd in [None, Some(Box::new(WellDefined::Total))] {
+            let forged_either = Proof {
+                domains: vec![i32_dom.clone()],
+                goal: trap_or_true.clone(),
+                root: Derivation::Either {
+                    left: false,
+                    left_defined: bad_wd,
+                    proof: Derivation::BoolLiteral.into(),
+                },
+            };
+            assert!(replay(&forged_either).is_err());
+        }
+        // Reversed `true || (x + 1 > x)` short-circuits on the left and proves safely!
+        let true_or_trap = Condition::Or(Condition::Bool(true).into(), trap_cmp.clone().into());
+        let short_circuit_proof =
+            prove_typed(std::slice::from_ref(&i32_dom), &true_or_trap, Limits::default()).unwrap();
+        assert!(replay(&short_circuit_proof).is_ok());
+
+        // Guarded `(x < 1000 && x + 1 > x) || true` proves `x + 1 > x` well-defined under `x < 1000`!
+        let guarded_or_true = Condition::Or(
+            and_c(cmp_c(Compare::Lt, x.clone(), Term::Lit(1000)), trap_cmp.clone()).into(),
+            Condition::Bool(true).into(),
+        );
+        let guarded_or_proof =
+            prove_typed(std::slice::from_ref(&i32_dom), &guarded_or_true, Limits::default())
+                .unwrap();
+        assert!(replay(&guarded_or_proof).is_ok());
+
+        // `implies(x + 1 > x, true)` traps at `i32::MAX`, whereas `implies(x < 1000 && x + 1 > x, true)` proves!
+        let trap_imp_true = imp_c(trap_cmp.clone(), Condition::Bool(true));
+        match prove_typed(std::slice::from_ref(&i32_dom), &trap_imp_true, Limits::default()) {
+            Err(Failure::Counterexample(ce)) => assert_eq!(ce, vec![i64::from(i32::MAX)]),
+            other => panic!("expected i32::MAX trap counterexample on implies(x + 1 > x, true), got {other:?}"),
+        }
+        let guarded_imp_true = imp_c(
+            and_c(cmp_c(Compare::Lt, x.clone(), Term::Lit(1000)), trap_cmp),
+            Condition::Bool(true),
+        );
+        assert!(
+            prove_typed(std::slice::from_ref(&i32_dom), &guarded_imp_true, Limits::default())
+                .is_ok()
+        );
+
+        // Erased `Repeat(0, x + 1, 0) == 0` traps on `x + 1` at `i32::MAX` unless `x` is bounded!
+        let rep_trap = cmp_c(
+            Compare::Eq,
+            Term::Repeat(
+                Term::Lit(0).into(),
+                add_t(x.clone(), Term::Lit(1)).into(),
+                Term::Lit(0).into(),
+            ),
+            Term::Lit(0),
+        );
+        match prove_typed(std::slice::from_ref(&i32_dom), &rep_trap, Limits::default()) {
+            Err(Failure::Counterexample(ce)) => assert_eq!(ce, vec![i64::from(i32::MAX)]),
+            other => panic!("expected i32::MAX trap on erased Repeat step, got {other:?}"),
+        }
+        let rep_guarded = imp_c(cmp_c(Compare::Lt, x.clone(), Term::Lit(1000)), rep_trap);
+        let rep_ok =
+            prove_typed(std::slice::from_ref(&i32_dom), &rep_guarded, Limits::default()).unwrap();
+        assert!(replay(&rep_ok).is_ok());
 
         // 2. Tampering with a valid certificate is caught by `replay`:
         let (p0, p1) = (Term::Arg(0), Term::Arg(1));
@@ -1642,7 +2226,7 @@ mod tests {
 
         // Tamper 2: corrupt a `LinStep` scale inside the signed proof.
         let mut tampered_step = valid;
-        if let Derivation::Implies(inner) = &mut tampered_step.root {
+        if let Derivation::Implies { body: inner, .. } = &mut tampered_step.root {
             if let Derivation::Signed(sp) = inner.as_mut() {
                 if let SignedConclusion::Order { cert, .. } = &mut sp.conclusion {
                     for s in &mut cert.steps {
@@ -1791,6 +2375,7 @@ mod tests {
             @export fn kelvin_id(t: Kelvin) -> Kelvin { return t; }
             @export fn celsius_id(t: Celsius) -> Celsius { return t; }
             @export fn order_keep(id: OrderId) -> OrderId { return id; }
+            @export fn pct_id(x: Percent) -> Percent { return x; }
             @export fn add_percent(a: Percent, b: Percent) -> Int { return a + b; }
             @export fn clamp_percent(x: Int) -> Percent { return Percent(x) or clamp; }
             @export fn settle_usd(x: Money) -> Dollars { return Dollars(x) or half_even; }
@@ -1956,6 +2541,72 @@ mod tests {
             ),
             Err(Failure::Counterexample(_))
         ));
+
+        // 4b. Universal `forall(k, ...)` binders denote unbounded `Int`, never borrowing `Percent`'s range!
+        let (pid_id, pid_b) = fn_of("pct_id");
+        match prove_function_contract(
+            meanings,
+            pid_id,
+            pid_b,
+            &parse_formula("forall(k, k >= 0)"),
+            Limits::default(),
+        ) {
+            Err(Failure::Counterexample(ce)) => assert!(ce[1] < 0, "expected k < 0, got {ce:?}"),
+            other => panic!("expected k < 0 counterexample on forall(k, k >= 0), got {other:?}"),
+        }
+        let pct_forall_ok = prove_function_contract(
+            meanings,
+            pid_id,
+            pid_b,
+            &parse_formula("forall(k, (result + k) - k == x)"),
+            Limits::default(),
+        )
+        .expect("unbounded Int binder k cancels around Percent result");
+        assert_eq!(pct_forall_ok.domains[0].range, Some((0, 101)));
+        assert_eq!(pct_forall_ok.domains[1].range, None);
+        let (forall_stmt, _) = emit_lean_statement_and_proof(&pct_forall_ok).unwrap();
+        assert!(forall_stmt.contains("x0.toInt") && !forall_stmt.contains("x1.toInt"));
+
+        // Dimensional & affine-point formula hygiene:
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                escrow_p_id,
+                escrow_p_b,
+                &parse_formula("forall(k, result == k)"),
+                Limits::default()
+            ),
+            Err(Failure::InvalidDomain(DomainError::IncompatibleKind { .. }))
+        ));
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                escrow_p_id,
+                escrow_p_b,
+                &parse_formula("result == rev + 5"),
+                Limits::default()
+            ),
+            Err(Failure::InvalidFormula(_))
+        ));
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                kelvin_id,
+                kelvin_b,
+                &parse_formula("result >= 0"),
+                Limits::default()
+            ),
+            Err(Failure::InvalidFormula(_))
+        ));
+        let kelvin_delta_zero = prove_function_contract(
+            meanings,
+            kelvin_id,
+            kelvin_b,
+            &parse_formula("result - t == 0"),
+            Limits::default(),
+        )
+        .expect("Point - Point == 0 delta");
+        assert!(replay(&kelvin_delta_zero).is_ok());
 
         // 5. Narrowing / rounding cast conversions (`Percent(x) or clamp`, `Dollars(x) or half_even`) are rejected!
         for cast_fn in ["clamp_percent", "settle_usd"] {

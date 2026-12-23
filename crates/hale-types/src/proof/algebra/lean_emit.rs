@@ -982,6 +982,11 @@ impl Emitter {
         }
 
         let finish_expr = match &sp.conclusion {
+            SignedConclusion::Defined { .. } => {
+                return Err(ReplayError::Message(
+                    "SignedConclusion::Defined is only valid inside WellDefined".into(),
+                ));
+            }
             SignedConclusion::Contradiction(cert) => {
                 let hyps_list: Vec<&str> = cert
                     .used_facts
@@ -1121,7 +1126,7 @@ impl Emitter {
                 }
                 _ => Err(ReplayError::Message("invalid Both".into())),
             },
-            Derivation::Either { left, proof } => match (goal, positive) {
+            Derivation::Either { left, proof, .. } => match (goal, positive) {
                 (Condition::Or(a, b), true) => {
                     if *left {
                         let p = self.emit_derivation(proof, a, true, domains, facts)?;
@@ -1151,7 +1156,7 @@ impl Emitter {
                 let ha = self.fresh("ha");
                 Ok(format!("(fun {ha} => False.elim (({na}) {ha}))"))
             }
-            Derivation::Implies(body) => {
+            Derivation::Implies { body, .. } => {
                 let Condition::Implies(a, b) = goal else {
                     return Err(ReplayError::Message("expected Implies".into()));
                 };
@@ -1166,6 +1171,7 @@ impl Emitter {
                 hypothesis,
                 when_true,
                 when_false,
+                ..
             } => {
                 let hg = self.fresh("hcs");
                 let g_str = render_cond(hypothesis);
@@ -1186,6 +1192,7 @@ impl Emitter {
                 guard,
                 when_true,
                 when_false,
+                ..
             } => {
                 let hg = self.fresh("hg");
                 let hrew = self.fresh("hrew");
@@ -1227,6 +1234,7 @@ impl Emitter {
                 live_polarity,
                 dead_proof,
                 live_proof,
+                ..
             } => {
                 let hg = self.fresh("hg");
                 let hrew = self.fresh("hrew");

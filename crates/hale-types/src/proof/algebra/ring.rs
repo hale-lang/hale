@@ -1,8 +1,10 @@
 //! Proof-producing commutative-ring normalization and ideal reduction
 //! over wrapping 64-bit words (`Z/2^64Z`, `Carrier::INT`).
+use super::signed::common_carrier;
 use crate::proof::diagnostic::limit;
 use hale_model::proof::{
     algebra::{IdealFactor, InputDomain, Limits, Monomial, RingAtom, RingCert, RingPoly},
+    meaning::Carrier,
     Compare, Condition, Term,
 };
 use hale_syntax::error::ProofBudget;
@@ -136,39 +138,50 @@ pub(crate) fn poly_mul(fuel: &mut Fuel<'_>, lhs: &RingPoly, rhs: &RingPoly) -> O
     Some(out)
 }
 
-/// All inputs referenced by a `Term` must have `Carrier::INT` (`64-bit wrapping`).
-pub(crate) fn all_inputs_wrapping_i64(t: &Term, domains: &[InputDomain]) -> bool {
+/// Every input referenced by `t` and every nested `Term::If` comparison must
+/// resolve to wrapping 64-bit `Carrier::INT` so evaluation is total.
+pub(crate) fn term_is_total_wrapping_i64(t: &Term, domains: &[InputDomain]) -> bool {
     match t {
         Term::Lit(_) => true,
         Term::Arg(i) => domains.get(*i).is_some_and(InputDomain::is_wrapping_i64),
-        Term::Neg(x) => all_inputs_wrapping_i64(x, domains),
+        Term::Neg(x) => term_is_total_wrapping_i64(x, domains),
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
-            all_inputs_wrapping_i64(x, domains) && all_inputs_wrapping_i64(y, domains)
+            term_is_total_wrapping_i64(x, domains) && term_is_total_wrapping_i64(y, domains)
         }
         Term::Repeat(n, x, s) => {
-            all_inputs_wrapping_i64(n, domains)
-                && all_inputs_wrapping_i64(x, domains)
-                && all_inputs_wrapping_i64(s, domains)
+            term_is_total_wrapping_i64(n, domains)
+                && term_is_total_wrapping_i64(x, domains)
+                && term_is_total_wrapping_i64(s, domains)
         }
         Term::If(p, x, y) => {
-            all_cond_inputs_wrapping_i64(p, domains)
-                && all_inputs_wrapping_i64(x, domains)
-                && all_inputs_wrapping_i64(y, domains)
+            cond_is_total_wrapping_i64(p, domains)
+                && term_is_total_wrapping_i64(x, domains)
+                && term_is_total_wrapping_i64(y, domains)
         }
     }
 }
 
-pub(crate) fn all_cond_inputs_wrapping_i64(c: &Condition<usize>, domains: &[InputDomain]) -> bool {
+/// Every comparison inside `c` (including constant-only comparisons) resolves via
+/// `common_carrier` to wrapping 64-bit `Carrier::INT`, so evaluating `c` cannot trap.
+pub(crate) fn cond_is_total_wrapping_i64(c: &Condition<usize>, domains: &[InputDomain]) -> bool {
     match c {
         Condition::Bool(_) => true,
         Condition::Compare(_, a, b) => {
-            all_inputs_wrapping_i64(a, domains) && all_inputs_wrapping_i64(b, domains)
+            common_carrier(domains, &[a, b]).is_some_and(|(car, _, _)| car == Carrier::INT)
+                && term_is_total_wrapping_i64(a, domains)
+                && term_is_total_wrapping_i64(b, domains)
         }
-        Condition::Not(p) => all_cond_inputs_wrapping_i64(p, domains),
+        Condition::Not(p) => cond_is_total_wrapping_i64(p, domains),
         Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
-            all_cond_inputs_wrapping_i64(a, domains) && all_cond_inputs_wrapping_i64(b, domains)
+            cond_is_total_wrapping_i64(a, domains) && cond_is_total_wrapping_i64(b, domains)
         }
     }
+}
+
+pub(crate) fn pair_is_wrapping_i64(a: &Term, b: &Term, domains: &[InputDomain]) -> bool {
+    common_carrier(domains, &[a, b]).is_some_and(|(car, _, _)| car == Carrier::INT)
+        && term_is_total_wrapping_i64(a, domains)
+        && term_is_total_wrapping_i64(b, domains)
 }
 
 pub(crate) struct AtomTable {
@@ -481,7 +494,7 @@ pub(crate) fn decide_ring(
         if eff != Compare::Eq {
             continue;
         }
-        if !all_inputs_wrapping_i64(u, domains) || !all_inputs_wrapping_i64(v, domains) {
+        if !pair_is_wrapping_i64(u, v, domains) {
             continue;
         }
         let pu = table.term_to_poly(u, &mut fuel)?;
@@ -557,7 +570,7 @@ pub(crate) fn decide_ring(
         }
     }
 
-    if !all_inputs_wrapping_i64(lhs, domains) || !all_inputs_wrapping_i64(rhs, domains) {
+    if !pair_is_wrapping_i64(lhs, rhs, domains) {
         return None;
     }
     let pl = table.term_to_poly(lhs, &mut fuel)?;
@@ -598,7 +611,9 @@ pub(crate) fn simplify_wrapping_term(
     cfg: &Limits,
     limits: &mut Vec<ProofBudget>,
 ) -> Option<(Term, RingCert)> {
-    if !all_inputs_wrapping_i64(term, domains) {
+    if !common_carrier(domains, &[term]).is_some_and(|(c, _, _)| c == Carrier::INT)
+        || !term_is_total_wrapping_i64(term, domains)
+    {
         return None;
     }
     let mut fuel = Fuel::new(cfg, limits);
@@ -609,10 +624,7 @@ pub(crate) fn simplify_wrapping_term(
             continue;
         };
         let eff = if *positive { *c } else { c.negate() };
-        if eff != Compare::Eq
-            || !all_inputs_wrapping_i64(u, domains)
-            || !all_inputs_wrapping_i64(v, domains)
-        {
+        if eff != Compare::Eq || !pair_is_wrapping_i64(u, v, domains) {
             continue;
         }
         let pu = table.term_to_poly(u, &mut fuel)?;

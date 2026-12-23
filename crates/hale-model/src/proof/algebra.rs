@@ -543,25 +543,45 @@ pub enum BaseFact {
 pub enum SignedConclusion {
     /// Active assumptions + bounds are contradictory (`0 + c >= 0` with `c < 0`).
     Contradiction(LinRefuteCert),
+    /// Certifies only that `left_node` and `right_node` (and all their subterms) fit
+    /// within the carrier bounds without overflow; valid only inside [`WellDefined`].
+    Defined {
+        /// Certified node index of the left comparison endpoint (or checked subterm).
+        left_node: usize,
+        /// Certified node index of the right comparison endpoint (or checked subterm).
+        right_node: usize,
+    },
     /// Proves `Le`, `Lt`, `Ge` or `Gt` between `left_node` and `right_node`.
     Order {
+        /// Order operator (`Le`, `Lt`, `Ge` or `Gt`).
         op: Compare,
+        /// Certified node index of the left comparison endpoint.
         left_node: usize,
+        /// Certified node index of the right comparison endpoint.
         right_node: usize,
+        /// Linear refutation certificate of the negated order target.
         cert: LinRefuteCert,
     },
     /// Proves `Eq` via `z_l <= z_r` and `z_r <= z_l`.
     Equal {
+        /// Certified node index of the left comparison endpoint.
         left_node: usize,
+        /// Certified node index of the right comparison endpoint.
         right_node: usize,
+        /// Refutation certificate for `z_l <= z_r`.
         le_cert: LinRefuteCert,
+        /// Refutation certificate for `z_r <= z_l`.
         ge_cert: LinRefuteCert,
     },
     /// Proves `Ne` via `z_l < z_r` (`greater == false`) or `z_l > z_r` (`greater == true`).
     NotEqual {
+        /// Certified node index of the left comparison endpoint.
         left_node: usize,
+        /// Certified node index of the right comparison endpoint.
         right_node: usize,
+        /// `false` for `z_l < z_r`, `true` for `z_l > z_r`.
         greater: bool,
+        /// Refutation certificate for the strict order direction.
         cert: LinRefuteCert,
     },
 }
@@ -574,8 +594,48 @@ pub struct SignedProof {
     pub nodes: Vec<SignedNode>,
     /// Base integer inequalities paired with the count of `nodes` certified when admitted.
     pub base_facts: Vec<(usize, BaseFact)>,
-    /// Final order, equality, disequality or contradiction judgment.
+    /// Final order, equality, disequality, definedness or contradiction judgment.
     pub conclusion: SignedConclusion,
+}
+
+/// Certificate that evaluating a `Condition<usize>` cannot trigger an intermediate
+/// carrier overflow violation (`Overflow::Violate`) under active branch assumptions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WellDefined {
+    /// Every reachable comparison resolves to wrapping 64-bit `Carrier::INT`
+    /// (or is `Condition::Bool`), so evaluation is total.
+    Total,
+    /// Active branch assumptions prove `Condition::Bool(false)`, so this site is unreachable.
+    Unreachable(Box<Derivation>),
+    /// `Condition::Compare` whose endpoints and intermediate arithmetic nodes have
+    /// certified `SignedFits` carrier bounds (concluding `Defined` or `Contradiction`).
+    Compare(Box<SignedProof>),
+    /// Definedness of `Condition::Not(inner)`.
+    Not(Box<Self>),
+    /// Left operand `a` of `And(a, b)` / `Or(a, b)` / `Implies(a, b)` evaluates cleanly
+    /// to its short-circuiting truth value, so `b` is never evaluated.
+    AlwaysShortCircuits(Box<Derivation>),
+    /// Left-to-right short-circuit definedness for `And(a, b)`, `Or(a, b)` or `Implies(a, b)`.
+    ShortCircuit {
+        /// Definedness of the left operand `a`.
+        left: Box<Self>,
+        /// Definedness of the right operand `b` assuming `a` did not short-circuit.
+        right: Box<Self>,
+    },
+    /// Branch split on an inner `Term::If` or `Term::Repeat` guard inside a comparison.
+    Branch {
+        /// Inner branch condition (`p` for `Term::If(p, ..)`, `n > 0` for `Term::Repeat(n, ..)`).
+        guard: Condition<usize>,
+        /// Definedness of `guard` itself.
+        guard_defined: Box<Self>,
+        /// Definedness certificates for any `Term::Repeat` step `x` on `Overflow::Violate`
+        /// erased when `guard` (`n > 0`) evaluates to `false`.
+        erased_defined: Vec<SignedProof>,
+        /// Definedness of the condition with `guard` rewritten to `true` under `(guard, true)`.
+        when_true: Box<Self>,
+        /// Definedness of the condition with `guard` rewritten to `false` under `(guard, false)`.
+        when_false: Box<Self>,
+    },
 }
 
 /// Structured proof derivation over Boolean connectives, branch splits,
@@ -587,28 +647,56 @@ pub enum Derivation {
     Not(Box<Self>),
     Both(Box<Self>, Box<Self>),
     Either {
+        /// `true` when proving the left operand (which short-circuits the right operand);
+        /// `false` when proving the right operand after evaluating the left operand.
         left: bool,
+        /// Required (`Some`) when `left == false` to prove the evaluated left operand cannot trap;
+        /// `None` when `left == true`.
+        left_defined: Option<Box<WellDefined>>,
+        /// Derivation of the selected operand.
         proof: Box<Self>,
     },
     VacuousImplies(Box<Self>),
-    Implies(Box<Self>),
+    Implies {
+        /// Proof that evaluating the implication premise cannot trap before assuming it holds.
+        premise_defined: Box<WellDefined>,
+        /// Derivation of the consequent assuming the premise holds.
+        body: Box<Self>,
+    },
     ClassicalSplit {
         /// Decidable comparison or proposition split by excluded middle without term rewriting.
         hypothesis: Condition<usize>,
+        /// Proof that `hypothesis` evaluates without trapping on checked carriers.
+        defined: Box<WellDefined>,
         /// Derivation of the goal assuming `hypothesis` holds.
         when_true: Box<Self>,
         /// Derivation of the goal assuming `hypothesis` is false.
         when_false: Box<Self>,
     },
     CaseSplit {
+        /// Inner `Term::If` or `Term::Repeat` guard condition being split.
         guard: Condition<usize>,
+        /// Proof that evaluating `guard` cannot trap.
+        guard_defined: Box<WellDefined>,
+        /// Definedness certificates for any `Term::Repeat` step `x` on `Overflow::Violate`
+        /// erased when `guard` (`n > 0`) evaluates to `false`.
+        erased_defined: Vec<SignedProof>,
+        /// Derivation of the rewritten goal assuming `guard` holds.
         when_true: Box<Self>,
+        /// Derivation of the rewritten goal assuming `guard` is false.
         when_false: Box<Self>,
     },
     DeadBranch {
+        /// Inner `Term::If` or `Term::Repeat` guard condition whose opposite branch is unreachable.
         guard: Condition<usize>,
+        /// Truth value of `guard` proved by `dead_proof`.
         live_polarity: bool,
+        /// Definedness certificates for any `Term::Repeat` step `x` on `Overflow::Violate`
+        /// erased when `live_polarity == false`.
+        erased_defined: Vec<SignedProof>,
+        /// Proof that `guard` evaluates cleanly to `live_polarity`.
         dead_proof: Box<Self>,
+        /// Derivation of the rewritten goal under `(guard, live_polarity)`.
         live_proof: Box<Self>,
     },
     RingEq(RingCert),

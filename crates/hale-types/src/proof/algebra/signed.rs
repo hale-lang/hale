@@ -81,6 +81,9 @@ pub(crate) fn common_carrier(
         (Some(c), Some((lo, hi))) => Some((c, lo, hi)),
         _ => {
             if let Some(first) = domains.first() {
+                if domains.iter().any(|d| d.carrier != first.carrier) {
+                    return None;
+                }
                 let (lo, hi) = first.carrier_bounds().ok()?;
                 Some((first.carrier, lo, hi))
             } else {
@@ -659,6 +662,10 @@ impl<'a> Builder<'a> {
             let Condition::Compare(op, u, v) = cond else {
                 continue;
             };
+            if common_carrier(self.domains, &[u, v]) != Some((self.carrier, self.cmin, self.cmax))
+            {
+                continue;
+            }
             let eff = if *positive { *op } else { op.negate() };
             if eff == Compare::Ne {
                 // `Ne` is non-convex (used directly by `NonZeroEq` cancellation), though we still try certifying its endpoints.
@@ -903,6 +910,11 @@ impl<'a> Builder<'a> {
                     let Condition::Compare(cop, u, v) = cond else {
                         continue;
                     };
+                    if common_carrier(self.domains, &[u, v])
+                        != Some((self.carrier, self.cmin, self.cmax))
+                    {
+                        continue;
+                    }
                     let eff = if *pos { *cop } else { cop.negate() };
                     if eff != Compare::Ne {
                         continue;
@@ -973,6 +985,118 @@ impl<'a> Builder<'a> {
     }
 }
 
+pub(crate) fn decide_signed_contradiction(
+    domains: &[InputDomain],
+    facts: &[(Condition<usize>, bool)],
+    cfg: &Limits,
+    limits: &mut Vec<ProofBudget>,
+) -> Option<SignedProof> {
+    if facts.len() > cfg.max_facts {
+        return None;
+    }
+    let mut carriers: Vec<(Carrier, i128, i128)> = Vec::new();
+    for (cond, _) in facts {
+        if let Condition::Compare(_, u, v) = cond {
+            if let Some(spec) = common_carrier(domains, &[u, v]) {
+                if !carriers.contains(&spec) {
+                    carriers.push(spec);
+                }
+            }
+        }
+    }
+    for (carrier, cmin, cmax) in carriers {
+        let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
+        b.seed_inputs();
+        for _ in 0..4 {
+            let mut changed = b.unlock_assumptions(limits);
+            if let Some(contra) = prove_contradiction(&b.ineqs, cfg.max_linear_steps, None) {
+                return Some(SignedProof {
+                    nodes: b.nodes,
+                    base_facts: b.base_facts,
+                    conclusion: SignedConclusion::Contradiction(contra),
+                });
+            }
+            if b.unlock_integral_cancellations() {
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+        if let Some(contra) = prove_contradiction(&b.ineqs, cfg.max_linear_steps, None) {
+            return Some(SignedProof {
+                nodes: b.nodes,
+                base_facts: b.base_facts,
+                conclusion: SignedConclusion::Contradiction(contra),
+            });
+        }
+    }
+    None
+}
+
+pub(crate) fn certify_compare_defined(
+    lhs: &Term,
+    rhs: &Term,
+    carrier_override: Option<(Carrier, i128, i128)>,
+    domains: &[InputDomain],
+    facts: &[(Condition<usize>, bool)],
+    cfg: &Limits,
+    limits: &mut Vec<ProofBudget>,
+) -> Option<SignedProof> {
+    if facts.len() > cfg.max_facts {
+        return None;
+    }
+    let (carrier, cmin, cmax) =
+        carrier_override.or_else(|| common_carrier(domains, &[lhs, rhs]))?;
+    let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
+    b.seed_inputs();
+    for _ in 0..4 {
+        let mut changed = b.unlock_assumptions(limits);
+        if let Some(contra) = prove_contradiction(&b.ineqs, cfg.max_linear_steps, None) {
+            return Some(SignedProof {
+                nodes: b.nodes,
+                base_facts: b.base_facts,
+                conclusion: SignedConclusion::Contradiction(contra),
+            });
+        }
+        let l_before = b.lookup_node(lhs).is_some();
+        let r_before = b.lookup_node(rhs).is_some();
+        let _ = b.try_certify_term(lhs, limits);
+        let _ = b.try_certify_term(rhs, limits);
+        if (!l_before && b.lookup_node(lhs).is_some())
+            || (!r_before && b.lookup_node(rhs).is_some())
+        {
+            changed = true;
+        }
+        if b.unlock_integral_cancellations() {
+            changed = true;
+        }
+        if b.lookup_node(lhs).is_some() && b.lookup_node(rhs).is_some() {
+            break;
+        }
+        if !changed {
+            break;
+        }
+    }
+    if let Some(contra) = prove_contradiction(&b.ineqs, cfg.max_linear_steps, None) {
+        return Some(SignedProof {
+            nodes: b.nodes,
+            base_facts: b.base_facts,
+            conclusion: SignedConclusion::Contradiction(contra),
+        });
+    }
+    let left_node = b.lookup_node(lhs)?;
+    let right_node = b.lookup_node(rhs)?;
+    Some(SignedProof {
+        nodes: b.nodes,
+        base_facts: b.base_facts,
+        conclusion: SignedConclusion::Defined {
+            left_node,
+            right_node,
+        },
+    })
+}
+
 pub(crate) fn decide_signed(
     op: Compare,
     lhs: &Term,
@@ -993,14 +1117,10 @@ pub(crate) fn decide_signed(
         return None;
     }
 
-    let mut all_terms = vec![lhs, rhs];
-    for (cond, _) in facts {
-        if let Condition::Compare(_, u, v) = cond {
-            all_terms.push(u);
-            all_terms.push(v);
-        }
-    }
-    let (carrier, cmin, cmax) = common_carrier(domains, &all_terms)?;
+    let (carrier, cmin, cmax) = match common_carrier(domains, &[lhs, rhs]) {
+        Some(spec) => spec,
+        None => return decide_signed_contradiction(domains, facts, cfg, limits),
+    };
     let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
     b.seed_inputs();
 
@@ -1040,8 +1160,9 @@ pub(crate) fn decide_signed(
         });
     }
 
-    let l = b.lookup_node(lhs)?;
-    let r = b.lookup_node(rhs)?;
+    let (Some(l), Some(r)) = (b.lookup_node(lhs), b.lookup_node(rhs)) else {
+        return decide_signed_contradiction(domains, facts, cfg, limits);
+    };
 
     let conclusion = match op {
         Compare::Le => {
