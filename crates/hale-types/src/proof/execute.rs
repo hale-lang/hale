@@ -1,6 +1,9 @@
 //! Symbolic evaluation of checked functions. Every path must return a
 //! word. No unsupported statement or argument can disappear by inlining.
-use hale_model::proof::{Condition, RankedValue, Ranking, Term};
+use hale_model::proof::{Condition, ProjectionIssue, RankedValue, Ranking, Term};
+
+const WORK: usize = 4096;
+const DEPTH: u8 = 128;
 use hale_syntax::ast::{
     AssignOp, BinOp, Block, ElseBranch, Expr, FnDecl, IfStmt, Literal, PrimType, Stmt, TypeExpr,
     UnaryOp,
@@ -15,6 +18,7 @@ pub(super) struct Evaluator<'a> {
     pub functions: BTreeMap<&'a str, &'a FnDecl>,
     stack: Vec<String>,
     remaining: usize,
+    pub issue: Option<ProjectionIssue>,
     pub scratch: bool,
     ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
@@ -25,6 +29,7 @@ impl<'a> Evaluator<'a> {
             functions,
             stack: Vec::new(),
             remaining: 0,
+            issue: None,
             scratch: false,
             ranked: None,
         }
@@ -69,9 +74,10 @@ impl<'a> Evaluator<'a> {
     }
 
     pub fn function(&mut self, f: &FnDecl) -> Result<Term> {
-        self.remaining = 4096;
+        self.remaining = WORK;
         self.scratch = false;
-        self.call(f, (0..f.params.len()).map(Term::Arg).collect(), 128)
+        self.issue = None;
+        self.call(f, (0..f.params.len()).map(Term::Arg).collect(), DEPTH)
     }
 
     /// Keep control facts separate from the straight-line cost and
@@ -91,11 +97,25 @@ impl<'a> Evaluator<'a> {
     }
 
     fn charge(&mut self, n: usize) -> Result<()> {
-        self.remaining = self
-            .remaining
-            .checked_sub(n)
-            .ok_or("symbolic execution exceeds the node budget")?;
+        self.remaining = self.remaining.checked_sub(n).ok_or_else(|| {
+            let used = WORK - self.remaining;
+            self.issue = Some(ProjectionIssue::Limit(
+                "execution_nodes",
+                WORK,
+                used,
+                used + n,
+            ));
+            "symbolic execution exceeds the node budget"
+        })?;
         Ok(())
+    }
+
+    fn descend(&mut self, depth: u8, why: &'static str) -> Result<u8> {
+        depth.checked_sub(1).ok_or_else(|| {
+            let n = usize::from(DEPTH);
+            self.issue = Some(ProjectionIssue::Limit("execution_depth", n, n, n + 1));
+            why
+        })
     }
 
     fn call(&mut self, f: &FnDecl, args: Vec<Term>, depth: u8) -> Result<Term> {
@@ -221,9 +241,7 @@ impl<'a> Evaluator<'a> {
         mut fallback: Option<Term>,
         depth: u8,
     ) -> Result<Term> {
-        let next = depth
-            .checked_sub(1)
-            .ok_or("control depth exceeds the projection budget")?;
+        let next = self.descend(depth, "control depth exceeds the projection budget")?;
         for (i, s) in b.stmts.iter().enumerate() {
             self.charge(1)?;
             match s {
@@ -342,9 +360,7 @@ impl<'a> Evaluator<'a> {
         fallback: Option<Term>,
         depth: u8,
     ) -> Result<Term> {
-        let next = depth
-            .checked_sub(1)
-            .ok_or("branch depth exceeds the projection budget")?;
+        let next = self.descend(depth, "branch depth exceeds the projection budget")?;
         let p = self.guard(&b.cond, &scope, next)?;
         if let Some(t) = &fallback {
             self.charge(t.nodes())?
@@ -359,9 +375,7 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn word(&mut self, x: &Expr, scope: &Scope, depth: u8) -> Result<Term> {
-        let next = depth
-            .checked_sub(1)
-            .ok_or("expression depth exceeds the projection budget")?;
+        let next = self.descend(depth, "expression depth exceeds the projection budget")?;
         self.charge(1)?;
         Ok(match x {
             Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
@@ -406,7 +420,14 @@ impl<'a> Evaluator<'a> {
                     BinOp::Add => Term::Add(a, b),
                     BinOp::Sub => Term::Sub(a, b),
                     BinOp::Mul => Term::Mul(a, b),
-                    _ => return Err("unsupported arithmetic operator"),
+                    _ => {
+                        self.issue = Some(ProjectionIssue::Unsupported(match op {
+                            BinOp::Div => "integer_division",
+                            BinOp::Mod => "integer_remainder",
+                            _ => "word_operator",
+                        }));
+                        return Err("unsupported arithmetic operator");
+                    }
                 }
             }
             Expr::Call { callee, args, .. } => {
@@ -431,9 +452,7 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn guard(&mut self, p: &Expr, scope: &Scope, depth: u8) -> Result<Guard> {
-        let next = depth
-            .checked_sub(1)
-            .ok_or("guard exceeds the projection budget")?;
+        let next = self.descend(depth, "guard exceeds the projection budget")?;
         self.charge(1)?;
         Ok(match p {
             Expr::Literal(Literal::Bool(b), _) => Guard::Bool(*b),

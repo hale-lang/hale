@@ -46,8 +46,34 @@ pub struct Related {
     pub origin: SpanOrigin,
 }
 
+/// Work performed by one bounded proof procedure. Reaching a count
+/// only exhausts it when a further operation was refused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProofBudget {
+    pub name: &'static str,
+    pub configured: usize,
+    pub consumed: usize,
+    pub exhausted: bool,
+    pub requested: Option<usize>,
+}
+
+/// The obligation and active hypotheses travel with the diagnostic.
+/// Consumers need not infer a reason from the wording of a message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProofDiagnostic {
+    pub ordinal: u32,
+    pub kind: &'static str,
+    pub obligation: String,
+    pub assumptions: Vec<String>,
+    pub budgets: Vec<ProofBudget>,
+    pub unsupported: Vec<&'static str>,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diag {
+    /// Structured explanation for an open proof obligation, when available.
+    pub proof: Option<Box<ProofDiagnostic>>,
     pub kind: DiagKind,
     pub span: Span,
     pub message: String,
@@ -92,6 +118,7 @@ pub enum DiagKind {
 impl Diag {
     pub fn lex(span: Span, msg: impl Into<String>) -> Self {
         Diag {
+            proof: None,
             kind: DiagKind::Lex,
             span,
             message: msg.into(),
@@ -102,6 +129,7 @@ impl Diag {
 
     pub fn parse(span: Span, msg: impl Into<String>) -> Self {
         Diag {
+            proof: None,
             kind: DiagKind::Parse,
             span,
             message: msg.into(),
@@ -112,6 +140,7 @@ impl Diag {
 
     pub fn codegen(span: Span, msg: impl Into<String>) -> Self {
         Diag {
+            proof: None,
             kind: DiagKind::Codegen,
             span,
             message: msg.into(),
@@ -122,6 +151,7 @@ impl Diag {
 
     pub fn ty(span: Span, msg: impl Into<String>) -> Self {
         Diag {
+            proof: None,
             kind: DiagKind::Type,
             span,
             message: msg.into(),
@@ -134,6 +164,7 @@ impl Diag {
     /// user but does NOT fail the build.
     pub fn warn(span: Span, msg: impl Into<String>) -> Self {
         Diag {
+            proof: None,
             kind: DiagKind::Warn,
             span,
             message: msg.into(),
