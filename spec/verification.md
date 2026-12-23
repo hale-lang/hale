@@ -147,6 +147,36 @@ invariant permits inline scalar stores and field reads. Shared forms,
 foreign code and runtime internals need their own evidence wherever
 the premises do not cover them.
 
+**The cross-thread ring.** `lean/HaleCore/Language/Ring.lean` supplies
+that history for one runtime structure: the cells of the bounded ring
+that carries messages to a pool or a pinned thread (`lotus_mpsc_ring`).
+The model is an interleaving of the ring's steps. A producer reads a
+slot's sequence number, wins a position with a compare-and-swap on the
+producers' cursor, writes the cell and stores the sequence to publish
+it. The one consumer reads the sequence of the slot at its cursor,
+reads the cell and stores the sequence to free the slot for the next
+lap. `cell_history` proves that in every reachable state the accesses
+to a cell form a `History`, each hold by one actor on one domain and
+each handed to the next through a store of the sequence number and the
+load that reads it. `cell_race_free` follows from `History.safe`: no
+two accesses to a cell race, whatever the interleaving.
+
+The premises are these. A load of a sequence number synchronizes with
+the store whose value it takes, which is what a release store and an
+acquire load give. Each actor is placed on the domain it runs on, and
+an instance runs on one domain. The ring has at least two slots. With
+one, a published cell and a free slot carry the same sequence number,
+and a control reaches the state in which a second producer would win a
+cell that is full. The runtime's rings have at least 64.
+
+This is a theorem about the algorithm and not about the linked code.
+Nothing checks that the compiled routines take these steps and no
+others on a cell. The consumer's cursor is its own, so its update is
+folded into the release. Positions are unbounded in the model, where
+the runtime's are 64-bit. The ring's creation and its teardown, the
+bytes a cell points at, the spill queue behind a full ring and main's
+queue, which is under a mutex, are not modelled.
+
 ## Bus-graph property checks
 
 The bus topology is a typed directed graph in the source; these walk
@@ -208,7 +238,7 @@ main locus Org {
 ```
 
 - **Groups are declared vocabulary, never patterns.** A `group` names
-  a set of declared program elements (loci, free fns, imported
+  a set of declared program elements (loci, methods, free fns, imported
   decls). An unknown member is an **error, not an empty set** — the
   misspelt-effect-class lesson applied at the group layer — with a
   did-you-mean. An empty group is a **vacuity error** unless it opts
@@ -220,6 +250,15 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+  `Owner::method` selects one method of a declared locus.
+  `alias::Owner::method` resolves the complete receiver path first.
+  The seed declaring the group must itself import that alias. This
+  applies equally to a member, an exclusion and a glob. A local name
+  cannot authorize lookup through a dependency's alias.
+  A two-segment imported declaration retains its existing meaning.
+  Missing owners, undeclared methods and lifecycle hooks cannot supply
+  method subjects. A missing local owner remains unresolved when
+  another seed imports the group.
   A bare member must name a locus or free function of the seed
   declaring the group. Its files share a namespace. An importer
   cannot supply a missing member, even for a group marked
@@ -2230,6 +2269,29 @@ nonblocking row. Recursive cycles are admissible here. They need a
 separate termination argument. This check gives no progress result for
 waiting threads, lock ordering or channel scheduling.
 
+A method can be the subject of `ensures` and `refines`. The input
+vector is the receiver fields in declaration order followed by the
+explicit arguments in declaration order. A functional reference is
+an ordinary free function over this vector. For each member the checker
+compares its return on every such input against the reference result.
+There is no implicit assumption that a receiver invariant holds.
+
+In a method postcondition, an unqualified field denotes its final
+value and `old(field)` the value at entry. Arguments keep their entry
+values. `result` denotes the returned word and is unavailable on a unit
+method. Field, argument and quantified names must be unambiguous. The
+checker uses the complete method step shared with retry checking.
+For a unit method on a projected state machine, it uses the composed
+update from entry through the final statement. This lets the claim
+observe the live prefix of a bounded list. The machine still checks
+receiver invariants at every individual write. List validity is a
+separately proved premise of the postcondition.
+No retry annotation or retry proof is needed for these claims.
+A method with unsupported effects, an unprojected call or an unhandled
+failure leaves dependent functional obligations open. Selection and
+effect reachability still use the resolved method identity.
+The projection from checked statements to symbolic updates is trusted.
+
 A signed state machine admits closed non-exported loci with one to 64
 `Int` fields, closed defaults and constructor overrides, and ordinary
 unit methods composed of assignments to `self.field`. A single assignment
@@ -2260,6 +2322,33 @@ bindings may depend on request words and pure calculations. Callees
 must agree with the type checker's resolved call sites. State proofs
 still quantify over individual writes. The receiver layout for a
 linked proof needs separate child storage and dispatch evidence.
+
+A signed state can include initially empty `bounded[Int; N]` fields,
+with capacities 1 through 16 and at most 64 slots overall. Each list
+contributes the count and its indexed slots. The claim can observe
+`items.count()` and `(items.at(i) or k)` for signed literals `i` and
+`k`, including both under `old` in a two-state law. A read outside the
+live prefix yields the fallback even when the inactive slot contains
+a previous value. No law can observe that inactive value.
+
+A push writes the next slot and increases the count in one transition
+when space remains. A set replaces a live element. Both leave the whole
+list unchanged on failure with `or discard`. A clear drops the count to
+zero. Truncation clamps the new count between zero and the old count.
+All arguments and fallback reads must be pure. The projection reads
+resolved list intrinsics on the current receiver. It rejects overrides,
+unknown aliases, outside mutation and unmodeled failure dispositions.
+Physical layout, target bounds checks and atomicity during concurrent
+access remain separate obligations.
+
+A two-state claim quantifies over every input with counts in range,
+including states no constructor reaches. The package separately proves
+by induction that every constructor and write preserves that range.
+All other words, including scalar copies of lengths, still range over
+the full signed domain. The search uses capacity as a candidate bound
+and only transports signed order through offsets after excluding
+overflow at both endpoints. The package checks the original wrapping
+word conditions.
 
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to
@@ -2619,7 +2708,11 @@ Module mode runs Lean in the current trusted, built Lake project. The
 extractor reads constants in the declaration type and in the body
 separately. It requests theorem and opaque bodies, follows constructors
 and mutual inductives, and inspects recursor rules. File mode accepts
-declaration rows without running Lean.
+declaration rows without running Lean. The dumper streams rows and
+visits each name once. A display signature whose expanded tree reaches
+8,192 occurrences or exceeds depth 128 is omitted with an empty
+`signature`, null `stmt_bytes` and `signature_omitted: true`. The
+kernel traversal of both dependency relations is independent of display.
 
 Each JSON line names a declaration with `name`, `module`, `kind`, a
 `signature` for display, Boolean `sorry`, `unsafe` and `native_decide`
@@ -2631,15 +2724,57 @@ zero-length body leaves a hole even if the other field disagrees.
 Unresolved roots, roots other than theorems or lemmas and duplicate
 declarations fail import.
 
-The generated `main.hl` identifies declarations by distinct functions
-and separates statement and proof edges through helpers. A depth
-argument bounds execution without pruning the static graph. Five
-ordinary `forbid reaches` claims check for holes, `sorryAx`, unsafe
+The generated `main.hl` represents each projected vertex by one
+`decl_N` method. Statement and proof edges use distinct `statement_N`
+and `proof_N` methods, even when both mention the same target. Calls
+stay on `self` within a locus and cross a direct child parameter
+otherwise. The depth bound limits execution without pruning the
+static graph. A single `headline_entry` visits every selected root.
+Five ordinary `forbid reaches` claims check for holes, `sorryAx`, unsafe
 declarations, native evaluation and extra axioms. The axiom policy
 accepts `propext`, `Quot.sound` and `Classical.choice` and classifies
 `sorryAx` separately. Native evaluation includes the reduction
 primitives and the `_native` auxiliary axioms generated by the pinned
 toolchain. Such axioms also count as extra axioms.
+
+Non-hole vertices start in their defining module. When there is one
+local module with non-root declarations, partition it by role into
+definitions, lemmas and selected headlines. Folded imports retain their
+own buckets. Holes start on the horizon grouped by module (or missing
+name) prefix, two components for Mathlib and one otherwise, with an
+overflow group after 64 prefixes. A folded vertex containing a hole
+is itself on the horizon. Merge strongly connected groups, retaining
+horizon status if any constituent had it. Assign a leaf layer zero and
+each other group one plus the maximum layer of its direct children.
+Order groups by layer, horizon first within each layer, then domain.
+Number `Horizon_N` and `Theory_N` independently. Assemble each once
+and pass the same receiver to all its direct parents.
+
+Each such locus is `@sealed`. The adopted `ProofLaw` checks sealing,
+forbids upward reachability from each layer, and forbids paths to
+`lean_hole` that bypass the horizon. The last condition can hold even
+when the independent `no_hole` policy fails. Schema 1 adds the owner
+`locus` and `layer` to each declaration. The `loci` inventory gives
+each symbol and parameter, kind, layer, source domains and modules,
+member symbols and direct callees. Names from the dump never become
+Hale syntax. Numeric slots are deterministic for a given projection,
+and the original name identifies a row across projections.
+
+New theorem rows also carry `hypotheses`. Each zero-based index
+counts every leading forall, including implicit arguments. The domain
+at that index must have sort Prop in the preceding telescope. A name
+and bounded type preview are for display only. A failed type query
+sets `hypotheses_incomplete`, and absence of the array means no
+inventory was supplied. In a parent proof, a `bindings` triple
+identifies the consumer theorem, hypothesis index and theorem heading
+the actual argument at that slot. The original compiled declaration
+and position identify the contract. Both theorem names must already
+occur in that parent's `proof_uses`. Never add a consumer-to-provider
+edge. This evidence does not resolve arbitrary redexes, local variables
+or indirect providers. File mode checks references and positions only.
+`shared_result_consumers` lists distinct other declarations using a
+theorem in their bodies when there are at least two. This describes
+reuse and has no scheduling semantics.
 
 `--fold-imports` groups foreign declarations by the first component
 of their module name, retaining each selected root. Uniting their
@@ -3218,9 +3353,9 @@ model also needs a connection to the observations of interest.
 |---|---|---|
 | Group and effect reachability | Paths in the selected graph. The execution theorems above use `derivationOk`. | Source sites, carried calls, masks, phases and effect labels must represent the program. Expanded walks also require the combined closure check above. |
 | `only edges`, `causes` | Grants on matching edges and allowed labels on reachable delivery targets. `Language.Observation` lifts both laws to observed frames. | A checked derivation, faithful group membership and complete labels for the effects being ruled out. |
-| `depends`, `bound` | Subjects along reflexive upstream paths and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
+| `depends`, `bound` | Subjects along reflexive upstream paths, observable incoming subjects when checked, and a solution to the site weight equations. | Correct upstream and walk rows, including dispatch alternatives. A bound counts sites under the stated accounting rule. Elapsed time needs a cost model. |
 | Endpoints, counts, seed coverage, key coverage | Witnesses and cardinality in the endpoint, topic and registration tables. Key coverage counts registrations and consults out-of-group filters for fallback. | Actual instance population and delivery must respect these tables. |
-| Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
+| Both `no_silent_loss` forms | Lossless route rows, with at least one route for a group, and conditional accounting of queue removals. | The implementation must honor the declared route policy. `Trans.drop` alone gives no delivery guarantee. |
 | Sealing, listeners, attribution, domain separation | Structural tests on declarations, bind addresses, classes and placement rows. | Extraction, actual binding and scheduling must respect those rows. |
 | Construction and explicit flow exclusions | Closure of the build walk and exclusion of bad dependent nodes under checked call summaries. | Complete build and dependency rows. Implicit flows and timing channels need other observations. |
 | `always`, `before`, `concurrent`, `eventually`, `conserves` | Reachable counters, enabled steps, progress and preservation in `Sys`. Progress assumes the stated fairness, birth and teardown conditions. | A simulation of actual events by the projected counter transitions. `Sys` and `Exec` describe different observations. |
@@ -3241,6 +3376,48 @@ charges one pass over the edges. For `causes` the charge is the
 edge count times one plus the closure size. An over-budget check or
 a delivery outside the permitted effects leaves the slice theorem
 intact and records the missing execution theorem in `runs_skipped`.
+
+With `--lean-derive`, a `depends` declaration also admits a direct
+execution check. Starting with every function assigned to the locus,
+the compiler closes a set of functions backwards over calls and bus
+edges. This includes carried calls and helpers with no declaring locus.
+The kernel checks the roots, all incoming edges and all relevant
+subscriptions on the lower tables. A literal adapter needs a declared
+pattern matching its wire. The result, `Execution.Ingress`, covers
+each concrete subject in the call and delivery ancestry of a visible
+frame on the locus. Supervision starts a separate chain. The additional
+check can fail even if the structural upstream slice passed. It charges
+the number of edge, membership, subscription and binding rows times
+the combined size of the closure and declaration (at least one),
+plus the product of binding, declaration and pattern counts.
+
+For either `no_silent_loss` form, `Execution.Delivery` checks the claim
+on the complete route table and verifies that topic identifiers select
+unique rows. For a group the route set must be nonempty. The kernel
+derives the absence of three permissions for each claimed route. A
+matching message cannot be swallowed, its sender has no discard
+permission at a send site on that subject, and no matching subscriber
+can shed it. The overlap proof uses the concrete subject, including
+wildcard matches. This check charges the topic count times the sum of
+the topic, route, send and subscription counts.
+
+`Execution.Journal` annotates an arbitrary finite execution of `Trans`
+from the initial configuration. It counts copies separately by frame
+and concrete wire subject. A delivery leaves the copy pending. A drop
+removes one copy. The runtime must faithfully attribute copies to the
+observed route and label each removal with any actual completion or
+reported failure. `Journal.honors` permits a removal without such a
+report only under one of the declared loss permissions. Under this
+contract, the number posted equals the number still pending plus
+completed and failed removals. An unreported drop can be a valid
+`Trans` step and violate the contract. The equality implies neither
+eventual delivery nor successful receipt by each subscriber. It says
+nothing about attempts before enqueueing. The execution row records
+`loss_permissions`, `balance` and `requires` separately.
+
+For all three declarations, the execution theorem is `c_<ordinal>_runs`.
+An over-budget check goes in `derivation.runs_skipped` without removing
+the underlying structural law.
 
 The separate term statements described above have their own domains.
 Return, state and history proofs quantify over the projected functions,
@@ -3510,9 +3687,17 @@ fixture across a list of target CPUs.
   depends on retained, trustworthy names. Public entry resolution uses
   the export section. It checks the presence and type of `_hale_start`
   and assumes successful initialization. The accepted public body has
-  optimized away the unused arena access. A command wrapper must forward
-  every argument in order to a matching implementation. Its per-call
-  initializer is checked over a finite tree of void calls, blocks,
+  optimized away the unused arena access. A direct word call resolves
+  the defined function index and signature, pops the actual arguments
+  in Wasm order, and starts a fresh frame. The callee receives up to
+  32 words, optionally preceded by the original parent arena. Its one
+  word result goes back on the saved caller stack. Local moves preserve
+  the distinction between words, comparisons and arena handles. Each
+  frame admits up to 64 extra locals in at most 64 groups. The whole
+  straight-line path has a 4096-instruction decoding limit including
+  nested calls and returns. Progress assumes sufficient engine call
+  stack for those activations. The public wrapper's optional leading void
+  initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
 * `Word.lean` defines a common expression semantics. Lean reduces the
@@ -3773,10 +3958,10 @@ sequence needs a checked interpretation before it can pass.
   reference, respects real time and leaves disjoint bytes unchanged.
   Exclusive access and the serial runtime contract remain assumptions.
 * A private value entry with a counted loop can lower to arithmetic
-  around a subregion. On Wasm32 the decoder matches the calls to
-  `lotus_arena_create_subregion` and `lotus_arena_destroy` at the start
-  of the body, checks their target identities and the transfer of the
-  child handle, and interprets the rest of the body. `scope_F` composes
+  around a subregion. On Wasm32 the interpreter resolves the names and
+  signatures of `lotus_arena_create_subregion` and `lotus_arena_destroy`.
+  It follows the parent and child through locals and the operand stack,
+  requiring one creation from the parent and one release of that child. `scope_F` composes
   evaluation with a fresh child and its matching release. It restores
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
