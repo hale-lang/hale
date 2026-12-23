@@ -486,6 +486,7 @@ fn tuples(
 }
 
 mod chain;
+pub mod modular;
 mod measure;
 mod prefix;
 pub(super) mod rewrite;
@@ -498,6 +499,9 @@ pub(super) fn discover(
 ) -> Checked<Derivation> {
     if let Some(proof) = chain::precompose(ir, target, spec, dependencies) {
         return Ok(proof);
+    }
+    if let Some(proof) = modular::discover(ir, target, spec) {
+        return Ok(Derivation::Modular(proof));
     }
     if let Some(summary) = measure::discover(ir, target, spec) {
         return Ok(Derivation::Measure(summary));

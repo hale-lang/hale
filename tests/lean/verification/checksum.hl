@@ -1,0 +1,50 @@
+import "./deflate" as wire { Octets, Item, put, digest, adler, stamped, original };
+
+// This is the seeded call in compress. The checks on readback use the
+// same two update helpers. Their agreement alone cannot fix the modulus.
+fn trailerValue(xs: Octets) -> Int { return adler(xs, 1, 0); }
+
+// Independent suffix observations. Each octet at index i contributes
+// once to the low word and n - i times to the high word (i starts at 0).
+fn lengthResidue(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(x, t) -> (1 + lengthResidue(t)) % 65521,
+    };
+}
+fn octetSum(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(x, t) -> ((x & 255) + octetSum(t)) % 65521,
+    };
+}
+fn weightedSum(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(x, t) -> (weightedSum(t) + (1 + lengthResidue(t)) * (x & 255)) % 65521,
+    };
+}
+fn combined(xs: Octets, a: Int, b: Int) -> Int {
+    return digest((a + octetSum(xs)) % 65521,
+        (b + a * lengthResidue(xs) + weightedSum(xs)) % 65521);
+}
+fn weightedTrailer(xs: Octets) -> Int { return combined(xs, 1, 0); }
+
+fn halves(a: Int, b: Int) -> Int { return (a & 65535) | ((b & 65535) << 16); }
+
+group checksums = { trailerValue };
+group layouts = { digest };
+group readbacks = { stamped };
+claims {
+    residue: require refines(all checksums, weightedTrailer);
+    packing: require refines(all layouts, halves);
+    agreement: require refines(all readbacks, original);
+}
+
+fn main() {
+    let end = Octets { };
+    let data = put(255, put(0, put(2, end)));
+    std::test::assert(trailerValue(end) == 1, "empty");
+    std::test::assert(trailerValue(data) == 50462978, "three octets");
+    std::test::assert(weightedTrailer(data) == trailerValue(data), "weighted sum");
+}

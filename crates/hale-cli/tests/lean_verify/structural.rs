@@ -1,4 +1,6 @@
 //! Structural induction, including an accumulator unrelated to code generation.
+#[path = "structural/modular.rs"]
+mod modular;
 #[path = "structural/choice.rs"]
 mod choice;
 #[path = "structural/composed.rs"]
