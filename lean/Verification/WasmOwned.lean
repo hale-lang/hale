@@ -116,4 +116,23 @@ theorem owned {regs : List Nat} {t : Tree} {f : List W → List W}
   intro e m0 n cfg r heap l run
   exact proof e m0 n (l.separated ok) (l.calls run)
 
+/-- The method can also be entered directly on an owned child. The
+    link identifies that receiver and the allocation map still covers
+    the parent's other words and all four bytes of every link. -/
+def OwnedUnder (field : Int) (scope : List Cell) (regs : List Nat)
+    (t : Tree) (f : List W → List W) : Prop :=
+  ∀ (e : Env) (parent : W) (m0 m' : Mem) (cfg : Config) (r : Arena) (heap : HaleCore.Ownership.Bytes),
+    e.reg 0 = m0.pointer .four (parent + BitVec.ofInt 64 field) →
+    Mapped cfg r heap parent m0 scope →
+    Replay (CallsOutside r heap scope) m0 (t.run 128 e 0 fun _ => 8).1 m' →
+    (t.run 128 e 0 fun _ => 8).2 = .ret ∧
+    state .four parent m0 m' scope =
+      f (state .four parent m0 m0 scope ++ regs.map e.reg)
+
+theorem ownedUnder {field : Int} {regs : List Nat} {t : Tree} {f : List W → List W}
+    (proof : RealizesUnder .four field scope 0 128 regs t f) (ok : clear scope) :
+    OwnedUnder field scope regs t f := by
+  intro e parent m0 n cfg r heap child l run
+  exact proof e parent m0 n child (l.separated ok) (l.calls run)
+
 end HaleWasm.Trace
