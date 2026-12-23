@@ -3230,7 +3230,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
-    let mut has_refinement = method_programs;
+    let signed_wasm = opts.artifact.is_some()
+        && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+        && matches!(
+            model.analyses.proof_bodies.command.as_ref().map(|c| &c.output),
+            Some(hale_model::proof::Print::Signed(_))
+        );
+    let mut has_refinement = method_programs || signed_wasm;
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
     for row in &law_rows {
@@ -3789,8 +3795,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         }
         pr.push('\n');
-    } else if method_programs {
-        // A standalone method has a typed frame, but no history claim.
+    } else if method_programs || signed_wasm {
+        // Standalone method frames and signed Wasm output can use
+        // the shared observations without a separate history claim.
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         pr.push('\n');

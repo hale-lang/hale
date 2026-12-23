@@ -3546,6 +3546,15 @@ independent entry claims.
 and assumptions. `command_checked` equates two observations for one
 invocation on a fresh process or instance with no external inputs.
 
+For a signed Wasm command, `artifact.command.prints` separately inventories
+`command_prints`. It derives `HaleIR.PrintsWord` for that closed invocation
+from the linked result and the word selected by the source projection.
+The target observation requires a signed word in range and status zero.
+A missing result or a text result has no successful status. The host
+must render that signed argument in decimal with a trailing newline and
+no other output. Relating the word to a separate specification for a
+particular input still needs a proof of that relation.
+
 * The source computation produces the word passed to signed decimal
   printing, the private field values in projection order at that point, the
   number of completed method calls and the normal exit code.
