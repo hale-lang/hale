@@ -3268,6 +3268,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut positions = false;
     let mut restarts = Vec::new();
     let mut keyed = false;
+    let mut measured = false;
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
@@ -3310,6 +3311,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
                     for (member, ev) in evidence.iter().enumerate() {
+                        measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
@@ -3365,7 +3367,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 }
                 Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
                     keyed = true;
-                    restarts.push(replay::keyed_restart(row.ordinal));
+                    let key = q.topics.first().and_then(|t| t.topic)
+                        .and_then(|t| model.analyses.proof_bodies.meanings.topic_key(t))
+                        .ok_or("missing recovery key domain")?;
+                    restarts.push(replay::keyed_restart(row.ordinal, &key.ty));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -3916,8 +3921,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
+        if measured {
+            pr.push_str(include_str!("../../../../../lean/Verification/Quantity.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/Measured.lean"));
+        }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedRecords.lean"));
         }
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));

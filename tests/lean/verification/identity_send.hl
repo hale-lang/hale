@@ -1,0 +1,36 @@
+type RequestId = distinct Int;
+type Lane = distinct Int;
+type Record { alternate: RequestId; lane: Lane; serial: RequestId; region: Int; }
+
+topic Records {
+    payload: Record;
+    keyed_by serial;
+    on_unmatched: fallback;
+}
+
+locus Sender {
+    bus { publish Records; }
+    fn send(key: RequestId, other: RequestId, route: Lane) {
+        Records <- Record { serial: key, region: 7, lane: route, alternate: other };
+    }
+}
+
+locus Sink {
+    bus { subscribe Records as receive_record where key == _; }
+    fn receive_record(msg: Record) {
+        println(Int(msg.serial));
+        println(Int(msg.alternate));
+        println(Int(msg.lane));
+        println(msg.region);
+    }
+}
+
+main locus Start {
+    params {
+        sink: Sink = Sink { };
+        sender: Sender = Sender { };
+    }
+    run() { self.sender.send(RequestId(11), RequestId(13), Lane(5)); }
+    claims { routed: require no_silent_loss(topic Records); }
+}
+fn main() { Start { }; }
