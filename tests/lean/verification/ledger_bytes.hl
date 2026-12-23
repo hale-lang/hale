@@ -18,7 +18,7 @@ fn bound(s: Ledger, n: Int) -> Ledger {
         Code::Closed(c) -> Ledger { item: Code::Closed(c) },
         Code::Insufficient -> Ledger { item: Code::Insufficient },
         Code::Append(r, x) -> if n == 0 { Ledger { item: Code::Insufficient } }
-            else { Ledger { item: Code::Append(bound(r, n - 1), x) } },
+        else { Ledger { item: Code::Append(bound(r, n - 1), x) } },
     };
 }
 fn intended(t: Tape, key: Int, n: Int) -> Ledger {
@@ -30,7 +30,7 @@ fn direct(t: Tape, key: Int, n: Int) -> Ledger {
         Pulse::Stop(c) -> Ledger { item: Code::Closed(c) },
         Pulse::Skip(r) -> direct(r, key, n),
         Pulse::Signal(x, r) -> if n == 0 { Ledger { item: Code::Insufficient } }
-            else { Ledger { item: Code::Append(direct(r, key, n - 1), (x ^ key) & 255) } },
+        else { Ledger { item: Code::Append(direct(r, key, n - 1), (x ^ key) & 255) } },
     };
 }
 
