@@ -286,8 +286,8 @@ fn visit(
     if active.len() >= 64 {
         return Err(Missing("structural dependency depth exceeds 64".into()));
     }
-    if active.len() + order.len() >= 128 {
-        return Err(Missing("structural dependency count exceeds 128".into()));
+    if active.len() + order.len() >= 192 {
+        return Err(Missing("structural dependency count exceeds 192".into()));
     }
     active.insert(f);
     let decl = &ir.functions[f];

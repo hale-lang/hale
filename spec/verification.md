@@ -2134,7 +2134,7 @@ obligations.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Discovery visits at most 128 distinct definitions per comparison
+Discovery visits at most 192 distinct definitions per comparison
 and at most 64 active dependencies along one path. Reusing a callee
 does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
 for a parser, dictionary builder and bounded decoder checked together.

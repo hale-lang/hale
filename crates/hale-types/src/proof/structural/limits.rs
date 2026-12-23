@@ -33,10 +33,10 @@ fn distinct_dependencies_include_active_ancestors_and_count_shared_callees_once(
                 .collect()
         })
     };
-    assert_eq!(tree(128), Ok(128));
+    assert_eq!(tree(192), Ok(192));
     assert_eq!(
-        tree(129),
-        Err("structural dependency count exceeds 128".into())
+        tree(193),
+        Err("structural dependency count exceeds 192".into())
     );
 }
 
