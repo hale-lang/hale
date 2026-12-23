@@ -3,13 +3,95 @@
 //! the initial lookup. No other guard, publication or mutation escapes.
 use super::Sites;
 use crate::typed_bodies::{AccessKind, CalleeRef, TypedBodies, ViewTypes};
-use hale_model::proof::{DeliveryWord, KeyedLedger, Membership};
+use hale_model::proof::meaning::{Carrier, Kind, Meaning, Meanings};
+use hale_model::proof::{DeliveryWord, Goal, KeyedLedger, Membership};
+use hale_model::{KeyDomain, KeyValue};
 use hale_syntax::ast::*;
 use std::collections::BTreeMap;
 
 type Record = BTreeMap<String, DeliveryWord>;
 
+/// A publication of a bare integer cannot witness a nominal identity,
+/// even when the observed bits coincide. The canonical name is resolved
+/// once, before consulting either the route or the representation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::proof) enum Domain<'a> {
+    Int,
+    Identity(&'a str),
+}
+
+impl<'a> Domain<'a> {
+    fn resolve(meanings: &Meanings, ty: &'a Meaning) -> Option<Self> {
+        match ty {
+            Meaning::Integer(Carrier::INT) => Some(Self::Int),
+            Meaning::Scalar(name) => {
+                let s = meanings.scalar(ty)?;
+                (s.declaration == *name
+                    && s.identity.as_ref() == Some(name)
+                    && s.kind == Kind::Identity
+                    && s.carrier == Carrier::INT
+                    && s.range.is_none())
+                .then_some(Self::Identity(name))
+            }
+            _ => None,
+        }
+    }
+
+    fn identity(self) -> Option<&'a str> {
+        match self {
+            Self::Int => None,
+            Self::Identity(name) => Some(name),
+        }
+    }
+
+    fn name(self) -> &'a str {
+        self.identity().unwrap_or("Int")
+    }
+
+    pub(super) fn accepts(self, domain: Option<&KeyDomain>) -> bool {
+        match domain {
+            Some(KeyDomain::AnyOfType(t)) => t == self.name(),
+            Some(KeyDomain::Exact(values)) if self == Self::Int => {
+                !values.is_empty() && values.iter().all(|v| matches!(v, KeyValue::Int(_)))
+            }
+            Some(KeyDomain::IntRange { min, max }) => self == Self::Int && min <= max,
+            _ => false,
+        }
+    }
+
+    pub(super) fn index_matches(self, meanings: &Meanings, rule: &KeyedLedger) -> bool {
+        rule.identity.as_deref() == self.identity()
+            && meanings
+                .records
+                .get(&rule.cell)
+                .and_then(|fields| fields.get(&rule.index))
+                .and_then(|slot| Domain::resolve(meanings, &slot.ty))
+                == Some(self)
+    }
+}
+
+pub(in crate::proof) fn correlation<'a>(
+    meanings: &'a Meanings,
+    q: &Goal,
+    key: &str,
+    declared: &str,
+) -> Option<Domain<'a>> {
+    let mut resolved = None;
+    for topic in &q.topics {
+        let field = meanings.topic_key(topic.topic?)?;
+        let domain = Domain::resolve(meanings, &field.ty)?;
+        if field.name != key
+            || domain.name() != declared
+            || resolved.replace(domain).is_some_and(|x| x != domain)
+        {
+            return None;
+        }
+    }
+    resolved
+}
+
 struct Handler<'a> {
+    meanings: &'a Meanings,
     sites: &'a Sites<'a>,
     types: &'a ViewTypes,
     param: &'a str,
@@ -33,17 +115,22 @@ fn named<'a>(sites: &'a Sites<'_>, ty: &'a TypeExpr) -> Option<&'a str> {
     sites.resolve(path)
 }
 
-fn fields<'a>(sites: &'a Sites<'_>, name: &str) -> Option<&'a [StructField]> {
+fn fields<'a>(sites: &'a Sites<'_>, meanings: &Meanings, name: &str) -> Option<&'a [StructField]> {
     let [decl] = sites.types.get(name)?.as_slice() else {
         return None;
     };
     let TypeDeclBody::Struct(fields) = &decl.body else {
         return None;
     };
+    let slots = meanings.records.get(name)?;
     if !decl.generics.is_empty()
-        || !fields
-            .iter()
-            .all(|f| matches!(f.ty, TypeExpr::Primitive(PrimType::Int, _)))
+        || slots.len() != fields.len()
+        || !fields.iter().all(|f| {
+            slots
+                .get(&f.name.name)
+                .and_then(|slot| Domain::resolve(meanings, &slot.ty))
+                .is_some()
+        })
     {
         return None;
     }
@@ -55,6 +142,7 @@ pub(in crate::proof) fn project(
     sites: &Sites<'_>,
     typed: &TypedBodies,
     publications: &[(hale_model::ProvenanceId, hale_syntax::Span)],
+    meanings: &Meanings,
 ) -> Option<(String, KeyedLedger)> {
     if l.export
         || l.form.is_some()
@@ -125,7 +213,13 @@ pub(in crate::proof) fn project(
                 let [cell] = c.slots.as_slice() else {
                     return None;
                 };
-                index = Some(cell.indexed_by.as_ref()?.name.as_str());
+                if cell.kind != CapacitySlotKind::Pool || cell.as_parent_for.is_some() {
+                    return None;
+                }
+                index = Some((
+                    named(sites, &cell.elem_ty)?,
+                    cell.indexed_by.as_ref()?.name.as_str(),
+                ));
             }
             LocusMember::Lifecycle(lc)
                 if lc.synthesized && lc.body.stmts.is_empty() && lc.body.tail.is_none() => {}
@@ -153,7 +247,10 @@ pub(in crate::proof) fn project(
         return None;
     }
     let payload = named(sites, &arg.ty)?;
-    fields(sites, payload)?;
+    fields(sites, meanings, payload)?;
+    let (cell, index) = index?;
+    fields(sites, meanings, cell)?;
+    let domain = Domain::resolve(meanings, &meanings.records.get(cell)?.get(index)?.ty)?;
     let first = f.body.stmts.first()?;
     let expr = match first {
         Stmt::If(test) => &test.cond,
@@ -166,6 +263,7 @@ pub(in crate::proof) fn project(
         .flatten()
         .find(|t| t.has_expr(expr))?;
     let h = Handler {
+        meanings,
         sites,
         types,
         param: &arg.name.name,
@@ -173,7 +271,7 @@ pub(in crate::proof) fn project(
         slot: &p.name.name,
         collection,
         storage,
-        index: index?,
+        index,
     };
     let mut hit = Path::default();
     let mut miss = Path::default();
@@ -196,6 +294,8 @@ pub(in crate::proof) fn project(
             publication,
             slot: h.slot.into(),
             collection: collection.into(),
+            cell: cell.into(),
+            identity: domain.identity().map(String::from),
             storage,
             index: h.index.into(),
             guard: miss.guard?,
@@ -229,7 +329,7 @@ impl Handler<'_> {
     fn record(&self, e: &Expr, state: &Path) -> Option<Record> {
         match e {
             Expr::Ident(x) if x.name == self.param => Some(
-                fields(self.sites, self.payload)?
+                fields(self.sites, self.meanings, self.payload)?
                     .iter()
                     .map(|f| {
                         (
@@ -240,7 +340,7 @@ impl Handler<'_> {
                     .collect(),
             ),
             Expr::Struct { path, inits, .. } => {
-                let fs = fields(self.sites, self.sites.resolve(path)?)?;
+                let fs = fields(self.sites, self.meanings, self.sites.resolve(path)?)?;
                 // Implicit defaults may execute arbitrary code.
                 if fs.len() != inits.len() {
                     return None;

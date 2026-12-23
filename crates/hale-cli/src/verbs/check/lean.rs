@@ -3286,7 +3286,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 }
                 Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
                     keyed = true;
-                    restarts.push(replay::keyed_restart(row.ordinal));
+                    let key = q.topics.first().and_then(|t| t.topic)
+                        .and_then(|t| model.analyses.proof_bodies.meanings.topic_key(t))
+                        .ok_or("missing recovery key domain")?;
+                    restarts.push(replay::keyed_restart(row.ordinal, &key.ty));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
