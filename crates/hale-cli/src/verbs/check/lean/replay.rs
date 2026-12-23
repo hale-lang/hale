@@ -230,7 +230,8 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 reference,
                 entries,
             } => {
-                let (goal, proof) = refinement::statement(*group, *inputs, *reference, entries);
+                let (goal, proof) =
+                    refinement::statement(definitions, ordinal, *group, *inputs, *reference, entries);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

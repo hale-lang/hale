@@ -1116,13 +1116,21 @@ impl Emitter {
                     let pl = self.emit_derivation(l, a, false, domains, facts)?;
                     let pr = self.emit_derivation(r, b, false, domains, facts)?;
                     let hor = self.fresh("hor");
-                    Ok(format!("(fun {hor} => Or.elim {hor} {pl} {pr})"))
+                    Ok(format!(
+                        "(fun {hor} => Or.elim {hor} ({pl} : ¬ {}) ({pr} : ¬ {}))",
+                        render_cond(a),
+                        render_cond(b)
+                    ))
                 }
                 (Condition::Implies(a, b), false) => {
                     let pl = self.emit_derivation(l, a, true, domains, facts)?;
                     let pr = self.emit_derivation(r, b, false, domains, facts)?;
                     let himp = self.fresh("himp");
-                    Ok(format!("(fun {himp} => ({pr}) ({himp} {pl}))"))
+                    Ok(format!(
+                        "(fun {himp} => ({pr} : ¬ {}) ({himp} ({pl} : {})))",
+                        render_cond(b),
+                        render_cond(a)
+                    ))
                 }
                 _ => Err(ReplayError::Message("invalid Both".into())),
             },
@@ -1140,10 +1148,10 @@ impl Emitter {
                     let hand = self.fresh("hand");
                     if *left {
                         let p = self.emit_derivation(proof, a, false, domains, facts)?;
-                        Ok(format!("(fun {hand} => ({p}) {hand}.1)"))
+                        Ok(format!("(fun {hand} => ({p} : ¬ {}) {hand}.1)", render_cond(a)))
                     } else {
                         let p = self.emit_derivation(proof, b, false, domains, facts)?;
-                        Ok(format!("(fun {hand} => ({p}) {hand}.2)"))
+                        Ok(format!("(fun {hand} => ({p} : ¬ {}) {hand}.2)", render_cond(b)))
                     }
                 }
                 _ => Err(ReplayError::Message("invalid Either".into())),
@@ -1154,7 +1162,10 @@ impl Emitter {
                 };
                 let na = self.emit_derivation(refute_a, a, false, domains, facts)?;
                 let ha = self.fresh("ha");
-                Ok(format!("(fun {ha} => False.elim (({na}) {ha}))"))
+                Ok(format!(
+                    "(fun {ha} => False.elim (({na} : ¬ {}) {ha}))",
+                    render_cond(a)
+                ))
             }
             Derivation::Implies { body, .. } => {
                 let Condition::Implies(a, b) = goal else {

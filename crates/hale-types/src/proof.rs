@@ -599,7 +599,11 @@ pub enum Evidence<'a> {
         group: GroupId,
         inputs: usize,
         reference: (hale_model::FunctionId, &'a Term),
-        entries: Vec<(hale_model::FunctionId, &'a Term)>,
+        entries: Vec<(
+            hale_model::FunctionId,
+            &'a Term,
+            Option<hale_model::proof::algebra::Proof>,
+        )>,
     },
     Linear {
         update: &'a Term,
@@ -801,11 +805,11 @@ pub fn evaluate_with_search<'a>(
                         return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                     }
                     equivalence(name, inputs, actual, expected.clone())?;
-                    entries.push((f, actual));
+                    entries.push((f, actual, None));
                 }
                 // The group table in the package is in FunctionId order.
-                entries.sort_by_key(|(f, _)| f.index());
-                entries.dedup_by_key(|(f, _)| f.index());
+                entries.sort_by_key(|(f, ..)| f.index());
+                entries.dedup_by_key(|(f, ..)| f.index());
                 Ok(Evidence::Refinement {
                     group: q.groups[0].group.expect("resolved before evaluation"),
                     inputs,
@@ -824,6 +828,7 @@ pub fn evaluate_with_search<'a>(
                     return Err(e);
                 }
                 Err(fast_err) => {
+                    let mut entries = Vec::with_capacity(xs.len());
                     for member in xs {
                         let (name, b) = free(m, *member)?;
                         if b.inputs.len() != reference.inputs.len() {
@@ -837,15 +842,57 @@ pub fn evaluate_with_search<'a>(
                         let EntityRef::Function(fid) = *member else {
                             unreachable!()
                         };
-                        match algebra_equivalence(m, fid, name, b, id, reference) {
-                            Ok(ev) => evidence.push(ev),
+                        let mut proof = match algebra_equivalence_proof(
+                            m, fid, name, b, id, reference,
+                        ) {
+                            Ok(p) => p,
                             Err(Missing(why)) if b.term.is_ok() && reference.term.is_ok() => {
                                 let _ = why;
                                 return Err(fast_err);
                             }
                             Err(e) => return Err(e),
+                        };
+                        // `HaleIR.Refines` asserts unconstrained agreement over all `Inputs n`.
+                        // When a signature carries enforced `Kind::Range` refinements, verify
+                        // unconstrained word equality as well before emitting `HaleIR.checked`.
+                        if proof.domains.iter().any(|d| d.range.is_some()) {
+                            let mut unconstrained = proof.domains.clone();
+                            for d in &mut unconstrained {
+                                d.range = None;
+                            }
+                            let unconstrained_ret = proof.result_domain.clone().map(|mut rd| {
+                                rd.range = None;
+                                rd
+                            });
+                            let Ok(unconstrained_proof) = algebra::prove_typed_with_result(
+                                &unconstrained,
+                                unconstrained_ret,
+                                &proof.goal,
+                                hale_model::proof::algebra::Limits::default(),
+                            ) else {
+                                return Err(fast_err);
+                            };
+                            proof = unconstrained_proof;
                         }
+                        let (Some(actual_term), Some(_)) = (
+                            refinement_term(m, fid, b),
+                            refinement_term(m, id, reference),
+                        ) else {
+                            return Err(fast_err);
+                        };
+                        entries.push((fid, actual_term, Some(proof)));
                     }
+                    let Some(expected_term) = refinement_term(m, id, reference) else {
+                        return Err(fast_err);
+                    };
+                    entries.sort_by_key(|(f, ..)| f.index());
+                    entries.dedup_by_key(|(f, ..)| f.index());
+                    evidence.push(Evidence::Refinement {
+                        group: q.groups[0].group.expect("resolved before evaluation"),
+                        inputs: reference.inputs.len(),
+                        reference: (id, expected_term),
+                        entries,
+                    });
                 }
             }
         }
@@ -1381,14 +1428,31 @@ fn algebra_contract<'a>(
     algebra_admit(proof)
 }
 
-fn algebra_equivalence<'a>(
+fn refinement_term<'a>(
     m: &'a ApplicationModel,
+    fid: hale_model::FunctionId,
+    b: &'a Body,
+) -> Option<&'a Term> {
+    use hale_model::proof::meaning::Returned;
+    match (m.analyses.proof_bodies.meanings.returns.get(&fid), &b.term) {
+        (Some(Returned::Cast { .. }), _) => None,
+        (Some(Returned::Expression(ret_term)), Ok(body_term)) => {
+            (ret_term == body_term).then_some(ret_term)
+        }
+        (Some(Returned::Expression(ret_term)), Err(_)) => Some(ret_term),
+        (None, Ok(body_term)) => Some(body_term),
+        (None, Err(_)) => None,
+    }
+}
+
+fn algebra_equivalence_proof(
+    m: &ApplicationModel,
     lhs_id: hale_model::FunctionId,
     lhs_name: &str,
-    lhs_body: &'a Body,
+    lhs_body: &Body,
     rhs_id: hale_model::FunctionId,
-    rhs_body: &'a Body,
-) -> Result<Evidence<'a>, Refusal> {
+    rhs_body: &Body,
+) -> Result<hale_model::proof::algebra::Proof, Refusal> {
     let names: Vec<_> = lhs_body.inputs.iter().map(String::as_str).collect();
     let proof = algebra::prove_function_equivalence(
         &m.analyses.proof_bodies.meanings,
@@ -1399,7 +1463,29 @@ fn algebra_equivalence<'a>(
         hale_model::proof::algebra::Limits::default(),
     )
     .map_err(|f| algebra_refusal(lhs_name, &names, f))?;
-    algebra_admit(proof)
+    if !proof
+        .domains
+        .iter()
+        .chain(&proof.result_domain)
+        .all(hale_model::proof::algebra::InputDomain::is_wrapping_i64)
+    {
+        return Err(Missing(
+            "Lean word replay currently requires 64-bit wrapping Carrier::INT domains".into(),
+        ));
+    }
+    Ok(proof)
+}
+
+fn algebra_equivalence<'a>(
+    m: &'a ApplicationModel,
+    lhs_id: hale_model::FunctionId,
+    lhs_name: &str,
+    lhs_body: &'a Body,
+    rhs_id: hale_model::FunctionId,
+    rhs_body: &'a Body,
+) -> Result<Evidence<'a>, Refusal> {
+    let proof = algebra_equivalence_proof(m, lhs_id, lhs_name, lhs_body, rhs_id, rhs_body)?;
+    Ok(Evidence::Algebra(Box::new(proof)))
 }
 
 pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {

@@ -30,6 +30,11 @@ pub(in crate::verbs::check::lean) fn uniform_quantity_domain<'a>(
     let dimension = first.dimension.as_deref()?;
     let unit = first.unit.as_deref()?;
     let scale = first.scale.as_ref()?;
+    let is_pos_nat =
+        |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.bytes().any(|b| b != b'0');
+    if !is_pos_nat(&scale.numerator) || !is_pos_nat(&scale.denominator) {
+        return None;
+    }
     for d in iter {
         if d.kind != Some(Kind::Quantity)
             || d.meaning != first.meaning

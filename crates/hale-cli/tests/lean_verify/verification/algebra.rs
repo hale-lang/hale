@@ -73,7 +73,7 @@ fn ordinary_hale_examples_prove_replay_audit_and_execute_under_lean_derive() {
         (
             "spatial_telemetry.hl",
             5usize,
-            "790mm\n790mm\n4225\n4225\n60\n400",
+            "790mm\n790mm\n4225\n4225\n4225\n60\n400",
         ),
     ] {
         let dir = fixture(fixture_name, &format!("algebra-{}", fixture_name.trim_end_matches(".hl")));
@@ -113,6 +113,12 @@ fn ordinary_hale_examples_prove_replay_audit_and_execute_under_lean_derive() {
             assert!(
                 pr.contains("((0 : Int) ≤ x0.toInt)") && pr.contains("(x0.toInt ≤ (10000 : Int))"),
                 "expected BasisPoints enforced range bounds in escrow_settlement Proofs.lean"
+            );
+        }
+        if fixture_name == "spatial_telemetry.hl" {
+            assert!(
+                pr.contains("@HaleIR.Refines 4 model") && pr.contains("HaleIR.checked"),
+                "expected HaleIR.Refines group coverage check in spatial_telemetry Proofs.lean"
             );
         }
         // Verify every `theorem c_<n>` line recorded in MANIFEST.json matches Proofs.lean!

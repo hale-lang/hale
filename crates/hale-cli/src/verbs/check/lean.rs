@@ -3271,6 +3271,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             algebraic = true;
                             measured |= replay::quantity::uniform_quantity_domain(&ap.domains, ap.result_domain.as_ref()).is_some();
                         }
+                        if let hale_types::proof::Evidence::Refinement { entries, .. } = ev {
+                            algebraic |= entries.iter().any(|(_, _, p)| p.is_some());
+                        }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));

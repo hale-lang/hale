@@ -53,7 +53,7 @@ pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal
         let reference_code = word(reference.1);
         let members = entries
             .iter()
-            .map(|(id, t)| format!("⟨{}, {}⟩", id.index(), word(t)))
+            .map(|(id, t, _)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
         let proof = format!("

@@ -15,8 +15,20 @@ fn cartesian_energy(dx: Int, dy: Int) -> Int {
 }
 
 fn rotated_energy(dx: Int, dy: Int, c: Int, s: Int) -> Int {
+    if (3 * dx) == ((3 * dx) + 1) {
+        return 0;
+    }
     let rx = (c * dx) - (s * dy);
     let ry = (s * dx) + (c * dy);
+    return (rx * rx) + (ry * ry);
+}
+
+fn mirrored_rotated_energy(dx: Int, dy: Int, c: Int, s: Int) -> Int {
+    if s > 0 && (s - 1) > s {
+        return 0;
+    }
+    let rx = (c * dx) + (s * dy);
+    let ry = (c * dy) - (s * dx);
     return (rx * rx) + (ry * ry);
 }
 
@@ -46,15 +58,14 @@ fn sweep_offset(start: Int, ticks: Int, stride: Int) -> Int {
 group segmented_hops = { segmented_hop };
 group direct_hops = { direct_hop };
 group cartesian_norms = { cartesian_energy };
-group rotated_norms = { rotated_energy };
-group scaled_norms = { scaled_energy };
+group rotated_norms = { rotated_energy, mirrored_rotated_energy };
 group deadband_filters = { deadband_filter };
 group sweep_accumulators = { sweep_offset };
 
 main locus TelemetryNode {
     claims {
         telescoping_hops: require equivalent(segmented_hops, direct_hops);
-        rotation_isometry: require equivalent(rotated_norms, scaled_norms);
+        rotation_isometry: require refines(all rotated_norms, scaled_energy);
         bounded_distance_nonneg: require ensures(
             all cartesian_norms,
             implies(
@@ -87,6 +98,7 @@ main locus TelemetryNode {
         println(segmented_hop(a, b, c));
         println(direct_hop(a, b, c));
         println(rotated_energy(3, 4, 5, 12));
+        println(mirrored_rotated_energy(3, 4, 5, 12));
         println(scaled_energy(3, 4, 5, 12));
         println(deadband_filter(85, 10, 60));
         println(sweep_offset(100, 12, 25));
