@@ -179,6 +179,74 @@ fn a_failed_check_prevents_printing_even_when_refinement_holds() {
 }
 
 #[test]
+fn a_recursive_reference_in_its_own_group_preserves_the_actual_print() {
+    let dir = scratch("structural-reflexive");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl"))
+        .unwrap()
+        .replace("{ compiled };", "{ compiled, interpret };\ngroup self_check = { interpret };")
+        .replace("translation: require refines(all machines, interpret);",
+            "translation: require refines(all machines, interpret);\n    identical: require refines(all self_check, interpret);")
+        .replace("println(compiled(t));", "println(interpret(t));");
+    let program = project(&dir, &source);
+    let member = program.symbols["compiled"];
+    let reference = program.symbols["interpret"];
+    let entry = program.command.unwrap();
+    assert_eq!(entry.printed, entry.equalities[0].1);
+    assert!(matches!(entry.printed, Value::Apply(i, _) if i == reference));
+
+    let proof = replay(&dir, &source, "some 17");
+    assert_eq!(super::comparisons_generalizing(&proof, "x1 x2"), 1);
+    for i in [member, reference] {
+        assert!(proof.contains(&format!("theorem c_0_print_{i}_as_{reference} ")));
+    }
+    // Both calls return 17. The signed request must retain the callee
+    // selected at the actual print, independently of that equality.
+    let command = proof
+        .lines()
+        .find(|line| line.starts_with("def command :"))
+        .unwrap();
+    let (_, signed) = command.rsplit_once("(.signed ").unwrap();
+    assert!(signed.contains(&format!("(.call (.r{reference} ")));
+    assert!(!signed.contains(&format!("(.call (.r{member} ")));
+    if let Some(lake) = lake() {
+        // Redirect only the final request in the proposed code. Reusing
+        // the genuine proof must fail at that call even with equal results.
+        let body = command.split_once(" := ").unwrap().1;
+        let target = signed.replace(&format!("(.r{reference} "), &format!("(.r{member} "));
+        let altered = body.replace(signed, &target);
+        assert_ne!(altered, body);
+        let step = proof
+            .lines()
+            .find(|line| line.starts_with("  exact (Command.step "))
+            .unwrap();
+        fs::write(dir.join("Redirected.lean"), format!(
+            "import Proofs\nopen HaleIR.Equations0 HaleIR.Structural\nset_option maxRecDepth 4096\nexample : Command.Projects source {altered} commandResult := by\n  unfold commandResult\n{step}\n"
+        )).unwrap();
+        let result = Command::new(lake)
+            .args(["env", "lean", "../Redirected.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            !result.status.success()
+                && log.contains("Runs source")
+                && log.contains(&format!("Request.r{reference} "))
+                && log.contains(&format!("Request.r{member} ")),
+            "{log}"
+        );
+    }
+
+    // A reflexive sibling cannot certify a changed machine. The
+    // separate reference-only claim remains available.
+    let bad = source.replace("peek(pop(s)) - peek(s)", "peek(s) - peek(pop(s))");
+    assert_ne!(source, bad);
+    let log = super::refuse(&dir, &bad, "violated", &[1]);
+    assert!(log.contains("Num(") && log.contains("returns"), "{log}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn only_equations_covering_the_entry_can_replay_a_distinct_fold() {
     let dir = scratch("structural-fold-command");
     let source =

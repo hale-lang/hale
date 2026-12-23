@@ -2154,6 +2154,9 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+A reference can also be a member. A hypothesis that leaves a reduced
+child unchanged stops rewriting there. Every other member still needs
+its own proof against that reference.
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares
