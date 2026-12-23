@@ -601,6 +601,13 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
+For a signed Wasm command, `command_prints` gives the printed line
+and normal exit in the shared `HaleIR.PrintsWord` relation. The host
+must format the signed argument in decimal, append one newline and
+produce no additional output. The claim covers this invocation of
+`main`. Relating its output to an independent reference function
+requires a separate proof for the selected input.
+
 On Wasm the host passes two zeros to the exported command. Lean tracks
 each argument separately through the wrapper, including local spills.
 It checks that the wrapper forwards both arguments in order and returns
