@@ -135,6 +135,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("sampling").is_some() {
+        for row in rows(m, "sampling")? {
+            let id = ordinal(row)?;
+            let slot = row["slot"].as_u64().ok_or("missing accumulator slot")?;
+            let inputs = row["inputs"].as_u64().ok_or("missing input count")?;
+            let name = theorem(row, "theorem")?;
+            if slot >= inputs || name != format!("c_{id}_sampling_{slot}")
+                || !claims.get(&id).is_some_and(|c| c["model"].is_string())
+                || !roots.insert(name)
+            {
+                return Err(format!("invalid sampling proof for claim {id}"));
+            }
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {
@@ -467,7 +481,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "idempotency":m["idempotency"],"inferred_repetition":m["inferred_repetition"],
+        "idempotency":m["idempotency"],"sampling":m["sampling"],"inferred_repetition":m["inferred_repetition"],
         "method_projections":m["method_projections"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
@@ -654,6 +668,29 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampling_inventory_records_each_slot_once_under_a_proved_claim() {
+        let mut m = json!({
+            "theorems": [{"ordinal":3, "name":"add", "theorem":"c_3"}],
+            "not_emitted": [{"ordinal":0, "name":"open", "verdict":"uncertified"}],
+            "sampling": [{"ordinal":3, "inputs":2, "slot":1, "theorem":"c_3_sampling_1"}]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["c_3", "c_3_sampling_1"]));
+        assert_eq!(summary["model_theorems"], 1);
+        assert_eq!(summary["sampling"], m["sampling"]);
+        let valid = m["sampling"][0].clone();
+        m["sampling"] = json!([valid, valid]);
+        assert!(inventory(&m).is_err());
+        m["sampling"] = json!([valid]);
+        m["sampling"][0]["inputs"] = json!(1);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["inputs"] = json!(2);
+        m["sampling"][0]["ordinal"] = json!(0);
+        m["sampling"][0]["theorem"] = json!("c_0_sampling_1");
+        assert!(inventory(&m).is_err());
+    }
 
     #[test]
     fn method_proofs_and_refutations_are_roots_but_never_claim_ordinals() {

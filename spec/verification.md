@@ -2043,6 +2043,57 @@ or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
 the whole group.
 
+**Sampled observations of additive refinements.** When
+`--lean-derive` emits the derivation, the compiler also checks scalar
+`refines` references for running totals. A qualifying argument occurs
+once along each result path through addition, the left side of
+subtraction or a conditional with a guard independent of that argument.
+No other operation may use the argument. Discovery proposes a position
+`i`. Lean checks the original reference term with `HaleIR.eval` and
+proves that replacing input `i` by any word `a` adds `a` to the result
+at zero. A failure to find such a position leaves the original refinement
+law unchanged.
+
+For each discovered position, `Proofs.lean` includes
+`c_N_sampling_i` with type `HaleIR.Sampling.Image`. The manifest's
+`sampling` rows record the source ordinal, position and assumptions.
+These additional roots are included in `ingest-lean` coverage without
+increasing the number of claims or the linked count.
+
+* An observation is one complete input vector. The evaluator overwrites
+  the running total at every call. The signal is the signed result of the
+  reference at zero. Folding any group member over any finite batch from
+  any seed yields the seed plus the sum of the signals modulo 2^64.
+* A partition can reorder the batch, preserving multiplicities. When
+  each chunk's final sum from zero fits a signed word, widening the
+  results and combining them exactly recovers the mathematical sum.
+  Intermediate word sums may wrap. Single-element chunks always qualify.
+  The ideal estimate divides by the positive sample count in exact
+  rational arithmetic.
+* Each pixel and channel has a fixed nonempty finite list of observations.
+  The target value is the mean signal over that list, counting repeats.
+  For `n > 0`, the law averages over the full product distribution of
+  independent uniform draws of list positions with replacement. The
+  expected estimate equals the target, the mean squared error equals
+  the population variance divided by `n`, and expected absolute error
+  tends to zero. These statements concern the specified distribution.
+  The compiler does not certify a source of randomness.
+* `HaleIR.Sampling.Close` relates observations of a backend to the
+  implementation estimate. Each pixel and channel must succeed on every
+  supported input batch with absolute error at most a nonnegative
+  tolerance `d`. The partition theorem transfers this to
+  `HaleIR.Sampling.Allowed`, expressed against the reference. Missing or
+  failed observations violate the relation. Mean squared error is at
+  most `2 * (variance / n) + 2 * d²` without any independence assumption
+  on numerical errors. If the tolerance tends to zero, expected
+  absolute error tends to zero too. A fixed positive tolerance gives
+  only the finite error bound.
+
+Source extraction, scene selection, actual sampling, target arithmetic,
+the batch driver, image encoding and the link to the backend remain
+outside this model theorem. The typed expression, the folded calls and
+their observations are checked separately from those obligations.
+
 The structural fragment accepts one inductive argument and an `Int`
 result. A family is a monomorphic record wrapping one nonoptional enum
 field. A variant carries signed words or direct subtrees of that family.
