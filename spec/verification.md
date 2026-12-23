@@ -5547,7 +5547,10 @@ bytes of the allocation log or stack. This supplies a concrete initial
 byte memory. The theorem also applies to every memory agreeing on these
 reads. It replays the stores on a single memory, checks the repository
 fields in declaration order at entry and after each call, and checks
-that the first reply remains readable after the second call. A private
+that the first reply remains readable after the second call. Each
+earlier receipt must still be readable at its own address at the join
+and at exit. The two new receipts extend that list in return order
+even if the transport loses a reply. A private
 increment requires the initial and final journal words. Replay checks
 the intermediate and final fields against the interpreter's heaps.
 

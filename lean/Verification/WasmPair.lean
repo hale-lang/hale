@@ -214,6 +214,59 @@ end HaleWasm.Trace.Dispatch
 namespace HaleWasm.Trace.Dispatch
 open HaleTrace hiding W
 open HaleWord (W)
+
+variable {S E : Type} {l : Layout} {rt : Runtime} {body : Tree} {o : Observer S E}
+    {i : Interval} {env a b : Env} {s u v t : Caller} {p q : W}
+    {r r' : Note} {ds : List Did}
+
+-- Retain the actual words in newest-first order even on a completed
+-- attempt whose notice the transport loses.
+theorem Returned.receipts (h : Returned l rt body o a s u p r) :
+    u.receipts = u.mem.word p :: s.receipts := by
+  unfold Caller.receipts
+  rw [h.retained,List.map_cons]
+  congr 1
+  exact List.map_congr_left fun w mem =>
+    untouched (h.keep.kept mem) (fun _ _ h => h) (h.saved w mem)
+
+theorem Gap.receipts (h : Gap l rt a o u v ds) : v.receipts = u.receipts := by
+  unfold Caller.receipts
+  rw [h.retained]
+  exact List.map_congr_left fun w mem =>
+    untouched (erase h.replay) (fun _ _ e => e.elim) (h.saved w mem)
+
+theorem Executed.receipts (h : Executed l rt body o i env a b s u v t p q r r' ds) :
+    t.receipts = t.mem.word q :: u.mem.word p :: s.receipts := by
+  rw [h.last.receipts,h.gap.receipts,h.first.receipts]
+
+def Arrival.receipts (z : Arrival) : List W :=
+  z.prior.map fun d => BitVec.ofNat 64 d.receipt
+
+-- These are still live allocations. A record of a past reply alone
+-- cannot show that its address still holds the same bytes.
+def Arrival.readable (z final : Arrival) : Bool :=
+  z.prior.all fun d =>
+    let p := BitVec.ofNat 64 d.pointer
+    let w := BitVec.ofNat 64 d.receipt
+    z.load p 8 == some w && final.load p 8 == some w
+
+theorem Arrival.earlier {z final : Arrival} {m : Mem} (ok : z.readable final)
+    (initial : z.agrees m) : (Caller.mk m z.held).receipts = z.receipts := by
+  simp only [Caller.receipts,Arrival.held,Arrival.receipts,List.map_map]
+  apply List.map_congr_left
+  intro d mem
+  have read := List.all_eq_true.mp ok d mem
+  simp only [Bool.and_eq_true,beq_iff_eq] at read
+  have word := initial _ 8 _ (by simp) read.1
+  change _ &&& BitVec.allOnes 64 = _ at word
+  rw [BitVec.and_allOnes] at word
+  exact word
+
+end HaleWasm.Trace.Dispatch
+
+namespace HaleWasm.Trace.Dispatch
+open HaleTrace hiding W
+open HaleWord (W)
 open HaleCore HaleCore.Retry HaleCore.Retry.Lifecycle
 
 -- Check agreement of the independently replayed byte effects with
@@ -235,7 +288,7 @@ def replayPair (b : Bytes) (names : List (List Nat × HaleCommand.Service))
   let i ← xs.find? (selected b t c u)
   let e ← followPair b i z
   let y ← validate i z e l (runtime b) body u c.change
-  guard (confirmed e l z u y)
+  guard (confirmed e l z u y && z.readable e.finish)
   return y
 
 end HaleWasm.Trace.Dispatch
@@ -258,6 +311,7 @@ def Replayed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand
       discover b names t c x source xs = some (cursor,pre,word) ∧
       xs.find? (selected b t c cursor) = some i ∧ followPair b i pre = some e ∧
       confirmed e l pre cursor y = true ∧ pre.agrees pre.image ∧
+      pre.readable e.finish = true ∧
       ∀ {E : Type} (o : Observer S E) (m : Mem) (r r' : Note),
       pre.agrees m → Quiet o (runtime b) →
       (r = .answer (some y.first) ∨ r = .lost) →
@@ -271,6 +325,7 @@ def Replayed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand
         snapshot l e.first m = y.before ∧ snapshot l e.first u.mem = y.installed ∧
         snapshot l e.first z.mem = y.final ∧
         u.mem.word e.p = y.first ∧ z.mem.word e.q = y.last ∧ z.mem.word e.p = y.first ∧
+        z.receipts = y.last :: y.first :: pre.receipts ∧
         let initial := cursor.atOwner env view e.first s
         let middle := cursor.atOwner env view e.first u
         let final := cursor.atOwner env view e.first z
@@ -297,19 +352,23 @@ theorem Automatic.replayed {S Store : Type} {b : Bytes} {names : List (List Nat 
   obtain ⟨⟨cursor,pre,word⟩,start,rest⟩ := result
   dsimp only at rest
   obtain ⟨i,site,e,follow,out,valid,success⟩ := rest
-  by_cases clean : confirmed e l pre cursor out = true
+  by_cases clean : (confirmed e l pre cursor out && pre.readable e.finish) = true
   case neg => simp [guard,clean,failure] at success
   have eq : out = y := by simpa [guard,clean] using success
   subst out
+  simp only [Bool.and_eq_true] at clean
   obtain ⟨_,⟨j,hit,entry⟩,proved⟩ := checked cursor pre word start
   rw [site] at hit
   cases hit
-  refine ⟨cursor,pre,word,i,e,start,site,follow,clean,pre.realized,?_⟩
+  refine ⟨cursor,pre,word,i,e,start,site,follow,clean.1,pre.realized,clean.2,?_⟩
   intro E o m r r' init quiet left right
   obtain ⟨tls,u,v,z,exec,first,gap,last,away,preState,firstState,lastState,a,d,after⟩ := executes valid init quiet r r' left right
   obtain ⟨_,_,input,owner,before,path⟩ := proved i pre word site entry o e.caller e.first e.last
     ⟨m,pre.held⟩ u v z e.p e.q r r' e.gap init tls exec first gap last away
   refine ⟨u,v,z,exec,input,owner,before,after,preState,firstState,lastState,a,d,((path (fun _ => 0)).2.2.1.trans a),?_⟩
+  have held := exec.receipts
+  rw [a,d,Arrival.earlier clean.2 init] at held
+  refine ⟨held,?_⟩
   have actual := (path (fun _ => 0)).1
   rw [a,d] at actual
   obtain ⟨_,_,_,leftStep,rightStep,_⟩ := actual

@@ -216,3 +216,19 @@ example : wasm_lifecycle_0_0_1_outcome =
     some ⟨0,18,none,[0,0,0],[1,7,18],[1,7,18]⟩ := by decide +kernel
 example : wasm_lifecycle_0_10_1_outcome =
     some ⟨18,27,some 1,[1,7,18],[1,7,27],[1,7,27]⟩ := by decide +kernel
+
+-- Change a prior reply at its retained address in the final heap.
+-- The later pair and both of its own receipts stay unchanged.
+open HaleWasm.Trace HaleWasm.Trace.Dispatch in
+def priorWords : Option (List HaleWord.W × Bool × Bool) := do
+  let (cursor,pre,_) ← wasm_lifecycle_0_10_1_registered
+  let xs ← service_1_intervals
+  let i ← xs.find? (selected artifactBytes lifecycleTrace_0 lifecycle_0_10_1_segment cursor)
+  let e ← followPair artifactBytes i pre
+  let earlier ← pre.prior.head?
+  let h := e.finish.heap
+  let world := h.world.write earlier.pointer 8 (earlier.receipt+1)
+  let changed := {e.finish with heap := {h with world}}
+  return (pre.receipts.reverse,pre.readable e.finish,pre.readable changed)
+
+example : priorWords = some ([0,18,18,0],true,false) := by decide +kernel
