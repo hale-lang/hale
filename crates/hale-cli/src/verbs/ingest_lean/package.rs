@@ -12,6 +12,7 @@ use std::{
 
 mod inferred;
 mod lifecycle;
+mod wasm_receiver;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -632,6 +633,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     check_files(dir, &manifest)?;
     let (roots, mut summary) = inventory(&manifest)?;
+    let receivers = wasm_receiver::statements(&manifest)?;
     if let Some(file) = artifact {
         let data = fs::read(file).map_err(io)?;
         if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
@@ -659,6 +661,20 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
+    if !receivers.is_empty() {
+        let check = path.join("ReceiverInventory.lean");
+        fs::write(&check, format!("import Main\n{receivers}")).map_err(io)?;
+        if !Command::new(&lake)
+            .current_dir(dir)
+            .args(["env", "lean"])
+            .arg(&check)
+            .status()
+            .map_err(io)?
+            .success()
+        {
+            return Err("Wasm receiver layouts do not match the imported methods".into());
+        }
+    }
     if !Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
@@ -675,6 +691,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
     check_callees(&manifest, &rows)?;
+    wasm_receiver::histories(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),

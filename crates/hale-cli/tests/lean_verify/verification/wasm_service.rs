@@ -93,6 +93,51 @@ fn dial(tag: &str) -> PathBuf {
     dir
 }
 
+fn check_receiver_history(dir: &std::path::Path) {
+    let audit = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                out,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("receiver-history");
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let mut edited = manifest(dir);
+    let entries = edited["artifact"]["entries"].as_array_mut().unwrap();
+    let record = entries
+        .iter()
+        .position(|e| e["profile"] == "wasm-service")
+        .unwrap();
+    let scalar = entries
+        .iter()
+        .position(|e| e["profile"] == "wasm-scalar")
+        .unwrap();
+    assert_eq!(entries[record]["offsets"], entries[scalar]["offsets"]);
+    // The two methods have the same physical fields. Only the record
+    // method keeps a new allocation for each completed receipt.
+    let first = entries[record]["storage"].take();
+    assert_ne!(first, entries[scalar]["storage"]);
+    entries[record]["storage"] = entries[scalar]["storage"].take();
+    entries[scalar]["storage"] = first;
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("swapped-histories");
+    fs::write(&path, original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("mismatched Wasm receiver"), "{err}");
+    assert!(!dir.join("swapped-histories/coverage.json").exists());
+}
+
 #[test]
 fn wasm_service_checks_record_state_reply_and_parent() {
     if !available() {
@@ -100,6 +145,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     }
     let dir = fixture("settings.hl", "wasm-service");
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    check_receiver_history(&dir);
     let package = manifest(&dir);
     let service = &package["artifact"];
     assert!(service["bindings"]
@@ -234,6 +280,59 @@ fn cleared_override_can_query_the_fallback_but_is_not_the_issued_subregion() {
     bytes[index + 2..index + 4].copy_from_slice(&[0x41, 0]);
     fs::write(path, bytes).unwrap();
     reject(&dir);
+}
+
+#[test]
+fn imported_scalar_receiver_uses_the_canonical_method_with_its_own_history() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-knob-library");
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-knob.hl")).unwrap();
+    let (leaf, owner) = source.split_once("locus Board {").unwrap();
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::write(dir.join("lib/knob.hl"), leaf).unwrap();
+    let owner = owner.replace("Knob", "dial::Knob");
+    fs::write(
+        dir.join("main.hl"),
+        format!("import \"./lib\" as dial;\nlocus Board {{{owner}"),
+    )
+    .unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let leaf = package["method_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["method"] == "dial::Knob::replace")
+        .unwrap();
+    let entry = package["artifact"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["function"] == leaf["function"])
+        .unwrap();
+    let canonical = leaf["canonical_method"].as_str().unwrap();
+    assert_ne!(canonical, leaf["method"].as_str().unwrap());
+    let (owner, method) = canonical.rsplit_once("::").unwrap();
+    assert_eq!(entry["symbol"], format!("{owner}.{method}"));
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "imported-knob",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(dir.join("imported-knob/coverage.json").exists());
 }
 
 #[test]

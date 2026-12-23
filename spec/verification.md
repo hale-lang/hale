@@ -4761,6 +4761,18 @@ word.
 
 ### Linked Wasm service histories
 
+A method projection retains its displayed `method` and the resolved
+`canonical_method`. The Wasm symbol uses the canonical owner and
+method, even when the source refers to an imported locus through
+an alias. The importer checks the reader on those symbol bytes.
+
+The importer checks each history name against the projected method
+and its symbol, then checks the ordered offsets and method reader
+against the imported definitions. The history must use that receiver's
+tree, layout and answer proof. Record histories must also retain the
+allocated receipts. A scalar history with identical state offsets
+cannot supply that guarantee.
+
 For a supported service with one word in the request and one in the
 receipt, the state words live on the receiver itself or on a child
 reached through a single link. The Wasm reader starts at the named linked method.
