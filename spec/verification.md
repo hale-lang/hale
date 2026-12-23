@@ -4251,14 +4251,19 @@ a time. `CMP` and `TEST` record the two compared values. `MOV` and
 it. Where a target CPU's scheduling places a move relative to a
 comparison does not change the decoded expression.
 
-A native `@export` callback and a native function that uses a scratch
-subregion have no linked proof. Their frames could only be recognized
-as fixed instruction sequences, and such a sequence changes with the
-target CPU, the C compiler that builds the runtime and the linker. A
-claim any of whose subjects is such a function is left unbound on a
-native target. The manifest lists it under
+A native `@export` callback has no linked proof. Its frame could only
+be recognized as a fixed instruction sequence, and such a sequence
+changes with the target CPU, the C compiler that builds the runtime and
+the linker. A claim any of whose subjects is such a function is left
+unbound on a native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
-proof are unaffected. Wasm32 decodes both kinds of entry.
+proof are unaffected. Wasm32 decodes that kind of entry.
+
+A native function that uses a scratch subregion is not matched against
+a sequence either. Linux x86-64 and macOS ARM64 follow it one
+instruction at a time into a tree of events, as "Entries in a scratch
+subregion" describes. The other native targets leave a claim over such
+a function unbound, in the same way.
 
 An integer subject outside the target's argument limit also leaves
 its entire claim unbound, including both sides of an equivalence.
@@ -4637,29 +4642,50 @@ sequence needs a checked interpretation before it can pass.
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
   remain assumptions. The contracts do not justify timing or isolation
-  claims. A native target leaves such an entry unbound.
+  claims. Linux x86-64 and macOS ARM64 follow such an entry as a tree
+  of events and state `scope_F` for it too. The other native targets
+  leave it unbound.
 
 ### The parts of a linked proof
 
-The two linked proofs below, of record state and of a session handler,
-have four parts, and each is named apart from the others.
+The linked proofs below, of a `refines` claim, of an entry in a scratch
+subregion, of record state and of a session handler, have four parts,
+and each is named apart from the others.
 
 * The **reference** is a term of the application model. It comes from
-  the source and is the same for every artifact built from it:
+  the source and is the same for every artifact built from it: the
+  reference function's typed body for a `refines` claim,
   `transition_lL_mM` for a method, and `HaleSession`'s worker for a
   keyed handler.
 * The **obligation** is a statement that relates a run of the linked
-  code to the reference: `HaleTrace.Realizes` for a method, and
-  `HaleTrace.accepts` with `run_serves` for a handler. It names no
-  instruction, no analysis and no target, and it covers what a run
-  does that an observer can tell: the state it leaves, the calls it
-  makes with their arguments, their order, and whether it returns.
+  code to the reference: `HaleReference.Computes` for a `refines`
+  claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
+  `HaleTrace.Realizes` for a method, and `HaleTrace.accepts` with
+  `run_serves` for a handler. It names no instruction, no analysis and
+  no target, and it covers what a run does that an observer can tell:
+  the word it returns, the state it leaves, the calls it makes with
+  their arguments, their order, and whether it returns.
 * The **discharge** proves the obligation for one artifact. Today it
   is an instruction reader and an analysis with a soundness theorem,
   evaluated by the kernel on the linked bytes.
-* The **trusted base** is what the obligation takes without proof: the
-  reader's translation of each instruction, and the representation,
-  which says where the model's state and arguments are in the machine.
+* The **trusted base** is what the obligation takes without proof. The
+  reader's translation of each instruction is one part. The
+  representation is another: it says where the model's state and
+  arguments are in the machine. The third is the platform's calling
+  convention for every routine the code calls: the routine returns to
+  its caller, and it leaves the callee-saved registers, the registers
+  the caller saved on its stack and the return address as they were.
+
+The trees are defined in three files. `Events.lean` has the tree, its
+terms and `Tree.run`, which is what a tree means: the events of one
+execution and how it ended, for one state of the registers at entry
+and one answer to every load and call. `Tree.value` is the word a
+returning run leaves in the return register. Nothing in that file
+reads an instruction, and every obligation above that mentions a tree
+is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
+has the x86-64 and ARM64 readers that build a tree from linked bytes.
+`Trace.lean` has the session protocol and its check. A reader for
+another target has to produce a tree and nothing else.
 
 Another compiler, another optimization or another target changes the
 bytes the discharge is run on and nothing else. Two artifacts that
@@ -4672,6 +4698,113 @@ from its own layout and calling convention.
 What the obligations do not yet cover is failure in a method, since
 `Realizes` requires the run to return, and anything the model has no
 term for, such as a failed publication in `HaleSession`.
+
+### A `refines` claim on linked entries
+
+`require refines(all G, f)` is bound to the linked entry of each member
+of `G`. The reference is the typed body of `f` that `HaleIR.Refines`
+already names. `f` itself does not have to be linked, and often is not:
+the optimizer inlines it or drops it. The obligation is
+
+```lean
+def HaleReference.Computes {n : Nat}
+    (run : List (BitVec 64) → Option (BitVec 64)) (spec : HaleIR.Expr n .word) : Prop :=
+  ∀ ρ : HaleIR.Inputs n, run (List.ofFn ρ) = some (HaleIR.eval ρ spec)
+```
+
+`c_N_bytes`, or `c_N_fF_bytes` for a group of several, states it with
+`run linked_F` and the reference's body: on every list of arguments the
+linked entry returns the word that body evaluates to, under the typed
+model's own evaluator. `HaleIR.Inputs`, `HaleIR.Expr` and `HaleIR.eval`
+are the definitions the model's theorem uses, not copies of them.
+
+The proof has three steps and none of them is specific to the program.
+`refine_F` relates the entry to the member's own model term.
+`c_N_model` states that the rendering of that term in `refine_F` is
+`HaleIR.eval` of the member's typed body. The model's theorem `c_N`
+gives the member's agreement with the reference. `HaleReference.member`
+reads it out for one member by its place in the theorem's list, where
+each function is named once, which the package decides. A change to a member's linked code
+fails the first step, and a change to the reference fails the model's
+theorem.
+
+A claim is bound for every member or for none. The binding names the
+reference in `reference_function` and `reference_symbol`. A member that
+uses a scratch subregion is bound where such an entry can be read, and
+the claim is left to its model theorem elsewhere. The statement says
+nothing about a member's callers.
+
+`tests/lean/verification/refinement.hl` has two members under one
+reference and a third under another, and `folds.hl` has four counted
+loops against closed forms.
+
+### Entries in a scratch subregion
+
+A free function with a counted loop lowers to arithmetic between two
+runtime calls: `lotus_arena_create_subregion` on the caller's arena,
+and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
+macOS ARM64 the instruction readers follow such an entry into a tree,
+and the obligation is on the tree's runs:
+
+```lean
+def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
+    (t : Tree) (f : List W → Option W) : Prop :=
+  ∀ e : Env, ∃ more₁ more₂,
+    (t.run sp e 0 fun _ => 8) =
+      ([.call create (e.reg arena :: more₁) [] (e.oracle 0),
+        .call release (e.oracle 0 :: more₂) [] (e.oracle 1)], .ret) ∧
+    (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
+```
+
+For every state of the registers at entry and whatever the two calls
+return, a run makes those two calls and no other call, load or store.
+The first is given the arena the caller passed and the second the word
+the first returned. Neither is handed an address in the function's
+frame. The run returns, and the word it returns is `f` of the words in
+the argument registers. `scratch_F` proves it with `run linked_F` for
+`f`, and `refine_F` proves that `run linked_F` is the model's value, as
+for any other entry. The entry names the theorem in
+`regions.execution`, beside the two routines' addresses in
+`regions.targets`, and `hale ingest-lean` takes it as a root of the
+replay inventory.
+
+`HaleTrace.bracket` is the check that discharges it and
+`bracket_checked` is its soundness. The check accepts any code whose
+tree has this shape. It takes the returned word as an expression over
+the argument registers, and refuses a word that a load or a call
+returned, an address, a register the function lost across a call, and
+a choice made on less than a whole word.
+
+`Scratch.balanced` connects a run to the subregion contract
+`HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
+on the contract: a creation has to be of a fresh child of the parent,
+and a release of the newest child. Where the arena the caller passed
+is the contract's parent and the child the creation returned is fresh,
+the replay of a `Scratch` run ends with the regions as it found them.
+The subregion the entry opened is released before it returns, and
+nothing else was released. `scope_F` states the same balance on the
+decoded expression, as on Wasm32.
+
+Proved, for one artifact: the obligation and the balance above.
+Assumed: the reading of each instruction, where the arena and the
+arguments arrive, the calling convention of the two routines, and the
+subregion contract, which covers neither the allocator's internals nor
+a failed creation. Not followed, and so left to the model theorem: an
+entry that allocates in its subregion or makes any other call, a
+branch between the two calls, more arguments than arrive in registers,
+and the other native targets. Such a claim was left to its model
+theorem before as well. What is new is that an entry of this kind
+whose instructions the readers do not know is refused with the rest of
+the artifact proof, as any other linked entry is. A runtime that
+linked without either routine cannot have such an entry.
+
+The readers gained the forms these entries use: on x86-64 `LEA` with
+an index register scaled by one to eight and no displacement or an
+8-bit one, and `IMUL` of two registers. On ARM64, `ADD` and `SUB` of a
+register shifted left by up to three bits, `LSL` by one to three, and
+`MUL`. A term of the tree can be a wrapping product. The record
+analysis of the next section still refuses a product stored to a state
+word.
 
 ### Record state behind the receiver's pointers
 

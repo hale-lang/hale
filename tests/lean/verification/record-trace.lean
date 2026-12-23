@@ -136,50 +136,50 @@ private def one : List Cell := [(.behind 8 0), (.behind 8 8)]
 private def pointer : Event := .load (.plus (.arg 7) 8) 8
 
 -- Load the record's address, store the argument to its first word.
-example : update .eight 7 [] one (.step pointer (.step (.store (.read 0) 8 (.arg 6)) .ret)) {} =
+example : update .eight 7 [] one (.step pointer (.step (.store (.read 0) 8 (.arg 6)) (.ret (.arg 0)))) {} =
     some [((.behind 8 0), .arg 6), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- Copy the first word to the second.
 example : update .eight 7 [] one
-    (.step pointer (.step (.load (.read 0) 8) (.step (.store (.plus (.read 0) 8) 8 (.read 1)) .ret)))
+    (.step pointer (.step (.load (.read 0) 8) (.step (.store (.plus (.read 0) 8) 8 (.read 1)) (.ret (.arg 0)))))
     {} = some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 0))] := by decide
 -- A load after a store sees the stored value.
 example : update .eight 7 [] one
     (.step pointer (.step (.store (.read 0) 8 (.lit 5)) (.step (.load (.read 0) 8)
-      (.step (.store (.plus (.read 0) 8) 8 (.read 2)) .ret)))) {} =
+      (.step (.store (.plus (.read 0) 8) 8 (.read 2)) (.ret (.arg 0)))))) {} =
     some [((.behind 8 0), .lit 5), ((.behind 8 8), .lit 5)] := by decide
 -- A store to the receiver's pointer word is refused.
-example : update .eight 7 [] one (.step (.store (.plus (.arg 7) 8) 8 (.arg 6)) .ret) {} = none := by
+example : update .eight 7 [] one (.step (.store (.plus (.arg 7) 8) 8 (.arg 6)) (.ret (.arg 0))) {} = none := by
   decide
 -- A store through an argument is refused.
-example : update .eight 7 [] one (.step (.store (.arg 6) 8 (.lit 0)) .ret) {} = none := by decide
+example : update .eight 7 [] one (.step (.store (.arg 6) 8 (.lit 0)) (.ret (.arg 0))) {} = none := by decide
 -- A value loaded from anywhere else has no meaning, so storing it is refused.
 example : update .eight 7 [] one
-    (.step pointer (.step (.load (.arg 6) 8) (.step (.store (.read 0) 8 (.read 1)) .ret))) {} =
+    (.step pointer (.step (.load (.arg 6) 8) (.step (.store (.read 0) 8 (.read 1)) (.ret (.arg 0))))) {} =
     none := by decide
 -- So is a test of it.
 example : update .eight 7 [] one
-    (.step (.load (.arg 6) 8) (.branch ⟨8, .read 0, .lit 0, .eq⟩ .ret .ret)) {} = none := by decide
+    (.step (.load (.arg 6) 8) (.branch ⟨8, .read 0, .lit 0, .eq⟩ (.ret (.arg 0)) (.ret (.arg 0)))) {} = none := by decide
 -- A pointer read as four bytes is not a pointer.
 example : update .eight 7 [] one
-    (.step (.load (.plus (.arg 7) 8) 4) (.step (.store (.read 0) 8 (.lit 0)) .ret)) {} = none := by
+    (.step (.load (.plus (.arg 7) 8) 4) (.step (.store (.read 0) 8 (.lit 0)) (.ret (.arg 0)))) {} = none := by
   decide
 -- A four-byte store to a record word is refused.
-example : update .eight 7 [] one (.step pointer (.step (.store (.read 0) 4 (.lit 0)) .ret)) {} = none := by
+example : update .eight 7 [] one (.step pointer (.step (.store (.read 0) 4 (.lit 0)) (.ret (.arg 0)))) {} = none := by
   decide
 -- A test narrower than a word is refused.
 example : update .eight 7 [] one
-    (.step pointer (.step (.load (.read 0) 8) (.branch ⟨4, .read 1, .lit 0, .eq⟩ .ret .ret))) {} =
+    (.step pointer (.step (.load (.read 0) 8) (.branch ⟨4, .read 1, .lit 0, .eq⟩ (.ret (.arg 0)) (.ret (.arg 0))))) {} =
     none := by decide
 -- A call outside the list, a halt and an instruction the reader could not follow.
-example : update .eight 7 [9] one (.step (.call 10 [] []) .ret) {} = none := by decide
-example : update .eight 7 [9] one (.step (.call 9 [] []) .ret) {} =
+example : update .eight 7 [9] one (.step (.call 10 [] []) (.ret (.arg 0))) {} = none := by decide
+example : update .eight 7 [9] one (.step (.call 9 [] []) (.ret (.arg 0))) {} =
     some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 example : update .eight 7 [] one .halt {} = none := by decide
 example : update .eight 7 [] one (.stuck 0) {} = none := by decide
 -- Two sides of a test that leave different values are joined.
 example : update .eight 7 [] one
     (.step pointer (.step (.load (.read 0) 8)
-      (.branch ⟨8, .read 1, .arg 6, .lt⟩ (.step (.store (.read 0) 8 (.arg 6)) .ret) .ret))) {} =
+      (.branch ⟨8, .read 1, .arg 6, .lt⟩ (.step (.store (.read 0) 8 (.arg 6)) (.ret (.arg 0))) (.ret (.arg 0))))) {} =
     some [((.behind 8 0), .pick .lt (.cell (.behind 8 0)) (.arg 6) (.arg 6) (.cell (.behind 8 0))),
       ((.behind 8 8), .cell (.behind 8 8))] := by decide
 
@@ -255,20 +255,20 @@ example : armTally 4294969444 (patch armTallyRaise 53 [0x81]) = none := by decid
 -- A word read, changed and written back by one instruction.
 example : update .eight 7 [] one
     (.step pointer (.step (.load (.read 0) 8)
-      (.step (.store (.read 0) 8 (.add (.read 1) (.arg 6))) .ret))) {} =
+      (.step (.store (.read 0) 8 (.add (.read 1) (.arg 6))) (.ret (.arg 0))))) {} =
     some [((.behind 8 0), .add (.cell (.behind 8 0)) (.arg 6)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- A sum with a value that was not followed is refused.
 example : update .eight 7 [] one
     (.step pointer (.step (.load (.arg 6) 8)
-      (.step (.store (.read 0) 8 (.add (.read 1) (.lit 1))) .ret))) {} = none := by decide
+      (.step (.store (.read 0) 8 (.add (.read 1) (.lit 1))) (.ret (.arg 0))))) {} = none := by decide
 -- A choice by a comparison narrower than a word is refused.
 example : update .eight 7 [] one
-    (.step pointer (.step (.store (.read 0) 8 (.pick 4 .eq (.arg 6) (.lit 0) (.lit 1) (.lit 2))) .ret))
+    (.step pointer (.step (.store (.read 0) 8 (.pick 4 .eq (.arg 6) (.lit 0) (.lit 1) (.lit 2))) (.ret (.arg 0))))
     {} = none := by decide
 -- The receiver's address is a value like any other register's, and the
 -- program has no position for it.
 example : program .eight 7 [] one [6]
-    (.step pointer (.step (.store (.read 0) 8 (.plus (.arg 7) 8)) .ret)) = none := by decide
+    (.step pointer (.step (.store (.read 0) 8 (.plus (.arg 7) 8)) (.ret (.arg 0)))) = none := by decide
 
 /-! The readers on a few instructions written out by hand. -/
 
@@ -281,7 +281,7 @@ private def stores : Tree → List (Term × Term)
 private def ends : Tree → Nat × Nat
   | .step _ rest => ends rest
   | .branch _ a b => ((ends a).1 + (ends b).1, (ends a).2 + (ends b).2)
-  | .ret => (1, 0)
+  | .ret _ => (1, 0)
   | _ => (0, 1)
 private def bare : Runtime := ⟨0, 0, [], []⟩
 
@@ -289,8 +289,12 @@ private def bare : Runtime := ⟨0, 0, [], []⟩
 -- by one is that register added to itself.
 example : stores (decodeARM 0 bare (words [0x8b020429, 0xf9000009, 0xd65f03c0])) =
     [(.arg 0, .add (.arg 1) (.add (.arg 2) (.arg 2)))] := by decide +kernel
--- A shift by two is not read.
-example : ends (decodeARM 0 bare (words [0x8b020829, 0xf9000009, 0xd65f03c0])) = (0, 1) := by
+-- A shift by two is that register added four times. A shift by four
+-- is not read.
+example : stores (decodeARM 0 bare (words [0x8b020829, 0xf9000009, 0xd65f03c0])) =
+    [(.arg 0, .add (.arg 1) (.add (.add (.arg 2) (.arg 2)) (.add (.arg 2) (.arg 2))))] := by
+  decide +kernel
+example : ends (decodeARM 0 bare (words [0x8b021029, 0xf9000009, 0xd65f03c0])) = (0, 1) := by
   decide +kernel
 -- CMP X1,X2 then CSEL X9,X1,X2,GT: the larger of the two.
 example : stores (decodeARM 0 bare (words [0xeb02003f, 0x9a82c029, 0xf9000009, 0xd65f03c0])) =
@@ -304,8 +308,13 @@ example : stores (decodeSysV 0 bare [0x49, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x01, 0
 example : stores (decodeSysV 0 bare
     [0x48, 0x39, 0x37, 0x48, 0x0f, 0x4f, 0xf2, 0x48, 0x89, 0x37, 0xc3]) =
     [(.arg 7, .pick 8 .le (.read 0) (.arg 6) (.arg 6) (.arg 2))] := by decide +kernel
--- IMUL RSI,RDX is not read.
-example : ends (decodeSysV 0 bare [0x48, 0x0f, 0xaf, 0xf2, 0xc3]) = (0, 1) := by decide +kernel
+-- IMUL RSI,RDX is read as a product. A product stored to a state word
+-- is still refused: the transitions followed here add, subtract and
+-- choose.
+example : ends (decodeSysV 0 bare [0x48, 0x0f, 0xaf, 0xf2, 0xc3]) = (1, 0) := by decide +kernel
+example : update .eight 7 [] one
+    (.step pointer (.step (.store (.read 0) 8 (.mul (.arg 6) (.arg 2))) (.ret (.arg 0)))) {} =
+    none := by decide
 
 -- The premises can hold. A receiver at 4096 whose pointers at 8 and 16
 -- hold 8192 and 12288: the four record words and the two pointer words
@@ -340,23 +349,23 @@ private def mixed : List Cell := [.direct 24, .behind 8 0]
 -- Count up in place: a load and a store of the receiver's own word.
 example : update .eight 7 [] mixed
     (.step (.load (.plus (.arg 7) 24) 8)
-      (.step (.store (.plus (.arg 7) 24) 8 (.plus (.read 0) 1)) .ret)) {} =
+      (.step (.store (.plus (.arg 7) 24) 8 (.plus (.read 0) 1)) (.ret (.arg 0)))) {} =
     some [(.direct 24, .off (.cell (.direct 24)) 1), (.behind 8 0, .cell (.behind 8 0))] := by
   decide
 -- Copy the receiver's word into the record.
 example : update .eight 7 [] mixed
-    (.step (.load (.plus (.arg 7) 24) 8) (.step pointer (.step (.store (.read 1) 8 (.read 0)) .ret)))
+    (.step (.load (.plus (.arg 7) 24) 8) (.step pointer (.step (.store (.read 1) 8 (.read 0)) (.ret (.arg 0)))))
     {} = some [(.direct 24, .cell (.direct 24)), (.behind 8 0, .cell (.direct 24))] := by decide
 -- A store to a word of the receiver that is no state word is refused,
 -- and so is one to the pointer.
-example : update .eight 7 [] mixed (.step (.store (.plus (.arg 7) 32) 8 (.lit 0)) .ret) {} = none := by
+example : update .eight 7 [] mixed (.step (.store (.plus (.arg 7) 32) 8 (.lit 0)) (.ret (.arg 0))) {} = none := by
   decide
-example : update .eight 7 [] mixed (.step (.store (.plus (.arg 7) 8) 8 (.lit 0)) .ret) {} = none := by
+example : update .eight 7 [] mixed (.step (.store (.plus (.arg 7) 8) 8 (.lit 0)) (.ret (.arg 0))) {} = none := by
   decide
 -- The receiver's word and the record's word, by position.
 example : program .eight 7 [] mixed [6]
     (.step pointer (.step (.store (.read 0) 8 (.arg 6))
-      (.step (.store (.plus (.arg 7) 24) 8 (.lit 0)) .ret))) =
+      (.step (.store (.plus (.arg 7) 24) 8 (.lit 0)) (.ret (.arg 0))))) =
     some [.lit 0, .arg 0] := by decide
 -- Separation for the two: the receiver at 4096 with its record at 8192.
 example : Sep .eight 4096 laid mixed := ⟨by decide +kernel, by decide +kernel⟩
@@ -376,9 +385,9 @@ state word is eight bytes there too. Nothing links such a target's
 methods yet: these hold the proof itself to that width. -/
 
 private def narrow : Tree :=
-  .step (.load (.plus (.arg 0) 8) 4) (.step (.store (.read 0) 8 (.arg 1)) .ret)
+  .step (.load (.plus (.arg 0) 8) 4) (.step (.store (.read 0) 8 (.arg 1)) (.ret (.arg 0)))
 private def whole : Tree :=
-  .step (.load (.plus (.arg 0) 8) 8) (.step (.store (.read 0) 8 (.arg 1)) .ret)
+  .step (.load (.plus (.arg 0) 8) 8) (.step (.store (.read 0) 8 (.arg 1)) (.ret (.arg 0)))
 -- A four-byte load of the receiver's pointer is the record's address.
 example : update .four 0 [] one narrow {} =
     some [(.behind 8 0, .arg 1), (.behind 8 8, .cell (.behind 8 8))] := by decide
@@ -390,7 +399,7 @@ example : update .four 0 [] one whole {} = none := by decide
 -- A four-byte load of a state word is not that word's value.
 example : update .four 0 [] [.direct 16, .behind 8 0]
     (.step (.load (.plus (.arg 0) 8) 4) (.step (.load (.plus (.arg 0) 16) 4)
-      (.step (.store (.read 0) 8 (.read 1)) .ret))) {} = none := by decide
+      (.step (.store (.read 0) 8 (.read 1)) (.ret (.arg 0))))) {} = none := by decide
 -- The obligation at that width, met by the same route.
 private def narrowCode : Option (List Pos) := program .four 0 [] one [1] narrow
 private theorem narrowUpdate (x0 x1 x2 : W) : run 2 narrowCode [x0, x1, x2] = some [x2, x1] := by
