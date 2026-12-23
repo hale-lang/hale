@@ -1,5 +1,6 @@
 namespace HaleWasm.Trace
-open HaleTrace
+open HaleTrace hiding W
+open HaleWord (W)
 -- Bound only the number of nested activations. Branches consume
 -- the already interpreted body. A failed read or a missing body
 -- does not yield a numeric result.

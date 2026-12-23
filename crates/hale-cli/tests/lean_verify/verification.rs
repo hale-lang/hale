@@ -32,6 +32,8 @@ mod system_linker;
 mod wasm_calls;
 #[path = "verification/wasm_reference.rs"]
 mod wasm_reference;
+#[path = "verification/wasm_structural.rs"]
+mod wasm_structural;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,

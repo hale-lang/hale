@@ -119,7 +119,7 @@ pub(super) fn emit(
             continue;
         };
         if !p.entries.iter().any(|(_, i, _)| i == printed)
-            || !source.order.iter().all(|i| p.order.contains(i))
+            || super::super::super::structural_command(p).is_none()
         {
             continue;
         }
@@ -165,9 +165,12 @@ def script : Script D{k} := ⟨{}, {}⟩
 def report := HaleWasm.program artifactBytes {}
 end WasmCommand
 
-open WasmCommand HaleWasm in
-theorem command_checked : Observed artifactBytes (decode 64) script report :=
-  observed _ _ _ _ (by decide +kernel)
+open WasmCommand HaleWasm HaleIR.Equations{n} in
+theorem command_checked :
+    Observed artifactBytes (decode 64) script report ∧
+    HaleIR.Structural.Command.Executes source HaleIR.Equations{n}.command
+      (some script.finalCall.value) :=
+  ⟨observed _ _ _ _ (by decide +kernel), (c_{n}_command _).mpr (by decide +kernel)⟩
 
 open WasmCommand HaleWasm HaleIR.Equations{n} in
 theorem command_prints :
@@ -175,7 +178,7 @@ theorem command_prints :
       (fun _ => report.map Report.output) (fun _ => f{reference} {input}) :=
   c_{n}_print_{printed}_as_{reference} (fun _ => {input})
     (word := fun _ => f{printed} {input})
-    (fun _ _ => run_{printed} {input}) command_checked.print
+    (fun _ _ => run_{printed} {input}) command_checked.1.print
 ",
             lean_list(&pairs),
             last.event(),
