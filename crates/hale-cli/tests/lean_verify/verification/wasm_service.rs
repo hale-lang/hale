@@ -94,6 +94,25 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
         entry["dispatch_scope"]["entry"],
         format!("service_{id}_entry")
     );
+    let callers = entry["caller_segments"].as_array().unwrap();
+    assert_eq!(
+        callers.len(),
+        pkg["lifecycle_pairs"].as_array().unwrap().len()
+    );
+    assert!(!callers.is_empty());
+    let mut evidence = String::new();
+    for (row, base) in callers
+        .iter()
+        .zip(pkg["lifecycle_pairs"].as_array().unwrap())
+    {
+        assert_eq!(row["source"], base["theorem"]);
+        assert_eq!(row["receiver_offset"], 4);
+        let pairs = row["pairs"].as_str().unwrap();
+        let count = usize::from(expected.iter().any(|&reuse| reuse));
+        evidence.push_str(&format!(
+            "example : ({pairs} 2).map List.length = some {count} := by decide +kernel\n"
+        ));
+    }
     let request = request.map_or_else(|| "none".to_owned(), |word| format!("some {word}"));
     let check = format!(
         "import Artifact
@@ -104,6 +123,7 @@ example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:
   decide +kernel
 example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
   decide +kernel
+{evidence}
 #eval [(service_{id}_intervals.getD []).map Interval.last,
        (service_{id}_entry.map (fun row => row.1.branches)).getD []]
 "
@@ -147,10 +167,20 @@ def changed : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<
 example : byte changed {inc} = 2 := by decide +kernel
 example : journalEffects artifactBytes =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 1)]] := by decide +kernel
+def selection (b : Bytes) (segment : HaleCore.Retry.Lifecycle.Pair) (cursor : Cursor) :=
+  (Dispatch.linked b {:?}).map (List.map (selected b lifecycleTrace_0 segment cursor))
+example : selection artifactBytes lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
+    some [true,false,false] := by decide +kernel
+example : selection artifactBytes lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,true] := by decide +kernel
+example : selection changed lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,false] := by decide +kernel
+example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
+    some [true,false,false] := by decide +kernel
 example : journalEffects changed =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
 ",
-        b"Panel.apply"
+        b"Panel.apply", b"Panel.apply"
     );
     check_interval_lean(dir, &check);
 }
@@ -183,24 +213,20 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
     let package = manifest(&dir);
     let service = &package["artifact"];
-    assert!(
-        service["bindings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|b| b["ordinal"] == 2
-                && b["symbol"] == "Panel.commit"
-                && b["observation"] == "method-commit-and-word")
-    );
-    assert!(
-        service["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["symbol"] == "Panel.commit"
-                && e["profile"] == "wasm-scalar"
-                && e["offsets"] == serde_json::json!([8, 24, 16]))
-    );
+    assert!(service["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["ordinal"] == 2
+            && b["symbol"] == "Panel.commit"
+            && b["observation"] == "method-commit-and-word"));
+    assert!(service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["symbol"] == "Panel.commit"
+            && e["profile"] == "wasm-scalar"
+            && e["offsets"] == serde_json::json!([8, 24, 16])));
     let write = service["entries"]
         .as_array()
         .unwrap()
@@ -305,13 +331,11 @@ fn wasm_service_retains_single_call_proofs_without_repetition() {
     fs::write(path, src).unwrap();
     check(&dir, "Relay.rotate", &[8], 2, false);
     let package = manifest(&dir);
-    assert!(
-        package["inferred_repetition"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["status"] == "refuted")
-    );
+    assert!(package["inferred_repetition"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["status"] == "refuted"));
 }
 
 #[test]
@@ -398,13 +422,11 @@ fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
     // group also mentions a self adapter outside these profiles.
     assert_eq!(ids, vec![0, 1, 2, 2], "{artifact}");
     for symbol in ["Board.tune", "Knob.replace"] {
-        assert!(
-            artifact["bindings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|b| b["ordinal"] == 2 && b["symbol"] == symbol)
-        );
+        assert!(artifact["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["ordinal"] == 2 && b["symbol"] == symbol));
     }
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("HaleReference.member c_0.2.2"));

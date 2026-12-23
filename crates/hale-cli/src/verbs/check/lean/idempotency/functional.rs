@@ -101,13 +101,14 @@ pub(in crate::verbs::check::lean) fn emit(
     model: &ApplicationModel,
     out: &mut String,
     derived: bool,
+    caller_sites: &[(usize, usize)],
     stable: &BTreeSet<FunctionId>,
     summary: &mut Option<String>,
-) -> String {
+) -> (String, Vec<Value>) {
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.subjects;
     if !methods.values().any(Result::is_ok) {
-        return String::new();
+        return Default::default();
     }
     let edges = if derived {
         "full.edges"
@@ -223,5 +224,14 @@ theorem method_behavior_{id} :
         )
         .unwrap();
     }
-    format!("  \"method_projections\": {},\n", json!(rows))
+    let lifecycle = if derived {
+        super::lifecycle::emit(model, out, caller_sites, &rows)
+    } else {
+        Vec::new()
+    };
+    let mut extra = format!("  \"method_projections\": {},\n", json!(rows));
+    if !lifecycle.is_empty() {
+        writeln!(extra, "  \"lifecycle_pairs\": {},", json!(lifecycle)).unwrap();
+    }
+    (extra, lifecycle)
 }

@@ -1,0 +1,119 @@
+//! Consume the same checked caller rows that the application proof emits.
+//! Only a direct child and an optional private Int on the hook owner
+//! have a layout here. An unknown field size may never be guessed.
+use super::*;
+use serde_json::Value;
+
+fn location(
+    model: &ApplicationModel,
+    svc: &Service,
+    row: &Value,
+) -> Option<(usize, Option<(String, usize)>)> {
+    let owner = model.entities.loci.get(row["owner"].as_u64()? as usize)?;
+    let [child] = row["receiver"].as_array()?.as_slice() else {
+        return None;
+    };
+    let name = child.as_str()?;
+    let child_id = owner.params.iter().find(|p| p.name == name)?.decl?;
+    if child_id.index() != svc.locus {
+        return None;
+    }
+    let change = if row["increment"].is_null() {
+        None
+    } else {
+        let [field] = row["increment"]["path"].as_array()?.as_slice() else {
+            return None;
+        };
+        Some(field.as_str()?)
+    };
+    let mut offset = 4usize;
+    let mut link = None;
+    let mut journal = None;
+    for (field, size) in model.analyses.proof_bodies.layouts.get(&owner.name)? {
+        let bytes = match size {
+            Some(n) => *n as usize,
+            None if owner
+                .params
+                .iter()
+                .any(|p| p.name == *field && p.decl.is_some()) =>
+            {
+                4
+            }
+            None => return None,
+        };
+        offset = offset.checked_next_multiple_of(bytes)?;
+        if field == name && size.is_none() {
+            link = Some(offset);
+        }
+        if Some(field.as_str()) == change && *size == Some(8) {
+            journal = Some((field.clone(), offset));
+        }
+        if let Some(link) = link {
+            if change.is_none() || journal.is_some() {
+                return Some((link, journal));
+            }
+        }
+        offset = offset.checked_add(bytes)?;
+    }
+    None
+}
+
+pub(super) fn emit(
+    model: &ApplicationModel,
+    svc: &Service,
+    rows: &[Value],
+    text: &mut String,
+    meta: &mut Value,
+) {
+    let Some(law) = &svc.law else { return };
+    let id = svc.id;
+    let mut proofs = vec![];
+    for row in rows.iter().filter(|row| row["function"] == id) {
+        let Some((link, journal)) = location(model, svc, row) else {
+            continue;
+        };
+        let source = row["theorem"].as_str().unwrap();
+        let hook = row["hook"].as_u64().unwrap();
+        let word = row["request"].as_i64().unwrap() as u64;
+        let theorem = format!("wasm_{source}");
+        let cursor = match &journal {
+            Some((field, at)) => format!("⟨k,{link},{at},[{field:?}]⟩"),
+            None => format!("⟨k,{link},0,[]⟩"),
+        };
+        let check = format!("Dispatch.selected artifactBytes lifecycleTrace_{hook} {source}_segment ({theorem}_cursor k)");
+        const BRIDGE: &str =
+            include_str!("../../../../../../../../../lean/Verification/WasmLifecycle.lean");
+        if !text.contains(BRIDGE) {
+            text.push_str(BRIDGE);
+        }
+        writeln!(text,"
+open HaleWasm.Trace in
+def {theorem}_cursor (k : Nat) : Dispatch.Cursor := {cursor}
+open HaleWasm.Trace in
+def {theorem}_pairs (k : Nat) :=
+  service_{id}_intervals.map (List.filter ({check}))
+
+open WasmService{id} HaleWasm.Trace in
+theorem {theorem} (k : Nat) (xs : List Interval)
+    (found : service_{id}_intervals = some xs)
+    (supported : xs.any ({check}) = true) :
+    (∃ i ∈ xs, {check} i = true) ∧
+    Dispatch.Preserves artifactBytes locations serviceTree view Functional.invoke_{id} Functional.method_{id}
+      lifecycleTrace_{hook} {source}_segment {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs :=
+  ⟨List.any_eq_true.mp supported,
+    Dispatch.preserve {source} {law} depends (service_{id}_dispatch xs found).2.1 _⟩
+").unwrap();
+        proofs.push(json!({
+            "theorem":theorem, "source":source,
+            "pairs":format!("{theorem}_pairs"),
+            "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
+            "sites":[row["first_site"],row["second_site"]],
+            "receiver_offset":link,"journal":journal,
+            "requires":"mapped run hook and preserved direct site order, reached selected pair on this receiver, live owner local at the specified layout, runtime frames and stores protecting its link and private word across each method, checked input word and disjoint request, serialized interval and delivery assumptions",
+            "observes":"both completed reply words and ordered events, source reply bindings and private word at entry and exit. A lost acknowledgement needs a transport observation. Caller use of saved values is outside this interval"
+        }));
+    }
+    if !proofs.is_empty() {
+        meta["caller_segments"] = json!(proofs);
+    }
+}

@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 
+mod lifecycle;
+
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
         .as_object()
@@ -331,6 +333,22 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     roots.insert(theorem(entry, key)?);
                 }
             }
+            if entry.get("caller_segments").is_some() {
+                for segment in rows(entry, "caller_segments")? {
+                    let source = theorem(segment, "source")?;
+                    let root = theorem(segment, "theorem")?;
+                    if root != format!("wasm_{source}")
+                        || !rows(m, "lifecycle_pairs")?.iter().any(|row| {
+                            row["function"] == entry["function"] && row["theorem"] == source
+                                && ["hook", "position", "ordinal"].iter().all(|&k| row[k] == segment[k])
+                                && segment["sites"] == json!([row["first_site"], row["second_site"]])
+                        })
+                        || !roots.insert(root)
+                    {
+                        return Err(format!("unmatched caller segment {root}"));
+                    }
+                }
+            }
             for key in ["execution", "abort"] {
                 if entry["runtime"].get(key).is_some() {
                     roots.insert(theorem(&entry["runtime"], key)?);
@@ -555,6 +573,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
     }
@@ -567,7 +586,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             model_only.push(id)
         }
     }
-    let summary = json!({
+    let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
@@ -581,6 +600,9 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
+    if let Some(pairs) = m.get("lifecycle_pairs") {
+        summary["lifecycle_pairs"] = pairs.clone();
+    }
     Ok((roots, summary))
 }
 
@@ -691,7 +713,18 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
-    Ok(())
+    for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        for segment in entry["caller_segments"].as_array().into_iter().flatten() {
+            let root = theorem(segment, "theorem")?;
+            let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;
+            for dep in [theorem(segment, "source")?, theorem(entry, "dispatch")?] {
+                if !proof.proof_uses.contains(dep) {
+                    return Err(format!("missing direct caller dependency {root} -> {dep}"));
+                }
+            }
+        }
+    }
+    lifecycle::dependencies(m, declarations)
 }
 
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {

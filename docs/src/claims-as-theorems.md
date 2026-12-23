@@ -447,6 +447,29 @@ value, updates a local and checks an early return. In `Proofs.lean`,
 Each `projection_` theorem checks the return for every input. Each
 `execution_` theorem compares the two routines on that observation.
 
+The projected declaration table checks each callee's identity, arity
+and body even when a caller ignores its reply. Each `substitution_`
+theorem covers changes to a resolved dependency that preserve its
+result on every input. The `replaces_` theorem uses the execution
+comparison to justify replacing calls to that member by calls to
+the reference. Its `inCaller` field takes the caller's `substitution_`
+proof and returns the same result projection for the changed caller.
+See `tests/lean/verification/callee_binding.hl` for calls of different
+arities on both arms of a branch. This is a proof about a pure program
+in the model. The compiler still emits the original operations.
+
+With `--lean-derive`, `calls_` ties every nested call to a typed
+caller–callee pair and a call step in the full model. A missing
+typed pair or skipped derivation leaves the pure result evidence
+available on its own.
+
+`tests/lean/verification/qualified_calls/main.hl` uses a local
+`adjust` and imported functions of the same name. The two libraries
+each call `math::translate` under a different import of `math`.
+The typed call rows retain the selected declarations. Replacing
+`east::adjust` with `south::adjust` refutes `separated` at zero
+while preserving `retained`.
+
 An expression-level comparison can survive a gap in execution coverage.
 Look for both projections and the specific execution comparison before
 using it as a result guarantee for the two routines. Calls to the same

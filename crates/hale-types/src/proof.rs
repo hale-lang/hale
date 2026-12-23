@@ -9,6 +9,7 @@ mod execute;
 pub mod formula;
 pub mod index;
 mod history;
+pub(crate) mod lifecycle;
 pub mod method;
 mod progress;
 pub(crate) mod subject;
@@ -82,7 +83,7 @@ pub(crate) fn derive(
                 _ => None,
             })
             .collect(),
-    );
+    ).with_imports(renames, typed);
     let sites = if terms {
         let s = state::Sites::collect(programs, renames);
         facts.structural = structural::project(programs, &s, typed);

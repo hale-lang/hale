@@ -55,6 +55,17 @@ impl<'a> Sites<'a> {
     }
 
     pub fn collect(programs: &[&'a Program], renames: &'a [(Vec<String>, String)]) -> Self {
+        Self::collect_with_ordered_writes(programs, renames, &BTreeSet::new())
+    }
+
+    // Only the lifecycle reader accounts for these individual stores
+    // as ordered barriers and invalidates the affected slots. All state
+    // and method consumers retain the whole-program alias guard.
+    pub(super) fn collect_with_ordered_writes(
+        programs: &[&'a Program],
+        renames: &'a [(Vec<String>, String)],
+        ordered: &BTreeSet<u32>,
+    ) -> Self {
         let mut sites = Self {
             renames,
             ..Self::default()
@@ -80,7 +91,7 @@ impl<'a> Sites<'a> {
                         sites.literals.entry(name).or_default().push(inits);
                     }
                 }
-                Visited::Stmt(Stmt::Assign { target, .. })
+                Visited::Stmt(Stmt::Assign { id: site, target, .. })
                     if target.head.name != "self" || target.tail.len() != 1 =>
                 {
                     if let Some(LValueSeg::Field(id)) = target.tail.last() {
@@ -88,7 +99,7 @@ impl<'a> Sites<'a> {
                         // Unlike a local copy, a record parameter can
                         // alias a caller's field. The receiver may have
                         // a different name at every intervening call.
-                        if target.head.name != "self" {
+                        if target.head.name != "self" && !ordered.contains(&site.0) {
                             sites.indirect_fields.insert(&id.name);
                         }
                         // A write through another receiver can change a

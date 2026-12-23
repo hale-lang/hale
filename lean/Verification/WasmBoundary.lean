@@ -36,8 +36,8 @@ def allocated (targets : List Int) : List Did → List W
     if targets.contains t && size == 8 then p :: allocated targets ds else allocated targets ds
   | _ :: ds => allocated targets ds
 
--- The host returns the effective caller on a query. A setter alone
--- can change it. No call is assumed to have the desired arguments.
+-- The host returns the effective caller on a query. Releasing the
+-- active override clears it, just as a zero setter does. No call is assumed to have the desired arguments.
 def truthful (rt : Runtime) (current : Option W) : List Did → Prop
   | [] => True
   | .call f xs _ r :: ds =>
@@ -48,6 +48,8 @@ def truthful (rt : Runtime) (current : Option W) : List Did → Prop
       -- may be nonzero, so constrain it at the next query.
       truthful rt (if xs.head? = some 0 then none else xs.head?) ds
     else if f = rt.create then r ≠ 0 ∧ truthful rt current ds
+    else if f = rt.release then
+      truthful rt (if xs.head? = current then none else current) ds
     else truthful rt current ds
   | _ :: ds => truthful rt current ds
 
