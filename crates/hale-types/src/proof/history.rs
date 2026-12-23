@@ -1,5 +1,6 @@
 //! Projection of a serialized, per-key reply ledger. The supported
 //! session ends on worker replacement. No persistent storage is inferred.
+pub(super) mod keyed;
 use super::{state::Sites, Evidence, Refusal};
 use hale_model::{
     proof::{Goal, Ledger},
@@ -7,6 +8,28 @@ use hale_model::{
 };
 use hale_syntax::ast::*;
 use Refusal::{Invalid, Missing, Violated};
+
+/// Eligibility of a complete sender step, independent of its caller
+/// and the compiled form. Resolve its publication by function id.
+pub(super) fn sender(l: &LocusDecl, f: &FnDecl) -> bool {
+    !l.export
+        && l.annotations.is_empty()
+        && l.generics.is_empty()
+        && !f.export
+        && f.decorators.is_empty()
+        && f.generics.is_empty()
+        && f.params.is_empty()
+        && f.ret.is_none()
+        && f.fallible.is_none()
+        && f.rpc.is_none()
+        && f.ffi.is_none()
+        && f.body.tail.is_none()
+        && matches!(f.body.stmts.as_slice(), [Stmt::Send {
+            value: Expr::Struct { inits, .. },
+            or_disposition: Some(OrDisposition::Raise(_)),
+            ..
+        }] if inits.len() == 1 && inits.iter().all(|i| matches!(i.value, Expr::Literal(Literal::Int(_), _))))
+}
 
 pub(super) fn ledger(l: &LocusDecl, sites: &Sites<'_>) -> Option<(String, Ledger)> {
     if l.export
@@ -137,6 +160,15 @@ pub(super) fn session<'a>(
     }
     let endpoint = |topic: hale_model::TopicId| {
         let subject = e.topics[topic.index()].subject;
+        use crate::model_query::{
+            endpoint_incomplete, instance_domains, unresolved_publishers, Direction,
+        };
+        if endpoint_incomplete(m, subject, Direction::Downstream)
+            || endpoint_incomplete(m, subject, Direction::Upstream)
+            || !unresolved_publishers(m, &e.subjects[subject.index()].pattern).is_empty()
+        {
+            return None;
+        }
         let mut rows = r.subscribes.iter().filter(|s| s.subject == subject);
         let s = rows.next()?;
         if rows.next().is_some()
@@ -145,22 +177,23 @@ pub(super) fn session<'a>(
         {
             return None;
         }
-        let KeyPredicate::EqLiteral(KeyValue::Int(k)) = &s.key_predicate else {
-            return None;
-        };
         let owner = e.functions[s.handler.index()].owner?;
-        if e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
+        let domains = instance_domains(m, &[owner].into_iter().collect());
+        if domains.placed.len() != 1
+            || !domains.holes.is_empty()
+            || !domains.missing_placement.is_empty()
+            || e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
             || r.transitions.iter().any(|t| t.spawns.contains(&owner))
         {
             return None;
         }
-        Some((s.handler, *k))
+        Some(s)
     };
-    let missing =
-        || Missing("session needs one static receiver per topic with the same literal key".into());
-    let (handler, k) = endpoint(request).ok_or_else(missing)?;
-    let (_, out_key) = endpoint(reply).ok_or_else(missing)?;
-    if k != out_key {
+    let missing = || Missing("session needs one static receiver per topic".into());
+    let worker = endpoint(request).ok_or_else(missing)?;
+    let listener = endpoint(reply).ok_or_else(missing)?;
+    let (handler, in_key) = (worker.handler, &worker.key_predicate);
+    if in_key != &listener.key_predicate {
         return Err(missing());
     }
     if r.calls.iter().any(|c| c.to == handler)
@@ -183,6 +216,89 @@ pub(super) fn session<'a>(
     let [send] = replies.as_slice() else {
         return Err(Missing("expected one reply site".into()));
     };
+    if requests.is_empty()
+        || requests.iter().any(|p| p.declared_topic != Some(request))
+        || send.function != handler
+        || send.declared_topic != Some(reply)
+        || send.in_loop
+    {
+        return Err(Missing(
+            "unresolved requests or exclusive reply path".into(),
+        ));
+    }
+    // A public API entry or a call in a default can reach the method
+    // without a direct call edge. Only a delivery at this subscription
+    // may reach the reply site, once at most.
+    let mut producers = r.transitions.iter().filter_map(|t| {
+        t.outputs
+            .iter()
+            .find(|o| o.subject == output.subject)
+            .map(|o| (&t.trigger, o))
+    });
+    if !matches!(producers.next(), Some((Trigger::Deliver { subject, handler: f, site }, o))
+            if *subject == input.subject && *f == handler && *site == worker.site
+                && o.hi == Some(1) && o.site == send.provenance)
+        || producers.next().is_some()
+    {
+        return Err(Missing(
+            "reply requires an exclusive request delivery transition".into(),
+        ));
+    }
+    if in_key == &KeyPredicate::Fallback {
+        for topic in [input, output] {
+            if !matches!(topic.key.as_ref(), Some(k) if k.on_unmatched == hale_model::KeyOnUnmatched::Fallback)
+            {
+                return Err(Missing("session needs exhaustive key routing".into()));
+            }
+        }
+        let int = |p: &hale_model::Publish| match &p.key_domain {
+            Some(hale_model::KeyDomain::AnyOfType(t)) => t == "Int",
+            Some(hale_model::KeyDomain::Exact(values)) => {
+                !values.is_empty() && values.iter().all(|v| matches!(v, KeyValue::Int(_)))
+            }
+            Some(hale_model::KeyDomain::IntRange { .. }) => true,
+            _ => false,
+        };
+        if !requests.iter().all(|p| int(p))
+            || !int(send)
+            || send.disposition != PublishDisposition::Default
+        {
+            return Err(Missing(
+                "unresolved integer publication or reply disposition".into(),
+            ));
+        }
+        let rule = m
+            .analyses
+            .proof_bodies
+            .keyed_ledgers
+            .get(&e.functions[handler.index()].name)
+            .ok_or_else(|| Missing("needs a private per-key lookup, reply and insertion".into()))?;
+        if rule.publication != send.provenance
+            || r.publishes.iter().filter(|p| p.function == handler).count() != 1
+        {
+            return Err(Missing(
+                "handler and observed reply name different publication sites".into(),
+            ));
+        }
+        let same = |w: &hale_model::proof::DeliveryWord| matches!(w, hale_model::proof::DeliveryWord::Field(f) if f == key);
+        if !same(&rule.guard) || !same(&rule.insert) || !rule.reply.get(key).is_some_and(same) {
+            return Err(Missing(format!(
+                "lookup, reply and insertion must preserve the incoming {key}"
+            )));
+        }
+        return Ok(vec![Evidence::KeyedSession {
+            handler,
+            rule,
+            key: &input.key.as_ref().ok_or_else(missing)?.field,
+            requests,
+            reply: send,
+            worker,
+            listener,
+        }]);
+    }
+    let KeyPredicate::EqLiteral(KeyValue::Int(k)) = *in_key else {
+        return Err(missing());
+    };
     let published = |id| {
         m.analyses
             .proof_bodies
@@ -191,14 +307,8 @@ pub(super) fn session<'a>(
             .and_then(|fields| fields.get(key))
             .copied()
     };
-    if requests.is_empty()
-        || requests
-            .iter()
-            .any(|p| p.declared_topic != Some(request) || published(p.provenance) != Some(k))
-        || send.function != handler
-        || send.declared_topic != Some(reply)
+    if requests.iter().any(|p| published(p.provenance) != Some(k))
         || send.disposition != PublishDisposition::Raise
-        || send.in_loop
     {
         return Err(Missing(
             "request identity or exclusive fail-closed reply path is unproved".into(),

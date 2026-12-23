@@ -505,7 +505,10 @@ the physical call under a live arena premise. An optimized helper can
 be inlined into the checked instructions. If a direct call remains on
 Wasm, Lean follows its arguments into a fresh set of locals and puts
 the returned word back on the caller's stack. The step count includes
-the callee. Both bodies have to decode in full. For scratch regions
+the callee. Both bodies have to decode in full. A private word
+calculation can also branch. Lean checks both paths, including any
+caller that resumes after a return. The resulting value proof supplies
+no fixed instruction count or constant-time guarantee. For scratch regions
 Lean also checks that the handle passed to the release routine is the
 one returned by the creation call, even when it travels through a local.
 
@@ -618,6 +621,13 @@ On ARM64, a portable build can use an acquire load to check whether
 work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
+
+For a signed Wasm command, `command_prints` gives the printed line
+and normal exit in the shared `HaleIR.PrintsWord` relation. The host
+must format the signed argument in decimal, append one newline and
+produce no additional output. The claim covers this invocation of
+`main`. Relating its output to an independent reference function
+requires a separate proof for the selected input.
 
 On Wasm the host passes two zeros to the exported command. Lean tracks
 each argument separately through the wrapper, including local spills.
@@ -874,6 +884,13 @@ to be zero or one. `c_0_serves` relates the publications of a returning
 wrapper to the model worker under the live receiver and ledger
 premises. A failed dispatch that ends in panic is a separate path.
 Nothing here guarantees that a remote observer received a reply.
+
+In `retry.hl` the Wasm package also checks the method that submits
+the request. Look for `keyed-sender` in the manifest. It proves one
+request per successful call and checks that a failure goes to panic.
+The local dispatch contract must insert the request. A subsequent
+queue drain can change the queue again. The sender theorem does not
+prove how many times the application calls it.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
@@ -1245,7 +1262,7 @@ For example, a function in both groups violates the law even with
 `via { bus }` and no messages. The check starts at each function left
 after phase selection and masking. It tests that function before
 following any outgoing edge. Regenerate older packages with
-`hale verify --lean` to get this schema 14 statement. A package emitted with
+`hale verify --lean` to get this statement introduced in schema 14. A package emitted with
 `--lean-derive` states each such claim's reading over its own executions
 (`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
 with a check the kernel decides. What the theorem does not say is said
@@ -1300,6 +1317,20 @@ the declared pattern. It also checks every incoming path to a method of
 the locus, including calls through helpers. The same check on
 `tests/lean/pilot/annotations.hl` follows the archive's input back to
 the earlier planning message. A supervision failure starts a new chain.
+
+The `indirect` claim rules out calls from the sensor to the watch.
+Remove `via { calls }` and Hale reports a path through the bus.
+It matches the wire `buoy.north` against the subscription, even
+though the publisher wrote `Tide`. The declaration controls which
+grant can cover that edge. A literal publication on the same wire
+would still reach the watch and would need a named topic to be granted.
+
+Regenerate older packages to use schema 15. In `Derivation.lean`,
+`c_1_visible` covers running frames and queued
+senders. It still applies after the sender finishes. The effect
+exclusion `public_data` gets the same treatment in `c_2_visible`.
+The two `_runs` roots use those proofs. Neither promises that the
+watch will run.
 
 The gauge also asks for `no_silent_loss`. The manifest distinguishes
 two results. The source sites exclude swallowing, shedding and

@@ -5,6 +5,23 @@
 //! linked entry is refused.
 use super::*;
 
+/// The place each use of the model's theorem for ordinal `n` names in
+/// that theorem's list of entries. The theorem is `c_n`, or the
+/// conjunct of it that states the group's agreement with its reference.
+fn places_of(artifact: &str, n: usize) -> Vec<String> {
+    let law = format!("HaleReference.member c_{n}");
+    artifact
+        .match_indices(&law)
+        .filter_map(|(i, _)| {
+            let mut words = artifact[i + law.len()..].split(' ');
+            let conjunct = words.next()?;
+            let place = words.next()?;
+            let whole = conjunct.chars().all(|c| matches!(c, '.' | '1' | '2'));
+            (whole && artifact[i + law.len()..].contains("(by decide)")).then(|| place.to_owned())
+        })
+        .collect()
+}
+
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
@@ -197,9 +214,8 @@ fn refinement_claims_are_bound_to_every_member_on_native_targets() {
     assert_eq!(scoped, ["folded"]);
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     // One model theorem serves both members of the first claim.
-    assert!(artifact.contains("HaleReference.member c_0 "), "{artifact}");
-    assert_eq!(artifact.matches("HaleReference.member c_0 ").count(), 2);
-    assert!(artifact.contains("HaleReference.member c_1 0 (by decide)"));
+    assert_eq!(places_of(&artifact, 0).len(), 2, "{artifact}");
+    assert_eq!(places_of(&artifact, 1), ["0"], "{artifact}");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -233,15 +249,9 @@ fn a_group_of_several_members_is_bound_member_by_member() {
     assert_eq!(members, ["apart", "folded", "scale", "spare"]);
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     // Each member names its own place in the model theorem's list.
-    for at in 0..4 {
-        assert_eq!(
-            artifact
-                .matches(&format!("HaleReference.member c_0 {at} (by decide)"))
-                .count(),
-            1,
-            "{artifact}"
-        );
-    }
+    let mut places = places_of(&artifact, 0);
+    places.sort();
+    assert_eq!(places, ["0", "1", "2", "3"], "{artifact}");
     fs::remove_dir_all(dir).unwrap();
 }
 

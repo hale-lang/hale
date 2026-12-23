@@ -234,6 +234,45 @@ pub struct StateMachine {
     pub writes: Vec<Write>,
 }
 
+/// A word in a typed delivery. Names belong to the input record, not
+/// to a local variable of the handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryWord {
+    Field(String),
+    Literal(i64),
+}
+
+/// Both operations must resolve to the same private, initially empty
+/// non-evicting collection. Payloads are observed by their index only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Set,
+    HashMap,
+}
+
+/// The transition on a missing key publishes first, then records the
+/// key. The already-present path returns without publishing or writing.
+/// The three word sources are kept distinct until a claim is selected.
+#[derive(Clone, Debug)]
+pub struct KeyedLedger {
+    /// Site of the observed send on the miss path.
+    pub publication: crate::ProvenanceId,
+    /// Private receiver parameter shared by the lookup and insertion.
+    pub slot: String,
+    /// Resolved collection locus stored in the private parameter.
+    pub collection: String,
+    /// Checked implementation of membership in the collection.
+    pub storage: Membership,
+    /// Field that indexes the stored record.
+    pub index: String,
+    /// Request value tested for membership on both paths.
+    pub guard: DeliveryWord,
+    /// Published field values on a miss, keyed by reply field name.
+    pub reply: std::collections::BTreeMap<String, DeliveryWord>,
+    /// Value installed as the stored record’s index on a miss.
+    pub insert: DeliveryWord,
+}
+
 /// A guarded publish followed by a local ledger update.
 #[derive(Clone, Debug)]
 pub struct Ledger {
@@ -310,8 +349,13 @@ pub struct Facts {
     pub subjects: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Unit method to receiver, complete update index and input names.
     pub unit_steps: std::collections::BTreeMap<crate::FunctionId, (String, usize, Vec<String>)>,
+    /// Checked private membership transitions by canonical handler name.
+    pub keyed_ledgers: std::collections::BTreeMap<String, KeyedLedger>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
+    /// Nullary unit methods whose only operation is an unconditional
+    /// raising send. The Publish row supplies its topic and payload.
+    pub senders: std::collections::BTreeSet<crate::FunctionId>,
     /// Checked Boolean functions over positional inputs and the return word.
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.

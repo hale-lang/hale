@@ -252,8 +252,13 @@ pub(super) fn emit(
     lifts: &[Option<Lift>],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
-    // The Wasm receiver and signed arguments are numbered locals.
-    // Index 128 cannot be a local in the accepted method profile.
+    // The reader, the register the receiver arrives in, the stack
+    // pointer's number and the registers the arguments arrive in. A
+    // native reader is told which routines a method may call: they
+    // take their arguments in registers, so a frame word kept across
+    // one of them is still there afterwards. The Wasm receiver and
+    // signed arguments are numbered locals, and index 128 cannot be a
+    // local in the accepted method profile.
     let locals = (1..=32).collect::<Vec<u32>>();
     let (decode, receiver, stack, registers): (Option<&str>, u32, u32, &[u32]) =
         match (target.arch, target.os) {
@@ -290,6 +295,7 @@ pub(super) fn emit(
         let panic = address(PANIC)?;
         let mut targets = BTreeMap::new();
         for c in CALLS {
+            // A routine the link left out cannot be called.
             if let Ok(a) = address(c) {
                 targets.insert(c.to_owned(), a);
             }
