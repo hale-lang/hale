@@ -77,6 +77,7 @@ pub(super) fn wasm_heap(text: &mut String) -> String {
         WASM,
         include_str!("../../../../../../../../lean/Verification/WasmHeap.lean"),
         include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmTests.lean"),
     ] {
         if !text.contains(lib) {
             text.push_str(lib);
