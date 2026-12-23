@@ -1,6 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
+mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
 use std::{
@@ -213,6 +214,143 @@ fn inventory_with_origins<'a>(
                 || !roots.insert(name)
             {
                 return Err(format!("invalid sampling proof for claim {id}"));
+            }
+            if let Some(cap) = row.get("capacity") {
+                let t = theorem(cap, "theorem")?;
+                let range = cap["range_ordinal"].as_u64().ok_or("missing range claim")?;
+                if t != format!("{name}_capacity") || range == id
+                    || !claims.get(&range).is_some_and(|c| c["model"].is_string())
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid chunk proof for claim {id}"));
+                }
+            }
+            if let Some(output) = row.get("output") {
+                let t = theorem(output, "theorem")?;
+                let n = output["draws"].as_u64().ok_or("missing sample count")?;
+                let limit = row["capacity"]["max_chunk"].as_u64().ok_or("missing chunk limit")?;
+                if t != format!("{name}_output") || n == 0 || n > limit
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid sampled output for claim {id}"));
+                }
+                if let Some(trace) = output.get("trace") {
+                    let t = theorem(trace, "theorem")?;
+                    if t != format!("{name}_trace") || trace["status"] != "conditional"
+                        || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled trace for claim {id}"));
+                    }
+                }
+                if let Some(source) = output.get("source") {
+                    match source["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(source, "theorem")?;
+                            if t != format!("{name}_command")
+                                || source["entry"] != format!("sweep_{id}_{slot}_source")
+                                || output.get("trace").is_none() || !roots.insert(t)
+                            {
+                                return Err(format!("invalid sampled command for claim {id}"));
+                            }
+                        }
+                        Some("open") if source.get("theorem").is_none()
+                            && source.get("entry").is_none()
+                            && source["reason"].is_string() => {}
+                        _ => return Err(format!("invalid sampled command status for claim {id}")),
+                    }
+                }
+                if let Some(frames) = output.get("frames") {
+                    let t = theorem(frames, "theorem")?;
+                    if t != format!("{name}_frames") || frames["status"] != "conditional"
+                        || output.get("trace").is_none() || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled frames for claim {id}"));
+                    }
+                }
+                if let Some(v) = output.get("visibility") {
+                    match v["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(v, "theorem")?;
+                            if t != format!("{name}_visibility")
+                                || !roots.insert(t)
+                                || ["first", "later", "missed", "overlap", "boundary"]
+                                    .iter()
+                                    .any(|k| v[*k].as_u64().is_none())
+                            {
+                                return Err(format!("invalid visibility proof for claim {id}"));
+                            }
+                            if let Some(depth) = v.get("depth") {
+                                let name_in_package = theorem(depth, "theorem")?;
+                                if name_in_package != format!("{name}_depth")
+                                    || !roots.insert(name_in_package)
+                                    || depth["gap_upper_bound"].as_u64().is_none()
+                                {
+                                    return Err(format!("invalid depth proof for claim {id}"));
+                                }
+                            }
+                            if let Some(scene) = v.get("scene") {
+                                match scene["status"].as_str() {
+                                    Some("checked") => {
+                                        let t = theorem(scene, "theorem")?;
+                                        let axes = rows(output, "axes")?;
+                                        let steps = rows(scene, "steps")?;
+                                        if t != format!("{name}_scene")
+                                            || !roots.insert(t)
+                                            || v.get("depth").is_none()
+                                            || axes.is_empty() || steps.len() != axes.len()
+                                            || axes.iter().chain(steps).any(|n| n.as_u64().is_none_or(|d| d == 0))
+                                            || rows(scene, "objects")?.is_empty()
+                                            || scene["slab_half_width"].as_u64().is_none()
+                                            || scene["background"].as_i64().is_none()
+                                        {
+                                            return Err(format!("invalid camera for claim {id}"));
+                                        }
+                                        if let Some(host) = scene.get("host") {
+                                            let t = theorem(host, "theorem")?;
+                                            if t != format!("{name}_marginal")
+                                                || !roots.insert(t)
+                                                || host["status"] != "conditional"
+                                            {
+                                                return Err(format!("invalid marginal law for claim {id}"));
+                                            }
+                                        }
+                                        if let Some(recording) = scene.get("recording") {
+                                            let t = theorem(recording, "theorem")?;
+                                            if t != format!("{name}_recorded")
+                                                || !roots.insert(t)
+                                                || recording["status"] != "conditional"
+                                                || scene.get("host").is_none()
+                                                || output.get("frames").is_none()
+                                            {
+                                                return Err(format!("invalid recorded image for claim {id}"));
+                                            }
+                                        }
+                                    }
+                                    Some("open") if scene.get("theorem").is_none()
+                                        && scene.get("host").is_none()
+                                        && scene.get("recording").is_none() => {}
+                                    _ => return Err(format!("invalid camera status for claim {id}")),
+                                }
+                            }
+                        }
+                        Some("open") if ["theorem", "depth", "scene"].iter().all(|k| v.get(*k).is_none()) => {}
+                        _ => return Err(format!("invalid visibility status for claim {id}")),
+                    }
+                }
+                if let Some(v) = output.get("variance") {
+                    match v["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(v, "theorem")?;
+                            if t != format!("{name}_error") || v["numerator"].as_u64().is_none()
+                                || v["denominator"].as_u64().unwrap_or(0) == 0 || !roots.insert(t)
+                            {
+                                return Err(format!("invalid error coefficient for claim {id}"));
+                            }
+                        }
+                        Some("symbolic") if v.get("theorem").is_none() => {}
+                        _ => return Err(format!("invalid variance status for claim {id}")),
+                    }
+                }
             }
         }
     }
@@ -516,6 +654,8 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     }
     structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
+    sampling::check(&manifest, &rows)?;
+    sampling::confirm(&manifest, &lake, dir, &path)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
@@ -542,6 +682,116 @@ mod tests {
         assert_eq!(summary["model_theorems"], 1);
         assert_eq!(summary["sampling"], m["sampling"]);
         let valid = m["sampling"][0].clone();
+        m["sampling"][0]["capacity"] =
+            json!({"range_ordinal":0,"theorem":"c_3_sampling_1_capacity"});
+        assert!(inventory(&m).is_err());
+        m["theorems"].as_array_mut().unwrap().push(json!({"ordinal":5,"name":"range","theorem":"c_5"}));
+        m["sampling"][0]["capacity"]["range_ordinal"] = json!(5);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_capacity"));
+        m["sampling"][0]["output"] = json!({"theorem":"c_3_sampling_1_output","draws":4});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["capacity"]["max_chunk"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_output"));
+        m["sampling"][0]["output"]["trace"] =
+            json!({"theorem":"c_3_sampling_1_trace","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_trace"));
+        m["sampling"][0]["output"]["trace"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["status"] = json!("conditional");
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_0_trace");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_1_trace");
+        m["sampling"][0]["output"]["source"] =
+            json!({"status":"open","reason":"unsupported"});
+        assert!(!inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        m["sampling"][0]["output"]["source"] = json!({
+            "theorem":"c_3_sampling_1_command","entry":"sweep_3_1_source","status":"checked"
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        for (key, value) in [
+            ("status", "open"), ("entry", "sweep_3_2_source"), ("theorem", "c_3_sampling_0_command")
+        ] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["source"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["frames"] =
+            json!({"theorem":"c_3_sampling_1_frames","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_frames"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_3_sampling_0_frames")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["frames"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["visibility"] = json!({"status":"checked","theorem":"c_3_sampling_1_visibility","first":1,"later":0,"missed":0,"overlap":0,"boundary":0});
+        assert!(inventory(&m)
+            .unwrap()
+            .0
+            .contains("c_3_sampling_1_visibility"));
+        m["sampling"][0]["output"]["visibility"]["depth"] =
+            json!({"theorem":"c_3_sampling_1_depth","gap_upper_bound":10});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_depth"));
+        m["sampling"][0]["output"]["axes"] = json!([2]);
+        m["sampling"][0]["output"]["visibility"]["scene"] = json!({
+            "theorem":"c_3_sampling_1_scene","status":"checked","steps":[3],
+            "objects":[{"center":[1],"value":3,"squared_radius":1,"depth":5,"closed":true}],
+            "background":0,"slab_half_width":4
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_scene"));
+        for axes in [json!([]), json!([0]), json!([2, 1]), json!([-1])] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["axes"] = axes;
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut wrong = m.clone();
+        wrong["sampling"][0]["output"]["visibility"]["scene"]["steps"] = json!([0]);
+        assert!(inventory(&wrong).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"] =
+            json!({"theorem":"c_3_sampling_1_marginal","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_marginal"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["recording"] =
+            json!({"theorem":"c_3_sampling_1_recorded","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_recorded"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_2_sampling_1_recorded")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["visibility"]["scene"]["recording"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("frames");
+        assert!(inventory(&missing).is_err());
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"]["visibility"]["scene"]
+            .as_object_mut().unwrap().remove("host");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("conditional");
+        m["sampling"][0]["output"]["visibility"]["scene"]["status"] = json!("open");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"] =
+            json!({"status":"open","reason":"no_regular_grid_fit"});
+        m["sampling"][0]["output"]["visibility"]["depth"]["gap_upper_bound"] = json!(-1);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["status"] = json!("open");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"] =
+            json!({"status":"open","reason":"integer_overflow"});
+        m["sampling"][0]["output"]["variance"] = json!({"status":"checked","numerator":1,"denominator":0,"theorem":"c_3_sampling_1_error"});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["variance"]["denominator"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_error"));
+        m["sampling"][0]["output"]["draws"] = json!(5);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["draws"] = json!(4);
+        m["sampling"][0]["capacity"]["theorem"] = json!("c_3_sampling_2_capacity");
+        assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid, valid]);
         assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid]);

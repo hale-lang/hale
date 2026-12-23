@@ -16,6 +16,7 @@ pub(crate) mod subject;
 mod saturate;
 mod state;
 pub mod structural;
+mod sweep;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -188,6 +189,7 @@ pub(crate) fn derive(
     }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
+        facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
 }
