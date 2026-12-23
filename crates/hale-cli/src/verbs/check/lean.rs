@@ -3223,6 +3223,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         p.sys = Some((sys, names));
     }
+    let mut sampling = Vec::new();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
@@ -3233,6 +3234,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
     let mut has_refinement = method_programs;
+    let mut has_bits = false;
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
     let mut deliveries = BTreeMap::new();
@@ -3257,8 +3259,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate(&table, model, q) {
+            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
+                    if opts.derive.is_some() {
+                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
+                    }
                     for (member, ev) in evidence.iter().enumerate() {
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
@@ -3266,6 +3271,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
+                    has_bits |= evidence.iter().any(replay::uses_bits);
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3815,8 +3821,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
-        if has_refinement || adapters {
+        if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
+        }
+        if has_bits {
+            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
         }
         pr.push('\n');
     } else if method_programs {
@@ -3899,6 +3908,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
     let (mut extra, idempotency) = idempotency::emit(model, &mut pr, with_derivation);
+    if with_derivation && !sampling.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
+        let mut rows = Vec::new();
+        for law in sampling {
+            pr.push_str(&law.proof);
+            rows.push(law.row);
+        }
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+    }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),

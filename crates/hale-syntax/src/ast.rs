@@ -706,6 +706,9 @@ pub enum ClaimForm {
         operand: Option<Ident>,
         number: Option<i64>,
         formula: Option<Box<Expr>>,
+        /// A standalone proposition carries no executable expression sites
+        /// outside its ordinary atomic terms.
+        proposition: Option<Box<ClaimProposition>>,
     },
     /// `forbid reaches(SRC, DST) [via { calls, bus }] [during P]
     /// [avoiding G]` — absence under closure. No path from any
@@ -4394,6 +4397,24 @@ impl PartialEq for NodeId {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaimBinder {
+    pub name: Ident,
+    pub sort: Ident,
+    pub parameter: Option<Ident>,
+}
+
+/// Quantification is confined to theorem arguments. It never adds a
+/// function parameter, an executable call or a runtime type.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClaimProposition {
+    Forall(Vec<ClaimBinder>, Box<Self>),
+    Exists(Vec<ClaimBinder>, Box<Self>),
+    Implies(Box<Self>, Box<Self>),
+    Not(Box<Self>),
+    Atom(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
