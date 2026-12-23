@@ -1,7 +1,8 @@
 //! Keep the ordered source trace separate from the endpoint graph.
 //! A directly reached segment can use the already checked method history.
+use super::super::lean_string;
 use hale_model::{
-    proof::lifecycle::{Reply, Step, Trace, Value},
+    proof::lifecycle::{Barrier, Reply, Step, Trace, Value},
     ApplicationModel, DispatchKind, FunctionId, FunctionKind,
 };
 use serde_json::{json, Value as Json};
@@ -12,10 +13,30 @@ fn path(names: &[String]) -> String {
         "[{}]",
         names
             .iter()
-            .map(|n| format!("{n:?}"))
+            .map(|n| lean_string(n))
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+// Keep the complete description of an opaque argument in the trace.
+// Only the word and single-field literal constructors can supply input.
+fn description(v: &Value) -> String {
+    match v {
+        Value::Int(n) => format!("Int({n})"),
+        Value::Local(i) => format!("Local({i})"),
+        Value::Record { name, fields } => {
+            let fields = fields
+                .iter()
+                .map(|(key, value)| format!("({}, {})", lean_string(key), description(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Record {{ name: {}, fields: [{fields}] }}",
+                lean_string(name)
+            )
+        }
+    }
 }
 
 fn operand(v: &Value) -> String {
@@ -24,13 +45,27 @@ fn operand(v: &Value) -> String {
         Value::Local(slot) => return format!("(.slot {slot})"),
         Value::Record { name, fields } => {
             if let [(field, Value::Int(n))] = &fields[..] {
-                return format!("(.record {name:?} {field:?} ({} : BitVec 64))", *n as u64);
+                return format!(
+                    "(.record {} {} ({} : BitVec 64))",
+                    lean_string(name),
+                    lean_string(field),
+                    *n as u64
+                );
             }
         }
     }
-    // Preserve non-selected arguments as barriers. Other shapes can
-    // never produce a request via Lifecycle.input.
-    format!("(.other {:?})", format!("{v:?}"))
+    format!("(.other {})", lean_string(&description(v)))
+}
+
+fn reason(b: &Barrier) -> String {
+    match b {
+        Barrier::Assertion => "Assertion".into(),
+        Barrier::Write(fields) => format!("Write({})", path(fields)),
+        Barrier::Mutable => "Mutable".into(),
+        Barrier::Alias => "Alias".into(),
+        Barrier::Unresolved => "Unresolved".into(),
+        Barrier::Unsupported => "Unsupported".into(),
+    }
 }
 
 fn reply(r: Reply) -> Option<u32> {
@@ -43,7 +78,7 @@ fn reply(r: Reply) -> Option<u32> {
 fn op(s: &Step) -> String {
     match s {
         Step::Bind { slot, value } => format!("(.bind {slot} {})", operand(value)),
-        Step::Barrier(b) => format!("(.barrier {:?})", format!("{b:?}")),
+        Step::Barrier(b) => format!("(.barrier {})", lean_string(&reason(b))),
         Step::Increment { path: p, by } => {
             format!("(.increment ⟨{}, ({} : BitVec 64)⟩)", path(p), *by as u64)
         }

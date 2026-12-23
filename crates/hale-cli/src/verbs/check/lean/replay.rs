@@ -223,6 +223,11 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Index(candidate) => {
+                goals.push(candidate.proposition.clone());
+                proofs.push(candidate.proof.clone());
+                continue;
+            }
             Evidence::Invocation { function, method, inputs, post } => {
                 let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
                 goals.push(goal);

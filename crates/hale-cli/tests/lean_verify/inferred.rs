@@ -357,6 +357,35 @@ fn a_bounded_child_commits_on_the_last_install_only() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+fn audit_frame(dir: &Path, output: &str) -> (i32, String, String) {
+    run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            output,
+        ],
+        dir,
+    )
+}
+
+fn reject_frame(dir: &Path, edited: &Value, output: &str) {
+    fs::write(
+        dir.join("pkg/MANIFEST.json"),
+        serde_json::to_vec(edited).unwrap(),
+    )
+    .unwrap();
+    let (code, out, err) = audit_frame(dir, output);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("commit boundaries do not match the imported frame"),
+        "{err}"
+    );
+    assert!(!dir.join(output).join("coverage.json").exists());
+}
+
 #[test]
 fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
     let dir = scratch("bounded-install");
@@ -389,20 +418,7 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
         );
         assert_eq!(code, 0, "{out} {err}");
         let pkg = dir.join("pkg");
-        let audit = |output| {
-            run(
-                &[
-                    "ingest-lean",
-                    "--fold-imports",
-                    "--package",
-                    "pkg",
-                    "-o",
-                    output,
-                ],
-                &dir,
-            )
-        };
-        let (code, out, err) = audit("real");
+        let (code, out, err) = audit_frame(&dir, "real");
         assert_eq!(code, 0, "{out} {err}");
         // Both lengths are legal at capacity one. Preserve all source
         // digests, the total instruction count and the transition order.
@@ -426,14 +442,34 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
         prefix["list_writes"] = json!([[1, 3], [3, 7], [7, 11]]);
         prefix["write_rows"][2] = json!(0);
         prefix["write_rows"][4] = Value::Null;
-        fs::write(&file, serde_json::to_vec(&edited).unwrap()).unwrap();
-        let (code, out, err) = audit("premature");
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(
-            err.contains("list commit boundaries do not match the imported frame"),
-            "{err}"
-        );
-        assert!(!dir.join("premature/coverage.json").exists());
+        reject_frame(&dir, &edited, "premature");
+
+        // Deleting both inventories cannot turn an imported Batches
+        // witness into Covers, even at the original commit positions.
+        for (output, mut stripped) in [("disguised", edited), ("unlisted", m.clone())] {
+            let target = stripped["method_projections"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|t| t["function"] == link["callee"])
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            target.remove("lists").unwrap();
+            target.remove("list_writes").unwrap();
+            let monitor = stripped["saturation"]["states"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|s| s["locus"] == "Monitor")
+                .unwrap();
+            monitor["induction"]["prefixes"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("list_writes")
+                .unwrap();
+            reject_frame(&dir, &stripped, output);
+        }
         fs::write(file, original).unwrap();
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
         let start = proof
@@ -533,6 +569,20 @@ fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
             &dir,
         );
         assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = audit_frame(&dir, "scalar");
+        assert_eq!(code, 0, "{out} {err}");
+        let mut early = m.clone();
+        let kiosk = early["saturation"]["states"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["locus"] == "Kiosk")
+            .unwrap();
+        kiosk["induction"]["prefixes"][0]["write_rows"] = json!([5, null, 6, 7]);
+        let file = pkg.join("MANIFEST.json");
+        let original = fs::read(&file).unwrap();
+        reject_frame(&dir, &early, "local");
+        fs::write(file, original).unwrap();
         reject_forged_transfers(
             &lake,
             &pkg,
