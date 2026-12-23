@@ -260,10 +260,37 @@ example : journalEffects changed =
 fn reject(dir: &Path) {
     let (code, out, err) = prove(dir);
     assert_ne!(code, 0, "{out} {err}");
-    assert!(
-        format!("{out}{err}").contains("Artifact.lean"),
-        "{out} {err}"
-    );
+    // A broken support module also makes Lean reject the package. Only
+    // count a failed obligation inside the generated method simulation.
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let mut failed = false;
+    for line in err.lines().chain(out.lines()) {
+        let Some((_, site)) = line.split_once("Artifact.lean:") else {
+            continue;
+        };
+        let Some((number, message)) = site.split_once(':') else {
+            continue;
+        };
+        let Some(at) = number.parse::<usize>().ok() else {
+            continue;
+        };
+        let enclosing = proof
+            .lines()
+            .take(at)
+            .filter(|s| {
+                ["theorem ", "def ", "end ", "namespace "]
+                    .iter()
+                    .any(|prefix| s.starts_with(prefix))
+            })
+            .last();
+        assert!(
+            enclosing.is_some_and(|s| s.starts_with("theorem answered :"))
+                && message.contains("`grind` failed"),
+            "unexpected Lean failure at {enclosing:?}\n{line}"
+        );
+        failed = true;
+    }
+    assert!(failed, "missing method failure\n{out} {err}");
 }
 
 fn dial(tag: &str) -> PathBuf {
