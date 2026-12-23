@@ -70,14 +70,15 @@ structure Wrapper where
   rt : HaleTrace.Runtime
   tree : Tree
 
-private def wrapper (b : Bytes) (name reclaim subject : List Nat) : Option Wrapper := do
+private def readWrapper (b : Bytes) (name subject args : List Nat)
+    (extra : List (List Nat × List Nat × Bool)) : Option Wrapper := do
   let m ← openModule b
   -- There are no global imports. Global 0 must be a mutable i32.
   let g ← findSection b 6 8 64
   let (count,p) ← read b g.lo
   guard (count > 0 && byte b p == 127 && byte b (p+1) == 1)
   let f ← privateIndex b name
-  let body ← entryBody m f [96,2,127,127,0]
+  let body ← entryBody m f ([96,args.length] ++ args ++ [0])
   let dispatch := symbol "lotus_bus_dispatch_keyed_fallible_flat"
   let panic := symbol "lotus_root_panic"
   let pub ← privateIndex b dispatch
@@ -85,11 +86,9 @@ private def wrapper (b : Bytes) (name reclaim subject : List Nat) : Option Wrapp
   guard (pub != fail)
   let targets ← calls m (arenaCalls ++ [
     (dispatch, [127,127,127,126,127,126,126], true),
-    (panic, [127,126,127], false),
-    (reclaim, [127], false),
-    (symbol "lotus_bus_stop_failed_self", [127], true)])
+    (panic, [127,126,127], false)] ++ extra)
   let others := (targets.map Prod.fst).filter (fun i => i != pub && i != fail)
-  let initial ← start b body [127,127]
+  let initial ← start b body args
   let tree := follow b body.hi targets 512 initial
   let literal := subject ++ [0]
   let addrs := (← subjects pub tree).eraseDups
@@ -100,7 +99,9 @@ private def wrapper (b : Bytes) (name reclaim subject : List Nat) : Option Wrapp
   return ⟨⟨pub,fail,others.map Int.ofNat,addrs⟩,tree⟩
 
 def session (b : Bytes) (name reclaim subject : List Nat) : Wrapper :=
-  (wrapper b name reclaim subject).getD ⟨⟨0,0,[],[]⟩,.stuck 0⟩
+  (readWrapper b name subject [127,127] [
+    (reclaim, [127], false),
+    (symbol "lotus_bus_stop_failed_self", [127], true)]).getD ⟨⟨0,0,[],[]⟩,.stuck 0⟩
 
 def Wrapper.handler (s : Wrapper) (retired off key : Nat) :=
   certify s.rt 0 retired off key (normalize s.tree)

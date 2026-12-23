@@ -34,7 +34,7 @@ impl Refusal {
                 return p;
             }
             Self::Missing(s) => ("unresolved", s),
-            Self::Violated(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
+            Self::Violated(s) | Self::KeyedRestart(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
             Self::Invalid(s) => ("invalid", s),
         };
         let (law, arg, bound) = goal.predicate.parts();

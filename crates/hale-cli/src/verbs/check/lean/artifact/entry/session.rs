@@ -18,6 +18,7 @@ pub(super) struct Law {
     wrapper: String,
     key: i64,
     subject: String,
+    senders: Vec<crate::shared::wasm_sender::Sender>,
 }
 
 /// Targets with an instruction reader for keyed handler wrappers.
@@ -51,6 +52,11 @@ pub(super) fn select(
             continue;
         };
         let evidence = evaluate(table, model, q).map_err(|_| "missing keyed session proof")?;
+        // The literal wrapper interpreter does not establish a collection
+        // operation on a dynamic key. Preserve its model theorem only.
+        if matches!(&evidence[..], [Evidence::KeyedSession { .. }]) {
+            continue;
+        }
         let [Evidence::Session { key, .. }] = &evidence[..] else {
             return Err("missing keyed handler".into());
         };
@@ -63,14 +69,13 @@ pub(super) fn select(
         let input = q.topics[0].topic.ok_or("missing request")?;
         let reply = q.topics[1].topic.ok_or("missing reply")?;
         let output = &model.entities.topics[reply.index()];
-        if target.arch == TargetArch::Wasm32 {
-            // The monitor checks a single eight-byte key. Filter by the
-            // declared payload, including fields defaulted at the send.
-            // Never recover a missing proof by inspecting the artifact.
-            let payload = &model.entities.payloads[output.payload.index()];
-            if payload.opaque || payload.shape != format!("{field}:i") {
-                continue;
-            }
+        // The monitor checks a single eight-byte key. Filter by the
+        // declared payload, including fields defaulted at the send.
+        // Never recover a missing proof by inspecting the artifact.
+        if target.arch == TargetArch::Wasm32
+            && !crate::shared::wasm_sender::word_payload(model, reply, field)
+        {
+            continue;
         }
         let subject = &model.entities.subjects[output.subject.index()].pattern;
         if subject.is_empty() || subject.as_bytes().contains(&0) {
@@ -95,6 +100,11 @@ pub(super) fn select(
             wrapper: format!("__hwrap_{owner}_{method}"),
             key: *key,
             subject: subject.clone(),
+            senders: if target.arch == TargetArch::Wasm32 {
+                crate::shared::wasm_sender::select(model, input, field)
+            } else {
+                vec![]
+            },
         });
     }
     Ok(laws)
@@ -148,6 +158,7 @@ pub(super) fn emit(
         wrapper,
         key,
         subject,
+        ..
     } in laws
     {
         let mut literal = subject.as_bytes().to_vec();

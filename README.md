@@ -34,48 +34,52 @@ You choose which component owns each piece of state, how components exchange typ
 
 **One reply per key, per worker session, if the request is delivered.** That’s how you might describe the service to another engineer. In Hale, you can ask the compiler to check that promise.
 
-Hale calls a component a `locus`. Here the gateway sends request `7` twice and the worker remembers whether it has replied. Save this expanded version of [Hale’s retry test](./tests/lean/verification/retry.hl) as `worker.hl`.
+Hale calls a component a `locus`. In this [runnable example](./tests/lean/verification/session_keys.hl), the program reads two request IDs from the command line and the gateway sends both twice. The worker keeps a private set of IDs it has answered. Save the following as `worker.hl`.
 
 ```hale
 type Message { id: Int = 0; }
 
-// Route by request ID. An unmatched key must fail explicitly.
+// Each subscriber accepts every Int ID.
 topic Requests {
     payload: Message;
     keyed_by id;
-    on_unmatched: fail;
+    on_unmatched: fallback;
 }
 
 topic Replies {
     payload: Message;
     keyed_by id;
-    on_unmatched: fail;
+    on_unmatched: fallback;
 }
 
 locus Gateway {
     bus { publish Requests; }
-    fn send() { Requests <- Message { id: 7 } or raise; }
+    fn send(id: Int) { Requests <- Message { id: id }; }
+}
+
+@form(set)
+locus Sent {
+    capacity { pool items of Message indexed_by id; }
 }
 
 locus Worker {
-    // One worker for key 7. A restart clears this flag.
-    params { sent: Bool = false; }
+    params { sent: Sent = Sent { }; }
 
     bus {
-        subscribe Requests as handle where key == 7;
+        subscribe Requests as handle where key == _;
         publish Replies;
     }
 
     fn handle(msg: Message) {
-        if self.sent { return; } // Ignore retries after a successful reply.
+        if self.sent.contains(msg.id) { return; }
 
-        Replies <- Message { id: 7 } or raise;
-        self.sent = true;
+        Replies <- Message { id: msg.id };
+        self.sent.insert(msg);
     }
 }
 
 locus Receiver {
-    bus { subscribe Replies as complete where key == 7; }
+    bus { subscribe Replies as complete where key == _; }
     fn complete(msg: Message) { println(msg.id); }
 }
 
@@ -87,8 +91,12 @@ main locus Demo {
     }
 
     run() {
-        self.gateway.send();
-        self.gateway.send(); // Retry the same request.
+        let a = std::str::parse_int(std::env::arg(1)) or raise;
+        let b = std::str::parse_int(std::env::arg(2)) or raise;
+        self.gateway.send(a);
+        self.gateway.send(b);
+        self.gateway.send(a);
+        self.gateway.send(b);
     }
 
     claims {
@@ -104,17 +112,20 @@ fn main() { Demo { }; }
 ```
 
 ```sh
-hale run worker.hl       # prints 7 once
-hale verify worker.hl    # checks all three claims
+hale run worker.hl 83 -7     # prints 83 and -7, each once
+hale run worker.hl 43 43     # prints 43 once
+hale verify worker.hl        # checks all three claims
 ```
 
-Hale checks all three claims against one [application model](./docs/src/the-model.md). The first two rule out routes configured to silently drop messages. The third covers **every finite event history in one worker session**. No delivery means no reply. One or more deliveries mean exactly one reply, even if the acknowledgment gets lost.
+Hale checks the claims against one [application model](./docs/src/the-model.md). The two `no_silent_loss` claims rule out routes configured to drop messages silently. The last claim covers **every finite interleaving of Int IDs in one worker session**. Each ID gets zero reply publications before delivery and exactly one after a completed delivery. A lost acknowledgment can trigger a retry. Another ID cannot change that count.
 
-**What if the worker restarts?** Remove `, session` and run `hale verify` again. Hale finds a counterexample.
+This proof assumes live registered routes, serialized handling without reentry, and a private set with enough storage for one entry per distinct ID. A refused attempt has no effect. A successful publication and the following insertion must complete without interruption. The proof counts publications. It does not guarantee that a subscriber prints them or that a request will eventually arrive.
+
+**What if the worker restarts?** Remove `, session` and run `hale verify worker.hl` again. Hale finds a counterexample.
 
 ```text
-recovery counterexample for id=7: deliver, lose acknowledgement,
-restart with the private flag cleared, retry. Two replies are published
+recovery counterexample for any id: deliver, lose acknowledgement,
+restart with the private ledger cleared, retry. Two replies are published
 ```
 
 ## Features
@@ -166,24 +177,15 @@ In `worker.hl`, restore `, session` if you removed it. Ask Hale to generate the 
 hale verify worker.hl --lean worker-proof --lean-derive --check-lean worker-proof
 ```
 
-Hale supplies the proof. Here’s the third theorem in `worker-proof/Proofs.lean`, with readable names and the definition of `once` expanded.
+Hale generates the third theorem in `worker-proof/Proofs.lean`. The three functions select the ID for the lookup, the reply and the insertion, in that order.
 
 ```lean
-open HaleHistory
-
-def worker : Rule := { initial := false, suppress := true, mark := true, reply := 7 }
-
-theorem retry_guarantees :
-    (∀ history : List Event,
-      let s := session worker history
-      s.replies = (if Event.deliver ∈ history then [7] else []) ∧
-      (s.acked = true → s.replies = [7])) ∧
-    (∀ p : Storage, recoveryOnce 7 worker p ↔
-      p.retains = true ∧ p.atomicCommit = true) :=
-  ⟨deduplicated 7, recovery_iff 7⟩
+theorem c_2 : HaleHistory.Keyed.Checked
+    (⟨(fun k => k), (fun k => k), (fun k => k)⟩ : HaleHistory.Keyed.Rule) :=
+  HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
 ```
 
-The [session proof](./lean/Verification/Histories.lean#L68-L88) uses induction on the event history. The [recovery proof](./lean/Verification/Histories.lean#L132) pinpoints the storage requirement. In this model, the guarantee holds across restarts **if and only if** the sent marker survives a restart and the worker commits it atomically with the reply.
+In the [checked history](./lean/Verification/KeyedHistory.lean), `c_2.once` counts replies by filtering the shared publication stream. `c_2.other` proves that a step on one key leaves every other key’s observation unchanged. `c_2.recovery` shows precisely what recovery would require in this model. The marker must survive replacement and commit atomically with publication. The example’s in-memory set provides no such durability.
 
 ### Start in Lean
 
