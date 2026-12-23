@@ -283,20 +283,86 @@ theorem Executed.receiverLocal {i : Interval} {env a d : Env}
 -- Successful replay has to reach the selected pair with the exact
 -- source request. Read the child slot and any journal word from
 -- memory at this instruction boundary.
-def capture (b : Bytes) (names : List (List Nat × HaleCommand.Service))
-    (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
-    (xs : List Interval) : Option (Arrival × Option W) := do
-  let i ← xs.find? (selected b t c cursor)
-  let (z,v) ← enter b names [i]
+def sample (c : Pair) (x : Request) (cursor : Cursor) (i : Interval)
+    (z : Arrival) (v : W) : Option (Option W) := do
   guard (v == x.1)
   let k ← i.events.head?.bind receiverLocal
   let base := z.reg cursor.localId
   guard (base ≠ 0 ∧ base.toNat + cursor.link + 4 ≤ 2^32)
   guard (z.load (base + BitVec.ofNat 64 cursor.link) 4 == some (z.reg k))
+  guard (z.reg k != 0 && (z.load (z.reg k) 4).any fun a => z.heap.live.contains a.toNat)
   if c.change.isSome then
     guard (base.toNat + cursor.offset + 8 ≤ 2^32)
-    return (z,some (← z.load (base + BitVec.ofNat 64 cursor.offset) 8))
-  return (z,none)
+    return some (← z.load (base + BitVec.ofNat 64 cursor.offset) 8)
+  return none
+
+def capture (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
+    (xs : List Interval) : Option (Arrival × Option W) := do
+  let i ← xs.find? (selected b t c cursor)
+  let (z,v) ← enter b names [i]
+  return (z,← sample c x cursor i z v)
+
+-- One stack registration identifies the hook owner. Its base may
+-- follow spills or temporaries in the outer command's frame. Use the
+-- unique i32 local holding that frame, never a coincident i64 value.
+def anchored (b : Bytes) (z : Arrival) (source : Cursor) (journal : Bool) : Option Cursor := do
+  let (_,body) ← forwarded (← openModule b)
+  let initial ← start b body [127,127]
+  let candidates := initial.locals.zipIdx.filter fun (v,i) =>
+    v.ty == 127 && z.frame.locals[i]? == some z.frame.sp
+  let [(_,k)] := candidates | none
+  let [(_,base)] := z.slots.filter (fun row : Nat × Nat => row.2 < z.top) | none
+  guard (z.frame.sp ≤ base && base % 4 == 0 && base + source.link + 4 ≤ z.top)
+  guard (!journal || base + source.offset + 8 ≤ z.top)
+  let owner ← z.load (BitVec.ofNat 64 base) 4
+  guard (owner != 0 && z.heap.live.contains owner.toNat)
+  let child ← z.load (BitVec.ofNat 64 (base + source.link)) 4
+  guard (z.heap.blocks.any fun alloc =>
+    alloc.address == child.toNat && alloc.arena == owner.toNat && alloc.size ≥ 4)
+  let bias := base - z.frame.sp
+  return ⟨k,bias + source.link,bias + source.offset,source.path⟩
+
+-- Restrict by the original unfiltered call ordinals before running
+-- the prefix. The journal check then uses the recovered local.
+def discover (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (t : Lifecycle.Trace) (c : Pair) (x : Request) (source : Cursor) (xs : List Interval) :
+    Option (Cursor × Arrival × Option W) := do
+  let i ← xs.find? (fun i => reuse i && corresponds b i t c)
+  let (z,v) ← enter b names [i]
+  let cursor ← anchored b z source c.change.isSome
+  guard (journalCode i (runtime b) cursor c.change)
+  return (cursor,z,← sample c x cursor i z v)
+
+theorem discovered {source : Cursor} {z : Arrival} {word : Option W}
+    (ok : discover b names t c x source xs = some (cursor,z,word)) :
+    anchored b z source c.change.isSome = some cursor ∧
+    ∃ i, xs.find? (selected b t c cursor) = some i ∧
+      capture b names t c x cursor xs = some (z,word) := by
+  unfold discover at ok
+  simp only [bind,Option.bind_eq_some_iff] at ok
+  obtain ⟨i,site,⟨a,v⟩,entry,h⟩ := ok
+  dsimp only at h
+  obtain ⟨found,owner,h⟩ := h
+  by_cases journal : journalCode i (runtime b) found c.change = true
+  · simp [guard,journal] at h
+    obtain ⟨w,sampled,eq,eq',rfl⟩ := h
+    subst cursor z
+    have picked : xs.find? (selected b t c found) = some i := by
+      obtain ⟨yes,ys,tail,rfl,no⟩ := List.find?_eq_some_iff_append.mp site
+      refine List.find?_eq_some_iff_append.mpr ⟨by unfold selected; rw [yes,journal]; rfl,ys,tail,rfl,?_⟩
+      intro j mem
+      have missing : (reuse j && corresponds b j t c) = false := by
+        have neg := no j mem
+        cases yes : (reuse j && corresponds b j t c) <;> simp [yes] at neg ⊢
+      unfold selected
+      rw [missing]
+      rfl
+    refine ⟨owner,i,picked,?_⟩
+    unfold capture
+    rw [picked]
+    simp [entry,sampled]
+  · simp [guard,journal] at h
 
 structure Located (b : Bytes) (names : List (List Nat × HaleCommand.Service))
     (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
@@ -318,6 +384,7 @@ theorem locate {i : Interval} {z : Arrival} {word : Option W} (found : xs.find? 
   have valid := List.find?_some found
   unfold capture at ok
   rw [found] at ok
+  unfold sample at ok
   cases e : enter b names [i] with
   | none => simp [e,guard] at ok
   | some result =>
@@ -387,5 +454,26 @@ theorem atEntry
     simpa only [BitVec.and_allOnes,Cursor.read] using value
   · exact source i site.member site.site o env a d s u v z p q r r' ds run
       ⟨site.live,receiver,first,gap,last⟩ actual away
+
+-- The same theorem also applies when no owner local is supplied.
+-- A successful match includes the exact site and entry evidence, so
+-- the caller need not exhibit a second, possibly different, prefix.
+def Automatic (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (l : Layout) (body : Tree) (view : Env → Mem → S)
+    (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
+    (c : Pair) (f : Fn) (x : Request) (source : Cursor) (xs : List Interval) : Prop :=
+  ∀ cursor z word, discover b names t c x source xs = some (cursor,z,word) →
+    anchored b z source c.change.isSome = some cursor ∧
+    (∃ i, xs.find? (selected b t c cursor) = some i ∧
+      capture b names t c x cursor xs = some (z,word)) ∧
+    AtEntry b names l body view invoke step t c f x cursor xs
+
+theorem automatic {source : Cursor}
+    (start : FromEntry l b names body view (wrap step) xs)
+    (kept : ∀ u, Preserves b l body view invoke step t c f x u xs) :
+    Automatic b names l body view invoke step t c f x source xs := by
+  intro u z word ok
+  obtain ⟨link,located⟩ := discovered ok
+  exact ⟨link,located,atEntry start (kept u)⟩
 
 end HaleWasm.Trace.Dispatch

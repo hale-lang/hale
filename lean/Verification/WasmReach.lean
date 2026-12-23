@@ -58,7 +58,11 @@ structure Arrival where
   frame : Frame
   heap : Storage
   top : Nat
+  root : Option Nat := none
   bus : Option Nat := none
+  -- Address and value of each static startup registration. Their
+  -- ownership and separation from runtime-private data are external.
+  slots : List (Nat × Nat) := []
   branches : List Nat := []
   target : Nat
   prior : List Prior := []
@@ -112,7 +116,8 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     guard (h.next+16 ≤ 2^32)
     return {s with
       frame := {t with world, stack := h.next :: rest}
-      heap := {h with live := h.next :: h.live, next := h.next+16}}
+      heap := {h with live := h.next :: h.live, next := h.next+16}
+      root := s.root <|> some h.next}
   | .makeQueue, [] =>
     let (world,_) ← HaleCommand.service t.world 4 .makeQueue []
     guard (h.next+16 ≤ 2^32 && s.bus.isNone)
@@ -153,6 +158,7 @@ private def checkStep (d : Driver) (roles : Calls) (test : TestCalls) (outer : N
   if op == 36 then
     let v :: rest := t.stack | none
     guard (a == 0 && d.limit ≤ v && v ≤ outer && v%16 == 0)
+    guard (s.slots.all fun slot => slot.1 + 4 ≤ v)
     return {s with frame := {t with stack := rest, sp := v}}
   if op == 16 then
     if test.passed == some a then
@@ -225,6 +231,17 @@ private def advanceStart (d : Driver) (roles : Calls) (s : Arrival) (op a : Nat)
       return {s with
         frame := {t with stack := rest}
         heap := {h with world := h.world.write (p+a) k x}}
+  if [54,55,58,59].contains op then
+    let x :: p :: _ := t.stack | none
+    let addr := p+a
+    if addr < t.sp then
+      guard (op == 54 && s.prior.isEmpty && s.passes.isEmpty && addr%4 == 0 && addr+4 ≤ t.sp)
+      if s.root != some x && s.bus != some x then
+        guard (t.sp ≤ x && x%4 == 0 && x+4 ≤ d.top)
+        guard (s.slots.all fun slot => s.root == some slot.2 || s.bus == some slot.2)
+      guard (s.slots.all fun slot => slot.1 != addr && slot.2 != x)
+      guard (d.writes.all fun seg => addr+4 ≤ seg.lo || seg.hi ≤ addr)
+      return {s with frame := ← nextFrame d t op a, slots := (addr,x) :: s.slots}
   return {s with frame := ← nextFrame d t op a}
 
 private def walk (d : Driver) (roles : Calls) (dest stop : Nat) :
@@ -234,6 +251,7 @@ private def walk (d : Driver) (roles : Calls) (dest stop : Nat) :
     guard (p < stop && p ≤ dest)
     if p == dest then
       guard (s.frame.skip == 0 && s.frame.stack.isEmpty && s.frame.world.phase == .ready)
+      guard (s.heap.caller != 0 && s.heap.live.contains s.heap.caller)
       return s
     let op := byte d.module.bytes p
     let (a,q) ← decodeArg d.module.bytes op (p+1)
