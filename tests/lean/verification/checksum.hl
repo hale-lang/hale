@@ -1,4 +1,4 @@
-import "./deflate" as wire { Octets, Item, put, digest, adler, stamped, original };
+import "./deflate" as wire { Octets, Item, put, digest, adler, stamped, original, compress, wrap, encode };
 
 // This is the seeded call in compress. The checks on readback use the
 // same two update helpers. Their agreement alone cannot fix the modulus.
@@ -32,6 +32,9 @@ fn weightedTrailer(xs: Octets) -> Int { return combined(xs, 1, 0); }
 
 fn halves(a: Int, b: Int) -> Int { return (a & 65535) | ((b & 65535) << 16); }
 
+fn expectedFrame(xs: Octets) -> Octets { return wrap(encode(xs), weightedTrailer(xs)); }
+
+group frames = { compress };
 group checksums = { trailerValue };
 group layouts = { digest };
 group readbacks = { stamped };
@@ -39,6 +42,7 @@ claims {
     residue: require refines(all checksums, weightedTrailer);
     packing: require refines(all layouts, halves);
     agreement: require refines(all readbacks, original);
+    written: require refines(all frames, expectedFrame);
 }
 
 fn main() {

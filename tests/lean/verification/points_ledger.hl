@@ -18,8 +18,18 @@ fn points(xs: Ledger) -> Int {
 fn total(xs: Ledger, start: Int) -> Int { return (points(xs) + start) % 97; }
 fn credited(xs: Ledger) -> Int { return balance(xs, 17); }
 fn expected(xs: Ledger) -> Int { return total(xs, 17); }
+fn receipt(xs: Ledger) -> Ledger {
+    return Ledger { node: Event::Award(xs, credited(xs), credited(xs)) };
+}
+fn charges(xs: Ledger) -> Ledger {
+    return Ledger { node: Event::Award(xs, expected(xs), expected(xs)) };
+}
+group receipts = { receipt };
 group awarded = { credited };
-claims { earns: require refines(all awarded, expected); }
+claims {
+    earns: require refines(all awarded, expected);
+    issued: require refines(all receipts, charges);
+}
 fn main() {
     let xs = Ledger { node: Event::Bonus(4, Ledger { }) };
     let ys = Ledger { node: Event::Award(xs, 15, 15) };

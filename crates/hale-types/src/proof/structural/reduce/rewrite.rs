@@ -1,6 +1,6 @@
-//! Congruence under an application context. Other refines rows supply
-//! candidate equations only. Rebuild each selected induction in the
-//! current program without using any of those rows as premises.
+//! Congruence through applications and constructor fields. Other
+//! refines rows supply candidate equations only. Rebuild each selected
+//! induction in the current program without using those rows as premises.
 use super::*;
 
 const MAX_STEPS: usize = 8;
@@ -55,7 +55,7 @@ pub(in crate::proof::structural) fn expose(ir: &Program, v: Value, fuel: &mut us
 fn holes(v: &mut Value, needle: &Value, hole: usize) {
     if v == needle {
         *v = Slot(hole)
-    } else if let Apply(_, xs) = v {
+    } else if let Apply(_, xs) | Construct(_, _, xs) = v {
         for x in xs {
             holes(x, needle, hole)
         }
@@ -64,11 +64,11 @@ fn holes(v: &mut Value, needle: &Value, hole: usize) {
 
 // An already shared application need not move on just one side of
 // the goal. Compare the whole application, including every argument.
-// Only look under the application contexts that holes can rewrite.
+// Only look under the same contexts that holes can rewrite.
 fn shared(expected: &Value, needle: &Value, fuel: &mut usize) -> Checked<bool> {
     spend(fuel, 1)?;
-    let Apply(i, xs) = expected else { return Ok(false) };
-    if matches!(needle, Apply(j, _) if i == j) {
+    let (Apply(_, xs) | Construct(_, _, xs)) = expected else { return Ok(false) };
+    if matches!((expected, needle), (Apply(i, _), Apply(j, _)) if i == j) {
         spend(fuel, size(needle))?;
         if expected == needle {
             return Ok(true);
@@ -106,7 +106,7 @@ fn site<'a>(
             return Ok(Some((v, args)));
         }
     }
-    if let Apply(_, xs) = v {
+    if let Apply(_, xs) | Construct(_, _, xs) = v {
         for x in xs {
             if let Some(found) = site(pattern, x, arity, protected, fuel)? {
                 return Ok(Some(found));

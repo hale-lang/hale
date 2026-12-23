@@ -2221,7 +2221,13 @@ counts suffix length, sums the octets and weights each octet by its
 inclusive suffix length, all modulo 65521. For incoming state `a, b`
 the components are `a + sum` and `b + a * length + weightedSum`
 modulo 65521. Separate laws check the order of the two 16-bit halves
-and writer/reader agreement. Changing the shared step divisor can
+and writer/reader agreement. The writer comparison against
+`wrap(encode(xs), weightedTrailer(xs))` proves the same induction
+again inside the constructor fields of the actual frame. Congruence
+substitutes every occurrence of the identical call while preserving
+the other fields. The proof still depends on the shared encoding
+and framing functions for the rest of the message.
+Changing the shared step divisor can
 preserve agreement while losing the independent checksum guarantee.
 `points_ledger.hl` uses the same induction with one accumulator,
 several constructor shapes, products and modulus 97.
