@@ -1955,14 +1955,42 @@ are accepted. A linked theorem applies that expression to the
 return word obtained from the actual bytes.
 
 The `session` profile requires two distinct locally routed topics,
-unbounded queues, one static receiver per topic with the same literal
-`Int` key and explicit publication sites with matching key fields.
-There must be a request publisher. One private serialized handler is
-the only reply publisher. It returns early if its private Boolean ledger
-is set, publishes a literal reply with `or raise`, and sets the ledger.
-Constructor overrides, external writes, other entry paths, open
-populations, remote bindings, failure handlers and unmodeled transitions
-block certification.
+unbounded queues, one static receiver per topic and a request publisher.
+One private serialized handler is the only reply publisher. Its delivery
+transition must have the only output on the reply subject, at the actual
+reply site and at most once per invocation. Constructor overrides,
+external writes, other entry paths, open populations, remote bindings,
+failure handlers and unmodeled transitions block certification.
+
+* For a single literal `Int` key, both endpoints and the request sites
+  must agree on the key. The handler returns early if its private Boolean
+  ledger is set, publishes a literal reply with `or raise`, and sets the
+  ledger.
+* To accept all `Int` keys, both topics use `on_unmatched: fallback` and
+  a single `where key == _` subscriber. A delivery reads a private
+  non-evicting set or map. The projection walks both outcomes of the
+  membership test, using the resolved form methods and collection index.
+  A hit exits without effects. A miss must publish once before inserting.
+  The lookup operand, reply correlation field and inserted index must
+  each come from the same incoming correlation field. The private
+  collection starts empty. No other reader may escape with its handle.
+  Request expressions can supply any Int, including negative values.
+  The unbounded profile assumes successful storage and dispatch with
+  live subscribers. Its storage grows with distinct keys.
+
+The dynamic evidence carries the request publication sites, both
+subscriptions, reply site, handler identity and ledger projection.
+`HaleHistory.Keyed.Checked` proves the three key equations and the
+same-key and other-key effects of each step. A single shared history
+and the global publication stream are represented newest first.
+Restricting this history to any one key and filtering the actual
+reply stream gives the one-key observation. Lost acknowledgements
+clear only their own acknowledgement. Restart clears all volatile
+acknowledgements. A retained collection and an atomic commit are
+separate storage properties. `KeyedHistory.lean` proves the relation
+to the single-key semantics by induction. Source extraction, the
+resolved form operations and the dispatch assumptions are trusted.
+A linked wrapper needs its own check of those operations.
 
 The unit of identity is the correlation key throughout a session. The
 observation is a successful reply publication, independent of downstream
@@ -1996,6 +2024,36 @@ For a recognized volatile handler and an unqualified law, the verdict
 is `violated`. `Proofs.lean` includes a separate `counterexample_N`
 showing both replies for the selected identity and refuting recovery.
 The failed ordinal stays in `not_emitted`. No `c_N` is generated.
+
+**Named session identities.** The per-key set and hashmap rules accept
+an unrestricted `distinct Int` when both topics, the request handler,
+the listener and the pool index resolve to the same key domain. Each
+publication must carry that domain in the application model. An untyped
+integer interval or set of integer literals supplies no nominal evidence.
+The lookup, reply and inserted index must each copy the incoming
+correlation field, possibly through an immutable local. A second field
+of the same type can carry a different key. Explicit relabeling in the
+handler leaves this rule open. A caller may construct an identity from
+outside input before publication.
+
+`HaleHistory.Keyed.Identified` indexes the history by the canonical
+identity name. Its `raw` component checks the three selectors over all
+64-bit words. Its `faithful` component proves that comparing those words
+is equivalent to comparing the corresponding identities. The typed
+projection preserves the reply and acknowledgement observations for
+every finite interleaving of keys. A step on any other identity leaves
+the selected observation unchanged. The unqualified law still has a
+typed restart counterexample for every key.
+
+The source boundary includes resolved type declarations, publication
+domains, field reads, call targets and the private ledger projection.
+The theorem begins at request delivery. Parsing, host inputs, runtime
+collection implementations and machine-code correspondence require
+separate evidence. `tests/lean/verification/identity_session.hl` exercises
+a native map with a second request ID and an unrelated lane ID.
+`identity_wasm.hl` uses a set and a forwarding method. Its JS host
+supplies a signed high word and an unsigned low word, each 32 bits,
+for exact transport through the JS number interface.
 
 `linearizable` accepts a closed serialized locus with exactly one
 signed field and one unit method that updates it once with an `Int`
@@ -5367,7 +5425,7 @@ concurrent observers and an interruption in the middle of a method.
 
 ### Linked session handlers
 
-For a checked `exactly_once` law with `session`, `hale-session-v1`
+For a checked literal-key `exactly_once` law with `session`, `hale-session-v1`
 resolves the private subscription wrapper of the keyed handler. On
 Linux x86-64, macOS ARM64 and Wasm32 the reader follows the wrapper one
 instruction at a time from its entry and builds a tree of the loads,

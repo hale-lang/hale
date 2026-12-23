@@ -287,6 +287,10 @@ pub struct KeyedLedger {
     pub publication: crate::ProvenanceId,
     pub slot: String,
     pub collection: String,
+    /// Canonical element record and the nominal identity of its index.
+    /// A missing identity denotes a primitive Int, never an unresolved key.
+    pub cell: String,
+    pub identity: Option<String>,
     pub storage: Membership,
     pub index: String,
     pub guard: DeliveryWord,

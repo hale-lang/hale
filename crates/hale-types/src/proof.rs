@@ -154,7 +154,7 @@ pub(crate) fn derive(
                 );
             }
             TopDecl::Locus(l) if terms => {
-                if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans) {
+                if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans, &facts.meanings) {
                     facts.keyed_ledgers.insert(name, rule);
                 }
                 if let Some((name, rule)) = history::ledger(l, &sites) {
@@ -699,17 +699,20 @@ pub fn evaluate<'a>(
                 return Err(Invalid("correlation keys have different types".into()));
             }
         }
+        let domain = ty.and_then(|name| history::keyed::correlation(
+            &m.analyses.proof_bodies.meanings, q, key, name,
+        ));
         if matches!(q.predicate, SessionOnce(_)) {
-            if ty.map(String::as_str) != Some("Int") {
-                return Err(Missing("session needs an Int correlation key".into()));
-            }
-            return history::session(m, q, key);
+            let domain = domain.ok_or_else(|| Missing(
+                "session needs an Int correlation key or one shared distinct Int identity".into(),
+            ))?;
+            return history::session(m, q, key, domain);
         }
         // For a recognized private ledger we can exhibit a
         // restart that loses the marker. Never infer this for an
         // unrecognized store or deployment.
-        if ty.map(String::as_str) == Some("Int") {
-            match history::session(m, q, key) {
+        if let Some(domain) = domain {
+            match history::session(m, q, key, domain) {
                 Ok(rows) => {
                     if let [Evidence::KeyedSession { .. }] = rows.as_slice() {
                         return Err(KeyedRestart(format!("recovery counterexample for any {key}: deliver, lose acknowledgement, restart with the private ledger cleared, retry. Two replies are published")));

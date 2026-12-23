@@ -342,10 +342,17 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                     DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
                     DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
                 };
+                let identity = &rule.identity;
                 let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
                     selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
-                goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
-                proofs.push("HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)".into());
+                let checked = "HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)";
+                if let Some(name) = identity {
+                    goals.push(format!("HaleHistory.Keyed.Identified {} {rule}", super::lean_string(name)));
+                    proofs.push(format!("HaleHistory.Keyed.identified _ ({checked})"));
+                } else {
+                    goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
+                    proofs.push(checked.into());
+                }
                 continue;
             }
             Evidence::Session { key, rule, reply } => {
@@ -405,7 +412,22 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     (goals.join(" ∧ "), proof)
 }
 
-pub(super) fn keyed_restart(ordinal: u32) -> String {
+pub(super) fn keyed_restart(ordinal: u32, key: &hale_model::proof::meaning::Meaning) -> String {
+    use hale_model::proof::meaning::Meaning;
+    if let Meaning::Scalar(name) = key {
+        let domain = super::lean_string(name);
+        return format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k : Keyed.Identity {domain}, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k.bits))).replies.map
+      (Keyed.Identity.mk (domain := {domain})) = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+");
+    }
     format!("
 open HaleHistory HaleHistory.Keyed in
 theorem counterexample_{ordinal} :

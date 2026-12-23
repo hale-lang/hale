@@ -132,6 +132,7 @@ pub(super) fn session<'a>(
     m: &'a ApplicationModel,
     q: &Goal,
     key: &str,
+    domain: keyed::Domain<'_>,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
     let e = &m.entities;
     let r = &m.relations;
@@ -160,6 +161,15 @@ pub(super) fn session<'a>(
     }
     let endpoint = |topic: hale_model::TopicId| {
         let subject = e.topics[topic.index()].subject;
+        use crate::model_query::{
+            endpoint_incomplete, instance_domains, unresolved_publishers, Direction,
+        };
+        if endpoint_incomplete(m, subject, Direction::Downstream)
+            || endpoint_incomplete(m, subject, Direction::Upstream)
+            || !unresolved_publishers(m, &e.subjects[subject.index()].pattern).is_empty()
+        {
+            return None;
+        }
         let mut rows = r.subscribes.iter().filter(|s| s.subject == subject);
         let s = rows.next()?;
         if rows.next().is_some()
@@ -169,7 +179,11 @@ pub(super) fn session<'a>(
             return None;
         }
         let owner = e.functions[s.handler.index()].owner?;
-        if e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
+        let domains = instance_domains(m, &[owner].into_iter().collect());
+        if domains.placed.len() != 1
+            || !domains.holes.is_empty()
+            || !domains.missing_placement.is_empty()
+            || e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
             || r.transitions.iter().any(|t| t.spawns.contains(&owner))
         {
             return None;
@@ -238,16 +252,8 @@ pub(super) fn session<'a>(
                 return Err(Missing("session needs exhaustive key routing".into()));
             }
         }
-        let int = |p: &hale_model::Publish| match &p.key_domain {
-            Some(hale_model::KeyDomain::AnyOfType(t)) => t == "Int",
-            Some(hale_model::KeyDomain::Exact(values)) => {
-                !values.is_empty() && values.iter().all(|v| matches!(v, KeyValue::Int(_)))
-            }
-            Some(hale_model::KeyDomain::IntRange { .. }) => true,
-            _ => false,
-        };
-        if !requests.iter().all(|p| int(p))
-            || !int(send)
+        if !requests.iter().all(|p| domain.accepts(p.key_domain.as_ref()))
+            || !domain.accepts(send.key_domain.as_ref())
             || send.disposition != PublishDisposition::Default
         {
             return Err(Missing(
@@ -267,6 +273,22 @@ pub(super) fn session<'a>(
                 "handler and observed reply name different publication sites".into(),
             ));
         }
+        let meanings = &m.analyses.proof_bodies.meanings;
+        // Match the resolved payload type at each handler boundary, then
+        // re-read the actual pool index. Field spelling alone is insufficient.
+        let receives = |topic, function| {
+            let payload = meanings.topics.get(&topic)?;
+            let [arg] = meanings.functions.get(&function)?.params.as_slice() else {
+                return None;
+            };
+            (payload.ty == arg.ty).then_some(())
+        };
+        if receives(request, handler).is_none()
+            || receives(reply, listener.handler).is_none()
+            || !domain.index_matches(meanings, rule)
+        {
+            return Err(Missing("session needs matching payload and index identities".into()));
+        }
         let same = |w: &hale_model::proof::DeliveryWord| matches!(w, hale_model::proof::DeliveryWord::Field(f) if f == key);
         if !same(&rule.guard) || !same(&rule.insert) || !rule.reply.get(key).is_some_and(same) {
             return Err(Missing(format!(
@@ -282,6 +304,9 @@ pub(super) fn session<'a>(
             worker,
             listener,
         }]);
+    }
+    if domain != keyed::Domain::Int {
+        return Err(Missing("a nominal identity needs exhaustive key routing".into()));
     }
     let KeyPredicate::EqLiteral(KeyValue::Int(k)) = *in_key else {
         return Err(missing());
