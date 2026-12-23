@@ -98,6 +98,12 @@ def lowByte : Term → Term
     an argument number no call and no loop gives a value. -/
 def lane (v i : Nat) : Nat := 10000+2*v+i
 
+/-- Clear the written lanes of every YMM register from `first` on. A lane
+    that was never written stays without a value. -/
+def clearLanes (s : State) (first : Nat) : State :=
+  {s with regs := s.regs.map fun (r,t) =>
+    if r ≥ 10000 && (r-10000)%8 ≥ first then (r,.lit 0) else (r,t)}
+
 /-- One of the words a wider load or store moves. -/
 def lift (n : Option Next) : Option (List Event × State) :=
   match n with
@@ -249,13 +255,22 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
   let base := c.base+pc
   if b0 == 0xc5 then
     let b2 ← code[2]?
-    if b2 == 0x77 then return .next (.go 3 s)
+    if b2 == 0x77 then
+      -- VZEROUPPER clears the upper half of each YMM register, and
+      -- VZEROALL clears all of it.
+      if b1 == 0xf8 then return .next (.go 3 (clearLanes s 2))
+      guard (b1 == 0xfc)
+      return .next (.go 3 (clearLanes s 0))
     guard (b1/8%16 == 15 && b1%4 == 0)
     let rex := if b1/128 == 0 then 4 else 0
     let (reg,operand,next) ← modrm base code 3 rex 0 s
     let .mem a := operand | none
     let n := if b1/4%2 == 1 then 4 else 2
-    if b2 == 0x10 || b2 == 0x28 then return ← c.loadLanes a n (4*reg) next s
+    if b2 == 0x10 || b2 == 0x28 then
+      -- The 128-bit form clears the rest of the register.
+      let s := if n == 4 then s else
+        (s.put (lane (4*reg) 2) (.lit 0)).put (lane (4*reg) 3) (.lit 0)
+      return ← c.loadLanes a n (4*reg) next s
     guard (b2 == 0x11 || b2 == 0x29)
     return ← storeLanes a n (4*reg) next s
   guard (b0 == 0xc4 && b1%32 == 2 && code[3]? == some 0xf7)
@@ -577,6 +592,10 @@ def holds (s : State) (cc : Nat) : Option (Test × Bool) := do
     | 12 => some (.le,false)
     | 13 => some (.le,true)
     | _ => none
+  -- A compare sets carry when it does not borrow. ANDS clears carry and
+  -- is recorded as its result against zero, so no condition that reads
+  -- carry is followed after a comparison with zero.
+  if o == .below || o == .most then guard ((← s.flags).b != .lit 0)
   return (← compare s o,holds)
 
 def condition (s : State) (cc yes no : Nat) : Option Move := do

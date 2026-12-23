@@ -90,6 +90,9 @@ fn a_linked_expression_compiler_prints_the_interpreters_word() {
     assert_eq!(code, 0, "{out} {err}");
     assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
 
+    // Flags and vector lanes on instruction sequences of both targets.
+    check_examples(&dir, "routines");
+
     // Another conversion in the format, in every copy of the literal.
     let mut bytes = fs::read(dir.join("app")).unwrap();
     let at = (0..bytes.len() - 6)
