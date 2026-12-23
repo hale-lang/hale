@@ -1,0 +1,35 @@
+// A locus that holds another. The child's peak is state of the parent
+// too: the parent's methods change it through the child, and the
+// child's own method changes it when it is called on its own.
+locus Meter {
+    params { peak: Int = 0; }
+    fn feed(value: Int) {
+        if self.peak < value { self.peak = value; }
+    }
+}
+locus Gauge {
+    params { observed: Int = 0; probe: Meter = Meter { }; }
+    seam forward(value: Int) {
+        value
+            -> self.probe.feed;
+    }
+    fn record(value: Int) {
+        self.forward(value);
+        self.observed = self.probe.peak;
+    }
+}
+group gauges = { Gauge };
+main locus Console {
+    params { gauge: Gauge = Gauge { }; }
+    claims {
+        ordered: require invariant(all gauges, observed <= probe.peak);
+        warm: require invariant(all gauges, observed >= 0);
+        growing: require preserves(all gauges, probe.peak >= old(probe.peak));
+    }
+    run() {
+        self.gauge.record(8);
+        self.gauge.record(3);
+        std::test::assert(self.gauge.observed == 8, "monotone");
+    }
+}
+fn main() { Console { }; }

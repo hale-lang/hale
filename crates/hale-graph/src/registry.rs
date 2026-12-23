@@ -336,6 +336,7 @@ const V_RUN: &str = "crates/hale-cli/src/verbs/run.rs";
 const V_TEST: &str = "crates/hale-cli/src/verbs/test.rs";
 const V_REPLAY: &str = "crates/hale-cli/src/verbs/replay.rs";
 const V_LEAN_TRANSLATION: &str = "crates/hale-cli/src/verbs/ingest_lean/roundtrip.rs";
+const V_LEAN_AUDIT: &str = "crates/hale-cli/src/verbs/ingest_lean/frontend.rs";
 const V_BENCH: &str = "crates/hale-cli/src/verbs/bench.rs";
 const TOPO_LAW: &str = "crates/hale-cli/src/topology_law.rs";
 const CLI_BUILD_RS: &str = "crates/hale-cli/build.rs";
@@ -370,7 +371,7 @@ pub const FAMILIES: &[Family] = &[
         inputs: &[".hl files", "import directives", "the workspace root (hale.toml)", "editor overlays (LSP)"],
         producer: Some(site(FRONTEND, "collect_checkable")),
         legacy: &[],
-        consumers: &[consumer("check"), consumer("build"), consumer("run"), consumer("test"), consumer("replay"), consumer("bench"), consumer("lsp"), consumer("dna (via the CLI)")],
+        consumers: &[consumer("check"), consumer("build"), consumer("run"), consumer("test"), consumer("replay"), consumer("bench"), consumer("lsp"), consumer("dna (via the CLI)"), consumer_at("ingest-lean --verify-architecture (parses the canonical audit in source order with its original span bases)", V_LEAN_AUDIT, "parse_source_at_in(")],
         invariants: &[
             "one loader, one merge order, for every entry point",
             "an unresolved import is a diagnostic, never a silently smaller program",
@@ -385,7 +386,7 @@ pub const FAMILIES: &[Family] = &[
         // the parse it stands for); the imported library's parse through
         // tokens it already lexed is the uncached path's own.
         seams: &[
-            Seam { symbol: "parse_source_at_in(", allowed: &[("crates/hale-syntax/src/lib.rs", 2), ("crates/hale-syntax/src/shift.rs", 2), ("crates/hale-frontend/src/parse_cache.rs", 2), ("crates/hale-types/src/effect_classes.rs", 3)] },
+            Seam { symbol: "parse_source_at_in(", allowed: &[("crates/hale-syntax/src/lib.rs", 2), ("crates/hale-syntax/src/shift.rs", 2), ("crates/hale-frontend/src/parse_cache.rs", 2), ("crates/hale-types/src/effect_classes.rs", 3), (V_LEAN_AUDIT, 1)] },
             Seam { symbol: "parse_in(", allowed: &[("crates/hale-syntax/src/parser.rs", 2), ("crates/hale-syntax/src/lib.rs", 1), (IMPORTS, 2)] },
         ],
     },
@@ -503,6 +504,7 @@ pub const FAMILIES: &[Family] = &[
         owned: &[site("crates/hale-syntax/src/lib.rs", "parse_source_at_in"), site("crates/hale-types/src/effect_classes.rs", "EffectClassTable")],
         consumers: &[
             consumer_at("the load (own files, the editor's members, every imported seed after its imports; through the provider's parse cache when it carries one)", FRONTEND, "parse_file"),
+            consumer_at("ingest-lean --verify-architecture (shares one effect-class table across all audit chunks)", V_LEAN_AUDIT, "parse_source_at_in("),
             consumer_at("effects (contracts, phase contracts, the declared manifest)", EFFECTS, "EffectClassTable::of("),
             consumer_at("the effect rows (one table per snapshot, carried on the rows: the model's effect-class rows and atoms, and the inferred manifest's class names, read it there)", EFFECT_ROWS, "EffectClassTable::of("),
             consumer_at("effects (causes)", FRONTIER, "EffectClassTable::of("),

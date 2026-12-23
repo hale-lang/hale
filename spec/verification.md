@@ -342,7 +342,10 @@ main locus Org {
   construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included, and with the `send`
-  of the adapter the main locus binds its subject to). A publish inside a
+  of the adapter the main locus binds its subject to). The walk compares
+  wire patterns. For example, publishing a topic named `Tide` on
+  `buoy.north` reaches a `buoy.**` subscription. A literal subscription
+  to `"Tide"` alone does not receive that publication. A publish inside a
   stdlib body composes the same way, with the program's subscribers and
   with every stdlib subscriber the program instantiates (2026-10-19:
   `Logger.info` → `log.**` → `StdoutSink::on_event` → `println` is a
@@ -583,7 +586,9 @@ The remaining verbs (#382 phases 2–5):
   reported (the grant list is the review surface, so the full diff
   matters). `publish T` and `subscribe T` admit the same bus edge —
   the verb names which end's declaration is the reviewable line.
-  Call edges are never grantable: a direct call across the boundary
+  A grant requires the sender's declared topic identity. A literal
+  publication has no grant even when its address equals the topic's
+  name or wire. Call edges are never grantable: a direct call across the boundary
   is always an un-granted edge. Transitive paths through third
   parties are `forbid reaches` territory; a subscriber outside B
   (the `log.**` sink shape) is not an A→B edge and needs no grant.
@@ -597,7 +602,9 @@ The remaining verbs (#382 phases 2–5):
   or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
   recursion the walk meets on the way, the api runtime's
   `Router::handle` among them, decides nothing by itself (GH #2264).
-  The witness carries the count and a representative chain. Built-ins
+  The walk counts each matching subscription, including multiple
+  registrations of one handler. The witness carries the count and a
+  representative chain. Built-ins
   keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
@@ -1343,7 +1350,7 @@ not resolve, a duplicate or vacuous group, a set difference over a
 refused base or exclusion) retains the refusal as its row evidence —
 the group, its selection status and the operand's location — so
 admission never meets a bare `invalid`. The evidence engine's
-`ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
+`ANALYSIS_SEMANTICS_VERSION` is 10. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic
 implicit-phase certificates and report-less subjects judging
@@ -1357,7 +1364,10 @@ fans to every conformer, so a constructor override can no longer
 hide a carrier; v8 is GH #540, where that fan-out narrows to the impls the
 program stores into the slot (see *Interface dispatch fans out* in
 the claims chapter) and stays at every conformer when a write is
-one the pre-pass cannot name. Evidence produced under an earlier version cannot
+one the pre-pass cannot name. Version 9 adds instance-domain separation
+(GH #1327). Version 10 matches bus deliveries by wire, checks grants by
+declared topic and separates literal routes from named endpoints
+(GH #2555). Evidence produced under an earlier version cannot
 share an `inputs_digest` with this one. Both digests are RECOMPUTED at
 admission: `law_digest` is the canonical-JSON fingerprint over
 the law rows (serde-canonical rendering, fnv1a64 — a row edit
@@ -2152,6 +2162,12 @@ declares a function of the same name.
 
 The implementation group in `refines` must be nonempty.
 The scalar fragment has positional `Int` inputs and an `Int` result.
+A value-level `if` can appear inside a word expression. Its condition
+and its two value arms may use locals, literals, supported primitive
+operators and nested choices. Each arm must contain exactly one value.
+Calls, memory operations and statements inside a choice need separate
+evidence of their control flow and remain unsupported here. This keeps
+conditional work out of the sequence of unconditional actions.
 Different arities are invalid. A missing body, an unresolved reference
 or an unsupported operation leaves that claim uncertified. A differing
 result on even one input violates the law. There is one verdict for
@@ -2640,6 +2656,138 @@ The induction hypotheses quantify over the abstracted arguments.
 A reference can also be a member. A hypothesis that leaves a reduced
 child unchanged stops rewriting there. Every other member still needs
 its own proof against that reference.
+
+For a single additive or multiplicative accumulator, the compiler can
+retain arbitrary public arguments and generalize the private starting
+value separately. The accumulator can appear at any argument position.
+Both the evolving public inputs and the accumulator must agree on each
+recursive step. The final specialization requires the matching identity
+element. `tests/lean/verification/weighted_scan.hl` exercises changing
+prices, positions and product factors.
+
+A seeded tail recursion can also refine an independent formula over
+right folds of the same data. Both wrappers pass the data and identical
+literal seeds. Discovery generalizes the state words to arbitrary
+residues below a common positive literal divisor. Each constructor
+has at most one recursive child. A simultaneous induction bounds every
+summary on the child, proves each next state stays in range and checks
+equality of the two resulting observations. If a common function
+combines several components, each component must agree individually.
+
+The procedure accepts nonnegative constants, masked word fields,
+bounded state and summary words, addition, multiplication and signed
+remainder. Discovery checks signed upper bounds and compares the two
+natural polynomials obtained by ignoring reductions modulo that divisor.
+Lean independently proves the bounds, the arithmetic identities and
+the equality on each actual constructor equation. In particular each
+symbolic addition and multiplication must fit before taking the
+remainder. A possible negative dividend or overflow leaves that
+derivation unavailable. There is no bound on the length of the data.
+
+In `tests/lean/verification/checksum.hl` the implementation is the
+seeded Adler calculation from `deflate/envelope.hl`. The reference
+counts suffix length, sums the octets and weights each octet by its
+inclusive suffix length, all modulo 65521. For incoming state `a, b`
+the components are `a + sum` and `b + a * length + weightedSum`
+modulo 65521. Separate laws check the order of the two 16-bit halves
+and writer/reader agreement. The writer comparison against
+`wrap(encode(xs), weightedTrailer(xs))` proves the same induction
+again inside the constructor fields of the actual frame. Congruence
+substitutes every occurrence of the identical call while preserving
+the other fields. The proof still depends on the shared encoding
+and framing functions for the rest of the message.
+For an arbitrary supplied trailer the inspection law preserves every
+normalized byte and emits exactly one terminal. That terminal is
+`End` on equality with the computed word and `Checksum` on mismatch.
+The specialized readback then substitutes the weighted result at seeds
+1 and 0. This law concerns the checksum check after successful
+decompression. Changing the shared step divisor can preserve reader
+and writer agreement while losing both independent comparisons.
+`points_ledger.hl` uses the same induction with one accumulator,
+several constructor shapes, products and modulus 97.
+
+`tests/lean/verification/trailer.hl` composes those equations with
+the actual writer and both readers. Its input frame has an arbitrary
+payload encoded by the fixed literal writer and an arbitrary 32-bit
+trailer supplied as the low bits of a word. The scalar and fused
+comparisons separately establish the normalized output prefix, byte
+limit and terminal outcome. The checksum comparison happens after
+the complete payload. If the limit stops emission sooner, the result
+carries `Full` instead. The payload proof covers the fixed writer's
+image. Other bitstreams need separate laws. With `--lean-derive` both
+comparisons also prove that each output word fits in one byte. Physical
+buffer publication still requires the adapter and ownership obligations.
+
+A recursive word observation can also expose the effect of a builder
+on an arbitrary existing sequence. For a comparison of
+`observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
+tracks the original input through each helper. The accumulator can be
+in any helper argument position. Each added constructor must use an
+observer arm of the form `observe(child) + weight(fields)` or the
+reverse sum. A helper may choose between two sequences by a word
+comparison. Discovery follows both arms. The observer can also take
+word parameters such as the price to count. Each recursive call must
+preserve those parameters. A helper may use an expression of its own
+arguments only when substituting the actual arguments recovers the
+same query. Its increment must use the same query before and after
+the transformation. A conditional weight may reduce when the tested
+value equals the query. Replay proves the increment of each helper on
+arbitrary inputs from the actual equations and earlier increments,
+then checks the final word equality. This covers counts and weighted
+totals in `tests/lean/verification/additive_events.hl`. The result
+uses wrapping 64-bit addition. Equality of these observations alone
+does not equate the produced sequences or bound physical storage.
+The search uses at most 64 nested expansion steps, a work budget of
+32768 and increments of at most 1024 expression nodes per helper.
+Failure to find such an increment leaves the ordinary comparison
+strategies available.
+
+A recursive reader can also check the exact prefix produced by the
+builder. Its second argument counts the remaining constructors. A
+nonzero count on an inserted constructor must reduce to a call on its
+immediate tail with the count decremented by one and every remaining
+parameter unchanged. Payload comparisons must follow from the actual
+constructor fields. With a zero count, the reader must return the
+reference value on every possible original constructor. Within a match
+arm the original argument denotes the constructor rebuilt from its typed
+field slots. Only a recursive field slot can justify descent.
+
+For every helper the compiler derives a count and a natural upper
+bound. The transfer equation holds at every residual count whose sum
+with this bound fits an unsigned 64-bit word. Sequential steps add
+their bounds and choices use their maximum. An overflowing sum cannot
+be a certificate. Replay checks the guard on each unit step, the
+intermediate count on each substitution and the final comparison
+between the derived count and the original request. Independent masked
+conditions can share the requested projection when bit routing justifies
+every replacement. For a sparse mask the interval can contain values
+outside the image of the mask. The finite comparison applies the mask again
+on the reference side and replay proves that this preserves the original
+value. A failed search leaves other structural comparisons available.
+The observation of the declared claim is the ordinary reader's result.
+A reader can reject mismatches and return the entire remaining suffix.
+
+For these countdowns the compiler also tries to infer one repeated
+constructor from the builder itself. In a separate budget of 32768
+units it substitutes each helper's actual arguments and compares the
+complete constructor, including the tag, tail position and fields
+that the reader may ignore. A uniform prefix gets a theorem
+`HaleIR.EquationsN.ordered_I` relating the actual builder to
+`Nat.repeat` of that constructor on the original suffix. Its natural
+count is the unsigned value of the requested word, with all additions
+checked for overflow. The theorem does not rely on reader behavior.
+For the same builder at function index J, `run_J` proves execution of
+the typed request `rJ` on `source` with result `fJ` at those arguments.
+`Runs.projects` gives existence and uniqueness. Rewriting that result
+by `ordered_I` identifies the execution result with the repeated
+constructor sequence. These are model equations. Source extraction
+and the linked implementation still need their own justification.
+The claim proof uses this equation and proves that the actual reader
+consumes one such constructor at every nonzero count. If a uniform
+constructor cannot be inferred, the reader-specific proof remains
+available. Neither this auxiliary equation nor agreement of a reader
+with its specification proves that a parser chose a legal command.
+
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares
@@ -2655,6 +2803,26 @@ passed to each child. For a test of equality or disequality the two
 programs can use opposite branches. The proof must justify agreement
 of their tests after accounting for polarity, then prove both outcomes.
 Even when both tests are false, both selected results remain observable.
+
+When direct induction cannot compare a producer followed by a consumer
+against a unary reference, the compiler may split a recursive case
+at a common nested expression. Each arm may have one recursive child.
+Both producers must return typed data. The two stages quantify over an
+arbitrary intermediate suffix and result, with a premise that consuming
+that suffix at **all** parameter values gives that result. The inner
+stage uses the induction hypothesis on the strict child. The outer
+stage uses the inner stage instantiated at the actual arguments. A
+terminal arm has no such premise. Every step uses the existing equation
+reducer, bit certificates and branch checks. Replay can share an
+identical step only when its field types and both sides agree.
+
+The search follows the first recursive path on each side, taking up
+to eight nested calls or constructors as candidates and choosing the
+innermost proper expression shared by the recursive alternatives.
+It attempts one split per recursive arm. Each reduction retains the
+96-level limit. Two ordinary induction budgets (262144 work units
+total) cover all arms and both steps. The proof has no input length
+bound. If either step is unresolved, the split provides no conclusion.
 
 A composition can carry shared state at different argument positions.
 Discovery proposes a common tuple for two equal, nonoverlapping runs
@@ -2687,9 +2855,299 @@ The bound quantifies over all finite inputs and interprets the selected
 word as an unsigned number of slots. Its entry in `sequence_bounds`
 identifies the zero-based argument, unit and interpretation. The root
 is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
-argument K. Ingestion rejects disagreement between name and position.
-Ingestion checks it as a separate root. An unbounded reference may
-still admit a refinement proof without this additional theorem.
+argument K. The importer checks each conjunct against the imported
+entry and the declared argument of its function type. It uses the
+same argument for the capacity, buffer and byte range theorems.
+Renaming the roots and changing the manifest together cannot substitute
+a different word. For instance, in `history.hl` the copy distance can
+be one when the room and actual output length are both three.
+Removing either optional byte report leaves the capacity check active.
+An unbounded reference may still admit a refinement proof without
+this additional theorem.
+
+A bounded result with a single recursive constructor carrying one word
+and one tail also admits a lossless byte-buffer view. The payload and
+tail can appear in either order. Reading back the written bytes with
+the returned count and complete terminal must recover the reference,
+including a late error and any terminal metadata. The `_buffer` root
+on the capacity theorem couples each projected implementation and
+the reference to this view. `sequence_bounds[].byte_output` retains
+two conditions. `Fits` requires the destination span, address and
+unsigned room to fit the address width, and the full room to fit at
+the stated offset. `Exact` requires each payload word's unsigned value
+to be below 256. An invalid request yields no memory update. A valid
+publication preserves all bytes outside the emitted prefix. A disjoint
+update commutes with publication.
+
+With `--lean-derive`, the compiler also attempts to prove `Exact` by
+structural induction over the projected reference equations. It accepts
+literals from 0 through 255 and a bitwise AND with such a literal on
+either side. A terminal contributes no payload words. Both branches
+of a choice must preserve the bound. A helper can require that its
+first input already satisfies `Exact`, then reuse its head, tail or
+whole stream. A call to such a helper must prove that premise at the
+actual argument. Recursive calls use the existing structural decrease,
+generalizing the remaining arguments. Only a reference whose bound
+has no outstanding input premise receives a `_bytes` root. Result
+equality transfers that bound to each implementation.
+
+A projected scalar helper may produce a byte on every path or a byte
+or one fixed out-of-range literal. Its proof covers every input,
+including every recursive lookup. The latter summary can supply a byte
+only where a branch excludes that literal for the same resolved call
+and all its operands. Either operand order is allowed. Nested branches
+retain those facts within their own scope. A second unhandled marker,
+a wider mask or a check at a different index leaves the bound open.
+The proof observes the original word before any narrowing.
+
+If this direct proof leaves the bound open, the compiler can infer
+predicates on intermediate constructor families. Each predicate
+requires the same property on every recursive child and bounds only
+the additional fields demanded by consumers. Different variants can
+carry different obligations, including an embedded family or an
+unrestricted terminal code. A helper may require several arguments
+at arbitrary positions. The search propagates those requirements
+back to the actual arguments, including changed recursive arguments,
+and repeats until the selected fields and input positions stabilize.
+The limit is 64 passes and 131072 expression visits in total. An
+unsupported expression or exhausted search leaves the dependent
+range proof open.
+
+The generated `selected_K` definitions state the inferred predicates
+over the same inductive types as the source equations. In the presence
+of remaining input premises, `HaleIR.EquationsN.conditionalReady`
+states those implications for every member and the reference. This
+is an auxiliary theorem in the generated package. It supplies no
+unconditional `word_fit` evidence. Closing all premises at the public
+reference permits the usual `_bytes` root.
+
+In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
+passes unrestricted `Copy` distances to the window and lookup checks.
+An arbitrary public plan may contain a literal of 511. The producer
+`prepare` masks each literal and passes the remainder through the
+copy builders, so the composed comparison earns `c_2_capacity_bytes`.
+This covers prepared plans through expansion and limiting. Deriving
+the same property for an arbitrary wire parser requires evidence for
+its actual producer equations.
+
+For selected arithmetic payloads, a second analysis discovers an
+inductive table of intervals indexed by a word counter. Common equality
+and disequality tests on ordinary arguments guard the table. Literal
+resets provide row zero. Each continuing edge increments the counter
+or sets the next value directly. A row must establish every possible
+successor or contradict an actual branch guard. At a call from outside
+the recursion the proof must establish a reset or show that the phase
+is inactive. No invariant on internal function parameters is assumed
+at the public boundary.
+
+The compiler checks bounds on the actual 64-bit additions, products
+and subtractions before using mathematical intervals. A failed signed
+less-than test against a nonnegative literal can raise a lower bound on
+the same resolved expression. One-bit fields require an explicit input
+predicate or a producer proof, such as a mask with 1. Generalization
+is over the entire recursive input, including malformed suffixes. The
+analysis attempts up to eight counters and tracks up to eight word
+parameters, 512 relevant call or emission sites and 32 rows per
+function. Each generated arithmetic induction has a local limit of two
+million Lean heartbeats. Unsupported or unbounded arithmetic leaves
+the independent byte adapter and length theorem intact.
+
+For `fixed_block.hl`, the reference parses the actual bit stream.
+In the literal phase the compiler derives prefix intervals of 24 to
+127 at seven bits and 200 to 255 at eight bits. These justify both
+subtractions on the respective literal paths. The resulting
+`c_0_capacity_bytes` covers arbitrary input words and room, including
+invalid and truncated inputs. The independent writer round trip retains
+`c_5_capacity_bytes`. In `stored_ranges.hl`, the same analysis infers
+a payload accumulator between 0 and 127 and weight 128 at the last
+bit. Length validation, skip count, malformed input and terminal
+statuses remain in the ordinary program. These bounds establish the
+byte condition on the projected readers.
+
+The independent `complement` claim uses the same stored block reader.
+It supplies the low 31 bits of an arbitrary word as the partial
+accumulator and bit 31 as the last input, followed by an arbitrary
+tape. The reference compares the high half of the low 32 bits to the
+16-bit complement of the low half. An invalid pair yields `Length`.
+A valid zero length yields `Boundary` with the exact unread suffix.
+A positive length starts the payload reader with the decoded count.
+Equality covers the whole returned plan. Both sides use the same
+payload reader. This claim starts at the last field transition and
+does not establish how earlier bits reached the accumulator.
+
+The separate `complete` claim starts at an octet boundary, before any
+length bits have been read. It compares `parseStored(xs, 0)` with a
+reader of two little-endian 16-bit fields. Sequence induction checks
+each earlier end, then four arbitrary words and an arbitrary suffix.
+The reference independently masks every octet. Equality covers
+truncation, complement failure, the empty boundary, every literal,
+premature end and the exact remaining tape. A nonempty length passes
+the low 16 bits to a separate byte reader.
+
+The `bytes` equation compares a bitwise machine at an octet boundary
+with `counted` on arbitrary octets and an arbitrary count word. At
+zero the machine is in the length phase. The reference consumes one
+length byte at once, then shares the remaining length continuation.
+At a positive decoded length, the reference consumes whole bytes and
+stops at one, preserving the unread suffix. This path cannot enter
+the zero arm recursively. `complete` compares the original machine
+with a four-byte length specification that calls `counted` only on
+nonzero lengths. The proof uses `bytes` at the actual suffix and
+length. It does not assume the program satisfies the helper claim.
+
+For a repeated comparison with a literal, opt-in discovery can split
+an induction case before unfolding the recursive calls. It tries up
+to eight equalities between a public word parameter and a literal
+exposed by the equations. Constant word operations, including negated
+literals, use the usual wrapping reduction. Either operand order can
+match. A result applies only to that exact test in that case. Both decisions must close. The induction hypothesis
+quantifies over the parameter again, including changed arguments on
+the tail. Replay performs the split after generalization. Reusing a
+helper for a grouped prefix requires a separate induction, the full
+argument substitution and the existing prefix checks, including all
+short endings. No evidence may depend on the prefix goal itself.
+The same rule supports packed sums in constructor fields.
+
+In the same example, the domain of the `padding` and `dispatched`
+claims is an aligned, nonfinal stored block. The low three bits of
+the first octet are zero. All five padding bits and the entire
+remaining input are arbitrary. `tagFields` checks the bit layout and
+`boundaryAtEnd` checks that the suffix of complete octets has length
+zero modulo eight. The dispatcher `one` calls `storedBlock` with the
+offset computed from the actual unread tape. The `padding` proof
+compares that call with entering the reader at the next octet.
+`dispatched` composes this result with `complete` to compare `one`
+with the four-byte specification, preserving the full plan. No
+alignment fact for a block following a compressed block, final-block
+handling or physical input bound follows from this domain.
+
+The separate `flagRead` group quantifies over complete stored headers
+at all eight bit positions. Each entry supplies the low bit of a word
+as BFINAL, two zero block-type bits, zero to seven arbitrary padding
+bits and any suffix of octets. The reference consumes the length pair
+and payload in bytes. It preserves the unread tail on a nonfinal
+boundary. On a final block it keeps all literal and copy actions and
+earlier errors and checks the remaining padding at a successful
+boundary. The `finalTail` claim checks the common padding scan on
+complete octets, including the empty suffix. A prior compressed
+block's choice of cursor and incomplete headers remain outside
+this group.
+
+`flagAlign` compares the actual dispatch with a call at the length
+field. In the first reuse round, `endPolicy` carries the checked
+byte comparison under the original final-flag function. The separate
+`flagPolicy` and `interpreted` comparisons check flag selection with
+a recursive reference for terminal actions. `alignedMeaning` composes
+the results in round two. The last round uses `flagAlign` for each
+member of `starts`. Every required equality must replay in the
+consumer's own context.
+
+After the earlier opt-in composition attempts fail, search can pause
+at a known constructor to reuse a proved equation under a word
+operation. It matches the resolved expression, including both operands,
+and rebuilds the original application or word context. This retry
+allows up to 32 intermediate reductions within the existing budget
+of 131072 units, eight uses and sixteen candidate trials. The proof
+must reestablish each auxiliary equation, every intermediate equality
+and both public endpoints. A definitionally equal step may close by
+reflexivity. Other conversions must follow from the emitted equations
+and checked word identities. No claim verdict enters as a hypothesis.
+
+A call to a conditional consumer may remain an application of the
+resolved function when a wrapper would otherwise expose an open
+test. The worklist retains all arguments. A congruence step under
+that call proves equality of the substituted argument and retains
+the other arguments exactly. The retry can expose one constructor
+inside such an argument before expanding the entire consumer.
+A rule whose head function is absent cannot match. Grouped prefix
+search considers direct calls of the required function before
+unfolding candidate wrappers, retaining model order within each
+class. These choices give no evidence for either outcome of a test.
+
+The opt-in search reuses the existing prefix limit and separate
+conditional comparisons. It can project sums of low or shifted
+masked inputs scaled by powers of two. It tracks the set of possible
+output bits of each summand, rejects overlap and groups fields by
+input position and displacement. Each candidate sum has at most 512
+expression nodes, with at most eight different projections per
+comparison. Lean replays each multiplication as a machine-word
+shift, proves all partial sums disjoint, and checks all 64 bit
+positions of the grouped expression against the routed sum. Neither
+a truncated example nor a shared implementation supplies a premise.
+
+A signed upper test against a positive literal at most 256 contributes
+a byte proof only with an independent lower bound on the same lookup
+and arguments. For a word, an unsigned value below 2^63 establishes
+nonnegativity. The compiler follows this property through branches,
+recursive searches and selected fields. A sparse enumeration can
+establish it at each emitted position by proving that the position
+plus the remaining input length is at most 2^63. The current cell
+makes that length positive. The increment and recursive descent
+preserve the inequality without wrapping. A zero start requires the
+actual source to satisfy the length bound.
+
+The compiler can discharge this premise through the same capacity
+rule on an internal prefix traversal. It can expose a constructor
+helper whose fields are formal parameters, unfolding that helper
+in the proof. The count argument must itself be bounded at its callers.
+Static initializers support nonnegative literals, a bitwise AND with
+a nonnegative literal on the right, and checked addition. An arbitrary
+count argument can instead induce a visible input condition.
+
+In `dynamic_block.hl`, the literal alphabet comes from
+`take(widths, nl)`, with `nl` initialized to `257 + (s & 31)`.
+The bound of 288 on this count holds before any further validation.
+The enumerator starts at zero. A selected lookup returns a nonnegative
+code or a nonnegative sentinel, so the branch that emits a literal
+establishes its byte range. The result is `c_1_capacity_bytes`.
+An unrestricted caller-supplied codebook can contain negative indices.
+
+For a mixed stream the one-bit predicate also follows the unread
+suffix through a block boundary and into the next header. In
+`decoder.hl`, `c_0_capacity_bytes` and `c_1_capacity_bytes` apply
+to the scalar and streamed readers against `frameSpec` for every finite
+wire input and unsigned room. The comparison against `baseline` also
+has `c_7_capacity_bytes`. These proofs cover any emitted prefix on
+malformed input. Correctness of the wire format against an external
+standard and the linked implementation remain separate obligations.
+
+The optional `sequence_bounds[].word_fit` identifies the model theorem
+and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
+The original conditional theorem remains intact. `Ready.write` applies
+the stronger contract to a projected call and a fitting destination.
+Ingestion checks the request set, reference and direct proof dependencies
+before folding imports. For every reported range root it also checks
+each conjunct in the compiled package with Lean's kernel. Over exactly
+the reference arguments, the theorem must give `Ready` for the projected
+request, the corresponding reference call, the stream view and the
+unsigned budget from the reported argument. An additional premise
+on even one request prevents unconditional credit. A missing range
+proof leaves the capacity and conditional output guarantees available.
+No additional claim ordinal or linked result follows. Source extraction
+remains trusted. A backend must still supply input correspondence,
+live writable ownership, separation from other live data and agreement
+of the actual stores, count and terminal with the model.
+
+For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
+payload words are masked with 255. The round-trip theorem
+`c_9_capacity_bytes` covers arbitrary finite input and all unsigned
+budgets. This range proof covers the round trip through the writer.
+The separate `c_8_capacity_bytes` covers the decoder on arbitrary
+wire inputs, including malformed input. In
+`ledger_bytes.hl`, two implementations refine a reference that skips
+input cells, masks a transformed signal and may report exhaustion.
+Its budget is argument 2 and its terminal payload can exceed 255.
+
+In `history.hl`, recursive `at` and checked `load` return bytes or
+256. Only the successful lookup is emitted. The resulting
+`c_0_capacity_arg2_bytes` covers overlapping copies, short history,
+bad distances and exhaustion. In `stored.hl`, `low` yields bytes
+unconditionally, so `c_2_capacity_bytes` covers the decoded prefix
+on arbitrary input, even when the last status is an error.
+`c_3_capacity_bytes` covers its round trip. This does not discharge
+the raw literal payload bound for every plan in the shared packed
+decoder. Such a result still requires a proof about which payloads its
+parser can produce.
 
 `tests/lean/verification/stored.hl` instantiates these rules for a
 zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
@@ -2732,6 +3190,104 @@ obligations.
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
+Discovery visits at most 192 distinct definitions per comparison
+and at most 64 active dependencies along one path. Reusing a callee
+does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
+for a parser, dictionary builder and bounded decoder checked together.
+
+The framed example in `tests/lean/verification/zlib.hl` passes a packed
+body to a shared parser for stored, fixed and dynamic blocks. To bound
+recursion, the parser consumes one cell of a second copy of the input
+tape per block. Each continuation starts after at least the three block
+header bits. A stored block checks the complementary length fields after
+alignment. An invalid pair reports `Length`. A compressed block can end
+mid-byte. The unread suffix determines the next header or, after a final
+block, whether more than seven padding bits remain. Only successful
+boundaries permit continuation. Raw DEFLATE copies may reach back
+32768 bytes. The frame reader carries the [RFC 1950 CINFO window](https://www.rfc-editor.org/rfc/rfc1950.html#section-2.2)
+from the validated header through the trailer split. Both expansion
+functions reject copies beyond that distance even if earlier blocks
+supplied enough bytes. An invalid distance reports `Distance` before
+checking for room to emit the next byte. An earlier `Full` still wins.
+
+`tests/lean/verification/block_sequence.hl` compares the block loop at
+arbitrary fuel and unread tape with a traversal that appends action
+lists. It also checks the packed entry that supplies both arguments
+from the same octets. Earlier errors are terminal and both copy
+distances and literal values retain their order. The `ordering` lemma
+checks the implementation's join on arbitrary plans. The cursor law
+compares joining with a recursive call on the extracted suffix to
+calling the loop on the tape at the actual successful boundary.
+The `flag` law checks selection on an arbitrary encoded bit and tail.
+
+These comparisons share the single-block decoder. Its format rules
+need independent evidence. The cursor observation is the complete
+returned plan. Eager evaluation of a later call can still occur when
+an earlier error discards its result.
+
+`block_budget.hl` separately compares the framed entry with an entry
+that extends its iteration allowance by an arbitrary tape. The
+compiler proves a stronger statement over the projected fold. For
+any unread tape, any two allowances at least as long as that tape
+give identical results. At an empty cursor the result must be the
+same with either an empty or a nonempty allowance. In the nonempty
+case the next cursor must fit within the tail of the current input.
+An iteration can therefore consume one allowance cell. The step may
+pass its remaining allowance only to the recursive call. Neither the
+result nor a branch test may inspect its contents.
+
+With `--lean-derive` the compiler infers a natural number measure for
+a linear recursive type and types carrying it. It counts a link in
+the selected type as one and follows at most one carrying field per
+constructor in other types. It checks each relevant helper for every
+upper bound on all its carrying arguments. Returning the original
+input cell can preserve the bound. Adding a link without a matching
+input link is outside this rule. Lean checks the helper inductions,
+the strict decrease, both allowances and the original call arguments.
+`trace_budget.hl` uses the same proof with a different tail position
+and a word result. This is a bound on iterations in the application
+model. Stack space, allocation and machine costs need other evidence.
+
+In opt-in composition, the search can inspect the result positions
+of one layer of constructor equations. A call there can suggest an
+auxiliary induction even when the original entry is recursive and
+its body remains folded until the constructor case. The compiler
+rechecks the helper on every input, then checks the outer induction
+at the original arguments. Neither a guard nor the goal supplies a
+premise for the helper.
+
+The `width` claim compares the exponent calculation with an independent
+table on all three-bit CINFO values. `carried` reconstructs the body,
+window and low 32 checksum bits for any octets and window. `distance`
+checks both expansion functions on a single copy with arbitrary prior
+history, signed distance, window and room words. Its observation uses
+the same raw history lookup. It specifies an out-of-window failure
+separately from an unavailable history entry, both reporting `Distance`.
+All three claims are independent of the writer round trip. The
+`expansion` claim compares arbitrary plans at every window and capacity.
+
+`boundedFrame` compares bounded expansion and checksum inspection with
+the limited full result for every packed input and every room word.
+Errors include invalid headers, a requested preset dictionary, truncation,
+invalid lengths, forbidden codes, unavailable history, trailing data and
+checksum mismatch. The buffered split reserves the final four bytes for
+the checksum. The shared parser is in the extracted execution equations.
+The comparison assumes no well-formed input, but cannot detect errors
+common to both uses of the parser. `transferred` checks the framed writer
+and reader together for arbitrary input octets and output capacity.
+The writer advertises 32768 bytes and emits one final fixed block of
+literals. This profile supplies no preset dictionary.
+Capacity counts emitted bytes only. Physical buffer and runtime resource
+bounds need separate evidence.
+
+A direct induction can leave a consumer applied to a conditional
+producer behind a constructor helper. If simplification cannot recover
+the public equation, replay unfolds data helpers while keeping word
+lookups opaque. Constructor equations leave the consumer visible until
+its argument has distributed over the condition. This works for
+recursive and nonrecursive matches such as the catalog lookup in
+`tests/lean/verification/catalog_lookup.hl`. The same induction and original
+public equation must still typecheck.
 
 Ordered guards in constructor equations compare signed 64-bit words
 after evaluating both operands in source order. The execution trace
@@ -2741,6 +3297,132 @@ refinement. The quantified payload variables include occurrences in
 guards. Replay proves the equality over the original typed expressions
 before using it to rewrite an induction case. The bound on table size
 does not restrict recursion depth or the length of a stream.
+
+If both sides use the same typed test, the compiler may compare both
+continuations separately. Each branch must agree. This works even when
+the scalar solver cannot decide the shared condition. For example,
+`tests/lean/verification/header.hl` compares the actual zlib prefix reader
+with a field-by-field definition over arbitrary streams and parser states.
+Both use the same remainder check. The proof compares their outcomes on
+both sides of this check and preserves the error, remaining stream and
+window information. This comparison alone cannot detect a mistake
+shared by both computations.
+
+With `--lean-derive`, the independent `checkBits` claim compares the
+second-byte transition against a reader that weights the first byte
+by 8 instead of 256. For two comparisons with the same operator and
+one common operand, the compiler can prove equality of the other
+operands by the existing residue rules. Both remainders must have
+the same positive constant modulus. Masks and nonnegative constants
+supply bounds. The checker uses the **original** coefficients when
+bounding every intermediate sum and product below 2^63. Only the
+polynomial comparison may reduce a coefficient modulo the divisor.
+Replay checks these bounds, the signed remainder, equality of the
+guards and both continuations. The two readers still share the
+trailer split and window calculation. Changing 31 to 29 in both
+original readers loses `checkBits` even though `header` still holds.
+
+The same opt-in comparison can align two word equality tests or two
+disequality tests. For operands `a, b` and `c, d`, either `a + d = b + c`
+or `a + c = b + d` suffices. All sums wrap at 64 bits. No order
+comparison follows from this cancellation. Search flattens at most
+eight addends on each side, respecting multiplicity, and greedily
+matches individual terms and pairs under the structural budget.
+Two disjoint operands sum to their bitwise union. A submask and
+its complement within a mask sum to that mask. Replay checks
+disjointness and the union, or containment and the exclusive-or,
+at every bit position. It checks the original guard equivalence
+and both continuations even when the test appears only in the
+reference's outer definition. A failed match supplies no evidence.
+
+If ordinary comparison fails, the compiler can factor out a small mask
+already present in either expression. It considers at most eight masks
+with values from 0 through 1023, using the induction budget.
+Each insertion requires its own equality on all input words. Replay
+recovers the original expressions with these equalities. In particular,
+success on an eight-bit range alone supplies no evidence that an arbitrary
+input was a byte. The same rules compare unrelated list filters with a
+shared day-of-week guard in `tests/lean/verification/tickets.hl`.
+
+For `tests/lean/verification/decoder.hl`, the scalar and streaming
+readers have separate claims against `frameSpec`. The reference uses
+the field-by-field header decisions, matches the envelope directly and
+limits the resulting sequence of bytes and terminal status. A bad
+capacity in one reader leaves the proof for the other reader intact.
+A different reference terminal can invalidate both comparisons while
+leaving the comparison between the two implementations intact.
+All three comparisons quantify over malformed inputs as well. They
+share the block parser, history lookup, trailer split and checksum
+primitives. The reference specifies this codec profile. An error common
+to all uses of a primitive needs an independent check on that primitive.
+
+The decoder's separate `indexing` and `historyRead` claims check that
+shared history lookup. The first compares one-based recursion with
+zero-based indexing from the newest byte. The second compares the
+actual load to an independent signed range check followed by that
+indexing specification. The input is any history and any signed word.
+An unavailable byte or a distance outside 1 through 32768 gives 256.
+The entry at a valid distance contributes its low eight bits. The
+negotiated window check in the caller is a separate operation.
+
+With `--lean-derive`, a constructor comparison can use two additional
+word identities. A wrapping subtraction gives zero exactly on equal
+words. A mask test `((x - lo) & mask) == x - lo` with a contiguous
+low mask `2^k - 1` describes the closed signed interval from `lo`
+through `lo + mask` when both endpoints fit in the nonnegative signed
+half. The proof checks these side conditions on the original literals
+and proves the test for every word, including subtraction across zero.
+Discovery uses at most 32 distinct simplifications per indicator and
+charges extra copies to the induction budget. Replay checks the full
+original predicate and both results. A conditional wrapper can use a
+separately rediscovered induction in its result arms. Its guard stays
+in the equation. No branch condition becomes a premise for the helper.
+
+For opt-in structural saturation, a failed seed can retry the existing
+rewrite search while keeping applications that occur identically in
+the required result. Identity requires the same resolved function and
+every argument. A call with different operands remains eligible for
+rewriting. The second attempt uses the same eight-step, sixteen-trial
+and 131072-node limits, including the checks for shared applications.
+The proof still replays each substitution and the underlying inductions.
+A common application contributes no independent fact. The ordinary
+verification path skips this retry.
+
+If both direct rewriting and definitional reduction have stalled,
+the opt-in search can use an equation inside a constructor induction.
+It generalizes the pending state in the helper, finds a typed match
+within a case, substitutes the matched arguments, then checks the
+remaining equation with the induction hypothesis on a proper child.
+The helper must pass direct induction without the surrounding hints.
+It is emitted again in the consumer's proof. A helper cannot depend
+on the consumer, another open goal or the success of a previous run.
+This search has a separate 131072-node and sixteen-candidate bound.
+Both layers count toward the 64-use limit on expanded proofs.
+`journal_fold.hl` batches adjacent records and recovers their order
+before computing a charge at an arbitrary rate.
+
+In `tests/lean/verification/distance_writer.hl` a pending suffix of
+zero to three equal input words becomes one literal and a length-three
+copy at distance one on the fourth identical word. A mismatch flushes
+pending words as literals. The grouping theorem preserves the **full
+input words**. Only the subsequent octet interpretation keeps the low
+eight bits. The parser proof handles both literal widths, the extra
+length and distance bits, the end marker and all terminal alignments.
+The literal writer and the coalescing writer each feed the scalar and
+fused readers. Both groups refine the same imported `observed` function
+on every finite input and every room word. It retains the low byte of
+each input up to the unsigned capacity, including the terminal status.
+A capacity cut can fall inside an overlapping copy. Each group has
+its own projection, length bound and byte-range proof. Changing one
+writer's pipeline leaves the other group independently checkable.
+Changing the common capacity in `observed` invalidates both groups.
+These comparisons constrain the decoded results. The writers may
+choose different encodings.
+This is a fixed-code writer with a 32768-byte advertised window.
+It makes no optimality claim and places no bound on runtime resources.
+Use `hale run --lean-derive tests/lean/verification/distance_writer.hl`
+to run with discovery enabled. `scripts/check-fixed-block.py` also
+decodes emitted native and Wasm frames with the host zlib library.
 
 The recursive comparison may use congruence for the same resolved
 callee on pointwise equal arguments. In particular, the accumulator
@@ -2810,6 +3492,23 @@ candidate and includes the successful candidate in the execution
 projection. No other claim becomes a premise. Direct induction runs
 first. When that fails, at most eight typed candidates are considered,
 starting with the functions already needed by the comparison.
+
+The optional multi-round structural comparison can reuse an independent
+equation assembled by the ordinary substitution pass. Each such pass
+rediscovers the proposed helper proofs without access to the worklist.
+Its equations are candidates, never unproved premises. The selected
+proof tree is rebuilt against the same typed definitions. Both the
+worklist uses and the helper proofs in these substitutions consume the
+64-use expansion budget. The same ceiling applies to a conditional
+comparison. Each occurrence costs one, plus the auxiliary equations
+for its folds, compositions, stages, builder summaries and iteration
+bounds. A repeated substitution pays for each copy. The checker
+reports the first excess use and leaves the comparison open.
+A binary word operation retains its operator
+and both operands as a typed application during matching. No arithmetic
+law follows from its symbol. A change of operator or operand requires
+fresh evidence. Conditional terms outside the supported projection
+leave their dependent comparisons open.
 
 A capacity proof may follow nonrecursive forwarding functions as
 long as the same budget argument reaches the limiter. Replay applies
@@ -3521,6 +4220,18 @@ table and returns the same structure.
   visits across the whole attempted search, including probes. Its limit
   is 1024. A structural bound reports the allowed size and the requested
   size. No search counter is inferred for an unsupported operation.
+
+For structural refinement, report the attempted constructor equation
+and its child hypotheses using the slots of the generalized lemma.
+The report retains the first failed constructor when no specialized
+lemma succeeds. A cutoff in a later attempted equation identifies that
+equation. The normalization allowance is 131072 units per primary
+equation. A failed multi-unit charge leaves the remaining units
+unspent and reports the total requested. Projection depth, dependency
+depth and count, reduction depth, context size and closure limits are
+separate resources. Auxiliary probes that are discarded do not
+contribute hypotheses or counters. A closed witness of disagreement
+still takes priority over search diagnostics.
 
 The control projection uses a maximum over both branches to witness
 finite evaluation. Its abstract steps apply to the expanded expression.
@@ -4654,6 +5365,44 @@ exact equality with the extracted row. This checks structural
 correspondence relative to the extractor. No claim of mathematical
 validity, executability or absence of axioms follows from the graph.
 
+### Proof recovery from scoped data
+
+The opt-in `--kernel --prove` pass consumes the records recovered from
+the Hale frontend. It does not change the record layout or the generated
+structural laws. Only closed, safe, monomorphic theorem statements with
+complete occurrence types are eligible. The projection maps an ordered
+telescope into the shared exact index statement. A proof binder keeps
+its slot in the de Bruijn environment and its position among the other
+binders. It never becomes a data argument. Each finite domain refers to
+an earlier natural argument. Natural sizes are unbounded even at zero,
+where a dependent finite domain is empty.
+
+The projection checks constructor identities, universes, argument
+sorts and supported instances, including the particular natural
+semiring for oddness. It stops expansion at the input limit published
+by the verifier. Unsupported structure is a projection failure.
+A projected statement is passed to the shared discovery entry point
+without the source name, proof or proof dependencies. Failure there
+carries the producer's reason, including unresolved search, unsupported
+reasoning or an exhausted budget. None implies a counterexample.
+
+The generated `HaleKernelProofs.lean` imports only Lean and is
+compiled separately with the project toolchain outside the project's
+search path. In a fresh environment the bridge checks each candidate's
+owner, imports and axiom inventory. A second environment loads the
+selected source module. It uses the kernel to typecheck the candidate
+statement and compare it by definitional equality with the original
+closed theorem type. A mismatch is a correspondence failure. Only a
+successful comparison of an independently checked proof earns a
+`holds` verdict. A compiler or replay failure aborts the command.
+The checked graph remains available with an incomplete proof run.
+The original theorem proof remains outside this process.
+
+`--check-kernel DIR --prove` regenerates the four graph files,
+`HaleKernelProofs.lean`, `KernelReplay.lean` and
+`correspondence.json`. Replay recompiles the fresh candidates. It
+does not load proof objects from the directory being checked.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
@@ -4782,6 +5531,57 @@ not check the manifest against source. Run `hale verify` with
 `--lean-check` for freshness and `--check-lean` for kernel checking of
 the original package.
 
+### Streaming verification of closed audit projections
+
+`--verify-architecture APP ROOT -o DIR` accepts only the canonical
+unfolded, single-root audit fragment. Both passes over the dump must
+match by digest. Every declaration must be reachable, all declaration
+references resolved, the binding witnesses valid and all five trust
+effects absent. Compute the same ownership quotient as ingestion.
+Compare the source bytes with canonical emission in order and parse
+the actual bytes with the Hale parser and one shared effect table.
+Check every typed method shape, branch, argument, statement and proof
+receiver, owner, parameter initializer, group, law and entry point.
+A discrepancy prevents certification. This is a closed grammar with
+direct calls and no bus, adapters or carried dispatch. Whole-seed
+elaboration of arbitrary programs is outside this mode.
+
+The package contains the compiler's embedded HaleCore and the
+complete lower rows read by these laws. Method ordinals are `3*d`,
+`3*d+1`, `3*d+2` for declaration, statement and proof methods of
+declaration `d`. Empty relations have no method. Free ordinals are
+`3*n` for the headline and `3*n+1` for main. The source-to-model map
+renumbers functions injectively by ordinal and owner layer. A
+membership carries both. Free functions have rank one above the
+maximum. Direct sites include the two entry calls, each nonempty
+relation's dispatch and every distinct use in each relation.
+The target layer and the nonnegative source minus target layer
+accompany each endpoint pair. Cross-owner calls must strictly descend
+between theories. No site is removed by the rank check. The only direct
+effect label in an accepted source is main's allocation.
+
+`Data.lean` holds ordered lists of base64url digits. Each natural
+uses five payload bits per character in little-endian order, with bit
+five marking continuation. Each block ends after 8192 complete rows or
+at table end. The three tables carry (locus, layer), (method, owner,
+layer) and (caller, callee, target layer, layer difference). File
+comparison enforces the exact encoding, including block boundaries.
+Lean decodes every block and proves the complete direct-call derivation
+using HaleCore. A path induction establishes non-increasing rank for
+arbitrary path lengths, including paths crossing blocks or cycles.
+The package checks all upward exclusions, all trust exclusions, the
+horizon mask and sealing, with execution consequences for every
+reachability exclusion over programs with this lower relation.
+No independent list of selected proof roots, reachability slice,
+execution-size cutoff or native decision oracle is used.
+
+`--check-architecture DIR APP ROOT` regenerates these sources, checks
+every expected file and the manifest, and compiles the fresh sources
+only. Extra files do not participate. The source correspondence check
+and kernel checks are separate obligations. The claim concerns the
+architecture of a supplied graph. The validity of Lean declarations
+and the extraction provenance require independent evidence.
+
 ### Determinism
 
 - **The program's fields and the toolchain's.** Every top-level field of
@@ -4830,7 +5630,8 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256); for a computed publish inside a stdlib body, bounded by its locus's declared patterns, a `bus` hop from the entering function to every subscription a pattern overlaps and every adapter bound to a subject a pattern admits |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
 | `groupDefs` | `⟨group, base, exFns, exLoci⟩` | F.69 set algebra: each group declared `base except { … }`, with its `group_exclusions` rows expanded as members are; the package proves `groups_defined : groupDefsOk model = true` — every such group's `fns` and `loci` are its base's less the exclusions — so the difference is the kernel's to re-check, not the compiler's to assert |
-| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
+| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | Named `declares_publish` rows and named `subscribes` rows through the handler's locus (`member_of`). |
+| `literalPublishers` / `literalSubscribers` | `⟨topic, locus⟩` | Route membership of literal ends whose wire has a declared topic. These contribute to `routesOf` alone. A literal address supplies no named endpoint, seed coverage or topic count. |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
@@ -5115,7 +5916,8 @@ projection table above describes them, and `derivationOk` compares:
   statement of `subjects_can_overlap`: two `**` patterns when one root
   is a prefix of the other, a `**` pattern and a literal when the
   literal lies under it, two literals when equal — carrying
-  `topicOf`, the named topic or the first declared on the wire; a hop
+  the sender's optional declared topic, with `none` for a literal.
+  The derivation also includes a hop
   from each send and each absorbed send to the `send` of each binding
   that **takes** it, `Binding.takes` as `BoundSend::takes` reads it;
   and, for a computed publish, a hop to every subscription a pattern
@@ -5123,9 +5925,12 @@ projection table above describes them, and `derivationOk` compares:
   put in the compiler's order (`canonEdges`: the call sites and the
   carried calls are stated sorted and merged in linear time, the bus
   hops sorted) and compared with `full.edges` for equality.
-- `fnPublishes`, `subscribersAt`, `locusSubjects`: as sets, each side
+- `fnPublishes`, `subscribersAt`, `literalSubscribers`, `locusSubjects` as sets, each side
   sorted (`setEq`, a fuelled merge sort the kernel can unfold;
   `List.mergeSort` is well-founded and `decide` cannot).
+  Route accounting uses `topicOf` for a send site or literal subscriber,
+  falling back to the first topic declared on an equal wire. The
+  publisher declaration tables remain compiler inputs to the model.
 - `routes`: row for row, one per topic in topic order, the shedding
   subscribers and discarding sends canonical.
 
@@ -5178,9 +5983,11 @@ handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
-derivation. A sample of ten cells runs in CI's `lean` job; the full
-matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
-workflow. A violated claim has no refutation certificate yet: the
+derivation. CI checks ten generated graphs with named endpoints
+and two more with literal or wildcard receivers. In the latter graphs
+the oracle retains the delivery path and expects zero named subscribers
+for the selected topic. The nightly `lean-corpus` workflow checks all
+98 graphs with `HALE_MATRIX=full`. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
 
 ### The semantics
@@ -5258,7 +6065,7 @@ them, and the theorem says so.
 the lower rows' derivation (`derivationOk`, which the package proves),
 `(forbidReaches s d v avoid during).holds m` gives that in every
 reachable configuration, no running frame of a function of `d` lies
-in scope of a root of `s`. In package schema 14, `InScope` requires an
+in scope of a root of `s`. Since package schema 14, `InScope` requires an
 unmasked root and either that very function or a chain from it.
 `inScope_reach` maps the former to `Reach.refl` and the latter through
 `carries_reach`. Regenerate earlier packages to get this statement.
@@ -5301,12 +6108,30 @@ destination, `effects_full` and `effects_runs` in
 `lean/Verification/Effects.lean` cover a non-avoided root at zero distance
 and every running frame carrying a selected positive path from a root.
 The frame's function carries none of the selected atoms.
-`sliceOk` costs the kernel the
-stated edges times the roots and closure; `--lean-runs-budget <n>`
-(default 1,000,000) leaves a theorem over it unread and the manifest's
-`derivation.runs_skipped` says so; `derivation.runs` names the theorems
-read. The generic theorem is checked when HaleCore builds, whatever a
-package states.
+
+In schema 15, for either destination, `c_<ordinal>_visible` states the exclusion for
+a running frame or a sender still in the queue. The public
+`c_<ordinal>_runs` theorem specializes it to the running frames, so
+replaying this root checks the queue argument too. The induction in
+`Execution.visible_of_running` uses the frame at publication. The
+sender can finish while the message remains pending. This lift applies
+only to a property of the frame itself. It gives no guarantee about
+the current receiver state, delivery time or acknowledgement.
+
+For slices spanning more than one edge table chunk, the kernel checks
+each of the three `sliceOk` conditions in blocks of at most 64 edges.
+`lean/Verification/Slice.lean` joins each prefix to its entire remainder
+and joins the chunks in table order. The result has the original
+`sliceOk` type, including the same roots, avoidance set and closure.
+The blocks bound the size of each decision. The total work still
+includes scanning the opposite table for membership.
+
+The execution budget multiplies the full edge count by the number of
+roots and closure members combined (with a minimum multiplier of one).
+If the cost exceeds `--lean-runs-budget <n>` (default 1,000,000), the
+manifest records the skipped theorem in `derivation.runs_skipped`.
+`derivation.runs` names the theorems read. HaleCore checks the generic
+theorem whenever it builds, independently of the package.
 
 ### Which claims describe executions?
 
@@ -5580,14 +6405,19 @@ a time. `CMP` and `TEST` record the two compared values. `MOV` and
 it. Where a target CPU's scheduling places a move relative to a
 comparison does not change the decoded expression.
 
-A native `@export` callback and a native function that uses a scratch
-subregion have no linked proof. Their frames could only be recognized
-as fixed instruction sequences, and such a sequence changes with the
-target CPU, the C compiler that builds the runtime and the linker. A
-claim any of whose subjects is such a function is left unbound on a
-native target. The manifest lists it under
+A native `@export` callback has no linked proof. Its frame could only
+be recognized as a fixed instruction sequence, and such a sequence
+changes with the target CPU, the C compiler that builds the runtime and
+the linker. A claim any of whose subjects is such a function is left
+unbound on a native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
-proof are unaffected. Wasm32 decodes both kinds of entry.
+proof are unaffected. Wasm32 decodes that kind of entry.
+
+A native function that uses a scratch subregion is not matched against
+a sequence either. Linux x86-64 and macOS ARM64 follow it one
+instruction at a time into a tree of events, as "Entries in a scratch
+subregion" describes. The other native targets leave a claim over such
+a function unbound, in the same way.
 
 An integer subject outside the target's argument limit also leaves
 its entire claim unbound, including both sides of an equivalence.
@@ -5684,6 +6514,14 @@ fixture across a list of target CPUs.
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
+* For the value of a private Wasm word function without a scratch
+  region, `WasmBranch.lean` also interprets empty blocks, `br` and
+  `br_if`. Branch depths count active blocks in the current function.
+  Each arm runs to completion with its own locals, operands and caller
+  frames. The shared word comparison selects the returned value.
+  Each path allows up to 512 instructions and six conditional branches.
+  Both arms must check. A value derived this way supplies no fixed
+  instruction trace for constant-time, step or deadline proofs.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -5691,8 +6529,9 @@ fixture across a list of target CPUs.
   `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
   effects(syscall))` binding checks host freedom directly. A function
   returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
+  `terminates` and `deadlock_free` use totality of the decoded word
+  expression. This includes private Wasm entries where both arms of a
+  structured branch have a checked result.
 * A linked `noninterference` law produces a theorem comparing the results
   of the linked function when only the named argument varies. An `equivalent`
   law requires two eligible functions in the same linked file. Both symbols
@@ -5920,6 +6759,17 @@ and a branch over a store. ARM64 also accepts a pair store with two
 valid destinations. These are bounded decoders. A new instruction
 sequence needs a checked interpretation before it can pass.
 
+On Wasm32 an integer method starts with its receiver in local zero.
+The typed local and operand stacks retain the receiver's identity across
+moves. An untouched i32 temporary cannot address a field. Empty blocks
+can nest, and a branch selects a continuation by its label depth. For
+each conditional branch the reader executes both continuations through
+the method return, then selects each resulting field with the decoded
+test. Later stores and loads see the earlier writes along their own
+path. The reader permits six conditional branches per path, with the
+body length bounding the number of instruction steps. This checks the
+whole vector of field updates even for a claim about one field.
+
 * `update_lL_mM` equates the resulting vector with the composed source
   assignments for all input words. `commit_lL_mM` applies it to a live,
   aligned receiver of adequate capacity in the target address space.
@@ -5966,29 +6816,61 @@ sequence needs a checked interpretation before it can pass.
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
   remain assumptions. The contracts do not justify timing or isolation
-  claims. A native target leaves such an entry unbound.
+  claims. Linux x86-64 and macOS ARM64 follow such an entry as a tree
+  of events and state `scope_F` for it too. The other native targets
+  leave it unbound.
 
 ### The parts of a linked proof
 
-The two linked proofs below, of record state and of a session handler,
-have four parts, and each is named apart from the others.
+The linked proofs below, of a `refines` claim, of an entry in a scratch
+subregion, of record state, of a method's model step and of a session
+handler, have four parts, and each is named apart from the others.
 
 * The **reference** is a term of the application model. It comes from
-  the source and is the same for every artifact built from it:
-  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
-  keyed handler.
+  the source and is the same for every artifact built from it: the
+  reference function's typed body for a `refines` claim,
+  `transition_lL_mM` for a method under a state claim, `method_N` for
+  a method with a model step, and `HaleSession`'s worker for a keyed
+  handler.
 * The **obligation** is a statement that relates a run of the linked
-  code to the reference: `HaleTrace.Realizes` for a method, and
-  `HaleTrace.accepts` with `run_serves` for a handler. It names no
-  instruction, no analysis and no target, and it covers what a run
-  does that an observer can tell: the state it leaves, the calls it
-  makes with their arguments, their order, and whether it returns.
+  code to the reference: `HaleReference.Computes` for a `refines`
+  claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
+  `HaleTrace.Realizes` for a method under a state claim,
+  `HaleTrace.Answers` for a method with a model step, and
+  `HaleTrace.accepts` with `run_serves` for a keyed handler. It names no instruction, no analysis and
+  no target, and it covers what a run does that an observer can tell:
+  the word it returns, the state it leaves, the calls it makes with
+  their arguments, their order, and whether it returns.
 * The **discharge** proves the obligation for one artifact. Today it
   is an instruction reader and an analysis with a soundness theorem,
   evaluated by the kernel on the linked bytes.
-* The **trusted base** is what the obligation takes without proof: the
-  reader's translation of each instruction, and the representation,
-  which says where the model's state and arguments are in the machine.
+* The **trusted base** is what the obligation takes without proof. The
+  reader's translation of each instruction is one part. The
+  representation is another: it says where the model's state and
+  arguments are in the machine. The third is the platform's calling
+  convention for every routine the code calls: the routine returns to
+  its caller, and it leaves the callee-saved registers, the registers
+  the caller saved on its stack and the return address as they were.
+  A record method's reader is also told which routines the method may
+  call, the arena routines, and takes it that each has its arguments
+  in registers: across a call to one of them a word the method keeps
+  in its frame is still there, unless an address in the frame was
+  handed to a call or stored to memory before. An x86-64 method spills
+  to its frame across these calls where an ARM64 one has a register to
+  spare, so without this the first is not followed.
+
+The trees are defined in three files. `Events.lean` has the tree, its
+terms and `Tree.run`, which is what a tree means: the events of one
+execution and how it ended, for one state of the registers at entry
+and one answer to every load and call. `Tree.value` is the word a
+returning run leaves in the return register. Nothing in that file
+reads an instruction, and every obligation above that mentions a tree
+is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
+has the x86-64 and ARM64 readers that build a tree from linked bytes.
+`Trace.lean` has the session protocol and its check. `Record.lean` and
+`Reply.lean` have the analyses of a method's tree and what they owe,
+and need nothing of the session protocol. A reader for another target
+has to produce a tree and nothing else.
 
 Another compiler, another optimization or another target changes the
 bytes the discharge is run on and nothing else. Two artifacts that
@@ -6001,6 +6883,113 @@ from its own layout and calling convention.
 What the obligations do not yet cover is failure in a method, since
 `Realizes` requires the run to return, and anything the model has no
 term for, such as a failed publication in `HaleSession`.
+
+### A `refines` claim on linked entries
+
+`require refines(all G, f)` is bound to the linked entry of each member
+of `G`. The reference is the typed body of `f` that `HaleIR.Refines`
+already names. `f` itself does not have to be linked, and often is not:
+the optimizer inlines it or drops it. The obligation is
+
+```lean
+def HaleReference.Computes {n : Nat}
+    (run : List (BitVec 64) → Option (BitVec 64)) (spec : HaleIR.Expr n .word) : Prop :=
+  ∀ ρ : HaleIR.Inputs n, run (List.ofFn ρ) = some (HaleIR.eval ρ spec)
+```
+
+`c_N_bytes`, or `c_N_fF_bytes` for a group of several, states it with
+`run linked_F` and the reference's body: on every list of arguments the
+linked entry returns the word that body evaluates to, under the typed
+model's own evaluator. `HaleIR.Inputs`, `HaleIR.Expr` and `HaleIR.eval`
+are the definitions the model's theorem uses, not copies of them.
+
+The proof has three steps and none of them is specific to the program.
+`refine_F` relates the entry to the member's own model term.
+`c_N_model` states that the rendering of that term in `refine_F` is
+`HaleIR.eval` of the member's typed body. The model's theorem `c_N`
+gives the member's agreement with the reference. `HaleReference.member`
+reads it out for one member by its place in the theorem's list, where
+each function is named once, which the package decides. A change to a member's linked code
+fails the first step, and a change to the reference fails the model's
+theorem.
+
+A claim is bound for every member or for none. The binding names the
+reference in `reference_function` and `reference_symbol`. A member that
+uses a scratch subregion is bound where such an entry can be read, and
+the claim is left to its model theorem elsewhere. The statement says
+nothing about a member's callers.
+
+`tests/lean/verification/refinement.hl` has two members under one
+reference and a third under another, and `folds.hl` has four counted
+loops against closed forms.
+
+### Entries in a scratch subregion
+
+A free function with a counted loop lowers to arithmetic between two
+runtime calls: `lotus_arena_create_subregion` on the caller's arena,
+and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
+macOS ARM64 the instruction readers follow such an entry into a tree,
+and the obligation is on the tree's runs:
+
+```lean
+def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
+    (t : Tree) (f : List W → Option W) : Prop :=
+  ∀ e : Env, ∃ more₁ more₂,
+    (t.run sp e 0 fun _ => 8) =
+      ([.call create (e.reg arena :: more₁) [] (e.oracle 0),
+        .call release (e.oracle 0 :: more₂) [] (e.oracle 1)], .ret) ∧
+    (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
+```
+
+For every state of the registers at entry and whatever the two calls
+return, a run makes those two calls and no other call, load or store.
+The first is given the arena the caller passed and the second the word
+the first returned. Neither is handed an address in the function's
+frame. The run returns, and the word it returns is `f` of the words in
+the argument registers. `scratch_F` proves it with `run linked_F` for
+`f`, and `refine_F` proves that `run linked_F` is the model's value, as
+for any other entry. The entry names the theorem in
+`regions.execution`, beside the two routines' addresses in
+`regions.targets`, and `hale ingest-lean` takes it as a root of the
+replay inventory.
+
+`HaleTrace.bracket` is the check that discharges it and
+`bracket_checked` is its soundness. The check accepts any code whose
+tree has this shape. It takes the returned word as an expression over
+the argument registers, and refuses a word that a load or a call
+returned, an address, a register the function lost across a call, and
+a choice made on less than a whole word.
+
+`Scratch.balanced` connects a run to the subregion contract
+`HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
+on the contract: a creation has to be of a fresh child of the parent,
+and a release of the newest child. Where the arena the caller passed
+is the contract's parent and the child the creation returned is fresh,
+the replay of a `Scratch` run ends with the regions as it found them.
+The subregion the entry opened is released before it returns, and
+nothing else was released. `scope_F` states the same balance on the
+decoded expression, as on Wasm32.
+
+Proved, for one artifact: the obligation and the balance above.
+Assumed: the reading of each instruction, where the arena and the
+arguments arrive, the calling convention of the two routines, and the
+subregion contract, which covers neither the allocator's internals nor
+a failed creation. Not followed, and so left to the model theorem: an
+entry that allocates in its subregion or makes any other call, a
+branch between the two calls, more arguments than arrive in registers,
+and the other native targets. Such a claim was left to its model
+theorem before as well. What is new is that an entry of this kind
+whose instructions the readers do not know is refused with the rest of
+the artifact proof, as any other linked entry is. A runtime that
+linked without either routine cannot have such an entry.
+
+The readers gained the forms these entries use: on x86-64 `LEA` with
+an index register scaled by one to eight and no displacement or an
+8-bit one, and `IMUL` of two registers. On ARM64, `ADD` and `SUB` of a
+register shifted left by up to three bits, `LSL` by one to three, and
+`MUL`. A term of the tree can be a wrapping product. The record
+analysis of the next section still refuses a product stored to a state
+word.
 
 ### Record state behind the receiver's pointers
 
@@ -6037,8 +7026,11 @@ and the method's arguments:
   word in scope. A store to any other word of the receiver, a pointer
   to a record among them, through an argument, or to a word outside
   the scope is refused.
-* A test has to compare two followed values as whole words, for
-  equality or signed order. The two sides are joined word by word.
+* A test that compares two followed values as whole words, for
+  equality or signed order, joins its two sides word by word. Any
+  other test, of a word the analysis does not follow or of less than a
+  whole word, is accepted only where its two sides leave every state
+  word with the same value, so that what it compared does not matter.
 * A call has to be to `lotus_arena_create_subregion`,
   `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
   `lotus_set_caller_arena`.
@@ -6174,6 +7166,195 @@ is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
 since the initial vectors are the model's, and so are the callers,
 concurrent observers and an interruption in the middle of a method.
+
+### A child locus's state
+
+A locus can hold another locus as a parameter. The child's signed
+words are state of the parent too, named through the parameter
+(`probe.peak`), and the projection lifts each of the child's methods
+into the parent's state. On Linux x86-64 and macOS ARM64 the linked
+check follows both.
+
+`cells` gives a child's word as the offset of the parent's pointer to
+the child and the offset of the word in the child. The second is read
+from the child's own layout: a child locus begins with its own header
+word, so its first signed word is not at its start, as a record's is.
+The compiler keeps the methods of a locus with a child, and the
+child's, in the linked file for the check to read.
+
+The parent's own methods owe `Realizes`, as before. Where the compiler
+inlined a child's method into a parent's, the parent's tree stores to
+the child's word through the pointer and the analysis follows that. A
+parent's method that calls a child's method as a routine of its own is
+refused: the call is not to an arena routine, and nothing yet carries
+a callee's proved effect into its caller.
+
+A child can be called on its own, so a claim over the parent has to
+hold across the child's methods as well. Each is an entry of the
+parent with an `under` object, which names the child's locus, the
+parent's pointer to it, the child's own cells and the parent's
+position of each. The child's method is read with the child as its
+receiver, over its own words. `HaleTrace.under d at code` puts its
+program in the parent's positions: the child's word `i` is the
+parent's word `at[i]`, and the parent's other words stay. What it owes
+is
+
+```lean
+def HaleTrace.RealizesUnder (p : Pointer) (field : Int) (S : List Cell) (self sp : Nat)
+    (regs : List Nat) (t : Tree) (F : List W → List W) : Prop :=
+  ∀ (e : Env) (P : W) (m0 m' : Mem), e.reg self = m0.pointer p (P + BitVec.ofInt 64 field) →
+    Sep p P m0 S → Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state p P m0 m' S = F (state p P m0 m0 S ++ regs.map e.reg)
+```
+
+For a parent at `P` whose pointer at `field` is the child the method
+is run on: under the parent's separation, and with calls that keep the
+parent's state, every run returns and leaves the parent's state words
+as `F` gives them, where `F` is the lifted transition from the source.
+`commit_lL_mM` proves it from `realizes_under_of_program`, which rests
+on two facts about a method the analysis accepts. `under_runs`: it
+leaves the child's words as the analysis says. `update_frame`: it
+stores to nothing but its own state words, so a word that shares no
+byte with them, and that its calls keep, is as it was. That second
+fact is what leaves the rest of the parent's state alone. The package
+decides the side conditions on the two scopes: the child's cells are
+words of its own, each is the parent's cell at the stated position,
+and the parent names each word once.
+
+`c_N_lL_bytes` then runs over the parent's updates and the lifted
+ones.
+
+Assumed, beyond the two premises of the record proof, which are now
+about the parent's state: that the child a method runs on is the one
+this parent points to. A child reached from two parents, and a method
+run on another instance of the child's locus, are outside the
+statement. Not covered: a child that keeps records or children of its
+own, a `linearizable` law, a parent's call to a child's method that
+was not inlined, callers of either, and Wasm32.
+
+### A method's model step on its linked body
+
+The model gives each `@idempotent` method one step, `method_N`: the
+state after it and its reply, from the state before it and the request
+(see [Immediate repetition of a repository method](#immediate-repetition-of-a-repository-method)).
+It composes a step for a caller that adapts a request, makes one call
+to such a method and adapts the reply: a seam into a child's method,
+or an API handler over that seam. On Linux x86-64 and macOS ARM64 the
+linked check holds each of these methods' instructions to its step,
+whether or not a claim names its locus. The compiler keeps such a
+method in the linked file for the check to read.
+
+The method is read as a tree of events, as a record method is, and
+`HaleTrace.respond` gives what every run of it leaves in its state
+words and what it returns. Three things a handler does are followed
+beyond what a record method does.
+
+- It reads a request record. A record argument arrives as a pointer,
+  and its fields are *given words*: the register the pointer arrives
+  in, and an offset. A whole-word load of a given word is that word as
+  it was at entry. The method stores to none of them.
+- It makes a reply record. A call to an allocating arena routine
+  returns a fresh object, whose size is the call's second argument. A
+  store through that pointer is recorded, and returning the pointer
+  replies the record's words. Every word of the record has to have
+  been stored.
+- Its state can be its child's. A caller's state words are its
+  callee's: behind the caller's pointer to the child where the call
+  goes through one, with the fields the caller keeps beside them.
+
+What the method owes is
+
+```lean
+def HaleTrace.Answers (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) (F : List W → List W)
+    (G : List W → Reply W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)).delivered m'
+      (t.value sp e 0 fun _ => 8)
+```
+
+On every run replayed on the memory it started with, the method leaves
+the state words as `F` gives them, leaves the receiver's pointers to
+them as they were, and delivers the reply `G` gives. `F` and `G` are
+over the state words at entry followed by the method's inputs: the
+words its argument registers hold, then the given words. A `Reply` is
+a word, the words of a fresh record, or `other`, which says only that
+the run returned. A record is delivered where the run returns an
+address and the words at that address are the record's.
+
+`handles_N` is `Answers` with `F` and `G` taken from `method_N` itself:
+`hstate_N` is the state half of `method_N` on the listed words, and
+`hreply_N` its reply. A method that returns nothing owes its state
+alone. The statement names no instruction, and the model's definition
+is the one the model's own theorems are about. For a composed caller
+`method_N` is the composition the model wrote, so its `handles_N` is
+about the whole handler: the request adapted, the callee's step, the
+reply adapted.
+
+Where the model proved the step idempotent, the linked method inherits
+the law:
+
+```lean
+def HaleTrace.Repeats (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) : Prop :=
+  ∀ (e e' : Env) (m0 m1 m2 : Mem), e'.reg self = e.reg self →
+    inputs e' m1 regs givens = inputs e m0 regs givens → Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Apart p (e.reg self) m1 scope e' givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m1 →
+    Lives p (e.reg self) m1 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
+      (t.run sp e' 0 fun _ => 8).1 m2 →
+    state p (e.reg self) m1 m2 scope = state p (e.reg self) m1 m1 scope
+```
+
+Two runs in a row on the same receiver with the same inputs, the
+second starting on the memory the first left: the second leaves every
+state word as the first left it. The two runs may differ in everything
+else, where the request record is among them. `repeats_N` is
+`HaleTrace.Answers.repeats` applied to `handles_N` and to
+`idempotent_N`, the model's theorem. Nothing about idempotence is
+proved a second time on the instructions: the linked method owes the
+step, the step repeats, and the first run left the pointers to the
+state where the second run finds them.
+
+`artifact.methods` has a row for every method with a model step. A row
+with `"status": "linked"` names `handles_N`, and `repeats_N` under
+`repetition` where there is one. A row with `"status": "open"` gives a
+reason: the method keeps its model evidence, the linked check says
+nothing of it, and nothing is refused on its account. Read today: a
+method with no rejection whose reply is nothing or one integer, on a
+receiver whose signed fields are its own words, and a caller the model
+composes a step for over such a method. Open: a method that can fail,
+which writes its result through a pointer, a method of its own that
+replies a record, a record inside a request record, a child of a
+child, and a seam the compiler folded into its caller, which has no
+body of its own to read.
+
+A method in a read shape whose instructions the readers do not follow,
+or whose linked body does not agree with its step, refuses the
+artifact proof, as every linked entry does.
+
+Assumed: the premises of `Answers`. `Sep`: the state words share no
+byte with each other or with the receiver's pointers to them. `Apart`:
+no given word shares a byte with either. `Lives`: the routines the
+method calls leave the state, the pointers and the given words
+unchanged, and an allocation returns memory that shares no byte with
+any of them or with an earlier allocation, which later calls leave
+unchanged. That last is the allocator's contract and is not proved
+here. A given word is taken to be a word of the record the model
+names: that the pointer in the register is the request the caller
+meant is the caller's. Not covered: the method's callers, the dispatch
+that reaches it, a second request that arrives while the first is
+running, and Wasm32.
 
 ### Linked session handlers
 
@@ -6320,9 +7501,11 @@ whether the marker equals one. `WasmSession.lean` uses a normalized tree
 for the check and proves that its run agrees with the original under
 `Canonical`, which requires the bytes actually tested as Booleans to be
 zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
-`run_serves` to each normal return under that same premise. The dispatch
-implementation, transport and any observation after a terminal panic
-remain outside this result.
+`run_serves` to each normal return under that same premise. For a
+terminal run, `c_N_abort` uses the original tree and the same canonical
+byte premise to establish `HaleTrace.Stops`. Both outcomes use the
+shared protocol. The dispatch implementation and the transport remain
+outside the proof.
 
 On Wasm32 a request sender is an independent entry. The projection
 records the resolved function id of a local, parameterless unit method

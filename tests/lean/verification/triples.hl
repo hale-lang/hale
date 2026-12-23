@@ -38,6 +38,21 @@ claims {
     restored: require refines(all logs, expected);
 }
 
+// A second logger prepends an arbitrary existing log. Only the
+// incoming readings pass through the packet writer and reader.
+fn append(earlier: Feed, later: Feed) -> Feed {
+    return match earlier.node {
+        Sample::End -> later,
+        Sample::Next(x, rest) -> Feed { node: Sample::Next(x, append(rest, later)) },
+    };
+}
+fn recordMore(xs: Feed, earlier: Feed) -> Feed { return append(earlier, replay(xs)); }
+fn extended(xs: Feed, earlier: Feed) -> Feed { return append(earlier, expected(xs)); }
+group longer = { recordMore };
+claims {
+    retained: require refines(all longer, extended);
+}
+
 fn number(xs: Feed) -> Int {
     return match xs.node {
         Sample::End -> 0,
@@ -45,6 +60,8 @@ fn number(xs: Feed) -> Int {
     };
 }
 fn main() {
+    let before = push(8, Feed { });
     let x = push(10, push(12, push(15, push(23, Feed { }))));
     std::test::assert(number(replay(x)) == 313123151210, "last two idle slots");
+    std::test::assert(number(recordMore(x, before)) == 31312315121008, "earlier logger");
 }
