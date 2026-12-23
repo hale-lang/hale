@@ -2,6 +2,11 @@
 //! The worklist never receives a verdict as a proof. It can propose
 //! earlier facts, whose proofs are reconstructed in the current program.
 use super::{reduce, visit, Derivation, Program, Rewrite, Sort, Value};
+use crate::proof::diagnostic::limit;
+use hale_syntax::error::ProofBudget;
+
+pub(super) const MAX_PAIRS: usize = 32;
+const MAX_USES: usize = 64;
 use crate::proof::closure::{self, Fact, Limits, Rule, Source, Statement, Table, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -182,11 +187,14 @@ impl Selection<'_> {
         id: &str,
         facts: &BTreeMap<String, Fact>,
         order: &mut Vec<usize>,
-        remaining: &mut usize,
+        used: &mut usize,
     ) -> Option<Derivation> {
         // Replay emits a tree with private namespaces. Limit total uses,
         // not just depth, in case a DAG would expand exponentially.
-        *remaining = remaining.checked_sub(1)?;
+        *used += 1;
+        if *used > MAX_USES {
+            return None;
+        }
         let row = self.rows.get(id)?;
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
@@ -207,7 +215,7 @@ impl Selection<'_> {
                 context: link.context,
                 args: link.args,
                 reverse: link.reverse,
-                proof: self.derive(link.id, facts, order, remaining)?,
+                proof: self.derive(link.id, facts, order, used)?,
             });
         }
         Some(Derivation::Closure {
@@ -227,6 +235,7 @@ struct Use<'a> {
 pub(super) struct Plan<'a> {
     selection: Selection<'a>,
     result: closure::Outcome,
+    last_selected: Option<(usize, usize)>,
 }
 
 fn key(f: usize, g: usize) -> String {
@@ -235,6 +244,8 @@ fn key(f: usize, g: usize) -> String {
 
 impl<'a> Plan<'a> {
     pub(super) fn new(ir: &'a Program, candidates: &[(usize, usize)]) -> Option<Self> {
+        let last_selected = (candidates.len() > MAX_PAIRS).then(|| candidates[MAX_PAIRS - 1]);
+        let candidates = &candidates[..candidates.len().min(MAX_PAIRS)];
         let mut selection = Selection {
             ir,
             rows: BTreeMap::new(),
@@ -249,7 +260,11 @@ impl<'a> Plan<'a> {
         let result =
             closure::saturate(&table, Limits::default(), |i, r| selection.check(i, r)).ok()?;
         closure::replay(&table, &result.facts, |i, r| selection.check(i, r)).ok()?;
-        Some(Self { selection, result })
+        Some(Self {
+            selection,
+            result,
+            last_selected,
+        })
     }
 
     // Proofs include the dependency order of the current consumer.
@@ -259,12 +274,34 @@ impl<'a> Plan<'a> {
         target: usize,
         spec: usize,
         order: &mut Vec<usize>,
-    ) -> Option<Derivation> {
+    ) -> Result<Option<Derivation>, ProofBudget> {
+        let id = key(target, spec);
+        if self.last_selected.is_some_and(|last| (target, spec) > last)
+            && projection(self.selection.ir, target, spec).is_some()
+        {
+            return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
+        }
+        if !self.selection.rows.contains_key(&id) {
+            return Ok(None);
+        }
+        if !self.result.facts.contains_key(&id) && self.result.exhausted {
+            let limits = Limits::default();
+            if self.result.work == limits.work {
+                return Err(limit("closure_work", limits.work, limits.work + 1));
+            }
+            return Err(limit("closure_rounds", limits.rounds, limits.rounds + 1));
+        }
         let mut deps = order.clone();
-        let d =
-            self.selection
-                .derive(&key(target, spec), &self.result.facts, &mut deps, &mut 64)?;
-        *order = deps;
-        Some(d)
+        let mut used = 0;
+        let d = self
+            .selection
+            .derive(&id, &self.result.facts, &mut deps, &mut used);
+        if used > MAX_USES {
+            return Err(limit("closure_replay_uses", MAX_USES, used));
+        }
+        if d.is_some() {
+            *order = deps;
+        }
+        Ok(d)
     }
 }

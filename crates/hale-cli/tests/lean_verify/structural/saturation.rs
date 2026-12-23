@@ -63,6 +63,55 @@ fn packet_formats_use_transitivity_then_congruence_in_either_order() {
 }
 
 #[test]
+fn only_typed_structural_pairs_spend_the_same_selection_in_either_order() {
+    use std::fmt::Write;
+    let dir = scratch("packet-selection");
+    let packet = example();
+    for ty in ["Int", "Feed"] {
+        let mut src = String::new();
+        for i in 0..35 {
+            writeln!(src, "fn aaa{i}(x: {ty}) -> {ty} {{ return x; }}").unwrap();
+        }
+        let entries = (0..34)
+            .map(|i| format!("aaa{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(src, "group unrelated = {{ {entries} }};").unwrap();
+        let (before, rest) = packet.split_once("claims {\n").unwrap();
+        let (rows, after) = rest.split_once("}\n").unwrap();
+        let extra = "    also: require refines(all unrelated, aaa34);\n";
+        for laws in [format!("{extra}{rows}"), format!("{rows}{extra}")] {
+            fs::write(
+                dir.join("main.hl"),
+                format!("{src}{before}claims {{\n{laws}}}\n{after}"),
+            )
+            .unwrap();
+            let (code, out, err) = run(&["verify", "main.hl", "--lean-derive", "--json"], &dir);
+            if ty == "Int" {
+                assert_eq!(code, 0, "{out} {err}");
+                continue;
+            }
+            assert_eq!(code, 1, "{out} {err}");
+            let rows: Vec<Value> = out
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(rows.len(), 2, "{out} {err}");
+            for law in rows {
+                let proof = &law["proof"];
+                assert_eq!(proof["kind"], "exhausted", "{law}");
+                let cap = &proof["budgets"][0];
+                assert_eq!(cap["name"], "closure_pairs");
+                assert_eq!(cap["configured"], 32);
+                assert_eq!(cap["consumed"], 32);
+                assert_eq!(cap["requested"], 33);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unsupported_cycles_changed_context_and_missing_edges_stay_local() {
     let dir = scratch("packet-negatives");
     let source = example();
