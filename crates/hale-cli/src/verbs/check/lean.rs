@@ -3234,6 +3234,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
     let mut has_refinement = method_programs;
+    let mut has_bits = false;
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
     let mut deliveries = BTreeMap::new();
@@ -3270,6 +3271,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
+                    has_bits |= evidence.iter().any(replay::uses_bits);
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3819,8 +3821,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
-        if has_refinement || adapters {
+        if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
+        }
+        if has_bits {
+            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
         }
         pr.push('\n');
     } else if method_programs {

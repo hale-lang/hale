@@ -2,6 +2,8 @@
 mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/bits.rs"]
+mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
 #[path = "verification/commands.rs"]
