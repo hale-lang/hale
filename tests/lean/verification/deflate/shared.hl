@@ -209,6 +209,23 @@ fn expected(s: Plan, n: Int) -> Output {
     return limit(expand(s, Octets { node: Item::End }, 32768), n);
 }
 fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }, 32768); }
+
+// One step with an arbitrary history. The expected status is
+// independent of both expansion functions and the limiter.
+fn oneCopy(d: Int) -> Plan { return Plan { node: Action::Copy(d, Plan { node: Action::End }) }; }
+fn fullCopy(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    return limit(expand(oneCopy(d), h, window), n);
+}
+fn fusedCopy(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    return stream(oneCopy(d), n, h, window);
+}
+fn copyOutcome(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    if d > window { return Output { node: ResultCode::Distance }; }
+    return if load(h, d) == 256 { Output { node: ResultCode::Distance } }
+    else { if n == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(load(h, d), Output { node: ResultCode::End }) } } };
+}
+
 fn status(xs: Output) -> Int {
     return match xs.node {
         ResultCode::End -> 0,

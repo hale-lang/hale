@@ -425,7 +425,12 @@ its unread bits to the next reader. Only stored blocks skip to the next
 byte boundary. Joining the plans before expansion lets a copy read bytes
 produced in an earlier block. The header advertises a window from
 256 through 32768 bytes. Both readers reject a copy beyond the window,
-even when enough bytes are available from previous blocks.
+even when enough bytes are available from previous blocks. The
+`width` claim checks the eight sizes against a table. `carried` checks
+the trailer split for arbitrary window values. `distance` compares
+one copy in each reader with a separate outcome for any history and
+room. A distance outside the window fails before the room check. A
+valid copy with no space returns `Full` without writing a byte.
 
 In `zlib.hl`, `baseline` checks the full output before limiting it.
 `inflate` checks the bounded expansion. The `boundedFrame` claim compares

@@ -27,6 +27,8 @@ fn split(xs: Octets, window: Int) -> Envelope {
         Item::More(x, t) -> pushBack(split(t, window), x, window),
     };
 }
+// Only validated CMF bytes reach this conversion.
+fn distanceLimit(cmf: Int) -> Int { return power(8 + ((cmf >> 4) & 7)); }
 fn prefix(xs: Octets, phase: Int, cmf: Int) -> Envelope {
     return match xs.node {
         Item::End -> Envelope { node: Field::Missing },
@@ -35,7 +37,7 @@ fn prefix(xs: Octets, phase: Int, cmf: Int) -> Envelope {
             else { Envelope { node: Field::Invalid } }
         } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
             if (x & 32) == 0 {
-                split(t, power(8 + (cmf >> 4)))
+                split(t, distanceLimit(cmf))
             } else {
                 Envelope { node: Field::Preset }
             }
@@ -53,6 +55,22 @@ fn wrap(xs: Octets, w: Int) -> Octets { return put(120, put(1, annex(xs, w))); }
 fn openFrame(xs: Octets, w: Int) -> Envelope { return prefix(wrap(xs, w), 0, 0); }
 fn contents(xs: Octets, w: Int) -> Envelope {
     return Envelope { node: Field::Body(xs, w & 4294967295, 32768) };
+}
+
+// Check all eight sizes independently of the power computation.
+fn octetWindow(c: Int) -> Int {
+    return if (c & 7) == 0 { 256 } else { if (c & 7) == 1 { 512 }
+        else { if (c & 7) == 2 { 1024 } else { if (c & 7) == 3 { 2048 }
+            else { if (c & 7) == 4 { 4096 } else { if (c & 7) == 5 { 8192 }
+                else { if (c & 7) == 6 { 16384 } else { 32768 } } } } } } };
+}
+
+fn tabulatedWindow(cmf: Int) -> Int { return octetWindow(cmf >> 4); }
+fn preserved(xs: Octets, w: Int, window: Int) -> Envelope {
+    return split(annex(xs, w), window);
+}
+fn sameWindow(xs: Octets, w: Int, window: Int) -> Envelope {
+    return Envelope { node: Field::Body(xs, w & 4294967295, window) };
 }
 
 fn aStep(a: Int, x: Int) -> Int { return (a + (x & 255)) % 65521; }

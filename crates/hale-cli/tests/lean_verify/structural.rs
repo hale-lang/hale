@@ -342,14 +342,78 @@ fn deflate_entry(name: &str) -> String {
 }
 
 #[test]
+fn distribute_conditional_results_before_unfolding_lookups() {
+    let dir = scratch("structural-catalog");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/catalog.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0_projection"));
+    let changed = source.replacen("authorized == 0", "authorized == 1", 1);
+    assert_ne!(changed, source);
+    refuse(&dir, &changed, "violated", &[]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn declared_window_and_first_copy_have_independent_specifications() {
+    let dir = scratch("structural-window");
+    let framed = deflate_entry("zlib");
+    let laws = framed.split_once("group correctWidth").unwrap().1;
+    let source = format!("{}\ngroup correctWidth{laws}", deflate_library());
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0 "));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem c_2_projection"));
+    let cases: &[(&str, &str, usize, &str, &[u32])] = &[
+        (
+            "((cmf >> 4) & 7)",
+            "((cmf >> 4) & 6)",
+            1,
+            "violated",
+            &[1, 2],
+        ),
+        (
+            "split(t, window)",
+            "split(t, 32768)",
+            1,
+            "violated",
+            &[0, 2],
+        ),
+        // The two readers can make the *same* mistake. Compare each
+        // with the independent one-step observation, unchanged below.
+        ("if d > window", "if d >= window", 2, "violated", &[0, 1]),
+        ("if d > window", "if d > 32768", 2, "uncertified", &[0, 1]),
+        (
+            "stream(oneCopy(d), n, h, window)",
+            "stream(oneCopy(d), n, h, 32768)",
+            1,
+            "uncertified",
+            &[0, 1],
+        ),
+    ];
+    for &(from, to, count, verdict, remaining) in cases {
+        let changed = source.replacen(from, to, count);
+        assert_eq!(
+            source.matches(from).count() - changed.matches(from).count(),
+            count
+        );
+        refuse(&dir, &changed, verdict, remaining);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let dir = scratch("fixed-block");
     // Keep a single set of common claims and the original 13 ordinals.
     let fixed = deflate_entry("fixed_block");
     let framed = deflate_entry("zlib");
-    let raw = fixed.split_once("fn main()").unwrap().0;
-    let wrapper = framed.split_once("group frameReaders").unwrap().1;
-    let source = format!("{}\n{raw}\ngroup frameReaders{wrapper}", deflate_library());
+    let (raw, main) = fixed.split_once("fn main()").unwrap();
+    let old = framed.split_once("group correctWidth").unwrap().0;
+    let wrapper = old.split_once("group frameReaders").unwrap().1;
+    let source = format!(
+        "{}\n{raw}\ngroup frameReaders{wrapper}\nfn main(){main}",
+        deflate_library()
+    );
     let proof = check(&dir, &source);
     assert!(proof.contains("theorem induction_input_"));
     assert!(proof.contains("theorem c_0_projection"));

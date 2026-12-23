@@ -2154,6 +2154,16 @@ functions reject copies beyond that distance even if earlier blocks
 supplied enough bytes. An invalid distance reports `Distance` before
 checking for room to emit the next byte. An earlier `Full` still wins.
 
+The `width` claim compares the exponent calculation with an independent
+table on all three-bit CINFO values. `carried` reconstructs the body,
+window and low 32 checksum bits for any octets and window. `distance`
+checks both expansion functions on a single copy with arbitrary prior
+history, signed distance, window and room words. Its observation uses
+the same raw history lookup. It specifies an out-of-window failure
+separately from an unavailable history entry, both reporting `Distance`.
+All three claims are independent of the writer round trip. The
+`expansion` claim compares arbitrary plans at every window and capacity.
+
 `boundedFrame` compares bounded expansion and checksum inspection with
 the limited full result for every packed input and every room word.
 Errors include invalid headers, a requested preset dictionary, truncation,
@@ -2167,6 +2177,15 @@ The writer advertises 32768 bytes and emits one final fixed block of
 literals. This profile supplies no preset dictionary.
 Capacity counts emitted bytes only. Physical buffer and runtime resource
 bounds need separate evidence.
+
+A direct induction can leave a consumer applied to a conditional
+producer behind a constructor helper. If simplification cannot recover
+the public equation, replay unfolds data helpers while keeping word
+lookups opaque. Constructor equations leave the consumer visible until
+its argument has distributed over the condition. This works for
+recursive and nonrecursive matches such as the catalog lookup in
+`tests/lean/verification/catalog.hl`. The same induction and original
+public equation must still typecheck.
 
 Ordered guards in constructor equations compare signed 64-bit words
 after evaluating both operands in source order. The execution trace
