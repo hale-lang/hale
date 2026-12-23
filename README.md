@@ -5,7 +5,22 @@
   </picture>
 </p>
 
-**Less language. More compiler.**
+<p align="center">
+  <a href="https://github.com/hale-lang/hale/actions/workflows/tests.yml"><img src="https://github.com/hale-lang/hale/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://hale-lang.org/docs"><img src="https://github.com/hale-lang/hale/actions/workflows/docs.yml/badge.svg" alt="Docs"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <a href="https://llvm.org/"><img src="https://img.shields.io/badge/LLVM-18-red.svg" alt="LLVM 18"></a>
+</p>
+
+<h3 align="center">Less language. More compiler.</h3>
+
+<p align="center">
+  <a href="./docs/src/getting-started/install.md"><b>Install Hale</b></a> ·
+  <a href="./docs/src/tutorial/job-queue.md">Build a job queue</a> ·
+  <a href="https://hale-lang.org/docs">Guide</a> ·
+  <a href="./crates/hale-codegen/tests/fixtures/examples/">Examples</a> ·
+  <a href="#features">Features</a>
+</p>
 
 Hale is a general-purpose programming language for everything from small scripts to distributed systems. It compiles to native code and WebAssembly.
 
@@ -13,23 +28,18 @@ Each piece of state has one owner. Components communicate through typed messages
 
 **Lean is entirely optional.** You can build, run, test and verify your programs with Hale alone. For a tour starting with a chat room, see [Hale as a general-purpose language](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md).
 
-[Install Hale](./docs/src/getting-started/install.md) · [Build a job queue](./docs/src/tutorial/job-queue.md) · [Guide](https://hale-lang.org/docs) · [Examples](./crates/hale-codegen/tests/fixtures/examples/) · [Features](#features)
-
 ## Start with the code or the claim
 
 Write a function in Hale or bring in a theorem from Lean. Change the implementation, keep the claim and ask Hale to prove it again.
 
-```text
-[Supported Lean definitions and theorems]
-             │ optional import
-             ▼
-    [Hale code + claims] ── build ──▶ [Native or Wasm]
-             │ verify
-             ▼
-     [Application model] ───────────▶ [Claim results]
-                                           │ optional
-                                           ▼
-                                  [Lean checks proofs]
+```mermaid
+flowchart TD
+    input["Supported Lean definitions and theorems"] -.->|Optional import| hale["Hale code + claims"]
+    hale -->|hale build| native["Native code"]
+    hale -->|hale verify| model["Application model"]
+    hale -->|hale build| wasm["WebAssembly"]
+    model --> results["Claim results"]
+    results -.->|Optional proof check| lean["Lean kernel"]
 ```
 
 Hale checks claims against one [application model](./docs/src/the-model.md). You can ask what a function returns and which effects it can reach through other calls. Lean can independently check the proofs Hale finds.
@@ -102,4 +112,14 @@ In `addition/main.hl`, `Int64.add` becomes a function. `Int64.add_comm` becomes 
 
 [Depot](https://github.com/hale-lang/depot) for distributed object storage · [Wand](https://github.com/hale-lang/wand) for coding agents · [Voice](https://github.com/hale-lang/voice) for inference
 
-[Specification](./spec/) · [Stability](./STABILITY.md) · [Papers](https://github.com/hale-lang/papers) · [Contributing](./CONTRIBUTING.md) · [Discord](https://discord.gg/tDKZM8s3Qm) · [Apache 2.0](./LICENSE) · [Notices](./NOTICE)
+---
+
+<p align="center">
+  <a href="./spec/">Specification</a> ·
+  <a href="./STABILITY.md">Stability</a> ·
+  <a href="https://github.com/hale-lang/papers">Papers</a> ·
+  <a href="./CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://discord.gg/tDKZM8s3Qm">Discord</a> ·
+  <a href="./LICENSE">Apache 2.0</a> ·
+  <a href="./NOTICE">Notices</a>
+</p>
