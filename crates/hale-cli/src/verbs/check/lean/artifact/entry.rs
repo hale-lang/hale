@@ -38,6 +38,8 @@ const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -633,7 +635,14 @@ pub(super) fn emit(
             format!("HaleWord.{decoder} {arity} {}", lean_list(w.bytes))
         };
         entries.push(info);
-        writeln!(text, "\ndef entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value").unwrap();
+        // Structured branches can prove a returned value, but the
+        // trace-based theorems below still require a fixed-path entry.
+        let mut value = format!("entry_{f}.map HaleWord.Entry.value");
+        if wasm && !b.export && !b.scratch {
+            let name = lean_list(entry.name.as_bytes());
+            value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
+        }
+        writeln!(text, "\ndef entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}").unwrap();
         if refined.contains(&f) {
             let source = if let Some(value) = &b.ranked_value {
                 ranked_source(b, value)?
