@@ -66,6 +66,7 @@ fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool
     assert_eq!(claims, laws, "{artifact}");
     let text = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(text.contains("held_history reads path"));
+    assert!(text.contains("captured reads path"));
     assert!(text.contains("o.events observe"));
     assert_eq!(
         text.contains(&format!("theorem service_{id}_retry ")),
@@ -99,6 +100,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     }
     let dir = fixture("settings.hl", "wasm-service");
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    check_examples(&dir, "wasm-service");
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
     // Use the child link instead of the arena word as input to the
@@ -186,4 +188,25 @@ fn unrelated_word_claims_do_not_require_an_unused_service() {
         entries.iter().all(|e| e["symbol"] != "Relay.rotate"),
         "{artifact}"
     );
+}
+
+#[test]
+fn cleared_override_can_query_the_fallback_but_is_not_the_issued_subregion() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-service-clear");
+    build(&dir);
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+    // Replace the local holding the first subregion with i32.const 0.
+    // The setter still has its original signature and the next query
+    // can return a perfectly good fallback handle.
+    let index = bytes
+        .windows(12)
+        .position(|b| b[..5] == [0x21, 4, 0x20, 2, 0x10] && b[6..] == [128, 128, 128, 0, 32, 0])
+        .unwrap();
+    bytes[index + 2..index + 4].copy_from_slice(&[0x41, 0]);
+    fs::write(path, bytes).unwrap();
+    reject(&dir);
 }

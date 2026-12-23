@@ -96,6 +96,7 @@ def attempts (l : Layout) (rt : Runtime) (body : Tree) (a : Env)
       body.value 128 e 0 (fun _ => 8) = some p ∧
       t.held = p :: s.held ∧
       (notice = .answer (some (t.mem.word p)) ∨ notice = .lost) ∧
+      (body.run 128 e 0 (fun _ => 8)).1.flatMap (traffic o) = [] ∧
       events = o.done (view a s.mem) x (view a t.mem) (some (t.mem.word p))) ∨
     (t = s ∧ (notice = .refused ∨ notice = .lost) ∧
       events = o.stopped (view a s.mem) x)
@@ -123,6 +124,51 @@ theorem held_history (reads : Reads l view)
           (untouched (protection.kept kept) (fun _ _ h => h) (frame p kept)).trans eq⟩
       · exact ⟨kept,eq⟩
 
+-- The final caller can read *all* completed receipts in newest-first
+-- order, even when it started empty. A loss can arise before entry
+-- (no receipt) or after commit (one retained receipt). Silent steps
+-- and refusals never contribute a receipt.
+inductive Captured (initial : List W) :
+    List (Option (Notice (Option W)) × List E) → List W → Prop
+  | start : Captured initial [] initial
+  | unchanged {log words n events} : Captured initial log words →
+      (n = none ∨ n = some .refused ∨ n = some .lost) →
+      Captured initial (log ++ [(n,events)]) words
+  | completed {log words n events v} : Captured initial log words →
+      (n = .answer (some v) ∨ n = .lost) →
+      Captured initial (log ++ [(some n,events)]) (v :: words)
+
+def Caller.receipts (s : Caller) := s.held.map s.mem.word
+
+theorem captured (reads : Reads l view)
+    (path : HaleCore.Retry.History (steps (attempts l rt body a view o) (inner l a o)) x s log t) :
+    Captured s.receipts log t.receipts := by
+  induction path with
+  | start => exact .start
+  | @next log t u notice events prev call ih =>
+    have one : HaleCore.Retry.History (steps (attempts l rt body a view o) (inner l a o))
+        x t [(notice,events)] u := .next .start call
+    have kept := held_history reads one
+    have eq : t.held.map u.mem.word = t.receipts :=
+      List.map_congr_left (fun p hp => (kept p hp).2)
+    cases notice with
+    | none =>
+      have same : u.receipts = t.receipts := by unfold Caller.receipts; rw [call.1]; exact eq
+      rw [same]
+      exact .unchanged ih (.inl rfl)
+    | some n =>
+      rcases call with ⟨e,p,_,_,_,_,_,_,held,seen,_⟩ | ⟨rfl,stopped,_⟩
+      · have added : u.receipts = u.mem.word p :: t.receipts := by
+          unfold Caller.receipts
+          rw [held,List.map_cons,eq]
+          rfl
+        rw [added]
+        exact .completed ih seen
+      · apply Captured.unchanged ih
+        rcases stopped with rfl|rfl
+        · exact .inr (.inl rfl)
+        · exact .inr (.inr rfl)
+
 theorem Answers.simulates (answer : Answers l view rt body step)
     (depends : ∀ a b : Env, a.reg 0 = b.reg 0 → ∀ m, view a m = view b m)
     (a : Env) (o : Observer S E) :
@@ -130,7 +176,7 @@ theorem Answers.simulates (answer : Answers l view rt body step)
       (allowedWith step (o.events step) o.stopped) := by
   intro s x t notice events h
   unfold seen
-  rcases h with ⟨e,p,self,word,live,_,_,ret,_,observed,ordered⟩ | ⟨rfl,stopped,ordered⟩
+  rcases h with ⟨e,p,self,word,live,_,_,ret,_,observed,_,ordered⟩ | ⟨rfl,stopped,ordered⟩
   · obtain ⟨_,q,hq,_,_,call⟩ := answer e s.mem t.mem live
     rw [ret] at hq
     cases hq

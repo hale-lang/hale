@@ -35,7 +35,11 @@ def truthful (rt : Runtime) (current : Option W) : List Did → Prop
   | .call f xs _ r :: ds =>
     if f = rt.query then
       r ≠ 0 ∧ (current = none ∨ current = some r) ∧ truthful rt (some r) ds
-    else if f = rt.set then truthful rt xs.head? ds
+    else if f = rt.set then
+      -- A zero setter clears the override. The effective fallback
+      -- may be nonzero, so constrain it at the next query.
+      truthful rt (if xs.head? = some 0 then none else xs.head?) ds
+    else if f = rt.create then r ≠ 0 ∧ truthful rt current ds
     else truthful rt current ds
   | _ :: ds => truthful rt current ds
 

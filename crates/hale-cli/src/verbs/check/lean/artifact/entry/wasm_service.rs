@@ -246,18 +246,18 @@ theorem service_{id}_retry (a b : Env) (m mid n : Mem)
             format!(
                 "HaleCore.Retry.PrivateService (seen view a) ({action}) (inner locations a o)
       observe (o.events observe) o.stopped ∧
-    ∀ x s log t, {path} → s.keeps t :=
+    ∀ x s log t, {path} → s.keeps t ∧ Captured s.receipts log t.receipts :=
   ⟨(answered.simulates depends a o).privateService (quiet reads a o) {stable},
-    fun _ _ _ _ path => held_history reads path⟩"
+    fun _ _ _ _ path => ⟨held_history reads path,captured reads path⟩⟩"
             )
         } else {
             format!(
                 "∀ x s log t, {path} →
       (HaleCore.Retry.History (HaleCore.Retry.allowedWith observe (o.events observe) o.stopped)
         x (seen view a s) (HaleCore.Retry.visible log) (seen view a t) ∧
-        (HaleCore.Retry.visible log).flatMap Prod.snd = log.flatMap Prod.snd) ∧ s.keeps t :=
+        (HaleCore.Retry.visible log).flatMap Prod.snd = log.flatMap Prod.snd) ∧ s.keeps t ∧ Captured s.receipts log t.receipts :=
   fun _ _ _ _ path => ⟨(answered.simulates depends a o).explain (quiet reads a o) path,
-    held_history reads path⟩"
+    held_history reads path,captured reads path⟩"
             )
         };
         writeln!(
@@ -275,7 +275,7 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
           "runtime":{"theorem":format!("service_{id}_runs")},
           "evidence":"instruction-semantics",
           "observes":"ordered invocation observations from pre-state, request, post-state and receipt, or stopped observations, with distinct answer, refusal and loss notices",
-          "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
+          "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
         if law.is_some() {
             meta["refinement"] = json!(format!("service_{id}_retry"));
         }
