@@ -46,6 +46,7 @@ const WINDOW: u64 = 128;
 
 #[path = "../native_window.rs"]
 mod native_window;
+mod wasm_keyed;
 use native_window::{window_size, Window};
 
 fn window<'a>(
@@ -485,6 +486,7 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
@@ -493,6 +495,7 @@ pub(super) fn emit(
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && keyed.is_empty()
         && strings.is_empty()
         && handlers.is_empty()
     {
@@ -1022,6 +1025,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
@@ -1047,7 +1051,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"

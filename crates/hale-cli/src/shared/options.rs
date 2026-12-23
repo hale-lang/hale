@@ -743,6 +743,7 @@ pub(crate) fn identity_options(
             || facts.states.values().any(Result::is_ok)
             || (!facts.measured.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
             || !facts.ledgers.is_empty()
+            || (!facts.keyed_ledgers.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
             || facts.methods.values().any(Result::is_ok)
@@ -750,7 +751,9 @@ pub(crate) fn identity_options(
             if let Ok(laws) = snap.demand_law_selection() {
                 let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);
                 o.proof_roots = hale_types::proof::entry_roots(model, &table);
-                if !facts.senders.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
+                if (!facts.senders.is_empty() || !facts.keyed_ledgers.is_empty())
+                    && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+                {
                     super::wasm_sender::retain(&mut o.proof_roots, model, &table);
                 }
                 if !facts.measured.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
