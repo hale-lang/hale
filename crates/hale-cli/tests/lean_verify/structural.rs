@@ -9,6 +9,8 @@ mod dynamic;
 mod measure;
 #[path = "structural/scalar.rs"]
 mod scalar;
+#[path = "structural/range.rs"]
+mod range;
 #[path = "structural/saturation.rs"]
 mod saturation;
 #[path = "structural/scan.rs"]
@@ -1065,6 +1067,8 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
     assert_eq!(comparisons_generalizing(&proof, "x1 x2"), 4);
     assert!(proof.contains("theorem c_2_capacity"));
     assert!(proof.contains("theorem c_3_capacity"));
+    assert!(proof.contains("theorem c_2_capacity_bytes :"));
+    assert!(proof.contains("theorem c_3_capacity_bytes :"));
     assert!(proof.contains("theorem c_3_projection"));
     assert!(proof.contains("HaleIR.Bits.different 0"));
     assert!(proof.contains("BitVec.srem"));
@@ -1530,6 +1534,11 @@ fn overlapping_copies_update_the_history_and_bound_the_emitted_prefix() {
     let m = manifest();
     assert_eq!(m["sequence_bounds"][0]["argument"], 2);
     assert_eq!(m["sequence_bounds"][0]["theorem"], "c_0_capacity_arg2");
+    assert_eq!(
+        m["sequence_bounds"][0]["word_fit"]["theorem"],
+        "c_0_capacity_arg2_bytes"
+    );
+    assert!(proof.contains("theorem c_0_capacity_arg2_bytes :"));
     for (from, to) in [
         ("room - 1, d", "room, d"),
         ("room - 1, d", "room - 1, d + 1"),

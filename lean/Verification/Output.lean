@@ -158,9 +158,16 @@ theorem rightExact {x y : BitVec 64} (h : y.toNat < 256) : (x &&& y).toNat < 256
   rw [BitVec.toNat_and]
   exact Nat.lt_of_le_of_lt Nat.and_le_right h
 
+/-- A branch may use exactly the fact established by its test. -/
+theorem branchExact (P : A → Prop) (p : Prop) [Decidable p] (x y : A)
+    (l : p → P x) (r : ¬p → P y) : P (if p then x else y) := by
+  split
+  · exact l ‹_›
+  · exact r ‹_›
+
 theorem choiceExact (read : A → List (BitVec 64)) (p : Prop) [Decidable p] (x y : A)
-    (l : Exact (read x)) (r : Exact (read y)) : Exact (read (if p then x else y)) := by
-  split <;> assumption
+    (l : Exact (read x)) (r : Exact (read y)) : Exact (read (if p then x else y)) :=
+  branchExact (fun x => Exact (read x)) p x y (fun _ => l) (fun _ => r)
 
 /-- A caller with a fitting byte span needs no range assumption about
 the result. The backend still has to implement the specified writes. -/

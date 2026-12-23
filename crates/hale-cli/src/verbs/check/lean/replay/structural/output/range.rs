@@ -2,32 +2,92 @@
 //! equations that implement the reference. All arithmetic is checked
 //! before any conversion to a physical byte.
 use super::super::{comparison, sort, term, Equations, Proof, Sort, Value};
-use hale_types::proof::structural::range::{Bound, Step};
+use hale_types::proof::structural::range::{Bound, Domain, Step};
 use std::fmt::Write;
 
-fn proof(step: &Step, v: &Value, tail: usize) -> String {
-    let sub = |s, x| proof(s, x, tail);
+fn predicate(domain: Domain, x: &str) -> String {
+    match domain {
+        Domain::Stream { .. } => format!("Exact (words {x})"),
+        Domain::Word { exception: None } => format!("{x}.toNat < 256"),
+        Domain::Word { exception: Some(k) } => {
+            format!("{x}.toNat < 256 ∨ {x} = {}", super::super::literal(k))
+        }
+    }
+}
+
+fn helper(i: usize, args: &[Value], hypothesis: Option<usize>, premise: Option<String>) -> String {
+    let mut s = match hypothesis {
+        Some(k) => format!("(ih{k}"),
+        None => format!("(octets_{i}"),
+    };
+    for a in args.iter().skip(usize::from(hypothesis.is_some())) {
+        write!(s, " {}", term(a)).unwrap();
+    }
+    if let Some(h) = premise {
+        write!(s, " {h}").unwrap();
+    }
+    s.push(')');
+    s
+}
+
+fn bound(rule: &Bound, v: &Value) -> String {
+    match rule {
+        Bound::Head => "(headExact hx)".into(),
+        Bound::Literal => "(by decide +kernel)".into(),
+        Bound::MaskLeft => "(leftExact (by decide +kernel))".into(),
+        Bound::MaskRight => "(rightExact (by decide +kernel))".into(),
+        Bound::Helper(guard) => {
+            let Value::Apply(i, args) = v else {
+                unreachable!()
+            };
+            let use_proof = helper(*i, args, None, None);
+            if let Some(g) = guard {
+                let h = format!("_gate{}", g.depth);
+                let h = if g.reversed {
+                    format!("(Ne.symm {h})")
+                } else {
+                    h
+                };
+                format!("(Or.resolve_right {use_proof} {h})")
+            } else {
+                use_proof
+            }
+        }
+    }
+}
+
+fn proof(step: &Step, v: &Value, tail: usize, domain: Domain, depth: usize) -> String {
+    let sub = |s, x| proof(s, x, tail, domain, depth);
     match (step, v) {
+        (Step::Byte(rule), _) => {
+            let exact = bound(rule, v);
+            if matches!(domain, Domain::Word { exception: Some(_) }) {
+                format!("(Or.inl {exact})")
+            } else {
+                exact
+            }
+        }
+        (Step::Exception, _) => "(Or.inr rfl)".into(),
         (Step::Terminal, _) => "nilExact".into(),
         (Step::Input, _) => "hx".into(),
         (Step::Tail, _) => "(tailExact hx)".into(),
         (Step::Emit(head, rest), Value::Construct(_, _, xs)) => {
-            let head = match head {
-                Bound::Head => "(headExact hx)",
-                Bound::Literal => "(by decide +kernel)",
-                Bound::MaskLeft => "(leftExact (by decide +kernel))",
-                Bound::MaskRight => "(rightExact (by decide +kernel))",
-            };
+            let head = bound(head, &xs[1 - tail]);
             format!("(consExact {head} {})", sub(rest, &xs[tail]))
         }
         (Step::Either(l, r), Value::Branch(op, test, x, y)) => {
             let cond = comparison(*op, &term(&test[0]), &term(&test[1]));
+            let binder = match domain {
+                Domain::Word { .. } => "(w : BitVec 64)",
+                Domain::Stream { .. } => "w",
+            };
             format!(
-                "(choiceExact words {cond} {} {} {} {})",
+                "(branchExact (fun {binder} => {}) {cond} {} {} (fun _gate{depth} => {}) (fun _gate{depth} => {}))",
+                predicate(domain,"w"),
                 term(x),
                 term(y),
-                sub(l, x),
-                sub(r, y)
+                proof(l, x, tail, domain, depth+1),
+                proof(r, y, tail, domain, depth+1)
             )
         }
         (
@@ -36,20 +96,12 @@ fn proof(step: &Step, v: &Value, tail: usize) -> String {
                 premise,
             },
             Value::Apply(i, args),
-        ) => {
-            let mut s = match hypothesis {
-                Some(k) => format!("(ih{k}"),
-                None => format!("(octets_{i}"),
-            };
-            for a in args.iter().skip(usize::from(hypothesis.is_some())) {
-                write!(s, " {}", term(a)).unwrap();
-            }
-            if let Some(h) = premise {
-                write!(s, " {}", sub(h, &args[0])).unwrap();
-            }
-            s.push(')');
-            s
-        }
+        ) => helper(
+            *i,
+            args,
+            *hypothesis,
+            premise.as_ref().map(|h| sub(h, &args[0])),
+        ),
         _ => unreachable!("checked emission step has its original source expression"),
     }
 }
@@ -68,27 +120,31 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, paren
             .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
             .collect::<String>();
         let args = (0..n).map(|j| format!(" x{j}")).collect::<String>();
-        let premise = if plan.requires_input {
+        let requires_input = matches!(
+            plan.domain,
+            Domain::Stream {
+                requires_input: true
+            }
+        );
+        let goal = predicate(plan.domain, &format!("(f{i}{args})"));
+        let premise = if requires_input {
             "Exact (words x0) → "
         } else {
             ""
         };
-        let intro = if plan.requires_input {
-            "intro hx\n    "
-        } else {
-            ""
-        };
-        writeln!(
-            out,
-            "theorem octets_{i}{binders} : {premise}Exact (words (f{i}{args})) := by"
-        )
-        .unwrap();
+        let intro = if requires_input { "intro hx\n    " } else { "" };
+        writeln!(out, "theorem octets_{i}{binders} : {premise}{goal} := by").unwrap();
         match f.equations.as_ref().expect("projected") {
             Equations::Return(v) => {
-                if plan.requires_input {
+                if requires_input {
                     writeln!(out, "  intro hx").unwrap();
                 }
-                writeln!(out, "  exact {}", proof(&plan.arms[0], v, tail)).unwrap();
+                writeln!(
+                    out,
+                    "  exact {}",
+                    proof(&plan.arms[0], v, tail, plan.domain, 0)
+                )
+                .unwrap();
             }
             Equations::Cases(rows) => {
                 let Sort::Data(k) = f.inputs[0] else {
@@ -116,7 +172,7 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, paren
                     writeln!(
                         out,
                         "  | c{tag}{names} =>\n    {intro}rw [f{i}]\n    exact {}",
-                        proof(&plan.arms[tag], v, tail)
+                        proof(&plan.arms[tag], v, tail, plan.domain, 0)
                     )
                     .unwrap();
                 }
