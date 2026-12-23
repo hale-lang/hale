@@ -5,6 +5,7 @@ use hale_types::proof::Evidence;
 
 mod program;
 pub(super) use program::binds_calls;
+mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -334,25 +335,9 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 continue;
             }
             Evidence::KeyedSession { rule, key, .. } => {
-                use hale_model::proof::DeliveryWord;
-                // Each selector comes from its own operand. The compiler
-                // accepts only projections on the claimed incoming field.
-                let selector = |w: &DeliveryWord| match w {
-                    DeliveryWord::Field(f) if f == key => "(fun k => k)".to_string(),
-                    DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
-                    DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
-                };
-                let identity = &rule.identity;
-                let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
-                    selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
-                let checked = "HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)";
-                if let Some(name) = identity {
-                    goals.push(format!("HaleHistory.Keyed.Identified {} {rule}", super::lean_string(name)));
-                    proofs.push(format!("HaleHistory.Keyed.identified _ ({checked})"));
-                } else {
-                    goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
-                    proofs.push(checked.into());
-                }
+                let (goal, proof) = records::statement(definitions, ordinal, rule, key);
+                goals.push(goal);
+                proofs.push(proof);
                 continue;
             }
             Evidence::Session { key, rule, reply } => {

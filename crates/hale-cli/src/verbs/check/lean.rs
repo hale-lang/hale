@@ -3910,6 +3910,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedRecords.lean"));
         }
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
