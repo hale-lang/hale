@@ -156,9 +156,10 @@ pub(crate) fn verify_ring_cert(
     constant: u64,
     cert: &RingCert,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
 ) -> Result<(), ReplayError> {
-    if !pair_is_wrapping_i64(lhs, rhs, domains) {
+    if !pair_is_wrapping_i64(lhs, rhs, domains, result_domain) {
         return Err(err(
             "wrapping ring certificate requires 64-bit signed wrapping Carrier::INT",
         ));
@@ -175,8 +176,9 @@ pub(crate) fn verify_ring_cert(
             }
             RingAtom::Opaque(t) => {
                 check_term_bounds(t, domains.len())?;
-                if !common_carrier(domains, &[t]).is_some_and(|(c, _, _)| c == Carrier::INT)
-                    || !term_is_total_wrapping_i64(t, domains)
+                if !common_carrier(domains, result_domain, &[t])
+                    .is_some_and(|(c, _, _)| c == Carrier::INT)
+                    || !term_is_total_wrapping_i64(t, domains, result_domain)
                 {
                     return Err(err("non-wrapping input inside opaque RingAtom"));
                 }
@@ -216,7 +218,7 @@ pub(crate) fn verify_ring_cert(
         if eff != Compare::Eq {
             return Err(err("ring ideal factor references non-equality assumption"));
         }
-        if !pair_is_wrapping_i64(u, v, domains) {
+        if !pair_is_wrapping_i64(u, v, domains, result_domain) {
             return Err(err("ring hypothesis references non-wrapping carrier"));
         }
         let pu = eval_term_over_atoms(u, &cert.atoms, &mut fuel)?;
@@ -338,6 +340,7 @@ fn verify_signed_proof(
     target: SignedTarget<'_>,
     sp: &SignedProof,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
 ) -> Result<(), ReplayError> {
     let mut node_terms = Vec::with_capacity(sp.nodes.len());
@@ -373,7 +376,7 @@ fn verify_signed_proof(
                         _ => {}
                     }
                 }
-                common_carrier(domains, &term_refs)
+                common_carrier(domains, result_domain, &term_refs)
                     .ok_or_else(|| err("incompatible or invalid carriers in SignedProof"))?
             } else {
                 let Some((_, l, r)) = expected_op else {
@@ -381,7 +384,7 @@ fn verify_signed_proof(
                         "non-contradiction SignedProof requires a comparison goal",
                     ));
                 };
-                common_carrier(domains, &[l, r])
+                common_carrier(domains, result_domain, &[l, r])
                     .ok_or_else(|| err("incompatible or invalid carriers in comparison goal"))?
             }
         }
@@ -412,6 +415,7 @@ fn verify_signed_proof(
                 &node_terms,
                 &admitted_ineqs,
                 domains,
+                result_domain,
                 facts,
                 carrier,
                 cmin,
@@ -429,6 +433,7 @@ fn verify_signed_proof(
                 &node_terms,
                 &admitted_ineqs,
                 domains,
+                result_domain,
                 facts,
                 carrier,
                 cmin,
@@ -535,6 +540,7 @@ fn verify_signed_node(
     node_terms: &[Term],
     admitted: &[LinIneq],
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     carrier: Carrier,
     cmin: i128,
@@ -696,6 +702,7 @@ fn verify_signed_node(
                 0,
                 ring_eq,
                 domains,
+                result_domain,
                 facts,
             )?;
         }
@@ -711,6 +718,7 @@ fn verify_base_fact(
     node_terms: &[Term],
     admitted: &[LinIneq],
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     carrier: Carrier,
     cmin: i128,
@@ -859,7 +867,7 @@ fn verify_base_fact(
             let Condition::Compare(op, u, v) = cond else {
                 return Err(err("BaseFact::Assumption references non-comparison"));
             };
-            if common_carrier(domains, &[u, v]) != Some((carrier, cmin, cmax)) {
+            if common_carrier(domains, result_domain, &[u, v]) != Some((carrier, cmin, cmax)) {
                 return Err(err("BaseFact::Assumption carrier mismatch"));
             }
             if &node_terms[*left_node] != u || &node_terms[*right_node] != v {
@@ -952,7 +960,8 @@ fn verify_base_fact(
                     let Condition::Compare(cop, u, v) = cond else {
                         return Err(err("nonzero hypothesis is not a comparison"));
                     };
-                    if common_carrier(domains, &[u, v]) != Some((carrier, cmin, cmax)) {
+                    if common_carrier(domains, result_domain, &[u, v]) != Some((carrier, cmin, cmax))
+                    {
                         return Err(err("nonzero hypothesis carrier mismatch"));
                     }
                     if (if *pos { *cop } else { cop.negate() }) != Compare::Ne {
@@ -1064,41 +1073,43 @@ pub(crate) fn collect_erased_repeats_in_cond(
     cond: &Condition<usize>,
     guard: &Condition<usize>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     out: &mut Vec<((Carrier, i128, i128), Term)>,
 ) -> Result<(), ReplayError> {
     fn walk_term(
         t: &Term,
         guard: &Condition<usize>,
         domains: &[InputDomain],
+        result_domain: Option<&InputDomain>,
         c_spec: (Carrier, i128, i128),
         out: &mut Vec<((Carrier, i128, i128), Term)>,
     ) -> Result<(), ReplayError> {
         match t {
             Term::Lit(_) | Term::Arg(_) => Ok(()),
-            Term::Neg(x) => walk_term(x, guard, domains, c_spec, out),
+            Term::Neg(x) => walk_term(x, guard, domains, result_domain, c_spec, out),
             Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
-                walk_term(x, guard, domains, c_spec, out)?;
-                walk_term(y, guard, domains, c_spec, out)
+                walk_term(x, guard, domains, result_domain, c_spec, out)?;
+                walk_term(y, guard, domains, result_domain, c_spec, out)
             }
             Term::If(p, _, eb) if p.as_ref() == guard => {
-                walk_term(eb, guard, domains, c_spec, out)
+                walk_term(eb, guard, domains, result_domain, c_spec, out)
             }
             Term::If(p, tb, eb) => {
-                collect_erased_repeats_in_cond(p, guard, domains, out)?;
-                walk_term(tb, guard, domains, c_spec, out)?;
-                walk_term(eb, guard, domains, c_spec, out)
+                collect_erased_repeats_in_cond(p, guard, domains, result_domain, out)?;
+                walk_term(tb, guard, domains, result_domain, c_spec, out)?;
+                walk_term(eb, guard, domains, result_domain, c_spec, out)
             }
             Term::Repeat(n, x, s)
                 if matches!(guard, Condition::Compare(Compare::Gt, a, Term::Lit(0)) if a == n.as_ref()) =>
             {
-                walk_term(x, guard, domains, c_spec, out)?;
+                walk_term(x, guard, domains, result_domain, c_spec, out)?;
                 out.push((c_spec, select_branch(x, guard, false)));
-                walk_term(s, guard, domains, c_spec, out)
+                walk_term(s, guard, domains, result_domain, c_spec, out)
             }
             Term::Repeat(n, x, s) => {
-                walk_term(n, guard, domains, c_spec, out)?;
-                walk_term(x, guard, domains, c_spec, out)?;
-                walk_term(s, guard, domains, c_spec, out)
+                walk_term(n, guard, domains, result_domain, c_spec, out)?;
+                walk_term(x, guard, domains, result_domain, c_spec, out)?;
+                walk_term(s, guard, domains, result_domain, c_spec, out)
             }
         }
     }
@@ -1106,18 +1117,18 @@ pub(crate) fn collect_erased_repeats_in_cond(
     match cond {
         Condition::Bool(_) => Ok(()),
         Condition::Compare(_, lhs, rhs) => {
-            let c_spec = common_carrier(domains, &[lhs, rhs])
+            let c_spec = common_carrier(domains, result_domain, &[lhs, rhs])
                 .ok_or_else(|| err("incompatible or ambiguous carrier in comparison"))?;
             if c_spec.0.overflow == Overflow::Violate {
-                walk_term(lhs, guard, domains, c_spec, out)?;
-                walk_term(rhs, guard, domains, c_spec, out)?;
+                walk_term(lhs, guard, domains, result_domain, c_spec, out)?;
+                walk_term(rhs, guard, domains, result_domain, c_spec, out)?;
             }
             Ok(())
         }
-        Condition::Not(p) => collect_erased_repeats_in_cond(p, guard, domains, out),
+        Condition::Not(p) => collect_erased_repeats_in_cond(p, guard, domains, result_domain, out),
         Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
-            collect_erased_repeats_in_cond(a, guard, domains, out)?;
-            collect_erased_repeats_in_cond(b, guard, domains, out)
+            collect_erased_repeats_in_cond(a, guard, domains, result_domain, out)?;
+            collect_erased_repeats_in_cond(b, guard, domains, result_domain, out)
         }
     }
 }
@@ -1127,10 +1138,11 @@ fn verify_erased_repeats(
     guard: &Condition<usize>,
     erased_defined: &[SignedProof],
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
 ) -> Result<(), ReplayError> {
     let mut erased = Vec::new();
-    collect_erased_repeats_in_cond(cond, guard, domains, &mut erased)?;
+    collect_erased_repeats_in_cond(cond, guard, domains, result_domain, &mut erased)?;
     if erased_defined.len() != erased.len() {
         return Err(err("erased Repeat step definedness count mismatch"));
     }
@@ -1143,6 +1155,7 @@ fn verify_erased_repeats(
             },
             sp,
             domains,
+            result_domain,
             facts,
         )?;
     }
@@ -1153,12 +1166,13 @@ fn verify_well_defined(
     wd: &WellDefined,
     cond: &Condition<usize>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
 ) -> Result<(), ReplayError> {
     check_cond_bounds(cond, domains.len())?;
     match wd {
         WellDefined::Total => {
-            if cond_is_total_wrapping_i64(cond, domains) {
+            if cond_is_total_wrapping_i64(cond, domains, result_domain) {
                 Ok(())
             } else {
                 Err(err(
@@ -1166,14 +1180,19 @@ fn verify_well_defined(
                 ))
             }
         }
-        WellDefined::Unreachable(deriv) => {
-            verify_derivation(deriv, &Condition::Bool(false), true, domains, facts)
-        }
+        WellDefined::Unreachable(deriv) => verify_derivation(
+            deriv,
+            &Condition::Bool(false),
+            true,
+            domains,
+            result_domain,
+            facts,
+        ),
         WellDefined::Compare(sp) => {
             let Condition::Compare(_, lhs, rhs) = cond else {
                 return Err(err("WellDefined::Compare requires Condition::Compare"));
             };
-            let c_spec = common_carrier(domains, &[lhs, rhs])
+            let c_spec = common_carrier(domains, result_domain, &[lhs, rhs])
                 .ok_or_else(|| err("incompatible or invalid carriers in WellDefined::Compare"))?;
             verify_signed_proof(
                 SignedTarget::Defined {
@@ -1183,6 +1202,7 @@ fn verify_well_defined(
                 },
                 sp,
                 domains,
+                result_domain,
                 facts,
             )
         }
@@ -1190,31 +1210,31 @@ fn verify_well_defined(
             let Condition::Not(p) = cond else {
                 return Err(err("WellDefined::Not requires Condition::Not"));
             };
-            verify_well_defined(inner, p, domains, facts)
+            verify_well_defined(inner, p, domains, result_domain, facts)
         }
         WellDefined::AlwaysShortCircuits(deriv) => match cond {
             Condition::And(a, _) | Condition::Implies(a, _) => {
-                verify_derivation(deriv, a, false, domains, facts)
+                verify_derivation(deriv, a, false, domains, result_domain, facts)
             }
-            Condition::Or(a, _) => verify_derivation(deriv, a, true, domains, facts),
+            Condition::Or(a, _) => verify_derivation(deriv, a, true, domains, result_domain, facts),
             _ => Err(err(
                 "WellDefined::AlwaysShortCircuits requires And, Or or Implies",
             )),
         },
         WellDefined::ShortCircuit { left, right } => match cond {
             Condition::And(a, b) | Condition::Implies(a, b) => {
-                verify_well_defined(left, a, domains, facts)?;
+                verify_well_defined(left, a, domains, result_domain, facts)?;
                 let saved = facts.len();
                 assume_push(facts, a, true);
-                let res = verify_well_defined(right, b, domains, facts);
+                let res = verify_well_defined(right, b, domains, result_domain, facts);
                 facts.truncate(saved);
                 res
             }
             Condition::Or(a, b) => {
-                verify_well_defined(left, a, domains, facts)?;
+                verify_well_defined(left, a, domains, result_domain, facts)?;
                 let saved = facts.len();
                 assume_push(facts, a, false);
-                let res = verify_well_defined(right, b, domains, facts);
+                let res = verify_well_defined(right, b, domains, result_domain, facts);
                 facts.truncate(saved);
                 res
             }
@@ -1230,18 +1250,27 @@ fn verify_well_defined(
             when_false,
         } => {
             check_cond_bounds(guard, domains.len())?;
-            verify_well_defined(guard_defined, guard, domains, facts)?;
+            verify_well_defined(guard_defined, guard, domains, result_domain, facts)?;
 
             let sub_true = select_cond_branch(cond, guard, true);
             let saved = facts.len();
             assume_push(facts, guard, true);
-            verify_well_defined(when_true, &sub_true, domains, facts)?;
+            verify_well_defined(when_true, &sub_true, domains, result_domain, facts)?;
             facts.truncate(saved);
 
             let sub_false = select_cond_branch(cond, guard, false);
             assume_push(facts, guard, false);
-            let res = verify_erased_repeats(cond, guard, erased_defined, domains, facts)
-                .and_then(|()| verify_well_defined(when_false, &sub_false, domains, facts));
+            let res = verify_erased_repeats(
+                cond,
+                guard,
+                erased_defined,
+                domains,
+                result_domain,
+                facts,
+            )
+            .and_then(|()| {
+                verify_well_defined(when_false, &sub_false, domains, result_domain, facts)
+            });
             facts.truncate(saved);
             res
         }
@@ -1253,6 +1282,7 @@ fn verify_derivation(
     goal: &Condition<usize>,
     positive: bool,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
 ) -> Result<(), ReplayError> {
     match d {
@@ -1274,16 +1304,16 @@ fn verify_derivation(
             let Condition::Not(p) = goal else {
                 return Err(err("Derivation::Not requires Condition::Not"));
             };
-            verify_derivation(inner, p, !positive, domains, facts)
+            verify_derivation(inner, p, !positive, domains, result_domain, facts)
         }
         Derivation::Both(l, r) => match (goal, positive) {
             (Condition::And(a, b), true) | (Condition::Or(a, b), false) => {
-                verify_derivation(l, a, positive, domains, facts)?;
-                verify_derivation(r, b, positive, domains, facts)
+                verify_derivation(l, a, positive, domains, result_domain, facts)?;
+                verify_derivation(r, b, positive, domains, result_domain, facts)
             }
             (Condition::Implies(a, b), false) => {
-                verify_derivation(l, a, true, domains, facts)?;
-                verify_derivation(r, b, false, domains, facts)
+                verify_derivation(l, a, true, domains, result_domain, facts)?;
+                verify_derivation(r, b, false, domains, result_domain, facts)
             }
             _ => Err(err("Derivation::Both invalid for goal polarity")),
         },
@@ -1299,15 +1329,15 @@ fn verify_derivation(
                             "Derivation::Either with left == true must not carry left_defined",
                         ));
                     }
-                    verify_derivation(proof, a, positive, domains, facts)
+                    verify_derivation(proof, a, positive, domains, result_domain, facts)
                 } else {
                     let Some(wd) = left_defined else {
                         return Err(err(
                             "Derivation::Either with left == false requires left_defined",
                         ));
                     };
-                    verify_well_defined(wd, a, domains, facts)?;
-                    verify_derivation(proof, b, positive, domains, facts)
+                    verify_well_defined(wd, a, domains, result_domain, facts)?;
+                    verify_derivation(proof, b, positive, domains, result_domain, facts)
                 }
             }
             _ => Err(err("Derivation::Either invalid for goal polarity")),
@@ -1316,7 +1346,7 @@ fn verify_derivation(
             let (Condition::Implies(a, _), true) = (goal, positive) else {
                 return Err(err("VacuousImplies requires positive Implies"));
             };
-            verify_derivation(refute_lhs, a, false, domains, facts)
+            verify_derivation(refute_lhs, a, false, domains, result_domain, facts)
         }
         Derivation::Implies {
             premise_defined,
@@ -1325,10 +1355,10 @@ fn verify_derivation(
             let (Condition::Implies(a, b), true) = (goal, positive) else {
                 return Err(err("Derivation::Implies requires positive Implies"));
             };
-            verify_well_defined(premise_defined, a, domains, facts)?;
+            verify_well_defined(premise_defined, a, domains, result_domain, facts)?;
             let saved = facts.len();
             assume_push(facts, a, true);
-            let res = verify_derivation(body, b, true, domains, facts);
+            let res = verify_derivation(body, b, true, domains, result_domain, facts);
             facts.truncate(saved);
             res
         }
@@ -1339,14 +1369,14 @@ fn verify_derivation(
             when_false,
         } => {
             check_cond_bounds(hypothesis, domains.len())?;
-            verify_well_defined(defined, hypothesis, domains, facts)?;
+            verify_well_defined(defined, hypothesis, domains, result_domain, facts)?;
             let saved = facts.len();
             assume_push(facts, hypothesis, true);
-            verify_derivation(when_true, goal, positive, domains, facts)?;
+            verify_derivation(when_true, goal, positive, domains, result_domain, facts)?;
             facts.truncate(saved);
 
             assume_push(facts, hypothesis, false);
-            let res = verify_derivation(when_false, goal, positive, domains, facts);
+            let res = verify_derivation(when_false, goal, positive, domains, result_domain, facts);
             facts.truncate(saved);
             res
         }
@@ -1358,17 +1388,33 @@ fn verify_derivation(
             when_false,
         } => {
             check_cond_bounds(guard, domains.len())?;
-            verify_well_defined(guard_defined, guard, domains, facts)?;
+            verify_well_defined(guard_defined, guard, domains, result_domain, facts)?;
             let sub_true = select_cond_branch(goal, guard, true);
             let saved = facts.len();
             assume_push(facts, guard, true);
-            verify_derivation(when_true, &sub_true, positive, domains, facts)?;
+            verify_derivation(when_true, &sub_true, positive, domains, result_domain, facts)?;
             facts.truncate(saved);
 
             let sub_false = select_cond_branch(goal, guard, false);
             assume_push(facts, guard, false);
-            let res = verify_erased_repeats(goal, guard, erased_defined, domains, facts)
-                .and_then(|()| verify_derivation(when_false, &sub_false, positive, domains, facts));
+            let res = verify_erased_repeats(
+                goal,
+                guard,
+                erased_defined,
+                domains,
+                result_domain,
+                facts,
+            )
+            .and_then(|()| {
+                verify_derivation(
+                    when_false,
+                    &sub_false,
+                    positive,
+                    domains,
+                    result_domain,
+                    facts,
+                )
+            });
             facts.truncate(saved);
             res
         }
@@ -1381,7 +1427,14 @@ fn verify_derivation(
         } => {
             check_cond_bounds(guard, domains.len())?;
             // To eliminate `!live_polarity`, we must prove `guard` holds with `live_polarity`!
-            verify_derivation(dead_proof, guard, *live_polarity, domains, facts)?;
+            verify_derivation(
+                dead_proof,
+                guard,
+                *live_polarity,
+                domains,
+                result_domain,
+                facts,
+            )?;
             let sub_live = select_cond_branch(goal, guard, *live_polarity);
             let saved = facts.len();
             assume_push(facts, guard, *live_polarity);
@@ -1392,10 +1445,11 @@ fn verify_derivation(
                     Ok(())
                 }
             } else {
-                verify_erased_repeats(goal, guard, erased_defined, domains, facts)
+                verify_erased_repeats(goal, guard, erased_defined, domains, result_domain, facts)
             };
-            let res = check_erased
-                .and_then(|()| verify_derivation(live_proof, &sub_live, positive, domains, facts));
+            let res = check_erased.and_then(|()| {
+                verify_derivation(live_proof, &sub_live, positive, domains, result_domain, facts)
+            });
             facts.truncate(saved);
             res
         }
@@ -1407,7 +1461,7 @@ fn verify_derivation(
             if !eff.holds(0, 0) {
                 return Err(err("RingEq cannot discharge strict inequality or disequality"));
             }
-            verify_ring_cert(a, b, 0, cert, domains, facts)
+            verify_ring_cert(a, b, 0, cert, domains, result_domain, facts)
         }
         Derivation::RingNeConst { cert, constant } => {
             if *constant == 0 {
@@ -1420,7 +1474,7 @@ fn verify_derivation(
             if eff != Compare::Ne {
                 return Err(err("RingNeConst requires effective Compare::Ne"));
             }
-            verify_ring_cert(a, b, *constant, cert, domains, facts)
+            verify_ring_cert(a, b, *constant, cert, domains, result_domain, facts)
         }
         Derivation::RingContradiction {
             hypothesis,
@@ -1439,7 +1493,7 @@ fn verify_derivation(
             if (if *pos { *cop } else { cop.negate() }) != Compare::Eq {
                 return Err(err("RingContradiction hypothesis is not an equality"));
             }
-            verify_ring_cert(u, v, *constant, cert, domains, facts)
+            verify_ring_cert(u, v, *constant, cert, domains, result_domain, facts)
         }
         Derivation::Signed(sp) => {
             let expected = match goal {
@@ -1449,14 +1503,20 @@ fn verify_derivation(
                 }
                 _ => None,
             };
-            verify_signed_proof(SignedTarget::Proposition(expected), sp, domains, facts)
+            verify_signed_proof(
+                SignedTarget::Proposition(expected),
+                sp,
+                domains,
+                result_domain,
+                facts,
+            )
         }
     }
 }
 
 /// Independently verify a complete `Proof` certificate from scratch.
 pub fn replay(proof: &Proof) -> Result<(), ReplayError> {
-    for dom in &proof.domains {
+    for dom in proof.domains.iter().chain(&proof.result_domain) {
         let (cmin, cmax) = dom.carrier_bounds().map_err(ReplayError::Domain)?;
         if let Some((lo, hi)) = dom.range {
             if lo >= hi || lo < cmin || hi - 1 > cmax {
@@ -1470,5 +1530,12 @@ pub fn replay(proof: &Proof) -> Result<(), ReplayError> {
     }
     check_cond_bounds(&proof.goal, proof.domains.len())?;
     let mut facts = Vec::new();
-    verify_derivation(&proof.root, &proof.goal, true, &proof.domains, &mut facts)
+    verify_derivation(
+        &proof.root,
+        &proof.goal,
+        true,
+        &proof.domains,
+        proof.result_domain.as_ref(),
+        &mut facts,
+    )
 }

@@ -717,6 +717,9 @@ pub enum Derivation {
 pub struct Proof {
     /// Resolved domains for positional inputs `0..domains.len()`.
     pub domains: Vec<InputDomain>,
+    /// Optional resolved return-slot domain of the subject function, preserving
+    /// its carrier and unit metadata even for nullary functions (`domains.is_empty()`).
+    pub result_domain: Option<InputDomain>,
     /// Original unnormalized verification condition proved by `root`.
     pub goal: Condition<usize>,
     /// Compiler-generated derivation tree.

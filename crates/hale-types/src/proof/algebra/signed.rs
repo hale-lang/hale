@@ -19,6 +19,7 @@ const MAX_SQ_BOUND_I64: i64 = 3_037_000_499;
 
 pub(crate) fn common_carrier(
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     terms: &[&Term],
 ) -> Option<(Carrier, i128, i128)> {
     fn collect_args(t: &Term, out: &mut BTreeSet<usize>) {
@@ -80,8 +81,9 @@ pub(crate) fn common_carrier(
     match (carrier, bounds) {
         (Some(c), Some((lo, hi))) => Some((c, lo, hi)),
         _ => {
-            if let Some(first) = domains.first() {
-                if domains.iter().any(|d| d.carrier != first.carrier) {
+            let mut iter = domains.iter().chain(result_domain);
+            if let Some(first) = iter.next() {
+                if iter.any(|d| d.carrier != first.carrier) {
                     return None;
                 }
                 let (lo, hi) = first.carrier_bounds().ok()?;
@@ -95,6 +97,7 @@ pub(crate) fn common_carrier(
 
 struct Builder<'a> {
     domains: &'a [InputDomain],
+    result_domain: Option<&'a InputDomain>,
     facts: &'a [(Condition<usize>, bool)],
     cfg: &'a Limits,
     carrier: Carrier,
@@ -114,6 +117,7 @@ struct Builder<'a> {
 impl<'a> Builder<'a> {
     fn new(
         domains: &'a [InputDomain],
+        result_domain: Option<&'a InputDomain>,
         facts: &'a [(Condition<usize>, bool)],
         cfg: &'a Limits,
         carrier: Carrier,
@@ -122,6 +126,7 @@ impl<'a> Builder<'a> {
     ) -> Self {
         Self {
             domains,
+            result_domain,
             facts,
             cfg,
             carrier,
@@ -515,8 +520,14 @@ impl<'a> Builder<'a> {
         if self.carrier != Carrier::INT {
             return None;
         }
-        let (simplified, ring_eq) =
-            simplify_wrapping_term(term, self.domains, self.facts, self.cfg, limits)?;
+        let (simplified, ring_eq) = simplify_wrapping_term(
+            term,
+            self.domains,
+            self.result_domain,
+            self.facts,
+            self.cfg,
+            limits,
+        )?;
         if &simplified == term || simplified.nodes() > term.nodes() + 4 {
             return None;
         }
@@ -662,7 +673,8 @@ impl<'a> Builder<'a> {
             let Condition::Compare(op, u, v) = cond else {
                 continue;
             };
-            if common_carrier(self.domains, &[u, v]) != Some((self.carrier, self.cmin, self.cmax))
+            if common_carrier(self.domains, self.result_domain, &[u, v])
+                != Some((self.carrier, self.cmin, self.cmax))
             {
                 continue;
             }
@@ -910,7 +922,7 @@ impl<'a> Builder<'a> {
                     let Condition::Compare(cop, u, v) = cond else {
                         continue;
                     };
-                    if common_carrier(self.domains, &[u, v])
+                    if common_carrier(self.domains, self.result_domain, &[u, v])
                         != Some((self.carrier, self.cmin, self.cmax))
                     {
                         continue;
@@ -987,6 +999,7 @@ impl<'a> Builder<'a> {
 
 pub(crate) fn decide_signed_contradiction(
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     cfg: &Limits,
     limits: &mut Vec<ProofBudget>,
@@ -997,7 +1010,7 @@ pub(crate) fn decide_signed_contradiction(
     let mut carriers: Vec<(Carrier, i128, i128)> = Vec::new();
     for (cond, _) in facts {
         if let Condition::Compare(_, u, v) = cond {
-            if let Some(spec) = common_carrier(domains, &[u, v]) {
+            if let Some(spec) = common_carrier(domains, result_domain, &[u, v]) {
                 if !carriers.contains(&spec) {
                     carriers.push(spec);
                 }
@@ -1005,7 +1018,7 @@ pub(crate) fn decide_signed_contradiction(
         }
     }
     for (carrier, cmin, cmax) in carriers {
-        let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
+        let mut b = Builder::new(domains, result_domain, facts, cfg, carrier, cmin, cmax);
         b.seed_inputs();
         for _ in 0..4 {
             let mut changed = b.unlock_assumptions(limits);
@@ -1039,6 +1052,7 @@ pub(crate) fn certify_compare_defined(
     rhs: &Term,
     carrier_override: Option<(Carrier, i128, i128)>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     cfg: &Limits,
     limits: &mut Vec<ProofBudget>,
@@ -1047,8 +1061,8 @@ pub(crate) fn certify_compare_defined(
         return None;
     }
     let (carrier, cmin, cmax) =
-        carrier_override.or_else(|| common_carrier(domains, &[lhs, rhs]))?;
-    let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
+        carrier_override.or_else(|| common_carrier(domains, result_domain, &[lhs, rhs]))?;
+    let mut b = Builder::new(domains, result_domain, facts, cfg, carrier, cmin, cmax);
     b.seed_inputs();
     for _ in 0..4 {
         let mut changed = b.unlock_assumptions(limits);
@@ -1102,6 +1116,7 @@ pub(crate) fn decide_signed(
     lhs: &Term,
     rhs: &Term,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     cfg: &Limits,
     limits: &mut Vec<ProofBudget>,
@@ -1117,11 +1132,11 @@ pub(crate) fn decide_signed(
         return None;
     }
 
-    let (carrier, cmin, cmax) = match common_carrier(domains, &[lhs, rhs]) {
+    let (carrier, cmin, cmax) = match common_carrier(domains, result_domain, &[lhs, rhs]) {
         Some(spec) => spec,
-        None => return decide_signed_contradiction(domains, facts, cfg, limits),
+        None => return decide_signed_contradiction(domains, result_domain, facts, cfg, limits),
     };
-    let mut b = Builder::new(domains, facts, cfg, carrier, cmin, cmax);
+    let mut b = Builder::new(domains, result_domain, facts, cfg, carrier, cmin, cmax);
     b.seed_inputs();
 
     // Stratified fixed-point bootstrap (at most 4 rounds): unlock assumptions,
@@ -1161,7 +1176,7 @@ pub(crate) fn decide_signed(
     }
 
     let (Some(l), Some(r)) = (b.lookup_node(lhs), b.lookup_node(rhs)) else {
-        return decide_signed_contradiction(domains, facts, cfg, limits);
+        return decide_signed_contradiction(domains, result_domain, facts, cfg, limits);
     };
 
     let conclusion = match op {

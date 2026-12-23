@@ -1374,7 +1374,12 @@ fn cond_has_repeat(c: &Condition<usize>) -> bool {
 /// for Lean 4 (`theorem <name> : <statement> := <proof_term>`).
 pub fn emit_lean_statement_and_proof(proof: &Proof) -> Result<(String, String), ReplayError> {
     replay(proof)?;
-    if proof.domains.iter().any(|d| !d.is_wrapping_i64()) {
+    if proof
+        .domains
+        .iter()
+        .chain(&proof.result_domain)
+        .any(|d| !d.is_wrapping_i64())
+    {
         return Err(ReplayError::Message(
             "BitVec 64 Lean word emission requires Carrier::INT domains".into(),
         ));

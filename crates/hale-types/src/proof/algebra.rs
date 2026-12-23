@@ -385,11 +385,13 @@ fn prove_erased_repeats_defined(
     cond: &Condition<usize>,
     guard: &Condition<usize>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &[(Condition<usize>, bool)],
     cfg: &Limits,
 ) -> Option<Vec<SignedProof>> {
     let mut erased = Vec::new();
-    replay::collect_erased_repeats_in_cond(cond, guard, domains, &mut erased).ok()?;
+    replay::collect_erased_repeats_in_cond(cond, guard, domains, result_domain, &mut erased)
+        .ok()?;
     let mut certs = Vec::with_capacity(erased.len());
     for (c_spec, x_term) in erased {
         let mut limits = Vec::new();
@@ -398,6 +400,7 @@ fn prove_erased_repeats_defined(
             &x_term,
             Some(c_spec),
             domains,
+            result_domain,
             facts,
             cfg,
             &mut limits,
@@ -410,12 +413,13 @@ fn prove_erased_repeats_defined(
 fn prove_cond_defined(
     cond: &Condition<usize>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
     cfg: &Limits,
     depth: usize,
     search: &mut ProofSearch,
 ) -> Option<WellDefined> {
-    if ring::cond_is_total_wrapping_i64(cond, domains) {
+    if ring::cond_is_total_wrapping_i64(cond, domains, result_domain) {
         return Some(WellDefined::Total);
     }
     if search.remaining == 0 {
@@ -430,17 +434,22 @@ fn prove_cond_defined(
     match cond {
         Condition::Bool(_) => Some(WellDefined::Total),
         Condition::Not(p) => {
-            let inner = prove_cond_defined(p, domains, facts, cfg, depth + 1, search)?;
+            let inner =
+                prove_cond_defined(p, domains, result_domain, facts, cfg, depth + 1, search)?;
             Some(WellDefined::Not(inner.into()))
         }
         Condition::And(a, b) | Condition::Implies(a, b) => {
-            if let Some(sc) = probe_derivation(a, false, domains, facts, cfg, depth + 1, search) {
+            if let Some(sc) =
+                probe_derivation(a, false, domains, result_domain, facts, cfg, depth + 1, search)
+            {
                 return Some(WellDefined::AlwaysShortCircuits(sc.into()));
             }
-            let left = prove_cond_defined(a, domains, facts, cfg, depth + 1, search)?;
+            let left =
+                prove_cond_defined(a, domains, result_domain, facts, cfg, depth + 1, search)?;
             let saved = facts.len();
             replay::assume_push(facts, a, true);
-            let right_res = prove_cond_defined(b, domains, facts, cfg, depth + 1, search);
+            let right_res =
+                prove_cond_defined(b, domains, result_domain, facts, cfg, depth + 1, search);
             facts.truncate(saved);
             Some(WellDefined::ShortCircuit {
                 left: left.into(),
@@ -448,13 +457,17 @@ fn prove_cond_defined(
             })
         }
         Condition::Or(a, b) => {
-            if let Some(sc) = probe_derivation(a, true, domains, facts, cfg, depth + 1, search) {
+            if let Some(sc) =
+                probe_derivation(a, true, domains, result_domain, facts, cfg, depth + 1, search)
+            {
                 return Some(WellDefined::AlwaysShortCircuits(sc.into()));
             }
-            let left = prove_cond_defined(a, domains, facts, cfg, depth + 1, search)?;
+            let left =
+                prove_cond_defined(a, domains, result_domain, facts, cfg, depth + 1, search)?;
             let saved = facts.len();
             replay::assume_push(facts, a, false);
-            let right_res = prove_cond_defined(b, domains, facts, cfg, depth + 1, search);
+            let right_res =
+                prove_cond_defined(b, domains, result_domain, facts, cfg, depth + 1, search);
             facts.truncate(saved);
             Some(WellDefined::ShortCircuit {
                 left: left.into(),
@@ -463,15 +476,23 @@ fn prove_cond_defined(
         }
         Condition::Compare(_, a, b) => {
             let mut limits = Vec::new();
-            if let Some(sp) =
-                signed::certify_compare_defined(a, b, None, domains, facts, cfg, &mut limits)
-            {
+            if let Some(sp) = signed::certify_compare_defined(
+                a,
+                b,
+                None,
+                domains,
+                result_domain,
+                facts,
+                cfg,
+                &mut limits,
+            ) {
                 return Some(WellDefined::Compare(Box::new(sp)));
             }
             if let Some(unreach) = probe_derivation(
                 &Condition::Bool(false),
                 true,
                 domains,
+                result_domain,
                 facts,
                 cfg,
                 depth + 1,
@@ -481,20 +502,37 @@ fn prove_cond_defined(
             }
             let guard = split_guard(a).or_else(|| split_guard(b))?;
             let guard_defined =
-                prove_cond_defined(&guard, domains, facts, cfg, depth + 1, search)?;
+                prove_cond_defined(&guard, domains, result_domain, facts, cfg, depth + 1, search)?;
 
             let sub_true = replay::select_cond_branch(cond, &guard, true);
             let saved = facts.len();
             replay::assume_push(facts, &guard, true);
-            let wt_res = prove_cond_defined(&sub_true, domains, facts, cfg, depth + 1, search);
+            let wt_res = prove_cond_defined(
+                &sub_true,
+                domains,
+                result_domain,
+                facts,
+                cfg,
+                depth + 1,
+                search,
+            );
             facts.truncate(saved);
             let when_true = wt_res?;
 
             let sub_false = replay::select_cond_branch(cond, &guard, false);
             replay::assume_push(facts, &guard, false);
-            let erased_res = prove_erased_repeats_defined(cond, &guard, domains, facts, cfg);
+            let erased_res =
+                prove_erased_repeats_defined(cond, &guard, domains, result_domain, facts, cfg);
             let wf_res = if erased_res.is_some() {
-                prove_cond_defined(&sub_false, domains, facts, cfg, depth + 1, search)
+                prove_cond_defined(
+                    &sub_false,
+                    domains,
+                    result_domain,
+                    facts,
+                    cfg,
+                    depth + 1,
+                    search,
+                )
             } else {
                 None
             };
@@ -513,6 +551,7 @@ fn prove_cond_defined(
 fn probe_cond_defined(
     cond: &Condition<usize>,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
     cfg: &Limits,
     depth: usize,
@@ -520,7 +559,7 @@ fn probe_cond_defined(
 ) -> Option<WellDefined> {
     let saved = search.record;
     search.record = false;
-    let res = prove_cond_defined(cond, domains, facts, cfg, depth, search);
+    let res = prove_cond_defined(cond, domains, result_domain, facts, cfg, depth, search);
     search.record = saved;
     res
 }
@@ -529,6 +568,7 @@ fn probe_derivation(
     goal: &Condition<usize>,
     positive: bool,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
     cfg: &Limits,
     depth: usize,
@@ -536,7 +576,16 @@ fn probe_derivation(
 ) -> Option<Derivation> {
     let saved = search.record;
     search.record = false;
-    let res = derive_goal(goal, positive, domains, facts, cfg, depth, search);
+    let res = derive_goal(
+        goal,
+        positive,
+        domains,
+        result_domain,
+        facts,
+        cfg,
+        depth,
+        search,
+    );
     search.record = saved;
     res
 }
@@ -545,13 +594,23 @@ fn derive_goal(
     goal: &Condition<usize>,
     positive: bool,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
     cfg: &Limits,
     depth: usize,
     search: &mut ProofSearch,
 ) -> Option<Derivation> {
     let had_leaf = search.first.is_some();
-    let res = attempt_goal(goal, positive, domains, facts, cfg, depth, search);
+    let res = attempt_goal(
+        goal,
+        positive,
+        domains,
+        result_domain,
+        facts,
+        cfg,
+        depth,
+        search,
+    );
     if res.is_some() && !had_leaf {
         search.first = None;
     }
@@ -562,6 +621,7 @@ fn attempt_goal(
     goal: &Condition<usize>,
     positive: bool,
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     facts: &mut Vec<(Condition<usize>, bool)>,
     cfg: &Limits,
     depth: usize,
@@ -601,18 +661,28 @@ fn attempt_goal(
             }
         }
         Condition::Not(p) => {
-            let inner = derive_goal(p, !positive, domains, facts, cfg, depth + 1, search)?;
+            let inner =
+                derive_goal(p, !positive, domains, result_domain, facts, cfg, depth + 1, search)?;
             Some(Derivation::Not(inner.into()))
         }
         Condition::And(a, b) | Condition::Or(a, b) => {
             let is_conj = positive == matches!(goal, Condition::And(..));
             if is_conj {
-                let da = derive_goal(a, positive, domains, facts, cfg, depth + 1, search)?;
-                let db = derive_goal(b, positive, domains, facts, cfg, depth + 1, search)?;
+                let da =
+                    derive_goal(a, positive, domains, result_domain, facts, cfg, depth + 1, search)?;
+                let db =
+                    derive_goal(b, positive, domains, result_domain, facts, cfg, depth + 1, search)?;
                 Some(Derivation::Both(da.into(), db.into()))
-            } else if let Some(da) =
-                probe_derivation(a, positive, domains, facts, cfg, depth + 1, search)
-            {
+            } else if let Some(da) = probe_derivation(
+                a,
+                positive,
+                domains,
+                result_domain,
+                facts,
+                cfg,
+                depth + 1,
+                search,
+            ) {
                 Some(Derivation::Either {
                     left: true,
                     left_defined: None,
@@ -620,14 +690,21 @@ fn attempt_goal(
                 })
             } else {
                 let Some(a_defined) =
-                    probe_cond_defined(a, domains, facts, cfg, depth + 1, search)
+                    probe_cond_defined(a, domains, result_domain, facts, cfg, depth + 1, search)
                 else {
                     search.fail(goal, positive, facts, vec![]);
                     return None;
                 };
-                if let Some(db) =
-                    probe_derivation(b, positive, domains, facts, cfg, depth + 1, search)
-                {
+                if let Some(db) = probe_derivation(
+                    b,
+                    positive,
+                    domains,
+                    result_domain,
+                    facts,
+                    cfg,
+                    depth + 1,
+                    search,
+                ) {
                     return Some(Derivation::Either {
                         left: false,
                         left_defined: Some(a_defined.into()),
@@ -637,7 +714,8 @@ fn attempt_goal(
                 // Classical disjunction / De Morgan: prove `b` (with `positive`) under `(a, !positive)`!
                 let saved = facts.len();
                 replay::assume_push(facts, a, !positive);
-                let db_res = derive_goal(b, positive, domains, facts, cfg, depth + 1, search);
+                let db_res =
+                    derive_goal(b, positive, domains, result_domain, facts, cfg, depth + 1, search);
                 facts.truncate(saved);
                 let db = db_res?;
                 let hyp = (**a).clone();
@@ -679,25 +757,25 @@ fn attempt_goal(
             }
         }
         Condition::Implies(a, b) if !positive => {
-            let da = derive_goal(a, true, domains, facts, cfg, depth + 1, search)?;
-            let db = derive_goal(b, false, domains, facts, cfg, depth + 1, search)?;
+            let da = derive_goal(a, true, domains, result_domain, facts, cfg, depth + 1, search)?;
+            let db = derive_goal(b, false, domains, result_domain, facts, cfg, depth + 1, search)?;
             Some(Derivation::Both(da.into(), db.into()))
         }
         Condition::Implies(a, b) => {
             if let Some(refute_a) =
-                probe_derivation(a, false, domains, facts, cfg, depth + 1, search)
+                probe_derivation(a, false, domains, result_domain, facts, cfg, depth + 1, search)
             {
                 return Some(Derivation::VacuousImplies(refute_a.into()));
             }
             let Some(premise_defined) =
-                probe_cond_defined(a, domains, facts, cfg, depth + 1, search)
+                probe_cond_defined(a, domains, result_domain, facts, cfg, depth + 1, search)
             else {
                 search.fail(goal, positive, facts, vec![]);
                 return None;
             };
             let saved = facts.len();
             replay::assume_push(facts, a, true);
-            let res = derive_goal(b, true, domains, facts, cfg, depth + 1, search);
+            let res = derive_goal(b, true, domains, result_domain, facts, cfg, depth + 1, search);
             facts.truncate(saved);
             Some(Derivation::Implies {
                 premise_defined: premise_defined.into(),
@@ -709,7 +787,7 @@ fn attempt_goal(
             let mut limits = Vec::new();
 
             if let Some(outcome) =
-                ring::decide_ring(eff, a, b, domains, facts, cfg, &mut limits)
+                ring::decide_ring(eff, a, b, domains, result_domain, facts, cfg, &mut limits)
             {
                 return Some(match outcome {
                     ring::RingOutcome::Contradiction {
@@ -729,7 +807,7 @@ fn attempt_goal(
             }
 
             if let Some(sp) =
-                signed::decide_signed(eff, a, b, domains, facts, cfg, &mut limits)
+                signed::decide_signed(eff, a, b, domains, result_domain, facts, cfg, &mut limits)
             {
                 return Some(Derivation::Signed(Box::new(sp)));
             }
@@ -745,6 +823,7 @@ fn attempt_goal(
                     &guard,
                     live_polarity,
                     domains,
+                    result_domain,
                     facts,
                     cfg,
                     depth + 1,
@@ -756,13 +835,21 @@ fn attempt_goal(
                     let erased_opt = if live_polarity {
                         Some(Vec::new())
                     } else {
-                        prove_erased_repeats_defined(goal, &guard, domains, facts, cfg)
+                        prove_erased_repeats_defined(
+                            goal,
+                            &guard,
+                            domains,
+                            result_domain,
+                            facts,
+                            cfg,
+                        )
                     };
                     let live_res = if erased_opt.is_some() {
                         derive_goal(
                             &sub_live,
                             positive,
                             domains,
+                            result_domain,
                             facts,
                             cfg,
                             depth + 1,
@@ -785,7 +872,7 @@ fn attempt_goal(
             }
 
             let Some(guard_defined) =
-                probe_cond_defined(&guard, domains, facts, cfg, depth + 1, search)
+                probe_cond_defined(&guard, domains, result_domain, facts, cfg, depth + 1, search)
             else {
                 search.fail(goal, positive, facts, limits);
                 return None;
@@ -794,15 +881,34 @@ fn attempt_goal(
             let sub_true = replay::select_cond_branch(goal, &guard, true);
             let saved = facts.len();
             replay::assume_push(facts, &guard, true);
-            let dt = derive_goal(&sub_true, positive, domains, facts, cfg, depth + 1, search);
+            let dt = derive_goal(
+                &sub_true,
+                positive,
+                domains,
+                result_domain,
+                facts,
+                cfg,
+                depth + 1,
+                search,
+            );
             facts.truncate(saved);
             let when_true = dt?;
 
             let sub_false = replay::select_cond_branch(goal, &guard, false);
             replay::assume_push(facts, &guard, false);
-            let erased_opt = prove_erased_repeats_defined(goal, &guard, domains, facts, cfg);
+            let erased_opt =
+                prove_erased_repeats_defined(goal, &guard, domains, result_domain, facts, cfg);
             let df = if erased_opt.is_some() {
-                derive_goal(&sub_false, positive, domains, facts, cfg, depth + 1, search)
+                derive_goal(
+                    &sub_false,
+                    positive,
+                    domains,
+                    result_domain,
+                    facts,
+                    cfg,
+                    depth + 1,
+                    search,
+                )
             } else {
                 search.fail(goal, positive, facts, vec![]);
                 None
@@ -829,12 +935,22 @@ fn attempt_goal(
 enum EvalOutcome {
     Value(i128),
     Violated,
+    Ambiguous,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CondEval {
+    Value(bool),
+    Violated,
+    Ambiguous,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn eval_word_in_domain(
     t: &Term,
     xs: &[i64],
     domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
     cmin: i128,
     cmax: i128,
     wraps_64: bool,
@@ -845,6 +961,12 @@ fn eval_word_in_domain(
         } else {
             EvalOutcome::Value(v)
         }
+    };
+    let bin = |a: EvalOutcome, b: EvalOutcome, f: &dyn Fn(i128, i128) -> EvalOutcome| match (a, b)
+    {
+        (EvalOutcome::Value(u), EvalOutcome::Value(v)) => f(u, v),
+        (EvalOutcome::Violated, _) | (_, EvalOutcome::Violated) => EvalOutcome::Violated,
+        _ => EvalOutcome::Ambiguous,
     };
     match t {
         Term::Arg(i) => {
@@ -866,53 +988,53 @@ fn eval_word_in_domain(
                 check(i128::from(*k))
             }
         }
-        Term::Neg(x) => match eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64) {
-            EvalOutcome::Value(v) if wraps_64 => {
-                EvalOutcome::Value(i128::from((v as i64).wrapping_neg()))
+        Term::Neg(x) => {
+            match eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64) {
+                EvalOutcome::Value(v) if wraps_64 => {
+                    EvalOutcome::Value(i128::from((v as i64).wrapping_neg()))
+                }
+                EvalOutcome::Value(v) => v.checked_neg().map_or(EvalOutcome::Violated, check),
+                EvalOutcome::Violated => EvalOutcome::Violated,
+                EvalOutcome::Ambiguous => EvalOutcome::Ambiguous,
             }
-            EvalOutcome::Value(v) => v.checked_neg().map_or(EvalOutcome::Violated, check),
-            EvalOutcome::Violated => EvalOutcome::Violated,
-        },
-        Term::Add(x, y) => match (
-            eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
-            eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
-        ) {
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
-                EvalOutcome::Value(i128::from((a as i64).wrapping_add(b as i64)))
-            }
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
-                a.checked_add(b).map_or(EvalOutcome::Violated, check)
-            }
-            _ => EvalOutcome::Violated,
-        },
-        Term::Sub(x, y) => match (
-            eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
-            eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
-        ) {
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
-                EvalOutcome::Value(i128::from((a as i64).wrapping_sub(b as i64)))
-            }
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
-                a.checked_sub(b).map_or(EvalOutcome::Violated, check)
-            }
-            _ => EvalOutcome::Violated,
-        },
-        Term::Mul(x, y) => match (
-            eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
-            eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
-        ) {
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) if wraps_64 => {
-                EvalOutcome::Value(i128::from((a as i64).wrapping_mul(b as i64)))
-            }
-            (EvalOutcome::Value(a), EvalOutcome::Value(b)) => {
-                a.checked_mul(b).map_or(EvalOutcome::Violated, check)
-            }
-            _ => EvalOutcome::Violated,
-        },
+        }
+        Term::Add(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64).wrapping_add(b as i64)))
+                } else {
+                    a.checked_add(b).map_or(EvalOutcome::Violated, check)
+                }
+            },
+        ),
+        Term::Sub(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64).wrapping_sub(b as i64)))
+                } else {
+                    a.checked_sub(b).map_or(EvalOutcome::Violated, check)
+                }
+            },
+        ),
+        Term::Mul(x, y) => bin(
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64),
+            &|a, b| {
+                if wraps_64 {
+                    EvalOutcome::Value(i128::from((a as i64).wrapping_mul(b as i64)))
+                } else {
+                    a.checked_mul(b).map_or(EvalOutcome::Violated, check)
+                }
+            },
+        ),
         Term::Repeat(n, x, s) => match (
-            eval_word_in_domain(n, xs, domains, cmin, cmax, wraps_64),
-            eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
-            eval_word_in_domain(s, xs, domains, cmin, cmax, wraps_64),
+            eval_word_in_domain(n, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64),
+            eval_word_in_domain(s, xs, domains, result_domain, cmin, cmax, wraps_64),
         ) {
             (EvalOutcome::Value(cn), EvalOutcome::Value(vx), EvalOutcome::Value(vs))
                 if wraps_64 =>
@@ -929,52 +1051,72 @@ fn eval_word_in_domain(
                     .and_then(|p| vs.checked_add(p))
                     .map_or(EvalOutcome::Violated, check)
             }
-            _ => EvalOutcome::Violated,
+            (EvalOutcome::Violated, _, _)
+            | (_, EvalOutcome::Violated, _)
+            | (_, _, EvalOutcome::Violated) => EvalOutcome::Violated,
+            _ => EvalOutcome::Ambiguous,
         },
-        Term::If(p, x, y) => match eval_cond_in_domain(p, xs, domains) {
-            Some(true) => eval_word_in_domain(x, xs, domains, cmin, cmax, wraps_64),
-            Some(false) => eval_word_in_domain(y, xs, domains, cmin, cmax, wraps_64),
-            None => EvalOutcome::Violated,
+        Term::If(p, x, y) => match eval_cond_in_domain(p, xs, domains, result_domain) {
+            CondEval::Value(true) => {
+                eval_word_in_domain(x, xs, domains, result_domain, cmin, cmax, wraps_64)
+            }
+            CondEval::Value(false) => {
+                eval_word_in_domain(y, xs, domains, result_domain, cmin, cmax, wraps_64)
+            }
+            CondEval::Violated => EvalOutcome::Violated,
+            CondEval::Ambiguous => EvalOutcome::Ambiguous,
         },
     }
 }
 
-/// Evaluate `c` respecting carrier overflow policies (`None` = runtime overflow trap).
-/// Under `Implies(premise, post)`: if `premise` evaluates cleanly to `false`, the implication
-/// holds vacuously; if `premise` is `true` and `post` traps (`None`) or is `false`, `c` fails!
+/// Evaluate `c` respecting carrier overflow policies (`CondEval::Violated` = evaluated
+/// runtime overflow trap; `CondEval::Ambiguous` = unresolved / mixed comparison carrier,
+/// which never counts as a counterexample witness).
 fn eval_cond_in_domain(
     c: &Condition<usize>,
     xs: &[i64],
     domains: &[InputDomain],
-) -> Option<bool> {
+    result_domain: Option<&InputDomain>,
+) -> CondEval {
     match c {
-        Condition::Bool(b) => Some(*b),
-        Condition::Not(p) => eval_cond_in_domain(p, xs, domains).map(|v| !v),
-        Condition::And(a, b) => match eval_cond_in_domain(a, xs, domains) {
-            Some(false) => Some(false),
-            Some(true) => eval_cond_in_domain(b, xs, domains),
-            None => None,
+        Condition::Bool(b) => CondEval::Value(*b),
+        Condition::Not(p) => match eval_cond_in_domain(p, xs, domains, result_domain) {
+            CondEval::Value(v) => CondEval::Value(!v),
+            other => other,
         },
-        Condition::Or(a, b) => match eval_cond_in_domain(a, xs, domains) {
-            Some(true) => Some(true),
-            Some(false) => eval_cond_in_domain(b, xs, domains),
-            None => None,
+        Condition::And(a, b) => match eval_cond_in_domain(a, xs, domains, result_domain) {
+            CondEval::Value(false) => CondEval::Value(false),
+            CondEval::Value(true) => eval_cond_in_domain(b, xs, domains, result_domain),
+            other => other,
         },
-        Condition::Implies(a, b) => match eval_cond_in_domain(a, xs, domains) {
-            Some(false) => Some(true),
-            Some(true) => eval_cond_in_domain(b, xs, domains),
-            None => None,
+        Condition::Or(a, b) => match eval_cond_in_domain(a, xs, domains, result_domain) {
+            CondEval::Value(true) => CondEval::Value(true),
+            CondEval::Value(false) => eval_cond_in_domain(b, xs, domains, result_domain),
+            other => other,
+        },
+        Condition::Implies(a, b) => match eval_cond_in_domain(a, xs, domains, result_domain) {
+            CondEval::Value(false) => CondEval::Value(true),
+            CondEval::Value(true) => eval_cond_in_domain(b, xs, domains, result_domain),
+            other => other,
         },
         Condition::Compare(op, a, b) => {
-            let (carrier, cmin, cmax) = signed::common_carrier(domains, &[a, b])?;
-            let wraps_64 = carrier.overflow == Overflow::Wrap && carrier.bits == 64 && carrier.signed;
-            let (EvalOutcome::Value(va), EvalOutcome::Value(vb)) = (
-                eval_word_in_domain(a, xs, domains, cmin, cmax, wraps_64),
-                eval_word_in_domain(b, xs, domains, cmin, cmax, wraps_64),
-            ) else {
-                return None;
+            let Some((carrier, cmin, cmax)) = signed::common_carrier(domains, result_domain, &[a, b])
+            else {
+                return CondEval::Ambiguous;
             };
-            Some(match op {
+            let wraps_64 =
+                carrier.overflow == Overflow::Wrap && carrier.bits == 64 && carrier.signed;
+            let (va, vb) = match (
+                eval_word_in_domain(a, xs, domains, result_domain, cmin, cmax, wraps_64),
+                eval_word_in_domain(b, xs, domains, result_domain, cmin, cmax, wraps_64),
+            ) {
+                (EvalOutcome::Value(va), EvalOutcome::Value(vb)) => (va, vb),
+                (EvalOutcome::Violated, _) | (_, EvalOutcome::Violated) => {
+                    return CondEval::Violated
+                }
+                _ => return CondEval::Ambiguous,
+            };
+            CondEval::Value(match op {
                 Compare::Eq => va == vb,
                 Compare::Ne => va != vb,
                 Compare::Lt => va < vb,
@@ -1029,10 +1171,25 @@ fn collect_goal_literals(c: &Condition<usize>, out: &mut BTreeSet<i64>) {
 
 /// Search for a concrete assignment within each `InputDomain`'s carrier and enforced range
 /// that falsifies `goal` (or triggers an intermediate overflow violation on `Overflow::Violate`).
+/// Unresolved / mixed-carrier comparisons (`CondEval::Ambiguous`) never produce a witness.
 pub fn counterexample_for(domains: &[InputDomain], goal: &Condition<usize>) -> Option<Vec<i64>> {
+    counterexample_for_with_result(domains, None, goal)
+}
+
+fn counterexample_for_with_result(
+    domains: &[InputDomain],
+    result_domain: Option<&InputDomain>,
+    goal: &Condition<usize>,
+) -> Option<Vec<i64>> {
+    let falsifies = |xs: &[i64]| {
+        matches!(
+            eval_cond_in_domain(goal, xs, domains, result_domain),
+            CondEval::Value(false) | CondEval::Violated
+        )
+    };
     let n = domains.len();
     if n == 0 {
-        return (eval_cond_in_domain(goal, &[], domains) != Some(true)).then(Vec::new);
+        return falsifies(&[]).then(Vec::new);
     }
 
     let mut extra_lits = BTreeSet::new();
@@ -1117,8 +1274,6 @@ pub fn counterexample_for(domains: &[InputDomain], goal: &Condition<usize>) -> O
         per_slot.push(cands);
     }
 
-    let falsifies = |xs: &[i64]| eval_cond_in_domain(goal, xs, domains) != Some(true);
-
     let mut xs = defaults.clone();
     if falsifies(&xs) {
         return Some(xs);
@@ -1184,7 +1339,18 @@ pub fn prove_typed(
     goal: &Condition<usize>,
     cfg: Limits,
 ) -> Result<Proof, Failure> {
-    for dom in domains {
+    prove_typed_with_result(domains, None, goal, cfg)
+}
+
+/// Prove `goal` over resolved `domains` and optional `result_domain` (preserving
+/// the checked return carrier even when `domains` is empty).
+pub fn prove_typed_with_result(
+    domains: &[InputDomain],
+    result_domain: Option<InputDomain>,
+    goal: &Condition<usize>,
+    cfg: Limits,
+) -> Result<Proof, Failure> {
+    for dom in domains.iter().chain(&result_domain) {
         let (cmin, cmax) = dom.carrier_bounds().map_err(Failure::InvalidDomain)?;
         if let Some((lo, hi)) = dom.range {
             if lo >= hi || lo < cmin || hi - 1 > cmax {
@@ -1212,9 +1378,19 @@ pub fn prove_typed(
 
     let mut search = ProofSearch::new(true);
     let mut facts = Vec::new();
-    if let Some(root) = derive_goal(goal, true, domains, &mut facts, &cfg, 0, &mut search) {
+    if let Some(root) = derive_goal(
+        goal,
+        true,
+        domains,
+        result_domain.as_ref(),
+        &mut facts,
+        &cfg,
+        0,
+        &mut search,
+    ) {
         let proof = Proof {
             domains: domains.to_vec(),
+            result_domain,
             goal: goal.clone(),
             root,
         };
@@ -1222,7 +1398,7 @@ pub fn prove_typed(
         return Ok(proof);
     }
 
-    if let Some(witness) = counterexample_for(domains, goal) {
+    if let Some(witness) = counterexample_for_with_result(domains, result_domain.as_ref(), goal) {
         return Err(Failure::Counterexample(witness));
     }
 
@@ -1698,7 +1874,7 @@ pub fn prove_function_contract(
     spec: &Formula,
     cfg: Limits,
 ) -> Result<Proof, Failure> {
-    let (mut domains, _ret_dom) =
+    let (mut domains, ret_dom) =
         validate_function_meanings(meanings, fn_id, body).map_err(Failure::InvalidDomain)?;
     let term = resolve_function_term(meanings, fn_id, body)?;
     if body
@@ -1750,7 +1926,7 @@ pub fn prove_function_contract(
                 .ok_or_else(|| Failure::InvalidFormula(format!("unknown parameter `{x}`"))),
         })?;
     check_formula_domains(&domains, &goal)?;
-    prove_typed(&domains, &goal, cfg)
+    prove_typed_with_result(&domains, ret_dom, &goal, cfg)
 }
 
 /// Prove algebraic equivalence between two resolved functions in `Meanings`,
@@ -1787,7 +1963,7 @@ pub fn prove_function_equivalence(
     let lhs_term = resolve_function_term(meanings, lhs_id, lhs_body)?;
     let rhs_term = resolve_function_term(meanings, rhs_id, rhs_body)?;
     let goal = Condition::Compare(Compare::Eq, lhs_term.clone(), rhs_term.clone());
-    prove_typed(&lhs_params, &goal, cfg)
+    prove_typed_with_result(&lhs_params, lhs_ret, &goal, cfg)
 }
 
 #[cfg(test)]
@@ -2108,6 +2284,7 @@ mod tests {
         ));
         let forged_const_ring = Proof {
             domains: vec![i32_dom.clone()],
+            result_domain: None,
             goal: const_i32_trap.clone(),
             root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
                 atoms: vec![],
@@ -2117,6 +2294,7 @@ mod tests {
         assert!(replay(&forged_const_ring).is_err());
         let forged_mixed_const_ring = Proof {
             domains: vec![InputDomain::int_word(), i32_dom.clone()],
+            result_domain: None,
             goal: const_i32_trap,
             root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
                 atoms: vec![],
@@ -2124,6 +2302,28 @@ mod tests {
             }),
         };
         assert!(replay(&forged_mixed_const_ring).is_err());
+        // Ambiguous carrier on `1 == 1` (`[I32, Int]`) must NEVER produce a false counterexample!
+        let ambig_one_eq_one = cmp_c(Compare::Eq, Term::Lit(1), Term::Lit(1));
+        assert_eq!(
+            counterexample_for(&[i32_dom.clone(), InputDomain::int_word()], &ambig_one_eq_one),
+            None
+        );
+        assert!(matches!(
+            prove_typed(
+                &[i32_dom.clone(), InputDomain::int_word()],
+                &ambig_one_eq_one,
+                Limits::default()
+            ),
+            Err(Failure::Unresolved { .. })
+        ));
+        assert!(matches!(
+            prove_typed(
+                &[i32_dom.clone(), InputDomain::int_word()],
+                &cmp_c(Compare::Eq, Term::Arg(0), Term::Arg(1)),
+                Limits::default()
+            ),
+            Err(Failure::Unresolved { .. })
+        ));
         // Non-overflowing constant-only `I32` equality still proves via `SignedFits`:
         let const_i32_ok = cmp_c(
             Compare::Eq,
@@ -2145,6 +2345,7 @@ mod tests {
         for bad_wd in [None, Some(Box::new(WellDefined::Total))] {
             let forged_either = Proof {
                 domains: vec![i32_dom.clone()],
+                result_domain: None,
                 goal: trap_or_true.clone(),
                 root: Derivation::Either {
                     left: false,
@@ -2242,6 +2443,7 @@ mod tests {
                 }
                 let bad_cyclic = Proof {
                     domains: ints(2),
+                    result_domain: None,
                     goal: cmp_c(Compare::Le, Term::Arg(0), Term::Arg(0)),
                     root: Derivation::Signed(Box::new(cyclic)),
                 };
@@ -2253,6 +2455,7 @@ mod tests {
         // Tamper 3: forge a `TypeRangeLower` fact on an unrefined `Int` domain!
         let forged_range = Proof {
             domains: ints(1),
+            result_domain: None,
             goal: cmp_c(Compare::Ge, Term::Arg(0), Term::Lit(0)),
             root: Derivation::Signed(Box::new(hale_model::proof::algebra::SignedProof {
                 nodes: vec![SignedNode::Input(0), SignedNode::Literal(0)],
@@ -2381,6 +2584,8 @@ mod tests {
             @export fn settle_usd(x: Money) -> Dollars { return Dollars(x) or half_even; }
             @export fn cancel_i32(x: I32, y: I32) -> I32 { return (x + y) - y; }
             @export fn first_i32(x: I32, y: I32) -> I32 { return x; }
+            @export fn nullary_one_i32() -> I32 { return 1; }
+            @export fn nullary_overflow_i32() -> I32 { return (1 + 2147483647) - 2147483647; }
 
             fn clamp_eff(rebate: Int, cap: Int) -> Int {
                 if rebate < 0 {
@@ -2651,6 +2856,59 @@ mod tests {
         )
         .expect("bounded I32 cancellation without trap");
         assert!(replay(&bounded_i32).is_ok());
+
+        // 6b. Nullary checked `I32` functions retain their return carrier across both contract and equivalence,
+        //     and ambiguous `[I32, Int]` universal quantification never fabricates a false counterexample!
+        let (n1_id, n1_b) = fn_of("nullary_one_i32");
+        let (no_id, no_b) = fn_of("nullary_overflow_i32");
+        assert_eq!(
+            match prove_function_contract(
+                meanings,
+                n1_id,
+                n1_b,
+                &parse_formula("((result + 2147483647) - 2147483647) == result"),
+                Limits::default(),
+            ) {
+                Err(Failure::Counterexample(ce)) => ce,
+                other => panic!("expected empty counterexample on nullary I32 overflow, got {other:?}"),
+            },
+            Vec::<i64>::new()
+        );
+        assert!(matches!(
+            prove_function_equivalence(meanings, no_id, no_b, n1_id, n1_b, Limits::default()),
+            Err(Failure::Counterexample(ce)) if ce.is_empty()
+        ));
+        let nullary_i32_ok = prove_function_contract(
+            meanings,
+            n1_id,
+            n1_b,
+            &parse_formula("((result + 10) - 10) == result"),
+            Limits::default(),
+        )
+        .expect("non-overflowing nullary I32 equality");
+        assert!(nullary_i32_ok.domains.is_empty() && nullary_i32_ok.result_domain.is_some());
+        assert!(replay(&nullary_i32_ok).is_ok());
+        assert!(emit_lean_statement_and_proof(&nullary_i32_ok).is_err());
+        let forged_nullary_ring = Proof {
+            domains: vec![],
+            result_domain: nullary_i32_ok.result_domain.clone(),
+            goal: nullary_i32_ok.goal.clone(),
+            root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
+                atoms: vec![],
+                factors: vec![],
+            }),
+        };
+        assert!(replay(&forged_nullary_ring).is_err());
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                fi32_id,
+                fi32_b,
+                &parse_formula("forall(k, 1 == 1)"),
+                Limits::default()
+            ),
+            Err(Failure::Unresolved { .. })
+        ));
 
         // 7. Piecewise guarded rebate (`if` + nested `choose`), 2D energy (`dx^2 + dy^2`), and bounded `for` loop (`repeat_add`)!
         let (reb_id, reb_b) = fn_of("piecewise_rebate");
