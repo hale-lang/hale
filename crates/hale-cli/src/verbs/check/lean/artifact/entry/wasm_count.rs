@@ -97,6 +97,9 @@ pub(super) fn emit(
     text.push_str(include_str!(
         "../../../../../../../../lean/Verification/WasmCount.lean"
     ));
+    text.push_str(include_str!(
+        "../../../../../../../../lean/Verification/WasmCountProof.lean"
+    ));
     text.push_str("\nsection\nopen HaleWasm HaleWasm.Count\n");
     for law in laws {
         let n = law.ordinal;
@@ -139,9 +142,6 @@ pub(super) fn emit(
                 let base = format!("measure_{n}_0");
                 let procedure = format!("{base}_f{f}");
                 let expected = format!("{base}_f{}", reference.index());
-                let proof =
-                    include_str!("../../../../../../../../lean/Verification/WasmCountProof.lean")
-                        .replace("DENOMINATOR", &d.to_string());
                 let member = format!("c_{n}.2{}.1", ".2".repeat(i));
                 meta["conversion"] = json!({"denominator":d,"rounding":"half_even","reference":reference.index(),
                     "source":format!("{base}_in"),"target":format!("{base}_out")});
@@ -151,7 +151,14 @@ pub(super) fn emit(
 set_option cbv.maxSteps 900000 in
 theorem {label}_count (x : W) : Count.execute {code} [x] = some ({procedure} x) := by
   unfold {procedure}
-{proof}
+  conv => lhs; arg 1; cbv
+  simp [Count.execute,evaluate,Binding.eval,guard,Expr.eval,Cmp.select,List.getD,Count.absWord,
+    BitVec.and_assoc, -BitVec.toInt_sub]
+  apply Count.corrected
+  · decide
+  · simp only [HaleIR.Quantity.divisor, BitVec.ofNat_eq_ofNat]
+    grind
+
 theorem {label}_bytes (x : W) :
     Count.execute {code} [x] = some ({expected} x) ∧
     HaleIR.Quantity.Defined {d} x ∧
