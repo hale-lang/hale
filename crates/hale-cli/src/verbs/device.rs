@@ -34,6 +34,9 @@ impl Dispatch {
                 "layout","private_output","separate_input_allocations"],
             "recovery_requires":[FITS,"observed_failure","writes_only_output_words",
                 "layout","private_output","separate_input_allocations"],
+            "repeat_frame_requires":[FITS,"same_ports","writes_only_output_words_at_every_reachable_heap"],
+            "repeat_inputs_requires":[FITS,"same_ports","writes_only_output_words_at_every_reachable_heap",
+                "layout","private_output","separate_input_allocations"],
             "backend_requires":["handle_mapping","host_return_and_heap_correspondence"]
         })
     }

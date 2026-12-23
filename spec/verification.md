@@ -2643,6 +2643,14 @@ and resulting heap. It preserves separate conclusions.
   input preservation and ownership. On failure the same premises
   recover the original local error bounds even after a partial write.
   No accuracy contract for the failed computation is needed.
+- The `repeated` field covers any finite sequence of actual dispatch
+  executions with the same scalar inputs, handle and buffer bases.
+  Success and failure can alternate. The frame contract must hold at
+  every reachable heap. This preserves the bytes outside the written
+  words throughout the sequence. Under the placement premises each
+  call still reads the original input words, so subsequent comparisons
+  use the initial reference. Each successful device result still needs
+  its own error contract.
 
 Ingestion checks the immediate trajectory and execution dependencies
 and compares the dispatch, ordered reads, extents and success status to

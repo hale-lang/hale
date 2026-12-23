@@ -32,6 +32,10 @@ fn dispatch_carries_the_actual_rounded_words_and_failure_path() {
     assert_eq!(d["handle"], 3);
     assert_eq!(d["reads"], json!([[0, 0], [1, 0], [1, 1]]));
     assert_eq!(d["success_status"], 0);
+    assert_eq!(
+        d["repeat_inputs_requires"][2],
+        "writes_only_output_words_at_every_reachable_heap"
+    );
     assert_eq!(d["trajectory"], format!("trajectory_{id}"));
     assert_eq!(d["calls"], format!("buffer_calls_{id}"));
     assert_eq!(d["success_requires"][2], "signed_error_per_observed_word");
@@ -97,7 +101,11 @@ fn dispatch_carries_the_actual_rounded_words_and_failure_path() {
             json!([[0, 0], [1, 1], [1, 0]]);
         let mut missing = m.clone();
         missing["external_transfers"][0]["dispatches"][0]["recovery_requires"] = json!([]);
+        let mut once = m.clone();
+        once["external_transfers"][0]["dispatches"][0]["repeat_inputs_requires"] =
+            d["preservation_requires"].clone();
         for (name, draft, reason) in [
+            ("once", once, "invalid dispatch record"),
             ("changed", changed, "confirm component coverage"),
             ("swapped", swapped, "confirm component coverage"),
             ("missing", missing, "invalid dispatch record"),

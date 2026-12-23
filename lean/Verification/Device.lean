@@ -31,6 +31,23 @@ def Dispatch.run (d : Dispatch) (r : Source.Routine s) (host : Host) (v : View)
     (m : HaleMemory.Bytes) (out : Option (W × Memory)) : Prop :=
   ∃ status post, d.called host v m status post ∧ d.resume r v status post = out
 
+/-- Prefixes of actual executions with the same scalar ports and bases.
+No framing or success restriction is part of reachability. -/
+inductive Dispatch.Reaches (d : Dispatch) (r : Source.Routine s) (host : Host)
+    (v : View) (m : HaleMemory.Bytes) : HaleMemory.Bytes → Prop where
+  | start : Reaches d r host v m m
+  | step {before after : HaleMemory.Bytes} {status : W} :
+      Reaches d r host v m before →
+      d.run r host v before (some (status, memory after)) →
+      Reaches d r host v m after
+
+theorem Program.writes_trans {p : Program s} {v : HaleIR.Buffer.View} {m x y : Memory}
+    (first : p.writes v m x) (second : p.writes v x y) : p.writes v m y := by
+  intro q changed
+  by_cases eq : x q = m q
+  · exact second q (fun e => changed (e.trans eq))
+  · exact first q eq
+
 def Dispatch.result (d : Dispatch) (p : Program s) (v : View) (status : W)
     (post : HaleMemory.Bytes) : HaleMemory.Bytes :=
   if status = d.success then post else p.update v post
@@ -77,6 +94,13 @@ structure Dispatched (l : Lower) (model : Model) (d : Dispatch)
       ∀ a ∈ p.stores, ∀ P c heap loans i, a.Placement (view v) P c heap loans i →
         Live c (v.allocation p.port).arena ∧ i = (v.allocation p.port).arena.inst ∧
         Preserved a.inputShape (view v) (memory m) (memory after)
+  repeated : ∀ host v m, Fits s v →
+    (∀ atHeap, d.Reaches r host v m atHeap → d.framed p host v atHeap) →
+    ∀ after, d.Reaches r host v m after →
+      p.writes (view v) (memory m) (memory after) ∧
+      ∀ a ∈ p.stores, ∀ P c heap loans i, a.Placement (view v) P c heap loans i →
+        Preserved a.inputShape (view v) (memory m) (memory after) ∧
+        inputs s (view v) (memory after) = inputs s (view v) (memory m)
   device : ∀ host v m extra, Fits s v → d.accurate p reports host v m extra →
     ∀ post, d.called host v m d.success post → ∀ t ∈ reports,
       let x : W := eval (inputs s (view v) (memory m)) t.reference
@@ -102,7 +126,26 @@ theorem dispatched {l : Lower} {model : Model} {d : Dispatch} {p : Program s}
     (invoke : Selected l model d.owner d.external)
     (retry : Selected l model d.owner d.fallback) :
     Dispatched l model d r p expanded reports complete := by
-  refine ⟨source, handle, ordered, distinct, ⟨invoke, retry, fallback.selected⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have done : ∀ v, Fits s v → ∀ status post, d.resume r v status post =
+      some (status, memory (d.result p v status post)) := by
+    intro v fits status post
+    unfold Dispatch.resume Dispatch.result
+    split
+    · rfl
+    · rw [source.execution.bytes v post fits]
+      rfl
+  have allowed : ∀ host v m, Fits s v → d.framed p host v m →
+      ∀ status post, d.called host v m status post →
+        p.writes (view v) (memory m) (memory (d.result p v status post)) := by
+    intro host v m fits contract status post call
+    have first := contract status post call
+    unfold Dispatch.result
+    split
+    · exact first
+    have second := source.transfer.source.footprint _ (codec v) (memory post)
+    rw [source.transfer.projection.after v post fits] at second
+    exact Program.writes_trans first second
+  refine ⟨source, handle, ordered, distinct, ⟨invoke, retry, fallback.selected⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro other ok
     have edge : ∀ a b, Selected l model a b → CallStep other a b := by
       intro a b hit
@@ -114,27 +157,9 @@ theorem dispatched {l : Lower} {model : Model} {d : Dispatch} {p : Program s}
     obtain ⟨n, width, lt⟩ := inRange source.transfer.source.shape.1 hit
     exact ⟨n, width, lt, fun _ m fits => read m fits width lt⟩
   · intro host v m out fits
-    have done : ∀ status post, d.resume r v status post =
-        some (status, memory (d.result p v status post)) := by
-      intro status post
-      unfold Dispatch.resume Dispatch.result
-      split
-      · rfl
-      · rw [source.execution.bytes v post fits]
-        rfl
-    simp only [Dispatch.run, done]
+    simp only [Dispatch.run, done v fits]
   · intro host v m fits contract status post call
-    have writes : p.writes (view v) (memory m) (memory (d.result p v status post)) := by
-      have first := contract status post call
-      unfold Dispatch.result
-      split
-      · exact first
-      have second := source.transfer.source.footprint _ (codec v) (memory post)
-      rw [source.transfer.projection.after v post fits] at second
-      intro x changed
-      by_cases eq : memory post x = memory m x
-      · exact second x (fun e => changed (e.trans eq))
-      · exact first x eq
+    have writes := allowed _ _ _ fits contract _ _ call
     refine ⟨writes, ?_⟩
     intro a member P c heap loans i place
     have bound := source.transfer.source.externalFrame _ _ _ writes a member P c heap loans i place
@@ -142,6 +167,24 @@ theorem dispatched {l : Lower} {model : Model} {d : Dispatch} {p : Program s}
     obtain ⟨live, owner, _, _⟩ :=
       source.transfer.source.preserved _ (codec v) (memory m) a member P c heap loans i place
     exact ⟨live, owner, layout.keeps bound⟩
+  · intro host v m fits contract after reached
+    have confined : p.writes (view v) (memory m) (memory after) := by
+      induction reached with
+      | start =>
+        intro _ changed
+        exact False.elim (changed rfl)
+      | @step before after status prior ran ih =>
+        obtain ⟨reply, post, call, ran⟩ := ran
+        rw [done v fits] at ran
+        have same := congrArg Prod.snd (Option.some.inj ran)
+        change memory (d.result p v reply post) = memory after at same
+        rw [← same]
+        exact Program.writes_trans ih (allowed _ _ _ fits (contract before prior) _ _ call)
+    refine ⟨confined, ?_⟩
+    intro a member P c heap loans i place
+    have bound := source.transfer.source.externalFrame _ _ _ confined a member P c heap loans i place
+    have kept := (a.input_layout place.1).keeps bound
+    exact ⟨kept, kept.agree (source.transfer.source.stores a member).reads⟩
   · intro host v m extra fits contract post call t hit
     have valid := source.transfer.device v m ⟨none, post⟩ extra fits (contract post call) t hit
     simp only [Dispatch.result, ite_true]
