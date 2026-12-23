@@ -279,6 +279,37 @@ Removing that obstacle can expose others. Only translated claims enter
 Use `hale verify` with `--check-lean` for a kernel check of the emitted
 proofs.
 
+### Verifying a closed, unfolded tower
+
+For a large single-theorem audit, run these commands where the pinned
+HaleCore Lean toolchain is installed. Use the original root and the
+directory containing `main.hl` and `declarations.jsonl`.
+
+```sh
+hale ingest-lean --verify-architecture app My.theorem -o certificate
+hale ingest-lean --check-architecture certificate app My.theorem
+python3 scripts/check-lean-tower.py app My.theorem certificate
+```
+
+The first command checks the exact canonical source one top-level
+item at a time and writes a source-only Lean package. Its data
+includes all statement and proof calls, even across theory boundaries
+and within cycles. The second rebuilds the inputs, compares their
+digests and checks the proofs in a fresh directory. Neither command
+runs sources from the supplied package. The Python 3.10+ command
+independently reconstructs both the Hale text and the packed graph.
+It checks correspondence only. Use the Lean check as well.
+
+`MANIFEST.json` records every claim, its execution theorem when
+applicable, and the derivation. An effect anywhere in this reachable
+graph would violate a headline prohibition. The verifier therefore
+refuses flagged graphs. It also refuses folded graphs with changed
+topology, missing rows, unreachable extras and hand-edited source.
+General Hale applications and negative audit findings still use
+`hale verify`. These proofs cover architecture relative to the supplied
+dump. They cannot establish a mathematical theorem or authenticate
+that dump.
+
 ## Understanding an open proof
 
 ```sh
