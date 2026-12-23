@@ -233,7 +233,7 @@ def Heap.meaning (h : Heap) (p : Pointer) (self : Nat) (scope : List Cell) (a : 
     compare two followed values as whole words. -/
 def update (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell) :
     Tree → Heap → Option (List (Cell × Val))
-  | .ret, h => some (scope.map fun c => (c, h.read c))
+  | .ret _, h => some (scope.map fun c => (c, h.read c))
   | .halt, _ => none
   | .stuck _, _ => none
   | .branch c yes no, h =>
@@ -555,7 +555,7 @@ theorem update_returns (p : Pointer) (self : Nat) (calls : List Int) (scope : Li
       update p self calls scope t h = some out → (t.run sp e site w).2 = .ret := by
   intro t
   induction t with
-  | ret => intros; rfl
+  | ret _ => intros; rfl
   | halt => intro h out site w hu; simp [update] at hu
   | stuck pc => intro h out site w hu; simp [update] at hu
   | branch c yes no ihy ihn =>
@@ -604,7 +604,7 @@ theorem update_sound (p : Pointer) (self : Nat) (calls : List Int) (scope : List
   induction t with
   | halt => intro h out m w hu; simp [update] at hu
   | stuck pc => intro h out m w hu; simp [update] at hu
-  | ret =>
+  | ret _ =>
     intro h out m w hu tr m' rep c hin
     simp only [update, Option.some.injEq] at hu
     subst hu

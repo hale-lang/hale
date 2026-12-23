@@ -92,6 +92,9 @@ fn wasm_setter_is_followed_not_matched() {
         .unwrap();
     assert_eq!(method["runtime"]["evidence"], "instruction-semantics");
 
+    assert_eq!(method["runtime"]["execution"], "arenaSlot_runs");
+    check_examples(&dir, "wasm-setter");
+
     // `i32.store8` writes one byte of the caller arena.
     let mut narrow = original.clone();
     for &(at, _) in &bodies {

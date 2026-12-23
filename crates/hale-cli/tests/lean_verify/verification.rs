@@ -14,6 +14,8 @@ mod identity_session;
 mod quantity;
 #[path = "verification/record.rs"]
 mod record;
+#[path = "verification/scratch.rs"]
+mod scratch_entries;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/wasm_session.rs"]
@@ -24,6 +26,8 @@ mod setter;
 mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_shift.rs"]
+mod wasm_shift;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
 use super::{lake, repo, run, scratch};
@@ -31,6 +35,14 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+/// Whether this host's native target reads an entry that works in a
+/// scratch subregion. The others leave a claim over one to its model
+/// theorem.
+const READS_SCRATCH: bool = cfg!(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+));
 
 fn fixture(which: &str, tag: &str) -> PathBuf {
     let dir = scratch(tag);
@@ -1834,9 +1846,10 @@ fn scoreboard(wasm: bool) {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    // A native target leaves `triple`, which uses a scratch subregion, to
-    // its model theorem. The other claims and the command are still bound.
-    let open: Vec<u64> = if wasm { vec![] } else { vec![2] };
+    // `triple` uses a scratch subregion. A native target with no reader
+    // for one leaves its claim to the model theorem. The other claims and
+    // the command are still bound.
+    let open: Vec<u64> = if wasm || READS_SCRATCH { vec![] } else { vec![2] };
     assert_eq!(a["bindings"].as_array().unwrap().len(), 4 - open.len());
     assert_eq!(a["coverage"]["whole_program"], false);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!(open));
@@ -1856,7 +1869,7 @@ fn scoreboard(wasm: bool) {
         entries
             .iter()
             .any(|e| e["symbol"] == "triple" && e["regions"]["theorem"].is_string()),
-        wasm
+        wasm || READS_SCRATCH
     );
     let methods: Vec<_> = entries
         .iter()
@@ -1866,9 +1879,9 @@ fn scoreboard(wasm: bool) {
     for method in &methods {
         assert_eq!(method["runtime"]["symbol"], "lotus_set_caller_arena");
         assert_eq!(method["runtime"]["evidence"], "instruction-semantics");
-        // Only System V has a theorem over every state of the setter.
+        // Both System V and Wasm prove the setter on every state.
         let sysv = !wasm && cfg!(all(target_os = "linux", target_arch = "x86_64"));
-        assert_eq!(method["runtime"]["execution"].is_string(), sysv);
+        assert_eq!(method["runtime"]["execution"].is_string(), wasm || sysv);
         assert!(method["dispatch"].is_string());
     }
     if check.is_empty() {
@@ -2058,9 +2071,9 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .iter()
         .map(|b| b["ordinal"].as_u64().unwrap() as usize)
         .collect::<std::collections::BTreeSet<_>>();
-    // Native delivery leaves the two claims over `accumulate`, which
-    // uses a scratch subregion, to their model theorems.
-    let open: Vec<usize> = if !wasm && source == "delivery.hl" {
+    // `accumulate` in delivery uses a scratch subregion. A native target
+    // with no reader for one leaves its two claims to their model theorems.
+    let open: Vec<usize> = if !wasm && !READS_SCRATCH && source == "delivery.hl" {
         vec![2, 7]
     } else {
         vec![]
@@ -2301,7 +2314,8 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         serde_json::json!([3, 2, 2, 1, 1, 0])
     );
     assert_eq!(m["saturation"]["strengthened"][0]["ordinal"], 0);
-    // On Wasm the subregion function has a linked entry of its own.
+    // Where it is read, the subregion function has a linked entry of
+    // its own.
     let fold = a["entries"]
         .as_array()
         .unwrap()
@@ -2309,7 +2323,7 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .find(|e| e["symbol"] == "accumulate");
     assert_eq!(
         fold.is_some_and(|e| e["regions"]["theorem"].is_string()),
-        wasm
+        wasm || READS_SCRATCH
     );
     if check.is_empty() || !wasm {
         return;
