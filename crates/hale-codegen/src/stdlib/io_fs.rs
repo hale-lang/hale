@@ -71,8 +71,10 @@ pub(crate) trait IoFsStdlib<'ctx> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError>;
-    fn lower_std_io_fs_file_exists(
+    fn lower_std_io_fs_predicate(
         &mut self,
+        name: &str,
+        runtime: &str,
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
@@ -705,27 +707,9 @@ impl<'ctx, 'p> IoFsStdlib<'ctx> for Cx<'ctx, 'p> {
             )));
         }
         let path_val = self.unpack_view_if_needed(path_val, &path_ty)?;
-        let exists_fn = self
-            .module
-            .get_function("lotus_fs_file_exists")
-            .expect("lotus_fs_file_exists declared");
-        let exists = self
-            .builder
-            .build_call(exists_fn, &[path_val.into()], "ldc.exists")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
-            .try_as_basic_value()
-            .left()
-            .expect("returns i32")
-            .into_int_value();
-        let is_err = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::EQ,
-                exists,
-                self.context.i32_type().const_zero(),
-                "ldc.missing",
-            )
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        // The runtime answers -1, errno set, when the directory cannot be
+        // read: missing, not a directory, unreadable. A pre-check that the
+        // path exists let a regular file through as an empty directory.
         let count_fn = self
             .module
             .get_function("lotus_fs_list_dir_count")
@@ -737,6 +721,15 @@ impl<'ctx, 'p> IoFsStdlib<'ctx> for Cx<'ctx, 'p> {
             .try_as_basic_value()
             .left()
             .expect("returns i64");
+        let is_err = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::SLT,
+                count.into_int_value(),
+                self.context.i64_type().const_zero(),
+                "ldc.is_err",
+            )
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
         self.complete_io_fallible_call(
             is_err,
             path_val,
@@ -790,7 +783,8 @@ impl<'ctx, 'p> IoFsStdlib<'ctx> for Cx<'ctx, 'p> {
             .left()
             .expect("returns ptr")
             .into_pointer_value();
-        // NULL pointer => error (OOB or path issue).
+        // NULL pointer => error: the directory cannot be read. An index
+        // past the last entry answers "".
         let is_err = self
             .builder
             .build_int_compare(
@@ -814,54 +808,53 @@ impl<'ctx, 'p> IoFsStdlib<'ctx> for Cx<'ctx, 'p> {
         )
     }
 
-    /// Lower `std::io::fs::file_exists(path: String) -> Bool`.
-    /// Returns true if the path exists, false otherwise.
-    fn lower_std_io_fs_file_exists(
+    /// Lower `std::io::fs::file_exists(path)`, `is_dir(path)` and
+    /// `is_file(path)` `-> Bool` through the runtime's
+    /// `runtime(path) -> i32` (0 or 1).
+    fn lower_std_io_fs_predicate(
         &mut self,
+        name: &str,
+        runtime: &str,
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
         if args.len() != 1 {
             return Err(CodegenError::Unsupported(format!(
-                "std::io::fs::file_exists takes 1 arg (path), got {}",
+                "std::io::fs::{} takes 1 arg (path), got {}",
+                name,
                 args.len()
             )));
         }
         let (path_val, path_ty) = self.lower_expr(&args[0], scope)?;
         if !matches!(path_ty, CodegenTy::String | CodegenTy::StringView) {
             return Err(CodegenError::Unsupported(format!(
-                "std::io::fs::file_exists: path must be String, got {}",
-                path_ty
+                "std::io::fs::{}: path must be String, got {}",
+                name, path_ty
             )));
         }
         let path_val = self.unpack_view_if_needed(path_val, &path_ty)?;
-        let i32_t = self.context.i32_type();
-        let i1_t = self.context.bool_type();
         let f = self
             .module
-            .get_function("lotus_fs_file_exists")
-            .expect("lotus_fs_file_exists declared");
-        let call = self
+            .get_function(runtime)
+            .unwrap_or_else(|| panic!("{} declared", runtime));
+        let ret = self
             .builder
-            .build_call(f, &[path_val.into()], "fs.exists.ret")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        let ret_i32 = call
+            .build_call(f, &[path_val.into()], "fs.pred.ret")
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
             .try_as_basic_value()
             .left()
             .expect("returns i32")
             .into_int_value();
-        // Truncate i32 0/1 to i1 for Hale Bool.
-        let ret_bool = self
+        let b = self
             .builder
             .build_int_compare(
                 inkwell::IntPredicate::NE,
-                ret_i32,
-                i32_t.const_zero(),
-                "exists.bool",
+                ret,
+                self.context.i32_type().const_zero(),
+                "fs.pred.bool",
             )
             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        let _ = i1_t; // silence unused warning if any
-        Ok((ret_bool.into(), CodegenTy::Bool))
+        Ok((b.into(), CodegenTy::Bool))
     }
 
     /// Lower `std::io::fs::extension(path: String) -> String`.

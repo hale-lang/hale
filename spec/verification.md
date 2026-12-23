@@ -3288,7 +3288,9 @@ Lean version and revision, kind, safety, universe parameters, root status,
 type and definition value when present. Its postorder expression graph
 retains applications, binder names, kinds and domains, de Bruijn indices,
 lets, projections, universe levels, literals and structured name components.
-Metadata annotations and theorem proofs are omitted. The extractor also
+Newer kernel byte-array literals retain the constructor and escaped
+bytes in `literal.repr` and have no word interpretation. Metadata
+annotations and theorem proofs are omitted. The extractor also
 follows up to 512 safe monomorphic word helper definitions across imported
 modules. Other dependencies remain named references.
 
@@ -3301,6 +3303,20 @@ translator checks the generated source again through the ordinary
 frontend, matching function parameters and terms, claim subjects,
 binders and formulas. It never asks the proof search to accept a claim
 on the strength of a source theorem.
+
+Build the sealed ownership graph described below from translated
+declarations only. Its dependencies are named references in the
+extracted types and values between these declarations. No theorem
+proof edges are available in this mode. The original free exports
+remain the word bodies. Each owning locus exposes a typed method
+that calls its export with the original parameters in order. For
+a claim the method evaluates the pointwise Boolean predicate and
+the owning `TheoryLaw_N` constitution retains the quantified law.
+Reparse and check the call and argument order, or the pointwise
+formula with implication expressed as disjunction with the negated
+premise. Only the claim is submitted for universal proof. Adopt a
+separate `ProofLaw` for sealing and layering. An empty translation
+has no synthetic theory or structural claim.
 
 * Each `Int64`, `UInt64` or `BitVec 64` value uses the same 64 bits in
   Hale `Int`. Supported word operations include literals through 64 bits,
@@ -3336,12 +3352,79 @@ name. Parameter `pN` is local to that declaration and zero-based position.
 The mapping is stable when roots move or unrelated declarations are added.
 Names that cannot be rendered unambiguously remain unsupported.
 
+Each translated row adds `locus`, `layer` and `method`. Claims also
+identify their `constitution`. As in the audit, `loci` lists owners and
+their members, using translated symbols. Unsupported rows identify
+`failure_stage` as `lowering` or `correspondence`. A translated claim's
+`independent_proof` records the ordinary model judge's ordinal and verdict.
+When the frontend supplies a structured proof diagnostic it is copied
+unchanged under `diagnostic`, joined by ordinal. Without one, an
+`uncertified` verdict does not identify a search limit or unsupported
+reasoning. A `violated` verdict is a counterexample. A model verdict
+alone does not certify a Lean proof package.
+
 `hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]`
 regenerates the selection in a fresh directory, runs the same checks and
 compares all six files byte for byte. It does not execute supplied replay
 files. Run this in the original trusted project. A successful check
-preserves the unsupported rows and says nothing about whether Hale's
-ordinary verifier can establish the emitted claims.
+preserves unsupported rows and reproduces the recorded verdicts. Open
+claims do not fail correspondence. Regenerate a directory from an older
+emitter before comparing the new source layout and report.
+
+### Scoped kernel data
+
+`hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o DIR`
+selects exactly those declarations in a trusted, compiled Lake project.
+This projection is independent of the word fragment and of proof search.
+It emits `Expressions.lean`, `expressions.jsonl`, `main.hl` and
+`coverage.json`. The corresponding `--check-kernel DIR --module MODULE
+ROOT [ROOT ...]` regenerates all four files in a fresh directory.
+Neither path runs source from a supplied replay directory.
+
+The raw schema 1 expression DAG above is the syntax prefix of each
+row. In this mode it also contains the right hand sides of recursor
+rules in constructor order. Rule roots, field counts, inductive families,
+mutual blocks and recursor arities preserve the compiled form of
+recursion. A reference to a recursive declaration remains a constant.
+The extractor does not unroll it, reconstruct surface recursion, or
+read a theorem's proof body as a definition.
+
+A context is empty (zero) or a link to a preceding context and a
+binder. Only the body of a lambda, dependent function or let extends
+the context. Each distinct pair of syntax and context has one
+postorder occurrence. Its child edges follow the constructor's slots,
+and its type is another syntax index in that context. Inferred types
+may add nodes beyond `syntax_nodes`. They do not themselves require
+further occurrences. Lean instantiates the locals, infers the type,
+checks application domains and the result of substituting the actual
+argument in the dependent codomain, then abstracts the locals back
+to indices. `proof_binder` identifies a propositional domain, retaining
+its position even when later binders name data. Proof arguments and
+instance arguments occupy their original slots. An annotation failure
+keeps the raw graph and records a reason without partial typing evidence.
+
+Under the recursive design's H1, H2 and I4, one method on a sealed
+theory returns the finite data of one declaration. The types
+`ExprId`, `ContextId` and `UseId` use distinct integer indices. They
+index rows and impose no machine representation on mathematical
+values. Constructor-specific records carry positional links.
+Attribute strings carry JSON for the other labels, including structured
+names, universe expressions and literal payloads. Shared syntax has a
+single slot per declaration. Links to selected declarations join by
+structured name (H12). The module ownership graph condenses direct
+syntax references using the same tower as the dependency audit.
+References from inferred annotations are marked separately.
+Unselected names stay explicit at the selection horizon (H11, I8).
+Neither a constant reference nor a proof argument creates an event
+or an executable call edge.
+
+The compiler checks postorder, closed roots, scope, reachability and
+the correspondence between syntax children and contextual children.
+It then loads the generated application, reads each returned record
+back from the ordinary frontend at the declared owner, and requires
+exact equality with the extracted row. This checks structural
+correspondence relative to the extractor. No claim of mathematical
+validity, executability or absence of axioms follows from the graph.
 
 ### Auditing Lean proof dependencies
 
