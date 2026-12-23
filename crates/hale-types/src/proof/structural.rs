@@ -314,6 +314,12 @@ fn visit(
     Ok(())
 }
 
+#[derive(Default)]
+pub(super) struct Reuse<'a> {
+    hints: std::cell::OnceCell<Vec<(usize, usize)>>,
+    plan: std::cell::OnceCell<Option<closure::Plan<'a>>>,
+}
+
 // A declaration can suggest a useful intermediate equality without
 // having a verdict yet. Resolve both sides in this model and reprove
 // any selected pair independently, even for forward references.
@@ -321,8 +327,11 @@ fn hints(
     model: &ApplicationModel,
     table: &hale_model::ClaimIrTable,
     ir: &Program,
+    canonical: bool,
 ) -> Vec<(usize, usize)> {
+    const MAX_PAIRS: usize = 32;
     let mut pairs = vec![];
+    let mut selected = BTreeSet::new();
     for row in &table.rows {
         let hale_model::ClaimIr::Proof(goal) = &row.law else {
             continue;
@@ -356,25 +365,33 @@ fn hints(
             let Some(&entry) = ir.symbols.get(&decl.name) else {
                 continue;
             };
-            if !pairs.contains(&(entry, reference)) {
-                pairs.push((entry, reference));
-                if pairs.len() >= 32 {
+            let pair = (entry, reference);
+            if canonical {
+                // The closure frontier depends on model identities, including
+                // at the selection limit. Claim ordering must not break ties.
+                selected.insert(pair);
+                if selected.len() > MAX_PAIRS {
+                    selected.pop_last();
+                }
+            } else if !pairs.contains(&pair) {
+                // Keep the original rewrite path's ordered hints unchanged.
+                pairs.push(pair);
+                if pairs.len() >= MAX_PAIRS {
                     return pairs;
                 }
             }
         }
     }
-    pairs
+    if canonical { selected.into_iter().collect() } else { pairs }
 }
 
 pub(super) fn try_refinement<'a>(
-    search: bool,
-    table: &hale_model::ClaimIrTable,
-    model: &'a ApplicationModel,
+    batch: &super::Evaluation<'a, '_>,
     group: GroupId,
     reference: FunctionId,
     members: &[EntityRef],
 ) -> Option<Result<Evidence<'a>, Refusal>> {
+    let (model, table) = (batch.model, batch.table);
     let ir = &model.analyses.proof_bodies.structural;
     let key = |id: FunctionId| {
         ir.symbols
@@ -419,9 +436,17 @@ pub(super) fn try_refinement<'a>(
             visit(ir, f, &mut proof.order, &mut active)?;
             let lemma = reduce::discover(ir, f, spec, &mut proof.order)
                 .or_else(|why| {
-                    let rows = hints(model, table, ir);
-                    reduce::rewrite::search(ir, f, spec, &mut proof.order, &rows)
-                        .or_else(|| if search { closure::discover(ir, f, spec, &mut proof.order, &rows) } else { None })
+                    let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
+                    reduce::rewrite::search(ir, f, spec, &mut proof.order, rows)
+                        .or_else(|| {
+                            if !batch.search {
+                                return None;
+                            }
+                            let plan = batch.reuse.plan.get_or_init(|| {
+                                closure::Plan::new(ir, &hints(model, table, ir, true))
+                            });
+                            plan.as_ref()?.derive(f, spec, &mut proof.order)
+                        })
                         .ok_or(why)
                 })
                 .map_err(|why| match reduce::witness(ir, *family, f, spec) {
