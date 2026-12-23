@@ -778,19 +778,16 @@ fn childs_alone() -> String {
     alone
 }
 
-/// On a target whose linked check reads no child's method, a parent
-/// with no method of its own has nothing to bind: its claim keeps the
-/// model theorem and the rest of the package is bound. Counting a
-/// child's methods as the parent's transitions, which the native check
-/// does, must not turn that into a refused package.
+/// Wasm uses four-byte links. A child entry still has to implement the
+/// parent's transition even when the parent has no entry of its own.
 #[test]
-fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
-    if std::process::Command::new("wasm-ld")
-        .arg("--version")
-        .output()
-        .is_err()
+fn wasm_parent_with_only_child_methods_checks_the_link_and_owned_update() {
+    if lake().is_none()
+        || std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_err()
     {
-        eprintln!("wasm-ld unavailable, skipping the real link");
         return;
     }
     let dir = scratch("child-alone-wasm");
@@ -806,26 +803,35 @@ fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
             "        doubled: require ensures(all quotes, result == x * 2);\n        growing:",
         );
     assert!(source.contains("doubled:") && source.contains("fn quote("));
-    fs::write(dir.join("main.hl"), &source).unwrap();
-    let (code, out, err) = run(
-        &["build", "main.hl", "--target", "wasm32", "-o", "a.wasm"],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let (code, out, err) = run(
-        &[
-            "verify",
-            "main.hl",
-            "--target",
-            "wasm32",
-            "--lean",
-            "pkg",
-            "--lean-derive",
-            "--lean-artifact",
-            "a.wasm",
-        ],
-        &dir,
-    );
+    let build = |program: &str| {
+        fs::write(dir.join("main.hl"), program).unwrap();
+        let (code, out, err) = run(
+            &["build", "main.hl", "--target", "wasm32", "-o", "a.wasm"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    };
+    let verify = || {
+        fs::write(dir.join("main.hl"), &source).unwrap();
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--target",
+                "wasm32",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "a.wasm",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    build(&source);
+    let (code, out, err) = verify();
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let ordinal = |name: &str| {
@@ -838,14 +844,45 @@ fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
             .clone()
     };
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([ordinal("growing")]),
-        "{a}"
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let bindings = a["bindings"].as_array().unwrap();
-    assert_eq!(bindings.len(), 1, "{a}");
-    assert_eq!(bindings[0]["ordinal"], ordinal("doubled"), "{a}");
+    for name in ["doubled", "growing"] {
+        assert!(
+            bindings.iter().any(|r| r["ordinal"] == ordinal(name)),
+            "{a}"
+        );
+    }
+    let child = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["symbol"] == "Meter.feed")
+        .unwrap();
+    assert_eq!(child["pointer_bytes"], 4);
+    assert_eq!(child["cells"], serde_json::json!([[4, 8]]));
+    assert_eq!(child["under"]["positions"], serde_json::json!([0]));
+    assert_eq!(child["under"]["field"], 4);
+    assert_eq!(child["under"]["child"], "Meter");
+    assert!(child["ownership"].is_string());
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(artifact.contains("HaleTrace.RealizesUnder .four 4 scope_l1"));
+    assert!(artifact.contains("HaleWasm.Trace.OwnedUnder 4 scope_l1"));
+
+    // Keep the same link, layout and signature. Change only which
+    // signed operand the child keeps. Give this build the matching
+    // monotonicity claim so it reaches the linker. Verify the resulting
+    // Wasm against the original source and claim.
+    let changed = source
+        .replace("self.peak < value", "self.peak > value")
+        .replace("probe.peak >= old", "probe.peak <= old");
+    assert_ne!(changed, source);
+    build(&changed);
+    let (code, out, err) = verify();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
