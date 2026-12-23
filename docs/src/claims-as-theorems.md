@@ -274,7 +274,10 @@ The entry in this example makes an assertion before printing.
 The structural command projection keeps both sides of that check
 and the expression passed to `println`. A different literal in
 `main` can make the assertion fail while the compiler and interpreter
-still agree on every tree.
+still agree on every tree. `c_0_command` checks the entry against
+`HaleIR.Equations0.commandResult`. It yields `some 17` for this
+example. A failed assertion gives `none`, so the print is never
+reached. This describes the source program.
 
 To connect the expression compiler to a command, look up `compiled`
 and `interpret` in `structural_projections[0].functions` in

@@ -2291,6 +2291,24 @@ each expanded use and each initializer. The projection rejects
 additional effects, other statements and unresolved calls. An absent
 command leaves the independent return and projection theorems intact.
 
+When the entry calls a member or the reference, the claim's equations
+cover all its dependencies, and it has at most 64 equality checks,
+`c_N_command` proves `HaleIR.Structural.Command.Projects`. This root is
+listed under `command` in the `structural_projections` row.
+`HaleIR.EquationsN.command` contains the ordered checks and the
+signed print argument. `commandResult` expresses the expected
+outcome directly over the same closed inputs and equations.
+
+`Command.Executes` evaluates each operand with the same `Runs` relation
+as `c_N_projection`. It continues only on equality. A failed check
+gives `none` without evaluating the rest of the command. Reaching the
+printer gives `some w` for the argument word. The theorem shows that
+each possible outcome equals `commandResult` and that this result
+exists. It does not establish host rendering, status, allocation or
+the diagnostic emitted on failure. A Wasm entry's return value and
+the process status propagated by its host are separate observations.
+Reading the entry and substitution of immutable locals remain trusted.
+
 For a structural claim returning a word, `c_N_print_I_as_R` applies
 `HaleIR.PrintsWord.transfer` to each member request `I` and the
 specification request `R`. The adapter supplies one decoder per

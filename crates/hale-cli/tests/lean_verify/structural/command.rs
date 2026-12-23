@@ -1,11 +1,12 @@
 //! The source entry and the universal refinement are separate evidence.
-use super::{fs, repo, run, scratch, Path};
+use super::{check, fs, lake, repo, run, scratch, Path};
 use hale_frontend::{
     frontend::LoadMode,
     snapshot::{Config, Snapshot},
     source::Disk,
 };
 use hale_model::proof::structural::{Op, Program, Value};
+use std::process::Command;
 
 fn project(dir: &Path, text: &str) -> Program {
     let file = dir.join("main.hl");
@@ -77,6 +78,94 @@ fn closed_entry_keeps_each_operand_and_its_resolved_constructor_and_function() {
         extra.printed,
         Binary(Op::Sub, Lit(0).into(), printed.into())
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn replay(dir: &Path, text: &str, expected: &str) -> String {
+    let proof = check(dir, text);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["structural_projections"][0]["command"],
+        "c_0_command"
+    );
+    assert!(proof.contains("theorem c_0_command : Command.Projects source command commandResult"));
+    if let Some(lake) = lake() {
+        fs::write(
+            dir.join("Result.lean"),
+            format!(
+            "import Proofs\n#eval HaleIR.Equations0.commandResult.map BitVec.toInt == {expected}\n"
+        ),
+        )
+        .unwrap();
+        let done = Command::new(lake)
+            .args(["env", "lean", "../Result.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&done.stdout);
+        assert!(done.status.success() && log.trim() == "true", "{log}");
+    }
+    proof
+}
+
+#[test]
+fn a_failed_check_prevents_printing_even_when_refinement_holds() {
+    let dir = scratch("structural-command");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl")).unwrap();
+    let checked = source.replace("println(compiled(t));",
+        "let answer = compiled(t); std::test::assert_eq_int(answer, 17, \"checked\"); println(-answer);");
+    let good = replay(&dir, &checked, "some (-17)");
+    assert_eq!(good.matches("Command.step (a :=").count(), 2);
+    for bad in [
+        checked.replace("== interpret(t)", "== interpret(t) + 1"),
+        checked.replace("answer, 17", "answer, 18"),
+    ] {
+        assert_ne!(bad, checked);
+        let proof = replay(&dir, &bad, "none");
+        assert!(proof.contains("theorem c_0_print_"));
+    }
+    if let Some(lake) = lake() {
+        // The result equation cannot advertise a print if a check failed.
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        let result = proof
+            .lines()
+            .find(|s| s.starts_with("def commandResult :"))
+            .unwrap();
+        let bad = proof.replace(
+            result,
+            "def commandResult : Option (BitVec 64) := some (0#64)",
+        );
+        fs::write(dir.join("Wrong.lean"), bad).unwrap();
+        let done = Command::new(lake)
+            .args(["env", "lean", "../Wrong.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&done.stdout);
+        assert!(!done.status.success() && log.contains("Command."), "{log}");
+    }
+    let unsupported = checked.replace("println(-answer);", "println(-answer); println(1);");
+    let proof = check(&dir, &unsupported);
+    assert!(!proof.contains("theorem c_0_command"));
+    assert!(proof.contains("theorem c_0_projection"));
+    assert!(proof.contains("theorem c_0_print_"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_equations_covering_the_entry_can_replay_a_distinct_fold() {
+    let dir = scratch("structural-fold-command");
+    let source =
+        fs::read_to_string(repo().join("crates/hale-cli/tests/fixtures/folds/main.hl")).unwrap();
+    let last = source
+        .lines()
+        .find(|line| line.contains("std::test::assert"))
+        .unwrap();
+    let text = source.replace(last, "    println(collected(row));");
+    let proof = replay(&dir, &text, "some 11");
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(!proof.contains("theorem c_1_command"));
     fs::remove_dir_all(dir).unwrap();
 }
 

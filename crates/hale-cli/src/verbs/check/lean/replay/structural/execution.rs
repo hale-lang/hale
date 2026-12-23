@@ -1,6 +1,7 @@
 //! Reify the ordered evaluation of every resolved structural call.
 //! Its equations are rendered separately in the enclosing module.
-use super::super::super::word_transfers;
+mod command;
+use super::super::super::{structural_command, word_transfers};
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 use std::fmt::Write;
 
@@ -189,6 +190,10 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
         proofs = format!("And.intro (fun{xs} => Projects.substitute (run_{i}{xs}).projects (run_{reference}{xs}).projects (returns_{i} {value} trivial)) ({proofs})");
     }
     writeln!(out, "{runs}end {ns}\nopen {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+
+    if let Some(entry) = structural_command(p) {
+        command::emit(out, entry, p.program.functions.len(), ordinal, ns);
+    }
 
     // Decoders may project several arguments from one host input. A
     // target only owes execution and output for inputs satisfying pre.
