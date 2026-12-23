@@ -5465,6 +5465,11 @@ the allocation and stack logs must agree with the supplied byte memory.
 Both calls must honor the resulting caller-arena override. The proof
 derives agreement of intervening setter operands with this override
 from the interpreted events and the values of the entry locals.
+The joined caller arena must be live. A matched receiver must have a
+nonzero pointer and a header naming a live arena. Below the active
+stack, replay records only distinct aligned registrations of the
+initial root handle, queue or frame pointer. The host must identify
+these slots as reserved and disjoint from runtime-private state.
 
 This prefix assumes enough memory growth for a monotone, 16-byte aligned
 schedule above the initial stack, including fresh opaque handle values
@@ -5501,8 +5506,15 @@ the specified child of the live owner. Given the hook mapping and
 preservation of direct call order, a check compares the count and
 ordinal among **all** direct uses of this target, including uses outside
 the supported intervals. It requires the two instruction addresses, a
-reused request local and the source's private update. The owner local
-is a parameter. A valid match requires the checked input, the child
+reused request local and the source's private update. The `registered` reader
+finds the unique stack address registered at startup and the unique
+i32 local holding the outer frame base. It adds their displacement to
+the source layout, checks the live owner header and requires the child
+pointer to be the start of a block allocated in that arena. The child
+has its own live header. This assumes faithful startup registration.
+A missing or ambiguous registration leaves the conditional interval
+proof with a supplied owner local available. A valid match requires
+the checked input, the child
 pointer at the projected offset, and runtime and store frames protecting
 the link and private word through each invocation.
 

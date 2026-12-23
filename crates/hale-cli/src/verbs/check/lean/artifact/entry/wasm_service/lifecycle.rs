@@ -98,10 +98,17 @@ def {theorem}_arrival (k : Nat) :=
   service_{id}_intervals.bind (Dispatch.capture artifactBytes wasmServiceCalls
     lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor k))
 
+open HaleWasm.Trace in
+def {theorem}_registered :=
+  service_{id}_intervals.bind (Dispatch.discover artifactBytes wasmServiceCalls
+    lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor 0))
+
 open WasmService{id} HaleWasm.Trace in
-theorem {theorem} (k : Nat) (xs : List Interval)
-    (found : service_{id}_intervals = some xs)
-    (supported : xs.any ({check}) = true) :
+theorem {theorem} (xs : List Interval) (found : service_{id}_intervals = some xs) :
+    Dispatch.Automatic artifactBytes wasmServiceCalls locations serviceTree view
+      Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
+      {id} (({word} : BitVec 64), ()) ({theorem}_cursor 0) xs ∧
+    ∀ k, xs.any ({check}) = true →
     (∃ i ∈ xs, {check} i = true) ∧
     Dispatch.Preserves artifactBytes locations serviceTree view Functional.invoke_{id} Functional.method_{id}
       lifecycleTrace_{hook} {source}_segment {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs ∧
@@ -109,13 +116,17 @@ theorem {theorem} (k : Nat) (xs : List Interval)
       Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
       {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs := by
   obtain ⟨_,dispatch,entry⟩ := service_{id}_dispatch xs found
-  have kept := Dispatch.preserve {source} {law} depends dispatch ({theorem}_cursor k)
-  exact ⟨List.any_eq_true.mp supported,kept,Dispatch.atEntry entry kept⟩
+  have kept := Dispatch.preserve {source} {law} depends dispatch
+  refine ⟨Dispatch.automatic entry kept, ?_⟩
+  intro k supported
+  have atLocal := kept ({theorem}_cursor k)
+  exact ⟨List.any_eq_true.mp supported,atLocal,Dispatch.atEntry entry atLocal⟩
 ").unwrap();
         proofs.push(json!({
             "theorem":theorem, "source":source,
             "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
-            "prefix":"for the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and a live owner local",
+            "registered":format!("{theorem}_registered"),
+            "prefix":"automatic discovery checks the unique registered stack owner, its i32 frame local, live arena and exact child allocation. For the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and faithful startup registration",
             "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
             "sites":[row["first_site"],row["second_site"]],
             "receiver_offset":link,"journal":journal,
