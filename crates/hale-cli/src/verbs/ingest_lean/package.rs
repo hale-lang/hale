@@ -671,6 +671,8 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     inferred::batches::statements(m, &mut text)?;
     let frame_end = text.len();
     lifecycle::statements(m, &mut text)?;
+    let calls_end = text.len();
+    wasm::statements(m, &mut text)?;
     if text.is_empty() {
         return Ok(());
     }
@@ -685,13 +687,17 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     if !status.success() {
         let frames = "commit boundaries do not match the imported frame";
         let calls = "lifecycle rows do not match the imported calls";
-        return Err(if frame_end == 0 {
-            calls.into()
-        } else if frame_end == text.len() {
-            frames.into()
-        } else {
-            format!("{frames} or {calls}")
-        });
+        let mut reasons = Vec::new();
+        if frame_end > 0 {
+            reasons.push(frames);
+        }
+        if calls_end > frame_end {
+            reasons.push(calls);
+        }
+        if text.len() > calls_end {
+            reasons.push("Wasm method layouts do not match the imported steps");
+        }
+        return Err(reasons.join(" or "));
     }
     Ok(())
 }

@@ -145,6 +145,81 @@ pub(super) fn dependencies(
     Ok(())
 }
 
+// Compare the advertised physical cells and input positions with the
+// imported theorem itself. Matching two edited manifest rows is insufficient.
+// Only numbers, byte lists and fixed names enter the Lean input.
+pub(super) fn statements(m: &Value, text: &mut String) -> Result<(), String> {
+    use std::fmt::Write;
+    let artifact = &m["artifact"];
+    if artifact["target"] != "wasm32-unknown-unknown" {
+        return Ok(());
+    }
+    for step in artifact["methods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["status"] == "linked")
+    {
+        let id = step["function"]
+            .as_u64()
+            .ok_or("missing linked Wasm method")?;
+        let mut entries = artifact["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["function"] == id && e.get("method_step").is_some());
+        let entry = entries
+            .next()
+            .ok_or_else(|| format!("missing Wasm method step {id}"))?;
+        if entries.next().is_some() {
+            return Err(format!("ambiguous Wasm method step {id}"));
+        }
+        let name = entry["symbol"]
+            .as_str()
+            .ok_or("missing Wasm service name")?
+            .as_bytes();
+        let (reader, inputs) = match entry["parameter"].as_str() {
+            Some("record") => ("service", "[] [(1,0)]"),
+            Some("word") => ("Scalar.readMethod", "[1] []"),
+            _ => return Err(format!("missing Wasm input positions for method {id}")),
+        };
+        let child = match &entry["child_offset"] {
+            Value::Null => 0,
+            n => n
+                .as_u64()
+                .filter(|k| *k > 0)
+                .ok_or("invalid Wasm child link")?,
+        };
+        let offsets = entry["offsets"]
+            .as_array()
+            .ok_or("missing Wasm receiver offsets")?
+            .iter()
+            .map(|n| n.as_u64().ok_or("invalid Wasm field offset"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cells = offsets
+            .iter()
+            .map(|n| {
+                if child == 0 {
+                    format!(".direct {n}")
+                } else {
+                    format!(".behind {child} {n}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            text,
+            "
+example : WasmService{id}.locations = ⟨{child},{offsets:?}⟩ := rfl
+example : HaleTrace.Answers .four 0 128 (HaleWasm.Trace.allocationTargets artifactBytes)
+    [{cells}] {inputs} (HaleWasm.Trace.{reader} artifactBytes {name:?})
+    hstate_{id} hreply_{id} := @handles_{id}"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
 // A method step is independent of the session theorem. Check its
 // positions against the source projection as well as the edges between
 // its own proof, the shared program and the actual Wasm reader.
@@ -257,6 +332,30 @@ fn check_step(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imported_step_checks_numeric_layout_and_typed_locals() {
+        let mut m = json!({"artifact":{"target":"wasm32-unknown-unknown",
+            "methods":[{"status":"linked","function":8},{"status":"open","function":10}],
+            "entries":[{"function":8,"method_step":"handles_8","parameter":"word",
+                "symbol":"A.f","offsets":[16,8],"child_offset":null}]}});
+        let mut out = String::new();
+        statements(&m, &mut out).unwrap();
+        assert!(out.contains("WasmService8.locations = ⟨0,[16, 8]⟩"));
+        assert!(out.contains("[.direct 16, .direct 8] [1] []"));
+        assert!(out.contains("Scalar.readMethod artifactBytes [65, 46, 102]"));
+        assert!(!out.contains("handles_10"));
+        m["artifact"]["entries"][0]["parameter"] = json!("record");
+        m["artifact"]["entries"][0]["child_offset"] = json!(4);
+        out.clear();
+        statements(&m, &mut out).unwrap();
+        assert!(out.contains("[.behind 4 16, .behind 4 8] [] [(1,0)]"));
+        assert!(out.contains("HaleWasm.Trace.service artifactBytes"));
+        m["artifact"]["entries"][0]["offsets"][1] = json!("8");
+        assert!(statements(&m, &mut out).is_err());
+        m["artifact"]["entries"] = json!([]);
+        assert!(statements(&m, &mut out).is_err());
+    }
 
     #[test]
     fn wasm_step_requires_the_actual_tree_input_order_and_return_shape() {
