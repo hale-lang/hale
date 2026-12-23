@@ -2679,6 +2679,65 @@ of projected methods. Durable storage, crash behavior, delivery and
 visible external effects continue to require their own contracts.
 An inferred bound gives no independent evidence of retry stability.
 
+**Interleaved requests on independent receivers.** A transfer can also
+carry `retry` when its own caller has a checked repetition law. Its
+`frame_projection_F` bundles references to the invocation, method step,
+reachability predicate, inferred bounds and ordered guard and fallback
+adapters. The compiler generates `frame_retry_F` from that transfer,
+`inferred_state_L`, the repetition law and `lost_retry_F`. The result
+retains the complete outcome of each source invocation. A typed
+rejection selects an actual alternative, leaves every field unchanged
+and computes its fallback receipt. Repeating a request can change the
+receipt even when the state is already stable.
+
+The same root proves a possible three-attempt execution for any pair
+of distinct keys and any two request values on independent receiver
+instances. The first invocation executes and loses its acknowledgement.
+An invocation at a second key returns its own receipt. The retry at the
+first key answers from the first post-state. All three lists of selected
+events remain in order. Both touched receivers end at their respective
+single-step states. Every other receiver remains unchanged. The
+single-receiver `LostRetry` component also permits a private journal
+change. Executing a call and discarding its result in source does not
+by itself establish an acknowledgement loss.
+
+When the compiler can also compose a storage contract through the
+actual call chain, `retry.session` names a separate conditional theorem,
+`frame_session_F`. It consumes the same named store operation and
+`Implements` and `ReportsWith` premises as `reports_F`, the checked
+state and reply conversion in `retry_view_F`, and a routing contract
+for the session. The key addresses a complete receiver. A field inside
+one repository row or an unrelated correlation claim supplies no
+evidence of independent routing. `Routes` requires the following facts.
+
+* Each visible attempt runs the selected receiver's action at its actual
+  input with its actual notice and complete ordered list of events.
+* Every other key's observed receiver remains unchanged.
+* Each private step omits the notice, emits nothing and preserves
+  **every** key's observed receiver. Unobserved journals can change.
+
+For every finite serialized history in one live session the result
+preserves the global order of keys, inputs, notices, observations and
+event lists in a single execution. Receipt encoding must be injective.
+An application rejection, a refusal before execution, and a lost
+acknowledgement remain distinct. Loss alone permits either execution
+or a stop before execution. A reachable initial receiver stays
+reachable and satisfies its bounds at the end. For any key whose
+attempts all carry one identical input, restricting that same history
+to the key yields the ordinary retry classification. An intervening
+different input at that key removes the classification premise. The
+global execution and reachability result still apply.
+
+`parcel_slots.hl` runs a pair of receivers with an intervening pickup.
+Sharing one locker under two addresses breaks the second receipt.
+The theorem supplies no routing implementation, delivery progress,
+restart guarantee or exactly-once publication law. In particular the
+keyed worker's membership ledger and notice stream require their own
+proof. A repetition proof specific to a restricted caller can yield
+`frame_retry_F` without any storage theorem. `ingest-lean` audits both
+roots independently and checks the immediate operation, loss, transfer,
+state conversion and report dependencies before folding imports.
+
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
 facts are needed, the compiler emits a joint invariant consisting of P

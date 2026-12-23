@@ -104,11 +104,12 @@ pub(in crate::verbs::check::lean) fn emit(
     caller_sites: &[(usize, usize)],
     stable: &BTreeSet<FunctionId>,
     summary: &mut Option<String>,
-) -> String {
+) -> (String, BTreeSet<usize>) {
+    let mut local = BTreeSet::new();
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.subjects;
     if !methods.values().any(Result::is_ok) {
-        return String::new();
+        return (String::new(), local);
     }
     let edges = if derived {
         "full.edges"
@@ -206,6 +207,9 @@ theorem method_behavior_{id} :
                 views.emit(out, &mut row, fid, m);
             } else if matches!(m.program, MethodSource::Call(_)) {
                 super::direct::emit(out, &mut row, id, m);
+                if row["direct_repetition"]["status"] == "proved" {
+                    local.insert(id);
+                }
             }
             rows.push(row);
         }
@@ -234,5 +238,8 @@ theorem method_behavior_{id} :
     } else {
         String::new()
     };
-    format!("  \"method_projections\": {},\n{lifecycle}", json!(rows))
+    (
+        format!("  \"method_projections\": {},\n{lifecycle}", json!(rows)),
+        local,
+    )
 }
