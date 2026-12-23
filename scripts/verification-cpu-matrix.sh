@@ -10,11 +10,13 @@
 # the compiler selected, so a CPU that passes here is one whose builds
 # the decoders accept, and nothing more.
 #
-# Four fixtures are not expected to pass on any CPU. logging.hl needs
-# its adapter and obligations.hl is a negative fixture. settings.hl and
-# expression.hl carry claims that have no linked proof yet: a method
-# reached through a seam, and a structural refinement over a recursive
-# type.
+# Eight fixtures are not expected to pass on any CPU. logging.hl needs
+# its adapter. obligations.hl and diagnostics.hl are negative fixtures,
+# and diagnostics.hl does not build. The other five carry claims that
+# have no linked proof yet: settings.hl a method reached through a
+# seam, expression.hl a structural refinement over a recursive type,
+# lists.hl state in a bounded collection, and methods.hl and watch.hl
+# claims about a method's result and about a watched subject.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}
