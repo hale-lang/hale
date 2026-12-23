@@ -370,16 +370,17 @@ pub(crate) fn build_request(
                 opts.target_cpu = parse_target_cpu(v)?;
                 i += 2;
             }
+            // Proof selection is not a code generation option.
+            "--lean-derive" if matches!(cmd, "build" | "run") => {
+                derive = true;
+                i += 1;
+            }
             // #8 dev profile (2026-07-02): LLVM O1 instead of the
             // O3 release default — build-latency mode. Set HERE
             // since GH #904: `run_build` re-derived it from
             // `env::args()` inside the debug-info branch, so the
             // flag was invisible to every other caller of this
             // parser (and a no-op under LOTUS_NO_DEBUGINFO=1).
-            "--lean-derive" if matches!(cmd, "build" | "run") => {
-                derive = true;
-                i += 1;
-            }
             "--dev" => {
                 opts.dev_profile = true;
                 i += 1;

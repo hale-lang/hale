@@ -25,7 +25,7 @@ one() {
   mkdir -p "$dir"; cd "$dir" || return
   cp "$fixtures/$src.hl" main.hl
   flag=(); [ "$cpu" != native ] && flag=(--target-cpu "$cpu")
-  if ! "$hale" build main.hl "${flag[@]}" -o app >build.log 2>&1; then
+  if ! "$hale" build --lean-derive main.hl "${flag[@]}" -o app >build.log 2>&1; then
     echo "$src $cpu BUILD-FAIL"; return
   fi
   if "$hale" verify main.hl --lean pkg --lean-derive --lean-artifact app \

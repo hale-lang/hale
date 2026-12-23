@@ -539,6 +539,41 @@ the two implementations can leave equality intact while losing this
 independent length bound. Physical allocation and stores require
 separate evidence.
 
+### Reusing checked equalities
+
+`tests/lean/verification/packet_formats.hl` has two readers for the
+same stream. Each reader packs a different number of samples at a
+time. An existing proof for each reader gives its exact result on
+every input. The first two claims ask whether the readers agree and
+whether appending either result to the same history agrees.
+
+```sh
+hale verify tests/lean/verification/packet_formats.hl --lean packets --lean-derive --check-lean packets
+```
+
+With `--lean-derive`, the compiler can use equalities proved in a
+previous round. First it reverses one reader's equation and chains
+it with the other. Then it substitutes the result in one argument of
+the history operation, keeping the previous history fixed. Reordering
+the claims gives the same rounds. Changing the history invalidates the
+last substitution. Inspect `structural_projections[].closure` in the
+manifest and the equation proofs in `Proofs.lean`.
+
+The search uses resolved function identities and typed terms from the
+selected application model. It checks both sides of each substitution
+and reconstructs the independent proofs at the leaves. A cycle has no
+starting fact. Only unconditional equations for complete structural
+results enter this adapter. Matching declared properties alone says
+nothing about equality of results, effects or failures. The procedure
+is bounded, so an open claim can remain open even when it is true.
+
+Use `hale run --lean-derive FILE` or `hale build --lean-derive FILE`
+when a required claim needs this search. These forms request discovery
+during checking and leave the generated program unchanged. Put the
+flag before the file for `run`. Arguments following the file belong
+to the program. Without the flag, unresolved `refines` requirements
+still block execution.
+
 ## Checking overlapping copies
 
 In `tests/lean/verification/history.hl`, copying three bytes at a distance
