@@ -274,7 +274,7 @@ pub fn derive(
     // callees first: the members of a component reach one another, so
     // they share one reach, and a component with a cycle repeats what it
     // sends without bound.
-    let comps = components(nf, &sites);
+    let comps = components(&sites);
     let mut comp_of = vec![0usize; nf];
     for (ci, c) in comps.iter().enumerate() {
         for &f in &c.members {
@@ -536,7 +536,7 @@ struct Component {
 }
 
 /// The call graph's components, callees before callers (Tarjan's order).
-fn components(n: usize, sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Vec<Component> {
+fn components(sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Vec<Component> {
     let succ: Vec<Vec<usize>> = sites
         .iter()
         .map(|m| {
@@ -546,11 +546,27 @@ fn components(n: usize, sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Ve
             v
         })
         .collect();
+    strongly_connected_components(&succ)
+        .into_iter()
+        .map(|mut members| {
+            members.sort_unstable();
+            Component {
+                cyclic: members.len() > 1 || succ[members[0]].contains(&members[0]),
+                members,
+            }
+        })
+        .collect()
+}
+
+/// Iterative Tarjan traversal over a dense adjacency list. Each component
+/// follows its dependencies. Successors must be valid indices into `succ`.
+pub fn strongly_connected_components(succ: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let n = succ.len();
     let mut index = vec![usize::MAX; n];
     let mut low = vec![0usize; n];
     let mut on_stack = vec![false; n];
     let mut stack: Vec<usize> = Vec::new();
-    let mut out: Vec<Component> = Vec::new();
+    let mut out = Vec::new();
     let mut next = 0usize;
     for root in 0..n {
         if index[root] != usize::MAX {
@@ -592,9 +608,7 @@ fn components(n: usize, sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Ve
                             break;
                         }
                     }
-                    members.sort_unstable();
-                    let cyclic = members.len() > 1 || succ[v].contains(&v);
-                    out.push(Component { members, cyclic });
+                    out.push(members);
                 }
             }
         }

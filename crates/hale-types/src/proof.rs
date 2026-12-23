@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+pub mod bits;
 pub mod closure;
 mod command;
 mod decide;
@@ -8,9 +9,11 @@ pub mod diagnostic;
 mod execute;
 pub mod formula;
 pub mod index;
+pub mod proposition;
 mod history;
 pub mod method;
 mod progress;
+pub(crate) mod subject;
 mod saturate;
 mod state;
 pub mod structural;
@@ -41,7 +44,7 @@ pub(crate) fn derive(
     // A syscall exclusion can be the only law attached to an entry.
     let needed = |rows: &[ClaimDecl]| {
         rows.iter().any(|c| match &c.form {
-            ClaimForm::Proof { .. } => true,
+            ClaimForm::Proof { proposition, .. } => proposition.is_none(),
             ClaimForm::ForbidReaches {
                 dst: ClaimSet::Effects { name, .. },
                 ..
@@ -374,6 +377,7 @@ fn affine(term: &Term, n: usize) -> Result<Affine, Refusal> {
         coefficients: vec![0; n],
     };
     match term {
+        Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) => Err(Missing("bit operation outside affine arithmetic".into())),
         Term::If(..) | Term::Repeat(..) => Err(Missing("needs branch analysis".into())),
         Term::Lit(k) => Ok(literal(*k)),
         Term::Arg(i) => {
@@ -430,7 +434,7 @@ impl Engine {
             Equivalent | Noninterference(_) | Refines(_) => Self::Product,
             Terminates | DeadlockFree => Self::Progress,
             Budget { .. } | StepBound(_) | Deadline(_) | ConstantTime(_) => Self::Timing,
-            Theorem(_) => Self::Value,
+            Theorem(_) | Index(_) | InvalidIndex(_) => Self::Value,
         }
     }
     pub fn name(self) -> &'static str {
@@ -540,6 +544,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
     Refinement {
@@ -609,10 +614,23 @@ pub fn evaluate<'a>(
     m: &'a ApplicationModel,
     q: &Goal,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
+    evaluate_with_search(false, table, m, q)
+}
+
+/// Search is an input to a judgment, never to executable lowering.
+pub fn evaluate_with_search<'a>(
+    search: bool, table: &ClaimIrTable, m: &'a ApplicationModel, q: &Goal,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
     let mut evidence = Vec::new();
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
         return Err(Invalid("wrong proof arity".into()));
+    }
+    if let InvalidIndex(reason) = &q.predicate {
+        return Err(Invalid(reason.clone()));
+    }
+    if let Index(s) = &q.predicate {
+        return proposition::evaluate(s, search).map(|proof| vec![Evidence::Index(proof)]);
     }
     let groups = q
         .groups
@@ -672,7 +690,7 @@ pub fn evaluate<'a>(
     }
     let xs = &groups[0];
     match &q.predicate {
-        ExactlyOnce(_) | SessionOnce(_) => unreachable!("handled before group selection"),
+        ExactlyOnce(_) | SessionOnce(_) | InvalidIndex(_) | Index(_) => unreachable!("handled before group selection"),
         IllFormed(why) => return Err(Invalid(why.clone())),
         State(spec) | Preserves(spec) => {
             for x in xs {
@@ -705,12 +723,17 @@ pub fn evaluate<'a>(
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
             for member in xs {
-                let (name, b) = free(m, *member)?;
+                let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
+                    let (name, body) = step?;
+                    (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
+                } else {
+                    let (name, b) = free(m, *member)?;
+                    (name, b.inputs.len(), value(name, b)?)
+                };
                 let EntityRef::Function(f) = *member else { unreachable!() };
-                if inputs != b.inputs.len() {
+                if inputs != arity {
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
-                let actual = value(name, b)?;
                 equivalence(name, inputs, actual, expected.clone())?;
                 entries.push((f, actual));
             }
@@ -888,6 +911,20 @@ pub fn evaluate<'a>(
         }
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if let Some((owner, index, params)) = facts.unit_steps.get(&id) {
+                        let state = facts.states[owner].as_ref().expect("checked receiver update");
+                        let update = &state.updates[*index];
+                        evidence.extend(state::laws(owner, state, spec, true, Some((update, params)))?);
+                        continue;
+                    }
+                }
+                if let Some(step) = subject::get(m, *x) {
+                    let (name, step) = step?;
+                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    continue;
+                }
                 let (name, b) = free(m, *x)?;
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
@@ -1013,6 +1050,10 @@ fn function<'a>(property: &Predicate, name: &str, b: &'a Body) -> Result<Evidenc
 }
 
 pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+    judge_with_search(false, table, m, bases)
+}
+
+pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
     table
         .rows
         .iter()
@@ -1020,7 +1061,7 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
             let ClaimIr::Proof(q) = &row.law else {
                 return None;
             };
-            let (verdict, diags) = match evaluate(table, m, q) {
+            let (verdict, diags) = match evaluate_with_search(search, table, m, q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
                     let report = e.diagnostic(row.ordinal, q);
@@ -1030,10 +1071,12 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
                         Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();
-                    let mut d = Diag::ty(
-                        span_of(&table.provenance, bases, row.provenance),
-                        format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
-                    );
+                    let span = span_of(&table.provenance, bases, row.provenance);
+                    let mut d = if report.kind == "unchecked" {
+                        Diag::warn(span, format!("claim `{}` unchecked. {}", row.name, report.detail))
+                    } else {
+                        Diag::ty(span, format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()))
+                    };
                     if v == Verdict::Uncertified { d.proof = Some(Box::new(report)); }
                     (v, vec![d])
                 }

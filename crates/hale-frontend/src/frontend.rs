@@ -609,9 +609,23 @@ pub fn link_checkable(
             src,
             &mut errors,
         );
+        let aliases: std::collections::HashSet<String> =
+            union_imports.iter().filter_map(|i| i.alias.clone()).collect();
+        // The entry seed is never mangled. Bind every group path before
+        // the merged alias table can see imports of its dependencies.
+        for item in &mut merged_items[..entry_len] {
+            if let hale_syntax::ast::TopDecl::Group(group) = item {
+                for member in group.members.iter_mut().chain(&mut group.except) {
+                    let imported = member.segments.first().is_some_and(|h| aliases.contains(&h.name));
+                    if let Some(owner) = member.bind_head(imported) {
+                        if let Some(symbol) = listed.get(&owner.name) {
+                            owner.name = symbol.clone();
+                        }
+                    }
+                }
+            }
+        }
         if !listed.is_empty() {
-            let aliases: std::collections::HashSet<String> =
-                union_imports.iter().filter_map(|i| i.alias.clone()).collect();
             hale_types::mangle::bind_listed_imports(&mut merged_items[..entry_len], &listed, &aliases);
             alias_scopes.listed.insert(target_scope.clone(), listed.into_keys().collect());
         }
