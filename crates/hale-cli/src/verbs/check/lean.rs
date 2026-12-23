@@ -3820,10 +3820,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("import Lower\n");
     }
     pr.push_str("open HaleCore\n\n");
-    let (states, inferred) = if obligations.is_empty() {
+    let (mut states, inferred) = if obligations.is_empty() {
         Default::default()
     } else {
-        inferred::emit(model, &state_groups)
+        inferred::emit(model, &state_groups, with_derivation.then_some(&p.lower.call_sites))
     };
     if has_terms || !restarts.is_empty() || adapters || !inferred.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
@@ -3869,10 +3869,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         && !crate::shared::wasm_service::invocations(model, &table).is_empty();
     let (mut extra, mut idempotency, stable) =
         idempotency::emit(model, &mut pr, with_derivation, linked_history);
-    extra.push_str(&idempotency::functional::emit(
+    let (methods, direct) = idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
-    ));
+    );
+    extra.push_str(&methods);
     pr.push_str(&inferred);
+    idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();

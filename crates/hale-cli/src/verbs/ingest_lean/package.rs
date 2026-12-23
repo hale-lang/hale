@@ -659,6 +659,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
+    inferred::batches::check(&manifest, &lake, dir, &path)?;
     if !Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])

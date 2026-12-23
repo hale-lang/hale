@@ -32,12 +32,20 @@ struct Layout {
 #[derive(Default)]
 pub(super) struct Views(BTreeMap<FunctionId, Layout>);
 
+pub(super) fn encoder(m: &Method) -> &'static str {
+    if matches!(&m.program, MethodSource::Call(a) if a.result_field.is_some()) {
+        "(fun (r : BitVec 64 × Unit) => some r.1)"
+    } else {
+        "id"
+    }
+}
+
 impl Views {
     pub(super) fn emit(&mut self, out: &mut String, row: &mut Value, fid: FunctionId, m: &Method) {
         let id = fid.index();
         let width = m.fields.len();
         let flat = ty(width);
-        let mut encode = "id";
+        let encode = encoder(m);
         let mut pack = "s".to_owned();
         let mut check = "rfl".to_owned();
         let mut stable = format!("idempotent_{id}");
@@ -56,9 +64,6 @@ impl Views {
                     check: prove,
                 } = frame(id, a, child.slots.len());
                 stable.push_str(".1");
-                if a.result_field.is_some() {
-                    encode = "(fun (r : BitVec 64 × Unit) => some r.1)";
-                }
                 let rule = if a.child.is_some() {
                     "throughChild"
                 } else {

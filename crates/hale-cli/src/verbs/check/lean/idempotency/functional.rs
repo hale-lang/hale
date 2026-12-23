@@ -104,11 +104,12 @@ pub(in crate::verbs::check::lean) fn emit(
     caller_sites: &[(usize, usize)],
     stable: &BTreeSet<FunctionId>,
     summary: &mut Option<String>,
-) -> String {
+) -> (String, BTreeSet<usize>) {
+    let mut local = BTreeSet::new();
     let facts = &model.analyses.proof_bodies;
     let methods = &facts.subjects;
     if !methods.values().any(Result::is_ok) {
-        return String::new();
+        return (String::new(), local);
     }
     let edges = if derived {
         "full.edges"
@@ -161,7 +162,11 @@ pub(in crate::verbs::check::lean) fn emit(
             writeln!(out, "\nnamespace Functional").unwrap();
             step(out, &super::update(id, m), m);
             match &m.program {
-                MethodSource::Frame(_) => {
+                MethodSource::Frame(frame) => {
+                    if !m.bounded.is_empty() {
+                        row["instruction_count"] = json!(frame.writes.len());
+                        row["list_writes"] = json!(frame.list_writes);
+                    }
                     let execution = if m.rejections.is_empty() {
                         format!("execute_{id}")
                     } else {
@@ -189,6 +194,7 @@ theorem method_behavior_{id} :
                     let callee = methods[&a.target].as_ref().expect("checked callee");
                     call(out, id, m, a, callee, edges);
                     row["callee"] = json!(a.target.index());
+                    row["site"] = json!(a.site);
                     if a.fallback.is_some() {
                         row["rejection_handler"] = json!(format!("adapt_{id}"));
                     }
@@ -201,6 +207,9 @@ theorem method_behavior_{id} :
                 views.emit(out, &mut row, fid, m);
             } else if matches!(m.program, MethodSource::Call(_)) {
                 super::direct::emit(out, &mut row, id, m);
+                if row["direct_repetition"]["status"] == "proved" {
+                    local.insert(id);
+                }
             }
             rows.push(row);
         }
@@ -229,5 +238,8 @@ theorem method_behavior_{id} :
     } else {
         String::new()
     };
-    format!("  \"method_projections\": {},\n{lifecycle}", json!(rows))
+    (
+        format!("  \"method_projections\": {},\n{lifecycle}", json!(rows)),
+        local,
+    )
 }

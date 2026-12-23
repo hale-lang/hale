@@ -426,7 +426,25 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
     assert_eq!(apply["arguments"], serde_json::json!(["change.level"]));
     assert_eq!(apply["reply_field"], "previous");
     assert_eq!(commit["child"], "store");
+    let transfers = m["saturation"]["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|state| state["locus"] == "Panel")
+        .unwrap()["induction"]["transfers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(transfers.len(), 2);
     for caller in [apply, commit] {
+        let hop = transfers
+            .iter()
+            .find(|hop| hop["function"] == caller["function"])
+            .unwrap();
+        assert!(hop.get("rejections").is_none());
+        let session = &hop["retry"]["session"];
+        assert_eq!(session["operation"], install["function"]);
+        assert_eq!(session["status"], "conditional");
+        assert_eq!(session["provider"], caller["storage"]["history"]["reports"]);
         assert_eq!(caller["status"], "proved", "{caller}");
         assert_eq!(
             caller["fields"],

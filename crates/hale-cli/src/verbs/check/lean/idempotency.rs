@@ -17,6 +17,7 @@ use serde_json::json;
 use std::fmt::Write;
 mod lifecycle;
 pub(super) mod prefix;
+pub(super) mod partition;
 mod projection;
 mod storage;
 mod view;
