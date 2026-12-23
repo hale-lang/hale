@@ -2599,11 +2599,19 @@ checks that the observations and missing slots partition the listed
 writes. Before reporting coverage, ingestion imports the built package
 and checks the type of the transfer and any attached trajectory against
 the actual observation list and completeness bit. Kernel reduction
-checks the full ordered list of destination indices and every reported
-slot and signed interval endpoint. Changing both manifest tables cannot
-substitute a different destination. A failed comparison stops ingestion
-before it publishes coverage. The binding of an external device to its post-call heap
-and the source extraction still need separate evidence.
+compares the argument widths, input slots, load count, destination port,
+ordered indices, readback counts and each signed interval endpoint.
+Changing both manifest tables cannot substitute a different destination.
+
+For scalar transfers, the reader recovers the operands from the proved
+computation or the assignment’s expanded return value. It checks the
+interval against the transfer theorem and compares direct declaration
+identities so equal buffer shapes cannot stand in for one another.
+The report and reader share the same conditional requirements for the
+codec, layout, ownership, external calls and fallback. Dropping a frame
+premise or changing a conditional status stops coverage generation.
+The binding of an external device to its post-call heap and source
+extraction still need separate evidence.
 
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is

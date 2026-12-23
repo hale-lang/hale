@@ -1,7 +1,7 @@
 //! A post-state slot is attached to the element that produced it.
 //! Keep the scalar contract and the per-element observations distinct.
 use super::super::interval;
-use super::{word, Buffer, FITS};
+use super::{reports, word, Buffer};
 use hale_model::proof::{Assignment, Term, WordStore};
 use serde_json::{json, Value};
 use std::fmt::Write;
@@ -69,19 +69,7 @@ theorem bytes_{id} : HaleIR.Buffer.Scatter.Projected assign_{id} expanded_{id} :
   HaleIR.Buffer.Scatter.project store_{id}"
     )
     .unwrap();
-    json!({
-        "theorem":format!("store_{id}"),"port":port,"words":writes,
-        "bounds":"proved","distinct":"proved",
-        "written":{"status":"conditional","requires":["round_trip_codec"]},
-        "little_endian":{"theorem":format!("bytes_{id}"),"status":"conditional","requires":[FITS],
-            "frame":{"status":"proved","scope":"all_iterations_outside_written_words"},
-            "repeated_inputs":{"status":"conditional","requires":[
-                FITS,"layout","private_output","separate_input_allocations"
-            ]}},
-        "preservation":{"status":"conditional","requires":[
-            "round_trip_codec","layout","private_output","separate_input_allocations"
-        ]}
-    })
+    reports::vector(id, port, &writes)
 }
 
 pub(super) fn transfer(
@@ -133,27 +121,6 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
   HaleIR.Buffer.Scatter.compose store_{id} bytes_{id} (by decide +kernel) {proofs}"
     )
     .unwrap();
-    let mut row = json!({
-        "origin":"buffer","function":id,"theorem":root,
-        "scope":"written_components","components":rows,"complete":complete,
-        "unresolved_slots":unresolved,"source":"proved",
-        "success":{"status":"conditional","requires":["signed_error_per_observed_word"]},
-        "device":{"status":"conditional","observation":"one_status_and_decoded_destination_words",
-            "requires":[FITS,"signed_error_per_observed_word"]},
-        "output_frame":{"status":"conditional","requires":[
-            "layout","private_output","separate_input_allocations","writes_only_output_words"
-        ]},
-        "failure":"no_value_guarantee",
-        "repeated":{"status":"conditional","scope":"source","observation":"same_decoded_words_and_error",
-            "requires":[FITS,"layout","private_output","separate_input_allocations"]},
-        "preservation":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"]},
-        "fallback":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"]},
-        "written":{"theorem":format!("store_{id}"),"status":"conditional","requires":["round_trip_codec"]},
-        "little_endian":{"theorem":format!("bytes_{id}"),"status":"conditional","requires":[FITS],
-            "observation":"decoded_destination_words",
-            "ownership_requires":["layout","private_output","separate_input_allocations"],
-            "fallback_requires":["layout","writes_exclude_input_allocations"]}
-    });
     if ordered {
         writeln!(
             out,
@@ -162,11 +129,6 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
   HaleIR.Buffer.Scatter.trajectory execution_{id} {root}"
         )
         .unwrap();
-        row["trajectory"] = json!({
-            "theorem": format!("trajectory_{id}"), "execution": format!("execution_{id}"),
-            "status": "conditional", "requires": [FITS],
-            "error_requires": ["layout","private_output","separate_input_allocations"]
-        });
     }
-    Some(row)
+    Some(reports::components(id, &rows, &unresolved, ordered))
 }

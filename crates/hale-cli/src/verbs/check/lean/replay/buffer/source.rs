@@ -1,6 +1,6 @@
 //! Connect ordered source operations to the same memory and result
 //! observation as the symbolic buffer. Pure suffixes are HaleIR.Program.
-use super::{word, ApplicationModel, Buffer, FunctionKind, FITS};
+use super::{reports, word, ApplicationModel, Buffer, FunctionKind};
 use hale_model::proof::{BufferSource, BufferStep};
 use serde_json::{json, Value};
 use std::fmt::Write;
@@ -139,7 +139,7 @@ theorem execution_{id} : HaleIR.Buffer.Source.Checked source_{id}
   HaleIR.Buffer.Source.checked (fun _ _ _ _ => rfl) {bytes}"
     )
     .unwrap();
-    let mut execution = json!({"theorem":format!("execution_{id}"), "status":"proved", "observation":"return_and_memory", "little_endian_requires":[FITS]});
+    let mut execution = reports::execution(id);
     let Some(sites) = sites else {
         return execution;
     };
