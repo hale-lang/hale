@@ -2,6 +2,7 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod index;
+pub mod lifecycle;
 pub mod logic;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
@@ -322,6 +323,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Ordered source steps of explicitly declared run hooks.
+    pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
     /// Sequenced bodies over the same slots and expressions as the word model.
     pub routines: std::collections::BTreeMap<String, Routine>,
     /// First-order structural equations for refinement on inductive inputs.
