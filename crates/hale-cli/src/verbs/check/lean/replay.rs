@@ -57,6 +57,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
     }
 }
 
+mod position;
 mod structural;
 mod invocation;
 
@@ -184,6 +185,13 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Position(p) => {
+                let member = rows.len() - goals.len() - 1;
+                let (goal, proof) = position::statement(definitions, ordinal, member, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Invocation { function, method, inputs, post } => {
                 let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
                 goals.push(goal);

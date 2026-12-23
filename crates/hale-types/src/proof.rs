@@ -7,6 +7,7 @@ mod decide;
 pub mod diagnostic;
 mod execute;
 pub mod formula;
+pub mod index;
 mod history;
 pub mod method;
 mod progress;
@@ -548,6 +549,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Position(Box<index::word::Proof>),
     Projection(Box<projection::Projection<'a>>),
     /// Projected outcome variables follow the entry words and binders.
     Invocation {

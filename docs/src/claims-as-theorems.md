@@ -205,6 +205,32 @@ the JSON diagnostic. Group failures by `proof.kind` and use
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
 
+## Exact lengths and positions
+
+For proofs about a buffer, its mathematical length can exceed any
+fixed machine representation. A position `i` in a buffer of length
+`n` has type `Fin n`. For example, the mirrored position has value
+`n - (i.val + 1)`. Two positions that coincide with their respective
+mirrors must agree, and such a position requires an odd length.
+These are facts about indexing. Applying them to a machine address
+requires a separate proof relating that address to the buffer.
+
+The shared index checker returns a proposed closed proposition and
+a proof separately. Replay checks the proposition over the full
+natural domain. It does not read a source theorem body.
+
+```sh
+hale verify tests/lean/verification/positions.hl --lean offsets --lean-derive --check-lean offsets
+```
+
+Here the number of four-byte records is only a proof parameter.
+Both ordinary functions compute a byte position. Under the declared
+bounds on record, lane and count the result lies in the buffer, and
+the capacity itself fits a signed word. The checker proves the bounds
+of intermediate operations before using the final inequality. The
+stride example under `crates/hale-cli/tests/fixtures` applies the
+same rule to interleaved channels after a header.
+
 ## Value and control proofs
 
 Try the [proof requirements](./claims.md#proof-requirements) from the
@@ -374,8 +400,12 @@ On a private call the caller arena comes first. The register fragment
 supports five `Int` arguments on x86-64 and seven on ARM64. Wasm uses
 an `i32` arena followed by up to 32 `i64` arguments. `invoke_F` checks
 the physical call under a live arena premise. An optimized helper can
-be inlined into the checked instructions. The resulting entry still
-has to decode in full.
+be inlined into the checked instructions. If a direct call remains on
+Wasm, Lean follows its arguments into a fresh set of locals and puts
+the returned word back on the caller's stack. The step count includes
+the callee. Both bodies have to decode in full. For scratch regions
+Lean also checks that the handle passed to the release routine is the
+one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
@@ -1181,6 +1211,27 @@ whose known effects belong to the allowed set. These readings assume
 faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
+
+### Following a message
+
+```sh
+hale verify tests/lean/verification/watch.hl --lean watch-proof --lean-derive --check-lean watch-proof
+```
+
+The gauge publishes on `buoy.north`. The receiving locus declares a
+dependency on `buoy.**`. The kernel checks the concrete subject against
+the declared pattern. It also checks every incoming path to a method of
+the locus, including calls through helpers. The same check on
+`tests/lean/pilot/annotations.hl` follows the archive's input back to
+the earlier planning message. A supervision failure starts a new chain.
+
+The gauge also asks for `no_silent_loss`. The manifest distinguishes
+two results. The source sites exclude swallowing, shedding and
+discarding on the selected route. Counting what happens at runtime
+also needs `Execution.Journal.honors`. Under that contract two
+identical publications can leave one copy pending and one reported
+failure. An unexplained removal violates the contract. A pending
+copy can stay pending indefinitely.
 
 ## The transition system
 
