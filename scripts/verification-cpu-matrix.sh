@@ -11,12 +11,13 @@
 # the decoders accept, and nothing more.
 #
 # Eight fixtures are not expected to pass on any CPU. logging.hl needs
-# its adapter. obligations.hl and diagnostics.hl are negative fixtures,
-# and diagnostics.hl does not build. The other five carry claims that
-# have no linked proof yet: settings.hl a method reached through a
-# seam, expression.hl a structural refinement over a recursive type,
-# lists.hl state in a bounded collection, and methods.hl and watch.hl
-# claims about a method's result and about a watched subject.
+# its adapter. obligations.hl is a negative fixture, and diagnostics.hl
+# carries a claim the model does not certify, for the diagnostics
+# tests, so it does not build. settings.hl, expression.hl and lists.hl
+# carry claims that have no linked proof yet: a method reached through
+# a seam, a structural refinement over a recursive type, and state in
+# a bounded collection. methods.hl and watch.hl have no claim the
+# linked check binds, so there is no artifact proof to make.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}
