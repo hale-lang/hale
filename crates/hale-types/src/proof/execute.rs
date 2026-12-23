@@ -422,6 +422,28 @@ impl<'a> Evaluator<'a> {
                     self.issue = Some(ProjectionIssue::Unsupported(site));
                 })?
             }
+            Expr::Call { .. }
+                if matches!(hale_syntax::bounded_ops::op_call(x), Some(("count", [_]))) =>
+            {
+                let (_, args) = hale_syntax::bounded_ops::op_call(x).unwrap();
+                super::state::bounded::read(scope, &args[0], None)?
+            }
+            Expr::Or {
+                inner,
+                disposition: hale_syntax::ast::OrDisposition::Substitute(other),
+                ..
+            } => {
+                let Some(("at", [place, index])) = hale_syntax::bounded_ops::op_call(inner) else {
+                    return Err("needs a resolved bounded list read");
+                };
+                let index = self.word(index, scope, next)?;
+                let mut fallback = scope.clone();
+                fallback.remove("err");
+                let other = self.word(other, &fallback, next)?;
+                let term = super::state::bounded::read(scope, place, Some((index, other)))?;
+                self.charge(term.nodes())?;
+                term
+            }
             Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
                 scope
                     .get(&format!("self.{}", name.name))

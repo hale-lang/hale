@@ -59,7 +59,7 @@ pub(crate) fn derive<'a>(
     }
 }
 
-fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()

@@ -1130,6 +1130,9 @@ crates/hale-codegen/tests/json_span_iter.rs#5 f21fbc665a9c2254
 crates/hale-codegen/tests/json_span_iter.rs#6 99fa60b73733ace9
 crates/hale-codegen/tests/k_max_builtin.rs#0 5e263b2c1c1c0675
 crates/hale-codegen/tests/k_max_builtin.rs#1 3678c3861cf5d5f8
+crates/hale-codegen/tests/k_max_builtin.rs#2 5e263b2c1c1c0675
+crates/hale-codegen/tests/k_max_builtin.rs#3 5e263b2c1c1c0675
+crates/hale-codegen/tests/k_max_builtin.rs#4 8732e75bd42f9360
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#0 b683bbc6c7ecdce0
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#2 39f28b0bc078fa4f
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#3 a6b8c5d95a21a5ec
