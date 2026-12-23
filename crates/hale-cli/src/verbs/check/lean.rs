@@ -3102,6 +3102,18 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+/// A command belongs to these equations only if they contain all its
+/// dependencies and it actually calls a member or the specification.
+fn structural_command<'a>(
+    p: &hale_types::proof::structural::Proof<'a>,
+) -> Option<&'a hale_model::proof::structural::Command> {
+    let command = p.program.command.as_ref()?;
+    let relevant = command.order.contains(&p.spec.1)
+        || p.entries.iter().any(|(_, i, _)| command.order.contains(i));
+    (relevant && command.order.iter().all(|i| p.order.contains(i))
+        && command.equalities.len() <= 64).then_some(command)
+}
+
 /// Each transfer is conditional on an actual command observation. Its
 /// name records the same request indices as the execution projection.
 fn word_transfers<'a>(
@@ -3239,6 +3251,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let mut has_structural_command = false;
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
     let mut restarts = Vec::new();
@@ -3295,6 +3308,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             }).collect();
                             if !transfers.is_empty() {
                                 projection["word_transfers"] = transfers.into();
+                            }
+                            if structural_command(p).is_some() {
+                                has_structural_command = true;
+                                projection["command"] = serde_json::json!(format!("c_{}_command", row.ordinal));
                             }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
@@ -3859,6 +3876,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+        if has_structural_command {
+            pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
+        }
     }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
