@@ -74,6 +74,45 @@ fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool
     );
 }
 
+// Reduce the linked reader in the kernel. The conditional dispatch
+// theorem is useful only with a nonempty list of interpreted calls.
+fn dispatches(dir: &Path, expected: &[bool]) {
+    let pkg = manifest(dir);
+    let entry = pkg["artifact"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["profile"] == "wasm-service")
+        .unwrap();
+    let id = entry["function"].as_u64().unwrap();
+    assert_eq!(entry["dispatch"], format!("service_{id}_dispatch"));
+    assert_eq!(
+        entry["dispatch_scope"]["intervals"],
+        format!("service_{id}_intervals")
+    );
+    let check = format!(
+        "import Artifact
+open HaleWasm.Trace
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:?} := by
+  decide +kernel
+"
+    );
+    fs::write(dir.join("Intervals.lean"), check).unwrap();
+    let checked = std::process::Command::new(lake().unwrap())
+        .args(["env", "lean", "../Intervals.lean"])
+        .current_dir(dir.join("pkg"))
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
 fn reject(dir: &Path) {
     let (code, out, err) = prove(dir);
     assert_ne!(code, 0, "{out} {err}");
@@ -126,6 +165,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
     check_examples(&dir, "wasm-service");
+    dispatches(&dir, &[true, false, true]);
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
     // Use the child link instead of the arena word as input to the
@@ -147,6 +187,23 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     }
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
+    dispatches(&dir, &[true]);
+    // Redirect just the second request from the original pointer to
+    // the first receipt in local 3. Both are i32 and point to one word.
+    // The method still checks but the two request operands now differ.
+    let module = dir.join("app.wasm");
+    let mut bytes = fs::read(&module).unwrap();
+    let mut sites = bytes
+        .windows(8)
+        .enumerate()
+        .filter_map(|(i, w)| (w == [32, 0, 16, 130, 128, 128, 128, 0]).then_some(i));
+    let second = sites.nth(1).unwrap();
+    assert_eq!(sites.next(), None);
+    bytes[second + 1] = 3;
+    fs::write(module, bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[false]);
     let path = dir.join("main.hl");
     let src = fs::read_to_string(&path).unwrap();
     let new = src

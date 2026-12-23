@@ -162,6 +162,11 @@ pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<se
     text.push_str(include_str!(
         "../../../../../../../../lean/Verification/WasmHistory.lean"
     ));
+    if services.iter().any(|s| !s.scalar) {
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmDispatch.lean"
+        ));
+    }
     if services.iter().any(|s| s.scalar) {
         text.push_str(include_str!(
             "../../../../../../../../lean/Verification/WasmScalar.lean"
@@ -342,6 +347,27 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
           "evidence":"instruction-semantics",
           "observes":"ordered invocation observations from pre-state, request, post-state and receipt, or stopped observations, with distinct answer, refusal and loss notices",
           "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
+        if !*scalar {
+            writeln!(
+                text,
+                "
+open HaleWasm.Trace in
+def service_{id}_intervals := Dispatch.linked artifactBytes {args}
+
+open WasmService{id} HaleWasm.Trace in
+theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_intervals = some xs) :
+    xs ≠ [] ∧ Dispatch.Refines locations (runtime artifactBytes) serviceTree view observe xs :=
+  Dispatch.certify (name := {args}) answered depends reads xs found
+"
+            )
+            .unwrap();
+            meta["dispatch"] = json!(format!("service_{id}_dispatch"));
+            meta["dispatch_scope"] = json!({
+                "intervals":format!("service_{id}_intervals"),
+                "requires":"a nonempty decoded interval list, control reaches the interval, both calls return on the same live receiver, the supplied caller arena remains live and setters affect only TLS, intervening stores are disjoint from observed state and held receipts",
+                "observes":"ordered calls, actual receipts and private steps. The same request word enables retry history. Transport selects loss or delivery. No source call site or enclosing command coverage"
+            });
+        }
         if *scalar {
             meta["requires"] = json!("validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries, fresh successful subregions, call frames protecting state and retained receipts, no additional visible runtime events");
         }
