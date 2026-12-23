@@ -455,6 +455,37 @@ lists slots 0 and 2 in `unresolved_slots` and sets `complete` to
 `false`. The aggregate result proof and all three store bounds still
 hold.
 
+## Rounding packed weights and repeating the computation
+
+```sh
+hale verify tests/lean/verification/rounded_layer.hl --lean rounded --lean-derive --check-lean rounded
+hale ingest-lean --fold-imports --package rounded -o rounded-graph
+```
+
+Each input word holds four offset-binary bytes in its low 32 bits.
+The two filters round signed weights to multiples of eight and sixteen,
+respectively. They add half a step and clear the low bits. This chooses
+the higher multiple on ties, including negative weights. The accumulator
+uses signed Hale words. No target vector arithmetic is assumed.
+
+For the first channel the original weight minus the rounded weight lies
+in [−4, 3]. Multiplication by an activation in [−128, 127] and addition
+over four lanes gives [−2032, 2048]. The second channel's error lies in
+[−4064, 4096]. The sum lies in [−6096, 6144]. The component bounds are
+checked against the actual decoded outputs at indices 1 and 3.
+
+The frame theorem keeps indices 0, 2 and 4 unchanged across any number
+of calls. With a fixed valid layout, nonwrapping extents and a private
+destination separate from the inputs, every reported result on another
+call equals the first and satisfies the same bound. This assumes no
+intervening updates. It imposes no behavior on an external device.
+The example operates on packed input bytes. It computes the lower
+precision values after loading them.
+
+In `tests/lean/verification/dither.hl`, the bias comes from another
+input and the two cleared bits are separated. The same rules prove a
+signed error in [−3, 10].
+
 ## Auditing an application with a linked record and an array result
 
 The following example combines the declarations and two claims in

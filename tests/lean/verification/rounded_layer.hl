@@ -1,0 +1,47 @@
+// Four offset-binary bytes per word. Round the signed weights
+// to the nearest multiple of eight or sixteen, with ties upward.
+fn component(word: Int) -> Int { return (word & 255) - 128; }
+fn exactPair(xs: Int, weights: Int) -> Int {
+    return component(xs) * component(weights)
+        + component(xs >> 8) * component(weights >> 8);
+}
+fn coarsePair(xs: Int, weights: Int, bias: Int, mask: Int) -> Int {
+    return component(xs) * ((component(weights) + bias) & mask)
+        + component(xs >> 8) * ((component(weights >> 8) + bias) & mask);
+}
+fn reference(xs: [Int; 1], weights: [Int; 2], row: Int) -> Int {
+    let data = xs[0];
+    let kernel = weights[row];
+    return exactPair(data, kernel) + exactPair(data >> 16, kernel >> 16);
+}
+fn approximate(xs: [Int; 1], weights: [Int; 2], row: Int, bias: Int, mask: Int) -> Int {
+    let data = xs[0];
+    let kernel = weights[row];
+    return coarsePair(data, kernel, bias, mask)
+        + coarsePair(data >> 16, kernel >> 16, bias, mask);
+}
+fn apply(xs: [Int; 1], weights: [Int; 2], output: [Int; 5]) -> Int {
+    let lo = reference(xs, weights, 0);
+    let hi = reference(xs, weights, 1);
+    let a = approximate(xs, weights, 0, 4, -8);
+    let b = approximate(xs, weights, 1, 8, -16);
+    output[1] = a;
+    output[3] = b;
+    return (lo - output[1]) + (hi - output[3]);
+}
+group channels = { apply };
+claims {
+    lower: require ensures(all channels, result >= -6096);
+    upper: require ensures(all channels, result <= 6144);
+}
+fn main() {
+    let mut dst = [5, 0, 7, 0, 11];
+    let weights = [67372036, 134744072];
+    std::test::assert(apply([0], weights, dst) == 6144, "negative activations");
+    std::test::assert(dst[1] == 61440 && dst[3] == 57344, "two rounded outputs");
+    std::test::assert(apply([0], weights, dst) == 6144, "same inputs again");
+    std::test::assert(apply([4294967295], weights, dst) == -6096, "positive activations");
+    std::test::assert(dst[1] == -60960 && dst[3] == -56896, "updated outputs");
+    std::test::assert(dst[0] == 5 && dst[2] == 7 && dst[4] == 11, "unchanged neighbours");
+    std::test::assert(weights[0] == 67372036 && weights[1] == 134744072, "untouched filters");
+}

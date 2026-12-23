@@ -91,6 +91,30 @@ theorem same (x : W) : Between (x - x) 0 0 := by
   unfold Between
   decide
 
+/-- Keep a mask containing the sign bit. Its complement is
+nonnegative and describes the discarded part of the original word. -/
+theorem highMask (m : W) (hx : Between x a b) (ok : (~~~m).toNat < 2^63)
+    (safe : Safe (a - (~~~m).toNat) (b - 0)) :
+    Between (x &&& m) (a - (~~~m).toNat) (b - 0) := by
+  have kept := sub hx (mask x (~~~m) ok) safe
+  rw [split, BitVec.not_not] at kept
+  exact kept
+
+/-- Account separately for a bias and for bits discarded after it.
+The difference premise can itself compare two different expressions. -/
+theorem byMask (m : W) (delta : Between (x-y) a b) (ok : (~~~m).toNat < 2^63)
+    (safe : Safe (a + 0) (b + (~~~m).toNat)) :
+    Between (x - (y &&& m)) (a + 0) (b + (~~~m).toNat) := by
+  have total := add delta (mask y (~~~m) ok) safe
+  rw [← split, BitVec.sub_eq_add_neg y _, ← BitVec.add_assoc,
+    BitVec.sub_add_cancel, ← BitVec.sub_eq_add_neg] at total
+  exact total
+
+theorem byOffset (x : W) (hy : Between y c d) (safe : Safe (0-d) (0-c)) :
+    Between (x - (x+y)) (0-d) (0-c) := by
+  rw [← BitVec.sub_sub]
+  exact sub (same x) hy safe
+
 theorem bySum {w z : W} (e : Between ((x-w)+(y-z)) l h) :
     Between (x+y-(w+z)) l h := by rw [sumDelta]; exact e
 

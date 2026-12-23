@@ -201,6 +201,32 @@ def Program.update (p : Program s) (v : View) (m : HaleMemory.Bytes) : HaleMemor
 def Program.observed (p : Program s) (a : Assignment s) (v : View) (m : HaleMemory.Bytes) : W :=
   BitVec.ofNat 64 (HaleMemory.readLE (p.update v m) (destination a v) 8)
 
+/-- Reexecute the same byte transition. Each call reads the previous
+heap, including any bytes written by the earlier calls. -/
+def Program.iterate (p : Program s) (v : View) (m : HaleMemory.Bytes) :
+    Nat → HaleMemory.Bytes
+  | 0 => m
+  | n+1 => p.update v (p.iterate v m n)
+
+def StableInputs (p : Program s) : Prop :=
+  ∀ v m n, Fits s v → ∀ a ∈ p.stores, ∀ P c heap loans i,
+    a.Placement (view v) P c heap loans i →
+    Preserved a.inputShape (view v) (memory m) (memory (p.iterate v m n)) ∧
+    inputs s (view v) (memory (p.iterate v m n)) = inputs s (view v) (memory m)
+
+theorem stable (ok : Safe p expanded)
+    (same : ∀ v m, Fits s v → p.after (LittleEndian.codec v) (memory m) = memory (p.update v m)) :
+    StableInputs p := by
+  intro v m n fits a hit P c heap loans i place
+  induction n with
+  | zero => exact ⟨fun _ _ _ _ _ _ _ => rfl, rfl⟩
+  | succ n ih =>
+    obtain ⟨_, _, kept, eq⟩ :=
+      ok.preserved _ (LittleEndian.codec v) (memory (p.iterate v m n)) _ hit _ _ _ _ _ place
+    rw [same v _ fits] at kept eq
+    exact ⟨fun t l width j lt k byte =>
+      (kept t l width j lt k byte).trans (ih.1 t l width j lt k byte), eq.trans ih.2⟩
+
 structure Projected (p : Program s) (expanded : Expr s.reads.length .word) : Prop where
   steps : ∀ a ∈ p.stores, LittleEndian.Projected a a.value
   after : ∀ v m, Fits s v → p.after (LittleEndian.codec v) (memory m) = memory (p.update v m)
@@ -211,12 +237,15 @@ structure Projected (p : Program s) (expanded : Expr s.reads.length .word) : Pro
     p.observed a v m = eval (inputs s (view v) (memory m)) a.value
   frame : ∀ v m q, (∀ a ∈ p.stores, ¬ (HaleMemory.Span.mk (destination a v) 8).contains q) →
     p.update v m q = m q
+  repeatFrame : ∀ v m n q, (∀ a ∈ p.stores, ¬ (HaleMemory.Span.mk (destination a v) 8).contains q) →
+    p.iterate v m n q = m q
+  repeatInputs : StableInputs p
 
 theorem project (ok : Safe p expanded) : Projected p expanded := by
   have same : ∀ v m, Fits s v → p.after (LittleEndian.codec v) (memory m) = memory (p.update v m) :=
     fun _ _ fits => update_eq _ fits ok.stores
   refine ⟨fun _ hit => LittleEndian.checked (ok.stores _ hit), same, ?_, ?_,
-    fun _ _ _ outside => unchanged _ outside⟩
+    fun _ _ _ outside => unchanged _ outside, ?_, stable ok same⟩
   · intro v m fits
     rw [ok.result, same v m fits]
   · intro v m fits a hit
@@ -224,6 +253,10 @@ theorem project (ok : Safe p expanded) : Projected p expanded := by
     have assigned := ok.written _ (LittleEndian.codec v) (memory m) a hit
     rw [same v m fits] at assigned
     exact Eq.trans (read (p.update v m) fits port size).symm assigned
+  · intro v m n q outside
+    induction n with
+    | zero => rfl
+    | succ n ih => exact (unchanged _ outside).trans ih
 
 /-- Each entry compares one stored component to a pre-state
 reference. Its interval describes that component alone. -/
@@ -265,6 +298,11 @@ structure Transfer (p : Program s) (expanded : Expr s.reads.length .word)
   coverage : (reports.map (fun r => r.slot.val) = List.range p.stores.length) ↔ complete = true
   perWord : ∀ r ∈ reports, r.field.Transfer r.field.value r.reference r.lo r.hi
   device : Substitute p reports
+  repeated : ∀ r ∈ reports, ∀ v m n, Fits s v →
+    ∀ P c heap loans i, r.field.Placement (view v) P c heap loans i →
+    let x : W := eval (inputs s (view v) (memory m)) r.reference
+    let y := p.observed r.field v (p.iterate v m n)
+    y = p.observed r.field v m ∧ r.lo ≤ x.toInt - y.toInt ∧ x.toInt - y.toInt ≤ r.hi
   outcome : ∀ r ∈ reports, ∀ v m, Fits s v →
     let x : W := eval (inputs s (view v) (memory m)) r.reference
     let y := p.observed r.field v m
@@ -284,12 +322,17 @@ theorem compose {reports : List (Comparison p)} {complete : Bool}
     (bound : ∀ r ∈ reports, r.Bound) : Transfer p expanded reports complete := by
   have perWord : ∀ r ∈ reports, r.field.Transfer r.field.value r.reference r.lo r.hi :=
     fun r hr => Assignment.compose (ok.stores _ (List.get_mem p.stores r.slot)) (bound r hr)
-  refine ⟨ok, bytes, covers, perWord, ?_, ?_⟩
+  refine ⟨ok, bytes, covers, perWord, ?_, ?_, ?_⟩
   · intro v m call extra fits required r hr
     have err := required r hr
     rw [bytes.words v m fits r.field (List.get_mem p.stores r.slot)] at err
     obtain ⟨_, _, _, success, _⟩ := (perWord r hr).2.1
     exact success (view v) (memory m) _ _ _ err
+  · intro r hr v m n fits P c heap loans i place
+    have hit : r.field ∈ p.stores := List.get_mem p.stores r.slot
+    have eq := (bytes.repeatInputs v m n fits _ hit _ _ _ _ _ place).2
+    simp only [bytes.words v _ fits _ hit, eq]
+    exact ⟨trivial, bound r hr _⟩
   intro r hr v m fits
   have hit : r.field ∈ p.stores := List.get_mem p.stores r.slot
   have accuracy := bound r hr (inputs s (view v) (memory m))

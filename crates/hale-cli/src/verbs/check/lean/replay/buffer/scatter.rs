@@ -73,7 +73,11 @@ theorem bytes_{id} : HaleIR.Buffer.Scatter.Projected assign_{id} expanded_{id} :
         "theorem":format!("store_{id}"),"port":port,"words":writes,
         "bounds":"proved","distinct":"proved",
         "written":{"status":"conditional","requires":["round_trip_codec"]},
-        "little_endian":{"theorem":format!("bytes_{id}"),"status":"conditional","requires":[FITS]},
+        "little_endian":{"theorem":format!("bytes_{id}"),"status":"conditional","requires":[FITS],
+            "frame":{"status":"proved","scope":"all_iterations_outside_written_words"},
+            "repeated_inputs":{"status":"conditional","requires":[
+                FITS,"layout","private_output","separate_input_allocations"
+            ]}},
         "preservation":{"status":"conditional","requires":[
             "round_trip_codec","layout","private_output","separate_input_allocations"
         ]}
@@ -139,6 +143,8 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
             "layout","private_output","separate_input_allocations","writes_only_output_words"
         ]},
         "failure":"no_value_guarantee",
+        "repeated":{"status":"conditional","scope":"source","observation":"same_decoded_words_and_error",
+            "requires":[FITS,"layout","private_output","separate_input_allocations"]},
         "preservation":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"]},
         "fallback":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"]},
         "written":{"theorem":format!("store_{id}"),"status":"conditional","requires":["round_trip_codec"]},
