@@ -241,6 +241,8 @@ pub struct Config {
     /// says once. Off by default for every verb, `hale verify`'s
     /// included; `--warn-string-match` turns it on.
     pub string_match_advisory: bool,
+    /// Explicit proof work for standalone mathematical propositions.
+    pub derive_theorems: bool,
     /// Whether the lowering view waits for a check with no error. On
     /// for every entry point; off only for the test harness's snapshot
     /// ([`Config::harness`]), which lowers what it is handed.
@@ -262,6 +264,7 @@ impl Config {
             allow_unowned_subscriber,
             wrap_main: false,
             build_rules: false,
+            derive_theorems: false,
             alloc_advisory: false,
             hot_path_advisory: false,
             string_match_advisory: false,
@@ -282,6 +285,7 @@ impl Config {
             allow_unowned_subscriber: false,
             wrap_main: false,
             build_rules: true,
+            derive_theorems: false,
             alloc_advisory: false,
             hot_path_advisory: false,
             string_match_advisory: false,
@@ -1812,7 +1816,9 @@ impl Snapshot {
                 };
                 let bundle = self.bundle();
                 let programs: Vec<&Program> = bundle.programs.values().copied().collect();
-                Ok(hale_types::claims::select_laws(&programs, &bundle.import_renames, &env))
+                let mut laws = hale_types::claims::select_laws(&programs, &bundle.import_renames, &env);
+                laws.derive_theorems = self.config.derive_theorems;
+                Ok(laws)
             })
             .as_ref()
     }
