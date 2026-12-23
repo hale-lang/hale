@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 
+mod byte_output;
+
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
         .as_object()
@@ -182,11 +184,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             };
             if !claim["model"].is_string()
                 || name != expected
+                || claim.get("sequence_bound").is_some()
                 || bound["unit"] != "nonterminal_constructor"
                 || bound["interpretation"] != "unsigned"
                 || !roots.insert(name)
             {
                 return Err(format!("invalid sequence bound for claim {id}"));
+            }
+            if let Some(output) = bound.get("byte_output") {
+                let root = byte_output::validate(output, name, id)?;
+                if claim.get("structural_projection").is_none() || !roots.insert(root) {
+                    return Err(format!("invalid byte output for claim {id}"));
+                }
             }
             claim["sequence_bound"] = bound.clone();
         }
@@ -259,6 +268,11 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .filter(|r| r["model"].is_string())
                 .ok_or_else(|| format!("artifact binding without a model theorem for {id}"))?;
             let t = theorem(binding, "theorem")?;
+            // Omitting the optional contract cannot turn its model
+            // theorem into evidence about the linked executable.
+            if t.starts_with("c_") && t.contains("_capacity") && t.ends_with("_buffer") {
+                return Err(format!("byte output is not an artifact binding {t}"));
+            }
             if !roots.insert(t) {
                 return Err(format!("duplicate binding {t}"));
             }
@@ -494,6 +508,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
     check_callees(&manifest, &rows)?;
+    byte_output::dependencies(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),

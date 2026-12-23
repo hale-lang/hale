@@ -3339,11 +3339,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {
-                                sequence_bounds.push(serde_json::json!({
-                                    "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
+                                let parent = bound.theorem(row.ordinal);
+                                let mut record = serde_json::json!({
+                                    "ordinal": row.ordinal, "theorem": parent,
                                     "argument": bound.budget, "unit": "nonterminal_constructor",
                                     "interpretation": "unsigned"
-                                }));
+                                });
+                                if bound.byte_output(p.program).is_some() {
+                                    record["byte_output"] = serde_json::json!({
+                                        "theorem": format!("{parent}_buffer"), "capacity": parent,
+                                        "scope": "model", "conditional": true,
+                                        "requires": ["address_and_room_fit", "each_word_fits_one_byte"],
+                                        "backend_requires": ["input_mapping", "owned_writable_span",
+                                            "disjoint_live_inputs", "matching_stores_count_and_terminal"]
+                                    });
+                                }
+                                sequence_bounds.push(record);
                             }
                         }
                     }

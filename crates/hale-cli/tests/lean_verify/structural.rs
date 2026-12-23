@@ -1202,6 +1202,77 @@ fn caller_buffer_retains_every_word_and_terminal_or_refuses_the_request() {
     let wide = check(&dir, &tagged);
     assert!(wide.contains("theorem c_0_capacity :"));
     assert!(!wide.contains("theorem c_0_capacity_buffer"));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert!(manifest["sequence_bounds"][0].get("byte_output").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn caller_buffer_ingestion_checks_the_compiled_parent_and_conditional_credit() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("caller-output-ingest");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/measurements.hl")).unwrap();
+    let proof = check(&dir, &src);
+    let ingest = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = ingest("graph");
+    assert_eq!(code, 0, "{out} {err}");
+    let read =
+        |f| serde_json::from_slice::<serde_json::Value>(&fs::read(dir.join(f)).unwrap()).unwrap();
+    let coverage = read("graph/coverage.json");
+    assert_eq!(coverage["flagged"], serde_json::json!([]));
+    assert_eq!(coverage["holes"], serde_json::json!([]));
+    let report = &coverage["package"];
+    assert_eq!(report["linked_claims"], 0);
+    assert_eq!(report["model_only_ordinals"], serde_json::json!([0]));
+    let output = &report["claim_rows"][0]["sequence_bound"]["byte_output"];
+    assert_eq!(output["capacity"], "c_0_capacity");
+    assert_eq!(output["theorem"], "c_0_capacity_buffer");
+    assert_eq!(output["conditional"], true);
+    assert!(coverage["roots"]
+        .as_array()
+        .unwrap()
+        .contains(&output["theorem"]));
+
+    // Both bounds prove the same proposition. A rebuilt package only
+    // gets credit for the theorem that actually supplied the bound.
+    let parent = proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0_capacity :"))
+        .unwrap();
+    let copy = parent.replace("c_0_capacity", "other_capacity");
+    let changed = proof
+        .replace(parent, &format!("{parent}\n{copy}"))
+        .replace("c_0_capacity.1", "other_capacity.1")
+        .replace("c_0_capacity.2", "other_capacity.2");
+    let mut manifest = read("pkg/MANIFEST.json");
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    manifest["files"]["Proofs.lean"] = serde_json::json!(digest);
+    fs::write(dir.join("pkg/Proofs.lean"), changed).unwrap();
+    fs::write(dir.join("pkg/MANIFEST.json"), manifest.to_string()).unwrap();
+    let (code, out, err) = ingest("bad");
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("byte output dependency mismatch"),
+        "{out} {err}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 

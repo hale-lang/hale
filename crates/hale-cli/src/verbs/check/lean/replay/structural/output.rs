@@ -1,26 +1,21 @@
 //! Project a lossless word stream only when every nonterminal is a
 //! single word with a tail. Other families retain their length proof.
-use super::{Proof, Sort};
+use super::Proof;
 use std::fmt::Write;
 
 const OUTPUT: &str = include_str!("../../../../../../../../lean/Verification/Output.lean");
 
 pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
     let Some(c) = &p.capacity else { return };
-    let mut cells = c.tails.iter().enumerate().filter_map(|(i, t)| t.map(|_| i));
-    let Some(tag) = cells.next() else {
+    let Some(cell) = c.byte_output(p.program) else {
         return;
     };
     let k = c.result;
-    // A second constructor would lose its tag. Extra fields would
-    // disappear on readback. Terminal constructors are kept intact.
-    if cells.next().is_some() || c.tails.len() < 2 {
-        return;
-    }
-    let (pair, rest) = match p.program.families[k].variants[tag].1.as_slice() {
-        [Sort::Word, Sort::Data(t)] if *t == k => ("w rest", "_ rest"),
-        [Sort::Data(t), Sort::Word] if *t == k => ("rest w", "rest _"),
-        _ => return,
+    let tag = cell.tag;
+    let (pair, rest) = if cell.tail == 1 {
+        ("w rest", "_ rest")
+    } else {
+        ("rest w", "rest _")
     };
     if !out.contains(OUTPUT) {
         out.push_str(OUTPUT);

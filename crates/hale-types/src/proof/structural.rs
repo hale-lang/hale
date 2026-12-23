@@ -178,7 +178,39 @@ pub struct Capacity {
     pub tails: Vec<Option<usize>>,
 }
 
+/// A reversible view of each emitted cell. The terminal itself is
+/// returned separately, with any fields it carries. A word must still
+/// fit a byte before the caller can publish the result.
+#[derive(Debug)]
+pub struct ByteOutput {
+    pub tag: usize,
+    pub tail: usize,
+}
+
 impl Capacity {
+    /// A second recursive constructor would lose its tag. Extra fields
+    /// would disappear on readback. Keep those families length-only.
+    pub fn byte_output(&self, ir: &Program) -> Option<ByteOutput> {
+        let mut cells = self
+            .tails
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.map(|j| (i, j)));
+        let (tag, tail) = cells.next()?;
+        if cells.next().is_some() || self.tails.len() < 2 {
+            return None;
+        }
+        let fields = &ir.families.get(self.result)?.variants.get(tag)?.1;
+        match (tail, fields.as_slice()) {
+            (0, [Sort::Data(t), Sort::Word]) | (1, [Sort::Word, Sort::Data(t)])
+                if *t == self.result =>
+            {
+                Some(ByteOutput { tag, tail })
+            }
+            _ => None,
+        }
+    }
+
     /// Bind the position to the replay root. Preserve the original
     /// two-input name for a bound on argument one.
     pub fn theorem(&self, ordinal: u32) -> String {
