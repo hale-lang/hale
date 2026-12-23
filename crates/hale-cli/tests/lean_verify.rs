@@ -16,8 +16,14 @@ use std::process::Command;
 #[path = "lean_verify/indices.rs"]
 mod indices;
 
+#[path = "lean_verify/propositions.rs"]
+mod propositions;
+
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
+
+#[path = "lean_verify/sampling.rs"]
+mod sampling;
 
 #[path = "lean_verify/structural.rs"]
 mod structural;

@@ -1,0 +1,53 @@
+// Orthographic camera looking along +z. Coordinates are integer
+// subpixels. The near sphere is in front of the far sphere. Both
+// are emissive. A tangent counts as a hit, a miss sees the sky.
+fn reference(sum: Int, x: Int, y: Int, cx: Int, cy: Int, radius: Int) -> Int {
+    let u = x - cx;
+    let v = y - cy;
+    if u * u + v * v <= radius * radius { return sum + 224; }
+    let dx = x - 10;
+    let dy = y - 7;
+    if dx * dx + dy * dy <= 25 { return sum + 96; }
+    return sum + 16;
+}
+
+fn square(t: Int) -> Int { return t * t; }
+
+fn intensity(x: Int, y: Int, cx: Int, cy: Int, r: Int) -> Int {
+    let d = square(x - cx) + square(y - cy);
+    if d > square(r) {
+        if square(x - 10) + square(y - 7) > 25 { return 16; }
+        return 96;
+    }
+    return 224;
+}
+
+fn trace(total: Int, x: Int, y: Int, cx: Int, cy: Int, r: Int) -> Int {
+    return total + intensity(x, y, cx, cy, r);
+}
+group sensors = { intensity };
+group rays = { trace };
+claims {
+    radiance: require refines(all rays, reference);
+    exposure: require ensures(all sensors, result >= 16 && result <= 224);
+}
+
+// P2 gray map. Four rays per pixel. Scale the maximum by the sample
+// count too, so the display ratio involves no integer division.
+// This deterministic preview visits every subpixel exactly once.
+fn main() {
+    println("P2");
+    println("8 8");
+    println(1020);
+    for y in 0..8 {
+        for x in 0..8 {
+            let mut total = 0;
+            for j in 0..2 {
+                for i in 0..2 {
+                    total = trace(total, x * 2 + i, y * 2 + j, 5, 8, 4);
+                }
+            }
+            println(total);
+        }
+    }
+}

@@ -56,9 +56,14 @@ fn session_wrappers_are_followed_on_native_targets() {
         assert_eq!(entry["runtime"]["symbol"], DISPATCH);
         // The protocol holds on every run of the wrapper's tree.
         assert_eq!(entry["runtime"]["execution"], "c_0_runs");
+        assert_eq!(entry["runtime"]["abort"], "c_0_abort");
+        let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+        assert!(lean.contains("theorem c_0_abort "));
+        assert!(lean.contains("HaleTrace.run_aborts _ rfl accepted"));
         if source == "session.hl" {
             // Both wrappers and their edits, whichever host runs this.
             check_examples(&dir, "session-trace");
+            check_examples(&dir, "failure");
         }
 
         let path = dir.join("app");

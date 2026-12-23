@@ -86,13 +86,22 @@ hypotheses intact. `Nat.add_comm` stays in `expressions.jsonl` with an
 unsupported status in the report. A wrapping machine word cannot represent
 every natural number.
 
-The first command checks each translation against the compiled module.
-The second repeats extraction and compares the generated files. The third
-asks the ordinary Hale verifier to discover proofs. A correctly translated
-statement can still be open in Hale. For example, on the pinned toolchain
-`Int64.sub_le` translates with both premises but can exceed the verifier's
-arithmetic budget. Use the dependency audit separately to check what the
-source proof relies on.
+Find each translated row's `locus` and `method` in the same report.
+The method forwards its arguments to the public export or evaluates
+one instance of the predicate. The owning constitution states the
+quantified claim. Evaluating one instance cannot establish it for all
+inputs.
+
+The first command checks correspondence with the compiled module and
+records the ordinary verifier's separate `independent_proof` verdict
+for each translated claim. The second repeats extraction and compares
+the generated files. Regenerate older directories before comparing
+across compiler versions. The third checks the emitted proof package.
+A claim can pass correspondence and remain `uncertified`. Read the
+producer's `diagnostic`, when present, to distinguish unsupported
+reasoning from an exhausted budget. A `violated` verdict indicates a
+counterexample. An unsupported translation instead has a `failure_stage`
+and no claim. Audit dependencies separately to inspect the source proof.
 
 For the coverage denominator, run
 `python3 ../../scripts/lean-translation-coverage.py --hale ../../target/release/hale`
@@ -100,6 +109,35 @@ from `lean/HaleCore` after a release build. The script selects explicitly
 named `Int64` definitions and theorems in the installed toolchain's
 `Init/Data/SInt` sources and checks the returned inventory against the
 selection. It reports translation, independently of proof search.
+
+### Representing Lean expressions as Hale data
+
+To inspect a theorem even when there is no executable representation,
+run the following from a trusted, built Lake checkout.
+
+```sh
+hale ingest-lean --kernel --module Init Fin.ext List.rotateLeft Nat.rec -o terms
+hale ingest-lean --check-kernel terms --module Init Fin.ext List.rotateLeft Nat.rec
+hale verify terms/main.hl
+```
+
+Read each method in `terms/main.hl` as a finite graph. Its record
+contains the declaration type, any transparent definition value and
+recursor rules. `ExprId` identifies shared syntax. `ContextId` follows
+lexical scope. `UseId` identifies one expression in one context.
+For example, the same de Bruijn index zero can name an argument or a
+proof in different contexts. An application's children keep the
+function and argument in that order, including implicit arguments.
+Its inferred type includes the substitution of the argument into
+the result type.
+
+`terms/coverage.json` maps each declaration to its record and owning
+theory. An external reference names a declaration outside the selection.
+Request it as a root to inspect it too. If Lean cannot annotate a term,
+the raw graph remains available with a `kernel_error` and status
+`syntax`. Replay regenerates the source and compares all four files.
+The verification command checks the structural claims. It cannot
+establish any of the propositions represented by those records.
 
 ## Auditing proof dependencies
 
@@ -187,6 +225,36 @@ A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
 
+### Measuring a project's declaration cone
+
+From the same trusted, built Lake checkout, set `HALE` to the Hale
+checkout and use the directory containing the project's Lean modules
+as `--src`. Install `ijson==3.4.0.post0` in a Python environment for
+streaming the audit. Use fresh output directories.
+
+```sh
+hale ingest-lean --module Example Example.headline -o seed
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --output report.json
+python3 "$HALE/scripts/lean-cone-coverage.py" seed batches --src src --replay --output repeat.json
+cmp report.json repeat.json
+```
+
+Keep the project and toolchain pinned across both commands. The script
+selects reachable definitions and theorems by module path, including
+private names. It invokes `--translate` on sorted batches. Replay calls
+`--check-translation` on each batch. The audit still trusts its input dump.
+
+Read `narrow_waists` as a graph measurement. Each count excludes the
+named theorem and counts other project declarations that lose every
+path from the root if that theorem is removed. Both edge kinds count,
+including paths that leave the project and later return.
+A theorem may have many direct users yet cut off very little.
+`ranked_first_blockers` counts the first refusal for each selected root.
+Removing that obstacle can expose others. Only translated claims enter
+`independent_proof`. These counts describe the verifier's judgments.
+Use `hale verify` with `--check-lean` for a kernel check of the emitted
+proofs.
+
 ## Understanding an open proof
 
 ```sh
@@ -260,6 +328,47 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+### From one ray to a sampled image
+
+```sh
+hale verify tests/lean/verification/rays.hl --lean rays --lean-derive --check-lean rays
+hale ingest-lean --fold-imports --package rays -o ray-audit
+```
+
+This orthographic camera looks along the positive z axis. Two emissive
+spheres are entirely in front of the camera, with the nearer one entirely
+in front of the other. A ray hits a sphere if the squared distance from
+its projected center is at most its squared radius. A tangent counts.
+The nearer sphere occludes the other. Coordinates and radii are integer
+subpixels. To interpret the word computations as plane geometry, keep
+coordinates in `[-32768, 32767]` and radii in `[0, 32767]` so squared
+distances fit. The proof compares the actual wrapping word expressions
+even outside these scene assumptions.
+
+The `radiance` claim compares a running-total implementation with a
+separate reference. The `exposure` claim bounds the contribution of one
+ray. The command prints a small P2 gray map, visiting all four subpixels
+of each pixel once. It scales the maximum by four to represent means
+without rounding. This preview is deterministic.
+
+For sampling, choose a finite list of ray origins per pixel and hold the
+scene fixed. The target is its mean reference intensity. The generated
+`c_0_sampling_0` theorem covers any positive sample count. Draw
+independently and uniformly with replacement from each list. Under
+exact combination of signed chunk sums, the expected estimate equals
+the target. Its mean squared error is the population variance divided
+by the number of rays. Expected absolute error converges to zero.
+
+An implementation may rearrange rays into chunks when it accounts for
+every copy and each final chunk sum fits. To bind another implementation,
+prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
+transfers this numerical tolerance to the reference and bounds the
+resulting mean squared error. Missing pixels fail the relation. A
+shrinking tolerance retains convergence. The compiler leaves the
+sampler, display path and target arithmetic for separate verification.
+
+### Recursive data
+
 For an example over recursive data, run
 
 ```sh
@@ -281,6 +390,23 @@ type. Swapping the subtraction operands gives a counterexample on two
 literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
+
+## Checking packed bit fields
+
+In `tests/lean/verification/lengths.hl`, one writer assembles four bytes
+and another computes the fields with word operations. They must both
+match `fields`. The layout comes from [RFC 1951 section 3.2.4](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.4).
+The low 16 bits carry the length. The high 16 bits of the pair carry
+its complement. A separate claim checks the discrepancy mask on
+arbitrary inputs, including pairs neither writer would produce.
+
+Run `hale verify tests/lean/verification/lengths.hl --lean lengths --lean-derive --check-lean lengths`.
+In `Proofs.lean`, `HaleIR.Bits.checked` checks the Boolean expression
+for each bit against the original words. Changing the complement mask
+breaks the writer comparison and the check on the generated pair.
+The other writer's recovery law and the reader comparison still hold.
+The claims cover these fields after alignment. They leave stream
+parsing, capacity checks and the surrounding zlib format open.
 
 ## Checking the result and effects of the same function
 
@@ -478,7 +604,11 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
-On Wasm the command check follows the constructors first. A constructor
+On Wasm the host passes two zeros to the exported command. Lean tracks
+each argument separately through the wrapper, including local spills.
+It checks that the wrapper forwards both arguments in order and returns
+the implementation's exit status. It also follows the constructor calls
+that run before the implementation. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.
 It also checks that the command drops the host print result before any
@@ -538,6 +668,21 @@ ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
 
+In `tests/lean/verification/lists.hl` the shelf saves its old length
+before a push. To prove `old_size <= 4`, the compiler also discovers
+the capacity bound on `items.count()`. The two-state laws include
+a separate proof that every count stays in range. One checks that a
+change preserves the first element when it stays live. Replacing it
+with a constant breaks that claim while the capacity, fallback and
+growth proofs survive. Only the live prefix is observable. A read after
+truncation uses its fallback even when the old bytes remain in storage.
+
+The group `appends` selects `Shelf::append`. Its two postconditions
+observe one call from entry to return. If the shelf was empty the
+first item must now equal the argument. The saved size must equal
+the entry count, even if the shelf was full. Pushing `x + 1` instead
+of `x` breaks only the first of these two obligations.
+
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
 
@@ -582,6 +727,21 @@ termination. `tests/lean/verification/recurrence.hl` exercises the same
 inductive sum with a nonzero starting value and a tail call. These work
 with ordinary Hale functions and compiler-generated proofs.
 
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.
+
 ## Checking control flow and field loads
 
 Try `tests/lean/verification/progress.hl` with the artifact commands
@@ -616,6 +776,11 @@ returned by the preceding call. The command checks all four values,
 so changing the category alone invalidates the proof even though both
 versions print `22`.
 
+On Wasm32, follow `runtime.execution` to `arenaSlot_runs`. For any
+caller arena pointer, the linked setter writes its four bytes in
+little-endian order and leaves every other byte alone. This check
+does not establish that the pointer names a live arena.
+
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
@@ -639,6 +804,12 @@ byte, and the runtime routines the method calls leave them alone. Edit `self.act
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 
+The statement begins with the width of a pointer, `.eight` on both of
+those targets, and the entry repeats it as `pointer_bytes`. The proof
+behind it also holds at `.four`, for a target with 32-bit addresses,
+where a record's address is four bytes of the receiver and a state
+word is still eight.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -654,8 +825,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 and macOS ARM64 you can check the same claim against
-the linked file.
+On Linux x86-64, macOS ARM64 and Wasm32 you can check the same claim
+against the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -665,8 +836,15 @@ registers hold at entry and whatever each load and call returns. The
 manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. Wasm32
-keeps the model theorem for this claim.
+receiver and the runtime contracts the specification lists.
+
+For Wasm, use `--target wasm32` on both commands and pass
+`--lean-artifact app.wasm` to the verifier. A branch on a marker byte
+treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
+to be zero or one. `c_0_serves` relates the publications of a returning
+wrapper to the model worker under the live receiver and ledger
+premises. A failed dispatch that ends in panic is a separate path.
+Nothing here guarantees that a remote observer received a reply.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
@@ -698,6 +876,42 @@ that export avoids the host and unknown code. Unsupported instructions
 or an incomplete reachable region prevent the proof from checking.
 The result concerns those bytes and that export. It says nothing about
 who built the module or whether it calculates the right price.
+
+## Standalone mathematical claims
+
+A theorem can quantify over natural numbers and finite positions without
+naming an executable function. For example, reversing a sequence can
+leave a position unchanged only when its size is odd.
+
+```text
+claims {
+    mirror: require theorem(
+        forall(s: Nat, b: Fin<s>,
+            implies(b == b.rev(), exists(k: Nat, s == 2 * k + 1)))
+    );
+}
+```
+
+`Nat` has no upper bound. `Fin<s>` ranges over positions strictly below
+a previously bound natural `s`. Use `b.val` for a natural value,
+`b.rev()` for reversal, `!(...)` for negation and `implies(p, q)` for
+a local assumption. The size index is part of the type.
+
+An ordinary check typechecks the statement and reports it as unchecked.
+To request discovery and check the emitted proof, run
+
+```sh
+src=tests/lean/verification/finite_positions.hl
+hale verify "$src" --lean positions --lean-derive --check-lean positions
+hale ingest-lean --fold-imports --package positions -o positions-audit
+```
+
+Without `--lean-derive`, `--lean` lists the deferred law under
+`not_emitted` with diagnostic kind `unchecked`. The `--json` flag exposes
+the same status and assumptions. The topology retains an uncertified row.
+Ordinary `Int` contracts, untyped `forall` in those contracts and
+`theorem(all group, predicate)` keep their existing semantics. The
+quantified types introduce no runtime representation.
 
 ## Who is trusted
 
@@ -1018,6 +1232,32 @@ whose known effects belong to the allowed set. These readings assume
 faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
+
+### Reusing a checked exclusion
+
+`Language.Substitution` in `lean/HaleCore` can join the compiler's
+existing closure certificates across a binding, including a callback
+through a reachable hole. Each part uses its own generated
+`model_<ordinal>`, `claim_<ordinal>` and `cert_<ordinal>`. For instance,
+with the `Model`, `Claims` and `Certs` modules of the `pilot.hl` package
+and `Language.Substitution` imported, this checks the identity binding.
+
+```lean
+open HaleCore HaleCore.Composition
+def parts : List Part := [{ model := model_2, claim := claim_2, cert := cert_2 }]
+#guard (compose? parts model_2 claim_2).isSome
+```
+
+For multiple components, give each part a `qualify` function mapping
+its local indices into the common function table. Supply the full
+joined model and desired group or effect exclusion to `compose?`. It
+checks root coverage, selected steps and forbidden observations before
+returning a standard certificate. `none` leaves the claim unresolved.
+The caller remains responsible for supplying the actual joined tables.
+
+Run `scripts/check-composition.sh` to exercise the compiler pilots, or
+pass a trusted local package directory and the ordinal of an exclusion.
+The script checks the returned certificate and rejects a missing one.
 
 ### Following a message
 

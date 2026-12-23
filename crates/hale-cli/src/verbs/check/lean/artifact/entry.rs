@@ -433,7 +433,17 @@ pub(super) fn emit(
     {
         return Ok(None);
     }
-    let limit = if !wasm { NATIVE_LIMIT } else { super::LIMIT };
+    let limit = if !wasm {
+        NATIVE_LIMIT
+    } else if table.rows.iter().any(|row| {
+        matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
+    }) {
+        // The bus runtime is linked even when a wider reply leaves
+        // just the independent word claims eligible for checking.
+        64 * 1024
+    } else {
+        super::LIMIT
+    };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
@@ -773,6 +783,7 @@ theorem {label}_bytes : {forall}∃ x{arity} : W, run linked_{f} [{list}] = some
                 let (all, proof) = binders(&names_lean);
                 let args = names_lean.join(" ");
                 let goal = spec.body.bind(&mut |v| match v {
+                    Reference::Count(..) | Reference::Element(..) => Err("needs a list layout"),
                     Reference::Result => Ok(Term::Arg(r)),
                     Reference::Current(x) | Reference::Old(x) => names
                         .iter()

@@ -137,6 +137,24 @@ private def localOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation 
   guard (v.i32 == old.i32)
   return {s with pc := q, stack := (if op == 0x21 then rest else s.stack), locals := s.locals.set i v}
 
+-- Keep large negative coefficients small in the word identities
+-- supplied to the arithmetic prover. This changes neither the single
+-- i64.mul instruction in the trace nor the wrapping product.
+private def product (x y : Expr) : Expr :=
+  match y with
+  | .lit k => if k.msb then .sub (.lit 0) (.mul x (.lit (-k))) else .mul x y
+  | _ => .mul x y
+
+private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
+    (product x y).eval args = (Expr.mul x y).eval args := by
+  unfold product
+  split
+  · split
+    · simp only [Expr.eval]
+      cases x.eval args <;> simp [BitVec.mul_neg]
+    · rfl
+  · rfl
+
 private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
   if [0x20,0x21,0x22].contains op then return ← localOp b op s
   let p := s.pc+1
@@ -158,8 +176,11 @@ private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation :
   let z ← match op with
     | 0x7c => some (Expr.add x y)
     | 0x7d => some (Expr.sub x y)
-    | 0x7e => some (Expr.mul x y)
+    | 0x7e => some (product x y)
     | 0x83 => some (Expr.band x y)
+    | 0x88 => do
+      let .lit shift := y | none
+      pure (Expr.shr x (shift.toNat % 64))
     | 0x86 => do
       let .lit shift := y | none
       pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
@@ -248,52 +269,8 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
       return {body with startup := trace.count+1}
   wordCode m frame [] .plain [] 4096
 
-/-- An operand of the setter body: a constant or the one parameter. -/
-private inductive Operand
-  | const (n : Nat)
-  | param
-  deriving DecidableEq
-
-/-- Follow `i32.const`, `local.get 0`, `i32.store` and the closing
-    `end` on a symbolic operand stack. Return the address of each store
-    of the parameter. Any other instruction or operand rejects the body. -/
-private def setterCode (b : Bytes) (stop p : Nat) (stack : List Operand) (stores : List Nat) :
-    Nat → Option (List Nat)
-  | 0 => none
-  | fuel+1 => do
-    let op := byte b p
-    if op == 0x0b then
-      guard (p+1 == stop && stack.isEmpty)
-      return stores.reverse
-    if op == 0x41 then
-      let (n,q) ← read b (p+1)
-      -- A non-negative constant ends in a byte with its sign bit clear.
-      guard (byte b (q-1) < 0x40)
-      return ← setterCode b stop q (.const n :: stack) stores fuel
-    if op == 0x20 then
-      let (i,q) ← read b (p+1)
-      guard (i == 0)
-      return ← setterCode b stop q (.param :: stack) stores fuel
-    if op == 0x36 then
-      let (align,q) ← read b (p+1)
-      let (off,r) ← read b q
-      guard (align ≤ 2)
-      match stack with
-      | .param :: .const base :: rest =>
-        return ← setterCode b stop r rest ((base+off) :: stores) fuel
-      | _ => none
-    none
-
-/-- Linked runtime setter for the current caller arena. Validate
-    (i32) -> () with no locals, then follow its instructions. Its one
-    effect is a pointer-width store of the parameter. Check the address
-    for alignment and bounds. -/
-def setSlot (b : Bytes) (name : List Nat) : Option Nat := do
-  let s ← namedBody b name 0 false
-  guard (byte b s.lo == 0)
-  let [off] ← setterCode b s.hi (s.lo+1) [] [] 8 | none
-  guard (off > 0 && off%4 == 0 && off+4 ≤ (← memorySize b))
-  return off
+-- The caller-arena setter and its execution theorem are included only
+-- for packages with state claims, from WasmSetter.lean.
 
 -- Resolve the two external contracts once. The run must acquire a
 -- child from the incoming parent and release that very child once.
