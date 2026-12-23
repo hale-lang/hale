@@ -22,10 +22,10 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
     // Bytes and capacity describe the model even when the optional
     // projection inventory has been removed.
-    if matches!(role, "" | "projection" | "command" | "outcome")
-        || role.starts_with("capacity")
-        || print
-    {
+    if role.starts_with("capacity") {
+        return Err(format!("model proof {name} is not an artifact binding"));
+    }
+    if matches!(role, "" | "projection" | "command" | "outcome") || print {
         return Err(format!("model proof {name} cannot certify an artifact"));
     }
     if row.get("ordinal").is_some() && ordinal(row)? != id {
