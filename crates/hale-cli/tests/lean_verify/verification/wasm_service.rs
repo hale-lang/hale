@@ -397,10 +397,56 @@ fn check_caller_layout(dir: &Path) {
     segment["journal"][1] = link;
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
     let (code, out, err) = audit("swapped-caller");
-    fs::write(&path, original).unwrap();
+    fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("Wasm caller layouts do not match"), "{err}");
     assert!(!dir.join("swapped-caller/coverage.json").exists());
+
+    // The hooks, endpoints, source names, proofs and layouts stay fixed.
+    // Exchange occurrences in *both* inventories. Agreement between
+    // the manifest rows cannot show which pair the theorem covers.
+    let mut edited = manifest(dir);
+    let [first, last] = edited["lifecycle_pairs"]
+        .as_array_mut()
+        .unwrap()
+        .as_mut_slice()
+    else {
+        panic!("expected two checked pairs")
+    };
+    for key in ["ordinal", "first_site", "second_site"] {
+        assert_ne!(first[key], last[key]);
+        std::mem::swap(&mut first[key], &mut last[key]);
+    }
+    let sources = edited["lifecycle_pairs"].take();
+    let mut changed = 0;
+    for row in edited["artifact"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|entry| entry.get_mut("caller_segments")?.as_array_mut())
+        .flatten()
+    {
+        let source = sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["theorem"] == row["source"])
+            .unwrap();
+        row["ordinal"] = source["ordinal"].clone();
+        row["sites"] = serde_json::json!([source["first_site"], source["second_site"]]);
+        changed += 1;
+    }
+    assert_eq!(changed, 2);
+    edited["lifecycle_pairs"] = sources;
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("swapped-sites");
+    fs::write(&path, &original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("lifecycle rows do not match the imported calls"),
+        "{err}"
+    );
+    assert!(!dir.join("swapped-sites/coverage.json").exists());
 }
 
 #[test]

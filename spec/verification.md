@@ -4853,10 +4853,12 @@ actual requests and receipts, ordered events, source reply bindings
 and optional private increment to the checked source trace. It requires
 an execution satisfying the interval's memory and runtime contracts.
 A lost acknowledgement requires a separate transport observation.
-The importer matches each hook, target and both call sites to the
-source row and checks the caller link, private field and offset against
-the imported cursor for every frame local. These extra roots add no
-claim credit. An unavailable interval leaves the method proofs intact.
+The importer matches the hook, target, ordinal and both call sites to
+the source row. It checks that row against the imported trace and
+segment, including the request, reply bindings and private increment.
+It checks the caller link, private field and offset against the imported
+cursor for every frame local. These extra roots add no claim credit.
+An unavailable interval leaves the method proofs intact.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or

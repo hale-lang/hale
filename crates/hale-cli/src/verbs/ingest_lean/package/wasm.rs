@@ -51,6 +51,9 @@ pub(super) fn check_cursors(m: &Value, lake: &Path, dir: &Path, out: &Path) -> R
     if text.is_empty() {
         return Ok(());
     }
+    // The caller and its source row can both name the wrong occurrence.
+    // Read the source row back from the same imported segment as the proof.
+    super::lifecycle::statements(m, &mut text)?;
     let helper = out.join("WasmInventory.lean");
     std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
     let status = Command::new(lake)
@@ -60,7 +63,7 @@ pub(super) fn check_cursors(m: &Value, lake: &Path, dir: &Path, out: &Path) -> R
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {
-        return Err("Wasm caller layouts do not match the imported cursors".into());
+        return Err("Wasm caller layouts do not match the imported cursors or lifecycle rows do not match the imported calls".into());
     }
     Ok(())
 }
