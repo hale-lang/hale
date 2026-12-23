@@ -1,63 +1,13 @@
 //! Runtime-keyed private sets and maps. Resolve the same checked publication,
 //! subscriber and collection as the shared multi-key history theorem.
 use super::*;
-use crate::shared::wasm_sender;
+use crate::shared::wasm_sender::{self, layout, Payload};
 use hale_model::proof::{
     meaning::{Carrier, Meaning},
-    DeliveryWord, Membership,
+    DeliveryWord, Membership, SendWord,
 };
-use hale_model::TopicId;
+
 use hale_types::proof::{evaluate, Evidence};
-
-struct Payload {
-    bytes: usize,
-    offset: usize,
-    fields: Vec<(String, Meaning)>,
-}
-
-// The shared judgment resolves the identity, guard, reply selector and stored
-// index. The payload contract supplies declaration order. Cross-check
-// each flat field before using the Wasm ABI for consecutive i64 words.
-fn layout(
-    model: &ApplicationModel,
-    topic: TopicId,
-    field: &str,
-    cell: Option<&str>,
-) -> Option<Payload> {
-    let facts = &model.analyses.proof_bodies.meanings;
-    let Meaning::Record(record) = &facts.topics.get(&topic)?.ty else {
-        return None;
-    };
-    let fields = facts.records.get(record)?;
-    let row = &model.entities.topics[topic.index()];
-    let payload = &model.entities.payloads[row.payload.index()];
-    if cell.is_some_and(|name| name != record)
-        || payload.opaque
-        || row.bound.is_some()
-        || fields.len() > 4096 / 8
-        || facts.topic_key(topic)?.name != field
-    {
-        return None;
-    }
-    let mut seen = BTreeSet::new();
-    let mut offset = None;
-    let mut ordered = Vec::new();
-    for (i, slot) in payload.shape.split(';').enumerate() {
-        let name = slot.strip_suffix(":i")?;
-        if !seen.insert(name) || facts.carrier(&fields.get(name)?.ty)? != Carrier::INT {
-            return None;
-        }
-        ordered.push((name.to_owned(), fields.get(name)?.ty.clone()));
-        if name == field {
-            offset = Some(8 * i);
-        }
-    }
-    (seen.len() == fields.len()).then_some(Payload {
-        bytes: 8 * fields.len(),
-        offset: offset?,
-        fields: ordered,
-    })
-}
 
 // Retain the source of each word separately, even when two fields
 // have the same declared identity and identical machine layout.
@@ -99,7 +49,7 @@ pub(super) struct Law {
     index: String,
     identity: Option<String>,
     cell: String,
-    sender: Option<wasm_sender::Sender>,
+    sender: Option<wasm_sender::Keyed>,
     input: Payload,
     output: Payload,
     storage: Membership,
@@ -221,6 +171,25 @@ pub(super) fn emit(
             Membership::HashMap => "hashmap",
         };
         let fields = law.projection.join(", ");
+        let mut operands = Vec::new();
+        let mut origins = Vec::new();
+        let mut key_local = 0;
+        if let Some(s) = &law.sender {
+            key_local = s.key_local;
+            for word in &s.words {
+                match word {
+                    SendWord::Param(i) => {
+                        operands.push(format!(".localId {}", i + 1));
+                        origins.push(json!({"local":i + 1}));
+                    }
+                    SendWord::Literal(n) => {
+                        operands.push(format!(".literal (BitVec.ofInt 64 ({n}))"));
+                        origins.push(json!({"int":n}));
+                    }
+                }
+            }
+        }
+        let operands = operands.join(", ");
         // Cooperative Wasm32 ABI. The single child pointer follows the
         // arena. The child has no ordinary params and one inline table.
         writeln!(
@@ -229,7 +198,7 @@ pub(super) fn emit(
 section
 open HaleTrace HaleWasm.Trace HaleWasm.Trace.Keyed
 
-def layout_{n} : Layout := ⟨4,24,40,96,{request_size},{key_offset},{reply_size},{reply_offset},[{fields}]⟩
+def layout_{n} : Layout := ⟨4,24,40,96,{request_size},{key_offset},{reply_size},{reply_offset},[{fields}],{key_local},[{operands}]⟩
 def worker_{n} := (Keyed.worker artifactBytes {wrapper} {reclaim} {rep}).getD
   ⟨⟨⟨0,0,[],[]⟩,.stuck 0⟩,0,0,0,0⟩
 set_option cbv.maxSteps 900000 in
@@ -279,10 +248,12 @@ end"
         });
         // A delivered message can still be checked if the publisher's
         // parameter has a different nominal type or there are several senders.
-        let Some(sender) = &law.sender else {
+        let Some(publisher) = &law.sender else {
             entries.push(worker);
             continue;
         };
+        let sender = &publisher.target;
+        let arity = publisher.arity;
         let send = lean_list(sender.symbol.as_bytes());
         let req = lean_list(sender.subject.as_bytes());
         let submit = include_str!("../../../../../../../../lean/Verification/WasmKeyedSend.lean")
@@ -290,13 +261,17 @@ end"
         writeln!(text, "
 section
 open HaleTrace HaleWasm.Trace HaleWasm.Trace.Keyed
-def sender_{n} := (Keyed.sender artifactBytes {send} {req}).getD
+def sender_{n} := (Keyed.sender artifactBytes {send} {req} {arity}).getD
   ⟨⟨0,0,[],[]⟩,0,.stuck 0⟩
 
 set_option cbv.maxSteps 900000 in
-theorem c_{n}_publisher : Submits sender_{n} ∧ CanSubmit sender_{n} := by
+theorem c_{n}_publisher : Submits layout_{n} sender_{n} ∧ CanSubmit layout_{n} sender_{n} := by
+  unfold layout_{n}
 {submit}
-theorem c_{n}_submit : Submits sender_{n} := c_{n}_publisher.1
+theorem c_{n}_submit : Submits layout_{n} sender_{n} := c_{n}_publisher.1
+
+theorem c_{n}_arguments : Realizable layout_{n} sender_{n} worker_{n} 0x20000 0x22000 0x24000 :=
+  realize c_{n}_publisher.2 c_{n}_handler.2.2 c_{n}_runs c_{n}_handler.2.1
 
 theorem c_{n}_possible (h : HaleHistory.Keyed.History) :
     ∃ owner child queue actual, Matched layout_{n} sender_{n} worker_{n} owner child queue
@@ -309,9 +284,12 @@ theorem c_{n}_queue : Route.sameQueue sender_{n} worker_{n}.wrapper = true := by
 
 theorem c_{n}_paired {{owner child queue : HaleTrace.W}} {{p : Pair}} {{s t : HaleHistory.Keyed.State}}
     (live : Live layout_{n} sender_{n} worker_{n} owner child queue p s t) :
-    let k := p.send.reg 1
-    p.input.id = k ∧
-    (∃ args frame, outgoing sender_{n} p.send = [(args,frame)] ∧ args[5]? = some k) ∧
+    let k := p.send.reg layout_{n}.keyLocal
+    p.input.id = k ∧ p.input.row layout_{n} = layout_{n}.words p.send ∧
+    (∃ args frame, outgoing layout_{n} sender_{n} p.send = [(args,frame)] ∧ args[5]? = some k ∧
+      recordAt layout_{n} args frame = some (k,layout_{n}.words p.send)) ∧
+    (∀ d ∈ packets worker_{n} p.handle (worker_{n}.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1,
+      Published layout_{n} p.input d.1 d.2) ∧
     (worker_{n}.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
     t = HaleHistory.Keyed.step HaleHistory.Keyed.direct s k .deliver ∧
     (∀ y, k ≠ y → t.atKey y = s.atKey y) ∧
@@ -354,7 +332,8 @@ end").unwrap();
         };
         entries.push(json!({
             "function":sender.index,"symbol":sender.symbol,"abi":"keyed-sender",
-            "subject":sender.subject,"key_local":1,"identity":law.identity,"evidence":"instruction-semantics",
+            "subject":sender.subject,"arity":arity,"key_local":key_local,"words":origins,
+            "invocation":format!("c_{n}_arguments"),"identity":law.identity,"evidence":"instruction-semantics",
             "execution":format!("c_{n}_submit"),"dispatch":format!("c_{n}_queue"),
             "requires":"validated module, defined accesses, stable subject data and queue, preserved private shadow stack with 4096 bytes headroom, successful arena calls, correct local dispatch and serializer"
         }));
