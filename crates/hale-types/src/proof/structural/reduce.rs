@@ -10,6 +10,7 @@ mod offset;
 mod pack;
 mod split;
 mod transport;
+pub mod supply;
 
 use super::failure::Failure;
 type Checked<T> = Result<T, Failure>;

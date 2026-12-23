@@ -3126,11 +3126,33 @@ compares joining with a recursive call on the extracted suffix to
 calling the loop on the tape at the actual successful boundary.
 The `flag` law checks selection on an arbitrary encoded bit and tail.
 
-These comparisons share the single-block decoder. They do not
-establish its format rules or prove that the initial fuel is sufficient
-for every well-formed stream. The cursor observation is the complete
+These comparisons share the single-block decoder. Its format rules
+need independent evidence. The cursor observation is the complete
 returned plan. Eager evaluation of a later call can still occur when
 an earlier error discards its result.
+
+`block_budget.hl` separately compares the framed entry with an entry
+that extends its iteration allowance by an arbitrary tape. The
+compiler proves a stronger statement over the projected fold. For
+any unread tape, any two allowances at least as long as that tape
+give identical results. At an empty cursor the result must be the
+same with either an empty or a nonempty allowance. In the nonempty
+case the next cursor must fit within the tail of the current input.
+An iteration can therefore consume one allowance cell. The step may
+pass its remaining allowance only to the recursive call. Neither the
+result nor a branch test may inspect its contents.
+
+With `--lean-derive` the compiler infers a natural number measure for
+a linear recursive type and types carrying it. It counts a link in
+the selected type as one and follows at most one carrying field per
+constructor in other types. It checks each relevant helper for every
+upper bound on all its carrying arguments. Returning the original
+input cell can preserve the bound. Adding a link without a matching
+input link is outside this rule. Lean checks the helper inductions,
+the strict decrease, both allowances and the original call arguments.
+`trace_budget.hl` uses the same proof with a different tail position
+and a word result. This is a bound on iterations in the application
+model. Stack space, allocation and machine costs need other evidence.
 
 In opt-in composition, the search can inspect the result positions
 of one layer of constructor equations. A call there can suggest an

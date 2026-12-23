@@ -1187,7 +1187,28 @@ empty tape at every boundary. Both traversals still agree, but the
 separate `cursor` claim loses its proof. That claim checks the returned
 plan against continuing directly on the tape stored in the boundary.
 
-The print queue uses the same induction rule with different input
+Two loops given the same allowance can both stop early. To check
+that the decoder starts with enough iterations, run
+
+```sh
+hale verify tests/lean/verification/block_budget.hl --lean budget --lean-derive --check-lean budget
+hale verify tests/lean/verification/trace_budget.hl --lean runs --lean-derive --check-lean runs
+```
+
+In `block_budget.hl`, the decoder gets one iteration per input bit.
+The reference extends that allowance by an arbitrary tape. They
+return the same action plan on all byte inputs, including malformed
+ones. The compiler proves that each recursive call has strictly
+less unread input. It counts only input links, so a long sequence
+of copy actions can still carry a short unread suffix. The proof
+checks both branches of every helper that can carry that suffix.
+
+The second example counts runs of equal readings. Its cursor can
+skip several readings in one step. Returning the original cursor
+can make the result depend on how many iterations remain. The
+comparison then loses its proof.
+
+The print queue uses the block sequence rule with different input
 and output types. Each job supplies a stop flag and a report that can
 include pages or a jam. The compiler proves how a report combines
 with the remaining pages, then applies that equation inside the job

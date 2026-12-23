@@ -457,3 +457,88 @@ fn batch_footer_rechecks_builders_with_a_leading_tail() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_input_spine_suffices_for_all_frame_iterations() {
+    let dir = scratch("block-budget");
+    let src = format!(
+        "{}\n{}",
+        super::deflate_library(),
+        super::deflate_entry("block_budget")
+    );
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem sufficient"));
+    assert!(proof.contains("have decrease"));
+    for (from, to) in [
+        ("blocks(t, suffix(one(xs)))", "blocks(t, xs)"),
+        (
+            "Action::Boundary(t) -> t,",
+            "Action::Boundary(t) -> bit(0, bit(0, bit(0, t))),",
+        ),
+        ("if finalBit(xs) == 1", "if finalBit(xs) == x"),
+        (
+            "extend(bits(xs), more), bits(xs)",
+            "extend(bits(xs), more), more",
+        ),
+        ("Bit::Next(x, extend(t, more))", "Bit::Next(x, more)"),
+        (
+            "Bit::End -> Plan { node: Action::Short },\n        Bit::Next(x, t) -> if finalBit",
+            "Bit::End -> Plan { node: Action::End },\n        Bit::Next(x, t) -> if finalBit",
+        ),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_run_counter_may_skip_inputs_but_cannot_reuse_its_cursor() {
+    let dir = scratch("trace-budget");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/trace_budget.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem sufficient"));
+    if let Some(lake) = lake() {
+        // The certificate has to establish the bound on the tail,
+        // even though a bound on the entire previous input is easier.
+        let line = proof
+            .lines()
+            .find(|s| s.contains("have decrease :"))
+            .unwrap();
+        let (left, right) = line.split_once(" ≤ ").unwrap();
+        let forged = format!(
+            "{left} ≤ Nat.succ ({}) := by",
+            right.trim_end_matches(" := by")
+        );
+        fs::write(dir.join("OldLength.lean"), proof.replacen(line, &forged, 1)).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../OldLength.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !output.status.success() && err.contains("error:") && !err.contains("timeout"),
+            "{err}"
+        );
+    }
+    for (from, to) in [
+        ("skip(t, v)", "skip(xs, v)"),
+        ("transitions(t, rest(xs))", "transitions(t, xs)"),
+        (
+            "else { xs }",
+            "else { Trace { row: Row::Reading(xs, value) } }",
+        ),
+        ("1 + transitions", "n + transitions"),
+        ("plus(xs, spare), xs", "plus(spare, xs), xs"),
+        ("if current(xs) == 0 { 0 }", "if current(xs) == 0 { 1 }"),
+    ] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

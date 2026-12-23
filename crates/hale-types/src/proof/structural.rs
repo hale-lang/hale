@@ -7,6 +7,7 @@ pub(super) use project::project;
 
 mod failure;
 mod reduce;
+pub use reduce::supply;
 pub use reduce::modular::{Modular, ModularCase};
 mod closure;
 use super::{Evidence, Refusal};
@@ -160,6 +161,7 @@ pub enum Derivation {
     /// an arbitrary argument. No induction hypothesis is available.
     Guard(Box<Guarded>),
     Transport(Box<Transport>),
+    Supply(Box<supply::Supply>),
     Direct(Lemma),
     /// A fresh, exhaustive split inside each constructor case. The
     /// induction hypothesis remains universal over the word parameter.
@@ -218,7 +220,7 @@ impl Derivation {
             cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
         };
         match self {
-            Self::Modular(_) | Self::Transport(_) => false,
+            Self::Modular(_) | Self::Transport(_) | Self::Supply(_) => false,
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
@@ -322,6 +324,34 @@ pub struct Composition {
     pub reference_consumer: usize,
     pub outer: Lemma,
     pub inner: Lemma,
+}
+
+/// Data types needed by these projected definitions, in declaration
+/// order. Include fields whose types occur only inside a constructor.
+pub fn families(ir: &Program, order: &[usize]) -> BTreeSet<usize> {
+    let mut sorts = BTreeSet::new();
+    for &i in order {
+        let f = &ir.functions[i];
+        for t in f.inputs.iter().chain([&f.result]) {
+            if let Sort::Data(k) = t {
+                sorts.insert(*k);
+            }
+        }
+    }
+    // Embedded types may occur only inside a constructor. The
+    // projection numbers them before the types that use them.
+    for k in (0..ir.families.len()).rev() {
+        if sorts.contains(&k) {
+            for (_, fields) in &ir.families[k].variants {
+                for sort in fields {
+                    if let Sort::Data(j) = sort {
+                        sorts.insert(*j);
+                    }
+                }
+            }
+        }
+    }
+    sorts
 }
 
 #[derive(Debug)]

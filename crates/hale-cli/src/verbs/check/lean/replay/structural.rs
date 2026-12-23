@@ -12,6 +12,7 @@ mod measure;
 mod output;
 mod staged;
 mod transport;
+mod supply;
 
 const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
 
@@ -388,6 +389,7 @@ impl Replay<'_> {
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Supply(plan) => supply::emit(out, self, i, plan),
             Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {
                 let name = format!("guarded_entry_{i}");
@@ -543,29 +545,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
     writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
-    let mut sorts = BTreeSet::new();
-    for &i in &p.order {
-        let f = &p.program.functions[i];
-        for t in f.inputs.iter().chain([&f.result]) {
-            if let Sort::Data(k) = t {
-                sorts.insert(*k);
-            }
-        }
-    }
-    // Embedded types may occur only inside a constructor. The
-    // projection numbers them before the types that use them.
-    for k in (0..p.program.families.len()).rev() {
-        if sorts.contains(&k) {
-            for (_, fields) in &p.program.families[k].variants {
-                for sort in fields {
-                    if let Sort::Data(j) = sort {
-                        sorts.insert(*j);
-                    }
-                }
-            }
-        }
-    }
-    for k in sorts {
+    for k in hale_types::proof::structural::families(p.program, &p.order) {
         writeln!(out, "inductive D{k} where").unwrap();
         for (j, (_, fields)) in p.program.families[k].variants.iter().enumerate() {
             let args = fields
