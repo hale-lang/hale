@@ -3,17 +3,24 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod program;
+pub(super) use program::binds_calls;
+mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
-    let child = |x| expr(x, changed);
+    render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let child = |x| render_expr(x, changed, literal);
     match t {
         Term::Arg(i) if Some(*i) == changed => "other".into(),
         Term::Arg(i) => format!("x{i}"),
-        Term::Lit(k) => format!("({k} : BitVec 64)"),
+        Term::Lit(k) => literal(*k),
         Term::Neg(x) => format!("(-{})", child(x)),
-        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
         Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
         Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
         Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
@@ -23,7 +30,7 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
             "(if {} then {} else {})",
-            condition(p, changed),
+            render_condition(p, changed, literal),
             child(x),
             child(y)
         ),
@@ -38,12 +45,18 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
 }
 
 pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    let sub = |p| condition(p, changed);
+    render_condition(c, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+// Keep the word representation the same inside and outside guards.
+// Structural rewrites need exact literal syntax on both sides.
+fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let sub = |p| render_condition(p, changed, literal);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
         Condition::Compare(op, a, b) => {
-            let x = expr(a, changed);
-            let y = expr(b, changed);
+            let x = render_expr(a, changed, literal);
+            let y = render_expr(b, changed, literal);
             match op {
                 Compare::Eq => format!("({x} = {y})"),
                 Compare::Ne => format!("({x} ≠ {y})"),
@@ -58,7 +71,9 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
+mod quantity;
 mod structural;
+mod invocation;
 
 // Retry without the global hint database when expansion of nonlinear
 // signed guards into remainders exhausts recursion before a case split.
@@ -114,32 +129,80 @@ pub(super) fn induction_witness(
     if !strengthened {
         return format!("h (fun {fields} => {property}) ({proof})");
     }
-    let support = machine
+    let support = basis(machine);
+    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+}
+
+pub(super) fn basis(machine: &hale_model::proof::StateMachine) -> String {
+    machine
         .saturation
         .basis
         .iter()
         .map(|p| condition(p, None))
         .collect::<Vec<_>>()
-        .join(" ∧ ");
-    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+        .join(" ∧ ")
+}
+
+/// Check the entire nonempty fixed point as the reachable property.
+/// This uses exactly the constructors and writes of explicit state laws.
+pub(super) fn inferred(machine: &hale_model::proof::StateMachine) -> (String, String) {
+    induction(false, machine, machine.fields.len(), basis(machine))
 }
 
 fn induction(
     strengthened: bool,
     machine: &hale_model::proof::StateMachine,
     inputs: usize,
-    property: &Condition<usize>,
+    property: String,
 ) -> (String, String) {
-    let vars = |n| {
-        (0..n)
-            .map(|i| format!("x{i}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let fields = vars(machine.fields.len());
+    let args = vars(inputs);
+    let table = table(machine);
+    let statement = format!("(∀ {args} : BitVec 64, HaleHistory.reachable {table} (fun inv => inv {fields}) → {property})");
+    let proof = (1..machine.initial.len() + machine.writes.len())
+        .fold("by grind".to_owned(), |rest, _| {
+            format!("And.intro (by grind) ({rest})")
+        });
+    (
+        statement,
+        format!(
+            "fun {args} h => {}",
+            induction_witness(machine, strengthened, &fields, &property, &proof)
+        ),
+    )
+}
+
+fn vars(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Give the prefix certificate a list of individually addressable write
+/// rules. Folding this list recovers the induction table by reduction.
+pub(super) fn frame_rules(machine: &hale_model::proof::StateMachine, locus: usize) -> String {
+    let (predicate, mut cases) = table_cases(machine);
+    let writes = cases.split_off(machine.initial.len());
+    let rules = writes
+        .iter()
+        .map(|w| format!("fun inv => {w}"))
+        .collect::<Vec<_>>()
+        .join(",\n    ");
+    cases.push(format!("HaleIR.frameRules frame_rules_{locus} inv"));
+    format!("def frame_rules_{locus} : List (({predicate}) → Prop) :=\n  [ {rules} ]\n\
+        def frame_closed_{locus} (inv : {predicate}) : Prop :=\n  {}", cases.join(" ∧ "))
+}
+
+fn table(machine: &hale_model::proof::StateMachine) -> String {
+    let (predicate, cases) = table_cases(machine);
+    format!("(fun inv : {predicate} => {})", cases.join(" ∧ "))
+}
+
+/// The same initial states and visible transitions for every consumer.
+fn table_cases(machine: &hale_model::proof::StateMachine) -> (String, Vec<String>) {
     let d = machine.fields.len();
     let fields = vars(d);
-    let args = vars(inputs);
-    let property = condition(property, None);
     let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
     let app = |values: &[Term]| {
         let words = values
@@ -157,37 +220,43 @@ fn induction(
             app(&w.after)
         ));
     }
-    let statement=format!("(∀ {args} : BitVec 64, HaleHistory.reachable (fun inv : {predicate_type} => {}) (fun inv => inv {fields}) → {property})",cases.join(" ∧ "));
-    let proof = (1..cases.len()).fold("by grind".to_owned(), |rest, _| {
-        format!("And.intro (by grind) ({rest})")
-    });
-    (
-        statement,
-        format!(
-            "fun {args} h => {}",
-            induction_witness(machine, strengthened, &fields, &property, &proof)
-        ),
-    )
+    (predicate_type, cases)
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
-    use hale_types::proof::bits::agrees;
+    use hale_types::proof::bits::certifies;
     match ev {
-        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
-            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+            entries.iter().any(|(_,t)| certifies(t, reference.1)),
         _ => false,
     }
 }
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String,
+    routine_sites: Option<&[(usize, usize)]>) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Measured { domain, inputs, goal } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Conversion { source, target, d, reference, implementations } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::conversion(definitions, &prefix, source, target, *d, *reference, implementations);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Index(candidate) => {
                 goals.push(candidate.proposition.clone());
                 proofs.push(candidate.proof.clone());
@@ -196,6 +265,18 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
             Evidence::Position(p) => {
                 let member = rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Invocation { function, method, inputs, post } => {
+                let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Projection(p) => {
+                let (goal, proof) = program::statement(definitions, ordinal, p, rows, routine_sites);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;
@@ -233,12 +314,10 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
-                    if hale_types::proof::bits::agrees(x, y) {
+                    if let Some(theorem) = refinement::bit_equality(*inputs, x, y) {
                         let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
-                        let a = refinement::word(x);
-                        let b = refinement::word(y);
                         let args = names.join(", ");
-                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        proofs.push(format!("{intro}by have h := {theorem} (fun i => ([{args}] : List (BitVec 64)).get i); first | exact h | simpa [HaleIR.subst, HaleIR.eval] using h"));
                         continue;
                     }
                 }
@@ -293,24 +372,15 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 property,
                 strengthened,
             } => {
-                let (statement, proof) = induction(*strengthened, state, *inputs, property);
+                let (statement, proof) = induction(*strengthened, state, *inputs, condition(property, None));
                 goals.push(statement);
                 proofs.push(proof);
                 continue;
             }
             Evidence::KeyedSession { rule, key, .. } => {
-                use hale_model::proof::DeliveryWord;
-                // Each selector comes from its own operand. The compiler
-                // accepts only projections on the claimed incoming field.
-                let selector = |w: &DeliveryWord| match w {
-                    DeliveryWord::Field(f) if f == key => "(fun k => k)".to_string(),
-                    DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
-                    DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
-                };
-                let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
-                    selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
-                goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
-                proofs.push("HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)".into());
+                let (goal, proof) = records::statement(definitions, ordinal, rule, key);
+                goals.push(goal);
+                proofs.push(proof);
                 continue;
             }
             Evidence::Session { key, rule, reply } => {
@@ -370,7 +440,22 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     (goals.join(" ∧ "), proof)
 }
 
-pub(super) fn keyed_restart(ordinal: u32) -> String {
+pub(super) fn keyed_restart(ordinal: u32, key: &hale_model::proof::meaning::Meaning) -> String {
+    use hale_model::proof::meaning::Meaning;
+    if let Meaning::Scalar(name) = key {
+        let domain = super::lean_string(name);
+        return format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k : Keyed.Identity {domain}, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k.bits))).replies.map
+      (Keyed.Identity.mk (domain := {domain})) = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+");
+    }
     format!("
 open HaleHistory HaleHistory.Keyed in
 theorem counterexample_{ordinal} :

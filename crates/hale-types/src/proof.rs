@@ -2,6 +2,7 @@
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
 pub mod bits;
+pub mod closure;
 mod command;
 mod decide;
 pub mod diagnostic;
@@ -10,12 +11,17 @@ pub mod formula;
 pub mod index;
 pub mod proposition;
 mod history;
+pub(crate) mod lifecycle;
+pub(crate) mod meaning;
 pub mod method;
 mod progress;
+mod quantity;
 pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod projection;
 pub mod structural;
+mod sweep;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -38,32 +44,50 @@ pub(crate) fn derive(
     renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
+    publishes: &[hale_model::Publish],
+    function: impl Fn(hale_syntax::ast::NodeId) -> Option<hale_model::FunctionId>,
+    project_meanings: impl FnOnce() -> hale_model::proof::meaning::Meanings,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
-    let needed = |rows: &[ClaimDecl]| {
-        rows.iter().any(|c| match &c.form {
-            ClaimForm::Proof { proposition, .. } => proposition.is_none(),
-            ClaimForm::ForbidReaches {
-                dst: ClaimSet::Effects { name, .. },
-                ..
-            } => name == "syscall",
-            _ => false,
-        })
+    let mut terms = false;
+    let mut routing = false;
+    let mut select = |rows: &[ClaimDecl]| {
+        for c in rows {
+            match &c.form {
+                ClaimForm::RequireNoSilentLossTopic { .. }
+                | ClaimForm::RequireNoSilentLossGroup { .. } => routing = true,
+                ClaimForm::Proof { proposition: None, .. } => terms = true,
+                ClaimForm::ForbidReaches {
+                    dst: ClaimSet::Effects { name, .. },
+                    ..
+                } if name == "syscall" => terms = true,
+                _ => {}
+            }
+        }
     };
-    let terms = programs
-        .iter()
-        .flat_map(|p| &p.items)
-        .any(|item| match item {
-            TopDecl::Constitution(c) => needed(&c.entries),
-            TopDecl::Claims(c) => needed(&c.entries),
-            TopDecl::Locus(l) => l
-                .members
-                .iter()
-                .any(|m| matches!(m, LocusMember::Claims(c) if needed(&c.entries))),
-            _ => false,
-        });
+    for item in programs.iter().flat_map(|p| &p.items) {
+        match item {
+            TopDecl::Constitution(c) => select(&c.entries),
+            TopDecl::Claims(c) => select(&c.entries),
+            TopDecl::Locus(l) => {
+                for member in &l.members {
+                    if let LocusMember::Claims(c) = member {
+                        select(&c.entries);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let senders = !publishes.is_empty() && (terms || routing);
     let mut facts = Facts::default();
+    if terms || senders || programs.iter().flat_map(|p| &p.items).any(|d| {
+        matches!(d, TopDecl::Fn(f) if f.export)
+            || matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
+    }) {
+        facts.meanings = project_meanings();
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         if let TopDecl::Fn(f) = item {
             if let Some(chain) = text::project(f) {
@@ -82,19 +106,22 @@ pub(crate) fn derive(
                 _ => None,
             })
             .collect(),
-    );
-    let sites = if terms {
-        let s = state::Sites::collect(programs, renames);
-        facts.structural = structural::project(programs, &s, typed);
-        for (id, span) in publication_spans {
-            if let Some(fields) = s.sent_fields(*span) {
-                facts.published.insert(*id, fields);
-            }
-        }
-        s
+    ).with_imports(renames, typed);
+    // A routing-only claim needs payload sources without enabling any
+    // structural, arithmetic or state proof search.
+    let sites = if terms || senders {
+        state::Sites::collect(programs, renames)
     } else {
         state::Sites::default()
     };
+    if terms {
+        facts.structural = structural::project(programs, &sites, typed);
+        for (id, span) in publication_spans {
+            if let Some(fields) = sites.sent_fields(*span) {
+                facts.published.insert(*id, fields);
+            }
+        }
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         match item {
             TopDecl::Fn(f) if terms || f.export => {
@@ -110,6 +137,11 @@ pub(crate) fn derive(
                 let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
+                if terms && term.is_ok() && !scratch {
+                    if let Some(code) = evaluator.routine(f, typed) {
+                        facts.routines.insert(f.name.name.clone(), code);
+                    }
+                }
                 let ranked_value = if terms && term.is_err() && !scratch {
                     evaluator.ranked_value(f)
                 } else {
@@ -138,8 +170,18 @@ pub(crate) fn derive(
                     },
                 );
             }
-            TopDecl::Locus(l) if terms => {
-                if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans) {
+            TopDecl::Locus(l) if terms || senders => {
+                if l.generics.is_empty() && senders {
+                    for member in &l.members {
+                        if let LocusMember::Fn(f) = member {
+                            if let Some(id) = function(f.id) {
+                                history::keyed::send::project(f, id, &mut facts, &sites, publishes, publication_spans);
+                            }
+                        }
+                    }
+                }
+                if !terms { continue; }
+                if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans, &facts.meanings) {
                     facts.keyed_ledgers.insert(name, rule);
                 }
                 if let Some((name, rule)) = history::ledger(l, &sites) {
@@ -186,8 +228,12 @@ pub(crate) fn derive(
             _ => {}
         }
     }
+    if terms && !facts.meanings.scalars.is_empty() {
+        quantity::project(&mut facts, &mut evaluator);
+    }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
+        facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
 }
@@ -547,9 +593,29 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Measured {
+        domain: &'a hale_model::proof::meaning::Scalar,
+        goal: Condition<usize>,
+        inputs: usize,
+    },
+    Conversion {
+        source: &'a hale_model::proof::meaning::Scalar,
+        target: &'a hale_model::proof::meaning::Scalar,
+        d: u64,
+        reference: hale_model::FunctionId,
+        implementations: Vec<hale_model::FunctionId>,
+    },
     Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
+    Projection(Box<projection::Projection<'a>>),
+    /// Projected outcome variables follow the entry words and binders.
+    Invocation {
+        function: hale_model::FunctionId,
+        method: &'a hale_model::proof::Method,
+        inputs: usize,
+        post: Condition<usize>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -675,17 +741,20 @@ pub fn evaluate_with_search<'a>(
                 return Err(Invalid("correlation keys have different types".into()));
             }
         }
+        let domain = ty.and_then(|name| history::keyed::correlation(
+            &m.analyses.proof_bodies.meanings, q, key, name,
+        ));
         if matches!(q.predicate, SessionOnce(_)) {
-            if ty.map(String::as_str) != Some("Int") {
-                return Err(Missing("session needs an Int correlation key".into()));
-            }
-            return history::session(m, q, key);
+            let domain = domain.ok_or_else(|| Missing(
+                "session needs an Int correlation key or one shared distinct Int identity".into(),
+            ))?;
+            return history::session(m, q, key, domain);
         }
         // For a recognized private ledger we can exhibit a
         // restart that loses the marker. Never infer this for an
         // unrecognized store or deployment.
-        if ty.map(String::as_str) == Some("Int") {
-            match history::session(m, q, key) {
+        if let Some(domain) = domain {
+            match history::session(m, q, key, domain) {
                 Ok(rows) => {
                     if let [Evidence::KeyedSession { .. }] = rows.as_slice() {
                         return Err(KeyedRestart(format!("recovery counterexample for any {key}: deliver, lose acknowledgement, restart with the private ledger cleared, retry. Two replies are published")));
@@ -734,6 +803,10 @@ pub fn evaluate_with_search<'a>(
             if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
             }
+            let facts = &m.analyses.proof_bodies;
+            if matches!(facts.measured.get(&id).map(|m| &m.operation), Some(hale_model::proof::Measured::Conversion { .. })) {
+                return quantity::conversion(facts, id, xs).map(|e| vec![e]);
+            }
             let expected = value(label, reference)?;
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
@@ -750,11 +823,21 @@ pub fn evaluate_with_search<'a>(
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
                 equivalence(name, inputs, actual, expected.clone())?;
+                if let Some(step) = subject::get(m, *member) {
+                    let (_, method) = step?;
+                    let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                        Term::Arg(inputs + method.fields.len()), expected.clone());
+                    evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                }
                 entries.push((f, actual));
             }
             // The group table in the package is in FunctionId order.
             entries.sort_by_key(|(f, _)| f.index());
             entries.dedup_by_key(|(f, _)| f.index());
+            let roots = std::iter::once(id).chain(entries.iter().map(|(f,_)| *f));
+            if let Some(p) = projection::collect(m, roots) {
+                evidence.push(Evidence::Projection(Box::new(p)));
+            }
             evidence.push(Evidence::Refinement {
                 group: q.groups[0].group.expect("resolved before evaluation"),
                 inputs,
@@ -937,10 +1020,18 @@ pub fn evaluate_with_search<'a>(
                 }
                 if let Some(step) = subject::get(m, *x) {
                     let (name, step) = step?;
-                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    let EntityRef::Function(id) = *x else { unreachable!() };
+                    evidence.push(subject::contract(name, id, step, &q.predicate)?);
                     continue;
                 }
                 let (name, b) = free(m, *x)?;
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if facts.measured.contains_key(&id) {
+                        evidence.push(quantity::contract(facts, id, name, b, spec)?);
+                        continue;
+                    }
+                }
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
                         unreachable!()

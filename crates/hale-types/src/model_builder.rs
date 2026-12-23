@@ -206,6 +206,8 @@ fn type_descriptor(ty: &TypeExpr) -> String {
 /// `demand_forms`, `demand_placement`, `demand_arrangement`) and hands
 /// them here; the model builds none of them.
 pub struct ModelInputs<'a> {
+    /// The same closed catalogue the type checker used for conversion rows.
+    pub units: &'a crate::units::UnitRows,
     pub top: &'a crate::resolve::TopScope,
     pub bus_graph: &'a crate::bus_graph::BusGraph,
     pub ownership: &'a crate::ownership_graph::OwnershipGraph,
@@ -4431,10 +4433,15 @@ pub fn derive_application_model_over(
         fs.sort();
     }
 
+    let proof_bodies = crate::proof::derive(&programs, &bundle.import_renames, &publication_spans,
+        inputs.typed_bodies, &r.publishes, |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+        || crate::proof::meaning::derive(bundle, inputs, &e.topics,
+            |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+            |span| intern_span(&mut records, span)));
     prov.records = records;
     let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
-            proof_bodies: crate::proof::derive(&programs, &bundle.import_renames, &publication_spans, inputs.typed_bodies),
+            proof_bodies,
             dispatch_plan,
             stdlib_absorption,
             constructions,
@@ -4461,6 +4468,15 @@ pub fn derive_application_model_over(
     crate::proof::method::adapter::derive(&programs, &bundle.import_renames, inputs.typed_bodies,
         &model.relations.calls, &mut model.analyses.proof_bodies,
         |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()));
+    model.analyses.proof_bodies.lifecycles = crate::proof::lifecycle::derive(
+        &programs, &bundle.import_renames, inputs.typed_bodies, &model,
+        |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+        |sp| {
+            let (src, ls) = loc(sp.start.as_usize() as u32);
+            let (_, le) = loc(sp.end.as_usize() as u32);
+            prov_map.get(&(src, ls, le.max(ls))).copied()
+        },
+    );
     // F.69 (LN4; F.41's second phase): the transition each step is,
     // read off the model's own relations.
     {
@@ -4487,7 +4503,7 @@ pub fn derive_application_model_over(
             }
         }
     }
-    crate::proof::subject::derive(&programs, &bundle.import_renames, &mut model, |id| {
+    crate::proof::subject::derive(&programs, &bundle.import_renames, inputs.typed_bodies, &mut model, |id| {
         site_of(id).and_then(|s| fn_of_site.get(&s).copied())
     });
     model

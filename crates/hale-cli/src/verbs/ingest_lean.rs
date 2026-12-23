@@ -8,7 +8,7 @@ mod package;
 mod roundtrip;
 mod tower;
 mod translate;
-use super::check::lean::lake;
+use super::{check::lean::lake, lean_evidence::sha};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -81,6 +81,14 @@ struct Binding {
 }
 
 impl Decl {
+    // Package dumps record presence without printing the proof term.
+    // Older dumpers recorded a size instead. Respect either negative.
+    fn has_body(&self) -> bool {
+        self.body_bytes != Some(0)
+            && self.body_present != Some(false)
+            && (self.body_bytes.is_some() || self.body_present.is_some())
+    }
+
     fn theorem(&self) -> bool {
         matches!(self.kind.as_str(), "theorem" | "lemma")
     }
@@ -143,12 +151,7 @@ fn flags(name: &str, d: Option<&Decl>) -> Vec<&'static str> {
     {
         tags.push("custom_axiom");
     }
-    // Older dumpers read ConstantInfo.value? without allowOpaque.
-    // In particular an empty theorem body is not evidence of purity.
-    if matches!(d.kind.as_str(), "theorem" | "lemma" | "opaque" | "def")
-        && (d.body_bytes == Some(0)
-            || d.body_present == Some(false)
-            || (d.body_bytes.is_none() && d.body_present.is_none()))
+    if matches!(d.kind.as_str(), "theorem" | "lemma" | "opaque" | "def") && !d.has_body()
         || !matches!(
             d.kind.as_str(),
             "theorem"
@@ -165,13 +168,6 @@ fn flags(name: &str, d: Option<&Decl>) -> Vec<&'static str> {
         tags.push("hole");
     }
     tags
-}
-
-fn sha(data: &[u8]) -> String {
-    openssl::sha::sha256(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn declarations(input: &str) -> Result<BTreeMap<String, Decl>, String> {

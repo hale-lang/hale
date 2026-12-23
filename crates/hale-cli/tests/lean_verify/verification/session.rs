@@ -170,7 +170,8 @@ fn the_keyed_session_uses_actual_runtime_ids_and_one_shared_history() {
         assert!(report.get("artifact").is_none());
         let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
         assert!(proof.contains(&format!("theorem c_{ordinal} : HaleHistory.Keyed.Checked")));
-        assert!(proof.contains("HaleHistory.Keyed.checked _"));
+        assert!(proof.contains(&format!("records_{ordinal}.keys")));
+        assert!(proof.contains(&format!("theorem records_{ordinal} : HaleHistory.Keyed.Records.Projects record_handler_{ordinal}")));
         assert!(!proof.contains(&format!("theorem c_{ordinal}_runs")));
         fs::remove_dir_all(dir).unwrap();
     }

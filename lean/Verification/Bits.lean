@@ -104,4 +104,64 @@ theorem checked {x y : Expr n .word} (h : agrees x y = true) (ρ : Inputs n) :
   exact (read_route ρ x h.1.1 i).symm.trans
     ((congrArg (read ρ) (h.2 i hi)).trans (read_route ρ y h.1.2 i))
 
+-- A single inverted output bit proves a guard false on every input.
+def separates (x y : Expr n .word) (i : Nat) : Bool :=
+  accepts x && accepts y &&
+    (decide (route x i = parity (route y i) (.fixed true)) ||
+     decide (route y i = parity (route x i) (.fixed true)))
+
+theorem different {x y : Expr n .word} (i : Nat) (h : separates x y i = true)
+    (ρ : Inputs n) : eval ρ x ≠ eval ρ y := by
+  simp only [separates, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  intro eq
+  rcases h with ⟨⟨hx, hy⟩, h | h⟩ <;>
+    have bad := congrArg (read ρ) h <;>
+    rw [read_parity, read_route ρ x hx, read_route ρ y hy, eq] at bad <;>
+    simp [read] at bad
+
+
+-- A masked expression defines a finite range regardless of the size
+-- and number of its arguments. The comparison table may cover a strict
+-- superset of that range. No unmasked input can occur in its bodies.
+def table (x y : Expr 1 .word) (count : Nat) : Bool :=
+  (List.range count).all fun i =>
+    decide (eval (fun _ => BitVec.ofNat 64 i) x = eval (fun _ => BitVec.ofNat 64 i) y)
+
+theorem masked (source : Expr n .word) (m : BitVec 64) (x y : Expr 1 .word)
+    (ok : table x y (m.toNat+1) = true) (ρ : Inputs n) :
+    eval ρ (subst (fun _ => Expr.band source (.lit m)) x) =
+    eval ρ (subst (fun _ => Expr.band source (.lit m)) y) := by
+  rw [eval_subst, eval_subst]
+  simp only [table, List.all_eq_true, List.mem_range, decide_eq_true_eq] at ok
+  let v := (eval ρ source : BitVec 64) &&& m
+  have h : v.toNat < m.toNat + 1 := by
+    unfold v
+    rw [BitVec.toNat_and]
+    exact Nat.lt_succ_of_le Nat.and_le_right
+  have claim := ok v.toNat h
+  rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at claim
+  exact claim
+
+-- Preserve the branches exactly, including their orientation. Unfolding
+-- the whole evaluator here would also simplify arithmetic under guards.
+namespace Choice
+variable {n : Nat} (ρ : Inputs n) (x y a b : Expr n .word)
+theorem if_eq : eval ρ (.choose (.eq x y) a b) =
+    (if (eval ρ x : BitVec 64) = eval ρ y then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_ne : eval ρ (.choose (.negated (.eq x y)) a b) =
+    (if (eval ρ x : BitVec 64) ≠ eval ρ y then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_lt : eval ρ (.choose (.lt x y) a b) =
+    (if (eval ρ x : BitVec 64).toInt < (eval ρ y : BitVec 64).toInt then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+theorem if_le : eval ρ (.choose (.le x y) a b) =
+    (if (eval ρ x : BitVec 64).toInt ≤ (eval ρ y : BitVec 64).toInt then eval ρ a else eval ρ b) := by
+  simp [eval]
+
+end Choice
+
 end HaleIR.Bits

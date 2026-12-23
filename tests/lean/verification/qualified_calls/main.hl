@@ -1,0 +1,21 @@
+import "./east" as east;
+import "./west" as west;
+import "./south" as south;
+
+fn adjust(x: Int) -> Int { return x + 1; }
+fn distance(v: Int) -> Int {
+    return west::adjust(east::adjust(v), adjust(v));
+}
+fn expected(v: Int) -> Int { return 2; }
+fn local_only(v: Int) -> Int { return (v + 2) - v; }
+
+group entries = { distance };
+group independent = { local_only };
+claims {
+    separated: require refines(all entries, expected);
+    retained: require refines(all independent, expected);
+}
+
+fn main() {
+    std::test::assert(distance(7) == 2 && south::adjust(7) == 11, "canonical calls");
+}

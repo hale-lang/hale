@@ -1,0 +1,32 @@
+// A local replacement keeps a copy of the previous reading. The
+// outer receiver owns the child between two pieces of display state.
+locus Buffer {
+    params { live: Int = 0; last: Int = 0; prior: Int = 0; }
+    fn rotate(n: Int) -> Int {
+        let saved = self.last;
+        self.last = n;
+        self.prior = saved;
+        self.live = 1;
+        return saved;
+    }
+}
+locus Display {
+    params { base: Int = 5; unit: Int = 7; buffer: Buffer = Buffer { }; slots: Int = 1; }
+    fn place(n: Int) -> Int {
+        let value = self.buffer.rotate(n + self.base);
+        return value + self.unit;
+    }
+}
+group updates = { Display::place };
+claims {
+    saved: require ensures(all updates, result == old(buffer.last) + unit);
+    current: require ensures(all updates, buffer.last == n + base);
+    previous: require ensures(all updates, buffer.prior == old(buffer.last));
+}
+fn main() {
+    let d = Display { };
+    let first = d.place(13);
+    let second = d.place(11);
+    std::test::assert(first == 7 && second == 25, "previous");
+    std::test::assert(d.buffer.last == 16 && d.buffer.prior == 18, "readings");
+}

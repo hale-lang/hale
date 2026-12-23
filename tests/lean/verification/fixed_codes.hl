@@ -1,0 +1,88 @@
+// Fixed literal and length alphabet, RFC 1951 section 3.2.6.
+// A prefix is left aligned within nine bits. Codes 286 and 287 are reserved.
+fn symbol(prefix: Int) -> Int {
+    if prefix < 96 { return 256 + (prefix >> 2); }
+    if prefix < 384 { return (prefix >> 1) - 48; }
+    if prefix < 396 { return 280 + ((prefix - 384) >> 1); }
+    if prefix < 400 { return -1; }
+    return prefix - 256;
+}
+
+fn canonical(s: Int) -> Int {
+    if s < 144 { return (s + 48) << 1; }
+    if s < 256 { return s + 256; }
+    if s < 280 { return (s - 256) << 2; }
+    if s < 286 { return (s - 88) << 1; }
+    return 396;
+}
+
+fn read_back(x: Int) -> Int { return symbol(canonical(x & 511)); }
+fn valid_symbol(x: Int) -> Int {
+    let s = x & 511;
+    if s < 286 { return s; }
+    return -1;
+}
+
+fn lookup(x: Int) -> Int {
+    let p = x & 511;
+    if p >= 400 { return p - 256; }
+    if p >= 396 { return -1; }
+    if p >= 384 { return (p >> 1) + 88; }
+    if p >= 96 { return (p - 96) >> 1; }
+    return (p >> 2) | 256;
+}
+fn decode(x: Int) -> Int { return symbol(x & 511); }
+
+// DEFLATE takes the low bits of the byte first, but transmits each
+// Huffman code most significant bit first. Convert a nine-bit lookahead.
+fn reflect(x: Int) -> Int {
+    return ((x & 1) << 8) | ((x & 2) << 6) | ((x & 4) << 4) |
+        ((x & 8) << 2) | (x & 16) | ((x & 32) >> 2) |
+        ((x & 64) >> 4) | ((x & 128) >> 6) | ((x & 256) >> 8);
+}
+fn restore(x: Int) -> Int { return reflect(reflect(x)); }
+fn field(x: Int) -> Int { return x & 511; }
+
+fn width(prefix: Int) -> Int {
+    if prefix < 96 { return 7; }
+    if prefix < 396 { return 8; }
+    if prefix < 400 { return 0; }
+    return 9;
+}
+
+// On success the low nine bits carry the symbol and the next bits
+// give the consumed length. A negative result rejects the prefix.
+fn read_wire(bits: Int) -> Int {
+    let prefix = reflect(bits) & 511;
+    return symbol(prefix) + (width(prefix) << 9);
+}
+fn fast_wire(bits: Int) -> Int {
+    let p = reflect(bits) & 511;
+    if p >= 400 { return (p - 256) | (9 << 9); }
+    if p >= 396 { return -1; }
+    if p >= 384 { return ((p >> 1) + 88) | (8 << 9); }
+    if p >= 96 { return ((p - 96) >> 1) | (8 << 9); }
+    return (p >> 2) | 256 | (7 << 9);
+}
+
+group inverses = { restore };
+group physical = { fast_wire };
+group roundtrips = { read_back };
+group readers = { lookup };
+claims {
+    recovered: require refines(all roundtrips, valid_symbol);
+    same_symbol: require refines(all readers, decode);
+    packing: require refines(all inverses, field);
+    consumed: require refines(all physical, read_wire);
+}
+
+fn main() {
+    std::test::assert(fast_wire(0) == 3840, "seven-bit end");
+    std::test::assert(fast_wire(99) == -1, "reserved prefix");
+    std::test::assert(read_wire(12) == 4096, "literal zero");
+    std::test::assert(read_back(256) == 256, "end");
+    std::test::assert(read_back(285) == 285, "length");
+    std::test::assert(read_back(286) == -1, "reserved");
+    std::test::assert(lookup(383) == 143, "last eight-bit literal");
+    std::test::assert(lookup(400) == 144, "first nine-bit literal");
+}

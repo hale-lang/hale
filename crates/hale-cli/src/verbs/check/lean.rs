@@ -2062,6 +2062,7 @@ mod artifact;
 mod expanded;
 mod delivery;
 mod idempotency;
+mod inferred;
 mod replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
 
@@ -3107,6 +3108,31 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+/// A command belongs to these equations only if they contain all its
+/// dependencies and it actually calls a member or the specification.
+fn structural_command<'a>(
+    p: &hale_types::proof::structural::Proof<'a>,
+) -> Option<&'a hale_model::proof::structural::Command> {
+    let command = p.program.command.as_ref()?;
+    let relevant = command.order.contains(&p.spec.1)
+        || p.entries.iter().any(|(_, i, _)| command.order.contains(i));
+    (relevant && command.order.iter().all(|i| p.order.contains(i))
+        && command.equalities.len() <= 64).then_some(command)
+}
+
+/// Each transfer is conditional on an actual command observation. Its
+/// name records the same request indices as the execution projection.
+fn word_transfers<'a>(
+    p: &'a hale_types::proof::structural::Proof<'_>,
+    ordinal: u32,
+) -> impl Iterator<Item = (usize, String)> + 'a {
+    let reference = p.spec.1;
+    let word = p.program.functions[reference].result == hale_model::proof::structural::Sort::Word;
+    p.entries.iter().filter(move |_| word).map(move |(_, i, _)| {
+        (*i, format!("c_{ordinal}_print_{i}_as_{reference}"))
+    })
+}
+
 /// Emit the package for the checked program: the model, one theorem per
 /// certified row the projection carries, and the manifest.
 pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Result<Emission, String> {
@@ -3227,17 +3253,37 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         p.sys = Some((sys, names));
     }
+    // F.69 (LN5): whether the package states its lower rows and proves
+    // the derivation, and inside what budget.
+    let derive_rows = p.edges.len() + p.lower.call_sites.len() + p.lower.sends.len() * p.lower.subs.len().max(1);
+    let derivation = match opts.derive {
+        None => Derivation::Off,
+        Some(Some(budget)) if derive_rows > budget => Derivation::Skipped(format!(
+            "over budget: the derivation would sort {} rows in the kernel, the budget is {} (raise it with --lean-derive-budget)",
+            derive_rows, budget
+        )),
+        Some(_) => Derivation::Emitted { rows: derive_rows, mismatches: p.derivation_mismatches(), runs: Vec::new(), runs_skipped: Vec::new() },
+    };
+    let with_derivation = matches!(derivation, Derivation::Emitted { .. });
+    let routine_sites = with_derivation.then_some(p.lower.call_sites.as_slice());
     let mut sampling = Vec::new();
+    let mut sample_bounds = replay::sampling::capacity::Index::default();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let mut has_structural_command = false;
+    let mut sequence_bounds = Vec::new();
+    let mut projections = Vec::new();
     let mut positions = false;
     let mut restarts = Vec::new();
     let mut keyed = false;
+    let mut measured = false;
     let mut obligations = Vec::new();
+    let mut state_groups = BTreeSet::new();
     let mut strengthened = Vec::new();
-    let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
+    let functional = model.analyses.proof_bodies.subjects.values().any(Result::is_ok);
+    let method_programs = functional || model.analyses.proof_bodies.methods.values().any(Result::is_ok);
     let signed_wasm = opts.artifact.is_some()
         && snap.demand_target().is_ok_and(|t| t.is_wasm32())
         && matches!(
@@ -3263,6 +3309,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             _ => None,
         }) {
             let engine = hale_types::proof::Engine::for_predicate(&q.predicate);
+            state_groups.extend(q.groups.iter().filter_map(|g| g.group));
             obligations.push(format!(
                 "{{\"ordinal\": {}, \"engine\": {}, \"verdict\": {}, \"law\": {}}}",
                 row.ordinal, json_str(engine.name()), json_str(verdict),
@@ -3273,9 +3320,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
+                        sample_bounds.record(&evidence, row.ordinal);
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
                     for (member, ev) in evidence.iter().enumerate() {
+                        measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
@@ -3284,7 +3333,42 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
-                    let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
+                    for e in &evidence {
+                        if let hale_types::proof::Evidence::Structural(p) = e {
+                            let functions: Vec<_> = p.order.iter().map(|i| {
+                                serde_json::json!({"index":i,"name":p.program.functions[*i].name})
+                            }).collect();
+                            let mut projection = serde_json::json!({
+                                "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
+                                "functions":functions
+                            });
+                            let transfers: Vec<_> = word_transfers(p, row.ordinal).map(|(i, name)| {
+                                serde_json::json!({
+                                    "theorem":name, "request":i, "reference":p.spec.1,
+                                    "conditional":true, "requires":["member_execution","prints_word"]
+                                })
+                            }).collect();
+                            if !transfers.is_empty() {
+                                projection["word_transfers"] = transfers.into();
+                            }
+                            if let Some(command) = structural_command(p) {
+                                has_structural_command = true;
+                                projection["command"] = serde_json::json!(format!("c_{}_command", row.ordinal));
+                                if p.observation(command).is_some() {
+                                    projection["outcome"] = serde_json::json!(format!("c_{}_outcome",row.ordinal));
+                                }
+                            }
+                            projections.push(projection);
+                            if let Some(bound) = &p.capacity {
+                                sequence_bounds.push(serde_json::json!({
+                                    "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
+                                    "argument": bound.budget, "unit": "nonterminal_constructor",
+                                    "interpretation": "unsigned"
+                                }));
+                            }
+                        }
+                    }
+                    let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
                         provenance: row.provenance.clone(), runs: None });
@@ -3296,7 +3380,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 }
                 Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
                     keyed = true;
-                    restarts.push(replay::keyed_restart(row.ordinal));
+                    let key = q.topics.first().and_then(|t| t.topic)
+                        .and_then(|t| model.analyses.proof_bodies.meanings.topic_key(t))
+                        .ok_or("missing recovery key domain")?;
+                    restarts.push(replay::keyed_restart(row.ordinal, &key.ty));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -3405,18 +3492,6 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
     }
 
-    // F.69 (LN5): whether the package states its lower rows and proves
-    // the derivation, and inside what budget.
-    let derive_rows = p.edges.len() + p.lower.call_sites.len() + p.lower.sends.len() * p.lower.subs.len().max(1);
-    let derivation = match opts.derive {
-        None => Derivation::Off,
-        Some(Some(budget)) if derive_rows > budget => Derivation::Skipped(format!(
-            "over budget: the derivation would sort {} rows in the kernel, the budget is {} (raise it with --lean-derive-budget)",
-            derive_rows, budget
-        )),
-        Some(_) => Derivation::Emitted { rows: derive_rows, mismatches: p.derivation_mismatches(), runs: Vec::new(), runs_skipped: Vec::new() },
-    };
-    let with_derivation = matches!(derivation, Derivation::Emitted { .. });
     let mut runs_stated: Vec<u32> = Vec::new();
     let mut runs_skipped: Vec<(u32, String)> = Vec::new();
     let mut files: BTreeMap<String, String> = BTreeMap::new();
@@ -3832,21 +3907,34 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut pr = String::from("-- Generated by `hale verify --lean`: each claim, proved from its certificate by\n-- HaleCore.check_sound; the kernel evaluates `check` on the stated rows.\nimport HaleCore\nimport Model\nimport Claims\nimport Certs\n");
     let has_terms = theorems.iter().any(|t| matches!(t.proof, Proof::Terms { .. }));
     let adapters = !model.analyses.proof_bodies.adapters.is_empty();
-    if adapters && with_derivation {
+    if (adapters || functional || replay::binds_calls(&structural_definitions)) && with_derivation {
         pr.push_str("import Lower\n");
     }
     pr.push_str("open HaleCore\n\n");
-    if has_terms || !restarts.is_empty() || adapters {
+    let (mut states, inferred) = if obligations.is_empty() {
+        Default::default()
+    } else {
+        inferred::emit(model, &state_groups, with_derivation.then_some(&p.lower.call_sites))
+    };
+    if has_terms || !restarts.is_empty() || adapters || !inferred.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
         c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
+        if measured {
+            pr.push_str(include_str!("../../../../../lean/Verification/Quantity.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/Measured.lean"));
+        }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedRecords.lean"));
         }
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
+        }
+        if has_refinement {
+            pr.push_str(include_str!("../../../../../lean/Verification/Program.lean"));
         }
         if has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
@@ -3873,9 +3961,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    if !structural_definitions.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+        if has_structural_command {
+            pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
+        }
+    }
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
+    let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation);
+    let (methods, direct) = idempotency::functional::emit(
+        model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
+    );
+    extra.push_str(&methods);
+    pr.push_str(&inferred);
+    idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -3932,12 +4033,37 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
-    let (mut extra, idempotency) = idempotency::emit(model, &mut pr, with_derivation);
     if with_derivation && !sampling.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
         let mut rows = Vec::new();
-        for law in sampling {
-            pr.push_str(&law.proof);
+        let mut capacity = false;
+        let mut output = false;
+        let mut visibility = false;
+        let mut scene = false;
+        for mut law in sampling {
+            if sample_bounds.attach(&mut law) && !capacity {
+                pr.push_str(include_str!("../../../../../lean/Verification/Capacity.lean"));
+                capacity = true;
+            }
+            if replay::sampling::sweep::attach(model, &mut law) && !output {
+                pr.push_str(include_str!("../../../../../lean/Verification/Sweep.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/SampledTrace.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/ObservedFrames.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/SampledCommand.lean"));
+                output = true;
+            }
+            if !visibility && law.row["output"]["visibility"]["status"] == "checked" {
+                pr.push_str(include_str!("../../../../../lean/Verification/Visibility.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/Depth.lean"));
+                visibility = true;
+            }
+            if !scene && law.row["output"]["visibility"]["scene"]["status"] == "checked" {
+                pr.push_str(include_str!("../../../../../lean/Verification/Orthographic.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/Marginal.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/ObservedCamera.lean"));
+                scene = true;
+            }
+            law.emit(&mut pr);
             rows.push(law.row);
         }
         extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
@@ -3951,23 +4077,17 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         ),
     );
     if !obligations.is_empty() {
-        let states: Vec<_> = model.analyses.proof_bodies.states.iter().filter_map(|(name, state)| {
-            let s = state.as_ref().ok()?;
-            let fixed = &s.saturation;
-            let facts: Vec<_> = fixed.basis.iter().map(|p| {
-                p.bind(&mut |i| Ok::<_, ()>(hale_model::proof::Word::Arg(s.fields[*i].clone())))
-                    .unwrap().to_string()
-            }).collect();
-            Some(serde_json::json!({"locus":name, "initial_vectors":s.initial.len(),
-                "writes":s.writes.len(), "commits":s.updates.len(), "candidates":fixed.candidates,
-                "removed_per_round":fixed.removed_per_round, "limited":fixed.limited,
-                "fixed_point":fixed.removed_per_round.last()==Some(&0), "inferred":facts}))
-        }).collect();
         if !states.is_empty() {
             let summary = serde_json::json!({"states":states, "strengthened":strengthened});
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !projections.is_empty() {
+        extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
+    }
+    if !sequence_bounds.is_empty() {
+        extra.push_str(&format!("  \"sequence_bounds\": {},\n", serde_json::json!(sequence_bounds)));
     }
     if has_terms {
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
@@ -4068,6 +4188,8 @@ fn needs_replay(em: &Emission, dir: &Path, manifest: &serde_json::Value) -> bool
     em.files.contains_key("Artifact.lean") || dir.join("Artifact.lean").exists()
         || em.files["MANIFEST.json"].contains("\"obligations\":")
         || em.idempotency.is_some() || manifest.get("idempotency").is_some()
+        || manifest.get("inferred_repetition").is_some()
+        || em.files["MANIFEST.json"].contains("\"method_projections\":") || manifest.get("method_projections").is_some()
 }
 
 /// Write an emission to `dir`, replacing the generated files; `.lake/` (the

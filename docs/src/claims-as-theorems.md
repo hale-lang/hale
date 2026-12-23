@@ -328,6 +328,30 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+### Checking a quantity and a rounding policy
+
+Run the money example from the repository root.
+
+```sh
+hale run tests/lean/verification/denominations.hl
+hale verify tests/lean/verification/denominations.hl --lean amounts --lean-derive --check-lean amounts
+```
+
+`combine` adds cents. The claim `result == b + a` holds for every
+pair of signed 64-bit counts, including sums that wrap. The same
+claim is checked separately on `raw`, which adds ordinary integers.
+The exact value of a quantity is its signed count times its unit size.
+The proof relates count addition to exact addition when the sum fits.
+At the largest count, adding one wraps to the smallest count.
+
+`settle` and `quote` use two ways of converting cents to dollars.
+The observation for each is within half a dollar of the input, with
+an even number of dollars at either tie. Thus -150 cents becomes -2
+dollars and 250 cents becomes 2 dollars. Change just one
+`half_even` to `trunc` and the compiler reports a disagreement at
+99 cents. The two addition claims still have proofs.
+`revolutions.hl` exercises a different dimension and divisor.
+
 ### From one ray to a sampled image
 
 ```sh
@@ -347,9 +371,11 @@ even outside these scene assumptions.
 
 The `radiance` claim compares a running-total implementation with a
 separate reference. The `exposure` claim bounds the contribution of one
-ray. The command prints a small P2 gray map, visiting all four subpixels
-of each pixel once. It scales the maximum by four to represent means
-without rounding. This preview is deterministic.
+ray. The command prints a small P2 gray map, using the four subpixels
+of each pixel as possible origins. Each ray consumes a fresh draw from
+`std::rand::next_int(4)` with replacement. The same subpixel may be
+chosen several times. Scaling the P2 maximum by four preserves the
+exact pixel sums without rounding.
 
 For sampling, choose a finite list of ray origins per pixel and hold the
 scene fixed. The target is its mean reference intensity. The generated
@@ -359,13 +385,149 @@ exact combination of signed chunk sums, the expected estimate equals
 the target. Its mean squared error is the population variance divided
 by the number of rays. Expected absolute error converges to zero.
 
+When you run `hale ingest-lean --package`, Hale checks each sampling
+row against the compiled proof before reporting coverage. The proof
+name includes a digest of the complete row, including scene geometry,
+numerical bounds and assumptions. Hale also checks how the generated
+theorems depend on each other. This catches drift in a trusted generated
+package. The compiler remains responsible for describing the theorem
+accurately. For an older package without these labels, regenerate it
+from the original program with `hale verify main.hl --lean pkg --lean-derive`
+before auditing it.
+
+Here the compiler can discharge the signed-sum condition from
+`exposure`. Look for `c_0_sampling_0_capacity` in the package. It
+connects the intensity expression to the member selected by the
+refinement and uses the independently checked range 16 through 224.
+A zero-seeded chunk may contain up to 41,175,768,021,673,106 rays,
+which covers each four-ray exposure.
+
+Look for `c_0_sampling_0_output` to see how this applies to `main`.
+For every tape of valid random answers the model prints three header
+lines followed by the 64 reference totals in row order. The output
+proof covers the actual nested loops and the position of each
+`println`. It requires no assumption about randomness for this
+pointwise statement.
+
+Inspect `sweep_0_0_source` to see the ordered range loops and the
+arguments passed to the update. The theorem `c_0_sampling_0_command`
+checks that these lexical bindings produce exactly the projected
+sequence of draws and writes. It covers every valid answer tape and
+rejects a missing, extra or out-of-range answer at any pixel.
+
+The trace in `c_0_sampling_0_trace` records 323 calls on a successful
+run. The command writes the three header lines, then draws four times
+and writes one line at each of the 64 pixels. If the first pixel write
+fails, the completed prefix contains three lines and four answers.
+The result records the attempted line, the error and the host state
+after that call. If a draw fails, its requested bound remains visible
+and there is no answer for that call.
+
+This rule requires a valid tape for successful draws, line writes
+that commit atomically and a host that stops on the first error.
+A refusal can change host state. Partial byte writes and the concrete
+error behavior of the runtime require separate evidence.
+
+The proof in `c_0_sampling_0_frames` reads the signed totals directly
+from the lines in the trace. Each new frame starts with the host state
+left by the preceding one. If any frame stops early, no pixel gets a
+reading, even a pixel written before the error. A malformed total at
+one pixel also invalidates the whole frame. A complete history
+yields the exact rational average of the signed totals divided by four.
+
+For repeated images hold the scene fixed. Suppose each pixel receives
+independent uniform draws across all frames. Combine the printed totals
+in a wider type and normalize by four times the frame count. The
+expected sum of squared errors over the whole frame equals the sum of
+pixel variances divided by that same count of rays per pixel. The
+expected sum of absolute errors tends to zero. The proof makes no
+claim that a particular random generator satisfies this law.
+
+For this scene the compiler also evaluates all 64 coordinates and
+all four possible ray origins. The kernel checks the sum of squared
+error expectations in `c_0_sampling_0_error`. The variances add up
+to 67,296. With four draws per pixel, one frame has expected total
+squared error 16,824 in squared intensity units. Averaging F frames
+under the same draw assumptions divides this value by F.
+For the decoded lines, `c_0_sampling_0_recorded` proves the same
+error formula and convergence in expectation. Its `observed` field
+compares the decoded value at every pixel directly with the camera
+average for that seed. A zero-width image cannot satisfy the camera
+relation. Every seed must produce all F frames. Discarding failed
+runs can bias the result.
+
+The compiler checks the projected geometry in `c_0_sampling_0_visibility`.
+All the coordinate calculations and squared distances for these rays
+fit in signed words. Of the 256 possible rays, 49 see the nearer sphere,
+61 see the other sphere and 146 miss both. The counts include 20 rays
+that hit both spheres and 16 tangent to at least one sphere. A tangent
+to a hidden sphere still counts. These are counts over all possible
+origins, independent of the random answers in any one run.
+
+Look for `c_0_sampling_0_depth` to interpret the same priorities along
+a ray. The camera starts at depth zero. Give the two spheres center
+depths 6 and 17. The checked bound on the squared radius minus the
+squared distance in the image plane is 25, so every point in either
+sphere is at most 5 depth units from that sphere's center. The slabs
+[1, 11] and [12, 22] are disjoint. The theorem covers any placement
+with this separation. If a ray sees a sphere, it intersects that solid
+in front of every other solid it intersects. Otherwise the ray misses
+them all. The model includes tangencies and uses rational depths for
+this discrete orthographic scene.
+
+The compiler also reconstructs the scene from the margins.
+Inspect `camera_0_0` and
+`c_0_sampling_0_scene`. The camera visits rows before columns, so
+its centers are written as [8, 5] and [7, 10] in row-column order.
+The inferred subpixel grid is 2 by 2, the squared radii are 16 and
+25 and the background is 16. The proof checks even those parts of
+the second sphere that the first sphere hides. The image target now
+has a definition using the camera alone. Its expected intensity and
+error come from uniform draws over the four subpixels at each pixel.
+
+This camera is one possible explanation of a finite set of samples.
+Another observation grid or a continuous scene needs its own proof.
+If a layer becomes elliptical, the spherical fit may fail while the
+image proof over ordered signed scores continues to hold.
+
+To connect a finite source of random inputs, inspect
+`c_0_sampling_0_marginal`. Give every possible seed the same weight.
+At one pixel there are 256 ordered sequences of four subpixels. If
+every sequence occurs equally often over the seeds, that pixel has
+the required distribution for one frame. Check this at each pixel.
+Different pixels may even share an entire tape. Within a pixel, using
+one draw four times gives the wrong distribution, even when each
+individual draw is uniform.
+
+For F frames the same check concerns sequences of length 4F. A fixed
+finite set of seeds cannot realize every such sequence for arbitrary
+F. The limit theorem quantifies over a family of populations. The
+concrete random source and its failure modes remain external proof
+obligations. The generated host theorem also accepts approximate
+readings whose error varies with hidden seed state. A missing reading
+fails its premise even at a pixel whose expected value is zero.
+
+For an approximate intersection test use the squared radius minus
+the squared distance as the score. Exact scores work everywhere. An
+approximate score must differ by strictly less than the absolute
+exact score, so a tangent must use an exact zero. This suffices to
+preserve which sphere is visible. A bound of η on selected intensity
+error and δ on the final normalized output error gives a per-pixel
+tolerance of η + δ. This relation requires successful observations at
+every step. When the combined tolerance tends to zero over successive
+frames, the expected total absolute error again tends to zero. A
+fixed display tolerance only provides a bound.
+
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
 prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
 transfers this numerical tolerance to the reference and bounds the
 resulting mean squared error. Missing pixels fail the relation. A
 shrinking tolerance retains convergence. The compiler leaves the
-sampler, display path and target arithmetic for separate verification.
+generator, host I/O and target arithmetic for separate verification.
+The same proof also accepts a bounded display error across the image.
+With 64 pixels and absolute tolerance d, the expected sum of squared
+errors is at most twice the exact value plus 128 × d².
 
 ### Recursive data
 
@@ -387,9 +549,86 @@ specializes the equality to the original empty context.
 Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
 `Proofs.lean`. The equality holds for all finite trees of the declared
 type. Swapping the subtraction operands gives a counterexample on two
-literal leaves. This check trusts extraction of the constructor
-equations. Proving that the linked command prints the result and exits
-successfully also requires an entry and output proof.
+literal leaves.
+
+For recursive results, look for a second root `c_N_projection`.
+It names a program of typed calls and shows that each call evaluates
+to the result used in the proof, for every input. In the expression
+compiler this covers all six functions. In particular, the nested call
+that constructs a continuation must supply the correct argument to the
+outer call. A changed subtraction in the execution alone invalidates
+the projection even when the original equations still agree.
+
+The entry in this example makes an assertion before printing.
+The structural command projection keeps both sides of that check
+and the expression passed to `println`. A different literal in
+`main` can make the assertion fail while the compiler and interpreter
+still agree on every tree. `c_0_command` checks the entry against
+`HaleIR.Equations0.commandResult`. It yields `some 17` for this
+example. A failed assertion gives `none`, so the print is never
+reached. This describes the source program.
+
+The manifest's `outcome` field names a second theorem, `c_0_outcome`.
+Its `specifiedResult` uses the interpreter in place of calls to the
+compiler. The proof uses universal equality on every argument, including
+calls inside guards. This makes the original check reflexive. An extra
+assertion that the answer equals 18 still fails. Its failure remains
+visible even if two implementations satisfy the same refinement claim.
+
+To connect the expression compiler to a command, look up `compiled`
+and `interpret` in `structural_projections[0].functions` in
+`MANIFEST.json`. Their indices identify the `word_transfers` entry.
+Its theorem takes an input decoder and two proofs under the same
+precondition. The decoded call must return the observed word. The
+command must print that word in signed decimal followed by a newline
+and exit with status zero. The theorem then gives that exact command
+behavior for the interpreter's result. The package audit checks the
+types of the closed command proofs and both premises of the print
+transfer in order. The linked claim stays open until a target supplies
+those proofs.
+
+The program and equation both depend on the compiler reading the
+resolved source correctly. The proof covers pure calls and their
+return values. Linkage, storage and the actual output command have
+separate obligations.
+
+## Checking the inlining of a call
+
+Run `hale verify tests/lean/verification/routines.hl --lean routines --lean-derive --check-lean routines`.
+The example passes its arguments in reverse order, saves an intermediate
+value, updates a local and checks an early return. In `Proofs.lean`,
+`r` definitions retain the order of the operations. The corresponding
+`b` definitions are word expressions over the original parameters.
+Each `projection_` theorem checks the return for every input. Each
+`execution_` theorem compares the two routines on that observation.
+
+The projected declaration table checks each callee's identity, arity
+and body even when a caller ignores its reply. Each `substitution_`
+theorem covers changes to a resolved dependency that preserve its
+result on every input. The `replaces_` theorem uses the execution
+comparison to justify replacing calls to that member by calls to
+the reference. Its `inCaller` field takes the caller's `substitution_`
+proof and returns the same result projection for the changed caller.
+See `tests/lean/verification/callee_binding.hl` for calls of different
+arities on both arms of a branch. This is a proof about a pure program
+in the model. The compiler still emits the original operations.
+
+With `--lean-derive`, `calls_` ties every nested call to a typed
+caller–callee pair and a call step in the full model. A missing
+typed pair or skipped derivation leaves the pure result evidence
+available on its own.
+
+`tests/lean/verification/qualified_calls/main.hl` uses a local
+`adjust` and imported functions of the same name. The two libraries
+each call `math::translate` under a different import of `math`.
+The typed call rows retain the selected declarations. Replacing
+`east::adjust` with `south::adjust` refutes `separated` at zero
+while preserving `retained`.
+
+An expression-level comparison can survive a gap in execution coverage.
+Look for both projections and the specific execution comparison before
+using it as a result guarantee for the two routines. Calls to the same
+helper alone imply no such agreement.
 
 ## Checking packed bit fields
 
@@ -407,6 +646,211 @@ breaks the writer comparison and the check on the generated pair.
 The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
+
+## Checking a decoder with a finite input field
+
+In [the fixed Huffman alphabet](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6),
+a decoder may need up to nine bits. Shorter codes leave bits belonging
+to the next symbol. `tests/lean/verification/fixed_codes.hl` compares
+the readers for every prefix, including all possible suffix bits.
+A successful physical read reports both the symbol and how many bits
+it consumed. Reserved codes yield a negative result. The example
+separately checks the canonical code round trip and reversal of the
+nine wire bits. These are component results for the fixed alphabet.
+They assume a full lookahead and leave stream truncation, length and
+distance expansion and dynamic trees to the enclosing codec.
+
+Run `hale verify tests/lean/verification/tariff.hl --lean tariff --lean-derive --check-lean tariff`
+to see the same proof on a capped charge. Both implementations use
+`(a - b) & 63`. The generated `HaleIR.Bits.masked` proof checks
+64 possible field values and substitutes the original subtraction
+back into both expressions. The comparison covers every pair of
+64-bit inputs, including those where subtraction wraps.
+
+## Checking coded streams
+
+`tests/lean/verification/fixed_stream.hl` compares readers on arbitrary
+finite sequences of aligned nine-bit lookaheads. Each result contains
+the decoded token and the number of bits it consumes. In this stream
+representation, 512 with width zero marks a reserved prefix. A second
+claim passes every finite literal sequence through the encoder and both
+readers, including the end marker. Establishing alignment from a raw
+bitstream is a separate step.
+
+`tests/lean/verification/signed_samples.hl` uses the same induction and
+finite field comparison for biased sensor readings. The sign test runs
+on the recovered signed value. The proof checks the complete stream,
+including the recursive tail.
+
+The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
+starts at the first code of a block and takes one bit from each input
+cell. It handles adjacent 8- and 9-bit literals without byte alignment.
+The scalar reader stops at the end marker, a length code, a reserved
+code or a truncated prefix. The streaming reader also enforces the
+output budget. Its proof covers the exact returned bytes and status for
+every tape, including malformed input. The separate capacity root counts
+bytes. This reader returns the first length symbol to the caller. It
+does not consume the extra length bits or a distance.
+
+The second claim starts with arbitrary octets, writes their 8- or
+9-bit codes and a seven-bit end marker, and reads the resulting tape
+back. The proof recovers every low byte in order, including the suffix
+after a change in code width. It does not assume padding after the end
+marker. Run both checks with
+
+```sh
+hale verify tests/lean/verification/literal_run.hl --lean run-proof --lean-derive --check-lean run-proof
+```
+
+The third claim asks what an optimized reader returns after encoding
+the input, for any output capacity. One induction proves the reader
+agrees with decoding followed by limiting on every tape. Another proves
+that decoding an encoded input recovers all its low bytes. Substitution
+through the limit gives the exact prefix and terminal status. There is
+a separate bound on the length of that prefix.
+
+For another use of this reasoning, see
+`tests/lean/verification/telemetry.hl`. Two packet formats carry
+different parts of a sample range. The reader can reject malformed
+payloads. The round trip must show that neither rejection is possible
+for the packets the writer actually produces. A second claim uses
+the same composition to check a lookup that consumes packets directly.
+It ranges over every position, including positions after the last
+sample. Replacing the upper
+range test with a stricter one loses that guarantee.
+
+## Checking packed fixed blocks
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean block --lean-derive --check-lean block
+python3 scripts/check-fixed-block.py
+```
+
+The example reads one final fixed-Huffman block from octets, starting
+at the header and stopping at the end marker. It reads each code most
+significant bit first and each length or distance extension least
+significant bit first. A match becomes one copy action per requested
+byte. The distance is relative to the current output, so a later byte
+can read a byte just produced by the same match.
+
+The scalar reader expands first and then limits the output. The fused
+reader checks space during expansion. The proof compares the whole
+prefix and its terminal status on every action sequence, then applies
+that result to the common parser on every input. It includes shortages,
+invalid headers, reserved codes and unavailable history. The capacity
+root concerns returned bytes. It gives no bound on the temporary
+action sequence, memory use or stack depth.
+
+The example also writes a final block of literal codes. Two more
+claims check the packing operations independently. Unpacking a sequence
+of octets and packing it again recovers every low byte. Packing an
+arbitrary bit sequence and reading it back recovers each low bit plus
+exactly the zero padding needed to reach the next byte boundary. To
+check the second claim, the compiler discovers a step of eight cells.
+It proves every earlier ending and then the step with an arbitrary
+remaining tape.
+
+`tests/lean/verification/triples.hl` uses the same induction for a
+logger that sends three readings per packet. Each is five bits wide,
+and the idle value 31 fills missing slots. Omitting even one early
+ending makes the generated case split incomplete.
+
+The shared parser has an execution projection. Changing it in both
+readers can preserve their agreement. The script checks the wire format
+separately against host zlib, including truncated prefixes and reserved
+symbols, on native and Wasm. It also asks zlib to decompress Hale's
+output for every possible padding length. Those tests cannot prove conformance to
+the standard. Multiple blocks, dynamic code trees, the zlib wrapper
+and trailing data after the marker are outside this example.
+
+## Checking complete recursive results
+
+```sh
+hale verify tests/lean/verification/headers.hl --lean header-proof --lean-derive --check-lean header-proof
+```
+
+Here each input item supplies a length in its low 16 bits. The reference
+produces four bytes per item, in order. The implementation splits a
+packed word. The claims compare all four bytes in every group, recover
+the low 16 bits of every input, and check that every writer discrepancy
+is zero. This is an arbitrary finite sequence of aligned fields. It
+leaves framing, truncated byte streams and storage capacity open.
+
+The checker unfolds the composition in `roundtrip` and discovers the
+induction hypothesis for its tail. A separate, checked word equality
+justifies each payload comparison. Dropping the tail breaks the
+recovery law even when the first length is correct. The constructor
+and its arguments are observable, so replacing a terminal error with
+an ordinary end also changes the result.
+
+In `tests/lean/verification/length_stream.hl`, the readers receive
+individual bytes. A reader can finish between fields, run out of bytes
+partway through a field, or reject a bad complement. Both readers
+preserve the same prefix and report the same terminal result. The
+checker discovers that the phase and three pending bytes agree between
+the readers, then checks their updates at recursive calls. It also
+checks that each reader recovers the original low 16 bits from every
+encoded sequence. These checks cover the length fields alone. They
+leave block framing, payload processing and buffer capacity open.
+
+The change counter in `tests/lean/verification/samples.hl`
+uses the same reasoning with a previous value and a running count.
+
+The stored-block example adds a zlib header, payload processing and a
+four-byte Adler-32 trailer. Its four claims check checksum
+rejection, a complete round trip, bounded decoding of arbitrary input
+and the result of bounded decoding after encoding. Each comparison
+includes the terminal status. The compiler discovers that the
+two running sums must agree at a block boundary. For the damaged stream
+it proves the final comparison fails by identifying an inverted bit.
+The register tape in `tests/lean/verification/readouts.hl`
+uses the same discovery with three shared arguments and a different bit.
+
+```sh
+hale verify tests/lean/verification/stored.hl --lean stored --lean-derive --check-lean stored
+python3 scripts/check-stored-stream.py
+```
+
+The script tests the emitted octets against the host zlib on native and
+Wasm, including a checksum wrap and a block with a nonzero high length
+byte. These are interoperability tests. The proofs quantify over every
+finite payload in the constructor model. They leave fixed and dynamic
+Huffman coding, physical buffers and target execution open.
+
+The bounded reader in the same example accepts an output capacity
+as its second argument. The reference limits the result after decoding.
+The streaming version checks space before emitting each byte, so it
+can stop early. Both must return the same prefix and status on **every**
+input, including malformed or incomplete streams. A failure before the
+next payload byte takes precedence over a full buffer. The final checksum
+is still checked when the last payload byte uses the last slot.
+
+The generated `c_2_capacity` also proves that neither result contains
+more elements than the unsigned slot count. A slot holds one byte here.
+The measurement log in `crates/hale-cli/tests/fixtures/measurements`
+instead counts emitted readings and skips resets. A shared mistake in
+the two implementations can leave equality intact while losing this
+independent length bound. Physical allocation and stores require
+separate evidence.
+
+## Checking overlapping copies
+
+In `tests/lean/verification/history.hl`, copying three bytes at a distance
+of two from the history `AB` produces `ABA`. The third read uses the
+first byte emitted by this same copy. With only two available slots the
+result is `AB` followed by `Full`. A missing source byte or a distance
+outside 1 through 32768 gives `BadDistance`.
+
+The reference expands the match and then limits the result. The fused
+copy stops early. The proof compares the entire prefix and the final
+status for every history and requested span. The capacity argument
+has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
+This operation assumes a parsed match and a 32 KiB window.
+
+The same rule checks `tests/lean/verification/playlist.hl`. Its two
+independent inputs are a stream of actions and an album. Pausing keeps
+the next track in place. Advancing on pause gives a concrete failing
+request sequence and album.
 
 ## Checking the result and effects of the same function
 
@@ -654,6 +1098,57 @@ write changes the field. The root named by `projection_theorem` checks
 the result and state against those instructions. A changed reply can
 break this check while leaving the retry law true.
 
+For the retry through `Panel::apply`, inspect the `storage` entry.
+Its operation is `Register::install`. The generated proof follows
+`Panel::commit` and uses the projected body of that exact operation.
+The physical store must implement the observed update. After a known
+commit, each immediate retry may commit or leave the observed state
+unchanged. Both cases preserve the first result in storage, even if the
+journal or reply changes. A lost reply alone cannot establish that the
+first write committed.
+
+The `history` entry goes further when the store can also account for
+the ordered events and replies. Start at the first request. If an
+attempt is refused before reaching the method, the observation stays
+unchanged. If the reply is lost, both outcomes remain possible. A
+delivered answer, even an application error, fixes the final state to
+that of one execution. The theorem keeps each attempt's actual notice
+and event sequence. It allows a changed reply on retry and needs the
+external observer to name every event it wants to track. The observer
+supplies two ordered event lists per state and request. `events`
+describes execution, including typed rejection. `stopped` describes
+refusal before execution, such as a logged dispatch failure.
+Setting either to an empty list requires evidence that the selected
+events were absent on that path.
+
+The final request in `settings.hl` changes level 18 to 27, drops the
+acknowledgement, advances a private journal cursor, then retries.
+The retry reports 27. Reusing the first receipt, 18, would violate
+the history even though both calls leave the stored level at 27.
+
+Look up `Panel::apply` in `method_projections`. The generated
+`lost_retry_F` proof uses the real invocation twice with a private
+journal change in between. The observer sees the loss and the reply
+in order. The proof quantifies over all journal values. It does not
+require the author to name the journal in any claim.
+
+A backend applies `private_history_F` to an attempt simulation and
+evidence that every private step preserves the observed state, carries
+no notice and emits no selected events. The resulting `states` proof
+also preserves every observed intermediate post-state in that same
+history, including the state just after a lost acknowledgement.
+The implementation must account for the concrete delivery and journal steps. Running the
+example with an ignored return value exercises the application logic
+without proving physical delivery or durable storage.
+
+The same analysis works on an ordinary call without a repository.
+In `tests/lean/verification/thermostat.hl`, the method on a dial can
+reject an adjustment or raise a running peak. The compiler finds the
+repetition proof and transfers it to the API handler. See
+`inferred_repetition` for these results. In `station.hl` the counter
+increments on every call, so the compiler refutes the inferred law
+while proving the five declared observations.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields
@@ -661,6 +1156,80 @@ in declaration order. A failure after a write is outside this rule.
 These results assume consecutive, serialized calls on the in-memory
 receiver. Durability and externally managed transactions need their
 own contracts.
+
+`tests/lean/verification/catalog.hl`
+uses the same projections for a parent with a bias and a repository
+containing metadata and two samples. `source.samples.count()` selects
+the live length and `old(source.samples.at(0) or 0)` selects the old
+first value or zero for an empty list. The proof checks the second
+sample and the record update separately. A method can repeatedly store
+the wrong second sample yet still preserve its first post-state on retry.
+
+In `tests/lean/verification/lease.hl` the first successful reservation
+fills the slot. A retry reaches the full-slot guard. Look for
+`rejection_handler` to see how the caller produces a substitute reply
+from a saved input and then resumes the handler. The claims check
+the reply and each field on both paths. A lost acknowledgement or a
+refusal by an external store still needs the separate history contract.
+
+### Checking a handler through a seam
+
+In the same package, follow `method_projections` from `Panel::apply`
+through `Panel::commit` to `Register::install`. The two sets of proofs
+share the request and reply calculations. Follow `capture_F` and
+`request_F` to the call, then `resume_F` to see which local receives
+the returned word and which bindings use it. The seam must return
+the old level. The handler must put that value in `result.previous`,
+install key 7 and store the requested level clamped below at zero.
+The receipt can be wrong even when both attempts leave identical
+storage. Changing the reply leaves the state and effect laws available.
+
+In `tests/lean/verification/station.hl` the method on a child increments
+a tag on every call. It has no retry marker. The same checks apply
+with parent fields on both sides of the child, request fields in a
+different order at construction, and arithmetic on the reply.
+The generated theorem states the call and its required outcome.
+Inspect the `Functional.invoke_` definitions for the actual sequence
+and the `method_behavior_` roots for the checked substitution.
+
+A function with both forms of evidence also has a `retry` entry
+in `method_projections`. In `catalog.hl` the child lies between
+two parent fields in declaration order. The retry pair puts both
+parent fields first. `retry_view_F` checks that neither conversion
+loses a field. `functional_retry_F` compares the executing call's
+whole state and reply with the retry operation and transfers its
+repetition law. A list count can therefore have different slot
+numbers in the two views.
+
+The `invocations_F` theorem describes all finite histories of actual
+calls to `Functional.invoke_F` with the same request. In `lease.hl`
+the first operation can return the prior quantity and the retry
+can reject the lease. Every later retry returns that same rejection.
+The handler's own theorem records its fallback reply instead.
+The two histories agree on the final receiver.
+
+A caller can restrict a non-idempotent operation to a stable input.
+For example, in `holder.hl`, `take(q)` adds `q` unless it is zero.
+Two calls to `read(1)` can change the state twice. A caller supplying
+`q - q` instead will always take the read-only rejection branch.
+Inspect `direct_repetition` for the caller's own proof or concrete
+refutation. A direct proof also gives the lost acknowledgement and
+retry witness for that caller. Composition through the unrestricted
+operation remains open in both cases.
+
+In `reservations.hl` the compiler discovers the same retry law through
+an ordinary handler, seam and fallible method without a repository
+marker. An unsuccessful call must keep the list count and its original
+sample. Changing a stored value can break the element postcondition
+while leaving the count, the handler response and repetition intact.
+
+For an external implementation, `functional_history_F` transfers
+a verified attempt to the same declaration order. Apply it to
+`reports_F b h run events stopped info` for the store contract above,
+or supply an independent simulation for the same observations.
+The complete sequence retains each notice and ordered event list.
+A lost acknowledgement stays lost, even when the method can
+supply a fallback on a typed rejection.
 
 ## Inferring supporting invariants
 
@@ -674,6 +1243,15 @@ Adding a child method that resets the peak to zero can break the
 ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
+
+The same induction applies to a handler using a repository. In
+`lease.hl` the compiler infers `store.present <= capacity` over all
+eight individual writes, including removal outside the handler.
+Writing an excessive value before repairing it in the same method
+can invalidate this invariant while preserving all five observations
+at return. In `catalog.hl` the inferred `source.samples.count() <= limit`
+uses the list length bound and the parent constructor. In both examples
+`saturation.strengthened` identifies the claim that needed inference.
 
 In `tests/lean/verification/lists.hl` the shelf saves its old length
 before a push. To prove `old_size <= 4`, the compiler also discovers
@@ -825,6 +1403,31 @@ linked code adds to a word in place
 and picks the larger value with a conditional move, and the proof
 follows both. Sums wrap, in the source's transition and in the linked
 method alike, which is why the fixture claims nothing about a sign.
+
+## Checking interleaved requests
+
+Run the worker with two different IDs and again with the same ID.
+
+```sh
+hale run tests/lean/verification/session_keys.hl 83 -7
+hale run tests/lean/verification/session_keys.hl 43 43
+hale verify tests/lean/verification/session_keys.hl --lean worker --lean-derive --check-lean worker
+```
+
+The program sends the first request, the second, then both again.
+Expect one reply per distinct ID. The proof covers arbitrary finite
+interleavings, including keys never delivered. Losing the acknowledgement
+preserves the ledger and the visible publication. It assumes one live
+worker, serialized handling, enough private storage, and no interruption
+between publishing and recording the key. The theorem observes publication.
+It cannot guarantee that a subscriber prints a reply.
+
+`stamps.hl` uses a map and a different guard. In `identity_session.hl`,
+the request ID and the destination lane both occupy a signed word.
+They are distinct types. Replacing the recorded ID with the other ID
+on the same request also breaks the proof, even though it typechecks.
+Run the same commands with these file names to inspect the two variants.
+The linked check in the next section covers the fixed-key example.
 
 ## Checking restart behavior
 

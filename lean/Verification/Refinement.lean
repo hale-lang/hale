@@ -149,9 +149,39 @@ theorem RefinesBy.restrict {I A B : Type} {p q : I → Prop}
     (h : RefinesBy p r a b) (weaken : ∀ i, q i → p i) : RefinesBy q r a b :=
   fun i hi => h i (weaken i hi)
 
-/-- This particular observation is the returned word, for all inputs. -/
-def SameWord {I : Type} (a b : I → BitVec 64) : Prop :=
+/-- A total method must produce the entire observed outcome on each call.
+The input contains the entry state and explicit arguments. A missing
+answer cannot witness agreement, even for a unit result. -/
+def ReturnsStep {S A O : Type} (run : S → A → Option O) (step : S → A → O) : Prop :=
+  RefinesBy (fun _ : S × A => True) (fun _ actual expected => actual = some expected)
+    (fun i => run i.1 i.2) (fun i => step i.1 i.2)
+
+theorem ReturnsStep.at_call {S A O : Type} {run : S → A → Option O} {step : S → A → O}
+    (h : ReturnsStep run step) (s : S) (a : A) :
+    run s a = some (step s a) := h (s, a) True.intro
+
+/-- Compare the complete returned value, including all constructors and
+their payloads. The implementation and specification may use distinct
+internal data structures. -/
+def SameResult {I O : Type} (a b : I → O) : Prop :=
   RefinesBy (fun _ => True) (fun _ x y => x = y) a b
+
+/-- The special case of one signed word, for all inputs. -/
+def SameWord {I : Type} (a b : I → BitVec 64) : Prop := SameResult a b
+
+/-- Emitting an element is safe only when the remaining word is
+nonzero. The inequality is on natural counts, so wrapping a subtraction
+cannot supply a size bound. -/
+theorem boundStep {n : BitVec 64} {k : Nat} (pos : n ≠ 0#64)
+    (tail : k ≤ (n - 1#64).toNat) : k + 1 ≤ n.toNat := by
+  have nz : n.toNat ≠ 0 := by simpa [BitVec.toNat_eq] using pos
+  have h : 1#64 ≤ n := by
+    rw [BitVec.le_def]
+    change 1 ≤ n.toNat
+    omega
+  rw [BitVec.toNat_sub_of_le h] at tail
+  change k ≤ n.toNat - 1 at tail
+  omega
 
 theorem SameWord.at_input {I : Type} {a b : I → BitVec 64}
     (h : SameWord a b) (x : I) : a x = b x := h x True.intro
@@ -173,22 +203,22 @@ theorem PrintsWord.transfer {I O : Type} {stdout : O → String} {status : O →
   rw [← h.at_input i]
   exact linked i hi
 
-structure Entry (I : Type) where
+structure Entry (I O : Type) where
   fn : Fn
-  run : I → BitVec 64
+  run : I → O
 
-def MembersAgree {I : Type} (spec : Entry I) : List (Entry I) → Prop
+def MembersAgree {I O : Type} (spec : Entry I O) : List (Entry I O) → Prop
   | [] => True
-  | f :: fs => SameWord f.run spec.run ∧ MembersAgree spec fs
+  | f :: fs => SameResult f.run spec.run ∧ MembersAgree spec fs
 
-def ReturnsLike {I : Type} (m : Model) (g : Group) (spec : Entry I)
-    (entries : List (Entry I)) : Prop :=
+def ReturnsLike {I O : Type} (m : Model) (g : Group) (spec : Entry I O)
+    (entries : List (Entry I O)) : Prop :=
   m.groupFns g ≠ [] ∧ entries.map Entry.fn = m.groupFns g ∧ MembersAgree spec entries
 
-theorem ReturnsLike.member {I : Type} {m : Model} {g : Group} {spec : Entry I}
-    {entries : List (Entry I)} (h : ReturnsLike m g spec entries) {f : Fn}
+theorem ReturnsLike.member {I O : Type} {m : Model} {g : Group} {spec : Entry I O}
+    {entries : List (Entry I O)} (h : ReturnsLike m g spec entries) {f : Fn}
     (member : f ∈ m.groupFns g) :
-    ∃ e ∈ entries, e.fn = f ∧ SameWord e.run spec.run := by
+    ∃ e ∈ entries, e.fn = f ∧ SameResult e.run spec.run := by
   rcases h with ⟨_, ids, eq⟩
   rw [← ids] at member
   obtain ⟨e, he, hf⟩ := List.mem_map.mp member

@@ -681,11 +681,29 @@ that no other table holds:
   can branch on a typed condition. Substitution closes named claim
   references over positional inputs. Each signed state machine carries
   the ordered fields, initial vectors and one post-state vector per write.
+  A projected method retains its typed frame or its one callee adapter.
+  A frame records the instruction intervals that implement individual
+  bounded-list operations. An adapter retains the resolved call's site
+  ordinal and target. Together with the enclosing function ID these join
+  directly to `relations.calls`. The request, reply, rejection handler
+  and owned-child offset remain separate from that identity.
   Checked Boolean functions supply positional predicates for named laws.
   The model stores the expression, so a reference to a name never
   suffices to establish the truth of a specification.
   Publication provenance joins literal integer message fields to their
   sites. These proof facts leave the conservative routing domain intact.
+  For a method consisting of one unconditional declared-topic send,
+  `proof_bodies.sends[(function, provenance)]` gives each explicit
+  payload field in declaration order. `SendWord::Param(i)` refers to
+  the zero-based position in `meanings.functions[function].params`.
+  `SendWord::Literal(n)` supplies a checked signed word at that field.
+  The projection requires a resolved payload with primitive signed
+  words or unrestricted nominal identities. It excludes omitted fields,
+  conversions, computed operands, guarded sends and lifecycle hooks.
+  A missing row leaves the payload origin open. Presence describes one
+  invocation, without asserting reachability, delivery or host behavior.
+  In `tests/lean/verification/identity_send.hl` the source initializes
+  the serial first but the record stores the alternate ID first.
   A reply ledger records its initial flag, test, successful publish and
   final flag write from one checked handler.
   A local nonblocking call summary and a countdown guard and decrement

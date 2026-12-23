@@ -7,19 +7,25 @@ use super::{
 };
 use std::fmt::Write;
 
-pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) -> String {
-    let frame = &m.program;
-    let n = frame.width;
-    let state = ty(m.fields.len());
-    let args = ty(m.arguments.len());
+pub(super) fn initial(m: &Method, n: usize, state: &str, args: &str) -> String {
     let mut slots = Vec::new();
-    for (name, size) in [("s", m.fields.len()), ("a", m.arguments.len())] {
+    for (name, size) in [(state, m.fields.len()), (args, m.arguments.len())] {
         slots.extend((0..size).map(|i| format!("{name}{}.1", ".2".repeat(i))));
     }
     slots.resize(n, "0".to_owned());
+    format!("fun i => ([{}] : List (BitVec 64)).get i", slots.join(", "))
+}
+
+pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) -> String {
+    let hale_model::proof::MethodSource::Frame(frame) = &m.program else {
+        unreachable!("call steps have their own projection");
+    };
+    let n = frame.width;
+    let state = ty(m.fields.len());
+    let args = ty(m.arguments.len());
     let initial = format!(
-        "  let start : HaleIR.Inputs {n} := fun i => ([{}] : List (BitVec 64)).get i",
-        slots.join(", ")
+        "  let start : HaleIR.Inputs {n} := {}",
+        initial(m, n, "s", "a")
     );
     let inputs = format!("(s : {state}) (a : {args})");
     let writes = frame
@@ -66,9 +72,11 @@ pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) ->
     } else {
         String::new()
     };
+    // Reduce frame slots before general simplification can rewrite
+    // their Fin literals to casts and obscure the addresses.
     writeln!(out, "theorem writes_checked_{id} : execute_{id} = {step} := by
   funext s a
-  first | rfl | simp [execute_{id}, writes_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval, {step}{extra}] <;> grind").unwrap();
+  first | rfl | (simp only [execute_{id}, writes_{id}, HaleIR.runWrites, HaleIR.write, HaleIR.eval, {step}{extra}, ite_true, ite_false, decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true, decide_eq_false_iff_not] <;> first | rfl | simp <;> grind)").unwrap();
     let root = format!("method_projection_{id}");
     if m.rejections.is_empty() {
         writeln!(

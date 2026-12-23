@@ -1,0 +1,33 @@
+fn zero(x: Int) -> Int { return 0; }
+fn f(x: Int) -> Int {
+    if x > 0 { x }
+    return 0;
+}
+fn step(n: Int) -> Int { return n + 1; }
+fn nested(x: Int) -> Int {
+    if x > 0 {
+        let n = x + 7;
+        if n < 5 { step(n) } else { n }
+        n
+    } else { step(x) }
+    return step(x);
+}
+fn early(x: Int) -> Int {
+    if x > 0 { return x; }
+    return 0;
+}
+fn positive(x: Int) -> Int {
+    if x > 0 { return x; } else { return 0; }
+}
+group discarded = { f };
+group resumed = { nested };
+group escaped = { early };
+claims {
+    stays_zero: require refines(all discarded, zero);
+    once: require refines(all resumed, step);
+    escapes: require refines(all escaped, positive);
+}
+fn main() {
+    std::test::assert(f(1) == 0 && early(1) == 1, "return");
+    std::test::assert(nested(3) == 4 && nested(-3) == -2, "resume");
+}

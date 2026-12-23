@@ -71,7 +71,7 @@ pub(super) fn values(
 // Normalize just the destinations of the same assignments the scalar
 // transition reader consumes. An index, call or whole record assignment
 // remains visible to that reader and cannot turn into a scalar store.
-pub(super) fn write_paths(f: &FnDecl) -> FnDecl {
+pub(in crate::proof) fn write_paths(f: &FnDecl) -> FnDecl {
     fn change(stmt: &mut Stmt) {
         let Stmt::Assign { target, .. } = stmt else {
             return;
