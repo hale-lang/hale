@@ -54,6 +54,12 @@ pub(crate) fn derive<'a>(
                     let sites =
                         sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
                     facts.methods.insert(id, project(sites, l, f));
+                    // The linked check of the method places the
+                    // receiver's words, with or without a claims block.
+                    facts
+                        .layouts
+                        .entry(l.name.name.clone())
+                        .or_insert_with(|| super::layout(l));
                 }
             }
         }

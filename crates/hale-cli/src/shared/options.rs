@@ -730,6 +730,7 @@ pub(crate) fn identity_options(
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
             || wasm_methods
+            || facts.methods.values().any(Result::is_ok)
         {
             if let Ok(laws) = snap.demand_law_selection() {
                 let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);

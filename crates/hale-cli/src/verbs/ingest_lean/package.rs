@@ -250,6 +250,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "refinement",
                 "execution",
                 "ownership",
+                "repetition",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);

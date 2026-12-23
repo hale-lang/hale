@@ -496,6 +496,10 @@ impl<'a> Sites<'a> {
         Ok(StateMachine {
             saturation: super::saturate::infer(&initial, &writes, bounded.values().copied()),
             composed,
+            children: children
+                .iter()
+                .map(|(param, child)| (param.to_string(), child.locus().to_owned()))
+                .collect(),
             fields,
             framed,
             bounded,
