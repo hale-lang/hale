@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 mod execution;
 mod guarded;
+mod measure;
 
 fn sort(s: Sort) -> String {
     match s {
@@ -124,6 +125,16 @@ end {ns}"
 }
 
 fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
+    routes_with(
+        out,
+        i,
+        laws,
+        guards,
+        "first | exact result | simpa [HaleIR.eval] using result",
+    )
+}
+
+fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish: &str) -> String {
     let mut rules = Vec::new();
     for (k, law) in laws.iter().enumerate() {
         let width = law.inputs;
@@ -157,7 +168,7 @@ fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
     have checked := {proof}
     exact checked
   have result := h (fun i => ([{env}] : List (BitVec 64)).get i)
-  first | exact result | simpa [HaleIR.eval] using result").unwrap();
+  {finish}").unwrap();
         rules.push((law.left.nodes(), name));
     }
     // First expose the case equations. Then try the whole word
@@ -309,6 +320,9 @@ impl Replay<'_> {
             induction(out, name, data, l, &stage, &defs, guards)
         };
         match derivation {
+            Derivation::Measure(m) => {
+                measure::emit(out, self.program, i, reference, m, extra, guards)
+            }
             Derivation::Rewrite(steps) => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {

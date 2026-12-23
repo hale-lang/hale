@@ -480,6 +480,7 @@ fn tuples(
 }
 
 mod chain;
+mod measure;
 mod prefix;
 pub(super) mod rewrite;
 
@@ -491,6 +492,9 @@ pub(super) fn discover(
 ) -> Checked<Derivation> {
     if let Some(proof) = chain::precompose(ir, target, spec, dependencies) {
         return Ok(proof);
+    }
+    if let Some(summary) = measure::discover(ir, target, spec) {
+        return Ok(Derivation::Measure(summary));
     }
     let arity = ir.functions[target].inputs.len();
     let call = |f| Apply(f, (0..arity).map(Slot).collect());

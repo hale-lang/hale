@@ -2042,6 +2042,25 @@ Both the evolving public inputs and the accumulator must agree on each
 recursive step. The final specialization requires the matching identity
 element. `tests/lean/verification/weighted_scan.hl` exercises changing
 prices, positions and product factors.
+
+A recursive word observation can also expose the effect of a builder
+on an arbitrary existing sequence. For a comparison of
+`observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
+tracks the original input through each helper. The accumulator can be
+in any helper argument position. Each added constructor must use an
+observer arm of the form `observe(child) + weight(fields)`. A helper
+may choose between two sequences by a word comparison. Discovery
+follows both arms. Replay proves the increment of each helper on
+arbitrary inputs from the actual equations and earlier increments,
+then checks the final word equality. This covers counts and weighted
+totals in `tests/lean/verification/additive_events.hl`. The result
+uses wrapping 64-bit addition. Equality of these observations alone
+does not equate the produced sequences or bound physical storage.
+The search uses at most 64 nested expansion steps, a work budget of
+32768 and increments of at most 1024 expression nodes per helper.
+Failure to find such an increment leaves the ordinary comparison
+strategies available.
+
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares

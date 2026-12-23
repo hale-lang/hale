@@ -1,0 +1,56 @@
+// One observation counts events. The other adds their payloads.
+// The prefix can already contain an arbitrary history.
+type History { node: Event = Event::End; }
+type Event = enum { End, Debit(Int, History), Mark(History) };
+
+fn size(xs: History) -> Int {
+    return match xs.node {
+        Event::End -> 0,
+        Event::Debit(n, t) -> size(t) + 1,
+        Event::Mark(t) -> size(t) + 1,
+    };
+}
+fn amount(xs: History) -> Int {
+    return match xs.node {
+        Event::End -> 0,
+        Event::Debit(n, t) -> amount(t) + n,
+        Event::Mark(t) -> amount(t) + 0,
+    };
+}
+fn debit(n: Int, xs: History) -> History {
+    return History { node: Event::Debit(n, xs) };
+}
+fn mark(xs: History) -> History {
+    return History { node: Event::Mark(xs) };
+}
+fn double(xs: History, n: Int) -> History {
+    return debit(n, debit(n, xs));
+}
+fn checked(xs: History, n: Int) -> History { return mark(double(xs, n)); }
+
+fn posted(xs: History, price: Int) -> Int { return amount(checked(xs, price)); }
+fn bill(xs: History, price: Int) -> Int { return amount(xs) + (price + price); }
+
+fn single(k: Int, acc: History) -> History {
+    return if (k & 1) == 0 { acc } else { mark(acc) };
+}
+fn pair(acc: History, k: Int) -> History {
+    return if (k & 2) == 0 { acc } else { double(acc, 5) };
+}
+fn schedule(k: Int, xs: History) -> History { return pair(single(k, xs), k); }
+fn recorded(xs: History, flags: Int) -> Int { return size(schedule(flags & 3, xs)); }
+fn planned(xs: History, flags: Int) -> Int { return size(xs) + (flags & 3); }
+
+group amounts = { posted };
+group lengths = { recorded };
+claims {
+    total: require refines(all amounts, bill);
+    entries: require refines(all lengths, planned);
+}
+
+fn main() {
+    let prior = debit(13, History { });
+    std::test::assert(posted(prior, -8) == -3, "payload");
+    std::test::assert(recorded(prior, 7) == 4, "both batches");
+    std::test::assert(recorded(prior, 4) == 1, "same history");
+}

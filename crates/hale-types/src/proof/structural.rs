@@ -68,6 +68,7 @@ pub struct Rewrite {
 #[derive(Debug)]
 pub enum Derivation {
     Direct(Lemma),
+    Measure(Measure),
     Rewrite(Vec<Rewrite>),
     Prefixes(Vec<Prefix>),
     /// Prove equality on *every* intermediate input, then apply it to
@@ -85,10 +86,27 @@ impl Derivation {
         match self {
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Rewrite(steps) => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Measure(m) => !m.laws.is_empty(),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
         }
     }
+}
+
+/// Additive change of a recursive word observation through helper calls.
+/// Each helper is proved once for an arbitrary input accumulator.
+#[derive(Debug)]
+pub struct Measure {
+    pub observer: usize,
+    pub steps: Vec<Increment>,
+    pub laws: Vec<BitLaw>,
+}
+
+#[derive(Debug)]
+pub struct Increment {
+    pub function: usize,
+    pub input: usize,
+    pub delta: Value,
 }
 
 /// One constructor pattern in a complete recursive case split.
