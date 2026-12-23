@@ -115,6 +115,7 @@ crates/hale-cli/tests/fixtures/requirements/api/main.hl cf1e14f1ffad189c
 crates/hale-cli/tests/fixtures/run-loop-reclaim/reclaimed.hl e8877add46668f7b
 crates/hale-cli/tests/fixtures/run-loop-reclaim/still_grows.hl 62cc4d85d14e99d0
 crates/hale-cli/tests/fixtures/sha256-stream/app.hl 2a84183cc5264aaa
+crates/hale-cli/tests/fixtures/stride/main.hl 3f76604f82c24259
 crates/hale-cli/tests/fixtures/three-hop-app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/three-hop-lib-mid/wrap.hl 6f502960693db966
 crates/hale-cli/tests/fixtures/three-hop-lib-util/box.hl f86b867c8ab3a29c
@@ -1126,6 +1127,9 @@ crates/hale-codegen/tests/json_span_iter.rs#5 f21fbc665a9c2254
 crates/hale-codegen/tests/json_span_iter.rs#6 99fa60b73733ace9
 crates/hale-codegen/tests/k_max_builtin.rs#0 5e263b2c1c1c0675
 crates/hale-codegen/tests/k_max_builtin.rs#1 3678c3861cf5d5f8
+crates/hale-codegen/tests/k_max_builtin.rs#2 5e263b2c1c1c0675
+crates/hale-codegen/tests/k_max_builtin.rs#3 5e263b2c1c1c0675
+crates/hale-codegen/tests/k_max_builtin.rs#4 8732e75bd42f9360
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#0 b683bbc6c7ecdce0
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#2 39f28b0bc078fa4f
 crates/hale-codegen/tests/library_shape_2026_05_16.rs#3 a6b8c5d95a21a5ec

@@ -75,6 +75,9 @@ pub(super) fn offsets(
     } else {
         64
     };
+    if !machine.bounded.is_empty() {
+        return Err("needs linked inline list storage".into());
+    }
     machine
         .fields
         .iter()

@@ -3,6 +3,7 @@
 //! pre-state and arguments, without assuming a particular caller.
 mod child;
 use super::{decide, execute::Evaluator, Evidence, Refusal};
+pub(super) mod bounded;
 use crate::listener_window::{for_each_expression_root, visit_block, visit_expr, Root, Visited};
 use hale_model::{
     proof::{Condition, Formula, Reference, StateMachine, Term, Write},
@@ -20,6 +21,7 @@ pub(super) struct Sites<'a> {
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
     pub(super) types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
+    outside_lists: BTreeSet<&'a str>,
     indirect_fields: BTreeSet<&'a str>,
     pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,
     pub(super) external: BTreeSet<&'a str>,
@@ -66,6 +68,11 @@ impl<'a> Sites<'a> {
             }
             let mut collect = |v: Visited<'a>| match v {
                 Visited::Stmt(Stmt::Send { value, span, .. }) => sites.sends.push((*span, value)),
+                Visited::Expr(e @ Expr::Call { .. }) => {
+                    if let Some(field) = bounded::external(e) {
+                        sites.outside_lists.insert(field);
+                    }
+                }
                 Visited::Expr(Expr::Struct { path, inits, .. }) => {
                     if let Some(name) = Self::resolve_with(renames, path) {
                         sites.literals.entry(name).or_default().push(inits);
@@ -133,6 +140,7 @@ impl<'a> Sites<'a> {
             return Err("needs a closed monomorphic locus");
         }
         let mut fields = vec![];
+        let mut bounded = BTreeMap::new();
         let mut framed = BTreeMap::new();
         let mut default = vec![];
         let mut methods = vec![];
@@ -147,6 +155,22 @@ impl<'a> Sites<'a> {
                         }
                         if self.external.contains(p.name.name.as_str()) {
                             return Err("possible external field write");
+                        }
+                        if let Some(TypeExpr::Bounded { elem, cap, .. }) = &p.ty {
+                            let name = &p.name.name;
+                            if !matches!(elem.as_ref(), TypeExpr::Primitive(PrimType::Int, _))
+                                || !matches!(p.init, ParamInit::Inferred)
+                                || !(1..=16).contains(cap)
+                                || self.outside_lists.contains(name.as_str())
+                                || self.outside_lists.contains("")
+                            {
+                                return Err("needs an unaliased empty bounded[Int; 1..16] field");
+                            }
+                            bounded.insert(name.clone(), (fields.len(), *cap as usize));
+                            fields.push(format!("{name}.count()"));
+                            fields.extend((0..*cap).map(|i| format!("{name}[{i}]")));
+                            default.resize(fields.len(), Term::Lit(0));
+                            continue;
                         }
                         let ParamInit::Value(e) = &p.init else {
                             return Err("missing initial value");
@@ -331,6 +355,34 @@ impl<'a> Sites<'a> {
             let mut snapshot: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
             let mut budget = 16384usize;
             for (index, stmt) in f.body.stmts.iter().enumerate() {
+                if !bounded.is_empty() {
+                    if let Some(after) = bounded::write(stmt, &bounded, eval, &scope, fields.len())?
+                    {
+                        let mut next = vec![];
+                        for v in &after {
+                            budget = budget
+                                .checked_sub(v.nodes())
+                                .ok_or("list update exceeds projection budget")?;
+                            next.push(v.bind(&mut |i| {
+                                let arg = snapshot.get(*i);
+                                budget = budget
+                                    .checked_sub(arg.map_or(1, Term::nodes))
+                                    .ok_or("list substitution exceeds projection budget")?;
+                                Ok::<_, &'static str>(arg.cloned().unwrap_or(Term::Arg(*i)))
+                            })?);
+                        }
+                        snapshot = next;
+                        writes.push(Write {
+                            method: f.name.name.clone(),
+                            parameters: f.params.len(),
+                            after,
+                        });
+                        if writes.len() > 256 {
+                            return Err("too many writes");
+                        }
+                        continue;
+                    }
+                }
                 if !children.is_empty() {
                     if matches!(stmt, Stmt::Return(None, _)) && index + 1 == f.body.stmts.len() {
                         continue;
@@ -403,10 +455,11 @@ impl<'a> Sites<'a> {
             });
         }
         Ok(StateMachine {
-            saturation: super::saturate::infer(&initial, &writes),
+            saturation: super::saturate::infer(&initial, &writes, bounded.values().copied()),
             composed: !children.is_empty(),
             fields,
             framed,
+            bounded,
             initial,
             updates,
             writes,
@@ -518,10 +571,29 @@ pub(super) fn obligations<'a>(
     two_state: bool,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
     let (name, state) = machine(m, member)?;
+    laws(name, state, spec, two_state, None)
+}
+
+/// A receiver law quantifies over each write. A method contract sees
+/// only that method's composed update from entry to normal return.
+pub(super) fn laws<'a>(
+    name: &str,
+    state: &'a StateMachine,
+    spec: &Formula,
+    two_state: bool,
+    method: Option<(&'a Write, &[String])>,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let params = method.map_or(&[][..], |(_, names)| names);
+    if params
+        .iter()
+        .any(|p| p == "result" || spec.binders.contains(p))
+    {
+        return Err(Invalid("shadowed method parameter".into()));
+    }
     let fields = &state.fields;
     if fields.iter().any(|x| {
         let base = x.split('.').next().unwrap_or(x);
-        base == "result" || spec.binders.iter().any(|b| b == base)
+        base == "result" || spec.binders.iter().chain(params).any(|b| b == base)
     }) {
         return Err(Invalid("shadowed field in invariant".into()));
     }
@@ -529,6 +601,20 @@ pub(super) fn obligations<'a>(
     let bind = |values: &[Term], extra: usize| {
         let mut fuel = 16384usize;
         spec.body.bind(&mut |v| match v {
+            Reference::Count(name, old) | Reference::Element(name, old, _, _) => {
+                let index = match v {
+                    Reference::Element(_, _, i, k) => Some((*i, *k)),
+                    _ => None,
+                };
+                let term = bounded::observe(state, name, *old, index, two_state, values)?;
+                fuel = fuel
+                    .checked_sub(term.nodes())
+                    .ok_or_else(|| Missing("list observation exceeds projection budget".into()))?;
+                Ok(term)
+            }
+            Reference::Current(x) | Reference::Old(x) if params.contains(x) => Ok(Term::Arg(
+                fields.len() + params.iter().position(|s| s == x).unwrap(),
+            )),
             Reference::Current(x) => {
                 if let Some(i) = fields.iter().position(|s| s == x) {
                     fuel = fuel.checked_sub(values[i].nodes()).ok_or_else(|| {
@@ -561,10 +647,36 @@ pub(super) fn obligations<'a>(
         }
     }
     let before: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
+    let validity = bounded::valid(state, &before).filter(|_| two_state);
+    if let Some(p) = &validity {
+        for init in &state.initial {
+            decide::check(name, fields.len(), bounded::valid(state, init).unwrap())?;
+        }
+        for w in &state.writes {
+            let post = bounded::valid(state, &w.after).unwrap();
+            let goal = Condition::Implies(p.clone().into(), post.into());
+            if !decide::follows(&goal, &[], fields.len() + w.parameters) {
+                return Err(Missing(
+                    "could not prove the list representation invariant".into(),
+                ));
+            }
+        }
+        rows.push(Evidence::Inductive {
+            state,
+            inputs: fields.len(),
+            property: p.clone(),
+            strengthened: false,
+        });
+    }
     let mut strengthened = false;
-    for w in &state.writes {
+    let steps = method.map_or(state.writes.as_slice(), |(step, _)| {
+        std::slice::from_ref(step)
+    });
+    for w in steps {
         let after = bind(&w.after, w.parameters)?;
-        let goal = if two_state {
+        let goal = if let Some(p) = &validity {
+            Condition::Implies(p.clone().into(), after.into())
+        } else if two_state {
             after
         } else {
             Condition::Implies(bind(&before, w.parameters)?.into(), after.into())
@@ -591,7 +703,7 @@ pub(super) fn obligations<'a>(
             row => rows.push(row?),
         }
     }
-    if rows.is_empty() {
+    if rows.is_empty() || (two_state && steps.is_empty()) {
         return Err(Missing("preserves needs at least one checked write".into()));
     }
     if two_state {
