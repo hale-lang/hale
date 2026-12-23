@@ -34,6 +34,8 @@ pub enum Meaning {
     Integer(Carrier),
     Scalar(String),
     Record(String),
+    /// Canonical enum declaration. Payload positions depend on the variant.
+    Enum(String),
     Locus(String),
     Array(Box<Meaning>, Option<u64>),
     Bounded(Box<Meaning>, u64),
@@ -182,12 +184,26 @@ pub enum Returned {
     Cast { site: u32, input: super::Term },
 }
 
+/// A single case of a resolved, monomorphic sum. Payloads are ordered
+/// as written. A recursive field refers back to its named declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    /// Case name in the enclosing declaration.
+    pub name: String,
+    /// Source of this case, independent of its machine discriminant.
+    pub provenance: ProvenanceId,
+    /// One resolved domain for each positional field. No fields for unit cases.
+    pub fields: Vec<Meaning>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Meanings {
     pub returns: BTreeMap<FunctionId, Returned>,
     pub functions: BTreeMap<FunctionId, Signature>,
     pub topics: BTreeMap<TopicId, Slot>,
     pub keys: BTreeMap<TopicId, String>,
+    /// Enum cases in source order, scoped by canonical declaration.
+    pub enums: BTreeMap<String, Vec<Variant>>,
     pub records: BTreeMap<String, BTreeMap<String, Slot>>,
     pub loci: BTreeMap<String, BTreeMap<String, Slot>>,
     pub scalars: BTreeMap<String, Scalar>,
@@ -242,6 +258,15 @@ impl Meanings {
             result = Some(slot);
         }
         result
+    }
+
+    /// A selector is meaningful only after identifying the sum and its
+    /// branch. No payload of a sibling branch is available on this path.
+    pub fn variant(&self, ty: &Meaning, name: &str) -> Option<&Variant> {
+        let Meaning::Enum(id) = ty else { return None };
+        let mut found = self.enums.get(id)?.iter().filter(|v| v.name == name);
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
     }
 
     pub fn topic_key(&self, topic: TopicId) -> Option<&Slot> {
