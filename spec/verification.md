@@ -5118,6 +5118,10 @@ The generated `verified` theorem is a separate replay root. On success
 it supplies the decoded intervals, the concrete outcome and the
 execution proof. Otherwise it establishes that the outcome is absent.
 Independent method evidence is available in either case.
+The importer checks the owner link, journal offset and field name
+against the compiled cursor for every frame local. It also checks that
+the pair selection, arrival and registration names refer to this
+segment. Changing only the manifest cannot exchange two caller slots.
 
 For the same receiver, every earlier call in the prefix now contributes
 its actual request, reply and repository post-state to one ordered

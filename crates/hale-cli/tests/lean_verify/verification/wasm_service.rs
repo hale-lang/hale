@@ -452,6 +452,50 @@ fn wasm_service_rejects_changed_key_receipt_and_clamp() {
     }
 }
 
+// Swapping private state with the child link leaves all application
+// proofs and the artifact digest intact. Compare the inventory with the
+// compiled caller definition before accepting that attribution.
+fn check_caller_layout(dir: &Path) {
+    let audit = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                out,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("original-caller");
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let mut edited = manifest(dir);
+    let segment = edited["artifact"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|entry| entry.get_mut("caller_segments")?.as_array_mut())
+        .flatten()
+        .find(|pair| pair["journal"].is_array())
+        .unwrap();
+    let link = segment["receiver_offset"].take();
+    assert_ne!(link, segment["journal"][1]);
+    segment["receiver_offset"] = segment["journal"][1].take();
+    segment["journal"][1] = link;
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("swapped-caller");
+    fs::write(&path, original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("Wasm method layouts do not match"), "{err}");
+    assert!(!dir.join("swapped-caller/coverage.json").exists());
+}
+
 #[test]
 fn wasm_service_checks_record_state_reply_and_parent() {
     if !available() {
@@ -553,6 +597,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
         );
     }
     assert!(write["frame_transfer"].is_null());
+    check_caller_layout(&dir);
     check_examples(&dir, "wasm-service");
     let [sites, branches, span] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");

@@ -145,6 +145,46 @@ pub(super) fn dependencies(
     Ok(())
 }
 
+// The caller's owner and journal live outside the method's receiver.
+// Recover the cursor from the imported definition for every frame local.
+// Only numbers, checked identifiers and fixed syntax enter the Lean file.
+fn caller_cursor(pair: &Value, text: &mut String) -> Result<(), String> {
+    use std::fmt::Write;
+    let root = theorem(pair, "theorem")?;
+    for key in ["pairs", "arrival", "registered"] {
+        if theorem(pair, key)? != format!("{root}_{key}") {
+            return Err(format!("mismatched Wasm {key} for {root}"));
+        }
+    }
+    let offset = |n: &Value| {
+        n.as_u64()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("invalid Wasm caller offset for {root}"))
+    };
+    let link = offset(&pair["receiver_offset"])?;
+    let (slot, path) = match pair.get("journal") {
+        Some(Value::Null) => (0, "[]".to_owned()),
+        Some(Value::Array(parts)) if parts.len() == 2 => {
+            let field = parts[0]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("invalid Wasm caller field for {root}"))?;
+            let codes = field.chars().map(u32::from).collect::<Vec<_>>();
+            (
+                offset(&parts[1])?,
+                format!("[String.ofList ({codes:?}.map Char.ofNat)]"),
+            )
+        }
+        _ => return Err(format!("invalid Wasm journal for {root}")),
+    };
+    writeln!(
+        text,
+        "example (k : Nat) : {root}_cursor k = ⟨k,{link},{slot},{path}⟩ := rfl"
+    )
+    .unwrap();
+    Ok(())
+}
+
 // Compare the advertised physical cells and input positions with the
 // imported theorem itself. Matching two edited manifest rows is insufficient.
 // Only numbers, byte lists and fixed names enter the Lean input.
@@ -153,6 +193,14 @@ pub(super) fn statements(m: &Value, text: &mut String) -> Result<(), String> {
     let artifact = &m["artifact"];
     if artifact["target"] != "wasm32-unknown-unknown" {
         return Ok(());
+    }
+    for entry in artifact["entries"].as_array().into_iter().flatten() {
+        for pair in entry["caller_segments"].as_array().into_iter().flatten() {
+            // Older, conditional segments have no automatic replay.
+            if pair.get("outcome").is_some() {
+                caller_cursor(pair, text)?;
+            }
+        }
     }
     for step in artifact["methods"]
         .as_array()
@@ -332,6 +380,40 @@ fn check_step(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn caller_uses_the_imported_owner_link_and_journal() {
+        let mut pair = json!({"theorem":"wasm_x","registered":"wasm_x_registered",
+            "arrival":"wasm_x_arrival","pairs":"wasm_x_pairs","outcome":"wasm_x_outcome",
+            "receiver_offset":4,"journal":["n",8]});
+        let render = |row: &Value| {
+            let m = json!({"artifact":{"target":"wasm32-unknown-unknown",
+                "entries":[{"caller_segments":[row]}]}});
+            let mut out = String::new();
+            statements(&m, &mut out).map(|_| out)
+        };
+        let out = render(&pair).unwrap();
+        assert!(out.contains("wasm_x_cursor k = ⟨k,4,8,[String.ofList ([110].map Char.ofNat)]⟩"));
+        pair["journal"] = json!(["x] --", 8]);
+        assert!(!render(&pair).unwrap().contains("x] --"));
+        pair["journal"] = Value::Null;
+        assert!(render(&pair).unwrap().contains("⟨k,4,0,[]⟩"));
+        for (key, bad) in [
+            ("registered", json!("other_registered")),
+            ("arrival", json!("other_arrival")),
+            ("pairs", json!("other_pairs")),
+            ("journal", json!([])),
+            ("journal", json!(["n", 0])),
+            ("receiver_offset", json!("4")),
+            ("receiver_offset", json!(0)),
+        ] {
+            let mut changed = pair.clone();
+            changed[key] = bad;
+            assert!(render(&changed).is_err(), "{key}");
+        }
+        pair.as_object_mut().unwrap().remove("journal");
+        assert!(render(&pair).is_err());
+    }
 
     #[test]
     fn imported_step_checks_numeric_layout_and_typed_locals() {
