@@ -160,93 +160,16 @@ The [session proof](./lean/Verification/Histories.lean#L68-L88) uses induction o
 
 ### Start in Lean (optional)
 
-Hale translates [selected Lean definitions and theorems](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) into Hale functions and claims. To generate `addition/main.hl`, run this with a [source build](./docs/src/getting-started/install.md#3-build-from-source) in a trusted Lake project you’ve already built.
+In [`addition/main.hl`](./assets/readme/addition/main.hl), Hale translates `Int64.add` into a function and `Int64.add_comm` into a claim that swapping the operands leaves the sum unchanged.
+
+To run the [translation](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) yourself, use a [source build](./docs/src/getting-started/install.md#3-build-from-source) in a trusted Lake project you’ve already built.
 
 ```sh
 hale ingest-lean --translate --module Init Int64.add Int64.add_comm -o addition
-```
-
-Here’s the complete generated `addition/main.hl`. In `TheoryLaw_0`, Lean’s `Int64.add_comm` becomes a claim over every pair of 64-bit integers. The exported function that returns `(p0 + p1)` is `Int64.add`. The generated names encode the original Lean names.
-
-```hale
-// Generated from compiled Lean. See coverage.json for source identities.
-@sealed locus Theory_0 {
-    params {
-    }
-    fn eval_496e7436342e6164645f636f6d6d(p0: Int, p1: Int) -> Bool {
-        return ((p0 + p1) == (p1 + p0));
-    }
-}
-constitution TheoryLaw_0 {
-    lean_d_496e7436342e6164645f636f6d6d: require ensures(
-        all lean_domain,
-        forall(p0, forall(p1, ((p0 + p1) == (p1 + p0))))
-    );
-}
-@export
-fn lean_d_55496e7436342e746f426974566563(p0: Int) -> Int { return p0; }
-@sealed locus Theory_1 {
-    params {
-    }
-    fn eval_55496e7436342e746f426974566563(p0: Int) -> Int {
-        return lean_d_55496e7436342e746f426974566563(p0);
-    }
-}
-@export
-fn lean_d_496e7436342e616464(p0: Int, p1: Int) -> Int { return (p0 + p1); }
-@export
-fn lean_d_496e7436342e746f426974566563(p0: Int) -> Int { return p0; }
-@export
-fn lean_d_496e7436342e746f55496e743634(p0: Int) -> Int { return p0; }
-@sealed locus Theory_2 {
-    params {
-        dep_theory_1: Theory_1 = Theory_1 { };
-    }
-    fn eval_496e7436342e616464(p0: Int, p1: Int) -> Int {
-        return lean_d_496e7436342e616464(p0, p1);
-    }
-    fn eval_496e7436342e746f426974566563(p0: Int) -> Int {
-        return lean_d_496e7436342e746f426974566563(p0);
-    }
-    fn eval_496e7436342e746f55496e743634(p0: Int) -> Int {
-        return lean_d_496e7436342e746f55496e743634(p0);
-    }
-}
-fn lean_anchor() -> Int { return 0; }
-group lean_domain = { lean_anchor };
-group theory_loci = { Theory_0, Theory_1, Theory_2 };
-group layer_0_loci = { Theory_0, Theory_1 };
-group upper_from_1_loci = { Theory_2 };
-constitution ProofLaw {
-    theories_are_sealed: require sealed(all theory_loci);
-    layer_0_no_upward: forbid reaches(layer_0_loci, upper_from_1_loci);
-}
-main locus LeanTranslation {
-    params {
-        root_theory_0: Theory_0 = Theory_0 { };
-        root_theory_2: Theory_2 = Theory_2 { };
-    }
-    claims {
-        adopt ProofLaw;
-        adopt TheoryLaw_0;
-    }
-}
-fn main() {
-    let dep_theory_0 = Theory_0 { };
-    let dep_theory_1 = Theory_1 { };
-    let dep_theory_2 = Theory_2 { dep_theory_1: dep_theory_1 };
-    let tower = LeanTranslation { root_theory_0: dep_theory_0, root_theory_2: dep_theory_2 };
-    let _ = tower;
-}
-```
-
-You can also save the block above as `addition/main.hl` and skip the import. Hale proves commutativity from scratch and asks Lean to check the new proof.
-
-```sh
 hale verify addition/main.hl --lean addition-proof --lean-derive --check-lean addition-proof
 ```
 
-The import also writes a [coverage report](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) mapping Lean names to Hale symbols. A translated claim can still [remain open](./docs/src/claims-as-theorems.md#understanding-an-open-proof).
+Hale proves this claim from scratch. Lean checks the new proof.
 
 ## Features
 
