@@ -117,21 +117,31 @@ pub(super) fn induction_witness(
     if !strengthened {
         return format!("h (fun {fields} => {property}) ({proof})");
     }
-    let support = machine
+    let support = basis(machine);
+    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+}
+
+fn basis(machine: &hale_model::proof::StateMachine) -> String {
+    machine
         .saturation
         .basis
         .iter()
         .map(|p| condition(p, None))
         .collect::<Vec<_>>()
-        .join(" ∧ ");
-    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+        .join(" ∧ ")
+}
+
+/// Check the entire nonempty fixed point as the reachable property.
+/// This uses exactly the constructors and writes of explicit state laws.
+pub(super) fn inferred(machine: &hale_model::proof::StateMachine) -> (String, String) {
+    induction(false, machine, machine.fields.len(), basis(machine))
 }
 
 fn induction(
     strengthened: bool,
     machine: &hale_model::proof::StateMachine,
     inputs: usize,
-    property: &Condition<usize>,
+    property: String,
 ) -> (String, String) {
     let vars = |n| {
         (0..n)
@@ -142,7 +152,6 @@ fn induction(
     let d = machine.fields.len();
     let fields = vars(d);
     let args = vars(inputs);
-    let property = condition(property, None);
     let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
     let app = |values: &[Term]| {
         let words = values
@@ -304,7 +313,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 property,
                 strengthened,
             } => {
-                let (statement, proof) = induction(*strengthened, state, *inputs, property);
+                let (statement, proof) = induction(*strengthened, state, *inputs, condition(property, None));
                 goals.push(statement);
                 proofs.push(proof);
                 continue;

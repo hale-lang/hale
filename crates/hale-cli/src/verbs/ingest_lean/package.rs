@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+mod inferred;
 mod lifecycle;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
@@ -471,6 +472,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());

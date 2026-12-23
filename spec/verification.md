@@ -2550,6 +2550,30 @@ Exhausting the 16,384 transition checks discards the unfinished basis.
 facts, limits and strengthened claim members under `saturation`. A fixed
 point concerns this finite search domain only.
 
+For a composed receiver selected by a proof claim's resolved group,
+`--lean` and `--lean-derive` also emit `inferred_state_L`, where L is the
+locus index. Selection includes a method's canonical owner. This proof
+states the whole nonempty fixed point as one conjunction over reachable
+states, even when the source requests only a method postcondition or
+a separate preservation law. It uses the same constructor and write
+obligations as an explicit invariant. Unsupported receivers, empty bases
+and interrupted elimination passes have no such theorem. Independent
+receivers and explicit claim judgments keep their own evidence.
+
+The optional `saturation.states[].induction` entry gives the root, locus
+index, positional field paths and `extracted_transition_table` boundary.
+Its status `emitted` records a proof to replay. `inferred` alone describes
+search results. Neither grants a claim verdict or linked coverage.
+`--check-lean` compares the fresh source emission and checks the package.
+`ingest-lean --package` audits this root separately from the authored
+claim ordinals. Replay checks the initial vectors and each write in
+the stated table. Source extraction of these vectors, visible write
+prefixes, guards and child offsets remains trusted. In particular the
+table is extracted separately from the executable method frames. Their
+projection theorems do not prove that this table captures every possible
+source transition. The result assumes serialized calls and no outside
+mutation, and supplies no storage or runtime contract.
+
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
 facts are needed, the compiler emits a joint invariant consisting of P
