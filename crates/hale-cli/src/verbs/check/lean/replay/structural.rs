@@ -9,6 +9,7 @@ mod execution;
 mod guarded;
 mod measure;
 mod output;
+mod staged;
 
 fn sort(s: Sort) -> String {
     match s {
@@ -393,6 +394,7 @@ end {ns}"
                 prefixes(out, i, reference, family, cases, &defs, guards);
                 format!("exact induction_{i} x0")
             }
+            Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");

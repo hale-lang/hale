@@ -100,9 +100,28 @@ fn matches<'a>(pattern: &Value, term: &'a Value, args: &mut [Option<&'a Value>])
     }
 }
 
+enum Conclusion<'a> {
+    Equation(&'a Value),
+    /// A quantified continuation returns this arbitrary result slot.
+    Suffix(usize),
+}
+
 struct Hypothesis<'a> {
-    lemma: &'a Lemma,
+    left: &'a Value,
+    arity: usize,
     children: Vec<usize>,
+    conclusion: Conclusion<'a>,
+}
+
+impl<'a> Hypothesis<'a> {
+    fn induction(lemma: &'a Lemma, children: Vec<usize>) -> Self {
+        Self {
+            left: &lemma.left,
+            arity: 1 + lemma.params.len(),
+            children,
+            conclusion: Conclusion::Equation(&lemma.right),
+        }
+    }
 }
 
 // Right-associate the two monoid operations while preserving the
@@ -242,17 +261,21 @@ fn reduce_with(
             let Some(Construct(_, tag, fields)) = args.first() else {
                 let residual = Apply(index, args);
                 if let Some(h) = hyp {
-                    let mut bindings = vec![None; 1 + h.lemma.params.len()];
-                    if matches(&h.lemma.left, &residual, &mut bindings)
+                    let mut bindings = vec![None; h.arity];
+                    if matches(h.left, &residual, &mut bindings)
                         && matches!(bindings[0],Some(Slot(i)) if h.children.contains(i))
                     {
+                        let rhs = match h.conclusion {
+                            Conclusion::Suffix(i) => return Ok(Slot(i)),
+                            Conclusion::Equation(term) => term,
+                        };
                         let mut actual = vec![];
                         for value in bindings {
                             let v = value.ok_or("unbound induction variable")?;
                             spend(fuel, size(v))?;
                             actual.push(v.clone());
                         }
-                        let rhs = bind_with(mode, &h.lemma.right, &actual, fuel)?;
+                        let rhs = bind_with(mode, rhs, &actual, fuel)?;
                         // The child and arguments were already reduced. Reapplying
                         // a reflexive hypothesis would consume depth without progress.
                         if rhs == residual {
@@ -408,7 +431,7 @@ fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> C
             .filter(|(_, t)| **t == Sort::Data(family))
             .map(|(i, _)| n + i)
             .collect();
-        let h = Hypothesis { lemma, children };
+        let h = Hypothesis::induction(lemma, children);
         let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
         let (left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
         let checkpoint = laws.len();
@@ -488,6 +511,7 @@ fn tuples(
 mod chain;
 mod measure;
 mod prefix;
+mod staged;
 pub(super) mod rewrite;
 
 pub(super) fn discover(
@@ -509,6 +533,7 @@ pub(super) fn discover(
         Err(why) => chain::compose(ir, target, spec, dependencies)
             .map(|c| Derivation::Compose(Box::new(c)))
             .or_else(|| prefix::search(ir, target, spec).map(Derivation::Prefixes))
+            .or_else(|| staged::discover(ir, target, spec).map(Derivation::Staged))
             .ok_or(why),
     }
 }

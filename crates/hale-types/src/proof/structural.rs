@@ -82,6 +82,7 @@ pub enum Derivation {
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
+    Staged(Staged),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
     Precompose {
@@ -100,6 +101,7 @@ impl Derivation {
             Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
+            Self::Staged(p) => p.lemmas.iter().any(uses),
         }
     }
 }
@@ -140,6 +142,32 @@ pub struct Increment {
     /// The observer's remaining arguments expressed in the helper's binders.
     pub parameters: Vec<Value>,
     pub delta: Value,
+}
+
+/// Induction on a producer whose recursive cases can be checked in
+/// stages, each over an arbitrary suffix and its observed result.
+#[derive(Debug)]
+pub struct Staged {
+    pub left: Value,
+    pub right: Value,
+    pub intermediate: Sort,
+    pub lemmas: Vec<Lemma>,
+    pub arms: Vec<StagedArm>,
+}
+
+#[derive(Debug)]
+pub struct StagedArm {
+    /// The recursive child and the consumer applied to the suffix slot.
+    pub continuation: Option<(usize, Value)>,
+    pub steps: Vec<Stage>,
+}
+
+#[derive(Debug)]
+pub struct Stage {
+    /// Actual suffixes supplied to this general step, starting with the
+    /// induction hypothesis. A terminal step does not need a suffix.
+    pub actual: Option<[Value; 2]>,
+    pub lemma: usize,
 }
 
 /// One constructor pattern in a complete recursive case split.
