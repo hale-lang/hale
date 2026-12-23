@@ -62,6 +62,20 @@ impl Row {
         self.add(&y.clone().scale(-1)?)
     }
 
+    /// Simultaneously replace fresh goal variables with terms over the
+    /// original telescope. Auxiliary columns (for example parity) survive.
+    pub(super) fn substitute(&self, first: usize, values: &[Self]) -> Result<Self, Error> {
+        let mut row = self.clone();
+        for (i, term) in values.iter().enumerate() {
+            let k = self.at(first + i);
+            if k != 0 {
+                row.coefficients[first + i] = 0;
+                row = row.add(&term.clone().scale(k)?)?;
+            }
+        }
+        Ok(row)
+    }
+
     fn normalize(&mut self) -> Result<(), Error> {
         while self.coefficients.last() == Some(&0) {
             self.coefficients.pop();

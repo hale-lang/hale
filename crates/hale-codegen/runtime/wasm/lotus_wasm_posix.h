@@ -174,6 +174,12 @@ int eventfd(unsigned, int);
 
 /* ---- stat / dir --------------------------------------------------- */
 struct stat { off_t st_size; unsigned int st_mode; };
+/* the file-type bits of st_mode, as POSIX numbers them (is_dir / is_file) */
+#define S_IFMT  0170000
+#define S_IFDIR 0040000
+#define S_IFREG 0100000
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 int stat(const char *, struct stat *);
 int fstat(int, struct stat *);
 typedef struct __lotus_DIR DIR;

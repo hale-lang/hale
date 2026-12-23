@@ -1,0 +1,51 @@
+// A downstream handoff: `list_dir_count` on a regular file answered
+// `Ok(0)`, an empty directory, so a program asking "is this a directory?"
+// through it took a credentials file for one. The directory listing failed
+// and the failure was dropped: only a path that was not there at all made
+// an `IoError`. A file is `not_dir` now, for `list_dir_at` too, and
+// `is_dir` / `is_file` ask the question directly.
+
+// What listing `p` answers: its count, or the error's kind.
+fn listed(p: String) -> String {
+    let n = std::io::fs::list_dir_count(p) or { return err.kind; };
+    return "count " + to_string(n);
+}
+
+fn entry(p: String) -> String {
+    let name = std::io::fs::list_dir_at(p, 0) or { return err.kind; };
+    return "entry " + name;
+}
+
+main locus App {
+    run() {
+        let f = std::io::fs::mktemp("/tmp/hale-listdir-", ".txt") or "";
+        std::test::assert(len(f) > 0, "a temp file was made");
+        let d = f + ".d";
+        std::io::fs::mkdir(d) or discard;
+
+        std::test::assert_eq_str(listed(f), "not_dir", "a regular file is no directory");
+        std::test::assert_eq_str(entry(f), "not_dir", "nor has it a first entry");
+        std::test::assert_eq_str(listed(d), "count 0", "an empty directory counts 0");
+        std::test::assert_eq_str(entry(d), "entry ", "past its last entry is empty");
+        std::test::assert_eq_str(listed(d + "/none"), "not_found", "a missing path is not_found");
+
+        std::io::fs::write_file(d + "/one", "1") or discard;
+        std::test::assert_eq_str(listed(d), "count 1", "the entry is counted");
+        std::test::assert_eq_str(entry(d), "entry one", "and named");
+
+        std::test::assert(std::io::fs::is_dir(d), "a directory is a directory");
+        std::test::assert(!std::io::fs::is_file(d), "and not a regular file");
+        std::test::assert(std::io::fs::is_file(f), "a regular file is a file");
+        std::test::assert(!std::io::fs::is_dir(f), "and not a directory");
+        std::test::assert(
+            !std::io::fs::is_dir(d + "/none") && !std::io::fs::is_file(d + "/none"),
+            "a missing path is neither",
+        );
+        std::test::assert(std::io::fs::is_dir("/"), "the root is a directory");
+
+        std::io::fs::unlink(d + "/one") or discard;
+        std::process::run("rmdir\n" + d) or discard;
+        std::io::fs::unlink(f) or discard;
+    }
+}
+fn main() { App { }; }

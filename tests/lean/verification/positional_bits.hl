@@ -1,0 +1,7 @@
+fn identity(x: Int) -> Int { return x; }
+group ids = { identity };
+claims {
+    masked: require ensures(all ids, result == (x ^ 0));
+    extra: require ensures(all ids, forall(k, result == (x | (k & 0))));
+}
+fn main() { }

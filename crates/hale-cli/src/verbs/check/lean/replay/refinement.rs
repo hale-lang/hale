@@ -10,6 +10,12 @@ pub(in crate::verbs::check::lean) fn word(t: &Term) -> String {
         Term::Arg(i) => format!("(.arg ⟨{i}, by decide⟩)"),
         Term::Lit(k) => format!("(.lit ({k} : BitVec 64))"),
         Term::Neg(x) => format!("(.neg {})", word(x)),
+        Term::BitNot(x) => format!("(.bxor {} (.lit (-1 : BitVec 64)))", word(x)),
+        Term::Shl(x,k) => format!("(.shl {} ⟨{k}, by decide⟩)", word(x)),
+        Term::Shr(x,k) => format!("(.shr {} ⟨{k}, by decide⟩)", word(x)),
+        Term::BitAnd(x,y) => format!("(.band {} {})",word(x),word(y)),
+        Term::BitOr(x,y) => format!("(.bor {} {})",word(x),word(y)),
+        Term::BitXor(x,y) => format!("(.bxor {} {})",word(x),word(y)),
         Term::Add(a, b) => format!("(.add {} {})", word(a), word(b)),
         Term::Sub(a, b) => format!("(.sub {} {})", word(a), word(b)),
         Term::Mul(a, b) => format!("(.mul {} {})", word(a), word(b)),
@@ -57,8 +63,13 @@ pub(super) fn statement(
         group.index(),
         body(reference)
     );
-    let proof = entries.iter().fold("trivial".to_string(), |rest, _| {
-        format!("And.intro (by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]) ({rest})")
+    let proof = entries.iter().rev().fold("trivial".to_string(), |rest, (_, actual)| {
+        let proof = if hale_types::proof::bits::agrees(actual, reference.1) {
+            "HaleIR.Bits.checked (by decide +kernel)".to_owned()
+        } else {
+            format!("by intro ρ; simp only [HaleIR.eval] <;> exact ({})", super::SOLVE)
+        };
+        format!("And.intro ({proof}) ({rest})")
     });
     (
         goal,

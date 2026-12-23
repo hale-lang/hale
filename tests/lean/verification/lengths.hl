@@ -1,0 +1,43 @@
+// RFC 1951 section 3.2.4. The four bytes following alignment.
+// The length is a 16-bit field. A zero discrepancy accepts the pair.
+fn fields(n: Int) -> Int {
+    let len = n & 65535;
+    return len | (((~len) & 65535) << 16);
+}
+fn bytes(n: Int) -> Int {
+    let lo = n & 255;
+    let hi = (n >> 8) & 255;
+    let a = lo | (hi << 8);
+    let b = ((~lo) & 255) | (((~hi) & 255) << 8);
+    return a | (b << 16);
+}
+fn packed(n: Int) -> Int {
+    let len = n & 65535;
+    return len | ((len ^ 65535) << 16);
+}
+fn discrepancy(w: Int) -> Int {
+    return ((w >> 16) ^ (~w)) & 65535;
+}
+fn check_bytes(w: Int) -> Int {
+    let left = (w >> 16) ^ (~w);
+    let right = (w >> 24) ^ (~(w >> 8));
+    return (left & 255) | ((right & 255) << 8);
+}
+fn unpack(n: Int) -> Int { return bytes(n) & 65535; }
+fn check_write(n: Int) -> Int { return discrepancy(packed(n)); }
+group writers = { bytes, packed };
+group readers = { check_bytes };
+group decoded = { unpack };
+group produced = { check_write };
+claims {
+    layout: require refines(all writers, fields);
+    malformed: require refines(all readers, discrepancy);
+    recovered: require ensures(all decoded, result == (n & 65535));
+    consistent: require ensures(all produced, result == 0);
+}
+fn main() {
+    std::test::assert(packed(0) == 4294901760 && bytes(65535) == 65535, "endpoints");
+    std::test::assert(bytes(4660) == 3989508660 && unpack(4660) == 4660, "little endian");
+    std::test::assert(check_write(32768) == 0 && check_bytes(packed(5) ^ 8) == 8, "damaged pair");
+    std::test::assert(discrepancy(0) == 65535 && unpack(-1) == 65535, "mismatch");
+}

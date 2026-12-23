@@ -598,11 +598,12 @@ pub fn lower_claims_over(
                     sinks: group_ref(recs, &sinks.name, sinks.span),
                 }
             }
-            ClaimForm::Proof { predicate, groups, topics, operand, number, formula } => {
+            ClaimForm::Proof { predicate, groups, topics, operand, number, formula, proposition } => {
                 ClaimIr::Proof(hale_model::proof::Goal {
-                    predicate: match formula {
-                        Some(e) => crate::proof::formula::lower(&predicate.name, e, *number),
-                        None => hale_model::proof::Predicate::decode(
+                    predicate: match (proposition,formula) {
+                        (Some(p),_) => crate::proof::proposition::lower(p),
+                        (None,Some(e)) => crate::proof::formula::lower(&predicate.name, e, *number),
+                        (None,None) => hale_model::proof::Predicate::decode(
                             &predicate.name, operand.as_ref().map(|x| x.name.as_str()), *number,
                         ).expect("parsed proof predicate"),
                     },
