@@ -1,3 +1,5 @@
+#[path = "verification/algebra.rs"]
+mod algebra;
 #[path = "verification/bounded.rs"]
 mod bounded;
 #[path = "verification/build_record.rs"]
@@ -16,6 +18,8 @@ mod projection;
 mod identity_session;
 #[path = "verification/quantity.rs"]
 mod quantity;
+#[path = "verification/wasm_quantity.rs"]
+mod wasm_quantity;
 #[path = "verification/record.rs"]
 mod record;
 #[path = "verification/scratch.rs"]
@@ -36,6 +40,8 @@ mod system_linker;
 mod wasm_shift;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
+#[path = "verification/wasm_reference.rs"]
+mod wasm_reference;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -543,6 +549,91 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         assert_eq!(m["not_emitted"][0]["verdict"], verdict, "{to} {m}");
         assert_eq!(m["term_proofs"], serde_json::json!([1]), "{m}");
     }
+
+    // Two-member nonlinear + branch refinement exercises the `--lean-derive`
+    // algebraic fallback while preserving `HaleIR.Refines` and `HaleIR.checked`
+    // over `model.groupFns` (including the missing-member kernel control).
+    let nonlinear = source
+        .replace("x * 3", "(x * x) - 1")
+        .replace(
+            "return twice(v) + v;",
+            "if v > 0 && (v - 1) > v { return 0; }\n    return (v + 1) * (v - 1);",
+        )
+        .replace(
+            "let mut total = 0;\n    for i in 0..3 { total += v; }\n    return total;",
+            "if (3 * v) == ((3 * v) + 1) { return 0; }\n    return ((v - 2) * (v + 2)) + 3;",
+        );
+    assert_ne!(nonlinear, source);
+    fs::write(&path, &nonlinear).unwrap();
+    let (code, _, _) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0);
+    assert_eq!(manifest(&dir)["not_emitted"][0]["verdict"], "uncertified");
+
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+    let nl_proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(
+        nl_proof.contains("theorem algebra_refines_0_0 :")
+            && nl_proof.contains("theorem algebra_refines_0_1 :")
+    );
+    let nl_law = nl_proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0 :"))
+        .unwrap();
+    assert!(nl_law.contains("@HaleIR.Refines 1 model") && nl_law.contains("HaleIR.checked"));
+    let (_, member_proofs) = nl_law.split_once("HaleIR.checked").unwrap();
+    assert_eq!(member_proofs.matches("And.intro").count(), 2);
+    assert!(nl_law.contains("HaleIR.SameWord"));
+    assert!(nl_law.contains("HaleIR.Projects"));
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &[
+                "verify",
+                "main.hl",
+                "--check-lean",
+                "pkg",
+                "--lean-derive",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let (head, tail) = nl_law.split_once("]) := ").unwrap();
+        let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
+        let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
+        let subset = format!("{one}⟩]) := {proof_head}trivial)))");
+        for bad in [nl_law.replacen(".lit (1 :", ".lit (2 :", 1), subset] {
+            assert_ne!(bad, nl_law);
+            fs::write(
+                dir.join("ChangedNonlinear.lean"),
+                format!(
+                    "import Proofs\nopen HaleCore\n{}\n",
+                    bad.replace("theorem c_0", "theorem changed_nl")
+                ),
+            )
+            .unwrap();
+            let done = std::process::Command::new(&lake)
+                .args(["env", "lean", "../ChangedNonlinear.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = format!(
+                "{}{}",
+                String::from_utf8_lossy(&done.stdout),
+                String::from_utf8_lossy(&done.stderr)
+            );
+            assert!(
+                !done.status.success()
+                    && (log.contains("failed")
+                        || log.contains("is false")
+                        || log.contains("type mismatch")),
+                "{bad}\n{log}"
+            );
+        }
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -780,19 +871,16 @@ fn childs_alone() -> String {
     alone
 }
 
-/// On a target whose linked check reads no child's method, a parent
-/// with no method of its own has nothing to bind: its claim keeps the
-/// model theorem and the rest of the package is bound. Counting a
-/// child's methods as the parent's transitions, which the native check
-/// does, must not turn that into a refused package.
+/// Wasm uses four-byte links. A child entry still has to implement the
+/// parent's transition even when the parent has no entry of its own.
 #[test]
-fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
-    if std::process::Command::new("wasm-ld")
-        .arg("--version")
-        .output()
-        .is_err()
+fn wasm_parent_with_only_child_methods_checks_the_link_and_owned_update() {
+    if lake().is_none()
+        || std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_err()
     {
-        eprintln!("wasm-ld unavailable, skipping the real link");
         return;
     }
     let dir = scratch("child-alone-wasm");
@@ -808,26 +896,35 @@ fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
             "        doubled: require ensures(all quotes, result == x * 2);\n        growing:",
         );
     assert!(source.contains("doubled:") && source.contains("fn quote("));
-    fs::write(dir.join("main.hl"), &source).unwrap();
-    let (code, out, err) = run(
-        &["build", "main.hl", "--target", "wasm32", "-o", "a.wasm"],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let (code, out, err) = run(
-        &[
-            "verify",
-            "main.hl",
-            "--target",
-            "wasm32",
-            "--lean",
-            "pkg",
-            "--lean-derive",
-            "--lean-artifact",
-            "a.wasm",
-        ],
-        &dir,
-    );
+    let build = |program: &str| {
+        fs::write(dir.join("main.hl"), program).unwrap();
+        let (code, out, err) = run(
+            &["build", "main.hl", "--target", "wasm32", "-o", "a.wasm"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    };
+    let verify = || {
+        fs::write(dir.join("main.hl"), &source).unwrap();
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--target",
+                "wasm32",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "a.wasm",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    build(&source);
+    let (code, out, err) = verify();
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let ordinal = |name: &str| {
@@ -840,14 +937,45 @@ fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
             .clone()
     };
     let a = &m["artifact"];
-    assert_eq!(
-        a["coverage"]["model_only_ordinals"],
-        serde_json::json!([ordinal("growing")]),
-        "{a}"
-    );
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     let bindings = a["bindings"].as_array().unwrap();
-    assert_eq!(bindings.len(), 1, "{a}");
-    assert_eq!(bindings[0]["ordinal"], ordinal("doubled"), "{a}");
+    for name in ["doubled", "growing"] {
+        assert!(
+            bindings.iter().any(|r| r["ordinal"] == ordinal(name)),
+            "{a}"
+        );
+    }
+    let child = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["symbol"] == "Meter.feed")
+        .unwrap();
+    assert_eq!(child["pointer_bytes"], 4);
+    assert_eq!(child["cells"], serde_json::json!([[4, 8]]));
+    assert_eq!(child["under"]["positions"], serde_json::json!([0]));
+    assert_eq!(child["under"]["field"], 4);
+    assert_eq!(child["under"]["child"], "Meter");
+    assert!(child["ownership"].is_string());
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(artifact.contains("HaleTrace.RealizesUnder .four 4 scope_l1"));
+    assert!(artifact.contains("HaleWasm.Trace.OwnedUnder 4 scope_l1"));
+
+    // Keep the same link, layout and signature. Change only which
+    // signed operand the child keeps. Give this build the matching
+    // monotonicity claim so it reaches the linker. Verify the resulting
+    // Wasm against the original source and claim.
+    let changed = source
+        .replace("self.peak < value", "self.peak > value")
+        .replace("probe.peak >= old", "probe.peak <= old");
+    assert_ne!(changed, source);
+    build(&changed);
+    let (code, out, err) = verify();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

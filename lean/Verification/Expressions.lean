@@ -122,8 +122,15 @@ private def occurrenceType (e : Expr) : MetaM Expr := do
   if let .app f a := e then
     let .forallE _ domain body _ ← Meta.whnf (← Meta.inferType f)
       | throwError "expected a function at application"
-    unless ← Meta.isDefEq (← Meta.inferType a) domain do
-      throwError "argument type mismatch"
+    let argType ← Meta.inferType a
+    unless ← Meta.isDefEq argType domain do
+      -- The imported term is closed over the current telescope. Meta's
+      -- heuristics can decline equal terms. Require the kernel itself to
+      -- establish the very same judgment before accepting the application.
+      match Kernel.isDefEq (← getEnv) (← getLCtx) argType domain with
+      | .ok true => pure ()
+      | .ok false => throwError "argument type mismatch"
+      | .error _ => throwError "kernel failed to check argument type"
     unless ← Meta.isDefEq ty (body.instantiate1 a) do
       throwError "dependent result type mismatch"
   return ty

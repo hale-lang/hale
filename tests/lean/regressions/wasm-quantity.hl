@@ -1,0 +1,24 @@
+unit sample;
+unit batch = 10 sample;
+type Amount = quantity Int in sample;
+type Pack = Amount in batch;
+
+@export fn total(incoming: Amount, cost: Amount) -> Amount {
+    return incoming - cost;
+}
+@export fn lots(credits: Amount) -> Pack {
+    return Pack(credits) or half_even;
+}
+fn count(credits: Amount) -> Pack {
+    return Pack(credits) or half_even;
+}
+group totals = { total };
+group sizes = { lots };
+main locus Demo {
+    run() { }
+    claims {
+        costed: require ensures(all totals, result == incoming - cost);
+        rounded: require refines(all sizes, count);
+    }
+}
+fn main() { Demo { }; }

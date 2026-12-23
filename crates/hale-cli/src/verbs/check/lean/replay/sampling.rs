@@ -100,9 +100,14 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
         let reference_code = word(reference.1);
         let members = entries
             .iter()
-            .map(|(id, t)| format!("⟨{}, {}⟩", id.index(), word(t)))
+            .map(|(id, t, _)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
+        let selected = if super::quantity::refinement_uniform_quantity(entries).is_some() {
+            format!("{refinement}.2")
+        } else {
+            refinement.clone()
+        };
         let image = format!(
             "@HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩",
             group.index(), reference.0.index()
@@ -113,10 +118,10 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
         });
         laws.push(Law {
             ordinal,
-            refinement: refinement.clone(),
+            refinement: selected,
             slot,
             inputs: *inputs,
-            members: entries.iter().map(|(id, t)| (id.index(), *t)).collect(),
+            members: entries.iter().map(|(id, t, _)| (id.index(), *t)).collect(),
             spec: reference.1,
             reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
             image,

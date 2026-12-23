@@ -107,14 +107,26 @@ fn fixed_alphabet_checks_every_prefix_and_binds_the_consumed_length() {
     let failed = &m["not_emitted"][0];
     assert_eq!(failed["verdict"], "violated");
     assert!(failed["reason"].as_str().unwrap().contains("[396]"));
-    // All prefixes below 512 still agree. The high bits now matter.
+    // All prefixes below 512 still agree. The high bits now matter:
+    // default checking leaves the unmasked dependency uncertified, while
+    // `--lean-derive` harvests the guard literal and refutes `[12345]`.
     let high = src.replace(
         "let p = x & 511;",
         "if x == 12345 { return 0; } let p = x & 511;",
     );
-    let m = check_window(&dir, &high, false);
+    fs::write(dir.join("main.hl"), &high).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
     assert_eq!(m["term_proofs"], serde_json::json!([0, 2, 3]));
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let m = check_window(&dir, &high, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 2, 3]));
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert!(m["not_emitted"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("[12345]"));
     // Preserve every symbol but report the wrong number of bits for a length.
     let bad = src.replace("(7 << 9)", "(8 << 9)");
     let m = check_window(&dir, &bad, false);

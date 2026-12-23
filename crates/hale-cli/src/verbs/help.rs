@@ -21,6 +21,7 @@ pub(crate) fn usage() {
     eprintln!("    hale ingest-lean --check-architecture PROOF_DIR APP ROOT");
     eprintln!("    hale ingest-lean --translate --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-translation DIR --module NAME ROOT [ROOT ...]");
+    eprintln!("    hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE");
     eprintln!("    hale ingest-lean --kernel [--prove] --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-kernel DIR [--prove] --module NAME ROOT [ROOT ...]");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");
@@ -509,12 +510,12 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 digests and `lake build` accepts every");
     println!("                                 theorem; a refused certificate is a");
     println!("                                 soundness bug, named at the claim.");
-    println!("  --lean-derive                   search for standalone theorem proofs.");
-    println!("                                 With --lean, state the lower rows the");
-    println!("                                 model's relations derive from and");
-    println!("                                 prove they derive to them (F.69, LN5).");
-    println!("                                 Off by default; the kernel sorts every");
-    println!("                                 edge, seconds per thousand.");
+    println!("  --lean-derive                   search for standalone and algebraic");
+    println!("                                 theorem proofs. With --lean, state the");
+    println!("                                 lower rows the model's relations derive");
+    println!("                                 from and prove they derive to them");
+    println!("                                 (F.69, LN5). Off by default; the kernel");
+    println!("                                 sorts every edge, seconds per thousand.");
     println!("  --lean-derive-budget <n|none>   the most rows --lean-derive sorts in");
     println!("                                 the kernel (default 4096); over it the");
     println!("                                 derivation is not stated and the");

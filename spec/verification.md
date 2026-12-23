@@ -3510,6 +3510,16 @@ law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
 leave their dependent comparisons open.
 
+When forward saturation over the declared pairs leaves a selected
+structural comparison open under `--lean-derive`, the adapter runs
+bounded backward decomposition and intermediate lemma synthesis over
+the same typed projection. Any comparisons already established by
+forward saturation retain their derivations unchanged. Synthesized
+intermediate equations over function applications, constructors and
+opaque binary word operations are checked in the structural IR,
+instantiated with typed value arguments, and expanded into nested
+congruence and symmetry steps within the same 64-use replay budget.
+
 A capacity proof may follow nonrecursive forwarding functions as
 long as the same budget argument reaches the limiter. Replay applies
 the limiter bound to the specification entry with its original
@@ -4748,6 +4758,49 @@ most 64. A limit leaves unfinished goals open. A fixed point means
 only that the implemented rules admitted no additional obligations.
 Ordinary checking and runtime compilation do not request this search.
 
+### Bounded backward search and intermediate lemma synthesis
+
+An opt-in proof request may also run bounded backward decomposition
+(`hale_types::proof::closure::search`) over the same immutable law
+table. When forward saturation reaches a local fixed point with open
+source goals remaining, the engine expands open goals and subgoals
+backward one layer at a time:
+
+- **Congruence decomposition** peels a single differing argument of a
+  common application into an equality subgoal, or splits a
+  multi-argument difference one position at a time through an
+  intermediate application term.
+- **Bidirectional equality peeling** steps one verified equality edge
+  from either endpoint of an equality goal, leaving the residual
+  equality as a subgoal.
+- **Backward rule application** matches the conclusion of a published
+  conditional fact, completes any rule binders absent from the
+  conclusion by matching premises against local assumptions or
+  published facts without guessing arbitrary inhabitants, and emits
+  each undischarged instantiated premise as a scoped subgoal.
+
+Every synthesized subgoal keeps its parent goal's ordered local
+assumptions and projects its data binders to the variables referenced
+by those assumptions or its conclusion in their original relative
+order, so identical intermediate propositions share one canonical
+lemma. Synthesized candidates live in a separate `lemmas` table
+disjoint from the source `table`, must use only sorts and symbol
+signatures present in `table`, and never enter round zero: the
+independent checker is called with `None` only for source seeds.
+During checking and replay (`replay_search`), the published lemma
+table supplied to the checker contains only lemmas accepted in
+strictly earlier rounds (`round < current_round`), ruling out
+same-round support and cycles. Deduplication against both source rows
+and previously generated candidates prevents backward cycles, and
+unreached synthesized lemmas are pruned from the returned evidence.
+
+Default backward search limits are 32 rounds, 1,000,000 work units,
+decomposition depth 4, and 256 synthesized candidates. Exhausting any
+limit leaves unresolved goals open without promoting partial rounds.
+`replay_search` re-validates the source table, every synthesized
+lemma, every round boundary and every rule application independently
+before calling the producer checker.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
@@ -4783,11 +4836,23 @@ For ordinals in `term_proofs`, `Proofs.lean` states a conjunction over the
 selected members directly. The `Claim` and `Cert` lists enumerate graph
 rows. A value theorem uses the projected operations over `BitVec 64` and
 universally quantified inputs. Lean checks the identity independently of
-the compiler's affine normalization. A range theorem quantifies over
-the declared bit width. A progress theorem checks the expression's
-control projection in `lean/Verification/Control.lean`. Source extraction,
-group selection and faithful projection remain trusted. These statements
-do not imply correspondence of machine results.
+the compiler's affine normalization. With opt-in `--lean-derive`, the
+value and product engines also construct and replay typed algebraic
+certificates (`lean/Verification/Algebra.lean`) over resolved parameter
+and expression meanings (`Meanings`): multivariate polynomial identities
+and odd-unit ideal reductions in `Z/2^64Z`, stratified `SignedFits`
+no-overflow bounds, linear Farkas / Chvátal-Gomory refutations, guarded
+integral cancellations, enforced `Kind::Range` hypotheses, and uniform
+`Kind::Quantity` unit obligations (`HaleIR.Quantity.ExactArithmetic`).
+Distinct identities, incompatible unit dimensions or denomination scales,
+incompatible point origins, descriptive quantity ranges, and overflowing
+or lossy conversions are rejected or refuted with concrete counterexamples
+rather than coerced to raw words; default `hale check` and `hale verify`
+without `--lean-derive` incur zero algebraic search overhead. A range
+theorem quantifies over the declared bit width. A progress theorem checks
+the expression's control projection in `lean/Verification/Control.lean`.
+Source extraction, group selection and faithful projection remain trusted.
+These statements do not imply correspondence of machine results.
 
 ### The trusted base
 
@@ -5041,6 +5106,34 @@ The original theorem proof remains outside this process.
 `HaleKernelProofs.lean`, `KernelReplay.lean` and
 `correspondence.json`. Replay recompiles the fresh candidates. It
 does not load proof objects from the directory being checked.
+
+If Lean's meta-level comparison declines an inferred argument type
+against its application domain, ask the kernel for definitional equality
+in the same environment and local context. Only a positive kernel
+answer can recover that application. A mismatch or kernel exception
+keeps the original syntax with an annotation error. This fallback has
+no effect on execution eligibility or proof status by itself.
+
+### Surveying a kernel extraction
+
+`hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE`
+consumes one kernel extraction record at a time. It checks the entire
+declaration's scope graph before dividing its syntax, context and
+occurrence tables into pages of at most 4096 entries each. The pages
+use the kernel record representation with declaration-wide handles.
+The Hale parser reads each page back. All pages and the reassembled
+graph must equal the input exactly. This checks structural round trips
+only. It does not elaborate an application for the complete stream.
+
+A successful command emits one JSON line per root with a digest of the
+input line without its newline. A syntax-only row keeps its annotation
+error. The theorem projection reports the position and head encountered
+at refusal where available. The shared verifier supplies discovery
+diagnostics. A candidate is unchecked until a separate compiled-module
+run establishes correspondence. The input cannot establish typing
+provenance or a proof verdict. Duplicate roots within a stream are
+errors. Across shards the caller must check the complete root inventory
+and all digests before counting results. Discard partial files on error.
 
 ### Auditing Lean proof dependencies
 
@@ -6203,6 +6296,45 @@ fixture across a list of target CPUs.
   object reader nor the equivalence of these decoders to the complete
   hardware and Wasm specifications has been mechanized.
 
+### Wasm32 quantity entries
+
+For checked additive and half-even quantity groups, the Wasm reader
+resolves each member by its source function and follows
+forwarding calls with separate stacks and locals. The source judgment
+supplies the denomination, operations and any conversion policy. An
+`i64` signature alone supplies none of these. The manifest names the
+unit definitions, conversion ratio and reference where applicable.
+See `tests/lean/regressions/wasm-quantity.hl` and
+`tests/lean/regressions/wasm-denominations.hl`.
+
+`WasmCount.lean` checks a signed 64-bit result for every input.
+Addition and subtraction wrap. The source arithmetic laws give exact
+physical readings under their stated range conditions. For a checked
+positive denominator, both signed division traps are excluded. The
+reader evaluates division before selection, follows the sign mask,
+unsigned comparison and parity computation, and checks the result
+against the reference. A result satisfies the source unit and
+ties-to-even relation exactly when execution returns that result.
+
+A private definition uses the ordinary Hale convention. The live
+parent occupies local zero and the user arguments follow it. A
+retained symbol proves entry behavior, leaving optimized callers
+and inlined sites separate. In `tests/lean/verification/revolutions.hl`
+the compiler can remove cancelling operations entirely. The returned
+local must still agree with the checked expression for every input.
+
+Every public quantity entry requires a defined `_hale_start` export
+of type `() → ()`, even if the parent load was optimized away.
+For an export using a scratch arena, the reader runs the exported
+`_hale_start` from an initialized host environment. Its stores must
+place the parent at the actual load address and constructor writes
+must preserve that slot. Creating a child consumes that parent.
+A caller-arena setter, if present, must use the parent. Destruction
+must consume the child. These results assume a validated module,
+defined accesses, successful initialization and noninterfering
+runtime operations preserving those slots. They do not cover host
+code or an arbitrary sequence of calls between startup and entry.
+
 ### Strings and expanded reachability
 
 `hale-string-v1` applies to unrestricted `forbid reaches` claims with
@@ -6562,6 +6694,11 @@ nothing about a member's callers.
 reference and a third under another, and `folds.hl` has four counted
 loops against closed forms.
 
+Wasm32 uses the same member proof, including groups of more than two
+functions in model order. The reference is a model definition and can
+be absent from the link. Each member needs its own linked result.
+A counted loop also has a separate obligation for its region calls.
+
 ### Entries in a scratch subregion
 
 A free function with a counted loop lowers to arithmetic between two
@@ -6607,7 +6744,19 @@ is the contract's parent and the child the creation returned is fresh,
 the replay of a `Scratch` run ends with the regions as it found them.
 The subregion the entry opened is released before it returns, and
 nothing else was released. `scope_F` states the same balance on the
-decoded expression, as on Wasm32.
+decoded expression.
+
+On Wasm32 the hidden arena arrives in parameter zero and the words in
+parameters one through the arity. The reader follows each call with
+its own locals and operand stack, logging the two runtime calls and
+their actual operands. A private helper can return a word. The region
+handles cannot be used as words. The module supplies the function
+indices by name and signature. The same `bracket_checked` proof and
+`regions.execution` root apply to the arithmetic, repetition and
+whole-word selection fragment. The word reader also supports masks.
+Those keep the value and scope proofs without an extra event theorem
+because the shared event terms lack bitwise AND. No execution cost
+bound follows from the arithmetic result.
 
 Proved, for one artifact: the obligation and the balance above.
 Assumed: the reading of each instruction, where the arena and the
@@ -6811,8 +6960,9 @@ concurrent observers and an interruption in the middle of a method.
 A locus can hold another locus as a parameter. The child's signed
 words are state of the parent too, named through the parameter
 (`probe.peak`), and the projection lifts each of the child's methods
-into the parent's state. On Linux x86-64 and macOS ARM64 the linked
-check follows both.
+into the parent's state. The linked check follows both on Linux
+x86-64, macOS ARM64 and Wasm32. A parent with no method of its own
+still has the child's transitions to check.
 
 `cells` gives a child's word as the offset of the parent's pointer to
 the child and the offset of the word in the child. The second is read
@@ -6820,6 +6970,13 @@ from the child's own layout: a child locus begins with its own header
 word, so its first signed word is not at its start, as a record's is.
 The compiler keeps the methods of a locus with a child, and the
 child's, in the linked file for the check to read.
+
+Before lifting a child's updates the record reader checks the child's
+own state machine. It refuses a composed machine with no child of its
+own. Such a machine can include a service method whose failure or reply
+uses a hidden result pointer. The record proof only accounts for the
+receiver and ordinary arguments. Projecting its fields into the parent
+does not establish that calling convention.
 
 The parent's own methods owe `Realizes`, as before. Where the compiler
 inlined a child's method into a parent's, the parent's tree stores to
@@ -6862,7 +7019,11 @@ words of its own, each is the parent's cell at the stated position,
 and the parent names each word once.
 
 `c_N_lL_bytes` then runs over the parent's updates and the lifted
-ones.
+ones. On Wasm32, the receiver in local zero must equal the four-byte
+pointer loaded from the parent. `HaleWasm.Trace.OwnedUnder` derives
+separation and call preservation from the live allocation map and
+the restriction that runtime calls write outside these allocations.
+The child uses its own field layout, including its arena header.
 
 Assumed, beyond the two premises of the record proof, which are now
 about the parent's state: that the child a method runs on is the one
@@ -6870,7 +7031,7 @@ this parent points to. A child reached from two parents, and a method
 run on another instance of the child's locus, are outside the
 statement. Not covered: a child that keeps records or children of its
 own, a `linearizable` law, a parent's call to a child's method that
-was not inlined, callers of either, and Wasm32.
+was not inlined, and callers of either.
 
 ### A method's model step on its linked body
 
@@ -7208,6 +7369,109 @@ with a valid Boolean, stable routing and runtime data, successful
 arena operations and the local dispatch contract. It does not prove
 queue implementation, worker scheduling, eventual completion or
 survival across crashes.
+
+### Wasm32 session entries with runtime keys
+
+For a private collection under `HaleHistory.Keyed.Checked`, the Wasm
+binding takes flat requests and replies, unbounded local topics
+with exhaustive routing, one called sender and one serialized worker.
+The sender has a receiver in local zero and one to 32 signed
+64-bit arguments. The worker has a receiver and a pointer
+to a queue-owned copy. See `tests/lean/regressions/wasm-runtime-keys.hl`.
+The driver supplies examples. No proof depends on their values or order.
+
+* `c_N_submit` interprets the retained sender. It checks the subject,
+  every payload word at the dispatch pointer, the byte count, both
+  key halves and the drain. `c_N_queue`
+  traces the queue arguments of both dispatches and the drain back to
+  a common four-byte load slot.
+* `c_N_runs` interprets the worker. The live receiver has an intact
+  child link and zero quarantine and drain words. Membership uses the
+  stack copy of the input ID. A hit returns without publishing or
+  inserting. A miss publishes that ID and inserts a record with that
+  index into the same table. A store outside the private frame, a stop or
+  reclamation cannot be hidden on either path.
+* `c_N_paired` relates these two runs to the source delivery step.
+  It checks the copied request and every published reply field and
+  preserves every other key. `c_N_bytes` relates a finite series
+  of matched invocations to the shared history, including the ordered
+  list of actual reply key operands. Both lists are newest first.
+  An absent operand has its own observation. Each key has exactly one
+  publication if delivered and none otherwise.
+* `c_N_arguments` witnesses a matching delivery for any prior state
+  and any assignment to the sender arguments. The source history
+  records just the key of each submission. `c_N_possible` constructs
+  matching runs for every finite history.
+  A traversal proposes host replies at the actual loads and calls.
+  The existing tree interpreter checks the resulting environments,
+  including queue operands, payload copies and membership outcomes.
+  The witness uses disjoint addresses. The refinement theorem still
+  quantifies over all addresses and runs satisfying its assumptions.
+  Existence in the abstract interface proves no real scheduler,
+  allocator, transport or set implementation correct.
+
+For a distinct request ID, the checked source rule carries the
+identity of the topic fields and collection index. The argument
+supplying the published key must have that same declared type. `c_N_identity`
+uses the source rule's `Identity` domain on histories and replies,
+and relates the actual ordered key operands to the underlying words.
+The host still supplies the typed input and the initial queue state.
+See `tests/lean/verification/identity_wasm.hl`. Its two imported
+32-bit pieces per ID and the host's choice of values remain outside
+the sender proof.
+
+For a single unconditional method send, the source projection
+records argument positions and integer constants by function and
+publication site in declaration order. The Wasm reader checks the
+corresponding locals after the receiver. For example, in
+`tests/lean/regressions/wasm-warehouse.hl` two arguments have the
+same distinct type. The three stored words must come from locals
+2, 1 and 3, and the dispatch key must come from local 3. The queue
+contract relates the entire dispatched frame to the delivered copy.
+Calls of the sender from the run hook remain outside this proof.
+
+A missing or differently typed publisher leaves the session claim
+at the model. A checked worker can still supply `c_N_runs` and
+`c_N_receives`. The latter starts with a delivered message and
+relates the worker's actual calls to a single delivery and its reply
+operands, without establishing where that message came from.
+
+For both the sender and the reply, the proof reads successive
+eight-byte words from the frame starting at the pointer passed to
+dispatch. The most recent word at each address determines its value.
+An earlier matching store cannot justify an overwritten reply.
+
+The worker proof also covers multiword requests. A set or a hash
+map can receive the original message or a stack copy. In both cases
+the key pointer must select the index within the passed value.
+A flat payload can include several fields of the same nominal type. The payload contract supplies declaration
+order. Each field must resolve in the checked record and have the
+signed 64-bit carrier. For a reply from a request field the declared
+domains must agree. An integer literal requires an ordinary Int slot.
+
+`c_N_runs` checks the lookup, every published word in declaration
+order and the arguments to insertion. For a copied value it requires
+a write to every word of the exposed row and reads the inserted key
+at the index offset in that frame. Only the key of the stored record
+is observed. `c_N_receives` includes the fields of every actual
+publication. `c_N_accepts` witnesses the abstract host predicates for
+each prior state, ID and assignment of the other input words. A real
+host still needs to establish these predicates for its addresses.
+The map examples in `stamps.hl` and `identity_session.hl` use several
+publications in the run hook. Their worker proofs give no sender
+binding, and the session claim remains at the model.
+
+The host supplies a validated module with defined accesses, a
+disjoint shadow stack, stable subject data, a nonzero stable queue,
+faithful local routing and copying without remote fanout, and a
+private initially empty collection with
+successful lookup and insertion by word contents. Each hidden load
+or arena call must preserve the observed state. Publication must
+succeed and insertion must complete without interruption or reentry.
+Transport events, including refusals before publication and lost
+acknowledgements, require their own transition witnesses. The proof
+does not establish which invocations are scheduled, receipt by the
+listener, survival across restart or either graph claim about loss.
 
 ## The transition system (F.69, LN4; F.41)
 
@@ -9662,3 +9926,85 @@ per call, and their aggregate growth is intended" — a cache insert per
 call is exactly that shape. The two decorators measure different
 things (per call vs. in aggregate), which is why only the zero case
 collides.
+
+### Structural kernel proof requests
+
+`--plan-structural INPUT... -o OUTPUT` streams scoped kernel graphs.
+Repeated root names are errors, including across files. Every theorem
+contributes one request. Definition bodies and original proof edges
+are unavailable to proof construction. Every input occurrence is
+checked against its syntax node and context before plan generation.
+An annotation failure has no proposed proof. The planner walks
+dependent products and lets by occurrence, retaining the entire
+statement syntax DAG in the request. A fully applied Lean equality
+permits a reflexivity attempt in the equality's own universe.
+
+The structural verifier is separate from the index verifier. It
+decodes graph data, checks postorder, level declarations, scope and
+module ownership, and requires the reconstructed type to be the same
+kernel expression as the original theorem type after erasing metadata.
+It uses the pinned environment for definitional equality. It interprets
+only fixed instructions. An introduction preserves the exact type,
+binder information and de Bruijn depth. A let retains its definition.
+Reflexivity applies `Eq.refl` to the original type and left operand.
+A successful term must be closed except for declared level parameters,
+free of unsafe and sorry references and the target theorem itself.
+A reflexivity step adds only the reflexivity constructor. No source theorem
+proof or proof-dependency relation supplies a step. A theorem constant
+already inside the statement can occur in the copied arguments. Such
+references are reported separately.
+
+The kernel checks a fresh theorem declaration with the original
+universe parameters, decoded type and generated term. Each check
+uses the immutable imported environment and discards the extension.
+A per-attempt limit of 200,000 raw kernel heartbeats and 2,048
+recursion levels bounds conversion. Earlier attempts cannot consume
+that allowance. Reordering requests preserves each declaration's verdict.
+Type mismatch, exhausted heartbeats and exhausted recursion have distinct
+reports. Other kernel failures abort replay. No failure proves the negation.
+Evidence consists of the statement and the accepted instruction with
+a separate theorem inventory. Replay reconstructs and rechecks every
+term using the verifier from the trusted checkout. Removing a theorem
+from the evidence without updating the inventory fails.
+
+### Local structural deductions
+
+In addition to the reflexivity attempt, the compiler assigns a key
+to each occurrence. A bound variable uses its introducing context,
+an application uses its ordered operand keys, and other open syntax
+retains its context. A repeated de Bruijn distance in different
+telescopes does not identify binders. Opaque heads need no domain
+interpretation. The deduction interface takes these local identities
+and the slots of proposition-valued binders. It has no declaration
+names or access to theorem bodies.
+
+The planner can discharge a hypothesis, project a conjunction,
+introduce a conjunction, equivalence, implication or disjunction, use
+a false premise, and construct truth. It searches a graph of local
+equalities in breadth-first binder order, recording slot and direction
+for each edge. Each path uses one scoped equality operator, including
+its universe and carrier. Congruence applies one common unary function to an
+equality path. A budget of 8,192 local work units and 32 levels bounds
+each search. Entering a goal and visiting an equality vertex each
+charge one unit plus the current number of slots.
+
+All steps are proposals until replay. In reverse order of binding,
+the verifier resolves each slot to a de Bruijn variable, retaining
+lets, types and data parameters. Only hypothesis slots may supply a
+local proof. Replay allows at most two attempts, each with at most
+8,192 instruction nodes and path edges combined and depth 32. It checks the endpoints, carrier and
+universe of each equality path. It constructs the corresponding
+eliminations with Eq.ndrec, including the motive for congruence.
+The only additional primitives are equality, its eliminator, the
+logical constructors and the false eliminator. Projections use kernel
+projection expressions. No trusted statement extension persists
+between candidates. The same kernel declaration check and exact source
+comparison apply to every result.
+
+When the local search cannot close a logical connective, a second
+pass under the same work budget may propose reflexivity at equality
+leaves and the identity in both directions of an equivalence. In each
+direction the identity refers to that direction's newly introduced
+slot. These proposals allow different syntax for convertible terms.
+The entire enclosing term must pass the original kernel check.
+A failed subterm gives no credit for the enclosing statement.

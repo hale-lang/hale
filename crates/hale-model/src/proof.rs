@@ -1,6 +1,7 @@
 //! Proof requirements share selection, provenance and admission with the
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
+pub mod algebra;
 pub mod closure;
 pub mod index;
 #[path = "proof/index/surface.rs"]

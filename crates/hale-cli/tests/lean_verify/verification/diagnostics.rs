@@ -1,4 +1,4 @@
-use super::{fixture, fs, manifest, run};
+use super::{fixture, fs, lake, manifest, run};
 use serde_json::{json, Value};
 
 #[test]
@@ -42,7 +42,6 @@ fn int64_sub_le_distinguishes_missing_order_reasoning_from_exhaustion() {
             "main.hl",
             "--lean",
             "pkg",
-            "--lean-derive",
             "--json",
         ],
         &dir,
@@ -90,5 +89,63 @@ fn int64_sub_le_distinguishes_missing_order_reasoning_from_exhaustion() {
     let (code, out, err) = run(&["verify", "main.hl", "--json"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     assert!(!out.contains("\"proof\""), "{out}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn int64_sub_le_closes_under_lean_derive_and_flags_invalid_wrapping_order() {
+    let dir = fixture("diagnostics.hl", "diagnostic-sub-le-derive");
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert!(m["not_emitted"].as_array().unwrap().is_empty());
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(
+        proofs.contains("((((0 : BitVec 64)).toInt <= (x1).toInt) → (((x1).toInt <= (x0).toInt) → (((x0 - x1)).toInt <= (x0).toInt)))"),
+        "expected original goal and both premises in Proofs.lean:\n{proofs}"
+    );
+
+    // Control 1: drop `(p1 <= p0)` — wrapping subtraction underflows at `p0 = i64::MIN, p1 = 1`!
+    let original = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let weakened = original.replace(
+        "implies((0 <= p1), implies((p1 <= p0), ((p0 - p1) <= p0)))",
+        "implies((0 <= p1), ((p0 - p1) <= p0))",
+    );
+    assert_ne!(original, weakened);
+    fs::write(dir.join("main.hl"), weakened).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--json"],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    let bad_m = manifest(&dir);
+    assert_eq!(bad_m["not_emitted"][0]["verdict"], "violated");
+
+    // Control 2: uncertified wrapping signed-order obligation without small counterexample
+    // (`p0 * p0 == 2` has no root mod 2^64) still reports `signed_order_over_wrapping_arithmetic`!
+    let unresolved = original.replace(
+        "implies((0 <= p1), implies((p1 <= p0), ((p0 - p1) <= p0)))",
+        "implies(((p0 * p0) == 2), ((p0 - p1) <= p0))",
+    );
+    assert_ne!(original, unresolved);
+    fs::write(dir.join("main.hl"), unresolved).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--json"],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    let row: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(row["proof"]["kind"], "unsupported", "{out}");
+    assert_eq!(row["proof"]["obligation"], "((p0 - p1) <= p0)");
+    assert_eq!(
+        row["proof"]["unsupported"],
+        json!(["signed_order_over_wrapping_arithmetic"])
+    );
     fs::remove_dir_all(dir).unwrap();
 }
