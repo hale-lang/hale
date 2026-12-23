@@ -281,14 +281,16 @@ private def queueSlots (dispatch drain : Int) (site : Nat)
 
 /-- The two dispatch sites and the drain read the queue from one slot.
     Its identity and stability remain runtime assumptions. -/
-def commonQueue (r : Route) : Bool :=
-  let src := queueSlots r.sender.rt.dispatch r.sender.drain 0 [] r.sender.tree
-  let dst := queueSlots r.worker.rt.dispatch r.sender.drain 0 [] r.worker.tree
+def sameQueue (srcEntry : Sender) (dstEntry : Wrapper) : Bool :=
+  let src := queueSlots srcEntry.rt.dispatch srcEntry.drain 0 [] srcEntry.tree
+  let dst := queueSlots dstEntry.rt.dispatch srcEntry.drain 0 [] dstEntry.tree
   match src, dst with
   | some (p :: ps), some (q :: qs) =>
-    r.sender.rt.dispatch == r.worker.rt.dispatch && p == q &&
+    srcEntry.rt.dispatch == dstEntry.rt.dispatch && p == q &&
       0 ≤ p && p + 4 ≤ 2^32 && (ps ++ qs).all (· == p)
   | _, _ => false
+
+def commonQueue (r : Route) : Bool := sameQueue r.sender r.worker
 
 def handler (r : Route) : HaleSession.Handler := ⟨BitVec.ofNat 64 r.key⟩
 

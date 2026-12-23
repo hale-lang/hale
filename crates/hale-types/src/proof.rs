@@ -5,6 +5,7 @@ pub mod bits;
 pub mod closure;
 mod command;
 mod decide;
+pub mod deduction;
 pub mod diagnostic;
 mod execute;
 pub mod formula;

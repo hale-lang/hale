@@ -524,9 +524,10 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     "`{name}` keeps its state in records, and a linearizable law over them has no linked proof yet"
                 ));
             }
-            let cells = record::cells(model, name, s, if wasm { 4 } else { 8 })?;
+            let width = if wasm { 4 } else { 8 };
+            let cells = record::cells(model, name, s, width)?;
             // A child's methods are updates of this state too.
-            let (extended, lifts) = record::lifted(model, s, &cells)?;
+            let (extended, lifts) = record::lifted(model, s, &cells, width)?;
             if emitted.insert(l) {
                 record::emit(model, target, bytes, text, entries, l, &extended, &cells, &lifts)?;
             }
