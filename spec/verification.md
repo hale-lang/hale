@@ -2455,6 +2455,27 @@ remain trusted. The proof checks evaluation of those steps and calls,
 including argument substitution, against the actual projected values
 and effects.
 
+With `--lean-derive`, `buffers[].execution.calls` can name an additional
+`buffer_calls_F` theorem for a writing function with calls. It includes
+`execution_F` and checks a separate ordered list of caller and callee
+IDs against `source_F`. A call enters the selected function for its
+body and resumes in its original caller. Repeated calls, discarded
+results and calls in pure suffixes retain their positions. Pure
+suffixes use the same `Program.Calls` predicate as scalar routines.
+Every pair must occur in the direct typed sites and the full model
+edges. Lean derives a call step on that model and on every model
+successfully derived from those lower rows.
+
+The list is a traversal of the supplied code, independent of the
+return and memory observation. The compiler still resolves each source
+occurrence to a declaration, specializes its array ports and supplies
+the callee body. The lower rows establish membership of the direct
+pair and do not encode occurrence order. Ingestion checks the root's
+dependency on the same ordered execution. It gives this theorem no
+additional model claim or linked credit. A missing direct pair leaves
+the call binding open. A skipped or disabled derivation omits it.
+In both cases the other buffer guarantees remain available.
+
 With multiple stores, `HaleIR.Buffer.Scatter.Program` commits each
 word in source order. The proof checks the modular distances between
 word offsets in both directions, so even wraparound overlap is

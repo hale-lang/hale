@@ -1,0 +1,37 @@
+// One helper receives different physical arrays. Distinguish the two
+// sibling functions even when their projected signatures agree.
+fn project(xs: [Int; 2]) -> Int { return xs[0]; }
+fn other(xs: [Int; 2]) -> Int { return xs[1]; }
+fn identity(x: Int) -> Int { return x; }
+fn finish(value: Int) -> Int { return identity(value); }
+
+fn combine(a: [Int; 2], b: [Int; 2], out: [Int; 2]) -> Int {
+    let ignored = project(a);
+    let x = project(b);
+    let y = other(a);
+    out[1] = (x + y) & 15;
+    return finish(out[1]);
+}
+
+// A store after an intermediate read needs a stronger memory relation.
+// Independent result, store and bounds evidence should still replay.
+fn split(a: [Int; 2], b: [Int; 2], out: [Int; 2]) -> Int {
+    let x = project(b);
+    let y = other(a);
+    out[0] = (x + y) & 15;
+    let saved = out[0];
+    out[1] = y;
+    return finish(saved);
+}
+group writers = { combine, split };
+group helpers = { finish };
+claims {
+    short: require ensures(all writers, result >= 0);
+    unchanged: require refines(all helpers, identity);
+}
+
+fn main() {
+    let mut dst = [0, 0];
+    std::test::assert(combine([4, 17], [2, 6], dst) == 3, "selected cells");
+    std::test::assert(split([4, 17], [2, 6], dst) == 3, "preserved earlier reply");
+}

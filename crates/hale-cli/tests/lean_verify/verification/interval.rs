@@ -607,6 +607,11 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
     let row = &m["buffers"][0];
     assert_eq!(row["execution"]["status"], "proved");
     assert_eq!(row["loads"], 8);
+    assert_eq!(row["execution"]["calls"]["status"], "proved");
+    assert_eq!(
+        row["execution"]["calls"]["theorem"],
+        format!("buffer_calls_{}", row["function"])
+    );
     let store = &row["store"];
     assert_eq!(store["distinct"], "proved");
     let bytes = &store["little_endian"];

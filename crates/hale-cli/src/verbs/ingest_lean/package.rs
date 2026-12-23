@@ -190,6 +190,24 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     Some("open") if execution.get("theorem").is_none() => {}
                     _ => return Err(format!("invalid execution status for function {id}")),
                 }
+                if let Some(calls) = execution.get("calls") {
+                    if execution["status"] != "proved"
+                        || m["derivation"]["theorem"] != "derivation_checked"
+                        || !m["files"]["Lower.lean"].is_string()
+                    {
+                        return Err(format!("missing execution or typed rows for function {id}"));
+                    }
+                    match calls["status"].as_str() {
+                        Some("proved") => {
+                            let root = theorem(calls, "theorem")?;
+                            if root != format!("buffer_calls_{id}") || !roots.insert(root) {
+                                return Err(format!("invalid call binding for function {id}"));
+                            }
+                        }
+                        Some("open") if calls.get("theorem").is_none() && calls["reason"].is_string() => {}
+                        _ => return Err(format!("invalid call binding status for function {id}")),
+                    }
+                }
             }
             if let Some(store) = row.get("store") {
                 if store.get("words").is_some() {
@@ -641,6 +659,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
 /// constants before walking dependencies or folding imported modules.
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    for row in m["buffers"].as_array().into_iter().flatten() {
+        let execution = &row["execution"];
+        if let Some(name) = execution["calls"]["theorem"].as_str() {
+            let expected = theorem(execution, "theorem")?;
+            let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
+            let direct = proof.proof_uses.iter().filter(|dep| dep.strip_prefix("execution_")
+                .is_some_and(|id| id.parse::<u64>().is_ok()));
+            if !direct.map(String::as_str).eq([expected]) {
+                return Err(format!("ordered execution dependency mismatch for {name}"));
+            }
+        }
+    }
     for row in m["method_projections"].as_array().into_iter().flatten() {
         let name = theorem(row, "theorem")?;
         let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
@@ -859,6 +889,36 @@ mod tests {
         m["buffers"][0]["store"]["theorem"] = json!("store_8");
         assert!(inventory(&m).is_err());
         m["buffers"] = json!([]);
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn buffer_calls_require_the_same_execution_and_derived_lower_rows() {
+        let mut m = json!({
+            "theorems":[], "not_emitted":[],
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"}},
+                "execution":{"status":"proved", "theorem":"execution_7",
+                    "calls":{"status":"proved", "theorem":"buffer_calls_7"}}}]
+        });
+        assert!(inventory(&m).is_err());
+        m["derivation"] = json!({"theorem":"derivation_checked","runs":[]});
+        m["files"] = json!({"Derivation.lean":"sha","Lower.lean":"sha"});
+        let (roots, summary) = inventory(&m).unwrap();
+        assert!(roots.contains("buffer_calls_7"));
+        assert_eq!(summary["model_theorems"], 0);
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["buffers"], m["buffers"]);
+        let mut wrong = m.clone();
+        wrong["buffers"][0]["execution"]["calls"]["theorem"] = json!("buffer_calls_8");
+        assert!(inventory(&wrong).is_err());
+        wrong["buffers"][0]["execution"]["calls"]["status"] = json!("open");
+        assert!(inventory(&wrong).is_err());
+        let calls = json!({"status":"open","reason":"missing direct typed call site"});
+        m["buffers"][0]["execution"]["calls"] = calls.clone();
+        let roots = inventory(&m).unwrap().0;
+        assert!(roots.contains("execution_7") && !roots.contains("buffer_calls_7"));
+        m["buffers"][0]["execution"] = json!({"status":"open","calls":calls});
         assert!(inventory(&m).is_err());
     }
 

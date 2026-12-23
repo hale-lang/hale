@@ -72,6 +72,8 @@ pub(in crate::verbs::check::lean) fn shapes(
     sources: BTreeMap<usize, &Buffer>,
     transfers: &mut Vec<Value>,
     model: &ApplicationModel,
+    sites: Option<&[(usize, usize)]>,
+    definitions: &mut String,
 ) -> Vec<Value> {
     ownership(out);
     out.push_str(include_str!(
@@ -140,7 +142,7 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
         if let Some(update) = &b.assignment {
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
-                row["execution"] = source::emit(out, model, id, b);
+                row["execution"] = source::emit(out, model, id, b, sites, definitions);
                 transfers.extend(scatter::transfer(
                     out,
                     id,
@@ -188,7 +190,7 @@ theorem bytes_{id} : HaleIR.Buffer.LittleEndian.Projected assign_{id} expanded_{
                     "round_trip_codec","layout","private_output","separate_input_allocations"
                 ]}
             });
-            row["execution"] = source::emit(out, model, id, b);
+            row["execution"] = source::emit(out, model, id, b, sites, definitions);
         }
         rows.push(row);
     }

@@ -13,6 +13,35 @@ fn code(pure: bool, body: String) -> String {
     }
 }
 
+fn function(m: &ApplicationModel, name: &str) -> Option<usize> {
+    let mut matches = m
+        .entities
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.kind == FunctionKind::Free && f.name == name);
+    let id = matches.next()?.0;
+    matches.next().is_none().then_some(id)
+}
+
+// Collect the typed targets in forward order independently of the
+// backwards splitting of pure suffixes. Do not deduplicate calls or
+// assign a callee's internal sites to the enclosing entry point.
+fn trace(
+    m: &ApplicationModel,
+    owner: usize,
+    source: &BufferSource,
+    calls: &mut Vec<(usize, usize)>,
+) {
+    for step in &source.steps {
+        if let BufferStep::Call(name, _, child) = step {
+            let id = function(m, name).expect("callee resolved during source serialization");
+            calls.push((owner, id));
+            trace(m, id, child, calls);
+        }
+    }
+}
+
 // Work backwards. A pure call and its continuation can use the
 // existing program evaluator without introducing memory instructions.
 fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> {
@@ -51,16 +80,7 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
                 format!("(.load {p} {} {next})", word(i))
             }
             BufferStep::Call(name, args, child) => {
-                let mut matches = m
-                    .entities
-                    .functions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| f.kind == FunctionKind::Free && &f.name == name);
-                let id = matches.next()?.0;
-                if matches.next().is_some() {
-                    return None;
-                }
+                let id = function(m, name)?;
                 let (callee_pure, body) = steps(m, child)?;
                 let (callee, next) = if pure && callee_pure {
                     (body, tail)
@@ -78,7 +98,14 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
     Some((pure, tail))
 }
 
-pub(super) fn emit(out: &mut String, m: &ApplicationModel, id: usize, b: &Buffer) -> Value {
+pub(super) fn emit(
+    out: &mut String,
+    m: &ApplicationModel,
+    id: usize,
+    b: &Buffer,
+    sites: Option<&[(usize, usize)]>,
+    definitions: &mut String,
+) -> Value {
     let source = match b.source.as_ref().expect("ordered write projection") {
         Ok(source) => source,
         Err(reason) => return json!({"status":"open","reason":reason}),
@@ -112,5 +139,39 @@ theorem execution_{id} : HaleIR.Buffer.Source.Checked source_{id}
   HaleIR.Buffer.Source.checked (fun _ _ _ _ => rfl) {bytes}"
     )
     .unwrap();
-    json!({"theorem":format!("execution_{id}"), "status":"proved", "observation":"return_and_memory", "little_endian_requires":[FITS]})
+    let mut execution = json!({"theorem":format!("execution_{id}"), "status":"proved", "observation":"return_and_memory", "little_endian_requires":[FITS]});
+    let Some(sites) = sites else {
+        return execution;
+    };
+    let mut calls = Vec::new();
+    trace(m, id, source, &mut calls);
+    if calls.is_empty() {
+        return execution;
+    }
+    if !calls.iter().all(|site| sites.binary_search(site).is_ok()) {
+        execution["calls"] = json!({"status":"open","reason":"missing direct typed call site"});
+        return execution;
+    }
+    super::super::program::include_calls(definitions);
+    const BINDING: &str =
+        include_str!("../../../../../../../../lean/Verification/BufferCalls.lean");
+    if !definitions.contains(BINDING) {
+        definitions.push_str(BINDING);
+    }
+    let expected = calls
+        .iter()
+        .map(|(a, b)| format!("⟨{a}, {b}⟩"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(
+        definitions,
+        "
+set_option maxHeartbeats 4000000 in
+theorem buffer_calls_{id} : HaleIR.Buffer.Source.Bound lower full {id} [{expected}] source_{id}
+    (fun _ codec m => assign_{id}.run codec m) expanded_{id} {update} :=
+  HaleIR.Buffer.Source.Checked.bind execution_{id} rfl (by decide +kernel)"
+    )
+    .unwrap();
+    execution["calls"] = json!({"status":"proved","theorem":format!("buffer_calls_{id}")});
+    execution
 }

@@ -559,6 +559,13 @@ ordered calls in `execution_0` and the signed bounds, memory and
 external contracts in `transfer_buffer_0`. Its proof feeds the
 updated memory of every call to the next invocation.
 
+With `--lean-derive`, inspect `buffer_calls_0` beside that trajectory.
+It includes the same `execution_0` proof and checks every selected
+caller and callee against the typed sites and model edges. The list
+keeps repeated calls and the nested calls to `component`, including
+those in pure expressions. Source extraction and specialization of
+array arguments remain compiler responsibilities.
+
 The frame theorem keeps indices 0, 2 and 4 unchanged across any number
 of calls. With a fixed valid layout, nonwrapping extents and a private
 destination separate from the inputs, every reported result on another
