@@ -139,6 +139,113 @@ fn inferred_induction_covers_all_constructors_and_lifted_writes() {
 }
 
 #[test]
+fn an_ordinary_replacement_checks_the_child_at_its_own_offset() {
+    let dir = scratch("frame-prefix-rotation");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/rotation.hl")).unwrap();
+    let m = emit(&dir, &source, false, 0);
+    let state = receiver(&m, "Display");
+    assert_eq!(m["term_proofs"], json!([0, 1, 2]));
+    assert!(state["inferred"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("(buffer.live <= slots)")));
+    let link = &state["induction"]["prefixes"][0];
+    assert_eq!(link["offset"], 2);
+    assert_eq!(link["child"], "buffer");
+    assert_eq!(link["write_rows"], json!([null, 0, 1, 2]));
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "audit",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let graph: Value =
+            serde_json::from_slice(&fs::read(dir.join("audit/coverage.json")).unwrap()).unwrap();
+        let roots = graph["roots"].as_array().unwrap();
+        for key in ["correspondence", "prefix", "theorem"] {
+            assert!(roots.contains(&link[key]), "{key}");
+        }
+        assert_eq!(graph["package"]["claims"], 3);
+        assert_eq!(graph["package"]["linked_claims"], 0);
+    }
+    // An identity assignment needs no fresh old-value witness in the
+    // transition table. The narrow rule must decline the mismatch.
+    let unchanged = source.replace("self.last = n;", "self.last = self.last; self.last = n;");
+    let skipped = emit(&dir, &unchanged, false, 0);
+    assert_eq!(skipped["term_proofs"], m["term_proofs"]);
+    let basis = &receiver(&skipped, "Display")["induction"];
+    assert_eq!(basis["theorem"], state["induction"]["theorem"]);
+    assert!(basis.get("prefixes").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
+    let dir = scratch("frame-prefix-lease");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/lease.hl")).unwrap();
+    let m = emit(&dir, &source, true, 0);
+    let link = &receiver(&m, "Kiosk")["induction"]["prefixes"][0];
+    assert_eq!(link["offset"], 1);
+    assert_eq!(link["write_rows"], json!([null, 5, 6, 7]));
+    let pkg = dir.join("pkg");
+    let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let proof_line = |name: &str| {
+        let start = format!("theorem {} ", link[name].as_str().unwrap());
+        proof.lines().position(|l| l.starts_with(&start)).unwrap() + 1
+    };
+    let at = proof_line("correspondence");
+    let end = proof_line("prefix");
+    // Swap two independent stores. Final state, reply and guard are
+    // unchanged, so the existing whole-method proof should still check.
+    let writes = format!("def writes_{} : List", link["callee"]);
+    let index = proof.rfind(&writes).unwrap();
+    let mut lines = proof[index..].split_inclusive('\n').collect::<Vec<_>>();
+    assert!(lines[2].contains("⟨⟨0,") && lines[3].contains("⟨⟨1,"));
+    lines.swap(2, 3);
+    let reordered = format!("{}{}", &proof[..index], lines.concat());
+    let wrong_slot = proof.replacen(
+        "then (s.1, t ⟨0, by decide⟩, t ⟨1, by decide⟩,",
+        "then (t ⟨0, by decide⟩, s.2.1, t ⟨1, by decide⟩,",
+        1,
+    );
+    assert_ne!(proof, wrong_slot);
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        for (name, body) in [("OutOfOrder", reordered), ("WrongChild", wrong_slot)] {
+            fs::write(dir.join(format!("{name}.lean")), body).unwrap();
+            let result = Command::new(&lake)
+                .args(["env", "lean", &format!("../{name}.lean")])
+                .current_dir(&pkg)
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&result.stdout);
+            let first = log.lines().find(|l| l.contains("error:")).unwrap_or("");
+            assert!(
+                !result.status.success()
+                    && (at..end).any(|n| first.contains(&format!("{name}.lean:{n}:"))),
+                "{name}: {first}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_method_only_service_keeps_inference_when_a_different_receiver_is_unsupported() {
     let dir = scratch("inferred-service");
     let lease = fs::read_to_string(repo().join("tests/lean/verification/lease.hl")).unwrap();

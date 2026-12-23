@@ -121,7 +121,7 @@ pub(super) fn induction_witness(
     format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
 }
 
-fn basis(machine: &hale_model::proof::StateMachine) -> String {
+pub(super) fn basis(machine: &hale_model::proof::StateMachine) -> String {
     machine
         .saturation
         .basis
@@ -143,15 +143,34 @@ fn induction(
     inputs: usize,
     property: String,
 ) -> (String, String) {
-    let vars = |n| {
-        (0..n)
-            .map(|i| format!("x{i}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let fields = vars(machine.fields.len());
+    let args = vars(inputs);
+    let table = table(machine);
+    let statement = format!("(∀ {args} : BitVec 64, HaleHistory.reachable {table} (fun inv => inv {fields}) → {property})");
+    let proof = (1..machine.initial.len() + machine.writes.len())
+        .fold("by grind".to_owned(), |rest, _| {
+            format!("And.intro (by grind) ({rest})")
+        });
+    (
+        statement,
+        format!(
+            "fun {args} h => {}",
+            induction_witness(machine, strengthened, &fields, &property, &proof)
+        ),
+    )
+}
+
+fn vars(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The same initial states and visible transitions for every consumer.
+pub(super) fn table(machine: &hale_model::proof::StateMachine) -> String {
     let d = machine.fields.len();
     let fields = vars(d);
-    let args = vars(inputs);
     let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
     let app = |values: &[Term]| {
         let words = values
@@ -169,17 +188,7 @@ fn induction(
             app(&w.after)
         ));
     }
-    let statement=format!("(∀ {args} : BitVec 64, HaleHistory.reachable (fun inv : {predicate_type} => {}) (fun inv => inv {fields}) → {property})",cases.join(" ∧ "));
-    let proof = (1..cases.len()).fold("by grind".to_owned(), |rest, _| {
-        format!("And.intro (by grind) ({rest})")
-    });
-    (
-        statement,
-        format!(
-            "fun {args} h => {}",
-            induction_witness(machine, strengthened, &fields, &property, &proof)
-        ),
-    )
+    format!("(fun inv : {predicate_type} => {})", cases.join(" ∧ "))
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {

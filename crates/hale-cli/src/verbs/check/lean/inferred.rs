@@ -24,6 +24,7 @@ pub(super) fn emit(model: &ApplicationModel, groups: &BTreeSet<GroupId>) -> (Vec
         .collect();
 
     let mut proofs = String::new();
+    let mut included = false;
     let mut states = vec![];
     for (name, state) in &model.analyses.proof_bodies.states {
         let Ok(s) = state else { continue };
@@ -55,6 +56,14 @@ pub(super) fn emit(model: &ApplicationModel, groups: &BTreeSet<GroupId>) -> (Vec
                 "locus_id":id, "fields":s.fields, "theorem":root,
                 "status":"emitted", "boundary":"extracted_transition_table"
             });
+            super::idempotency::prefix::emit(
+                &mut proofs,
+                model,
+                *id,
+                s,
+                &mut row["induction"],
+                &mut included,
+            );
         }
         states.push(row);
     }

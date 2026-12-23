@@ -612,6 +612,7 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
+    inferred::dependencies(m, declarations)?;
     lifecycle::dependencies(m, declarations)
 }
 
