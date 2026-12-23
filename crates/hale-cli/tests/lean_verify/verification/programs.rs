@@ -287,3 +287,70 @@ fn surcharge(load: Int) -> Int {",
         "{a}"
     );
 }
+
+/// A source claim can need the structural search that `--lean-derive`
+/// turns on. Selecting a command replays claims under the same setting,
+/// and one that has no command leaves the others as they were.
+#[test]
+fn a_claim_that_needs_the_search_leaves_the_other_evidence_in_place() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("freight.hl", "program-search");
+    let path = dir.join("main.hl");
+    let packets =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
+    let group = packets.find("group copies").unwrap();
+    let main = packets.find("fn main()").unwrap();
+    let definitions = &packets[..group];
+    let claims = &packets[group..main];
+    let source = edit(
+        &fs::read_to_string(&path).unwrap(),
+        &[
+            (
+                "fn surcharge(load: Int) -> Int {",
+                "fn twice(x: Int) -> Int { return x + x; }
+fn double(x: Int) -> Int { return x * 2; }
+fn surcharge(load: Int) -> Int {",
+            ),
+            ("{ load * 2 }", "{ twice(load) }"),
+            (
+                "group invoices = { invoice };",
+                &format!(
+                    "{definitions}{claims}group doubles = {{ twice }};\ngroup invoices = {{ invoice }};"
+                ),
+            ),
+            (
+                "    as_quoted:",
+                "    doubled: require refines(all doubles, double);\n    as_quoted:",
+            ),
+        ],
+    );
+    fs::write(&path, source).unwrap();
+    // Without the search, the second packet claim has no proof.
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 2, 3]));
+
+    let mut args = vec!["build", "main.hl", "--lean-derive", "-o", "app"];
+    args.extend(tuning(true));
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
+    let a = &m["artifact"];
+    let bound = a["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["ordinal"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(bound, [2], "{a}");
+    assert_eq!(a["command"]["ordinal"], 3, "{a}");
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 3])
+    );
+}

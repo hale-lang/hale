@@ -473,10 +473,11 @@ fn ranked_source(
     Ok(source)
 }
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     target: TargetSpec,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -490,7 +491,7 @@ pub(super) fn emit(
     let strings = text::select(model, p, theorems)?;
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
-    let program = command::program::select(model, table, theorems, target)?;
+    let program = command::program::select(checks, table, theorems, target);
     if selected.is_empty()
         && program.is_none()
         && counts.is_empty()

@@ -42,14 +42,17 @@ pub(in super::super) struct Source<'a> {
 
 /// The first certified claim whose equations describe the command, one
 /// that relates the printed word to its reference when there is one.
+/// `checks` is the evaluation that certified the source theorems, so a
+/// claim is replayed here under the same settings. One with no evidence
+/// here has no command to offer, and keeps its source theorem.
 pub(in super::super) fn select<'a>(
-    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &ClaimIrTable,
     theorems: &[Theorem],
     target: TargetSpec,
-) -> Result<Option<Source<'a>>, String> {
+) -> Option<Source<'a>> {
     if target.arch == TargetArch::Wasm32 {
-        return Ok(None);
+        return None;
     }
     let mut found = None;
     for t in theorems {
@@ -64,9 +67,7 @@ pub(in super::super) fn select<'a>(
         if !matches!(q.predicate, Predicate::Refines(_)) {
             continue;
         }
-        let evidence = hale_types::proof::evaluate(table, model, q)
-            .map_err(|_| "certified structural claim did not replay")?;
-        for e in evidence {
+        for e in checks.evaluate(q).into_iter().flatten() {
             let Evidence::Structural(proof) = e else {
                 continue;
             };
@@ -79,12 +80,12 @@ pub(in super::super) fn select<'a>(
                 proof,
             };
             if related {
-                return Ok(Some(source));
+                return Some(source);
             }
             found.get_or_insert(source);
         }
     }
-    Ok(found)
+    found
 }
 
 struct Routine<'a> {
