@@ -14,7 +14,8 @@ fn manifest(dir: &std::path::Path) -> Value {
 #[test]
 fn keep_identical_calls_while_rewriting_two_other_arguments() {
     let dir = scratch("keep-prefix");
-    let source = fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
     fs::write(dir.join("main.hl"), &source).unwrap();
     let (status, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(status, 1, "{out} {err}");
@@ -65,10 +66,30 @@ fn keep_decoder_proofs_independent_of_the_other_implementation_and_specification
     let all = json!([0, 1, 2, 3, 4, 5, 6, 7]);
     project(&source, &envelope, all.clone());
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-    for ordinal in [0, 1] {
+    for ordinal in [0, 1, 7] {
+        assert!(proof.contains(&format!("theorem c_{ordinal}_capacity_bytes :")));
         assert!(proof.contains(&format!("theorem c_{ordinal}_capacity :")));
         assert!(proof.contains(&format!("theorem c_{ordinal}_projection :")));
     }
+    // The next block may consume the unread suffix of a dynamic
+    // block. A non-bit in this position invalidates the mixed byte
+    // argument while leaving every comparison and bound intact.
+    let dynamic = fs::read_to_string(lib.join("dynamic.hl")).unwrap();
+    let poisoned = dynamic.replace(
+        "Action::Boundary(t)",
+        "Action::Boundary(Tape { node: Bit::Next(2, t) })",
+    );
+    assert_ne!(dynamic, poisoned);
+    fs::write(local.join("dynamic.hl"), poisoned).unwrap();
+    let result = project(&source, &envelope, all.clone());
+    let rows = result["sequence_bounds"].as_array().unwrap();
+    assert_eq!(rows.len(), 6);
+    for row in rows {
+        assert_eq!(row["byte_output"]["conditional"], true);
+        assert!(row.get("word_fit").is_none());
+    }
+    fs::write(local.join("dynamic.hl"), dynamic).unwrap();
+
     let (head, body) = source.split_once("claims {\n").unwrap();
     let (rows, tail) = body.split_once("}\n").unwrap();
     let reversed = rows.lines().rev().collect::<Vec<_>>().join("\n");

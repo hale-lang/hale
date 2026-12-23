@@ -2487,8 +2487,43 @@ invalid and truncated inputs. The independent writer round trip retains
 a payload accumulator between 0 and 127 and weight 128 at the last
 bit. Length validation, skip count, malformed input and terminal
 statuses remain in the ordinary program. These bounds establish the
-byte condition on the projected readers. They do not establish a bound
-for dynamic Huffman literals or correspondence to a linked allocator.
+byte condition on the projected readers.
+
+A signed upper test against a positive literal at most 256 contributes
+a byte proof only with an independent lower bound on the same lookup
+and arguments. For a word, an unsigned value below 2^63 establishes
+nonnegativity. The compiler follows this property through branches,
+recursive searches and selected fields. A sparse enumeration can
+establish it at each emitted position by proving that the position
+plus the remaining input length is at most 2^63. The current cell
+makes that length positive. The increment and recursive descent
+preserve the inequality without wrapping. A zero start requires the
+actual source to satisfy the length bound.
+
+The compiler can discharge this premise through the same capacity
+rule on an internal prefix traversal. It can expose a constructor
+helper whose fields are formal parameters, unfolding that helper
+in the proof. The count argument must itself be bounded at its callers.
+Static initializers support nonnegative literals, a bitwise AND with
+a nonnegative literal on the right, and checked addition. An arbitrary
+count argument can instead induce a visible input condition.
+
+In `dynamic_block.hl`, the literal alphabet comes from
+`take(widths, nl)`, with `nl` initialized to `257 + (s & 31)`.
+The bound of 288 on this count holds before any further validation.
+The enumerator starts at zero. A selected lookup returns a nonnegative
+code or a nonnegative sentinel, so the branch that emits a literal
+establishes its byte range. The result is `c_1_capacity_bytes`.
+An unrestricted caller-supplied codebook can contain negative indices.
+
+For a mixed stream the one-bit predicate also follows the unread
+suffix through a block boundary and into the next header. In
+`decoder.hl`, `c_0_capacity_bytes` and `c_1_capacity_bytes` apply
+to the scalar and streamed readers against `frameSpec` for every finite
+wire input and unsigned room. The comparison against `baseline` also
+has `c_7_capacity_bytes`. These proofs cover any emitted prefix on
+malformed input. Correctness of the wire format against an external
+standard and the linked implementation remain separate obligations.
 
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
@@ -2506,7 +2541,8 @@ For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
 payload words are masked with 255. The round-trip theorem
 `c_9_capacity_bytes` covers arbitrary finite input and all unsigned
 budgets. This range proof covers the round trip through the writer.
-Arbitrary malformed input is a separate decoder obligation. In
+The separate `c_8_capacity_bytes` covers the decoder on arbitrary
+wire inputs, including malformed input. In
 `ledger_bytes.hl`, two implementations refine a reference that skips
 input cells, masks a transformed signal and may report exhaustion.
 Its budget is argument 2 and its terminal payload can exceed 255.

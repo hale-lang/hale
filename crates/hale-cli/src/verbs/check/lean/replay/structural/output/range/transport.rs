@@ -1,6 +1,7 @@
 //! Replay the fixed point as ordinary predicates and implications.
 //! A consumer can assume exactly the fields proved by its callers.
-use super::{bound, comparison, helper, phase, sort, term, Proof, Sort, Value};
+use super::{bound, comparison, helper, indexed, phase, sort, term, Proof, Sort, Value};
+use hale_types::proof::structural::range::indexed::Requirement as Need;
 use hale_types::proof::structural::range::{Bound, Fact, Transport};
 use std::fmt::Write;
 
@@ -12,14 +13,24 @@ fn predicate(output: usize, ty: Sort, x: &str) -> String {
     }
 }
 
-fn assumptions(output: usize, types: &[Sort], inputs: &[usize]) -> (String, String) {
+fn assumptions(
+    output: usize,
+    types: &[Sort],
+    inputs: &[usize],
+    owner: usize,
+    t: &Transport,
+) -> (String, String) {
     let mut premises = String::new();
     let mut names = String::new();
     for &j in inputs {
         write!(
             premises,
             "{} → ",
-            predicate(output, types[j], &format!("x{j}"))
+            indexed::premise(t.contracts.inputs[&(owner, j)], types, j, || predicate(
+                output,
+                types[j],
+                &format!("x{j}")
+            ))
         )
         .unwrap();
         write!(names, " h{j}").unwrap();
@@ -68,13 +79,42 @@ impl Replay<'_> {
                 } else {
                     let field = self.projected(k, tag, *pos);
                     if self.t.bits.contains(&(k, tag, *pos)) {
-                        format!("(Nat.lt_trans {field} (by decide +kernel : 2 < 256))")
+                        let upper = if self.t.contracts.fields.get(&(k, tag, *pos)) == Some(&Need::Nonnegative) {
+                            "2^63"
+                        } else {
+                            "256"
+                        };
+                        format!("(Nat.lt_trans {field} (by decide +kernel : 2 < {upper}))")
                     } else {
                         field
                     }
                 }
             }
             (Fact::Word(rule), _) => bound(rule, value),
+            (Fact::Narrow(gate, proof), _) => format!(
+                "(Index.low {} _gate{gate} (by decide +kernel))",
+                sub(proof, value, Sort::Word)
+            ),
+            (Fact::Widen(rule), _) => format!(
+                "(Nat.lt_trans {} (by decide +kernel : 256 < 2^63))",
+                bound(rule, value)
+            ),
+            (Fact::NonnegativeMarker,Value::Apply(i,args))=>format!(
+                "(Or.elim {} (fun h => Nat.lt_trans h (by decide +kernel : 256 < 2^63)) (fun h => by rw [h]; decide +kernel))",
+                helper(*i,args,None,None)
+            ),
+            (Fact::Natural, _) => format!(
+                "(Index.natural {} (by decide +kernel))",
+                indexed::natural(value)
+            ),
+            (Fact::Current(j), _) => format!("(Index.current h{j})"),
+            (Fact::Advance(j), _) => format!("(Index.advance h{j})"),
+            (Fact::Take(small), Value::Apply(i, args)) => format!(
+                "(Index.bounded (prefix_{i} {} {}) {})",
+                term(&args[0]),
+                term(&args[1]),
+                sub(small, &args[1], Sort::Word)
+            ),
             (Fact::Bit(rule), _) => match rule {
                 Bound::Literal => "(by decide +kernel)".into(),
                 Bound::MaskLeft => "(Band.maskLeft (by decide +kernel))".into(),
@@ -108,12 +148,12 @@ impl Replay<'_> {
                         })
                 }
             }
-            (Fact::Either(a, b), Value::Branch(op, test, x, y)) => {
+            (Fact::Either(a, b, need), Value::Branch(op, test, x, y)) => {
                 let cond = comparison(*op, &term(&test[0]), &term(&test[1]));
                 format!(
                     "(branchExact (fun (w : {}) => {}) {cond} {} {} (fun _gate{depth} => {}) (fun _gate{depth} => {}))",
                     sort(ty),
-                    predicate(self.output,ty,"w"),
+                    if *need==Need::Nonnegative{"w.toNat < 2^63".into()}else{predicate(self.output,ty,"w")},
                     term(x),
                     term(y),
                     self.prove(arm,a,x,ty,depth+1),
@@ -131,7 +171,12 @@ impl Replay<'_> {
                 let types = &self.p.program.functions[*i].inputs;
                 let mut evidence = premises
                     .iter()
-                    .map(|(j, f)| sub(f, &args[*j], types[*j]))
+                    .map(|(j, f)| match f {
+                        Fact::Start(length) => {
+                            format!("(Index.start {})", sub(length, &args[0], types[0]))
+                        }
+                        _ => sub(f, &args[*j], types[*j]),
+                    })
                     .collect::<Vec<_>>();
                 if let Some(proof) = entry {
                     evidence.push(phase::prove(*i, &self.t.states[i], proof, value, |j| {
@@ -157,6 +202,7 @@ pub(super) fn emit(
     tail: usize,
 ) -> (String, String) {
     let output = p.capacity.as_ref().unwrap().result;
+    indexed::size(out, p, &t.contracts);
     // The projection orders embedded families before their users.
     for (&k, fields) in &t.fields {
         if k == output {
@@ -176,6 +222,8 @@ pub(super) fn emit(
             for &(_, j) in fields.range((tag, 0)..=(tag, usize::MAX)) {
                 if t.bits.contains(&(k, tag, j)) {
                     write!(out, "w{j}.toNat < 2 ∧ ").unwrap();
+                } else if t.contracts.fields.get(&(k, tag, j)) == Some(&Need::Nonnegative) {
+                    write!(out, "w{j}.toNat < 2^63 ∧ ").unwrap();
                 } else {
                     write!(out, "{} ∧ ", predicate(output, types[j], &format!("w{j}"))).unwrap();
                 }
@@ -193,7 +241,7 @@ pub(super) fn emit(
             tail,
             owner: i,
         };
-        let (mut premises, mut names) = assumptions(output, &f.inputs, &transfer.inputs);
+        let (mut premises, mut names) = assumptions(output, &f.inputs, &transfer.inputs, i, t);
         if let Some(state) = t.states.get(&i) {
             premises.push_str(&phase::predicate(out, i, state));
             names.push_str(" hphase");
@@ -201,8 +249,8 @@ pub(super) fn emit(
             // Limit the extra elaboration work to this induction alone.
             out.push_str("set_option maxHeartbeats 2000000 in\n");
         }
-        let unfold =
-            transfer.inputs.contains(&0) && matches!(f.inputs[0],Sort::Data(k) if k!=output);
+        let unfold = t.contracts.inputs.get(&(i, 0)) == Some(&Need::Selected)
+            && matches!(f.inputs[0],Sort::Data(k) if k!=output);
         super::induction(
             out,
             p,
@@ -212,7 +260,13 @@ pub(super) fn emit(
                 names: &names,
                 unfold,
             },
-            |x| predicate(output, f.result, x),
+            |x| {
+                if f.result == Sort::Word {
+                    format!("{x}.toNat < 2^63")
+                } else {
+                    predicate(output, f.result, x)
+                }
+            },
             |arm, value| {
                 replay.prove(
                     arm,
@@ -224,5 +278,11 @@ pub(super) fn emit(
             },
         );
     }
-    assumptions(output, &p.program.functions[p.spec.1].inputs, &t.inputs)
+    assumptions(
+        output,
+        &p.program.functions[p.spec.1].inputs,
+        &t.inputs,
+        p.spec.1,
+        t,
+    )
 }

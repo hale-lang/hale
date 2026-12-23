@@ -911,6 +911,31 @@ uses different argument and field orders to pack six low bits at a
 time. Changing its initial accumulator to 256 in both implementations
 keeps the comparison valid but leaves the byte guarantee open.
 
+A signed test such as `code < 256` also accepts negative codes. The
+compiler follows the lower bound through the lookup and the table
+builder. To inspect this proof in two domains, run
+
+```sh
+hale verify tests/lean/verification/indexed_codes.hl --lean directory --lean-derive --check-lean directory
+hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
+hale verify tests/lean/verification/decoder.hl --lean decoder --lean-derive --check-lean decoder
+```
+
+The directory example preserves positions while skipping unused
+names. A supplied directory can contain position −2, so the first
+claim retains an input condition. The second claim starts its index
+at zero and bounds the number of names first. Its generated proof
+keeps the position plus the remaining length at most 2^63. Look for
+`Index.current` and `Index.advance` in `directory/Proofs.lean`.
+
+The dynamic reader uses the same argument for a literal alphabet.
+Its limit comes from the actual header field `257 + (s & 31)`.
+The mixed reader also needs the unread suffix to contain only bits
+when it starts the next block. In the decoder package, the scalar and
+streamed comparisons against `frameSpec` have `c_0_capacity_bytes` and
+`c_1_capacity_bytes`. The `zlib.hl` reader has `c_8_capacity_bytes`
+on arbitrary wire inputs, independently of the writer round trip.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

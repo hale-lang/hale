@@ -97,7 +97,7 @@ fn gather<'a, 'b>(
     out: &mut Vec<Site<'a, 'b>>,
 ) {
     match (fact, v) {
-        (Fact::Either(a, b), Value::Branch(op, args, x, y)) => {
+        (Fact::Either(a, b, _), Value::Branch(op, args, x, y)) => {
             for (yes, f, e) in [(true, a, x), (false, b, y)] {
                 path.push(Test {
                     clause: Clause { op: *op, yes },
@@ -119,7 +119,11 @@ fn gather<'a, 'b>(
             Value::Apply(_, args),
         ) => {
             for (j, f) in premises {
-                gather(tag, f, &args[*j], path, out);
+                if let Fact::Start(size) = f {
+                    gather(tag, size, &args[0], path, out);
+                } else {
+                    gather(tag, f, &args[*j], path, out);
+                }
             }
             out.push(Site {
                 tag,
@@ -128,6 +132,8 @@ fn gather<'a, 'b>(
                 proof: entry,
             });
         }
+        (Fact::Narrow(_, f), _) => gather(tag, f, v, path, out),
+        (Fact::Take(f), Value::Apply(_, args)) => gather(tag, f, &args[1], path, out),
         (Fact::Computed(proof), _) => out.push(Site {
             tag,
             expr: v,

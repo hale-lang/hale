@@ -1,7 +1,10 @@
 //! Infer what a consumer actually needs from its input families, then
 //! propagate those requirements back through producers and wrappers.
 //! Facts grow monotonically. Only the final stable pass can be replayed.
-use super::{phase, primitive, Bound, Guard, Op, Proof, Proved, Value};
+mod index;
+use super::{
+    indexed, indexed::Requirement as Need, phase, primitive, Bound, Guard, Op, Proof, Proved, Value,
+};
 use hale_model::proof::structural::{Equations, Program, Sort};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Transport {
     /// Besides every recursive child, require the indicated fields only.
     pub fields: BTreeMap<usize, BTreeSet<(usize, usize)>>,
+    pub contracts: indexed::Contracts,
     pub bits: BTreeSet<(usize, usize, usize)>,
     pub states: BTreeMap<usize, phase::State>,
     pub functions: Vec<Transfer>,
@@ -26,12 +30,21 @@ pub struct Transfer {
 #[derive(Debug)]
 pub enum Fact {
     Word(Bound),
+    /// A signed test supplies the upper bound. The proof supplies the lower.
+    Narrow(usize, Box<Fact>),
+    Natural,
+    Widen(Bound),
+    NonnegativeMarker,
+    Current(usize),
+    Advance(usize),
+    Start(Box<Fact>),
+    Take(Box<Fact>),
     Bit(Bound),
     Computed(Option<phase::Evidence>),
     Input(usize),
     Field(usize),
     Constructor(Vec<(usize, Fact)>),
-    Either(Box<Fact>, Box<Fact>),
+    Either(Box<Fact>, Box<Fact>, Need),
     Call {
         entry: Option<phase::Evidence>,
         child: Option<usize>,
@@ -41,6 +54,7 @@ pub enum Fact {
 
 #[derive(Default)]
 struct Needs {
+    contracts: indexed::Contracts,
     fields: BTreeMap<usize, BTreeSet<(usize, usize)>>,
     functions: BTreeMap<usize, BTreeSet<usize>>,
     bits: BTreeSet<(usize, usize, usize)>,
@@ -48,8 +62,9 @@ struct Needs {
 }
 
 impl Needs {
-    fn demand(&mut self, f: usize, input: usize) {
+    fn demand(&mut self, f: usize, input: usize, kind: Need) -> Option<()> {
         self.changed |= self.functions.entry(f).or_default().insert(input);
+        indexed::record(&mut self.contracts.inputs, (f, input), kind)
     }
 
     fn inputs(&self, f: usize) -> Vec<usize> {
@@ -70,6 +85,7 @@ struct Arm<'a> {
     owner: usize,
     tag: Option<usize>,
     guards: Vec<Option<Guard<'a>>>,
+    uppers: Vec<Option<&'a Value>>,
 }
 
 impl<'a> Search<'a> {
@@ -98,7 +114,7 @@ impl<'a> Search<'a> {
         Some(())
     }
 
-    fn fact(&mut self, frame: &mut Arm<'a>, v: &'a Value, sort: Sort) -> Option<Fact> {
+    fn fact(&mut self, frame: &mut Arm<'a>, v: &'a Value, sort: Sort, want: Need) -> Option<Fact> {
         self.fuel = self.fuel.checked_sub(1)?;
         let f = &self.ir.functions[frame.owner];
         let n = f.inputs.len();
@@ -106,16 +122,15 @@ impl<'a> Search<'a> {
             Value::Branch(op, test, yes, no) => {
                 let mut arm = |flag, body| {
                     frame.guards.push(Guard::new(*op, test, flag));
-                    let result = self.fact(frame, body, sort);
+                    frame.uppers.push(indexed::upper(*op, test, flag));
+                    let result = self.fact(frame, body, sort, want);
+                    frame.uppers.pop();
                     frame.guards.pop();
                     result.map(Box::new)
                 };
-                Some(Fact::Either(arm(true, yes)?, arm(false, no)?))
+                Some(Fact::Either(arm(true, yes)?, arm(false, no)?, want))
             }
-            Value::Slot(i) if *i < n => {
-                self.needs.demand(frame.owner, *i);
-                Some(Fact::Input(*i))
-            }
+            Value::Slot(i) if *i < n => self.input(frame, *i, want),
             Value::Slot(i) => {
                 let tag = frame.tag?;
                 let Sort::Data(family) = f.inputs[0] else {
@@ -123,12 +138,37 @@ impl<'a> Search<'a> {
                 };
                 let pos = i.checked_sub(n)?;
                 self.field(family, tag, pos)?;
-                self.needs.demand(frame.owner, 0);
+                if family == self.output && want != Need::Selected {
+                    return None;
+                }
+                indexed::record(&mut self.needs.contracts.fields, (family, tag, pos), want)?;
+                self.needs.demand(frame.owner, 0, Need::Selected)?;
                 Some(Fact::Field(pos))
             }
-            _ if sort == Sort::Word => {
+            Value::Apply(i, _) if want == Need::Nonnegative && self.proved.contains_key(i) => {
+                if let Some(bound) = primitive(v, self.proved, &mut self.scalars, &frame.guards) {
+                    return Some(Fact::Widen(bound));
+                }
+                let super::Domain::Word {
+                    exception: Some(0..),
+                } = self.proved[i].0.domain
+                else {
+                    return None;
+                };
+                self.scalars.insert(*i);
+                Some(Fact::NonnegativeMarker)
+            }
+            _ if want == Need::Nonnegative && !matches!(v, Value::Apply(..)) => {
+                (indexed::upper_bound(v)? < (1_u64 << 63)).then_some(Fact::Natural)
+            }
+            _ if sort == Sort::Word && want == Need::Selected => {
                 if let Some(rule) = primitive(v, self.proved, &mut self.scalars, &frame.guards) {
                     return Some(Fact::Word(rule));
+                }
+                if let Some(depth) = frame.uppers.iter().rposition(|x| *x == Some(v)) {
+                    self.needs.contracts.signed = true;
+                    let lower = self.fact(frame, v, sort, Need::Nonnegative)?;
+                    return Some(Fact::Narrow(depth, lower.into()));
                 }
                 // Arithmetic can use one-bit payloads only if their
                 // producers (or public predicates) establish that width.
@@ -143,7 +183,7 @@ impl<'a> Search<'a> {
                     let pos = slot - n;
                     self.field(k, tag, pos)?;
                     self.needs.changed |= self.needs.bits.insert((k, tag, pos));
-                    self.needs.demand(frame.owner, 0);
+                    self.needs.demand(frame.owner, 0, Need::Selected)?;
                 }
                 Some(Fact::Computed(None))
             }
@@ -159,7 +199,16 @@ impl<'a> Search<'a> {
                 for j in selected {
                     let ty = self.ir.families[*family].variants[*tag].1[j];
                     let field = &fields[j];
+                    let kind = self
+                        .needs
+                        .contracts
+                        .fields
+                        .get(&(*family, *tag, j))
+                        .copied()
+                        .unwrap_or(Need::Selected);
                     let fact = if self.needs.bits.contains(&(*family, *tag, j)) {
+                        // A bit suffices for either a byte or a signed
+                        // lower bound on this same selected word.
                         match field {
                             Value::Lit(0..=1) => Fact::Bit(Bound::Literal),
                             Value::Binary(Op::BitAnd, _, b) if matches!(**b, Value::Lit(0..=1)) => {
@@ -171,7 +220,7 @@ impl<'a> Search<'a> {
                             _ => return None,
                         }
                     } else {
-                        self.fact(frame, field, ty)?
+                        self.fact(frame, field, ty, kind)?
                     };
                     proof.push((j, fact));
                 }
@@ -198,8 +247,7 @@ impl<'a> Search<'a> {
                 }
                 let mut premises = vec![];
                 for j in self.needs.inputs(*i) {
-                    let ty = self.ir.functions[*i].inputs[j];
-                    premises.push((j, self.fact(frame, &args[j], ty)?));
+                    premises.push((j, self.premise(frame, *i, args, j)?));
                 }
                 Some(Fact::Call {
                     child,
@@ -216,16 +264,22 @@ impl<'a> Search<'a> {
             owner,
             tag: None,
             guards: vec![],
+            uppers: vec![],
         };
         let f = &self.ir.functions[owner];
+        let want = if f.result == Sort::Word {
+            Need::Nonnegative
+        } else {
+            Need::Selected
+        };
         let arms = match f.equations.as_ref().ok()? {
-            Equations::Return(body) => vec![self.fact(&mut frame, body, f.result)?],
+            Equations::Return(body) => vec![self.fact(&mut frame, body, f.result, want)?],
             Equations::Cases(rows) => rows
                 .iter()
                 .enumerate()
                 .map(|(tag, v)| {
                     frame.tag = Some(tag);
-                    self.fact(&mut frame, v, f.result)
+                    self.fact(&mut frame, v, f.result, want)
                 })
                 .collect::<Option<_>>()?,
         };
@@ -271,6 +325,7 @@ pub(super) fn discover(p: &Proof<'_>, proved: &Proved) -> Option<(Transport, BTr
             let states = phase::settle(p.program, spec, &mut functions)?;
             let evidence = Transport {
                 states,
+                contracts: search.needs.contracts,
                 bits: search.needs.bits,
                 fields: search.needs.fields,
                 functions,
