@@ -83,6 +83,9 @@ fn handler(source: &str, tag: &str, changed: bool) {
     assert_eq!(entry["runtime"]["execution"], "c_0_runs");
     assert_eq!(entry["runtime"]["theorem"], "c_0_serves");
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(entry["runtime"]["abort"], "c_0_abort");
+    assert!(proof.contains("theorem c_0_abort "));
+    assert!(proof.contains("HaleTrace.Stops"));
     let senders: Vec<_> = a["entries"]
         .as_array()
         .unwrap()
