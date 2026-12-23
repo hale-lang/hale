@@ -145,6 +145,9 @@ pub(crate) fn term_is_total_wrapping_i64(
     domains: &[InputDomain],
     result_domain: Option<&InputDomain>,
 ) -> bool {
+    if result_domain.is_some_and(|rd| !rd.is_wrapping_i64()) {
+        return false;
+    }
     match t {
         Term::Lit(_) => true,
         Term::Arg(i) => domains.get(*i).is_some_and(InputDomain::is_wrapping_i64),

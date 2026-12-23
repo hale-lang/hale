@@ -78,6 +78,17 @@ pub(crate) fn common_carrier(
             Some(_) => return None,
         }
     }
+    if let Some(rd) = result_domain {
+        let b = rd.carrier_bounds().ok()?;
+        match carrier {
+            None => {
+                carrier = Some(rd.carrier);
+                bounds = Some(b);
+            }
+            Some(c) if c == rd.carrier => {}
+            Some(_) => return None,
+        }
+    }
     match (carrier, bounds) {
         (Some(c), Some((lo, hi))) => Some((c, lo, hi)),
         _ => {

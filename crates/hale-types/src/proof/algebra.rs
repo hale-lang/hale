@@ -20,8 +20,8 @@ use super::{
 use hale_model::{
     proof::{
         algebra::{Derivation, DomainError, InputDomain, Limits, Proof, SignedProof, WellDefined},
-        meaning::{ConversionKind, Kind, Meaning, Meanings, Overflow, Returned, Site},
-        Body, Compare, Condition, Formula, Reference, Term,
+        meaning::{Carrier, ConversionKind, Kind, Meaning, Meanings, Overflow, Returned, Site},
+        Body, Compare, Condition, Formula, Reference, Term, Word,
     },
     FunctionId,
 };
@@ -1350,6 +1350,16 @@ pub fn prove_typed_with_result(
     goal: &Condition<usize>,
     cfg: Limits,
 ) -> Result<Proof, Failure> {
+    if let Some(rd) = &result_domain {
+        for dom in domains {
+            if dom.carrier != rd.carrier {
+                return Err(Failure::InvalidDomain(DomainError::IncompatibleCarrier {
+                    left: rd.carrier,
+                    right: dom.carrier,
+                }));
+            }
+        }
+    }
     for dom in domains.iter().chain(&result_domain) {
         let (cmin, cmax) = dom.carrier_bounds().map_err(Failure::InvalidDomain)?;
         if let Some((lo, hi)) = dom.range {
@@ -1625,7 +1635,13 @@ impl FormulaVal {
     }
 }
 
-fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Result<(), Failure> {
+fn check_spec_domains(
+    param_domains: &[InputDomain],
+    ret_dom: &InputDomain,
+    inputs: &[String],
+    binders: &[String],
+    body: &Condition<Reference>,
+) -> Result<(), Failure> {
     fn plain_of(d: &InputDomain) -> InputDomain {
         InputDomain {
             meaning: Meaning::Integer(d.carrier),
@@ -1660,16 +1676,37 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
             .map_err(Failure::InvalidDomain)
     }
 
-    fn infer_term(t: &Term, domains: &[InputDomain]) -> Result<FormulaVal, Failure> {
+    fn infer_word(
+        t: &Word<Reference>,
+        param_domains: &[InputDomain],
+        ret_dom: &InputDomain,
+        inputs: &[String],
+        binders: &[String],
+    ) -> Result<FormulaVal, Failure> {
         match t {
-            Term::Lit(0) => Ok(FormulaVal::ZeroLit),
-            Term::Lit(_) => Ok(FormulaVal::RawLit),
-            Term::Arg(i) => domains
-                .get(*i)
-                .cloned()
-                .map(FormulaVal::Typed)
-                .ok_or_else(|| Failure::InvalidFormula(format!("out-of-scope input #{i}"))),
-            Term::Neg(x) => match infer_term(x, domains)? {
+            Word::Lit(0) => Ok(FormulaVal::ZeroLit),
+            Word::Lit(_) => Ok(FormulaVal::RawLit),
+            Word::Arg(r) => match r {
+                Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
+                    "list observations require receiver state".into(),
+                )),
+                Reference::Result => Ok(FormulaVal::Typed(ret_dom.clone())),
+                Reference::Current(x) => {
+                    if let Some(idx) = inputs.iter().position(|n| n == x) {
+                        Ok(FormulaVal::Typed(param_domains[idx].clone()))
+                    } else if binders.iter().any(|n| n == x) {
+                        Ok(FormulaVal::Typed(InputDomain::int_word()))
+                    } else {
+                        Err(Failure::InvalidFormula(format!("unknown parameter `{x}`")))
+                    }
+                }
+                Reference::Old(x) => inputs
+                    .iter()
+                    .position(|n| n == x)
+                    .map(|idx| FormulaVal::Typed(param_domains[idx].clone()))
+                    .ok_or_else(|| Failure::InvalidFormula(format!("unknown parameter `{x}`"))),
+            },
+            Word::Neg(x) => match infer_word(x, param_domains, ret_dom, inputs, binders)? {
                 FormulaVal::ZeroLit => Ok(FormulaVal::ZeroLit),
                 FormulaVal::RawLit => Ok(FormulaVal::RawLit),
                 FormulaVal::Typed(d) if d.kind == Some(Kind::Point) => {
@@ -1677,7 +1714,10 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
                 }
                 FormulaVal::Typed(d) => Ok(FormulaVal::Typed(d)),
             },
-            Term::Add(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+            Word::Add(a, b) => match (
+                infer_word(a, param_domains, ret_dom, inputs, binders)?,
+                infer_word(b, param_domains, ret_dom, inputs, binders)?,
+            ) {
                 (FormulaVal::ZeroLit, other) | (other, FormulaVal::ZeroLit) => Ok(other),
                 (FormulaVal::RawLit, FormulaVal::RawLit) => Ok(FormulaVal::RawLit),
                 (FormulaVal::Typed(d), FormulaVal::RawLit)
@@ -1708,7 +1748,10 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
                     }
                 },
             },
-            Term::Sub(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+            Word::Sub(a, b) => match (
+                infer_word(a, param_domains, ret_dom, inputs, binders)?,
+                infer_word(b, param_domains, ret_dom, inputs, binders)?,
+            ) {
                 (other, FormulaVal::ZeroLit) => Ok(other),
                 (FormulaVal::ZeroLit, FormulaVal::Typed(d)) if d.kind == Some(Kind::Point) => {
                     Err(Failure::InvalidFormula(
@@ -1745,7 +1788,10 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
                     }
                 },
             },
-            Term::Mul(a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?) {
+            Word::Mul(a, b) => match (
+                infer_word(a, param_domains, ret_dom, inputs, binders)?,
+                infer_word(b, param_domains, ret_dom, inputs, binders)?,
+            ) {
                 (FormulaVal::Typed(d), _) | (_, FormulaVal::Typed(d))
                     if d.kind == Some(Kind::Point) =>
                 {
@@ -1783,18 +1829,27 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
                     }
                 }
             },
-            Term::Repeat(n, x, s) => {
-                let vn = infer_term(n, domains)?;
+            Word::Repeat(n, x, s) => {
+                let vn = infer_word(n, param_domains, ret_dom, inputs, binders)?;
                 if !vn.is_plain_integer() {
                     return Err(Failure::InvalidFormula(
                         "loop count must be a plain integer".into(),
                     ));
                 }
-                infer_term(&Term::Add(s.clone(), x.clone()), domains)
+                infer_word(
+                    &Word::Add(s.clone(), x.clone()),
+                    param_domains,
+                    ret_dom,
+                    inputs,
+                    binders,
+                )
             }
-            Term::If(p, x, y) => {
-                check_cond(p, domains)?;
-                match (infer_term(x, domains)?, infer_term(y, domains)?) {
+            Word::If(p, x, y) => {
+                check_cond(p, param_domains, ret_dom, inputs, binders)?;
+                match (
+                    infer_word(x, param_domains, ret_dom, inputs, binders)?,
+                    infer_word(y, param_domains, ret_dom, inputs, binders)?,
+                ) {
                     (FormulaVal::ZeroLit, other) | (other, FormulaVal::ZeroLit)
                         if !matches!(&other, FormulaVal::Typed(d) if d.kind == Some(Kind::Point)) =>
                     {
@@ -1819,16 +1874,24 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
         }
     }
 
-    fn check_cond(c: &Condition<usize>, domains: &[InputDomain]) -> Result<(), Failure> {
+    fn check_cond(
+        c: &Condition<Reference>,
+        param_domains: &[InputDomain],
+        ret_dom: &InputDomain,
+        inputs: &[String],
+        binders: &[String],
+    ) -> Result<(), Failure> {
         match c {
             Condition::Bool(_) => Ok(()),
-            Condition::Not(p) => check_cond(p, domains),
+            Condition::Not(p) => check_cond(p, param_domains, ret_dom, inputs, binders),
             Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
-                check_cond(a, domains)?;
-                check_cond(b, domains)
+                check_cond(a, param_domains, ret_dom, inputs, binders)?;
+                check_cond(b, param_domains, ret_dom, inputs, binders)
             }
-            Condition::Compare(_, a, b) => match (infer_term(a, domains)?, infer_term(b, domains)?)
-            {
+            Condition::Compare(_, a, b) => match (
+                infer_word(a, param_domains, ret_dom, inputs, binders)?,
+                infer_word(b, param_domains, ret_dom, inputs, binders)?,
+            ) {
                 (FormulaVal::Typed(d1), FormulaVal::Typed(d2)) => {
                     d1.check_compatible(&d2).map_err(Failure::InvalidDomain)
                 }
@@ -1861,7 +1924,19 @@ fn check_formula_domains(domains: &[InputDomain], goal: &Condition<usize>) -> Re
         }
     }
 
-    check_cond(goal, domains)
+    check_cond(body, param_domains, ret_dom, inputs, binders)
+}
+
+fn conjoin_body_defined(goal: Condition<usize>, term: &Term) -> Condition<usize> {
+    match goal {
+        Condition::Implies(pre, post) => {
+            Condition::Implies(pre, Box::new(conjoin_body_defined(*post, term)))
+        }
+        other => Condition::And(
+            Box::new(Condition::Compare(Compare::Eq, term.clone(), term.clone())),
+            Box::new(other),
+        ),
+    }
 }
 
 /// Prove a `Formula` contract on a resolved function in `Meanings`, preserving
@@ -1876,6 +1951,11 @@ pub fn prove_function_contract(
 ) -> Result<Proof, Failure> {
     let (mut domains, ret_dom) =
         validate_function_meanings(meanings, fn_id, body).map_err(Failure::InvalidDomain)?;
+    let Some(ret_dom) = ret_dom else {
+        return Err(Failure::InvalidFormula(
+            "function has no arithmetic return value".into(),
+        ));
+    };
     let term = resolve_function_term(meanings, fn_id, body)?;
     if body
         .inputs
@@ -1886,13 +1966,26 @@ pub fn prove_function_contract(
             "parameter shadowed by contract binder".into(),
         ));
     }
+    check_spec_domains(&domains, &ret_dom, &body.inputs, &spec.binders, &spec.body)?;
     // Unannotated `forall(x, ...)` binders in `Formula` denote plain 64-bit `Int` words
     // and never inherit any range refinement, unit or checked carrier from the result type.
+    if !spec.binders.is_empty() {
+        if let Some(non_int) = domains
+            .iter()
+            .chain(std::iter::once(&ret_dom))
+            .find(|d| !d.is_wrapping_i64())
+        {
+            return Err(Failure::InvalidDomain(DomainError::IncompatibleCarrier {
+                left: non_int.carrier,
+                right: Carrier::INT,
+            }));
+        }
+    }
     for _ in &spec.binders {
         domains.push(InputDomain::int_word());
     }
     let mut fuel = NODES;
-    let goal = spec
+    let mut goal = spec
         .body
         .bind(&mut |v| match v {
             Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
@@ -1925,8 +2018,12 @@ pub fn prove_function_contract(
                 .map(Term::Arg)
                 .ok_or_else(|| Failure::InvalidFormula(format!("unknown parameter `{x}`"))),
         })?;
-    check_formula_domains(&domains, &goal)?;
-    prove_typed_with_result(&domains, ret_dom, &goal, cfg)
+    if ret_dom.carrier.overflow == Overflow::Violate
+        || domains.iter().any(|d| d.carrier.overflow == Overflow::Violate)
+    {
+        goal = conjoin_body_defined(goal, term);
+    }
+    prove_typed_with_result(&domains, Some(ret_dom), &goal, cfg)
 }
 
 /// Prove algebraic equivalence between two resolved functions in `Meanings`,
@@ -1950,20 +2047,17 @@ pub fn prove_function_equivalence(
     for (lp, rp) in lhs_params.iter().zip(&rhs_params) {
         lp.check_compatible(rp).map_err(Failure::InvalidDomain)?;
     }
-    match (&lhs_ret, &rhs_ret) {
-        (Some(lr), Some(rr)) => lr.check_compatible(rr).map_err(Failure::InvalidDomain)?,
-        (None, None) => {}
-        _ => {
-            return Err(Failure::InvalidFormula(
-                "incompatible return presence".into(),
-            ))
-        }
-    }
+    let (Some(lr), Some(rr)) = (&lhs_ret, &rhs_ret) else {
+        return Err(Failure::InvalidFormula(
+            "function has no arithmetic return value".into(),
+        ));
+    };
+    lr.check_compatible(rr).map_err(Failure::InvalidDomain)?;
 
     let lhs_term = resolve_function_term(meanings, lhs_id, lhs_body)?;
     let rhs_term = resolve_function_term(meanings, rhs_id, rhs_body)?;
     let goal = Condition::Compare(Compare::Eq, lhs_term.clone(), rhs_term.clone());
-    prove_typed_with_result(&lhs_params, lhs_ret, &goal, cfg)
+    prove_typed_with_result(&lhs_params, Some(lr.clone()), &goal, cfg)
 }
 
 #[cfg(test)]
@@ -2566,6 +2660,9 @@ mod tests {
             @export fn escrow_plain(rev: Money, fee: Money, mask: Money) -> Money {
                 return rev - fee;
             }
+            @export fn zero_money(rev: Money) -> Money {
+                return rev - rev;
+            }
             @export fn dollar_plain(rev: Dollars, fee: Dollars, mask: Dollars) -> Dollars {
                 return rev - fee;
             }
@@ -2813,6 +2910,38 @@ mod tests {
         .expect("Point - Point == 0 delta");
         assert!(replay(&kelvin_delta_zero).is_ok());
 
+        // Nullary unit quantity returning `0cent` preserves its `Money` return meaning before substitution:
+        let (zm_id, zm_b) = fn_of("zero_money");
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                zm_id,
+                zm_b,
+                &parse_formula("result == 5"),
+                Limits::default()
+            ),
+            Err(Failure::InvalidFormula(_))
+        ));
+        assert!(matches!(
+            prove_function_contract(
+                meanings,
+                zm_id,
+                zm_b,
+                &parse_formula("forall(k, result == k)"),
+                Limits::default()
+            ),
+            Err(Failure::InvalidDomain(DomainError::IncompatibleKind { .. }))
+        ));
+        let zm_ok = prove_function_contract(
+            meanings,
+            zm_id,
+            zm_b,
+            &parse_formula("result == 0"),
+            Limits::default(),
+        )
+        .expect("zero_money == 0");
+        assert!(replay(&zm_ok).is_ok());
+
         // 5. Narrowing / rounding cast conversions (`Percent(x) or clamp`, `Dollars(x) or half_even`) are rejected!
         for cast_fn in ["clamp_percent", "settle_usd"] {
             let (cid, cb) = fn_of(cast_fn);
@@ -2889,26 +3018,65 @@ mod tests {
         assert!(nullary_i32_ok.domains.is_empty() && nullary_i32_ok.result_domain.is_some());
         assert!(replay(&nullary_i32_ok).is_ok());
         assert!(emit_lean_statement_and_proof(&nullary_i32_ok).is_err());
+        // Cross-carrier `forall(k, ...)` over `I32` functions (including nullary literal/overflowing bodies)
+        // is rejected before substitution and at `replay`:
+        for (fid, fb, expr) in [
+            (no_id, no_b, "forall(k, result + k == 1 + k)"),
+            (n1_id, n1_b, "forall(k, result + k == 1 + k)"),
+            (no_id, no_b, "forall(k, 1 == 1)"),
+            (fi32_id, fi32_b, "forall(k, 1 == 1)"),
+        ] {
+            assert!(matches!(
+                prove_function_contract(meanings, fid, fb, &parse_formula(expr), Limits::default()),
+                Err(Failure::InvalidDomain(DomainError::IncompatibleCarrier { .. }))
+            ));
+        }
+        // Nullary `I32` body overflow is caught even when `result` is omitted or short-circuited:
+        for expr in ["true", "1 == 1", "true || result == 1"] {
+            assert!(
+                matches!(
+                    prove_function_contract(
+                        meanings,
+                        no_id,
+                        no_b,
+                        &parse_formula(expr),
+                        Limits::default()
+                    ),
+                    Err(Failure::Counterexample(ref ce)) if ce.is_empty()
+                ),
+                "expected empty counterexample on `{expr}` for overflowing nullary I32"
+            );
+        }
         let forged_nullary_ring = Proof {
             domains: vec![],
             result_domain: nullary_i32_ok.result_domain.clone(),
-            goal: nullary_i32_ok.goal.clone(),
+            goal: cmp_c(Compare::Eq, Term::Lit(1), Term::Lit(1)),
             root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
                 atoms: vec![],
                 factors: vec![],
             }),
         };
         assert!(replay(&forged_nullary_ring).is_err());
-        assert!(matches!(
-            prove_function_contract(
-                meanings,
-                fi32_id,
-                fi32_b,
-                &parse_formula("forall(k, 1 == 1)"),
-                Limits::default()
+        let forged_mixed_result_ring = Proof {
+            domains: vec![InputDomain::int_word()],
+            result_domain: nullary_i32_ok.result_domain.clone(),
+            goal: cmp_c(
+                Compare::Eq,
+                add_t(
+                    sub_t(
+                        add_t(Term::Lit(1), Term::Lit(i64::from(i32::MAX))),
+                        Term::Lit(i64::from(i32::MAX)),
+                    ),
+                    Term::Arg(0),
+                ),
+                add_t(Term::Lit(1), Term::Arg(0)),
             ),
-            Err(Failure::Unresolved { .. })
-        ));
+            root: Derivation::RingEq(hale_model::proof::algebra::RingCert {
+                atoms: vec![hale_model::proof::algebra::RingAtom::Input(0)],
+                factors: vec![],
+            }),
+        };
+        assert!(replay(&forged_mixed_result_ring).is_err());
 
         // 7. Piecewise guarded rebate (`if` + nested `choose`), 2D energy (`dx^2 + dy^2`), and bounded `for` loop (`repeat_add`)!
         let (reb_id, reb_b) = fn_of("piecewise_rebate");

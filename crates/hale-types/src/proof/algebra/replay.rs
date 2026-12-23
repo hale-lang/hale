@@ -1516,6 +1516,16 @@ fn verify_derivation(
 
 /// Independently verify a complete `Proof` certificate from scratch.
 pub fn replay(proof: &Proof) -> Result<(), ReplayError> {
+    if let Some(rd) = &proof.result_domain {
+        for dom in &proof.domains {
+            if dom.carrier != rd.carrier {
+                return Err(ReplayError::Domain(DomainError::IncompatibleCarrier {
+                    left: rd.carrier,
+                    right: dom.carrier,
+                }));
+            }
+        }
+    }
     for dom in proof.domains.iter().chain(&proof.result_domain) {
         let (cmin, cmax) = dom.carrier_bounds().map_err(ReplayError::Domain)?;
         if let Some((lo, hi)) = dom.range {
