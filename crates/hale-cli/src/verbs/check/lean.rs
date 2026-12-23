@@ -3864,7 +3864,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
-    let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation);
+    let linked_history = opts.artifact.is_some()
+        && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+        && !crate::shared::wasm_service::invocations(model, &table).is_empty();
+    let (mut extra, mut idempotency, stable) =
+        idempotency::emit(model, &mut pr, with_derivation, linked_history);
     extra.push_str(&idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
     ));
@@ -3954,7 +3958,8 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of)?;
+        let (module, meta) =
+            artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);

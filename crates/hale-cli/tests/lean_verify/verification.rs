@@ -20,6 +20,8 @@ mod scratch_entries;
 mod session;
 #[path = "verification/wasm_session.rs"]
 mod wasm_session;
+#[path = "verification/wasm_service.rs"]
+mod wasm_service;
 #[path = "verification/setter.rs"]
 mod setter;
 #[path = "verification/subjects.rs"]

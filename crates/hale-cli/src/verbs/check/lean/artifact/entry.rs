@@ -22,6 +22,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_service;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -476,16 +477,23 @@ pub(super) fn emit(
     p: &Projection,
     theorems: &[Theorem],
     model_of: &BTreeMap<u32, String>,
+    stable: &std::collections::BTreeSet<hale_model::FunctionId>,
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
+    let services = if wasm {
+        wasm_service::select(model, table, stable)
+    } else {
+        Vec::new()
+    };
     if selected.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && services.is_empty()
         && strings.is_empty()
     {
         return Ok(None);
@@ -1009,7 +1017,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    let only_text = bindings.is_empty();
+    wasm_service::emit(&services, &mut text, &mut entries);
+    wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
+    let only_text = bindings.is_empty() && services.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
         text::emit(
@@ -1028,6 +1038,8 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
+    } else if !services.is_empty() {
+        "hale-receiver-v1"
     } else if !sessions.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {

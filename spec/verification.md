@@ -4759,6 +4759,73 @@ register shifted left by up to three bits, `LSL` by one to three, and
 analysis of the next section still refuses a product stored to a state
 word.
 
+### Linked Wasm service histories
+
+For a supported service with one word in the request and one in the
+receipt, the state words live on the receiver itself or on a child
+reached through a single link. The Wasm reader starts at the named linked method.
+It follows the operand stack, locals, integer arithmetic, loads, stores,
+direct runtime calls and both successors of conditional control flow.
+For records the return theorem requires a pointer on every path. A separate proof
+uses the actual returned address to read the receipt after the last
+store, including the path that copies it into the caller's arena.
+
+The scalar profile reads an i32 receiver followed by an i64 request
+and checks the i64 return on every path. The request can be zero or
+any other word. No allocation is needed for either argument or reply.
+`Scalar.Ready` replays loads and stores against a single memory and
+frames both headers, the child link and observed fields at runtime calls.
+The proof checks the parent passed to creation, the handles released
+and the restored caller. Every store must hit a declared field. The
+ordered history uses the returned word even on a completed loss.
+Caller-owned words held before the history remain readable.
+
+A direct method has a null child offset in the inventory. Its first
+four bytes hold the arena header. Offsets are measured from the actual
+receiver, with no implicit pointer read. A method which never changes
+the caller need not query it. When an adapter calls a scalar write
+method, the independent write entry has its own checked history and,
+where proved, repetition theorem. These checks stand separately from
+the enclosing adapter proof, including after inlining.
+
+For a scalar reference the binding projects both the invocation and
+the group theorem. It evaluates the reference with the original field
+words in declaration order followed by the request. The index of a
+member in that theorem comes from the sorted group, independently of
+the position of its invocation in the evidence. A missing member
+leaves the claim at model level. This entry proof does not cover the
+caller's surrounding code.
+
+Each record invocation assumes a validated module and defined accesses to
+live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
+request, headers, child link and state words are protected across
+runtime calls. Allocations are fresh and successful, caller queries
+return the effective handle, and a successful subregion creation
+returns a nonzero handle. Clearing the override permits the next query
+to return the fallback. The routing proof checks the actual operands
+for creation, restoration, release and receipt allocation. The proof
+does not establish allocator correctness or availability.
+
+One linked history threads a single memory and a list of retained
+receipts through finite serialized attempts at the same receiver.
+The same request word may arrive at different addresses. Completion
+records the actual post-state and receipt even if the acknowledgement
+is lost. A refusal or loss before entry leaves memory unchanged.
+`Captured` relates the final list of readable words to those attempts
+in newest-first order. The caller must retain the allocations, runtime
+calls must frame them, and method stores must stay away from them.
+
+The observer selects ordered events from the two states, request and
+receipt, or a separate sequence for a stopped attempt. Runtime calls
+must contribute no additional visible events. A private step has no
+notice. Its byte replay rules out calls and checks that every store
+misses the observed locations, headers, link and retained receipts.
+Consequently the state projection and event sequence justify each
+stutter. The claim neither hides transport loss nor infers exactly-once
+delivery. The single-call and history results remain available without
+an idempotency theorem. Where repetition is proved, the same history
+also satisfies `HaleCore.Retry.PrivateService`.
+
 ### Record state behind the receiver's pointers
 
 A locus with a signed slot in a value record keeps each record behind

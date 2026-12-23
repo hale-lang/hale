@@ -19,12 +19,21 @@ pub(super) fn emit(
     p: &Projection,
     theorems: &[Theorem],
     model_of: &BTreeMap<u32, String>,
+    stable: &std::collections::BTreeSet<hale_model::FunctionId>,
 ) -> Result<(String, String), String> {
     let target = snap
         .demand_target()
         .map_err(|_| "could not resolve artifact target")?;
-    if let Some(package) = entry::emit(target.effective, path, model, table, p, theorems, model_of)?
-    {
+    if let Some(package) = entry::emit(
+        target.effective,
+        path,
+        model,
+        table,
+        p,
+        theorems,
+        model_of,
+        stable,
+    )? {
         return Ok(package);
     }
     if !target.is_wasm32() {

@@ -43,8 +43,15 @@ private def Value.term : Value → Option Term
   | .word t | .ptr t => some t
   | .flag .. => none
 
+private inductive Result where
+  | unit
+  | ptr
+  | word
+  deriving DecidableEq
+
 private structure Machine where
   pc : Nat
+  result : Result := .unit
   locals : List Value
   stack : List Value := []
   labels : List Nat := []
@@ -109,7 +116,7 @@ private inductive Next where
   | go (s : Machine)
   | emit (ev : Event) (s : Machine)
   | fork (c : Test) (yes no : Machine)
-  | ret
+  | ret (value : Term)
   | halt
 
 private def asTest (s : Machine) : Value → Option (Test × Bool)
@@ -136,15 +143,21 @@ private def address (base : Term) (k : Nat) (sub : Bool) : Option Term := do
 private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Option Next := do
   guard (s.pc < stop)
   let op := byte b s.pc
+  -- These method profiles have no private frame. A global cannot
+  -- supply an unchecked stack or receiver address.
+  if s.result != .unit then guard (op != 0x23 && op != 0x24)
   let (a,q) ← immediate b op (s.pc+1)
   let t := {s with pc := q}
   if op == 0x00 then return .halt
   if op == 0x01 then return .go t
   if op == 0x0b then
-    guard s.stack.isEmpty
     if s.labels.isEmpty then
       guard (q == stop && s.sp == 0)
-      return .ret
+      match s.result, s.stack with
+      | .word, [.word v] | .ptr, [.ptr v] => return .ret v
+      | .unit, [] => return .ret (.lit 0)
+      | _, _ => none
+    guard s.stack.isEmpty
     guard (s.labels.head? == some q)
     return .go {t with labels := s.labels.tail}
   if op == 2 then
@@ -241,8 +254,7 @@ private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine 
   | fuel+1, s =>
     match step b stop targets s with
     | none => .stuck s.pc
-    -- A wrapper returns no value, so the leaf's word is one nothing is said of.
-    | some .ret => .ret (.fresh 0)
+    | some (.ret v) => .ret v
     | some .halt => .halt
     | some (.go t) => follow b stop targets fuel t
     | some (.emit ev t) => .step ev (follow b stop targets fuel t)

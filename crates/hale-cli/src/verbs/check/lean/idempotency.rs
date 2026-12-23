@@ -15,10 +15,10 @@ use hale_model::{
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
+mod lifecycle;
 pub(super) mod prefix;
 mod projection;
 mod storage;
-mod lifecycle;
 mod view;
 
 fn lists(row: &mut serde_json::Value, layout: &std::collections::BTreeMap<String, (usize, usize)>) {
@@ -78,6 +78,7 @@ pub(super) fn emit(
     model: &ApplicationModel,
     proofs: &mut String,
     derived: bool,
+    linked_history: bool,
 ) -> (
     String,
     Option<String>,
@@ -91,7 +92,8 @@ pub(super) fn emit(
     if any || facts.subjects.values().any(Result::is_ok) {
         call::emit(proofs, facts);
     }
-    if !empty
+    if linked_history
+        || !empty
         || facts
             .subjects
             .values()
@@ -102,14 +104,16 @@ pub(super) fn emit(
             "../../../../../../lean/Verification/Immediate.lean"
         ));
     }
+    // A linked method can explain a history without proving immediate
+    // repetition. Include the shared semantics even for unmarked stores.
+    if any || linked_history {
+        storage::rules(proofs);
+    }
     if empty {
         return (String::new(), None, Default::default());
     }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
-    if any {
-        storage::rules(proofs);
-    }
     for (fid, projection) in methods {
         let id = fid.index();
         let f = &model.entities.functions[id];
