@@ -784,7 +784,7 @@ compares serial orders. It assumes exclusive access during a commit.
 
 `tests/lean/verification/record.hl` keeps its state in two records,
 `active` and `backup`, and its claims name the fields by path. On
-Linux x86-64 and macOS ARM64 the same commands check them against the
+Linux x86-64, macOS ARM64 and Wasm32 the same commands check them against the
 linked file. A receiver holds a pointer to each record, so Lean
 follows each method one instruction at a time, as it does for the
 session wrapper below, and works out what the method leaves in every
@@ -798,14 +798,15 @@ x86-64 build branches where another build might select, and each owes
 the same transition. It has two premises you should read as
 assumptions: the records and the receiver's pointers to them share no
 byte, and the runtime routines the method calls leave them alone. Edit `self.active.last = 0;` to write `backup`
-and the `frame` claim fails before any linked file is read. Wasm32 has
-no reader for these methods yet.
+and the `frame` claim fails before any linked file is read.
 
-The statement begins with the width of a pointer, `.eight` on both of
-those targets, and the entry repeats it as `pointer_bytes`. The proof
-behind it also holds at `.four`, for a target with 32-bit addresses,
-where a record's address is four bytes of the receiver and a state
-word is still eight.
+The entry gives the pointer width as `pointer_bytes`. The native
+targets use eight bytes. With `--target wasm32`, Lean follows
+four-byte pointers at offsets 4 and 8 in the linked `Window` methods.
+Every state word is still eight bytes. The `owned_l1_m0` theorem
+derives the same result given a live mapping of those bytes and a
+bound on writes by the arena routines. Construction, the allocator
+implementation and the callers remain outside this check.
 
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
