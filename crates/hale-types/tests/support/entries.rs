@@ -325,6 +325,7 @@ pub fn model_of(snap: &Snapshot, sources: &[SourceFile]) -> ApplicationModel {
     let blocked = |b: &hale_frontend::snapshot::Blocked| -> ! { panic!("the model's inputs are blocked: {}", render_blocked(b)) };
     let view = view_of(snap, sources);
     let inputs = hale_types::model_builder::ModelInputs {
+        units: snap.demand_units().unwrap_or_else(|b| blocked(b)),
         top: snap.demand_scope().unwrap_or_else(|b| blocked(b)),
         bus_graph: snap.demand_bus_graph().unwrap_or_else(|b| blocked(b)),
         ownership: snap.demand_ownership_graph().unwrap_or_else(|b| blocked(b)),

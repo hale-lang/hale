@@ -995,7 +995,7 @@ pub const FAMILIES: &[Family] = &[
         inputs: &["topic declarations", "send subjects", "subscribe bounds", "bindings (shm_ring)"],
         producer: Some(site(TOPIC_ID, "topic_wire_subjects")),
         legacy: &[],
-        consumers: &[consumer_at("check (the topic rows, built once per bundle on the TopScope)", RESOLVE, "build_top_scope"), consumer_at("model (the scope's topic rows: each topic's wire, and the gate merge per wire)", MODEL_BUILDER, "ModelInputs"), consumer_at("codegen (the lowering view's rows: dispatch, bindings, codecs, runtime shape registration)", CG, "topics: &resolved.top.topics"), consumer_at("codegen (the shm-ring bindings: each bound topic's wire and payload, from its row)", CG, "collect_shm_ring_subjects"), consumer_at("codegen (the routing-key, on_full-fail and subscriber-bound tables, from the rows)", CG, "collect_routing_key_subjects"), consumer("topology (topic shapes)"), consumer_at("resolved program (the intra-locus relation's wire subjects)", TY_RESOLVED, "topic_wire_subjects")],
+        consumers: &[consumer_at("check (the topic rows, built once per bundle on the TopScope)", RESOLVE, "build_top_scope"), consumer_at("check (resolve a literal wire before checking the nominal domain of a subscription key)", CHECK, "check_identity_filter"), consumer_at("model (the scope's topic rows: each topic's wire, and the gate merge per wire)", MODEL_BUILDER, "ModelInputs"), consumer_at("codegen (the lowering view's rows: dispatch, bindings, codecs, runtime shape registration)", CG, "topics: &resolved.top.topics"), consumer_at("codegen (the shm-ring bindings: each bound topic's wire and payload, from its row)", CG, "collect_shm_ring_subjects"), consumer_at("codegen (the routing-key, on_full-fail and subscriber-bound tables, from the rows)", CG, "collect_routing_key_subjects"), consumer("topology (topic shapes)"), consumer_at("resolved program (the intra-locus relation's wire subjects)", TY_RESOLVED, "topic_wire_subjects")],
         invariants: &[
             "delivery joins on the subject's identity, never on the written topic name (spec/model.md rule 8)",
             "a literal subject at a delivery site (a literal subscription, a literal send) names only the topic that OWNS that wire subject, `TopicRows::by_wire`, never one whose declared segment or name it happens to spell; a topic reference names its declaration; a wire subject two topics carry names neither and is an error",
@@ -1011,7 +1011,7 @@ pub const FAMILIES: &[Family] = &[
         seams: &[
             Seam { symbol: "topic_wire_subjects(", allowed: &[(TOPIC_ID, 2), (TY_RESOLVED, 1)] },
             Seam { symbol: "TopicRows::of(", allowed: &[(TOPIC_ID, 1), (RESOLVE, 1)] },
-            Seam { symbol: "by_wire(", allowed: &[(TOPIC_ID, 6), (CHECK, 2)] },
+            Seam { symbol: "by_wire(", allowed: &[(TOPIC_ID, 6), (CHECK, 3)] },
         ],
     },
     Family {

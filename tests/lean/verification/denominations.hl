@@ -1,0 +1,25 @@
+unit cent;
+unit USD = 100 cent;
+type Money = quantity Int in cent;
+type Dollars = Money in USD;
+
+fn combine(a: Money, b: Money) -> Money { return a + b; }
+fn raw(a: Int, b: Int) -> Int { return a + b; }
+fn settle(x: Money) -> Dollars { return Dollars(x) or half_even; }
+fn quote(y: Money) -> Dollars { return y.in(USD) or half_even; }
+
+group payments = { combine };
+group counts = { raw };
+group invoices = { settle };
+claims {
+    reorder: require ensures(all payments, result == b + a);
+    swapped: require ensures(all counts, result == b + a);
+    consistent: require refines(all invoices, quote);
+}
+
+fn main() {
+    println(combine(70cent, 92cent));
+    println(settle(-150cent));
+    println(quote(250cent));
+    println(raw(1, 2));
+}

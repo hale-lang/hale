@@ -398,6 +398,30 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+### Checking a quantity and a rounding policy
+
+Run the money example from the repository root.
+
+```sh
+hale run tests/lean/verification/denominations.hl
+hale verify tests/lean/verification/denominations.hl --lean amounts --lean-derive --check-lean amounts
+```
+
+`combine` adds cents. The claim `result == b + a` holds for every
+pair of signed 64-bit counts, including sums that wrap. The same
+claim is checked separately on `raw`, which adds ordinary integers.
+The exact value of a quantity is its signed count times its unit size.
+The proof relates count addition to exact addition when the sum fits.
+At the largest count, adding one wraps to the smallest count.
+
+`settle` and `quote` use two ways of converting cents to dollars.
+The observation for each is within half a dollar of the input, with
+an even number of dollars at either tie. Thus -150 cents becomes -2
+dollars and 250 cents becomes 2 dollars. Change just one
+`half_even` to `trunc` and the compiler reports a disagreement at
+99 cents. The two addition claims still have proofs.
+`revolutions.hl` exercises a different dimension and divisor.
+
 ### From one ray to a sampled image
 
 ```sh
@@ -1361,6 +1385,31 @@ linked code adds to a word in place
 and picks the larger value with a conditional move, and the proof
 follows both. Sums wrap, in the source's transition and in the linked
 method alike, which is why the fixture claims nothing about a sign.
+
+## Checking interleaved requests
+
+Run the worker with two different IDs and again with the same ID.
+
+```sh
+hale run tests/lean/verification/session_keys.hl 83 -7
+hale run tests/lean/verification/session_keys.hl 43 43
+hale verify tests/lean/verification/session_keys.hl --lean worker --lean-derive --check-lean worker
+```
+
+The program sends the first request, the second, then both again.
+Expect one reply per distinct ID. The proof covers arbitrary finite
+interleavings, including keys never delivered. Losing the acknowledgement
+preserves the ledger and the visible publication. It assumes one live
+worker, serialized handling, enough private storage, and no interruption
+between publishing and recording the key. The theorem observes publication.
+It cannot guarantee that a subscriber prints a reply.
+
+`stamps.hl` uses a map and a different guard. In `identity_session.hl`,
+the request ID and the destination lane both occupy a signed word.
+They are distinct types. Replacing the recorded ID with the other ID
+on the same request also breaks the proof, even though it typechecks.
+Run the same commands with these file names to inspect the two variants.
+The linked check in the next section covers the fixed-key example.
 
 ## Checking restart behavior
 
