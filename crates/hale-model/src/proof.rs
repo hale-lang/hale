@@ -250,16 +250,23 @@ pub enum Membership {
 pub struct KeyedLedger {
     /// Site of the observed send on the miss path.
     pub publication: crate::ProvenanceId,
+    /// Private receiver parameter shared by the lookup and insertion.
     pub slot: String,
+    /// Resolved collection locus stored in the private parameter.
     pub collection: String,
     /// Canonical element record in the checked collection.
     pub cell: String,
     /// Nominal index domain. Absence denotes a primitive Int, never an unresolved key.
     pub identity: Option<String>,
+    /// Checked implementation of membership in the collection.
     pub storage: Membership,
+    /// Field that indexes the stored record.
     pub index: String,
+    /// Request value tested for membership on both paths.
     pub guard: DeliveryWord,
+    /// Published field values on a miss, keyed by reply field name.
     pub reply: std::collections::BTreeMap<String, DeliveryWord>,
+    /// Value installed as the stored record’s index on a miss.
     pub insert: DeliveryWord,
 }
 
