@@ -675,6 +675,18 @@ It preserves each terminal constructor with all its fields. An extra
 payload or a choice of recursive tags leaves the original length and
 equality proofs intact.
 
+```sh
+hale ingest-lean --fold-imports --package stored -o stored-audit
+hale verify stored-audit/main.hl
+```
+
+The optional `sequence_bounds[].byte_output` record names the actual
+capacity theorem and lists the conditions for this model result.
+Ingestion checks the compiled theorem, including the calls and the
+bound supplied to the adapter, before grouping imports. The evidence
+appears at `package.claim_rows[].sequence_bound.byte_output` in
+`coverage.json`. It adds no linked claim.
+
 `HaleIR.Structural.Output.publish` specifies a checked adapter. It
 takes an arbitrary initial `HaleMemory.Bytes` heap, address width,
 caller span and byte offset. The span must fit the address space. The
