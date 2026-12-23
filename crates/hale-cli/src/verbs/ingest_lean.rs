@@ -1,16 +1,18 @@
 //! Translate compiled declarations or audit a theorem's dependency cone. Keep
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
-mod audit;
+// Closed, unfolded architecture verification.
 mod frontend;
+mod packed;
+mod verify_tower;
+
+mod audit;
 mod kernel;
 mod lower;
 mod package;
-mod packed;
 mod roundtrip;
 mod tower;
 mod translate;
-mod verify_tower;
 use super::check::lean::lake;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
