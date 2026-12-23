@@ -624,8 +624,19 @@ fn claims_about_one_invocation_are_bound_to_the_linked_methods() {
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 fn dial(tag: &str, edits: &[(&str, &str)]) -> (PathBuf, String) {
+    program("tests/lean/regressions/wasm-dial.hl", tag, edits)
+}
+
+/// A program of the repository with `edits` made to it, built for the
+/// host in a scratch directory. Returns the source as it is in the
+/// repository as well.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn program(path: &str, tag: &str, edits: &[(&str, &str)]) -> (PathBuf, String) {
     let dir = scratch(tag);
-    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-dial.hl")).unwrap();
+    let source = fs::read_to_string(repo().join(path)).unwrap();
     let mut edited = source.clone();
     for (from, to) in edits {
         assert!(edited.contains(from), "{from}: {source}");
@@ -865,5 +876,160 @@ fn claims_are_bound_where_the_callee_does_not_repeat() {
     let (code, out, err) = check_linked(&dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The claim each binding is for, by the claim's name.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn bound_symbols(m: &serde_json::Value, claim: &str) -> Vec<String> {
+    let n = m["theorems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == claim)
+        .unwrap_or_else(|| panic!("no theorem `{claim}`: {m}"))["ordinal"]
+        .clone();
+    let mut symbols: Vec<_> = m["artifact"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["ordinal"] == n)
+        .map(|b| {
+            assert_eq!(b["observation"], "method-commit-and-word", "{b}");
+            b["symbol"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    symbols.sort();
+    symbols
+}
+
+/// A service that returns a word, held to a reference. Nothing in
+/// `wasm-knob.hl` is annotated and no claim names a locus, so the
+/// native build keeps the three methods only because claims about
+/// their invocations select them. Each claim is bound to every method
+/// it is about: the handler alone, the handler and the method it
+/// calls, and the handler and a method that calls its own receiver.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_scalar_service_is_bound_against_its_reference_member_by_member() {
+    if lake().is_none() {
+        return;
+    }
+    let knob = "tests/lean/regressions/wasm-knob.hl";
+    let (dir, source) = program(knob, "native-knob", &[]);
+    let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let rows = a["methods"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{a}");
+    for r in rows {
+        let f = r["function"].as_u64().unwrap();
+        assert_eq!(r["status"], "linked", "{r}");
+        assert_eq!(r["repetition"], format!("repeats_{f}"), "{r}");
+    }
+    assert_eq!(bound_symbols(&m, "calibrated_return"), ["Board.tune"]);
+    assert_eq!(bound_symbols(&m, "assigned"), ["Board.tune"]);
+    assert_eq!(bound_symbols(&m, "calibration"), ["Board.tune", "Knob.replace"]);
+    assert_eq!(bound_symbols(&m, "additional"), ["Board.tune", "Knob.alternate"]);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]), "{a}");
+    // The reference is the third piece of evidence of the first claim,
+    // after the invocation and the projection of the reference's body.
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(artifact.contains("HaleReference.member c_0.2.2 0 (by decide)"), "{artifact}");
+
+    // The same store with a different returned word, checked against
+    // the reference as it was: refused.
+    let (other, _) = program(
+        knob,
+        "native-knob-relinked",
+        &[
+            ("return before + 2", "return before + 5"),
+            ("previous + 2", "previous + 5"),
+            ("a == 12 && b == 6", "a == 15 && b == 9"),
+        ],
+    );
+    fs::copy(other.join("app"), dir.join("app")).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("main.hl")).unwrap(), source);
+    let (code, out, err) = check_linked(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(other).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A method that claims name directly, with no annotation and no
+/// caller above it. The model has its step as `Functional.method_N`
+/// alone, the linked method is held to that, and the four claims about
+/// its invocation are bound: its reply against a reference, the field
+/// it updates, the word it returns and the field it leaves.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_method_claims_name_directly_is_held_to_its_step() {
+    if lake().is_none() {
+        return;
+    }
+    let ledger = "tests/lean/verification/methods.hl";
+    let (dir, source) = program(ledger, "native-direct-method", &[]);
+    let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let rows = a["methods"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{a}");
+    assert_eq!(rows[0]["method"], "Ledger::apply", "{a}");
+    assert_eq!(rows[0]["status"], "linked", "{a}");
+    assert!(rows[0].get("repetition").is_none(), "{a}");
+    let f = rows[0]["function"].as_u64().unwrap();
+    let entry = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["function"] == f)
+        .unwrap();
+    assert_eq!(entry["model"], format!("Functional.method_{f}"), "{entry}");
+    for claim in ["previous_value", "balance_updated", "prior_reply", "frame"] {
+        assert_eq!(bound_symbols(&m, claim), ["Ledger.apply"], "{a}");
+    }
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 4, "{a}");
+    // The reachability claim is about no one method's run.
+    let quiet = m["theorems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "quiet")
+        .unwrap()["ordinal"]
+        .clone();
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([quiet]), "{a}");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(artifact.matches("    HaleTrace.Upholds .eight ").count(), 4);
+    // The reference takes the two fields and the argument.
+    assert!(artifact.contains("= HaleIR.eval (fun i : Fin 3 =>"), "{artifact}");
+
+    // The same declarations over a method that adds one more: refused.
+    let (other, _) = program(
+        ledger,
+        "native-direct-method-relinked",
+        &[
+            ("self.balance = self.balance + n;", "self.balance = self.balance + n + 1;"),
+            ("balance == old(balance) + n", "balance == old(balance) + n + 1"),
+            ("ledger.balance == 13", "ledger.balance == 14"),
+        ],
+    );
+    fs::copy(other.join("app"), dir.join("app")).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("main.hl")).unwrap(), source);
+    let (code, out, err) = check_linked(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(other).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }

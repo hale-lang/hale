@@ -6388,7 +6388,18 @@ invocation selects a caller over a method, the model finds the step of
 the method the chain ends in and composes the callers' steps from it
 (see [Repetition through a method or callable seam](#repetition-through-a-method-or-callable-seam)), and those methods
 are held to their steps as annotated ones are.
-`tests/lean/regressions/wasm-dial.hl` is such a service.
+`tests/lean/regressions/wasm-dial.hl` is such a service. A method that
+claims name directly, with no annotation and no caller above it, is
+held to its step as well, in the `Functional.method_N` form described
+below: `Ledger::apply` in `tests/lean/verification/methods.hl` is one.
+
+A native build inlines a private method into its callers and drops its
+body, and the linked check reads a method by its own body. So on native
+targets the compiler also keeps each method that a claim about one
+invocation selects, and each method its step calls through to. In
+`tests/lean/regressions/wasm-knob.hl` nothing is annotated and no claim
+names a locus, and its three methods are in the linked file for that
+reason alone.
 
 The method is read as a tree of events, as a record method is, and
 `HaleTrace.respond` gives what every run of it leaves in its state

@@ -157,11 +157,15 @@ impl Plan {
     }
 }
 
+/// The plan of a method with a step of its own. `direct` says the
+/// model has that step as `Functional.method_N` alone: a method a
+/// claim selects, with no annotation and no caller above it.
 fn leaf(
     model: &ApplicationModel,
     id: FunctionId,
     m: &Method,
     width: usize,
+    direct: bool,
 ) -> Result<Plan, &'static str> {
     if !m.rejections.is_empty() {
         return Err("a method that can fail writes its result through a pointer");
@@ -179,21 +183,22 @@ fn leaf(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "state outside the receiver's own words")?;
-    let proved = matches!(repeated(m), Repetition::Proved { .. });
+    let proved = !direct && matches!(repeated(m), Repetition::Proved { .. });
     // The model ties a claim's invocation to `method_N` only for a
     // method whose step it proved to repeat. For any other it has the
     // step as `Functional.method_N` too, where a claim selects the
     // method, and a native method is held to that form, so that a
     // claim about it can be bound.
-    let functional = !proved
-        && width == 8
-        && model
-            .analyses
-            .proof_bodies
-            .subjects
-            .get(&id)
-            .and_then(|step| step.as_ref().ok())
-            .is_some_and(|step| step.fields == m.fields && step.arguments == m.arguments);
+    let functional = direct
+        || !proved
+            && width == 8
+            && model
+                .analyses
+                .proof_bodies
+                .subjects
+                .get(&id)
+                .and_then(|step| step.as_ref().ok())
+                .is_some_and(|step| step.fields == m.fields && step.arguments == m.arguments);
     let id = id.index();
     let plan = Plan {
         cells,
@@ -231,7 +236,11 @@ fn plan(
             id,
             step.as_ref().map_err(|_| "no model step")?,
             width,
+            false,
         );
+    }
+    if let Some(step) = direct(facts, inferred, id).filter(|_| width == 8) {
+        return leaf(model, id, step, width, true);
     }
     let a = facts
         .adapters
@@ -348,6 +357,28 @@ fn plan(
     })
 }
 
+/// The step of a method a claim selects directly: one the model has
+/// neither in its table of annotated methods nor as part of a chain it
+/// found, and whose step is its own body, not a call.
+fn direct<'a>(
+    facts: &'a hale_model::proof::Facts,
+    inferred: &Discovery,
+    id: FunctionId,
+) -> Option<&'a Method> {
+    use hale_model::proof::MethodSource;
+    if facts.methods.contains_key(&id)
+        || inferred.ids.contains(&id.index())
+        || facts.adapters.iter().any(|(caller, _)| *caller == id)
+    {
+        return None;
+    }
+    facts
+        .subjects
+        .get(&id)
+        .and_then(|step| step.as_ref().ok())
+        .filter(|step| matches!(step.program, MethodSource::Frame(_)))
+}
+
 /// A method the linked check reads, or why it does not.
 pub(super) struct Handler {
     id: usize,
@@ -364,12 +395,22 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
     // repository annotation. Use the model emitter's discovery for
     // both the roots and the callees of composed steps.
     let inferred = Discovery::collect(facts);
+    let native = target.arch != TargetArch::Wasm32;
     let own = facts
         .methods
         .iter()
         .chain(&inferred.leaves)
         .filter(|(_, step)| step.is_ok())
-        .map(|(id, _)| *id);
+        .map(|(id, _)| *id)
+        // A method a claim selects with nothing above it. The Wasm
+        // target reads such a method as a direct receiver elsewhere.
+        .chain(
+            facts
+                .subjects
+                .keys()
+                .copied()
+                .filter(|id| native && direct(facts, &inferred, *id).is_some()),
+        );
     let composed = facts
         .adapters
         .iter()

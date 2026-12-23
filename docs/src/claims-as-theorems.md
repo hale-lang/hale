@@ -1523,6 +1523,15 @@ setting it), the claims are still bound: the handler is held to the
 form of its step the claims are stated over, and the package simply
 has no `repeats_N` for it.
 
+The same goes for a method that claims name directly.
+`tests/lean/verification/methods.hl` has a locus with one method,
+`Ledger::apply`, and four claims about its invocation: what it returns
+against a reference function, the field it updates, the word it
+replies and the field it leaves alone. All four are bound to the linked
+method. A native build would normally inline a small private method
+like that and drop its body, so the compiler keeps the methods such
+claims select for the check to read.
+
 `artifact.methods` in the manifest has a row for each method with a
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that
