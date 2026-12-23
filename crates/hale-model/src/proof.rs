@@ -328,10 +328,15 @@ pub enum SampledBinding {
 /// identity are shared with the enclosing sampled command.
 #[derive(Clone, Debug)]
 pub struct SampledCommand {
+    /// Lines emitted once, before the first point in the grid.
     pub header: Vec<SampledLine>,
+    /// Signed accumulator value before drawing the first sample at a point.
     pub initial: i64,
+    /// Bindings evaluated in source order on each iteration, including the draw.
     pub locals: Vec<SampledBinding>,
+    /// Ordered update operands over the lexical slots, including the accumulator.
     pub arguments: Vec<Term>,
+    /// Observation emitted for the point after its last update.
     pub output: Print,
 }
 
