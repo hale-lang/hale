@@ -323,6 +323,14 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
+
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
@@ -950,12 +958,22 @@ one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -1395,6 +1413,54 @@ Every state word is still eight bytes. The `owned_l1_m0` theorem
 derives the same result given a live mapping of those bytes and a
 bound on writes by the arena routines. Construction, the allocator
 implementation and the callers remain outside this check.
+
+A locus can hold a child locus, and a claim over the parent can speak
+of the child's fields: `preserves(all gauges, probe.peak >=
+old(probe.peak))`. The linked check places the child's word behind the
+parent's pointer to the child, at the offset the child's own layout
+gives it, and follows the parent's methods with the child's inlined in
+them. The child's method can also be called on its own, so it is a
+case of the parent's claim as well: `commit_lL_mM` for it is
+`HaleTrace.RealizesUnder`, which says what a run of the child's linked
+method does to the parent's state words when the child is the one the
+parent points to. Its entry has an `under` object with the child's
+locus and the parent's pointer. A parent's method that calls the
+child's as a separate routine is refused for now.
+
+An `@idempotent` method of a repository has one more linked theorem,
+and it needs no claim. The model gives such a method a step,
+`method_N`: the state after it and its reply, from the state before it
+and the request. `handles_N` says the linked method does that step on
+every run: it leaves its state words as `method_N` gives them and
+delivers the reply `method_N` gives. Where the model proved the step
+idempotent, `repeats_N` says the linked method repeats: run again at
+once on the same receiver with the same request, it leaves the state
+as the first run left it. `repeats_N` is not a second proof of
+idempotence on the instructions. The linked method does the step, and
+the step repeats.
+
+The same holds one level up. The model composes a step for a caller
+that adapts a request, makes one call to such a method and adapts the
+reply, and the linked check holds the caller to it. In
+`tests/lean/verification/settings.hl`, `Register::install` is the
+method, `Panel::commit` a seam into it, and `Panel::apply` the API
+handler over the seam: it takes a `Change` record and replies a
+`Receipt`. All three have `handles_N` and `repeats_N`. The handler's
+linked body reads the request record through the pointer it arrives
+as, changes the child's state behind its own pointer to the child, and
+returns a record it has just made, and its theorem is about the
+composed step: that request, that state, that reply.
+`tests/lean/verification/desk.hl` has a caller of another shape, which
+keeps a field of its own beside the child, takes a request of two
+words and replies a word it computes from the callee's.
+
+`artifact.methods` in the manifest has a row for each method with a
+step. `"status": "linked"` names the theorems. `"status": "open"`
+gives a reason, and means the linked check says nothing of that
+method: it keeps what the model proved, and the rest of the package is
+checked as usual. Open today are a method that can fail and a method
+of its own that replies a record. `tests/lean/verification/store.hl`
+has five methods that are linked and three that are open.
 
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of

@@ -9,13 +9,14 @@ pub(crate) struct Window<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-pub(crate) fn window_size<'a>(
+/// The file read as an object of the target, and the name the target
+/// gives the symbol. A file that is not a linked artifact of this
+/// target is an error here, before any symbol is looked for.
+fn artifact<'a>(
     target: TargetSpec,
     bytes: &'a [u8],
     name: &str,
-    public: bool,
-    limit: u64,
-) -> Result<Window<'a>, String> {
+) -> Result<(object::File<'a>, String), String> {
     let file =
         object::File::parse(bytes).map_err(|e| format!("cannot read native artifact: {e}"))?;
     let arch = match target.arch {
@@ -42,12 +43,54 @@ pub(crate) fn window_size<'a>(
             target.triple
         ));
     }
-    let mut matches = file.symbols().filter(|s| {
-        s.name().ok() == Some(&symbol)
+    Ok((file, symbol))
+}
+
+/// The function's definitions in the artifact: text symbols of that
+/// name with the asked visibility.
+fn definitions<'a, 'f>(
+    file: &'f object::File<'a>,
+    symbol: &'f str,
+    public: bool,
+) -> impl Iterator<Item = object::Symbol<'a, 'f>> {
+    file.symbols().filter(move |s| {
+        s.name().ok() == Some(symbol)
             && s.is_definition()
             && s.kind() == object::SymbolKind::Text
             && (if public { s.is_global() } else { s.is_local() })
-    });
+    })
+}
+
+/// Whether the artifact defines the function. The file is held to the
+/// target first, so a file that is not an artifact of this target is
+/// an error and not an absent function, and so is a function defined
+/// twice.
+pub(crate) fn defined(
+    target: TargetSpec,
+    bytes: &[u8],
+    name: &str,
+    public: bool,
+) -> Result<bool, String> {
+    let (file, symbol) = artifact(target, bytes, name)?;
+    let mut matches = definitions(&file, &symbol, public);
+    if matches.next().is_none() {
+        return Ok(false);
+    }
+    if matches.next().is_some() {
+        return Err(format!("ambiguous function `{symbol}`"));
+    }
+    Ok(true)
+}
+
+pub(crate) fn window_size<'a>(
+    target: TargetSpec,
+    bytes: &'a [u8],
+    name: &str,
+    public: bool,
+    limit: u64,
+) -> Result<Window<'a>, String> {
+    let (file, symbol) = artifact(target, bytes, name)?;
+    let mut matches = definitions(&file, &symbol, public);
     let entry = matches
         .next()
         .ok_or_else(|| format!("missing function `{symbol}` (need an unstripped linked file)"))?;
