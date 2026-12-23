@@ -54,5 +54,22 @@ theorem step {next : Command Req} {expected : Option (BitVec 64)}
     · exact .passed left right ‹a = b› ((later expected).mpr rfl)
     · exact .failed left right ‹a ≠ b›
 
+-- The result is the complete observation of this pure command fragment.
+-- In particular a failed assertion and a successful print of zero differ.
+def SameObservation {Other : Type → Type} (a : Bodies Req) (x : Command Req)
+    (b : Bodies Other) (y : Command Other) : Prop :=
+  ∀ out, Executes a x out ↔ Executes b y out
+
+theorem Projects.transport {c : Command Req} {actual expected : Option (BitVec 64)}
+    (run : Projects body c actual) (same : actual = expected) :
+    Projects body c expected := same ▸ run
+
+theorem Projects.compare {Other : Type → Type} {b : Bodies Other}
+    {c : Command Req} {d : Command Other} {x y : Option (BitVec 64)}
+    (first : Projects body c x) (second : Projects b d y) (same : x = y) :
+    SameObservation body c b d := by
+  intro out
+  exact ((first.transport same) out).trans (second out).symm
+
 end Command
 end HaleIR.Structural
