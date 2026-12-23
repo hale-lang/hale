@@ -56,14 +56,22 @@ def replay_terms(package, roots):
     return len(roots)
 
 
-def measure(src, backend, root, hale, cpu, check_terms):
-    work = root / backend / src.stem
+def stage(src, work):
     work.mkdir(parents=True)
     shutil.copyfile(src, work / "main.hl")
-    # Keep local seed imports relative to the isolated entry point.
+    # Preserve sibling modules as well as seed directories. A module
+    # can import another sibling transitively. Keep the selected entry
+    # at main.hl even when the corpus has another file with that name.
     for seed in src.parent.iterdir():
         if seed.is_dir() and any(seed.glob("*.hl")):
             shutil.copytree(seed, work / seed.name)
+        elif seed.is_file() and seed.suffix == ".hl" and seed != src and seed.name != "main.hl":
+            shutil.copyfile(seed, work / seed.name)
+
+
+def measure(src, backend, root, hale, cpu, check_terms):
+    work = root / backend / src.stem
+    stage(src, work)
     target = ["--target", "wasm32"] if backend == "wasm32" else []
     binary = "app.wasm" if target else "app"
     status = {}
