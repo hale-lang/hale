@@ -2100,6 +2100,30 @@ For each discovered position, `Proofs.lean` includes
 These additional roots are included in `ingest-lean` coverage without
 increasing the number of claims or the linked count.
 
+For each listed row, package ingestion requires a direct dependency
+from `c_N_sampling_i` to `sampling_evidence_<digest>`, the theorem
+that applies `HaleIR.Sampling.checked` to the refinement. The digest
+is lowercase SHA-256 of the UTF-8 prefix `hale:sampling:v1:` followed
+by the complete compact JSON row with object keys sorted recursively.
+Array order matters. Before folding imports, the importer checks the
+claim and range dependencies and the supporting theorem arguments.
+It independently validates the reported assumptions and observations
+against the contract schema used for emission.
+
+The importer also asks Lean to compare the inventory with the compiled
+definitions and theorem types. This includes the signature, chunk bounds
+and membership, header code points, loop extents, draw count and domain,
+update and accumulator, source binding count and printed slot, variance,
+visibility counts, depth bound and camera geometry wherever present.
+Changing the same header in both the source and the sweep still fails
+if it differs from the reported lines. The comparison runs only for
+packages with sampling rows. Any disagreement stops coverage generation.
+
+Regenerate older sampling packages with `--lean-derive`. Source
+extraction remains a compiler obligation. The manifest selects the roots,
+and successful ingestion does not authenticate source files, establish
+the random generator law or discharge host and backend premises.
+
 * An observation is one complete input vector. The evaluator overwrites
   the running total at every call. The signal is the signed result of the
   reference at zero. Folding any group member over any finite batch from
@@ -2129,10 +2153,333 @@ increasing the number of claims or the linked count.
   absolute error tends to zero too. A fixed positive tolerance gives
   only the finite error bound.
 
+**Checked chunk capacity.** For a scalar sampling proof, discovery can
+use a second proved claim with one universal result and a pair of
+inclusive comparisons against signed constants. The comparisons must
+bound exactly the same word from below and above. The compiler sets
+the accumulator of a selected member to zero and removes additions
+and subtractions of zero. It matches the remaining word to the bounded
+term by positional renaming, preserving repeated arguments. This can
+match a call whose parameters were reordered during projection.
+
+A match emits `c_N_sampling_i_capacity` and records the proof, source
+range ordinal, member, endpoints and `max_chunk` in the sampling row's
+`capacity` field. Lean checks the selected member against the model and
+the refinement, applies the independent bound theorem, and checks both
+endpoint products. For a signed lower bound L and upper bound U, the
+chosen limit K satisfies
+
+```text
+-2^63 <= K * min(L, 0)
+          K * max(U, 0) < 2^63
+```
+
+The count is capped at 2^64 - 1 even if every contribution is zero.
+Every zero-seeded batch of length at most K has a representable signed
+sum. The same holds for each prefix. A segmentation with this length
+bound and a permutation of all samples satisfies the exact partition
+requirement. The caller still must establish the segmentation, its
+lengths and exact widening. An unavailable or unrelated bound leaves
+the original fold and expectation proofs intact.
+
 Source extraction, scene selection, actual sampling, target arithmetic,
 the batch driver, image encoding and the link to the backend remain
 outside this model theorem. The typed expression, the folded calls and
 their observations are checked separately from those obligations.
+
+**Sampled commands.** The optional `sampling[].output` record is
+available only if the compiler projects the whole body of an ordinary
+command. The projection starts with an optional sequence of literal
+`println` calls and follows zero-based ranges in source order. At each
+coordinate, a zero-initialized word accumulates the results of a
+positive fixed number of calls. Each update consumes a fresh
+`std::rand::next_int` with a fixed positive upper bound. The arguments
+can use pure word expressions over the draw and coordinate indices.
+The accumulator is passed unchanged in its inferred position. The
+iteration index cannot be observed, and the final statement prints
+the accumulator once. Call identities come from the type checker.
+Unprojected commands leave any independent refinement, exposure
+statistics and capacity theorems available.
+
+`HaleIR.Sampling.Sweep` records the index space, argument expressions,
+resolved member and draw contract in the application model.
+`c_N_sampling_i_output` is a replay root of type
+`HaleIR.Sampling.Rendered`. Its checked premises include a capacity
+proof covering the draw count and membership of the actual callee.
+The kernel evaluates the arguments and the selected update body. It
+proves exact signed totals for every input tape of the required shape.
+`MatchesOutput` observes the whole ordered list of printed lines,
+including literal lines and repeated observations. A failed execution
+has no successful observation. The theorem preserves the prefix lines
+as data. Interpreting a header as metadata for an external image
+format requires a separate format check.
+
+The optional `c_N_sampling_i_command` theorem checks the typed entry
+against that sweep. In `HaleIR.Sampling.Command.Source`, a header print
+retains its string or signed literal. Each nested range has its own
+bound. Inside the ranges, a mutable word starts at the source initializer.
+A counted loop introduces the actual counter and retains local expressions
+on either side of the draw. Slots follow lexical order. The assignment
+contains the resolved body and *all* of its original operands, including
+the running word. A final signed print reads the designated word slot.
+
+`Command.Projects` proves that exactly the valid tapes can supply the
+entry. On those tapes it preserves request order, returned draws and
+printed lines. `Command.Executes` uses the same driver and result type
+as the ordered trace. Its outcomes agree with the specification even
+when a driver refuses a request and changes its state.
+`Command.Projects.histories` proves that successive invocations on
+a valid multi-frame tape produce exactly the records consumed by
+the numerical reader, including any stopped frame. Tape rejection
+is distinct from a host refusal on a valid tape. The proof is by
+induction over the nested ranges and the iteration count. At every
+iteration the kernel checks the arguments obtained by evaluating the
+lexical bindings against those of the closed reduction for arbitrary
+coordinates, counter, draw and accumulator.
+
+This check caps the combined number of axes, bindings and arguments at
+128 and charges 32,768 nodes for local terms and their substitutions.
+An unsupported substitution or a limit leaves just `output.source`
+open. Resolution of typed calls, extraction of pure word terms, matching
+the supported statement forms and serialization remain trusted.
+
+For each coordinate, a fixed population consists of the integers from
+zero up to the exclusive bound. The reference maps each integer and
+the coordinate to a contribution. Statistical guarantees assume
+independent uniform draws with replacement at this coordinate across
+all frames. No independence between coordinates is needed. For F
+positive frames of D draws each, split the tape into F consecutive
+groups, execute the same word reduction on each, widen the printed
+totals and divide their sum by F × D exactly. Each normalized pixel is
+unbiased. The expected sum of squared errors over the image is the sum
+of the population variances divided by F × D. The expected sum of
+absolute errors converges to zero as F increases.
+
+`WithinImage` accepts other decoded observations that succeed within
+a nonnegative absolute tolerance d on every supported tape. The
+theorem transfers that relation to the reference. For P coordinates
+the expected sum of squared errors is at most twice the exact error
+expectation plus 2 × d² × P. This statement does not require independent
+rounding errors. A nonzero fixed display tolerance need not vanish.
+
+For a chain of ordered comparisons, `c_N_sampling_i_visibility`
+checks the alternatives at every coordinate and draw in the support.
+The relation uses mathematical integers. It checks that every input
+expression, guard operand, candidate and fallback fits a signed word,
+including hidden alternatives. The first satisfied comparison wins.
+The conclusion relates this selection to the exact contribution used
+for the image. For `x < y` or `x ≤ y` the
+signed margin is `y - x`. A zero margin satisfies only the closed
+comparison. The manifest records how often
+the first candidate, a later candidate or the fallback wins. Separate
+counts report multiple satisfied comparisons and any zero margin.
+
+A numerical implementation can supply the scores and candidate values
+through `Visibility.Errors`. For each score, require exact agreement or
+absolute perturbation strictly below the magnitude of the margin. This
+forces exact agreement at tangencies. Selection is then identical. If
+each selected value is within η of the exact value and normalization
+and display add at most δ per pixel, `Certified.numerical` establishes
+the image bound above with d = η + δ. All samples and pixels must be
+present. The model imposes no particular mechanism for computing or
+rounding approximate scores. When that total tolerance tends to zero
+with more frames, `Certified.converges` preserves convergence of the
+expected sum of absolute errors over the entire image.
+
+The conditional interpretation in `c_N_sampling_i_depth` treats a layer
+as a solid along the positive ray. At rational depth t, compare the
+squared distance from its center depth with its signed margin, using
+the layer's own strict or closed comparison. For projected spheres
+the margin is r² − dx² − dy². The kernel checks the resulting equivalence
+to the three-coordinate squared distance test. For other applications
+this geometric interpretation is optional.
+
+The compiler proposes a nonnegative upper bound B on every margin,
+including hidden alternatives. The kernel rechecks it over the full
+support. Let w be a nonnegative slab half-width with w² ≥ B. Assume
+center depths at least w, in layer order, separated by more than 2w.
+For example, the proof constructs equally spaced centers starting at
+w + 1 with spacing 2w + 1. Each ray either misses every solid or the
+selected layer has an intersection and all its intersections precede
+those of all other layers. The selected value agrees with the signed
+contribution in the output theorem. This relation uses solid membership
+and requires no computation of a surface root. Interleaved depth ranges,
+perspective projection and continuous pixel integrals need separate
+specifications.
+
+For a regular grid the compiler attempts an independent geometric
+witness. The candidates are ordered integer factorizations of the
+number of possible draws, one subpixel stride per axis. The last axis
+varies fastest, for both pixels and their subpixels. For a signed
+margin g and unit vector eᵢ, the candidate center component Cᵢ
+satisfies `2 Cᵢ = g(eᵢ) − g(0) + 1`. The squared radius is
+`g(0) + sum(Cᵢ²)`. The search requires at least two points per axis,
+integer centers, nonnegative squared radii and constant layer values
+and background. It checks every coordinate, draw and layer against
+the candidate, even after an earlier success. It tries multiple grid
+shapes within 262,144 work units, charging for every divisor attempted
+and for support size times rank times one plus the number of layers.
+The first complete fit supplies one possible scene. No uniqueness or
+agreement off the finite grid is implied.
+
+The kernel checks `c_N_sampling_i_scene` against the original expression.
+Its `Camera` contains the extents, strides, centers, squared radii, tie
+rules, layer values, background and a slab half-width w. The compiler
+chooses the smallest integer w covering every radius. The theorem
+checks coverage and supplies center depths w + 1, 3w + 2 and so on.
+The camera layout and image relations require at least one spatial
+axis with every extent positive. A header without pixels cannot
+satisfy these relations by ranging over an empty grid.
+At every supported position and draw the reconstructed contact scores
+and values agree with the full list of alternatives. The theorem
+certifies the frontmost intersection or miss, the ordered output
+lines, the expected pixel values and the equality of squared image
+error with the reduction proof. Expected absolute image error tends
+to zero under the same sampling law, including for successful
+observations with vanishing tolerance.
+
+The optional `c_N_sampling_i_marginal` theorem takes a nonempty finite
+population of seeds. Repeated entries have multiplicity. For each
+coordinate, map the population to tapes of length n and supply a
+permutation to a fixed number of copies of the Cartesian product of
+the one-draw list with itself n times. `HaleIR.Sampling.Marginal.Histogram` expresses
+this finite check. Its proof implies that every emitted tape is valid
+and its expectation on every statistic agrees with the product law.
+The number of independent draws required at one coordinate is the
+number of frames times the number of draws per frame.
+
+The population may vary with the number of frames. For example, four
+draws per frame from four alternatives require support for 4^(4f)
+different tapes at each coordinate after f frames. A deterministic
+driver with a single initial 64-bit state and no fresh inputs could
+supply at most 2^64 tapes, insufficient by nine frames. A backend must
+justify its own draw law to transfer the expectation guarantee. Exact
+per-tape results remain available independently of that law.
+
+This suffices for the ordered single-frame observation and transfers
+unbiasedness and expected squared error to normalized output over
+the seed population. A constructed witness reuses a single product
+tape across coordinates. No independence between coordinates is
+needed. Numerical observations may depend on all seed state. The
+`Reads` premise requires them to succeed at every supported seed and
+pixel and differ from the exact camera average by at most a uniform
+absolute tolerance. The aggregate squared error bound and convergence
+of expected absolute error at vanishing tolerance apply to that
+joint population.
+
+The `substitute` field compares two commands certified independently
+against one explicit camera. Require equal headers and draws per pixel.
+Then the coordinate order, requested bound, valid tape set and ordered
+outputs over every valid tape agree. Two commands can have the same
+refinement and range claims while printing different headers. This
+relation requires the separate camera proofs and interface equalities.
+This successful-output relation also supplies the premises for
+the ordered call comparison below.
+
+The host theorem is conditional. A fixed finite seed space may
+fail the multiplicity test even for one frame. For a nontrivial
+draw domain it cannot cover all finite tape lengths. The limit
+quantifies over populations indexed by frame count. The compiler
+neither enumerates those populations during verification nor assumes
+that a particular random generator satisfies the premise.
+
+The object at `sampling[].output.visibility.scene` records the inferred
+parameters or the reason reconstruction remained open. In particular
+a failed fit does not affect the ordered comparisons, the independently
+proved range or the statistical error law.
+
+For each projected sweep, `c_N_sampling_i_trace` gives a
+`HaleIR.Sampling.Host.Certified` contract. It uses the same update and
+argument mapping as the image theorem. The required sequence is defined
+by the header, ordered coordinates, bound, tape and specified signal.
+Each draw precedes its coordinate's line. The full schedule contains
+the header length plus the coordinate count times one plus the number
+of draws per coordinate. Filtering the successful schedule for writes
+recovers the command output. This proof uses no distributional or
+geometric assumptions.
+
+A backend supplies a `Host.Driver` over its own state and error types.
+On a draw the driver sees the exclusive upper bound. On a write it sees
+the requested text. A success commits the event, including the answer
+from the tape for a draw, and advances the state. A refusal has its own
+post-state and error. The `outcomes` field proves that running the
+projected schedule gives exactly `Host.Observed` on the required
+sequence. The `failure` field applies to every decomposition into a
+successful prefix, one refused request and an arbitrary suffix. Only
+the prefix is committed. A failed draw supplies no answer.
+
+The manifest records this conditional result in `sampling[].output.trace`.
+The host must bind successful draws to a valid tape, preserve call order,
+write complete lines atomically and stop on the first error. A partial
+run can use any valid tape extending the answers it observed. Byte
+encoding, actual device behavior, runtime error handling and linked
+execution remain open. For substitution, give the trace theorem's
+`substitute` field the `lines`, `order`, `requests`, `domain` and
+`output` fields from `Marginal.Agreement`, or prove them separately.
+The result preserves accepted tapes and every outcome for the same
+driver and initial state, including error states.
+
+For repeated invocations, `c_N_sampling_i_frames` checks the signed
+lines of each frame in the ordered trace. The host state carries across
+frame boundaries. A failed request ends the sequence and retains the
+last frame's completed prefix, refusal and post-state. The reader
+rejects histories with a failure or the wrong frame count. It checks
+the header and line count of every frame and verifies that every
+data line is a canonical signed decimal before reading a coordinate.
+A malformed line invalidates every reading from that history, even
+at other coordinates. The proof relates exact
+integer addition of these values and rational division by the total
+number of draws per coordinate to the normalized estimate. A valid
+tape supplies that many in-range values to each coordinate.
+
+When camera inference succeeds, `c_N_sampling_i_recorded` proves
+unbiasedness, the exact expected total squared error and convergence
+of the expected total absolute error for these decoded readings. It
+requires a positive frame count, the product law at each coordinate
+and completion for **every** seed in the population. No premise about
+the numeric value observed on a successful run is needed. The
+`observed` field proves the decoded values satisfy `Marginal.Reads`
+for this camera with zero tolerance. Every seed supplies a reading at
+the all-zero coordinate and at every other position in the grid. One
+witness uses the product tape shared across all coordinates with an
+always-accepting driver. This witness does not discharge the random
+generator law or the host contract for a concrete runtime. A host
+using rounded values still owes the corresponding error bound.
+Two implementations with the same checked camera, header and draws
+per coordinate preserve entire histories under this driver interface,
+including failures. Their declared claims alone are insufficient.
+
+For small finite spaces, discovery also proposes a reduced rational
+value for the sum of coordinate variances. With D possible draws and
+signed signal values x, each coordinate contributes
+`(D × sum(x²) - sum(x)²) / D²`. The calculator evaluates the projected
+words using their wrapping semantics and accumulates these moments
+with checked integers. `c_N_sampling_i_error` checks the coefficient
+again by kernel evaluation of the rational definition. Its conclusion
+covers every positive number of frames. The manifest records the
+numerator and denominator in `sampling[].output.variance`. The expected
+sum of squared errors equals that coefficient divided by the total
+draws per coordinate. The number of possible draw values can differ
+from the number of draws per frame.
+
+The optional calculation limits the index space to 32 axes and
+131,072 units of work. The estimate multiplies the number of
+coordinates and possible draws by the sum of the expression sizes,
+rank, coordinate count and population size. A data-dependent loop,
+excess work or a moment outside the calculator's range leaves a
+symbolic error identity with the reason recorded. These limits
+apply to the optional variance and visibility checks. Integer overflow,
+an unsupported comparison or an absent ordered choice leaves visibility
+open with a reason in `sampling[].output.visibility`. The word-level
+proof and any independently checked variance remain available.
+
+The application model treats a random call as a request for one
+answer on its input tape and a print as a successful line event. The
+generator's distribution, host failures, byte encoding, exact
+normalization by the consumer and linked execution require their own
+evidence. Extraction from checked syntax to the lexical command
+remains trusted. When `output.source` is open, the further projection
+to the sampled sweep also remains trusted.
 
 The structural fragment accepts one inductive argument and an `Int`
 result. A family is a monomorphic record wrapping one nonoptional enum
