@@ -1,5 +1,6 @@
 //! Reify the ordered evaluation of every resolved structural call.
 //! Its equations are rendered separately in the enclosing module.
+use super::super::super::word_transfers;
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 use std::fmt::Write;
 
@@ -188,4 +189,34 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
         proofs = format!("And.intro (fun{xs} => Projects.substitute (run_{i}{xs}).projects (run_{reference}{xs}).projects (returns_{i} {value} trivial)) ({proofs})");
     }
     writeln!(out, "{runs}end {ns}\nopen {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+
+    // Decoders may project several arguments from one host input. A
+    // target only owes execution and output for inputs satisfying pre.
+    let decoders = inputs
+        .iter()
+        .enumerate()
+        .map(|(j, t)| format!(" (x{j} : H → {})", sort(*t)))
+        .collect::<String>();
+    let args = names.iter().map(|x| format!("({x} h)")).collect::<Vec<_>>();
+    let apply = args.join(" ");
+    let tuple = args.join(", ");
+    for (i, theorem) in word_transfers(p, ordinal) {
+        writeln!(
+            out,
+            "open {ns} HaleIR.Structural in
+theorem {theorem} {{H O : Type}}{decoders}
+    {{stdout : O → String}} {{status : O → Option Int}}
+    {{pre : H → Prop}} {{run : H → O}} {{word : H → BitVec 64}}
+    (result : ∀ h, pre h → Runs source (.call (.r{i} {apply})) (word h))
+    (printed : HaleIR.PrintsWord stdout status pre run word) :
+    HaleIR.PrintsWord stdout status pre run (fun h => f{reference} {apply}) := by
+  have member : HaleIR.PrintsWord stdout status pre run (fun h => f{i} {apply}) := by
+    intro h ready
+    dsimp only
+    rw [← ((run_{i} {apply}).projects _).mp (result h ready)]
+    exact printed h ready
+  exact member.transfer (fun h _ => returns_{i} ({tuple}) trivial)"
+        )
+        .unwrap();
+    }
 }

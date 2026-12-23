@@ -3102,6 +3102,19 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+/// Each transfer is conditional on an actual command observation. Its
+/// name records the same request indices as the execution projection.
+fn word_transfers<'a>(
+    p: &'a hale_types::proof::structural::Proof<'_>,
+    ordinal: u32,
+) -> impl Iterator<Item = (usize, String)> + 'a {
+    let reference = p.spec.1;
+    let word = p.program.functions[reference].result == hale_model::proof::structural::Sort::Word;
+    p.entries.iter().filter(move |_| word).map(move |(_, i, _)| {
+        (*i, format!("c_{ordinal}_print_{i}_as_{reference}"))
+    })
+}
+
 /// Emit the package for the checked program: the model, one theorem per
 /// certified row the projection carries, and the manifest.
 pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Result<Emission, String> {
@@ -3270,10 +3283,20 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             let functions: Vec<_> = p.order.iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
-                            projections.push(serde_json::json!({
+                            let mut projection = serde_json::json!({
                                 "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
                                 "functions":functions
-                            }));
+                            });
+                            let transfers: Vec<_> = word_transfers(p, row.ordinal).map(|(i, name)| {
+                                serde_json::json!({
+                                    "theorem":name, "request":i, "reference":p.spec.1,
+                                    "conditional":true, "requires":["member_execution","prints_word"]
+                                })
+                            }).collect();
+                            if !transfers.is_empty() {
+                                projection["word_transfers"] = transfers.into();
+                            }
+                            projections.push(projection);
                             if let Some(bound) = &p.capacity {
                                 sequence_bounds.push(serde_json::json!({
                                     "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),

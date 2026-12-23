@@ -247,6 +247,17 @@ that constructs a continuation must supply the correct argument to the
 outer call. A changed subtraction in the execution alone invalidates
 the projection even when the original equations still agree.
 
+To connect the expression compiler to a command, look up `compiled`
+and `interpret` in `structural_projections[0].functions` in
+`MANIFEST.json`. Their indices identify the `word_transfers` entry.
+Its theorem takes an input decoder and two proofs under the same
+precondition. The decoded call must return the observed word. The
+command must print that word in signed decimal followed by a newline
+and exit with status zero. The theorem then gives that exact command
+behavior for the interpreter's result. Auditing this conditional
+theorem leaves the linked claim open until a target supplies the
+proofs.
+
 The program and equation both depend on the compiler reading the
 resolved source correctly. The proof covers pure calls and their
 return values. Linkage, storage and the actual output command have

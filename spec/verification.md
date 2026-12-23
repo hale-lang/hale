@@ -2229,6 +2229,31 @@ command's output follows. The projection inventory is stored in
 `structural_projections`. It records the request indices within
 this package and the resolved function names.
 
+For a structural claim returning a word, `c_N_print_I_as_R` applies
+`HaleIR.PrintsWord.transfer` to each member request `I` and the
+specification request `R`. The adapter supplies one decoder per
+argument from the same host input. Its precondition must cover
+successful decoding and any target resource requirements. On that
+domain it must establish both
+
+- `member_execution`, a `Runs` derivation for request `I` on those
+  arguments with the adapter's word as the result, and
+- `prints_word`, a `HaleIR.PrintsWord` proof that the target command
+  prints that word and exits successfully on the same host input.
+
+The transfer uses uniqueness of ordered execution to identify the
+word with the member's return, then uses the proved return equality
+to conclude `PrintsWord` for the specification. Both observations
+and the precondition are unchanged. Raw command events alone leave
+their rendering and the behavior of the target adapter open.
+
+Each `structural_projections` row lists these conditional roots in
+`word_transfers`, with indices into its `functions` table. The field
+is absent for constructor-valued returns. `ingest-lean --package`
+checks the indices and premise labels and audits the proof dependencies.
+The transfer contributes no linked binding. The target still owes both
+premises.
+
 Parsing, typing, resolution, mapping the checked declarations to the
 request signatures and extracting their match arms and expressions
 remain trusted. The structural equations still come from that same
