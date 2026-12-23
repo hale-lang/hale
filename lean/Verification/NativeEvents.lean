@@ -17,6 +17,10 @@ structure State where
   -- Its other stack words. A call that receives a frame address may
   -- rewrite these, never the pushed registers or the return address.
   frame : List (Int × Nat × Term) := []
+  -- Whether an address in the frame has been handed to a call or
+  -- stored where a call could find it. From then on no call is
+  -- taken to leave the frame alone.
+  exposed : Bool := false
   flags : Option Test := none
   site : Nat := 0
   -- How many bytes each load read, by its event number.
@@ -126,7 +130,9 @@ def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Opt
     guard (s.saved.all fun e => o + bytes ≤ e.1 || e.1 + 8 ≤ o)
     guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
     return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
-  | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
+  | a =>
+    let seen := s.exposed || v.hasFrame
+    return .emit (.store a bytes v) pc {s with site := s.site+1, exposed := seen}
 
 /-- A compare of a word in memory with a register. `c` makes the test
     from the word. -/
@@ -144,8 +150,10 @@ def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option N
 def State.modify (s : State) (a : Term) (f : Term → Term) (pc : Nat) : Option Next :=
   match a with
   | .frame _ => none
-  | a => some (.emit2 (.load a 8) (.store a 8 (f (.read s.site))) pc
-      {s with site := s.site+2, widths := (s.site,8) :: s.widths, flags := none})
+  | a =>
+    let seen := s.exposed || (f (.read s.site)).hasFrame
+    some (.emit2 (.load a 8) (.store a 8 (f (.read s.site))) pc
+      {s with site := s.site+2, widths := (s.site,8) :: s.widths, flags := none, exposed := seen})
 
 def State.raise (s : State) (sp : Int) : State :=
   {s with
@@ -153,7 +161,7 @@ def State.raise (s : State) (sp : Int) : State :=
     frame := s.frame.filter (fun e => e.1 ≥ sp)
     saved := s.saved.filter (fun e => e.1 ≥ sp)}
 
-def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : State) :
+def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
   let b0 ← code[pc]?
   if b0 == 0xc3 then
@@ -177,8 +185,14 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let regs := (0, Term.result s.site) ::
       (preserved.map fun r => (r, s.get r)) ++
       ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
+    -- A routine that takes its arguments in registers, and that no
+    -- address in this frame has reached, leaves the frame as it was.
+    -- Any other call may have rewritten it, the word at RSP as a
+    -- seventh argument among the rest.
+    let told := s.exposed || args.any Term.hasFrame
+    let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+5)
-      {s with regs, frame := [], flags := none, site := s.site+1}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told}
   if b0 == 0xeb then
     return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
   if b0 == 0xe9 then
@@ -200,19 +214,53 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
     let c := {c with rel}
     return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
+  if b0 == 0xc4 then
+    -- ANDN r64,r64,r64, the VEX form: the third operand with the bits
+    -- of the second cleared. It is followed where the second is the
+    -- sign mask of the third, which makes the result the third with
+    -- its negative values cleared.
+    let b1 ← code[pc+1]?
+    let b2 ← code[pc+2]?
+    let m ← code[pc+4]?
+    guard (b1 % 32 == 2 && code[pc+3]? == some 0xf2 && b2 / 128 == 1 && b2 % 8 == 0 && m / 64 == 3)
+    let dst := m / 8 % 8 + (if b1 / 128 == 0 then 8 else 0)
+    let src := m % 8 + (if b1 / 32 % 2 == 0 then 8 else 0)
+    let mask := 15 - b2 / 8 % 16
+    guard (dst != 4 && src != 4 && mask != 4)
+    let x := s.get src
+    guard (s.get mask == .pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0))
+    return .go (pc+5) {s.put dst (.pick 8 .lt x (.lit 0) (.lit 0) x) with flags := none}
   let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
   let p := if rex == 0 then pc else pc+1
   let op ← code[p]?
   let wide := rex ≥ 0x48
+  if op == 0xc1 then
+    -- SAR r64,63: all ones where the register is negative, zero
+    -- where it is not.
+    let m ← code[p+1]?
+    guard (wide && m / 64 == 3 && m / 8 % 8 == 7 && code[p+2]? == some 63)
+    let r := m % 8 + 8 * (rex % 2)
+    guard (r != 4)
+    let x := s.get r
+    return .go (p+3)
+      {s.put r (.pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0)) with flags := none}
   if 0x50 ≤ op && op < 0x58 then
     let r := op-0x50 + 8*(rex%2)
     guard (r != 4)
     let sp := s.sp - 8
-    return .go (p+1) {s with sp, saved := (sp,s.get r) :: s.saved}
+    -- A pushed register that a call preserves is saved. Any other
+    -- push makes a word of the frame, which the function may reuse.
+    if preserved.contains r then
+      return .go (p+1) {s with sp, saved := (sp,s.get r) :: s.saved}
+    return .go (p+1) {s with sp, frame := (sp,8,s.get r) :: s.frame}
   if 0x58 ≤ op && op < 0x60 then
     let r := op-0x58 + 8*(rex%2)
     guard (r != 4)
-    let v ← s.saved.lookup s.sp
+    let v ← match s.saved.lookup s.sp with
+      | some v => some v
+      | none => match s.frame.lookup s.sp with
+        | some (8, v) => some v
+        | _ => none
     return .go (p+1) ((s.put r v).raise (s.sp+8))
   if 0xb8 ≤ op && op < 0xc0 then
     -- MOV r32,imm32 zero-extends and keeps the flags.
@@ -391,7 +439,7 @@ def field (w lo bits : Nat) : Int := signed ((w >>> lo) % 2^bits) bits
 
 /-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
     where the encoding says so and is refused elsewhere. -/
-def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : State) :
+def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
   let w ← le32 code pc
   let rd := w % 32
@@ -414,8 +462,12 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
       (preserved.map fun r => (r, s.get r)) ++
       ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
       [(30, Term.fresh (64 * s.site + 30))]
+    -- As on x86-64: a routine that takes its arguments in registers,
+    -- and that no address in this frame has reached, leaves the frame.
+    let told := s.exposed || args.any Term.hasFrame
+    let kept := if quiet.contains target && !told then s.frame else []
     return .emit e (pc+4)
-      {s with regs, frame := [], flags := none, site := s.site+1}
+      {s with regs, frame := kept, flags := none, site := s.site+1, exposed := told}
   if w >>> 26 == 0x05 then
     let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
     if 0 ≤ near && near < code.length then return .go near.toNat s
@@ -450,6 +502,13 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let m := (s.get rm).doubled amount
     let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
     return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0fc00 == 0x8aa0fc00 then
+    -- BIC Xd,Xn,Xn,ASR #63: Xn where it is not negative, zero where
+    -- it is. The shifted operand is all ones exactly for a negative Xn.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm == rn)
+    let x := s.get rn
+    return .go (pc+4) (s.put rd (.pick 8 .lt x (.lit 0) (.lit 0) x))
   if w &&& 0xffe0fc00 == 0x9b007c00 then
     -- MUL Xd,Xn,Xm, which is MADD with the zero register added.
     let rm := (w >>> 16) % 32
@@ -601,10 +660,23 @@ def explore (step : Nat → State → Option Next) : Nat → Nat → State → T
 /-- The tree of the code at `base` on System V x86-64. A call to one of
     `noreturn` ends its path. -/
 def readSysV (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
-  explore (step base noreturn code) 256 0 {}
+  explore (step base noreturn [] code) 256 0 {}
 
 /-- The same on AArch64. -/
 def readARM (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
-  explore (Arm.step base noreturn code) 256 0 {}
+  explore (Arm.step base noreturn [] code) 256 0 {}
+
+/-- The tree of the code at `base` on System V x86-64, where the
+    routines in `quiet` are known to take their arguments in
+    registers. Across a call to one of them the frame keeps what it
+    held, unless an address in the frame has been handed to a call or
+    stored to memory. That is the calling convention, and it is taken
+    on trust with the rest of this reading. -/
+def followSysV (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
+  explore (step base noreturn quiet code) 256 0 {}
+
+/-- The same on AArch64. -/
+def followARM (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
+  explore (Arm.step base noreturn quiet code) 256 0 {}
 
 end HaleTrace

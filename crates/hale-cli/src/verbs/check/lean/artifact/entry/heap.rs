@@ -502,11 +502,20 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                 ));
             }
             let cells = record::cells(model, name, s)?;
+            // A child's methods are updates of this state too.
+            let (extended, lifts) = record::lifted(model, s, &cells)?;
             if emitted.insert(l) {
-                record::emit(model, target, bytes, text, entries, l, s, &cells)?;
+                record::emit(model, target, bytes, text, entries, l, &extended, &cells, &lifts)?;
             }
             claim(
-                law,
+                &Law {
+                    ordinal: law.ordinal,
+                    locus: law.locus,
+                    machine: &extended,
+                    invariant: law.invariant.clone(),
+                    linear: law.linear,
+                    spec: law.spec,
+                },
                 text,
                 bits,
                 &[],
