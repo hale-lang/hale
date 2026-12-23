@@ -72,6 +72,8 @@ fn record_state_methods_are_followed_on_native_targets() {
     assert_eq!(entry["registers"], serde_json::json!([if arm { 1 } else { 6 }]));
     assert_eq!(entry["update"], "update_l1_m0");
     assert_eq!(entry["execution"], "commit_l1_m0");
+    assert_eq!(entry["ownership"], "owned_l1_m0");
+    assert_eq!(entries[1]["ownership"], "owned_l1_m1");
     assert!(entry["requires"].as_str().unwrap().contains("share no byte"));
     assert_eq!(entries[1]["symbol"], "Window.reset");
     assert_eq!(entries[1]["execution"], "commit_l1_m1");
@@ -82,8 +84,11 @@ fn record_state_methods_are_followed_on_native_targets() {
         ),
         "{artifact}"
     );
+    assert!(artifact.contains("theorem owned_l1_m0 :\n    HaleTrace.Owned"));
+    assert!(artifact.contains("HaleTrace.Realizes.owned commit_l1_m1"));
     // Both targets' methods and their edits, whichever host runs this.
     check_examples(&dir, "record-trace");
+    check_examples(&dir, "ownership");
 
     let path = dir.join("app");
     let original = fs::read(&path).unwrap();
