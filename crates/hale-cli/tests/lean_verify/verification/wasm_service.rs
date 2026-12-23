@@ -76,7 +76,7 @@ fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool
 
 // Reduce the linked reader in the kernel. The conditional dispatch
 // theorem is useful only with a nonempty list of interpreted calls.
-fn dispatches(dir: &Path, expected: &[bool]) {
+fn dispatches(dir: &Path, expected: &[bool]) -> Vec<usize> {
     let pkg = manifest(dir);
     let entry = pkg["artifact"]["entries"]
         .as_array()
@@ -97,6 +97,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:?} := by
   decide +kernel
+#eval (service_{id}_intervals.getD []).map Interval.last
 "
     );
     fs::write(dir.join("Intervals.lean"), check).unwrap();
@@ -111,6 +112,7 @@ example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
+    serde_json::from_slice(&checked.stdout).unwrap()
 }
 
 fn reject(dir: &Path) {
@@ -187,19 +189,17 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     }
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
-    dispatches(&dir, &[true]);
+    let sites = dispatches(&dir, &[true]);
     // Redirect just the second request from the original pointer to
     // the first receipt in local 3. Both are i32 and point to one word.
     // The method still checks but the two request operands now differ.
     let module = dir.join("app.wasm");
     let mut bytes = fs::read(&module).unwrap();
-    let mut sites = bytes
-        .windows(8)
-        .enumerate()
-        .filter_map(|(i, w)| (w == [32, 0, 16, 130, 128, 128, 128, 0]).then_some(i));
-    let second = sites.nth(1).unwrap();
-    assert_eq!(sites.next(), None);
-    bytes[second + 1] = 3;
+    let [second] = sites.as_slice() else {
+        panic!("one pair")
+    };
+    assert_eq!(&bytes[second - 2..=*second], &[0x20, 0, 0x10]);
+    bytes[second - 1] = 3;
     fs::write(module, bytes).unwrap();
     let (code, out, err) = prove(&dir);
     assert_eq!(code, 0, "{out} {err}");
