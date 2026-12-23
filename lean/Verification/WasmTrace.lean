@@ -241,7 +241,8 @@ private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine 
   | fuel+1, s =>
     match step b stop targets s with
     | none => .stuck s.pc
-    | some .ret => .ret
+    -- A wrapper returns no value, so the leaf's word is one nothing is said of.
+    | some .ret => .ret (.fresh 0)
     | some .halt => .halt
     | some (.go t) => follow b stop targets fuel t
     | some (.emit ev t) => .step ev (follow b stop targets fuel t)
