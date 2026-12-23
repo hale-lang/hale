@@ -139,7 +139,7 @@ pub(super) fn guarded(
     if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
         return None;
     }
-    if let Some(evidence) = compare_results(&left, &right, params, fields, fuel) {
+    if let Some(evidence) = compare_results(&left, &right, params, fields, fuel, false) {
         return Some(evidence);
     }
 
@@ -186,7 +186,7 @@ pub(super) fn guarded(
         if proofs.is_empty() {
             continue;
         }
-        if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel) {
+        if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel, false) {
             evidence.unmasked = Some((left, right, proofs));
             return Some(evidence);
         }
@@ -194,12 +194,13 @@ pub(super) fn guarded(
     None
 }
 
-fn compare_results(
+pub(super) fn compare_results(
     left: &Value,
     right: &Value,
     params: &[(Sort, Value)],
     fields: &[Sort],
     fuel: &mut usize,
+    offsets: bool,
 ) -> Option<Guarded> {
     let sort = |i: usize| {
         let pos = i.checked_sub(1)?;
@@ -211,7 +212,7 @@ fn compare_results(
     };
     // Try the original rule first. A standalone branch may be invalid
     // when its enclosing condition excludes all the bad inputs.
-    let (indicator, structure, names) = [false, true].into_iter().find_map(|paired| {
+    let (indicator, structure, names, offsets) = [false, true].into_iter().find_map(|paired| {
         let mut names = vec![];
         let mut room = crate::proof::diagnostic::NODES.min(*fuel);
         let (indicator, structure) = compare(left, right, &mut names, paired, &mut room)?;
@@ -226,9 +227,16 @@ fn compare_results(
         // without a finite mask. Reuse the word checker on the complete
         // indicator, with no assumptions outside this equation.
         let goal = Condition::Compare(Compare::Eq, indicator.clone(), Term::Lit(1));
-        (crate::proof::bits::certifies(&indicator, &Term::Lit(1))
-            || crate::proof::decide::follows(&goal, &[], names.len()))
-            .then_some((indicator, structure, names))
+        let used = if crate::proof::bits::certifies(&indicator, &Term::Lit(1))
+            || crate::proof::decide::follows(&goal, &[], names.len())
+        {
+            vec![]
+        } else if offsets {
+            offset::prove(&indicator, names.len(), fuel)?
+        } else {
+            return None;
+        };
+        Some((indicator, structure, names, used))
     })?;
     let mut used = BTreeSet::new();
     collect(left, &mut used);
@@ -242,6 +250,7 @@ fn compare_results(
         left: left.clone(),
         right: right.clone(),
         unmasked: None,
+        offsets,
         names,
         indicator,
         structure,

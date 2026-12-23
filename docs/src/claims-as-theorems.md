@@ -940,6 +940,27 @@ streamed comparisons against `frameSpec` have `c_0_capacity_bytes` and
 `c_1_capacity_bytes`. The `zlib.hl` reader has `c_8_capacity_bytes`
 on arbitrary wire inputs, independently of the writer round trip.
 
+A fault shared by both readers can escape their comparison. In
+`decoder.hl`, change the first-byte test in the imported `at` from
+`d == 1` to `d == 2`. The frame comparisons still hold. The
+`indexing` and `historyRead` claims have counterexamples because they
+use a separate zero-based definition. Changing only the distance mask
+from 32767 to 32766 leaves `indexing` proved and `historyRead` open.
+The history proof covers the word and sequence operations, assuming
+the supplied history and distance. It gives no physical address or
+allocation guarantee.
+
+For a different use of the same rules, run
+
+```sh
+hale verify tests/lean/verification/price_band.hl --lean prices --lean-derive --check-lean prices
+```
+
+This example compares a masked selection with a direct price range
+and checks a second range on the size of the order. The price, waiver
+and order size have independent values. Changing just the count bound
+leaves the price filter proved.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

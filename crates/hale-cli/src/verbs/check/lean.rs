@@ -3254,6 +3254,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
     let mut has_structural_command = false;
+    let mut has_offsets = false;
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
     let mut positions = false;
@@ -3304,6 +3305,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     has_bits |= evidence.iter().any(replay::uses_bits);
                     for e in &evidence {
                         if let hale_types::proof::Evidence::Structural(p) = e {
+                            has_offsets |= p.entries.iter().any(|(_, _, d)| d.uses_offsets());
                             let functions: Vec<_> = p.order.iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
@@ -3947,6 +3949,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+        if has_offsets {
+            pr.push_str(include_str!("../../../../../lean/Verification/Offsets.lean"));
+        }
         if has_structural_command {
             pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
         }

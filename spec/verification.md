@@ -2703,6 +2703,28 @@ share the block parser, history lookup, trailer split and checksum
 primitives. The reference specifies this codec profile. An error common
 to all uses of a primitive needs an independent check on that primitive.
 
+The decoder's separate `indexing` and `historyRead` claims check that
+shared history lookup. The first compares one-based recursion with
+zero-based indexing from the newest byte. The second compares the
+actual load to an independent signed range check followed by that
+indexing specification. The input is any history and any signed word.
+An unavailable byte or a distance outside 1 through 32768 gives 256.
+The entry at a valid distance contributes its low eight bits. The
+negotiated window check in the caller is a separate operation.
+
+With `--lean-derive`, a constructor comparison can use two additional
+word identities. A wrapping subtraction gives zero exactly on equal
+words. A mask test `((x - lo) & mask) == x - lo` with a contiguous
+low mask `2^k - 1` describes the closed signed interval from `lo`
+through `lo + mask` when both endpoints fit in the nonnegative signed
+half. The proof checks these side conditions on the original literals
+and proves the test for every word, including subtraction across zero.
+Discovery uses at most 32 distinct simplifications per indicator and
+charges extra copies to the induction budget. Replay checks the full
+original predicate and both results. A conditional wrapper can use a
+separately rediscovered induction in its result arms. Its guard stays
+in the equation. No branch condition becomes a premise for the helper.
+
 For opt-in structural saturation, a failed seed can retry the existing
 rewrite search while keeping applications that occur identically in
 the required result. Identity requires the same resolved function and

@@ -1,7 +1,7 @@
 //! Reuse unconditional equations between fully projected functions.
 //! The worklist never receives a verdict as a proof. It can propose
 //! earlier facts, whose proofs are reconstructed in the current program.
-use super::{reduce, visit, Derivation, Op, Program, Rewrite, Sort, Value};
+use super::{reduce, visit, Derivation, Equations, Op, Program, Rewrite, Sort, Value};
 use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
@@ -331,6 +331,18 @@ impl<'a> Plan<'a> {
             return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
         }
         if !self.selection.rows.contains_key(&id) {
+            // A conditional expression has no unconditional application
+            // identity in the worklist. Use the same bounded candidates
+            // to prove it directly, retaining both arms and the guard.
+            let ir = self.selection.ir;
+            if matches!(ir.functions[target].equations, Ok(Equations::Return(Value::Branch(..)))) {
+                if self.last_selected.is_some_and(|last| (target, spec) > last) {
+                    return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
+                }
+                return Ok(reduce::rewrite::conditional(
+                    ir, target, spec, order, &self.selection.candidates,
+                ));
+            }
             return Ok(None);
         }
         if !self.result.facts.contains_key(&id) && self.result.exhausted {

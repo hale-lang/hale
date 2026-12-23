@@ -5,6 +5,7 @@ use Value::*;
 
 mod guarded;
 mod masked;
+mod offset;
 
 type Checked<T> = Result<T, &'static str>;
 
@@ -418,7 +419,7 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
 }
 
 fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
-    induct_using(ir, family, lemma, fuel, |_, _, _| Ok(None))
+    induct_using(ir, family, lemma, fuel, false, |_, _, _| Ok(None))
 }
 
 fn induct_using(
@@ -426,6 +427,7 @@ fn induct_using(
     family: usize,
     lemma: &mut Lemma,
     fuel: &mut usize,
+    offsets: bool,
     mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
 ) -> Checked<bool> {
     let mut laws = Vec::new();
@@ -452,7 +454,11 @@ fn induct_using(
         let checkpoint = laws.len();
         if !equal(&left, &right, &mut laws) {
             laws.truncate(checkpoint);
-            let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel) else {
+            let Some(check) = (if offsets {
+                guarded::compare_results(&left, &right, &lemma.params, fields, fuel, true)
+            } else {
+                guarded::guarded(left, right, &lemma.params, fields, fuel)
+            }) else {
                 return Ok(false);
             };
             branches.push(check);

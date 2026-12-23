@@ -147,6 +147,18 @@ pub(in crate::proof::structural) fn seed(
     search(ir, target, spec, order, hints)
         .or_else(|| attempt(ir, target, spec, order, hints, true))
         .or_else(|| fold::search(ir, target, spec, order, hints))
+        .or_else(|| offset::derive(ir, target, spec))
+}
+
+pub(in crate::proof::structural) fn conditional(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    offset::derive(ir, target, spec)
+        .or_else(|| fold::search(ir, target, spec, order, hints))
 }
 
 fn attempt(

@@ -56,6 +56,21 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
     simp only [HaleIR.subst] at checked
     simp only [HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le] at checked
     exact checked").unwrap();
+    } else if !law.offsets.is_empty() {
+        use hale_types::proof::structural::Offset;
+        let rules = law.offsets.iter().map(|step| match *step {
+            Offset::Zero => "HaleIR.Structural.offset_zero".to_owned(),
+            Offset::Window { slot, lo, mask, hi } => {
+                let x = law.names[slot];
+                let width = mask.count_ones();
+                format!("HaleIR.Structural.mask_range x{x} {lo}#64 {mask}#64 {hi}#64 {width} (by decide)")
+            }
+        }).collect::<Vec<_>>().join(", ");
+        writeln!(
+            out,
+            "  have valid : {signal} = 1#64 := by\n    simp only [{rules}] <;> grind"
+        )
+        .unwrap();
     } else {
         writeln!(
             out,

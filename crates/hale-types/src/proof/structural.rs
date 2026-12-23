@@ -36,8 +36,28 @@ pub struct Guarded {
     pub names: Vec<usize>,
     pub indicator: Term,
     pub structure: Comparison,
+    /// Word tests discharged by the opt-in offset comparison.
+    pub offsets: Vec<Offset>,
     /// Original terms and the checked equations removing a shared mask.
     pub unmasked: Option<(Value, Value, Vec<BitLaw>)>,
+}
+
+/// An equation instantiated at a test in the original indicator.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum Offset {
+    /// Subtraction is zero exactly when the original operands are equal.
+    Zero,
+    /// A contiguous low mask on the difference from a literal base.
+    Window {
+        /// Input ordinal within the indicator.
+        slot: usize,
+        /// First included word.
+        lo: i64,
+        /// Low bits retained.
+        mask: i64,
+        /// Last included word.
+        hi: i64,
+    },
 }
 
 #[derive(Debug)]
@@ -98,6 +118,19 @@ pub enum Derivation {
 }
 
 impl Derivation {
+    /// Only opt-in direct inductions and their consumers use these rules.
+    pub fn uses_offsets(&self) -> bool {
+        let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());
+        match self {
+            Self::Direct(l) => uses(l),
+            Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Rewrite(steps) | Self::Closure { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_offsets())
+            }
+            _ => false,
+        }
+    }
+
     pub fn uses_bits(&self) -> bool {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {

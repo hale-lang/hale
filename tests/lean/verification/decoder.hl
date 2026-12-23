@@ -21,7 +21,9 @@ import "./deflate" as wire {
     clippedDelivery,
     delivery,
     windowed,
-    windowSpec
+    windowSpec,
+    at,
+    load
 };
 
 // The observable outcome of a decoded envelope. Match all terminal
@@ -41,6 +43,24 @@ fn frameSpec(xs: Octets, n: Int) -> Output {
     return limit(payloadSpec(fields(xs, 0, 0)), n);
 }
 
+// The decoder numbers distances from one. Index the newest byte
+// at offset zero instead, with a separate signed range check.
+// An absent byte and a distance outside the window both return 256.
+fn fromEnd(h: Octets, offset: Int) -> Int {
+    return match h.node {
+        Item::End -> 256,
+        Item::More(x, t) -> if offset == 0 { x & 255 } else { fromEnd(t, offset - 1) },
+    };
+}
+fn lookup(h: Octets, distance: Int) -> Int {
+    return fromEnd(h, distance - 1);
+}
+fn historySpec(h: Octets, distance: Int) -> Int {
+    return if distance < 1 { 256 } else {
+        if distance > 32768 { 256 } else { lookup(h, distance) }
+    };
+}
+
 group scalarFrames = { baseline };
 group parsers = { prefix };
 group scalar = { allBytes };
@@ -48,6 +68,9 @@ group clipped = { checkedPrefix };
 group boundedDelivery = { clippedDelivery };
 group expansions = { windowed };
 group streams = { inflate };
+
+group slots = { at };
+group windows = { load };
 
 claims {
     scalarFrame: require refines(all scalarFrames, frameSpec);
@@ -58,10 +81,18 @@ claims {
     failures: require refines(all boundedDelivery, delivery);
     expansion: require refines(all expansions, windowSpec);
     streamed: require refines(all streams, baseline);
+    indexing: require refines(all slots, lookup);
+    historyRead: require refines(all windows, historySpec);
 }
 
 fn main() {
     let tail = Octets { };
+    let history = put(19, put(37, tail));
+    std::test::assert(load(history, 1) == 19, "newest byte");
+    std::test::assert(load(history, 2) == 37, "next byte");
+    std::test::assert(load(history, 3) == 256, "short history");
+    std::test::assert(load(history, 0) == 256, "distance zero");
+    std::test::assert(load(history, 32769) == 256, "beyond the window");
     std::test::assert(status(frameSpec(put(120, put(1, tail)), 2)) == 1, "short trailer");
     std::test::assert(status(inflate(put(136, tail), 2)) == 2, "invalid window");
     std::test::assert(status(baseline(put(120, put(32, tail)), 2)) == 7, "preset");

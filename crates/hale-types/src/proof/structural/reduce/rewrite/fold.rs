@@ -26,6 +26,23 @@ fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> 
     })
 }
 
+// Rewrite only the result of a selected branch. Never use a test as
+// an extra hypothesis, and never substitute through the test itself.
+fn in_arms(
+    v: &mut Value,
+    hole: usize,
+    fuel: &mut usize,
+    rewrite: &mut impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
+) -> Checked<()> {
+    if let Branch(_, _, yes, no) = v {
+        in_arms(yes, hole, fuel, rewrite)?;
+        in_arms(no, hole, fuel, rewrite)?;
+    } else if let Some(value) = rewrite(v, hole, fuel)? {
+        *v = value;
+    }
+    Ok(())
+}
+
 pub(super) fn search(
     ir: &Program,
     target: usize,
@@ -36,9 +53,24 @@ pub(super) fn search(
     let family = inputs(ir, target)?;
     let mut fuel = 131072;
     let mut outer = normal(ir, target, spec, &mut fuel).ok()?;
-    let Apply(head, _) = outer.left else {
+    let branches = matches!(outer.left, Branch(..));
+    let mut heads = BTreeSet::new();
+    let mut pending = vec![&outer.left];
+    while let Some(v) = pending.pop() {
+        match v {
+            Apply(head, _) => {
+                heads.insert(*head);
+            }
+            Branch(_, _, yes, no) => {
+                pending.push(yes);
+                pending.push(no);
+            }
+            _ => {}
+        }
+    }
+    if heads.is_empty() {
         return None;
-    };
+    }
     let mut attempts = 0;
     for &(entry, reference) in hints {
         if entry == target || entry == reference {
@@ -57,7 +89,8 @@ pub(super) fn search(
         let candidate = normal(ir, entry, reference, &mut local);
         spend(&mut fuel, room - local).ok()?;
         let Ok(helper) = candidate else { continue };
-        if !matches!(&helper.left, Apply(f, _) if *f == head) || helper.left == helper.right {
+        if !matches!(&helper.left, Apply(f, _) if heads.contains(f)) || helper.left == helper.right
+        {
             continue;
         }
         attempts += 1;
@@ -65,7 +98,7 @@ pub(super) fn search(
             return None;
         }
         let mut applied = false;
-        let use_equation = |term: &Value, hole: usize, fuel: &mut usize| {
+        let mut use_equation = |term: &Value, hole: usize, fuel: &mut usize| {
             let Some((matched, args)) = site(&helper.left, term, a.inputs.len(), None, fuel)?
             else {
                 return Ok(None);
@@ -81,7 +114,17 @@ pub(super) fn search(
             applied = true;
             bind(&context, &slots, fuel).map(Some)
         };
-        if !induct_using(ir, family, &mut outer, &mut fuel, use_equation).ok()? || !applied {
+        let rewrite = |term: &Value, hole, fuel: &mut usize| {
+            if branches {
+                spend(fuel, size(term))?;
+                let mut result = term.clone();
+                in_arms(&mut result, hole, fuel, &mut use_equation)?;
+                Ok(Some(result))
+            } else {
+                use_equation(term, hole, fuel)
+            }
+        };
+        if !induct_using(ir, family, &mut outer, &mut fuel, branches, rewrite).ok()? || !applied {
             continue;
         }
         let mut deps = order.clone();
@@ -92,7 +135,16 @@ pub(super) fn search(
             continue;
         }
         let mut helper = helper;
-        if induct(ir, sub_family, &mut helper, &mut fuel).ok()? {
+        if induct_using(
+            ir,
+            sub_family,
+            &mut helper,
+            &mut fuel,
+            branches,
+            |_, _, _| Ok(None),
+        )
+        .ok()?
+        {
             *order = deps;
             return Some(Derivation::Fold {
                 family: sub_family,
