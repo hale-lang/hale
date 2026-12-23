@@ -48,49 +48,43 @@ Hale checks claims against one [application model](./docs/src/the-model.md), fro
 
 ### Can a retry publish two replies?
 
-A gateway sends request `7` twice. One worker handles that key and remembers whether it has replied.
-
-```hale
-locus Worker {
-    params { sent: Bool = false; }
-    bus { subscribe Requests as handle where key == 7; publish Replies; }
-    fn handle(msg: Message) {
-        if self.sent { return; }
-        Replies <- Message { id: 7 } or raise;
-        self.sent = true;
-    }
-}
-```
-
-The application declares what must hold across both message routes and the worker’s session.
-
-```hale
-claims {
-    routed: require no_silent_loss(topic Requests);
-    replies: require no_silent_loss(topic Replies);
-    once: require exactly_once(topic Requests, topic Replies, id, session);
-}
-```
-
-<details>
-<summary>Full runnable example · Save as <code>worker.hl</code></summary>
+The gateway sends request `7` twice. The worker should publish one reply. Save this expanded version of [Hale’s retry test](./tests/lean/verification/retry.hl) as `worker.hl`.
 
 ```hale
 type Message { id: Int = 0; }
 
-topic Requests { payload: Message; subject: "requests"; keyed_by id; on_unmatched: fail; }
-topic Replies { payload: Message; subject: "replies"; keyed_by id; on_unmatched: fail; }
+// Route by request ID. An unmatched key must fail explicitly.
+topic Requests {
+    payload: Message;
+    subject: "requests";
+    keyed_by id;
+    on_unmatched: fail;
+}
+
+topic Replies {
+    payload: Message;
+    subject: "replies";
+    keyed_by id;
+    on_unmatched: fail;
+}
 
 locus Gateway {
     bus { publish Requests; }
-    fn retry() { Requests <- Message { id: 7 } or raise; }
+    fn send() { Requests <- Message { id: 7 } or raise; }
 }
 
 locus Worker {
+    // One worker for key 7. A restart clears this flag.
     params { sent: Bool = false; }
-    bus { subscribe Requests as handle where key == 7; publish Replies; }
+
+    bus {
+        subscribe Requests as handle where key == 7;
+        publish Replies;
+    }
+
     fn handle(msg: Message) {
-        if self.sent { return; }
+        if self.sent { return; } // Ignore retries after a successful reply.
+
         Replies <- Message { id: 7 } or raise;
         self.sent = true;
     }
@@ -107,20 +101,23 @@ main locus Demo {
         worker: Worker = Worker { };
         gateway: Gateway = Gateway { };
     }
-    run() { self.gateway.retry(); self.gateway.retry(); }
+
+    run() {
+        self.gateway.send();
+        self.gateway.send(); // Retry the same request.
+    }
+
     claims {
         routed: require no_silent_loss(topic Requests);
         replies: require no_silent_loss(topic Replies);
+
+        // Check every delivery history within a single worker session.
         once: require exactly_once(topic Requests, topic Replies, id, session);
     }
 }
 
 fn main() { Demo { }; }
 ```
-
-This is [the retry test](./tests/lean/verification/retry.hl) with two additional routing claims.
-
-</details>
 
 ```sh
 hale run worker.hl       # prints 7 once
