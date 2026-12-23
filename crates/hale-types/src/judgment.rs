@@ -5302,7 +5302,8 @@ pub fn claim_law_diags_over(
     let evidence = crate::evidence::derive_certificate_evidence_over(
         bundle, &table, model, effects, summary,
     );
-    let (pre, judged) = crate::topology_projection::judge_all(
+    let (pre, judged) = crate::topology_projection::judge_with_search(
+        laws.derive_theorems,
         &table,
         model,
         &evidence,

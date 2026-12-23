@@ -8,6 +8,7 @@ pub mod diagnostic;
 mod execute;
 pub mod formula;
 pub mod index;
+pub mod proposition;
 mod history;
 pub(crate) mod lifecycle;
 pub mod method;
@@ -44,7 +45,7 @@ pub(crate) fn derive(
     // A syscall exclusion can be the only law attached to an entry.
     let needed = |rows: &[ClaimDecl]| {
         rows.iter().any(|c| match &c.form {
-            ClaimForm::Proof { .. } => true,
+            ClaimForm::Proof { proposition, .. } => proposition.is_none(),
             ClaimForm::ForbidReaches {
                 dst: ClaimSet::Effects { name, .. },
                 ..
@@ -439,7 +440,7 @@ impl Engine {
             Equivalent | Noninterference(_) | Refines(_) => Self::Product,
             Terminates | DeadlockFree => Self::Progress,
             Budget { .. } | StepBound(_) | Deadline(_) | ConstantTime(_) => Self::Timing,
-            Theorem(_) => Self::Value,
+            Theorem(_) | Index(_) | InvalidIndex(_) => Self::Value,
         }
     }
     pub fn name(self) -> &'static str {
@@ -549,6 +550,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
     Projection(Box<projection::Projection<'a>>),
@@ -626,10 +628,23 @@ pub fn evaluate<'a>(
     m: &'a ApplicationModel,
     q: &Goal,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
+    evaluate_with_search(false, table, m, q)
+}
+
+/// Search is an input to a judgment, never to executable lowering.
+pub fn evaluate_with_search<'a>(
+    search: bool, table: &ClaimIrTable, m: &'a ApplicationModel, q: &Goal,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
     let mut evidence = Vec::new();
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
         return Err(Invalid("wrong proof arity".into()));
+    }
+    if let InvalidIndex(reason) = &q.predicate {
+        return Err(Invalid(reason.clone()));
+    }
+    if let Index(s) = &q.predicate {
+        return proposition::evaluate(s, search).map(|proof| vec![Evidence::Index(proof)]);
     }
     let groups = q
         .groups
@@ -689,7 +704,7 @@ pub fn evaluate<'a>(
     }
     let xs = &groups[0];
     match &q.predicate {
-        ExactlyOnce(_) | SessionOnce(_) => unreachable!("handled before group selection"),
+        ExactlyOnce(_) | SessionOnce(_) | InvalidIndex(_) | Index(_) => unreachable!("handled before group selection"),
         IllFormed(why) => return Err(Invalid(why.clone())),
         State(spec) | Preserves(spec) => {
             for x in xs {
@@ -1060,6 +1075,10 @@ fn function<'a>(property: &Predicate, name: &str, b: &'a Body) -> Result<Evidenc
 }
 
 pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+    judge_with_search(false, table, m, bases)
+}
+
+pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
     table
         .rows
         .iter()
@@ -1067,7 +1086,7 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
             let ClaimIr::Proof(q) = &row.law else {
                 return None;
             };
-            let (verdict, diags) = match evaluate(table, m, q) {
+            let (verdict, diags) = match evaluate_with_search(search, table, m, q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
                     let report = e.diagnostic(row.ordinal, q);
@@ -1077,10 +1096,12 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
                         Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();
-                    let mut d = Diag::ty(
-                        span_of(&table.provenance, bases, row.provenance),
-                        format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
-                    );
+                    let span = span_of(&table.provenance, bases, row.provenance);
+                    let mut d = if report.kind == "unchecked" {
+                        Diag::warn(span, format!("claim `{}` unchecked. {}", row.name, report.detail))
+                    } else {
+                        Diag::ty(span, format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()))
+                    };
                     if v == Verdict::Uncertified { d.proof = Some(Box::new(report)); }
                     (v, vec![d])
                 }

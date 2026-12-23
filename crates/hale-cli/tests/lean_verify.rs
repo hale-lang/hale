@@ -19,6 +19,9 @@ mod inferred;
 #[path = "lean_verify/indices.rs"]
 mod indices;
 
+#[path = "lean_verify/propositions.rs"]
+mod propositions;
+
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 
