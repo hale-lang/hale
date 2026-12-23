@@ -1,0 +1,35 @@
+// Two independent settings decide which rows appear in a report.
+type Log { row: Row = Row::End; }
+type Row = enum { End, Entry(Int, Log) };
+fn filter(xs: Log, n: Int) -> Log {
+    return match xs.row {
+        Row::End -> Log { row: Row::End },
+        Row::Entry(x, t) -> if x == n { filter(t, n) }
+        else { Log { row: Row::Entry(x, filter(t, n)) } },
+    };
+}
+fn policy(xs: Log, mode: Int) -> Log {
+    return if (mode & 5) == 0 { filter(xs, 12) }
+    else { if (mode & 5) == 1 { Log { row: Row::End } }
+        else { if (mode & 5) == 4 { xs } else { filter(xs, 37) } } };
+}
+fn show(xs: Log, mode: Int) -> Log {
+    return if ((mode >> 2) & 1) == 0 {
+        if (mode & 1) == 0 { filter(xs, 12) } else { Log { row: Row::End } }
+    } else { if (mode & 1) == 0 { xs } else { filter(xs, 37) } };
+}
+group displays = { show };
+claims { policyCheck: require refines(all displays, policy); }
+fn rowTotal(xs: Log) -> Int {
+    return match xs.row {
+        Row::End -> 0,
+        Row::Entry(x, t) -> x + rowTotal(t),
+    };
+}
+fn main() {
+    let xs = Log { row: Row::Entry(12, Log { row: Row::Entry(37, Log { }) }) };
+    std::test::assert(rowTotal(show(xs, 0)) == 37, "hide first type");
+    std::test::assert(rowTotal(show(xs, 1)) == 0, "hide all");
+    std::test::assert(rowTotal(show(xs, 6)) == 49, "unrelated bit");
+    std::test::assert(rowTotal(show(xs, -1)) == 12, "hide second type");
+}

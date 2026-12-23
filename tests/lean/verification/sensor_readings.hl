@@ -1,0 +1,70 @@
+// Record quantized sensor readings up to the first missing or saturated
+// pulse. A failure code is observable even at capacity zero.
+type Events { event: Signal = Signal::Quiet; }
+type Signal = enum { Quiet, Pulse(Int, Events) };
+type Track { entry: Point = Point::End; }
+type Point = enum { End, Sample(Track, Int), Missing, Saturated, Full };
+
+fn bucket(x: Int, bias: Int) -> Int {
+    return if x == bias { 4097 } else { 127 & (x - bias) };
+}
+
+fn collect(t: Events, bias: Int) -> Track {
+    return match t.event {
+        Signal::Quiet -> Track { entry: Point::End },
+        Signal::Pulse(x, tail) -> if 4097 != bucket(x, bias) {
+            if x == 0 { Track { entry: Point::Saturated } }
+            else { Track { entry: Point::Sample(collect(tail, bias), bucket(x, bias)) } }
+        } else { Track { entry: Point::Missing } },
+    };
+}
+
+fn cap(s: Track, n: Int) -> Track {
+    return match s.entry {
+        Point::End -> Track { entry: Point::End },
+        Point::Missing -> Track { entry: Point::Missing },
+        Point::Saturated -> Track { entry: Point::Saturated },
+        Point::Full -> Track { entry: Point::Full },
+        Point::Sample(r, v) -> if n == 0 { Track { entry: Point::Full } }
+        else { Track { entry: Point::Sample(cap(r, n - 1), v) } },
+    };
+}
+
+fn observed(t: Events, bias: Int, n: Int) -> Track {
+    return cap(collect(t, bias), n);
+}
+
+fn capture(t: Events, bias: Int, n: Int) -> Track {
+    return match t.event {
+        Signal::Quiet -> Track { entry: Point::End },
+        Signal::Pulse(x, tail) -> if 4097 != bucket(x, bias) {
+            if x == 0 { Track { entry: Point::Saturated } }
+            else { if n == 0 { Track { entry: Point::Full } }
+                else { Track { entry: Point::Sample(capture(tail, bias, n - 1), bucket(x, bias)) } }
+            }
+        } else { Track { entry: Point::Missing } },
+    };
+}
+
+group instruments = { capture };
+claims { readings: require refines(all instruments, observed); }
+
+fn head(s: Track) -> Int {
+    return match s.entry {
+        Point::End -> -1,
+        Point::Missing -> -2,
+        Point::Saturated -> -3,
+        Point::Full -> -4,
+        Point::Sample(rest, x) -> x,
+    };
+}
+fn main() {
+    let end = Events { };
+    let missing = Events { event: Signal::Pulse(18, end) };
+    let full = Events { event: Signal::Pulse(0, end) };
+    let data = Events { event: Signal::Pulse(-3, missing) };
+    std::test::assert(head(capture(data, 18, 1)) == 107, "negative reading");
+    std::test::assert(head(capture(data, 18, 0)) == -4, "no space");
+    std::test::assert(head(capture(missing, 18, 1)) == -2, "missing signal");
+    std::test::assert(head(capture(full, 18, 0)) == -3, "saturated signal");
+}

@@ -1,0 +1,56 @@
+// Issue two visitor tickets and recover the original line. The scanner
+// checks the booking number but ignores the gate on each ticket.
+type Line { item: Ticket = Ticket::Empty; }
+type Ticket = enum { Empty, Visit(Int, Line, Int) };
+type Scan { item: Status = Status::Denied; }
+type Status = enum { Denied, Admitted(Line) };
+
+fn printSeat(id: Int, prior: Line, gate: Int) -> Line {
+    return Line { item: Ticket::Visit(id, prior, gate) };
+}
+
+fn issue(prior: Line, id: Int, gate: Int) -> Line {
+    return printSeat(id, printSeat(id, prior, gate), gate);
+}
+
+fn scan(line: Line, n: Int, booking: Int) -> Scan {
+    return match line.item {
+        Ticket::Empty -> if n == 0 { Scan { item: Status::Admitted(line) } }
+        else { Scan { item: Status::Denied } },
+        Ticket::Visit(id, t, g) -> if n == 0 { Scan { item: Status::Admitted(line) } }
+        else { if id == booking { scan(t, n - 1, booking) }
+            else { Scan { item: Status::Denied } }
+        },
+    };
+}
+
+fn checked(prior: Line, id: Int, gate: Int) -> Scan {
+    return scan(issue(prior, id ^ 31, gate), 2, id ^ 31);
+}
+
+fn original(prior: Line, id: Int, gate: Int) -> Scan {
+    return Scan { item: Status::Admitted(prior) };
+}
+
+group readers = { checked };
+claims { admitted: require refines(all readers, original); }
+
+fn gateOf(t: Line) -> Int {
+    return match t.item {
+        Ticket::Empty -> -1,
+        Ticket::Visit(id, rest, gate) -> gate,
+    };
+}
+fn first(s: Scan) -> Int {
+    return match s.item {
+        Status::Denied -> -2,
+        Status::Admitted(rest) -> gateOf(rest),
+    };
+}
+
+fn main() {
+    let prior = printSeat(60, Line { }, 98);
+    std::test::assert(first(checked(prior, 41, 9)) == 98, "original line");
+    std::test::assert(first(scan(prior, 1, 61)) == -2, "booking mismatch");
+    std::test::assert(gateOf(issue(prior, 41, 9)) == 9, "gate");
+}

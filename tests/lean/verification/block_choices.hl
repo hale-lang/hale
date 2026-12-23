@@ -1,0 +1,83 @@
+import "./deflate" as wire {
+    Tape,
+    Bit,
+    Plan,
+    Action,
+    parse,
+    bit,
+    header,
+    one,
+    paddingEnd,
+    endBody,
+    storedBlock,
+    offset,
+    status,
+    fused,
+    seven,
+    bits,
+    put,
+    Octets
+};
+
+// The low three bits of code are the header, least significant bit
+// first. The rest of the tape need not start on an octet boundary.
+fn reader(t: Tape, code: Int) -> Plan {
+    return one(bit(code, bit(code >> 1, bit(code >> 2, t))));
+}
+// Classify the two type bits together, independently of the order in
+// which the dispatcher branches. Compare the parser, initial arguments,
+// unread tape and final flag. The selected parser is shared.
+fn route(t: Tape, code: Int) -> Plan {
+    return if (code & 6) == 0 { endBody(storedBlock(t, offset(t), 0, 0, 1, 0), code & 1) }
+    else { if (code & 6) == 2 { parse(t, 1, 0, 0, 0, 1, 1, code & 1) }
+        else { if (code & 6) == 4 { endBody(header(t, 3, 0, 8, 30), code & 1) }
+            else { Plan { node: Action::Header } } } };
+}
+// A complete block header is three bits. Keep at most two bits
+// from an arbitrary tape and check the decoder's short-input result.
+fn first(t: Tape) -> Tape {
+    return match t.node {
+        Bit::End -> t,
+        Bit::Next(x, rest) -> bit(x, Tape { node: Bit::End }),
+    };
+}
+fn fragment(t: Tape) -> Tape {
+    return match t.node {
+        Bit::End -> t,
+        Bit::Next(x, rest) -> bit(x, first(rest)),
+    };
+}
+fn shortRead(t: Tape) -> Plan { return one(fragment(t)); }
+fn missing(t: Tape) -> Plan { return Plan { node: Action::Short }; }
+
+// The decoder counts down from seven. Count the actual unused bits
+// independently, rejecting the eighth, regardless of their values.
+fn finalPadding(t: Tape) -> Plan { return paddingEnd(t, 7); }
+fn count(t: Tape, seen: Int) -> Plan {
+    return match t.node {
+        Bit::End -> Plan { node: Action::End },
+        Bit::Next(x, rest) -> if seen >= 7 { Plan { node: Action::Trailing } }
+        else { count(rest, seen + 1) },
+    };
+}
+fn atMostSeven(t: Tape) -> Plan { return count(t, 0); }
+
+group dispatchers = { reader };
+group fragments = { shortRead };
+group endings = { finalPadding };
+claims {
+    dispatch: require refines(all dispatchers, route);
+    truncated: require refines(all fragments, missing);
+    ending: require refines(all endings, atMostSeven);
+}
+fn main() {
+    let end = Tape { };
+    let body = bits(put(0, put(0, put(255, put(255, Octets { })))));
+    std::test::assert(status(fused(reader(body, 1), 0)) == 0, "empty stored");
+    std::test::assert(status(fused(reader(seven(0, end), 3), 0)) == 0, "fixed end");
+    std::test::assert(status(fused(reader(end, 5), 0)) == 1, "short dynamic header");
+    std::test::assert(status(fused(reader(end, -1), 0)) == 2, "reserved type");
+    std::test::assert(status(fused(shortRead(body), 0)) == 1, "short type");
+    std::test::assert(status(fused(finalPadding(seven(50, end)), 0)) == 0, "seven bits");
+    std::test::assert(status(fused(finalPadding(bit(1, seven(50, end))), 0)) == 8, "eighth bit");
+}

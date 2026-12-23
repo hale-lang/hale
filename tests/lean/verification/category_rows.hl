@@ -1,0 +1,37 @@
+// Select a row when its three-bit category matches the caller's.
+// Both the row ID and the category can be arbitrary machine words.
+type Rows { node: Row = Row::End; }
+type Row = enum { End, Next(Int, Rows) };
+
+fn filtered(xs: Rows, category: Int) -> Rows {
+    return match xs.node {
+        Row::End -> Rows { node: Row::End },
+        Row::Next(id, rest) -> if ((id >> 3) & 1) + ((id >> 4) & 1) * 2
+            + ((id >> 5) & 1) * 4 == (category & 7)
+        {
+            Rows { node: Row::Next(id, filtered(rest, category)) }
+        } else { filtered(rest, category) },
+    };
+}
+fn matches(xs: Rows, category: Int) -> Rows {
+    return match xs.node {
+        Row::End -> Rows { node: Row::End },
+        Row::Next(id, rest) -> if ((id & 56) >> 3) == (category & 7) {
+            Rows { node: Row::Next(id, matches(rest, category)) }
+        } else { matches(rest, category) },
+    };
+}
+group filters = { filtered };
+claims { selected: require refines(all filters, matches); }
+fn first(xs: Rows) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Next(id, rest) -> id,
+    };
+}
+fn main() {
+    let xs = Rows { node: Row::Next(8, Rows { node: Row::Next(-1, Rows { }) }) };
+    std::test::assert(first(filtered(xs, 1)) == 8, "first");
+    std::test::assert(first(filtered(xs, 7)) == -1, "last");
+    std::test::assert(first(filtered(xs, 3)) == 0, "absent");
+}

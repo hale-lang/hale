@@ -33,7 +33,8 @@ use hale_model::{
 };
 use hale_syntax::{
     ast::{
-        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusMember, PrimType, Program, Stmt,
+        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusDecl, LocusMember, PrimType, Program,
+        Stmt,
         TopDecl, TypeExpr,
     },
     Diag,
@@ -190,19 +191,11 @@ pub(crate) fn derive(
                 facts
                     .states
                     .insert(l.name.name.clone(), sites.project(l, &mut evaluator, Some(typed)));
-                let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
                         continue;
                     };
                     for p in &block.params {
-                        let size = match &p.ty {
-                            Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
-                            Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
-                            Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
-                            _ => None,
-                        };
-                        layout.push((p.name.name.clone(), size));
                         let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
                             continue;
                         };
@@ -218,12 +211,7 @@ pub(crate) fn derive(
                             .insert((l.name.name.clone(), p.name.name.clone()), width);
                     }
                 }
-                let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-                let order = crate::locus_layout::physical_order(l, &names);
-                facts.layouts.insert(
-                    l.name.name.clone(),
-                    order.into_iter().map(|i| layout[i].clone()).collect(),
-                );
+                facts.layouts.insert(l.name.name.clone(), layout(l));
             }
             _ => {}
         }
@@ -236,6 +224,29 @@ pub(crate) fn derive(
         facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
+}
+
+/// A locus's params in physical order, each with its size in bytes
+/// where it is a scalar.
+pub(crate) fn layout(l: &LocusDecl) -> Vec<(String, Option<u32>)> {
+    let mut layout = vec![];
+    for member in &l.members {
+        let LocusMember::Params(block) = member else {
+            continue;
+        };
+        for p in &block.params {
+            let size = match &p.ty {
+                Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
+                Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
+                Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
+                _ => None,
+            };
+            layout.push((p.name.name.clone(), size));
+        }
+    }
+    let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let order = crate::locus_layout::physical_order(l, &names);
+    order.into_iter().map(|i| layout[i].clone()).collect()
 }
 
 /// Match the private source load to the linked field operation even
@@ -312,8 +323,15 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    if !state.composed {
-                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    // A child's methods change the parent's state too, so
+                    // a linked proof of the parent needs their bodies.
+                    for (_, child) in &state.children {
+                        if let Some(Ok(inner)) = model.analyses.proof_bodies.states.get(child) {
+                            roots.extend(
+                                inner.updates.iter().map(|w| format!("{child}.{}", w.method)),
+                            );
+                        }
                     }
                 }
             }
@@ -331,6 +349,25 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
         {
             roots.insert(f.name.clone());
         }
+    }
+    // A method with a model step is held to it on its linked body,
+    // whether or not a claim names its locus.
+    let facts = &model.analyses.proof_bodies;
+    let stepped = facts
+        .methods
+        .iter()
+        .filter(|(_, step)| step.is_ok())
+        .map(|(id, _)| id)
+        .chain(
+            // A caller the model composes a step for is held to it too.
+            facts
+                .adapters
+                .iter()
+                .filter(|(_, step)| step.is_ok())
+                .map(|(id, _)| id),
+        );
+    for id in stepped {
+        roots.insert(model.entities.functions[id.index()].name.replace("::", "."));
     }
     roots.extend(inline_callers(model, &roots));
     roots.into_iter().collect()
@@ -699,6 +736,31 @@ pub fn evaluate<'a>(
 pub fn evaluate_with_search<'a>(
     search: bool, table: &ClaimIrTable, m: &'a ApplicationModel, q: &Goal,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
+    Evaluation::new(search, table, m).evaluate(q)
+}
+
+/// A judgment or replay owns one immutable law selection. The structural
+/// worklist is lazy, so even an opted-in check pays for it only after
+/// direct and independent rewriting have left an open equation.
+pub struct Evaluation<'a, 't> {
+    search: bool,
+    table: &'t ClaimIrTable,
+    model: &'a ApplicationModel,
+    reuse: structural::Reuse<'a>,
+}
+
+impl<'a, 't> Evaluation<'a, 't> {
+    pub fn new(search: bool, table: &'t ClaimIrTable, model: &'a ApplicationModel) -> Self {
+        Self { search, table, model, reuse: structural::Reuse::default() }
+    }
+
+    pub fn evaluate(&self, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+        evaluate_row(self, q)
+    }
+}
+
+fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let (search, table, m) = (batch.search, batch.table, batch.model);
     let mut evidence = Vec::new();
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
@@ -800,7 +862,7 @@ pub fn evaluate_with_search<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
-            if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
+            if let Some(result) = structural::try_refinement(batch, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
             }
             let facts = &m.analyses.proof_bodies;
@@ -1160,6 +1222,7 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
 }
 
 pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+    let batch = Evaluation::new(search, table, m);
     table
         .rows
         .iter()
@@ -1167,7 +1230,7 @@ pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &Applicat
             let ClaimIr::Proof(q) = &row.law else {
                 return None;
             };
-            let (verdict, diags) = match evaluate_with_search(search, table, m, q) {
+            let (verdict, diags) = match batch.evaluate(q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
                     let report = e.diagnostic(row.ordinal, q);

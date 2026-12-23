@@ -1,0 +1,107 @@
+// Two packet formats keep the number of useful readings in each
+// packet. A short final packet therefore needs no sentinel value.
+type Feed { node: Reading = Reading::End; }
+type Reading = enum { End, Next(Int, Feed) };
+type Log { node: Packet = Packet::End; }
+type Packet = enum { End, Write(Int, Int, Log) };
+fn put(n: Int, p: Int, t: Log) -> Log { return Log { node: Packet::Write(n, p, t) }; }
+fn place(x: Int, n: Int) -> Int {
+    return if n == 0 { x & 31 }
+    else { if n == 1 { (x & 31) << 5 }
+        else { if n == 2 { (x & 31) << 10 }
+            else { if n == 3 { (x & 31) << 15 }
+                else { if n == 4 { (x & 31) << 20 }
+                    else { if n == 5 { (x & 31) << 25 }
+                        else { (x & 31) << 30 } } } } } };
+}
+fn pack(xs: Feed, width: Int, n: Int, p: Int) -> Log {
+    return match xs.node {
+        Reading::End -> if n == 0 {
+            Log { node: Packet::End }
+        } else {
+            put(n, p, Log { node: Packet::End })
+        },
+        Reading::Next(x, rest) -> if n + 1 == width {
+            put(width, p | place(x, n), pack(rest, width, 0, 0))
+        } else { pack(rest, width, n + 1, p | place(x, n)) },
+    };
+}
+fn add(x: Int, t: Feed) -> Feed { return Feed { node: Reading::Next(x & 31, t) }; }
+fn unpack(n: Int, p: Int, t: Feed) -> Feed {
+    return if n == 1 { add(p, t) }
+    else { if n == 2 { add(p, add(p >> 5, t)) }
+        else { if n == 3 { add(p, add(p >> 5, add(p >> 10, t))) }
+            else { if n == 4 { add(p, add(p >> 5, add(p >> 10, add(p >> 15, t)))) }
+                else {
+                    if n == 5 { add(p, add(p >> 5, add(p >> 10, add(p >> 15, add(p >> 20, t))))) }
+                    else {
+                        if n == 6 {
+                            add(
+                                p,
+                                add(
+                                    p >> 5,
+                                    add(p >> 10, add(p >> 15, add(p >> 20, add(p >> 25, t)))),
+                                ),
+                            )
+                        }
+                        else {
+                            add(
+                                p,
+                                add(
+                                    p >> 5,
+                                    add(
+                                        p >> 10,
+                                        add(p >> 15, add(p >> 20, add(p >> 25, add(p >> 30, t)))),
+                                    ),
+                                ),
+                            )
+                        } } } } } };
+}
+fn readLog(xs: Log) -> Feed {
+    return match xs.node {
+        Packet::End -> Feed { node: Reading::End },
+        Packet::Write(n, p, rest) -> unpack(n, p, readLog(rest)),
+    };
+}
+fn small(xs: Feed) -> Feed { return readLog(pack(xs, 3, 0, 0)); }
+fn large(xs: Feed) -> Feed { return readLog(pack(xs, 7, 0, 0)); }
+fn readings(xs: Feed) -> Feed {
+    return match xs.node {
+        Reading::End -> Feed { node: Reading::End },
+        Reading::Next(x, t) -> add(x, readings(t)),
+    };
+}
+fn join(first: Feed, second: Feed) -> Feed {
+    return match first.node {
+        Reading::End -> second,
+        Reading::Next(x, t) -> Feed { node: Reading::Next(x, join(t, second)) },
+    };
+}
+
+fn afterSmall(xs: Feed, oldLog: Feed) -> Feed { return join(oldLog, small(xs)); }
+fn afterLarge(xs: Feed, oldLog: Feed) -> Feed { return join(oldLog, large(xs)); }
+group history = { afterSmall };
+group compact = { small };
+group wide = { large };
+claims {
+    retain: require refines(all history, afterLarge);
+    agreement: require refines(all compact, large);
+    compact_readings: require refines(all compact, readings);
+    wide_readings: require refines(all wide, readings);
+}
+
+fn digits(xs: Feed) -> Int {
+    return match xs.node {
+        Reading::End -> 0,
+        Reading::Next(x, t) -> x + 100 * digits(t),
+    };
+}
+
+fn main() {
+    let xs = add(9, add(11, add(7, add(13, Feed { node: Reading::End }))));
+    let previous = add(8, Feed { node: Reading::End });
+    let historyA = afterSmall(xs, previous);
+    let historyB = afterLarge(xs, previous);
+    std::test::assert(digits(historyA) == 1307110908, "three readings per packet");
+    std::test::assert(digits(historyB) == 1307110908, "seven readings per packet");
+}
