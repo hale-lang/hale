@@ -342,7 +342,10 @@ main locus Org {
   construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included, and with the `send`
-  of the adapter the main locus binds its subject to). A publish inside a
+  of the adapter the main locus binds its subject to). The walk compares
+  wire patterns. For example, publishing a topic named `Tide` on
+  `buoy.north` reaches a `buoy.**` subscription. A literal subscription
+  to `"Tide"` alone does not receive that publication. A publish inside a
   stdlib body composes the same way, with the program's subscribers and
   with every stdlib subscriber the program instantiates (2026-10-19:
   `Logger.info` → `log.**` → `StdoutSink::on_event` → `println` is a
@@ -583,7 +586,9 @@ The remaining verbs (#382 phases 2–5):
   reported (the grant list is the review surface, so the full diff
   matters). `publish T` and `subscribe T` admit the same bus edge —
   the verb names which end's declaration is the reviewable line.
-  Call edges are never grantable: a direct call across the boundary
+  A grant requires the sender's declared topic identity. A literal
+  publication has no grant even when its address equals the topic's
+  name or wire. Call edges are never grantable: a direct call across the boundary
   is always an un-granted edge. Transitive paths through third
   parties are `forbid reaches` territory; a subscriber outside B
   (the `log.**` sink shape) is not an A→B edge and needs no grant.
@@ -597,7 +602,9 @@ The remaining verbs (#382 phases 2–5):
   or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
   recursion the walk meets on the way, the api runtime's
   `Router::handle` among them, decides nothing by itself (GH #2264).
-  The witness carries the count and a representative chain. Built-ins
+  The walk counts each matching subscription, including multiple
+  registrations of one handler. The witness carries the count and a
+  representative chain. Built-ins
   keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
@@ -1343,7 +1350,7 @@ not resolve, a duplicate or vacuous group, a set difference over a
 refused base or exclusion) retains the refusal as its row evidence —
 the group, its selection status and the operand's location — so
 admission never meets a bare `invalid`. The evidence engine's
-`ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
+`ANALYSIS_SEMANTICS_VERSION` is 10. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic
 implicit-phase certificates and report-less subjects judging
@@ -1357,7 +1364,10 @@ fans to every conformer, so a constructor override can no longer
 hide a carrier; v8 is GH #540, where that fan-out narrows to the impls the
 program stores into the slot (see *Interface dispatch fans out* in
 the claims chapter) and stays at every conformer when a write is
-one the pre-pass cannot name. Evidence produced under an earlier version cannot
+one the pre-pass cannot name. Version 9 adds instance-domain separation
+(GH #1327). Version 10 matches bus deliveries by wire, checks grants by
+declared topic and separates literal routes from named endpoints
+(GH #2555). Evidence produced under an earlier version cannot
 share an `inputs_digest` with this one. Both digests are RECOMPUTED at
 admission: `law_digest` is the canonical-JSON fingerprint over
 the law rows (serde-canonical rendering, fnv1a64 — a row edit
@@ -4527,7 +4537,8 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256); for a computed publish inside a stdlib body, bounded by its locus's declared patterns, a `bus` hop from the entering function to every subscription a pattern overlaps and every adapter bound to a subject a pattern admits |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
 | `groupDefs` | `⟨group, base, exFns, exLoci⟩` | F.69 set algebra: each group declared `base except { … }`, with its `group_exclusions` rows expanded as members are; the package proves `groups_defined : groupDefsOk model = true` — every such group's `fns` and `loci` are its base's less the exclusions — so the difference is the kernel's to re-check, not the compiler's to assert |
-| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
+| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | Named `declares_publish` rows and named `subscribes` rows through the handler's locus (`member_of`). |
+| `literalPublishers` / `literalSubscribers` | `⟨topic, locus⟩` | Route membership of literal ends whose wire has a declared topic. These contribute to `routesOf` alone. A literal address supplies no named endpoint, seed coverage or topic count. |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
@@ -4812,7 +4823,8 @@ projection table above describes them, and `derivationOk` compares:
   statement of `subjects_can_overlap`: two `**` patterns when one root
   is a prefix of the other, a `**` pattern and a literal when the
   literal lies under it, two literals when equal — carrying
-  `topicOf`, the named topic or the first declared on the wire; a hop
+  the sender's optional declared topic, with `none` for a literal.
+  The derivation also includes a hop
   from each send and each absorbed send to the `send` of each binding
   that **takes** it, `Binding.takes` as `BoundSend::takes` reads it;
   and, for a computed publish, a hop to every subscription a pattern
@@ -4820,9 +4832,12 @@ projection table above describes them, and `derivationOk` compares:
   put in the compiler's order (`canonEdges`: the call sites and the
   carried calls are stated sorted and merged in linear time, the bus
   hops sorted) and compared with `full.edges` for equality.
-- `fnPublishes`, `subscribersAt`, `locusSubjects`: as sets, each side
+- `fnPublishes`, `subscribersAt`, `literalSubscribers`, `locusSubjects` as sets, each side
   sorted (`setEq`, a fuelled merge sort the kernel can unfold;
   `List.mergeSort` is well-founded and `decide` cannot).
+  Route accounting uses `topicOf` for a send site or literal subscriber,
+  falling back to the first topic declared on an equal wire. The
+  publisher declaration tables remain compiler inputs to the model.
 - `routes`: row for row, one per topic in topic order, the shedding
   subscribers and discarding sends canonical.
 
@@ -4875,9 +4890,11 @@ handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
-derivation. A sample of ten cells runs in CI's `lean` job; the full
-matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
-workflow. A violated claim has no refutation certificate yet: the
+derivation. CI checks ten generated graphs with named endpoints
+and two more with literal or wildcard receivers. In the latter graphs
+the oracle retains the delivery path and expects zero named subscribers
+for the selected topic. The nightly `lean-corpus` workflow checks all
+98 graphs with `HALE_MATRIX=full`. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
 
 ### The semantics
@@ -4955,7 +4972,7 @@ them, and the theorem says so.
 the lower rows' derivation (`derivationOk`, which the package proves),
 `(forbidReaches s d v avoid during).holds m` gives that in every
 reachable configuration, no running frame of a function of `d` lies
-in scope of a root of `s`. In package schema 14, `InScope` requires an
+in scope of a root of `s`. Since package schema 14, `InScope` requires an
 unmasked root and either that very function or a chain from it.
 `inScope_reach` maps the former to `Reach.refl` and the latter through
 `carries_reach`. Regenerate earlier packages to get this statement.
@@ -4998,6 +5015,16 @@ destination, `effects_full` and `effects_runs` in
 `lean/Verification/Effects.lean` cover a non-avoided root at zero distance
 and every running frame carrying a selected positive path from a root.
 The frame's function carries none of the selected atoms.
+
+In schema 15, for either destination, `c_<ordinal>_visible` states the exclusion for
+a running frame or a sender still in the queue. The public
+`c_<ordinal>_runs` theorem specializes it to the running frames, so
+replaying this root checks the queue argument too. The induction in
+`Execution.visible_of_running` uses the frame at publication. The
+sender can finish while the message remains pending. This lift applies
+only to a property of the frame itself. It gives no guarantee about
+the current receiver state, delivery time or acknowledgement.
+
 `sliceOk` costs the kernel the
 stated edges times the roots and closure; `--lean-runs-budget <n>`
 (default 1,000,000) leaves a theorem over it unread and the manifest's
@@ -5381,6 +5408,14 @@ fixture across a list of target CPUs.
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
+* For the value of a private Wasm word function without a scratch
+  region, `WasmBranch.lean` also interprets empty blocks, `br` and
+  `br_if`. Branch depths count active blocks in the current function.
+  Each arm runs to completion with its own locals, operands and caller
+  frames. The shared word comparison selects the returned value.
+  Each path allows up to 512 instructions and six conditional branches.
+  Both arms must check. A value derived this way supplies no fixed
+  instruction trace for constant-time, step or deadline proofs.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -5388,8 +5423,9 @@ fixture across a list of target CPUs.
   `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
   effects(syscall))` binding checks host freedom directly. A function
   returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
+  `terminates` and `deadlock_free` use totality of the decoded word
+  expression. This includes private Wasm entries where both arms of a
+  structured branch have a checked result.
 * A linked `noninterference` law produces a theorem comparing the results
   of the linked function when only the named argument varies. An `equivalent`
   law requires two eligible functions in the same linked file. Both symbols
