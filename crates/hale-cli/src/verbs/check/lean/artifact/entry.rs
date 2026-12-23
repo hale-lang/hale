@@ -22,6 +22,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_scratch;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -292,12 +293,6 @@ fn select(
                         Property::Pair(*g)
                     }
                     Predicate::Refines(ref spec) => {
-                        // The obligation is the same on every target. Wasm32
-                        // keeps the model theorem until its own tests hold
-                        // the binding there.
-                        if target.arch == TargetArch::Wasm32 {
-                            continue;
-                        }
                         // The same rule the model's theorem was built under:
                         // one free function with that canonical identity.
                         let mut ids = model
@@ -648,7 +643,10 @@ pub(super) fn emit(
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
-        let definitions = if wasm {
+        let definitions = if wasm && b.scratch && b.term.as_ref().is_ok_and(wasm_scratch::supported) {
+            let name = lean_list(entry.name.as_bytes());
+            wasm_scratch::emit(&mut text, &mut info, f, &name, arity, CREATE, RELEASE)
+        } else if wasm {
             let name = lean_list(entry.name.as_bytes());
             let code = if b.scratch {
                 format!(
