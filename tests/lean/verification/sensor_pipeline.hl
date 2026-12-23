@@ -1,0 +1,98 @@
+// Two sensor quantizers share a canonical 5-bit reading without an
+// explicit coarse-to-fine lemma; outer claims combine constructor,
+// binary-word and function congruence with right-hand peeling.
+type Stream { node: Sample = Sample::End; }
+type Sample = enum { End, Point(Int, Stream) };
+
+fn point(x: Int, rest: Stream) -> Stream {
+    return Stream { node: Sample::Point(x, rest) };
+}
+
+fn coarse(xs: Stream) -> Stream {
+    return match xs.node {
+        Sample::End -> Stream { node: Sample::End },
+        Sample::Point(x, t) -> point((x & 248) >> 3, coarse(t)),
+    };
+}
+
+fn fine(xs: Stream) -> Stream {
+    return match xs.node {
+        Sample::End -> Stream { node: Sample::End },
+        Sample::Point(x, t) -> point((x >> 3) & 31, fine(t)),
+    };
+}
+
+fn canonical(xs: Stream) -> Stream {
+    return match xs.node {
+        Sample::End -> Stream { node: Sample::End },
+        Sample::Point(x, t) -> point(((x & 255) >> 3) & 31, canonical(t)),
+    };
+}
+
+fn merge(prior: Stream, xs: Stream) -> Stream {
+    return match prior.node {
+        Sample::End -> xs,
+        Sample::Point(x, t) -> point(x, merge(t, xs)),
+    };
+}
+
+fn prependFine(prior: Stream, xs: Stream) -> Stream {
+    return match prior.node {
+        Sample::End -> fine(xs),
+        Sample::Point(x, t) -> point(x, prependFine(t, xs)),
+    };
+}
+
+fn attachFine(prior: Stream, xs: Stream) -> Stream {
+    return merge(prior, fine(xs));
+}
+
+fn attachCoarse(prior: Stream, xs: Stream) -> Stream {
+    return merge(prior, coarse(xs));
+}
+
+fn boxCoarse(xs: Stream, tag: Int) -> Stream {
+    return Stream { node: Sample::Point(tag & 255, coarse(xs)) };
+}
+
+fn boxFine(xs: Stream, tag: Int) -> Stream {
+    return Stream { node: Sample::Point(tag & 255, fine(xs)) };
+}
+
+fn checksum(xs: Stream) -> Int {
+    return match xs.node {
+        Sample::End -> 0,
+        Sample::Point(x, t) -> x + 32 * checksum(t),
+    };
+}
+
+fn scaledCoarse(prior: Stream, xs: Stream, weight: Int) -> Int {
+    return (weight & 15) + checksum(merge(prior, coarse(xs)));
+}
+
+fn scaledSummary(prior: Stream, xs: Stream, weight: Int) -> Int {
+    return (weight & 15) + checksum(prependFine(prior, xs));
+}
+
+group quantizers = { coarse, fine };
+group fineAttachments = { attachFine };
+group coarseAttachments = { attachCoarse };
+group boxed = { boxCoarse };
+group scaled = { scaledCoarse };
+
+claims {
+    framed: require refines(all boxed, boxFine);
+    mixed: require refines(all coarseAttachments, prependFine);
+    weighted: require refines(all scaled, scaledSummary);
+    attached: require refines(all fineAttachments, prependFine);
+    readings: require refines(all quantizers, canonical);
+}
+
+fn main() {
+    let empty = Stream { };
+    let xs = point(40, point(75, empty));
+    let prior = point(3, empty);
+    std::test::assert(checksum(boxCoarse(xs, 7)) == 9383, "boxed sensor stream");
+    std::test::assert(scaledCoarse(prior, xs, 21) == 9384, "weighted coarse summary");
+    std::test::assert(scaledSummary(prior, xs, 21) == 9384, "weighted reference summary");
+}

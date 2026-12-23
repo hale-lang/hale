@@ -2711,6 +2711,16 @@ law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
 leave their dependent comparisons open.
 
+When forward saturation over the declared pairs leaves a selected
+structural comparison open under `--lean-derive`, the adapter runs
+bounded backward decomposition and intermediate lemma synthesis over
+the same typed projection. Any comparisons already established by
+forward saturation retain their derivations unchanged. Synthesized
+intermediate equations over function applications, constructors and
+opaque binary word operations are checked in the structural IR,
+instantiated with typed value arguments, and expanded into nested
+congruence and symmetry steps within the same 64-use replay budget.
+
 A capacity proof may follow nonrecursive forwarding functions as
 long as the same budget argument reaches the limiter. Replay applies
 the limiter bound to the specification entry with its original

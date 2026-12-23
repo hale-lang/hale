@@ -1,13 +1,18 @@
-//! Reuse unconditional equations between fully projected functions.
-//! The worklist never receives a verdict as a proof. It can propose
-//! earlier facts, whose proofs are reconstructed in the current program.
-use super::{reduce, visit, Derivation, Program, Rewrite, Sort, Value};
+//! Reuse unconditional equations between fully projected functions,
+//! falling back to bounded backward decomposition and synthesized
+//! intermediate equations only for remaining open goals under opt-in
+//! derivation. The worklist never receives a verdict as a proof. It can
+//! propose earlier facts and synthesized lemmas, whose proofs are
+//! reconstructed in the current program.
+use super::{reduce, visit, Derivation, Op, Program, Rewrite, Sort, Value};
 use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
 pub(super) const MAX_PAIRS: usize = 32;
 const MAX_USES: usize = 64;
-use crate::proof::closure::{self, Fact, Limits, Rule, Source, Statement, Table, Term};
+use crate::proof::closure::{
+    self, Fact, Limits, Rule, SearchLimits, Source, Statement, Table, Term,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Pair {
@@ -17,11 +22,40 @@ struct Pair {
     right: Value,
 }
 
+struct Equation {
+    inputs: Vec<Sort>,
+    left: Value,
+    right: Value,
+}
+
 fn sort(t: Sort) -> String {
     match t {
         Sort::Word => "hale:BitVec64".into(),
         Sort::Data(i) => format!("hale:data:{i}"),
     }
+}
+
+fn parse_sort(ir: &Program, s: &str) -> Option<Sort> {
+    if s == "hale:BitVec64" {
+        return Some(Sort::Word);
+    }
+    let idx: usize = s.strip_prefix("hale:data:")?.parse().ok()?;
+    (idx < ir.families.len()).then_some(Sort::Data(idx))
+}
+
+fn parse_op(s: &str) -> Option<Op> {
+    Some(match s {
+        "Add" => Op::Add,
+        "Sub" => Op::Sub,
+        "Mul" => Op::Mul,
+        "Rem" => Op::Rem,
+        "BitAnd" => Op::BitAnd,
+        "BitOr" => Op::BitOr,
+        "BitXor" => Op::BitXor,
+        "Shl" => Op::Shl,
+        "Shr" => Op::Shr,
+        _ => return None,
+    })
 }
 
 // Symbols and sorts are relative to one immutable program. In particular
@@ -51,6 +85,109 @@ fn term(ir: &Program, v: &Value) -> Option<Term> {
             .map(|x| term(ir, x))
             .collect::<Option<_>>()?,
     })
+}
+
+fn parse_value(ir: &Program, inputs: &[Sort], t: &Term) -> Option<(Value, Sort)> {
+    match t {
+        Term::Var(i) => {
+            let ty = *inputs.get(*i)?;
+            Some((Value::Slot(*i), ty))
+        }
+        Term::App {
+            sort: ty_s,
+            symbol,
+            args,
+        } => {
+            let ty = parse_sort(ir, ty_s)?;
+            if let Some(w) = symbol.strip_prefix("hale:word:") {
+                if ty != Sort::Word || !args.is_empty() {
+                    return None;
+                }
+                let n: i64 = w.parse().ok()?;
+                return Some((Value::Lit(n), Sort::Word));
+            }
+            if let Some(rest) = symbol.strip_prefix("hale:ctor:") {
+                let (t_s, k_s) = rest.split_once(':')?;
+                let fam: usize = t_s.parse().ok()?;
+                let tag: usize = k_s.parse().ok()?;
+                if ty != Sort::Data(fam) {
+                    return None;
+                }
+                let variant = ir.families.get(fam)?.variants.get(tag)?;
+                if args.len() != variant.1.len() {
+                    return None;
+                }
+                let mut vals = Vec::with_capacity(args.len());
+                for (arg, expected) in args.iter().zip(&variant.1) {
+                    let (v, s) = parse_value(ir, inputs, arg)?;
+                    if s != *expected {
+                        return None;
+                    }
+                    vals.push(v);
+                }
+                return Some((Value::Construct(fam, tag, vals), Sort::Data(fam)));
+            }
+            if let Some(f_s) = symbol.strip_prefix("hale:function:") {
+                let idx: usize = f_s.parse().ok()?;
+                let func = ir.functions.get(idx)?;
+                if ty != func.result || args.len() != func.inputs.len() {
+                    return None;
+                }
+                let mut vals = Vec::with_capacity(args.len());
+                for (arg, expected) in args.iter().zip(&func.inputs) {
+                    let (v, s) = parse_value(ir, inputs, arg)?;
+                    if s != *expected {
+                        return None;
+                    }
+                    vals.push(v);
+                }
+                return Some((Value::Apply(idx, vals), func.result));
+            }
+            if let Some(op_s) = symbol.strip_prefix("hale:binary:") {
+                let op = parse_op(op_s)?;
+                if ty != Sort::Word || args.len() != 2 {
+                    return None;
+                }
+                let (a, sa) = parse_value(ir, inputs, &args[0])?;
+                let (b, sb) = parse_value(ir, inputs, &args[1])?;
+                if sa != Sort::Word || sb != Sort::Word {
+                    return None;
+                }
+                if matches!(op, Op::Shl | Op::Shr) && !matches!(b, Value::Lit(_)) {
+                    return None;
+                }
+                return Some((Value::Binary(op, Box::new(a), Box::new(b)), Sort::Word));
+            }
+            None
+        }
+    }
+}
+
+fn parse_equation(ir: &Program, stmt: &Statement) -> Option<Equation> {
+    if !stmt.assumptions.is_empty() {
+        return None;
+    }
+    let inputs: Vec<Sort> = stmt
+        .binders
+        .iter()
+        .map(|s| parse_sort(ir, s))
+        .collect::<Option<_>>()?;
+    let (lhs, rhs) = stmt.conclusion.equality()?;
+    let (left, ls) = parse_value(ir, &inputs, lhs)?;
+    let (right, rs) = parse_value(ir, &inputs, rhs)?;
+    (ls == rs).then_some(Equation {
+        inputs,
+        left,
+        right,
+    })
+}
+
+fn pair_equation(ir: &Program, row: &Pair) -> Equation {
+    Equation {
+        inputs: ir.functions[row.entry].inputs.clone(),
+        left: row.left.clone(),
+        right: row.right.clone(),
+    }
 }
 
 fn projection(ir: &Program, entry: usize, reference: usize) -> Option<(Pair, Statement)> {
@@ -89,9 +226,7 @@ struct Selection<'a> {
     candidates: Vec<(usize, usize)>,
 }
 
-// Only variable substitutions, including weakening and permutation.
-// Rebuild the two actual endpoints before using an edge. An occurrence
-// in a context is replaced once, leaving every other argument untouched.
+// Substitute well-typed IR values for variable slots.
 fn rename(v: &Value, args: &[Value]) -> Option<Value> {
     let children = |xs: &[Value]| xs.iter().map(|x| rename(x, args)).collect::<Option<_>>();
     Some(match v {
@@ -104,6 +239,149 @@ fn rename(v: &Value, args: &[Value]) -> Option<Value> {
         }
         _ => return None,
     })
+}
+
+// Rename variables 0..inner_arity via `args` while re-indexing the context
+// hole from `inner_arity` to `outer_hole`.
+fn rename_with_hole(
+    v: &Value,
+    inner_arity: usize,
+    args: &[Value],
+    outer_hole: usize,
+) -> Option<Value> {
+    let children = |xs: &[Value]| {
+        xs.iter()
+            .map(|x| rename_with_hole(x, inner_arity, args, outer_hole))
+            .collect::<Option<_>>()
+    };
+    Some(match v {
+        Value::Slot(i) if *i == inner_arity => Value::Slot(outer_hole),
+        Value::Slot(i) => args.get(*i)?.clone(),
+        Value::Lit(n) => Value::Lit(*n),
+        Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
+        Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
+        Value::Binary(op, x, y) => Value::Binary(
+            *op,
+            rename_with_hole(x, inner_arity, args, outer_hole)?.into(),
+            rename_with_hole(y, inner_arity, args, outer_hole)?.into(),
+        ),
+        _ => return None,
+    })
+}
+
+// Compose `outer_ctx[Slot(hole) := inner_ctx]`.
+fn substitute_hole(outer_ctx: &Value, hole: usize, inner_ctx: &Value) -> Option<Value> {
+    let children = |xs: &[Value]| {
+        xs.iter()
+            .map(|x| substitute_hole(x, hole, inner_ctx))
+            .collect::<Option<_>>()
+    };
+    Some(match outer_ctx {
+        Value::Slot(i) if *i == hole => inner_ctx.clone(),
+        Value::Slot(i) => Value::Slot(*i),
+        Value::Lit(n) => Value::Lit(*n),
+        Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
+        Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
+        Value::Binary(op, x, y) => Value::Binary(
+            *op,
+            substitute_hole(x, hole, inner_ctx)?.into(),
+            substitute_hole(y, hole, inner_ctx)?.into(),
+        ),
+        _ => return None,
+    })
+}
+
+fn visit_value(ir: &Program, v: &Value, order: &mut Vec<usize>) -> Option<()> {
+    match v {
+        Value::Slot(_) | Value::Lit(_) => Some(()),
+        Value::Construct(_, _, xs) => {
+            for x in xs {
+                visit_value(ir, x, order)?;
+            }
+            Some(())
+        }
+        Value::Apply(i, xs) => {
+            visit(ir, *i, order, &mut BTreeSet::new()).ok()?;
+            for x in xs {
+                visit_value(ir, x, order)?;
+            }
+            Some(())
+        }
+        Value::Binary(_, a, b) => {
+            visit_value(ir, a, order)?;
+            visit_value(ir, b, order)
+        }
+        Value::Branch(_, pair, y, n) => {
+            visit_value(ir, &pair[0], order)?;
+            visit_value(ir, &pair[1], order)?;
+            visit_value(ir, y, order)?;
+            visit_value(ir, n, order)
+        }
+    }
+}
+
+fn congruence_context<'a>(
+    left: &'a Value,
+    right: &'a Value,
+    slot: usize,
+    hole: usize,
+) -> Option<(&'a Value, &'a Value, Value)> {
+    match (left, right) {
+        (Value::Apply(i, xs), Value::Apply(j, ys)) if i == j && xs.len() == ys.len() => {
+            if xs
+                .iter()
+                .zip(ys)
+                .enumerate()
+                .any(|(n, (x, y))| n != slot && x != y)
+            {
+                return None;
+            }
+            let mut fields = xs.clone();
+            *fields.get_mut(slot)? = Value::Slot(hole);
+            Some((xs.get(slot)?, ys.get(slot)?, Value::Apply(*i, fields)))
+        }
+        (Value::Construct(t1, k1, xs), Value::Construct(t2, k2, ys))
+            if t1 == t2 && k1 == k2 && xs.len() == ys.len() =>
+        {
+            if xs
+                .iter()
+                .zip(ys)
+                .enumerate()
+                .any(|(n, (x, y))| n != slot && x != y)
+            {
+                return None;
+            }
+            let mut fields = xs.clone();
+            *fields.get_mut(slot)? = Value::Slot(hole);
+            Some((xs.get(slot)?, ys.get(slot)?, Value::Construct(*t1, *k1, fields)))
+        }
+        (Value::Binary(op1, a1, b1), Value::Binary(op2, a2, b2)) if op1 == op2 => match slot {
+            0 if b1 == b2 => Some((
+                a1,
+                a2,
+                Value::Binary(*op1, Value::Slot(hole).into(), b1.clone()),
+            )),
+            1 if a1 == a2 => Some((
+                b1,
+                b2,
+                Value::Binary(*op1, a1.clone(), Value::Slot(hole).into()),
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn extra_inductions(d: &Derivation) -> usize {
+    match d {
+        Derivation::Fold { .. } | Derivation::Compose(_) => 1,
+        Derivation::Staged(s) => s.lemmas.len().saturating_sub(1),
+        Derivation::Rewrite(steps) | Derivation::Closure { steps, .. } => steps
+            .iter()
+            .map(|step| 1 + extra_inductions(&step.proof))
+            .sum(),
+        _ => 0,
+    }
 }
 
 impl Selection<'_> {
@@ -121,40 +399,71 @@ impl Selection<'_> {
             })
     }
 
-    fn check(&self, id: &str, rule: Option<&Rule>) -> bool {
+    fn equation(&self, id: &str, lemmas: &Table) -> Option<Equation> {
+        if let Some(row) = self.rows.get(id) {
+            return Some(pair_equation(self.ir, row));
+        }
+        lemmas
+            .get(id)
+            .and_then(|stmt| parse_equation(self.ir, stmt))
+    }
+
+    // Preserve the original forward-only checker for `saturate` / `replay`
+    // (variable-only substitutions over `Apply` contexts).
+    fn check_forward(&self, id: &str, rule: Option<&Rule>) -> bool {
         let Some(row) = self.rows.get(id) else {
             return false;
         };
+        let empty = Table::new();
         match rule {
             None => self.seed(row, &mut vec![]).is_some(),
-            Some(rule) => self.links(row, rule).is_some(),
+            Some(rule) => self
+                .links(&pair_equation(self.ir, row), &empty, rule, false)
+                .is_some(),
         }
     }
 
-    fn links<'a>(&self, row: &Pair, rule: &'a Rule) -> Option<Vec<Use<'a>>> {
+    fn check_search(
+        &self,
+        id: &str,
+        stmt: &Statement,
+        lemmas: &Table,
+        rule: Option<&Rule>,
+    ) -> bool {
+        match rule {
+            None => self
+                .rows
+                .get(id)
+                .is_some_and(|row| self.seed(row, &mut vec![]).is_some()),
+            Some(rule) => {
+                let eq = self
+                    .rows
+                    .get(id)
+                    .map(|row| pair_equation(self.ir, row))
+                    .or_else(|| parse_equation(self.ir, stmt));
+                eq.is_some_and(|eq| self.links(&eq, lemmas, rule, true).is_some())
+            }
+        }
+    }
+
+    fn links(
+        &self,
+        eq: &Equation,
+        lemmas: &Table,
+        rule: &Rule,
+        extended: bool,
+    ) -> Option<Vec<Use>> {
         let Rule::Equality { path, argument } = rule else {
             return None;
         };
-        let hole = self.ir.functions[row.entry].inputs.len();
+        let hole = eq.inputs.len();
         let (start, end, context) = if let Some(slot) = argument {
-            let (Value::Apply(i, xs), Value::Apply(j, ys)) = (&row.left, &row.right) else {
-                return None;
-            };
-            if i != j
-                || xs.len() != ys.len()
-                || xs
-                    .iter()
-                    .zip(ys)
-                    .enumerate()
-                    .any(|(n, (x, y))| n != *slot && x != y)
-            {
+            if !extended && !matches!((&eq.left, &eq.right), (Value::Apply(..), Value::Apply(..))) {
                 return None;
             }
-            let mut fields = xs.clone();
-            *fields.get_mut(*slot)? = Value::Slot(hole);
-            (xs.get(*slot)?, ys.get(*slot)?, Value::Apply(*i, fields))
+            congruence_context(&eq.left, &eq.right, *slot, hole)?
         } else {
-            (&row.left, &row.right, Value::Slot(hole))
+            (&eq.left, &eq.right, Value::Slot(hole))
         };
         let mut current = start.clone();
         let mut uses = vec![];
@@ -167,19 +476,22 @@ impl Selection<'_> {
             else {
                 return None;
             };
-            let src = self.rows.get(id)?;
-            if !hypotheses.is_empty()
-                || arguments.len() != self.ir.functions[src.entry].inputs.len()
-            {
+            if !hypotheses.is_empty() {
+                return None;
+            }
+            let src = self.equation(id, lemmas)?;
+            if arguments.len() != src.inputs.len() {
                 return None;
             }
             let args = arguments
                 .iter()
-                .zip(&self.ir.functions[src.entry].inputs)
+                .zip(&src.inputs)
                 .map(|(t, ty)| {
-                    let Term::Var(i) = t else { return None };
-                    (self.ir.functions[row.entry].inputs.get(*i) == Some(ty))
-                        .then_some(Value::Slot(*i))
+                    if !extended && !matches!(t, Term::Var(_)) {
+                        return None;
+                    }
+                    let (v, s) = parse_value(self.ir, &eq.inputs, t)?;
+                    (s == *ty).then_some(v)
                 })
                 .collect::<Option<Vec<_>>>()?;
             let (a, b) = if edge.reverse {
@@ -192,7 +504,7 @@ impl Selection<'_> {
             }
             current = rename(b, &args)?;
             uses.push(Use {
-                id,
+                id: id.clone(),
                 reverse: edge.reverse,
                 context: context.clone(),
                 args,
@@ -201,9 +513,88 @@ impl Selection<'_> {
         (!uses.is_empty() && &current == end).then_some(uses)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn expand_links(
+        &self,
+        eq: &Equation,
+        current_round: usize,
+        rule: &Rule,
+        outer_ctx: &Value,
+        outer_args: &[Value],
+        outer_reverse: bool,
+        outer_arity: usize,
+        extended: bool,
+        lemmas: &Table,
+        facts: &BTreeMap<String, Fact>,
+        order: &mut Vec<usize>,
+        used: &mut usize,
+        steps: &mut Vec<Rewrite>,
+    ) -> Option<()> {
+        let mut links = self.links(eq, lemmas, rule, extended)?;
+        if outer_reverse {
+            links.reverse();
+        }
+        for link in links {
+            let dep_fact = facts.get(&link.id)?;
+            if dep_fact.round >= current_round {
+                return None;
+            }
+            let actual_args: Vec<Value> = link
+                .args
+                .iter()
+                .map(|a| rename(a, outer_args))
+                .collect::<Option<_>>()?;
+            let inst_ctx =
+                rename_with_hole(&link.context, eq.inputs.len(), outer_args, outer_arity)?;
+            let composed_ctx = substitute_hole(outer_ctx, outer_arity, &inst_ctx)?;
+            let composed_reverse = outer_reverse ^ link.reverse;
+            if let Some(source) = self.rows.get(&link.id) {
+                visit_value(self.ir, &composed_ctx, order)?;
+                for arg in &actual_args {
+                    visit_value(self.ir, arg, order)?;
+                }
+                steps.push(Rewrite {
+                    entry: source.entry,
+                    reference: source.reference,
+                    context: composed_ctx,
+                    args: actual_args,
+                    reverse: composed_reverse,
+                    proof: self.derive(&link.id, extended, lemmas, facts, order, used)?,
+                });
+            } else if let Some(lemma_stmt) = lemmas.get(&link.id) {
+                *used += 1;
+                if *used > MAX_USES {
+                    return None;
+                }
+                let lemma_eq = parse_equation(self.ir, lemma_stmt)?;
+                let lemma_rule = dep_fact.rule.as_ref()?;
+                self.expand_links(
+                    &lemma_eq,
+                    dep_fact.round,
+                    lemma_rule,
+                    &composed_ctx,
+                    &actual_args,
+                    composed_reverse,
+                    outer_arity,
+                    extended,
+                    lemmas,
+                    facts,
+                    order,
+                    used,
+                    steps,
+                )?;
+            } else {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     fn derive(
         &self,
         id: &str,
+        extended: bool,
+        lemmas: &Table,
         facts: &BTreeMap<String, Fact>,
         order: &mut Vec<usize>,
         used: &mut usize,
@@ -218,43 +609,35 @@ impl Selection<'_> {
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
             let proof = self.seed(row, order)?;
-            // A rewrite seed also expands to a tree of auxiliary proofs.
-            if matches!(proof, Derivation::Fold { .. }) {
-                *used += 1;
-                if *used > MAX_USES {
-                    return None;
-                }
-            }
-            if let Derivation::Rewrite(steps) = &proof {
-                let auxiliaries = steps
-                    .iter()
-                    .filter(|step| matches!(step.proof, Derivation::Fold { .. }))
-                    .count();
-                *used += (steps.len() + auxiliaries).min(MAX_USES + 1 - *used);
-                if *used > MAX_USES {
-                    return None;
-                }
+            let extra = extra_inductions(&proof);
+            *used += extra.min(MAX_USES + 1 - *used);
+            if *used > MAX_USES {
+                return None;
             }
             return Some(proof);
         };
         for i in [row.entry, row.reference] {
             visit(self.ir, i, order, &mut BTreeSet::new()).ok()?;
         }
+        let eq = pair_equation(self.ir, row);
+        let outer_arity = eq.inputs.len();
+        let identity: Vec<Value> = (0..outer_arity).map(Value::Slot).collect();
         let mut steps = vec![];
-        for link in self.links(row, rule)? {
-            let source = self.rows.get(link.id)?;
-            if facts.get(link.id)?.round >= fact.round {
-                return None;
-            }
-            steps.push(Rewrite {
-                entry: source.entry,
-                reference: source.reference,
-                context: link.context,
-                args: link.args,
-                reverse: link.reverse,
-                proof: self.derive(link.id, facts, order, used)?,
-            });
-        }
+        self.expand_links(
+            &eq,
+            fact.round,
+            rule,
+            &Value::Slot(outer_arity),
+            &identity,
+            false,
+            outer_arity,
+            extended,
+            lemmas,
+            facts,
+            order,
+            used,
+            &mut steps,
+        )?;
         Some(Derivation::Closure {
             round: fact.round,
             steps,
@@ -262,8 +645,8 @@ impl Selection<'_> {
     }
 }
 
-struct Use<'a> {
-    id: &'a str,
+struct Use {
+    id: String,
     reverse: bool,
     context: Value,
     args: Vec<Value>,
@@ -271,7 +654,8 @@ struct Use<'a> {
 
 pub(super) struct Plan<'a> {
     selection: Selection<'a>,
-    result: closure::Outcome,
+    saturated: closure::Outcome,
+    synthesized: Option<closure::SearchOutcome>,
     last_selected: Option<(usize, usize)>,
 }
 
@@ -295,12 +679,47 @@ impl<'a> Plan<'a> {
                 table.insert(key(f, g), statement);
             }
         }
-        let result =
-            closure::saturate(&table, Limits::default(), |i, r| selection.check(i, r)).ok()?;
-        closure::replay(&table, &result.facts, |i, r| selection.check(i, r)).ok()?;
+        // Run the original forward saturation path first; fall back to
+        // backward decomposition and intermediate lemma synthesis only
+        // when at least one selected obligation remains open.
+        let mut seed_cache = BTreeMap::new();
+        let saturated = closure::saturate(&table, Limits::default(), |i, r| {
+            let ok = selection.check_forward(i, r);
+            if r.is_none() {
+                seed_cache.insert(i.to_string(), ok);
+            }
+            ok
+        })
+        .ok()?;
+        closure::replay(&table, &saturated.facts, |i, r| selection.check_forward(i, r)).ok()?;
+        let synthesized = if saturated.facts.len() < table.len() {
+            let res = closure::search(
+                &table,
+                SearchLimits::default(),
+                |id, stmt, lemmas, r| match r {
+                    None => seed_cache
+                        .get(id)
+                        .copied()
+                        .unwrap_or_else(|| selection.check_search(id, stmt, lemmas, None)),
+                    Some(_) => selection.check_search(id, stmt, lemmas, r),
+                },
+            )
+            .ok()?;
+            closure::replay_search(
+                &table,
+                &res.lemmas,
+                &res.facts,
+                |id, stmt, lemmas, r| selection.check_search(id, stmt, lemmas, r),
+            )
+            .ok()?;
+            Some(res)
+        } else {
+            None
+        };
         Some(Self {
             selection,
-            result,
+            saturated,
+            synthesized,
             last_selected,
         })
     }
@@ -322,18 +741,53 @@ impl<'a> Plan<'a> {
         if !self.selection.rows.contains_key(&id) {
             return Ok(None);
         }
-        if !self.result.facts.contains_key(&id) && self.result.exhausted {
-            let limits = Limits::default();
-            if self.result.work == limits.work {
-                return Err(limit("closure_work", limits.work, limits.work + 1));
+        if self.saturated.facts.contains_key(&id) {
+            let empty = Table::new();
+            let mut deps = order.clone();
+            let mut used = 0;
+            let d = self.selection.derive(
+                &id,
+                false,
+                &empty,
+                &self.saturated.facts,
+                &mut deps,
+                &mut used,
+            );
+            if used > MAX_USES {
+                return Err(limit("closure_replay_uses", MAX_USES, used));
             }
-            return Err(limit("closure_rounds", limits.rounds, limits.rounds + 1));
+            if d.is_some() {
+                *order = deps;
+            }
+            return Ok(d);
+        }
+        let Some(synth) = &self.synthesized else {
+            return Ok(None);
+        };
+        if !synth.facts.contains_key(&id) {
+            if synth.exhausted {
+                let limits = SearchLimits::default();
+                if synth.work == limits.work {
+                    return Err(limit("closure_work", limits.work, limits.work + 1));
+                }
+                let max_round = synth.facts.values().map(|f| f.round).max().unwrap_or(0);
+                if max_round >= limits.rounds {
+                    return Err(limit("closure_rounds", limits.rounds, limits.rounds + 1));
+                }
+                return Err(limit("closure_depth", limits.depth, limits.depth + 1));
+            }
+            return Ok(None);
         }
         let mut deps = order.clone();
         let mut used = 0;
-        let d = self
-            .selection
-            .derive(&id, &self.result.facts, &mut deps, &mut used);
+        let d = self.selection.derive(
+            &id,
+            true,
+            &synth.lemmas,
+            &synth.facts,
+            &mut deps,
+            &mut used,
+        );
         if used > MAX_USES {
             return Err(limit("closure_replay_uses", MAX_USES, used));
         }
