@@ -5,6 +5,7 @@ use hale_types::proof::Evidence;
 
 mod program;
 pub(super) mod refinement;
+pub(super) mod sampling;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
     render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
@@ -70,6 +71,10 @@ fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i6
 mod position;
 mod structural;
 mod invocation;
+
+// Retry without the global hint database when expansion of nonlinear
+// signed guards into remainders exhausts recursion before a case split.
+const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only";
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -255,7 +260,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                         continue;
                     }
                 }
-                proofs.push("by first | grind | grind [BitVec.eq_of_toInt_eq]".to_owned());
+                proofs.push(SOLVE.to_owned());
                 continue;
             }
             Evidence::Equal {

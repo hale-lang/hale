@@ -207,6 +207,17 @@ open HaleWasm HaleIR.Equations{n}"
         )
         .unwrap();
         decoder(text, program, k);
+        // Keep the actual call ledger in terms of the original program.
+        // Transport the optional word only after replaying its execution.
+        let outcome = p.observation(source).map(|_| format!("c_{n}_outcome"));
+        let (result, transfer) = if let Some(theorem) = &outcome {
+            (
+                "specifiedResult",
+                format!("  have eq := ({theorem} commandResult).mp sourceRun\n  rw [← eq]\n"),
+            )
+        } else {
+            ("commandResult", String::new())
+        };
         if !simple {
             writeln!(
                 text,
@@ -217,16 +228,17 @@ end WasmCommand
 
 open WasmCommand HaleWasm HaleIR.Equations{n} in
 theorem command_checked :
-    Accounts artifactBytes checks (decode 64) result commandResult ∧
-    HaleIR.Structural.Command.Executes source HaleIR.Equations{n}.command commandResult ∧
-    (commandResult = none →
+    Accounts artifactBytes checks (decode 64) result {result} ∧
+    HaleIR.Structural.Command.Executes source HaleIR.Equations{n}.command {result} ∧
+    ({result} = none →
       ∃ r passed x y, result = some (.stopped r) ∧ r.status = 1 ∧ r.passes = passed ∧
         Plan.diagnostics passed x y r.diagnostics = true) ∧
-    (∀ v, commandResult = some v → ∃ r,
+    (∀ v, {result} = some v → ∃ r,
       result = some (.printed r) ∧ r.output = ⟨.signed v.toNat,[],0,0⟩) := by
   have h : Accounts artifactBytes checks (decode 64) result commandResult :=
     accounts _ _ _ _ _ (by decide +kernel)
-  refine ⟨h,(c_{n}_command _).mpr rfl,?_,?_⟩
+  have sourceRun := (c_{n}_command commandResult).mpr rfl
+{transfer}  refine ⟨h,sourceRun,?_,?_⟩
   · intro eq
     rw [eq] at h
     exact h.stopped
@@ -240,7 +252,7 @@ theorem command_checked :
             checked.insert(main, "command_checked".into());
             return Some(
                 json!({"function":main,"symbol":"main","theorem":"command_checked",
-                "evidence":"instruction-semantics","ordinal":n,
+                "evidence":"instruction-semantics","ordinal":n,"reference_outcome":outcome,
                 "assertions":source.equalities.len(),"dependencies":source.order,
                 "observation":"closed execution through first failed equality with diagnostic arguments and export status one, or signed print and export status zero",
                 "requires":"validated Wasm32, fresh test counters, separated stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots and test runtime, no extra effects",
@@ -258,6 +270,14 @@ theorem command_checked :
             .map(|(x, y)| Some(format!("({}, {})", read(x)?.event(), read(y)?.event())))
             .collect::<Option<Vec<_>>>()?;
         let input = &last.input;
+        let (conclusion, evidence) = if let Some(theorem) = &outcome {
+            (
+                " ∧ some script.finalCall.value = specifiedResult",
+                format!(", ({theorem} _).mp sourceRun"),
+            )
+        } else {
+            ("", String::new())
+        };
         writeln!(
             text,
             "
@@ -269,8 +289,9 @@ open WasmCommand HaleWasm HaleIR.Equations{n} in
 theorem command_checked :
     Observed artifactBytes (decode 64) script report ∧
     HaleIR.Structural.Command.Executes source HaleIR.Equations{n}.command
-      (some script.finalCall.value) :=
-  ⟨observed _ _ _ _ (by decide +kernel), (c_{n}_command _).mpr (by decide +kernel)⟩
+      (some script.finalCall.value){conclusion} := by
+  have sourceRun := (c_{n}_command (some script.finalCall.value)).mpr (by decide +kernel)
+  exact ⟨observed _ _ _ _ (by decide +kernel), sourceRun{evidence}⟩
 
 open WasmCommand HaleWasm HaleIR.Equations{n} in
 theorem command_prints :
@@ -288,7 +309,7 @@ theorem command_prints :
         checked.insert(main, "command_checked".into());
         return Some(
             json!({"function":main,"symbol":"main","theorem":"command_checked",
-            "prints":"command_prints","evidence":"instruction-semantics","ordinal":n,
+            "prints":"command_prints","evidence":"instruction-semantics","ordinal":n,"reference_outcome":outcome,
             "assertions":pairs.len(),"dependencies":source.order,"reference":reference,
             "observation":"closed invocation, ordered calls with decoded inputs and results, passing assertions, signed output and zero exit",
             "requires":"validated Wasm32, fresh invocation with clear test flag, separated stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots, no extra effects",

@@ -268,6 +268,47 @@ emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
 behavior open. The execution theorem applies to the stated model.
 
+### From one ray to a sampled image
+
+```sh
+hale verify tests/lean/verification/rays.hl --lean rays --lean-derive --check-lean rays
+hale ingest-lean --fold-imports --package rays -o ray-audit
+```
+
+This orthographic camera looks along the positive z axis. Two emissive
+spheres are entirely in front of the camera, with the nearer one entirely
+in front of the other. A ray hits a sphere if the squared distance from
+its projected center is at most its squared radius. A tangent counts.
+The nearer sphere occludes the other. Coordinates and radii are integer
+subpixels. To interpret the word computations as plane geometry, keep
+coordinates in `[-32768, 32767]` and radii in `[0, 32767]` so squared
+distances fit. The proof compares the actual wrapping word expressions
+even outside these scene assumptions.
+
+The `radiance` claim compares a running-total implementation with a
+separate reference. The `exposure` claim bounds the contribution of one
+ray. The command prints a small P2 gray map, visiting all four subpixels
+of each pixel once. It scales the maximum by four to represent means
+without rounding. This preview is deterministic.
+
+For sampling, choose a finite list of ray origins per pixel and hold the
+scene fixed. The target is its mean reference intensity. The generated
+`c_0_sampling_0` theorem covers any positive sample count. Draw
+independently and uniformly with replacement from each list. Under
+exact combination of signed chunk sums, the expected estimate equals
+the target. Its mean squared error is the population variance divided
+by the number of rays. Expected absolute error converges to zero.
+
+An implementation may rearrange rays into chunks when it accounts for
+every copy and each final chunk sum fits. To bind another implementation,
+prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
+transfers this numerical tolerance to the reference and bounds the
+resulting mean squared error. Missing pixels fail the relation. A
+shrinking tolerance retains convergence. The compiler leaves the
+sampler, display path and target arithmetic for separate verification.
+
+### Recursive data
+
 For an example over recursive data, run
 
 ```sh
@@ -304,6 +345,13 @@ still agree on every tree. `c_0_command` checks the entry against
 `HaleIR.Equations0.commandResult`. It yields `some 17` for this
 example. A failed assertion gives `none`, so the print is never
 reached. This describes the source program.
+
+The manifest's `outcome` field names a second theorem, `c_0_outcome`.
+Its `specifiedResult` uses the interpreter in place of calls to the
+compiler. The proof uses universal equality on every argument, including
+calls inside guards. This makes the original check reflexive. An extra
+assertion that the answer equals 18 still fails. Its failure remains
+visible even if two implementations satisfy the same refinement claim.
 
 To connect the expression compiler to a command, look up `compiled`
 and `interpret` in `structural_projections[0].functions` in

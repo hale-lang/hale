@@ -45,11 +45,11 @@ pub(in crate::verbs::check::lean) fn flag(p: &Condition<usize>) -> String {
     }
 }
 
-pub(super) fn agreement(actual: &Term, expected: &Term) -> &'static str {
+pub(super) fn agreement(actual: &Term, expected: &Term) -> String {
     if hale_types::proof::bits::agrees(actual, expected) {
-        "HaleIR.Bits.checked (by decide +kernel)"
+        "HaleIR.Bits.checked (by decide +kernel)".to_owned()
     } else {
-        "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]"
+        format!("by intro ρ; simp only [HaleIR.eval] <;> exact ({})", super::SOLVE)
     }
 }
 
@@ -92,7 +92,7 @@ pub(super) fn statement(
     let proof = entries.iter().rev().fold("trivial".to_string(), |rest, (_, actual)| {
         let proof = match bit_equality(inputs, actual, reference.1) {
             Some(term) => format!("by have h := {term}; exact h"),
-            None => "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]".into(),
+            None => format!("by intro ρ; simp only [HaleIR.eval] <;> exact ({})", super::SOLVE),
         };
         format!("And.intro ({proof}) ({rest})")
     });

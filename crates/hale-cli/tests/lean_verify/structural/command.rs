@@ -90,11 +90,16 @@ fn replay(dir: &Path, text: &str, expected: &str) -> String {
         "c_0_command"
     );
     assert!(proof.contains("theorem c_0_command : Command.Projects source command commandResult"));
+    assert_eq!(
+        manifest["structural_projections"][0]["outcome"],
+        "c_0_outcome"
+    );
+    assert!(proof.contains("theorem c_0_outcome : Command.Projects source command specifiedResult"));
     if let Some(lake) = lake() {
         fs::write(
             dir.join("Result.lean"),
             format!(
-            "import Proofs\n#eval HaleIR.Equations0.commandResult.map BitVec.toInt == {expected}\n"
+            "import Proofs\n#eval HaleIR.Equations0.commandResult.map BitVec.toInt == {expected}\n#eval HaleIR.Equations0.specifiedResult.map BitVec.toInt == {expected}\n"
         ),
         )
         .unwrap();
@@ -104,7 +109,10 @@ fn replay(dir: &Path, text: &str, expected: &str) -> String {
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&done.stdout);
-        assert!(done.status.success() && log.trim() == "true", "{log}");
+        assert!(
+            done.status.success() && log.lines().collect::<Vec<_>>() == ["true", "true"],
+            "{log}"
+        );
     }
     proof
 }
@@ -113,6 +121,16 @@ fn replay(dir: &Path, text: &str, expected: &str) -> String {
 fn a_failed_check_prevents_printing_even_when_refinement_holds() {
     let dir = scratch("structural-command");
     let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl")).unwrap();
+    let plain = replay(&dir, &source, "some 17");
+    let observed = plain
+        .lines()
+        .find(|s| s.starts_with("def specifiedResult :"))
+        .unwrap();
+    assert!(
+        observed.starts_with("def specifiedResult : Option (BitVec 64) := (some (f"),
+        "{observed}"
+    );
+    assert!(!observed.contains("if "));
     let checked = source.replace("println(compiled(t));",
         "let answer = compiled(t); std::test::assert_eq_int(answer, 17, \"checked\"); println(-answer);");
     let good = replay(&dir, &checked, "some (-17)");
@@ -128,26 +146,33 @@ fn a_failed_check_prevents_printing_even_when_refinement_holds() {
     if let Some(lake) = lake() {
         // The result equation cannot advertise a print if a check failed.
         let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-        let result = proof
-            .lines()
-            .find(|s| s.starts_with("def commandResult :"))
-            .unwrap();
-        let bad = proof.replace(
-            result,
-            "def commandResult : Option (BitVec 64) := some (0#64)",
-        );
-        fs::write(dir.join("Wrong.lean"), bad).unwrap();
-        let done = Command::new(lake)
-            .args(["env", "lean", "../Wrong.lean"])
-            .current_dir(dir.join("pkg"))
-            .output()
-            .unwrap();
-        let log = String::from_utf8_lossy(&done.stdout);
-        assert!(!done.status.success() && log.contains("Command."), "{log}");
+        for name in ["commandResult", "specifiedResult"] {
+            let result = proof
+                .lines()
+                .find(|s| s.starts_with(&format!("def {name} :")))
+                .unwrap();
+            let bad = proof.replace(
+                result,
+                &format!("def {name} : Option (BitVec 64) := some (0#64)"),
+            );
+            fs::write(dir.join("Wrong.lean"), bad).unwrap();
+            let done = Command::new(&lake)
+                .args(["env", "lean", "../Wrong.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&done.stdout);
+            assert!(!done.status.success(), "{name}: {log}");
+            assert!(
+                log.contains("error:") && (name != "commandResult" || log.contains("Command.")),
+                "{log}"
+            );
+        }
     }
     let unsupported = checked.replace("println(-answer);", "println(-answer); println(1);");
     let proof = check(&dir, &unsupported);
     assert!(!proof.contains("theorem c_0_command"));
+    assert!(!proof.contains("theorem c_0_outcome"));
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem c_0_print_"));
     fs::remove_dir_all(dir).unwrap();
@@ -166,6 +191,7 @@ fn only_equations_covering_the_entry_can_replay_a_distinct_fold() {
     let proof = replay(&dir, &text, "some 11");
     assert!(proof.contains("theorem c_1_projection"));
     assert!(!proof.contains("theorem c_1_command"));
+    assert!(!proof.contains("theorem c_1_outcome"));
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -161,6 +161,13 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid command projection for claim {id}"));
                 }
             }
+            if row.get("outcome").is_some() {
+                let result = theorem(row, "outcome")?;
+                if row.get("command").is_none() || result != format!("c_{id}_outcome")
+                    || !roots.insert(result) {
+                    return Err(format!("invalid command outcome for claim {id}"));
+                }
+            }
             // Conditional observation transport is a model dependency.
             // Only a separate artifact proof may add a linked binding.
             if row.get("word_transfers").is_some() {
@@ -203,6 +210,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 return Err(format!("invalid sequence bound for claim {id}"));
             }
             claim["sequence_bound"] = bound.clone();
+        }
+    }
+    if m.get("sampling").is_some() {
+        for row in rows(m, "sampling")? {
+            let id = ordinal(row)?;
+            let slot = row["slot"].as_u64().ok_or("missing accumulator slot")?;
+            let inputs = row["inputs"].as_u64().ok_or("missing input count")?;
+            let name = theorem(row, "theorem")?;
+            if slot >= inputs || name != format!("c_{id}_sampling_{slot}")
+                || !claims.get(&id).is_some_and(|c| c["model"].is_string())
+                || !roots.insert(name)
+            {
+                return Err(format!("invalid sampling proof for claim {id}"));
+            }
         }
     }
     let d = &m["derivation"];
@@ -553,6 +574,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
         "idempotency":m["idempotency"],"inferred_repetition":m["inferred_repetition"],
         "method_projections":m["method_projections"],
+        "sampling":m["sampling"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
@@ -740,6 +762,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sampling_inventory_records_each_slot_once_under_a_proved_claim() {
+        let mut m = json!({
+            "theorems": [{"ordinal":3, "name":"add", "theorem":"c_3"}],
+            "not_emitted": [{"ordinal":0, "name":"open", "verdict":"uncertified"}],
+            "sampling": [{"ordinal":3, "inputs":2, "slot":1, "theorem":"c_3_sampling_1"}]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["c_3", "c_3_sampling_1"]));
+        assert_eq!(summary["model_theorems"], 1);
+        assert_eq!(summary["sampling"], m["sampling"]);
+        let valid = m["sampling"][0].clone();
+        m["sampling"] = json!([valid, valid]);
+        assert!(inventory(&m).is_err());
+        m["sampling"] = json!([valid]);
+        m["sampling"][0]["inputs"] = json!(1);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["inputs"] = json!(2);
+        m["sampling"][0]["ordinal"] = json!(0);
+        m["sampling"][0]["theorem"] = json!("c_0_sampling_1");
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
     fn method_proofs_and_refutations_are_roots_but_never_claim_ordinals() {
         let mut m = json!({
             "theorems": [], "not_emitted": [],
@@ -852,6 +897,16 @@ mod tests {
         assert_eq!(report["linked_claims"], 0);
         assert_eq!(report["claim_rows"][1]["structural_projection"]["command"], "c_4_command");
         let mut bad = m.clone();
+        m["structural_projections"][0]["outcome"] = json!("c_4_outcome");
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("c_4_outcome"));
+        assert_eq!(report["linked_claims"], 0);
+        assert_eq!(report["claim_rows"][1]["structural_projection"]["outcome"], "c_4_outcome");
+        bad["structural_projections"][0]["outcome"] = json!("c_1_outcome");
+        assert!(inventory(&bad).is_err());
+        bad = m.clone();
+        bad["structural_projections"][0].as_object_mut().unwrap().remove("command");
+        assert!(inventory(&bad).is_err());
         bad["structural_projections"][0]["command"] = json!("c_1_command");
         assert!(inventory(&bad).is_err());
         for (key, val) in [("ordinal",json!(1)),("theorem",json!("c_4")),("functions",json!([]))] {

@@ -1,0 +1,87 @@
+//! Additional laws of a certified pure refinement. Find an additive
+//! input of the reference, then ask Lean to check the operational
+//! equation itself. No result of search is trusted by the theorem.
+use super::refinement::word;
+use hale_model::proof::Term;
+use hale_types::proof::Evidence;
+
+pub(in crate::verbs::check::lean) struct Law {
+    pub proof: String,
+    pub row: serde_json::Value,
+}
+
+// Return true for a running total, false for a term independent of
+// that input. A guard inspecting it or a second use invalidates the
+// candidate, even if the term happens to agree at zero.
+fn additive(t: &Term, slot: usize) -> Option<bool> {
+    let independent = &mut |i: &usize| (*i != slot).then_some(Term::Arg(*i)).ok_or(());
+    match t {
+        Term::Arg(i) => Some(*i == slot),
+        Term::Add(a, b) => match (additive(a, slot)?, additive(b, slot)?) {
+            (true, true) => None,
+            (x, y) => Some(x || y),
+        },
+        Term::Sub(a, b) => {
+            b.bind(independent).ok()?;
+            additive(a, slot)
+        }
+        Term::If(p, a, b) => {
+            p.bind(independent).ok()?;
+            let y = additive(a, slot)?;
+            (y == additive(b, slot)?).then_some(y)
+        }
+        _ => t.bind(independent).ok().map(|_| false),
+    }
+}
+
+pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal: u32) -> Vec<Law> {
+    // A checked execution projection precedes the refinement when present.
+    // Use the equation, including its actual position in the conjunction.
+    let (row, refinement) = match evidence {
+        [row] => (row, format!("c_{ordinal}")),
+        [Evidence::Projection(_), row] => (row, format!("c_{ordinal}.2")),
+        _ => return vec![],
+    };
+    let Evidence::Refinement {
+        group,
+        inputs,
+        reference,
+        entries,
+    } = row
+    else {
+        return vec![];
+    };
+    let mut laws = vec![];
+    for slot in 0..*inputs {
+        if additive(reference.1, slot) != Some(true) {
+            continue;
+        }
+        let name = format!("c_{ordinal}_sampling_{slot}");
+        let reference_code = word(reference.1);
+        let members = entries
+            .iter()
+            .map(|(id, t)| format!("⟨{}, {}⟩", id.index(), word(t)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let proof = format!("
+theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩ :=
+  HaleIR.Sampling.checked {refinement} (by
+    intro ρ a
+    simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
+", group.index(), reference.0.index());
+        let row = serde_json::json!({
+            "ordinal": ordinal, "theorem": name, "inputs": inputs, "slot": slot,
+            "reference": reference.0.index(), "group": group.index(),
+            "distribution": "finite_uniform_with_replacement", "samples": "positive",
+            "assumptions": ["independent_draws", "permutation_of_batch", "signed_chunk_totals",
+                "exact_recombination"],
+            "observations": ["unbiased", "mean_squared_error", "expected_absolute_error"],
+            "backend": {
+                "requires": "HaleIR.Sampling.Allowed", "proves": "mean_squared_error_bound",
+                "convergence_requires": "vanishing_absolute_tolerance"
+            }
+        });
+        laws.push(Law { proof, row });
+    }
+    laws
+}
