@@ -1,11 +1,17 @@
 //! Certificate checking is deliberately independent of matching and discovery.
 use hale_model::proof::closure::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LIMIT: usize = 4096;
 const DEPTH: usize = 64;
 type Check<T = ()> = Result<T, String>;
 type Signatures<'a> = BTreeMap<&'a str, (&'a str, Vec<&'a str>)>;
+
+#[derive(Default)]
+pub(super) struct Domain {
+    signatures: BTreeMap<String, (String, Vec<String>)>,
+    sorts: BTreeSet<String>,
+}
 
 fn charge(depth: usize, left: &mut usize) -> Check {
     if depth > DEPTH || *left == 0 {
@@ -75,15 +81,72 @@ fn statement<'a>(s: &'a Statement, signatures: &mut Signatures<'a>) -> Check {
     Ok(())
 }
 
-pub(super) fn table(t: &Table) -> Check {
+pub(super) fn table_domain(t: &Table) -> Check<Domain> {
     let mut signatures = BTreeMap::new();
+    let mut sorts = BTreeSet::new();
     for (id, s) in t {
         if id.trim().is_empty() {
             return Err("empty statement id".into());
         }
         statement(s, &mut signatures).map_err(|e| format!("{id}: {e}"))?;
+        for ty in &s.binders {
+            sorts.insert(ty.clone());
+        }
+    }
+    let mut owned = BTreeMap::new();
+    for (sym, (ret, args)) in signatures {
+        sorts.insert(ret.to_string());
+        for a in &args {
+            sorts.insert((*a).to_string());
+        }
+        owned.insert(
+            sym.to_string(),
+            (
+                ret.to_string(),
+                args.into_iter().map(str::to_string).collect(),
+            ),
+        );
+    }
+    Ok(Domain {
+        signatures: owned,
+        sorts,
+    })
+}
+
+pub(super) fn table(t: &Table) -> Check {
+    table_domain(t).map(|_| ())
+}
+
+pub(super) fn lemma_statement(domain: &Domain, s: &Statement) -> Check {
+    let mut signatures = BTreeMap::new();
+    statement(s, &mut signatures)?;
+    for ty in &s.binders {
+        if !domain.sorts.contains(ty) {
+            return Err(format!("unknown binder sort {ty}"));
+        }
+    }
+    for (sym, (ret, args)) in signatures {
+        let Some((base_ret, base_args)) = domain.signatures.get(sym) else {
+            return Err(format!("unknown lemma symbol {sym}"));
+        };
+        if base_ret != ret
+            || base_args.len() != args.len()
+            || base_args.iter().zip(&args).any(|(a, b)| a != b)
+        {
+            return Err(format!("incompatible lemma symbol signature {sym}"));
+        }
     }
     Ok(())
+}
+
+pub(super) fn lemma(t: &Table, domain: &Domain, id: &str, s: &Statement) -> Check {
+    if id.trim().is_empty() {
+        return Err("empty lemma id".into());
+    }
+    if t.contains_key(id) {
+        return Err(format!("lemma id collides with source table: {id}"));
+    }
+    lemma_statement(domain, s).map_err(|e| format!("{id}: {e}"))
 }
 
 // Simultaneous substitution. Caller variables inside a supplied argument
@@ -114,6 +177,7 @@ fn subst(t: &Term, args: &[Term], depth: usize, left: &mut usize) -> Check<Term>
 
 struct Checker<'a> {
     table: &'a Table,
+    lemmas: &'a Table,
     id: &'a str,
     goal: &'a Statement,
     earlier: &'a BTreeMap<String, Fact>,
@@ -129,7 +193,15 @@ impl<'a> Checker<'a> {
         if id == self.id || fact.round >= self.round || (fact.round == 0) != fact.rule.is_none() {
             return Err("invalid premise round".into());
         }
-        let s = self.table.get(id).ok_or("unknown fact")?;
+        let s = match (self.table.get(id), self.lemmas.get(id)) {
+            (Some(_), Some(_)) => return Err("duplicate fact id".into()),
+            (Some(s), None) => s,
+            (None, Some(_)) if fact.round == 0 => {
+                return Err("synthesized lemma cannot be a seed".into());
+            }
+            (None, Some(s)) => s,
+            (None, None) => return Err("unknown fact".into()),
+        };
         if s.binders.len() != args.len() {
             return Err("wrong argument count".into());
         }
@@ -220,8 +292,27 @@ pub(super) fn rule(
     rule: &Rule,
 ) -> Check {
     let goal = t.get(id).ok_or("unknown goal")?;
+    let empty = Table::new();
+    rule_over(t, &empty, id, goal, earlier, round, rule)
+}
+
+/// Validate one derived rule for `goal` using only earlier facts from `table`
+/// and already-published `lemmas`.
+pub(super) fn rule_over(
+    table: &Table,
+    lemmas: &Table,
+    id: &str,
+    goal: &Statement,
+    earlier: &BTreeMap<String, Fact>,
+    round: usize,
+    rule: &Rule,
+) -> Check {
+    if round == 0 {
+        return Err("invalid premise round".into());
+    }
     let mut c = Checker {
-        table: t,
+        table,
+        lemmas,
         id,
         goal,
         earlier,

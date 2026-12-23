@@ -6,7 +6,7 @@ use super::*;
 use hale_model::proof::{Command, Print};
 pub(super) use native::literal_addresses;
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");
-const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
+pub(super) const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
 
 fn symbols(c: &Command) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -56,8 +56,10 @@ fn symbols(c: &Command) -> BTreeMap<String, String> {
 }
 
 pub(super) fn machine(text: &mut String, target: TargetSpec) {
-    text.push_str(text::TEXT);
-    text.push_str(CORE);
+    if !text.contains(CORE) {
+        text.push_str(text::TEXT);
+        text.push_str(CORE);
+    }
     if target.arch != TargetArch::Wasm32 {
         native::machine(text, target);
     }
@@ -132,7 +134,9 @@ pub(super) fn emit(
     }
     let layout = lean_list(&rows);
     let code = if target.arch == TargetArch::Wasm32 {
-        text.push_str(WASM);
+        if !text.contains(WASM) {
+            text.push_str(WASM);
+        }
         let names = symbols(c)
             .into_iter()
             .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))

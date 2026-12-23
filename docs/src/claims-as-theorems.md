@@ -163,6 +163,99 @@ the source project. `correspondence.json` identifies the original
 statement checked against each candidate and lists the axioms used.
 The source theorem's proof is never an input to discovery.
 
+When the elaborator cannot confirm an application domain, ingestion
+asks Lean's kernel to check definitional equality in the same scope.
+A successful check preserves the typed application. Proof discovery
+still has its own eligibility requirements.
+
+### Surveying larger selections
+
+Run `hale ingest-lean --survey-kernel indices/expressions.jsonl -o survey.jsonl`
+for a per-root inventory of the records in the example above. This reads
+one declaration at a time. It reassembles parsed Hale records before
+asking the shared verifier for candidates. An annotation error preserves
+the syntax. A projection refusal records where translation stopped.
+A first refusal count is an upper bound on how many statements one
+change might unlock. More restrictions can follow it.
+
+Survey rows always say `"correspondence":"unchecked"`. Re-extract the
+projected names using `--kernel --prove` in the trusted project, match
+the individual input line digests, and replay with `--check-kernel`.
+Only then count successful verdicts.
+
+For a complete benchmark, begin in a trusted compiled project, set
+`HALE` to a Hale checkout with a release build and use the unfolded
+audit dump. The extraction script selects local modules by paths under
+`--source` and follows both statement and proof edges through imports.
+It compiles the same extractor with the project's toolchain. Both
+output directories must be new.
+
+```sh
+python3 "$HALE/scripts/extract-lean-kernel.py" --module Main --root My.theorem \
+  --dump app/declarations.jsonl --source src --out inputs
+python3 "$HALE/scripts/lean-kernel-coverage.py" --hale "$HALE/target/release/hale" \
+  --module Main --inventory inputs/inventory.json --chunks inputs --out results
+```
+
+The benchmark checks one result per selected name, reports every
+first refusal, and re-extracts and replays all projected theorems.
+`results/declarations.jsonl` records each row. `results/coverage.json`
+keeps every selected theorem in the denominator. Private names and
+helper spellings remain in the count. These scripts require Python
+3.10 or newer and a project with Lean's native compiler available.
+
+### Structural proof plans
+
+A dependent statement can support an independent proof even when it
+has no executable or arithmetic projection. In a trusted compiled
+project, run these commands with the Hale checkout in `HALE` and a
+release build on PATH. The inventory is the one emitted by
+`extract-lean-kernel.py`. For a single `--kernel` package use its
+`expressions.jsonl` file and omit the first `--inventory` argument.
+
+```sh
+hale ingest-lean --plan-structural inputs/chunk-*.jsonl -o plans.jsonl
+python3 "$HALE/scripts/check-lean-structure.py" --module Main \
+  --plans plans.jsonl --inventory inputs/inventory.json --out checked
+python3 "$HALE/scripts/check-lean-structure.py" --module Main \
+  --plans checked/proofs.jsonl --inventory checked/proofs.json \
+  --require-all --out replay
+cmp checked/proofs.jsonl replay/proofs.jsonl
+```
+
+Use new output locations and the original Lean toolchain. The planner
+walks the checked occurrence graph. It retains each theorem's complete
+type, including abstract domains and universe parameters, and proposes
+reflexivity on equality conclusions. A plan makes no proof claim.
+
+For other goals the compiler can discharge local assumptions,
+decompose propositional connectives, follow local equalities in
+either direction and transport equality through a common function.
+Data arguments and local definitions still occupy binder slots.
+Equality paths use only the supplied hypotheses and equality
+elimination. The checker rejects an invalid path even if it names
+similar terms. For a conjunction it can try reflexivity on the
+individual equalities. For an equivalence it can try returning each
+direction's own premise. These attempts succeed only when the kernel
+accepts the entire proof. A search limit or kernel timeout leaves an open goal.
+
+The checker rebuilds each statement from the graph and compares it to
+the original signature, including binder and level names. It checks
+the proposed proof term in the project kernel and tests definitional
+equality of its inferred type with the statement. Each attempt has a limit
+of 200,000 kernel heartbeats and 2,048 recursion levels. The report
+distinguishes exhaustion from a failed conversion. The checker uses the project's definitions
+and declarations for conversion. It never reads the source theorem's
+proof. The report lists theorem constants appearing inside statement
+arguments carried into the term. Such constants remain part of the
+trusted statement context.
+
+`results.jsonl` records every statement check. `proofs.jsonl` contains
+only successful instructions with their complete input statements.
+`--require-all` checks this smaller file against its exact inventory.
+Run the full command to audit completeness and refusal counts. Count
+overlapping successes with the index projection only once by Lean name.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
@@ -1488,6 +1581,15 @@ two printers. Both append high nibbles to a previous sequence and price
 the result. The previous sequence and rate must agree. The compiler
 preserves the exact operation in the rate expression, so a change from
 masking the rate to setting those bits invalidates the comparison.
+
+When an intermediate bridge equation is omitted from `claims`,
+`--lean-derive` decomposes the remaining open comparison backward into
+typed intermediate equations and discharges them from the independently
+checked leaves. `tests/lean/verification/ledger_stages.hl` and
+`tests/lean/verification/sensor_pipeline.hl` exercise multi-hop chains,
+nested and multi-argument congruence, constructor and word contexts,
+non-variable substitutions and right-hand peeling without explicit
+bridge claims in the source.
 
 Use `hale run --lean-derive FILE` or `hale build --lean-derive FILE`
 when a required claim needs this search. These forms request discovery

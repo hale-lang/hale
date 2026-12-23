@@ -21,6 +21,8 @@ mod phase;
 mod transport;
 #[path = "structural/saturation.rs"]
 mod saturation;
+#[path = "structural/synthesis.rs"]
+mod synthesis;
 #[path = "structural/fold.rs"]
 mod fold;
 #[path = "structural/scan.rs"]
