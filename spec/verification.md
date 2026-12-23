@@ -6027,6 +6027,79 @@ meant is the caller's. Not covered: the method's callers, the dispatch
 that reaches it, a second request that arrives while the first is
 running, and Wasm32.
 
+### A claim about one invocation on its linked method
+
+Some claims are about one invocation of a method: `ensures(all G, P)`
+where `P` relates a method's result and the state it leaves to the
+state and request it started with, and `refines(all G, f)` where a
+member of `G` is a method with a step. The model proves such a claim
+from the method's step. Its theorem `c_N` says that for every state
+and every request the invocation gives a state and a reply that
+satisfy the claim's condition.
+
+Where the linked check holds the method to its step, the claim is
+bound to the linked method. What the method owes is
+
+```lean
+def HaleTrace.Upholds (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree)
+    (P : List W → List W → Reply W → Prop) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    ∃ r : Reply W, r.delivered m' (t.value sp e 0 fun _ => 8) ∧
+      P (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)
+        (state p (e.reg self) m0 m' scope) r
+```
+
+On every run replayed on the memory it started with, the run delivers
+a reply, and `P` holds of the state words at entry followed by the
+inputs, the state words the run leaves, and that reply. The premises
+are those of `Answers`, and the statement names no instruction.
+
+`c_N_method_M_linked` is `Upholds` for the method with function id `M`,
+with `P` the claim's own condition. `hclaim_N_M` states it over the
+same numbered words as `c_N`: the state words at entry, the request,
+the state words after, the reply. A reply that is a record of one word
+is that word. The theorem is `HaleTrace.Answers.upholds` applied to
+`handles_M` and to `c_N`, by way of `functional_retry_M`, the model's
+proof that the invocation `c_N` speaks of and the step `handles_M`
+speaks of are the same function. Nothing about the claim is proved a
+second time on the instructions: the linked method does the step, and
+the step satisfies the claim.
+
+A `refines` claim says one thing more. Where the group's reference is
+`f`, the condition includes that the reply is `f`'s body, as the model
+records it, evaluated on the state words at entry and the request.
+
+Each bound claim is a row of `artifact.bindings` with the ordinal, the
+method's `function` and `symbol`, the `theorem`, `execution` naming
+`handles_M`, and an `observation`: `method-commit-and-word` for a
+method that returns a word, `method-commit-and-receipt` for one that
+replies a record of one word, `method-commit` for one that replies
+nothing.
+
+An ordinal is bound only when every invocation its evidence speaks of
+is of a method whose row in `artifact.methods` is `linked`, and whose
+state words are in the order the model lists them: a caller's kept
+fields, all of them, before its child's. Any other ordinal keeps its
+model theorem, is listed in `coverage.model_only_ordinals`, and
+refuses nothing.
+
+`tests/lean/verification/settings.hl` has four such claims. `prior`
+holds the seam `Panel::commit` to the reference `previous_level`.
+`receipt`, `stored` and `value` relate the handler `Panel::apply`'s
+reply and the state it leaves to the state and the request it started
+with. All four are bound on Linux x86-64 and macOS ARM64.
+
+Assumed: the premises of `Answers`, as above. Not covered: everything
+`Answers` does not cover. The theorem is about one run of one linked
+method. It does not say the claim holds of the program's executions:
+the method's callers, the dispatch that reaches it and a second
+request that arrives while the first is running are outside it, and
+`coverage.whole_program` stays `false`.
+
 ### Linked session handlers
 
 For a checked literal-key `exactly_once` law with `session`, `hale-session-v1`

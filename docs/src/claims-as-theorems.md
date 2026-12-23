@@ -1212,6 +1212,39 @@ composed step: that request, that state, that reply.
 keeps a field of its own beside the child, takes a request of two
 words and replies a word it computes from the callee's.
 
+A claim about one invocation of such a method follows it to the linked
+code. `settings.hl` makes four. Three are about the handler:
+
+```hale
+receipt: require ensures(all changes, result.previous == old(store.level));
+stored: require ensures(all changes, store.key == 7 && store.present == 1);
+value: require ensures(
+    all changes,
+    store.level == choose(change.level < 0, 0, change.level)
+);
+```
+
+and `prior: require refines(all commits, previous_level)` holds the
+seam to a reference function. The model proves each from the method's
+step, as `c_N`. The linked method does that step, so every run of it
+satisfies the claim's condition on its own words:
+`c_N_method_M_linked` is an `HaleTrace.Upholds`, which says that the
+state words the run started with, its inputs, the state words it
+leaves and the reply it delivers stand in the claim's relation. For
+`receipt` that reads: the word of the record the run returns is the
+level the child held when the run began. The claim is not proved again
+on the instructions. `handles_M` ties the instructions to the step,
+and the model's theorem ties the step to the claim.
+
+The manifest lists each under `artifact.bindings`, with the claim's
+ordinal, the method and an `observation` that says what the method
+returns: a word, a record of one word, or nothing. A claim about a
+method the linked check does not hold to its step stays with the
+model, and its ordinal is in `coverage.model_only_ordinals`. What the
+theorem is about is one run of one method. It does not follow the
+claim through the method's callers or through the dispatch that
+reaches it.
+
 `artifact.methods` in the manifest has a row for each method with a
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that
