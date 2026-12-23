@@ -204,6 +204,34 @@ fn grouped_witnesses_round_trip_through_law_admission() {
 }
 
 #[test]
+fn disequality_remains_one_comparison_at_the_proposition_limit() {
+    let dir = scratch("comparison-depth");
+    for n in [62, 63] {
+        let nested = |head: &str, atom: &str| format!("{}{atom}{}", head.repeat(n), ")".repeat(n));
+        let goal = nested("implies(0 == 0, ", "0 != 1");
+        let premise = nested("implies(0 != 1, ", "0 == 0");
+        let negated = nested("!(", "0 != 1");
+        program(&dir, &[&goal, &premise, &negated]);
+        for args in [
+            &["verify", "main.hl", "--dump-topology=depth.json"][..],
+            &["verify", "main.hl", "--check-topology", "depth.json"],
+            &["topology", "graph", "depth.json"],
+        ] {
+            let (code, out, err) = run(args, &dir);
+            assert_eq!(code, 0, "{n} {args:?} {out} {err}");
+        }
+        let top = read(&dir, "depth.json");
+        let rows = top["law"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for (row, expected) in rows.iter().zip([goal, premise, negated]) {
+            assert_eq!(row["law"]["operand"], expected);
+            assert_eq!(row["verdict"], "uncertified");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn failed_and_unsupported_goals_preserve_independent_evidence() {
     let dir = scratch("propositions-partial");
     program(
