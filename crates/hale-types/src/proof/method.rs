@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 /// Evaluate a term in the current symbolic snapshot. A saved local
 /// keeps the value at its definition even across subsequent writes.
-fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
+pub(super) fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
     let mut charge = |n| {
         *fuel = fuel
             .checked_sub(n)
@@ -31,6 +31,7 @@ fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
     })
 }
 
+mod layout;
 mod outcome;
 
 /// These assertions stand on their own, even without a claims block.
@@ -43,12 +44,17 @@ pub(crate) fn derive<'a>(
     let mut sites = None;
     for item in programs.iter().flat_map(|p| &p.items) {
         let TopDecl::Locus(l) = item else { continue };
-        if l.repo.is_none() {
+        if l.repo.is_none() && facts.ledgers.is_empty() {
             continue;
         }
         for member in &l.members {
             let LocusMember::Fn(f) = member else { continue };
-            if f.decorators.iter().any(|d| d.name == "idempotent") {
+            if !facts.ledgers.is_empty() && super::history::sender(l, f) {
+                if let Some(id) = method_id(f.id) {
+                    facts.senders.insert(id);
+                }
+            }
+            if l.repo.is_some() && f.decorators.iter().any(|d| d.name == "idempotent") {
                 if let Some(id) = method_id(f.id) {
                     let sites =
                         sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
@@ -60,6 +66,18 @@ pub(crate) fn derive<'a>(
 }
 
 pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+    project_writes(sites, l, f, |_| {})
+}
+
+/// Observe logical writes at statement boundaries, before a later
+/// assignment can hide them. Temporary list slots are private to one
+/// operation, so a bounded update has one visible state.
+pub(super) fn project_writes(
+    sites: &state::Sites<'_>,
+    l: &LocusDecl,
+    f: &FnDecl,
+    mut observe: impl FnMut(&[Term]),
+) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()
@@ -73,20 +91,14 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     {
         return Err("needs a local, monomorphic method");
     }
-    let mut fields = vec![];
-    let mut scope = BTreeMap::new();
-    for m in &l.members {
-        if let LocusMember::Params(b) = m {
-            for p in &b.params {
-                if !matches!(p.ty, Some(TypeExpr::Primitive(PrimType::Int, _))) || p.serve.is_some()
-                {
-                    return Err("needs an Int receiver state");
-                }
-                scope.insert(format!("self.{}", p.name.name), Term::Arg(fields.len()));
-                fields.push(p.name.name.clone());
-            }
-        }
-    }
+    let (fields, bounded, mut scope) = layout::fields(sites, l, f)?;
+    let normalized;
+    let f = if fields.iter().any(|name| name.contains('.')) {
+        normalized = state::records::write_paths(f);
+        &normalized
+    } else {
+        f
+    };
     let mut arguments = vec![];
     for p in &f.params {
         if p.default.is_some() {
@@ -121,6 +133,19 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     let (rejections, body) = outcome::prefix(sites, l, f, stmts, &mut eval, &scope)?;
     let mut writes = Vec::new();
     for stmt in body {
+        if layout::write(
+            stmt,
+            &bounded,
+            fields.len(),
+            &mut eval,
+            &scope,
+            &mut slots,
+            &mut writes,
+            &mut fuel,
+        )? {
+            observe(&slots[..fields.len()]);
+            continue;
+        }
         if let Stmt::Let {
             name,
             value,
@@ -140,6 +165,7 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
             let (i, rhs) = state::assignment(stmt, &mut eval, &scope, &fields, &BTreeMap::new())?;
             slots[i] = apply(&rhs, &slots, &mut fuel)?;
             writes.push((i, rhs));
+            observe(&slots[..fields.len()]);
         }
     }
     let (returns, reply_fields) = match (&f.ret, reply) {
@@ -166,11 +192,12 @@ pub(super) fn project(sites: &state::Sites<'_>, l: &LocusDecl, f: &FnDecl) -> Re
     slots.truncate(fields.len());
     Ok(Method {
         fields,
+        bounded,
         arguments,
         after: slots,
         reply,
         reply_fields,
-        program,
+        program: hale_model::proof::MethodSource::Frame(program),
         rejections,
     })
 }
@@ -206,7 +233,8 @@ fn search(m: &Method, n: usize) -> Result<Option<Vec<i64>>> {
             if !m.rejections.is_empty() && decide::follows(&goal, &[], n) {
                 continue;
             }
-            if let Some(xs) = decide::counterexample(&goal, n) {
+            if let Some(xs) = decide::counterexample(&goal, n).filter(|xs| layout::canonical(m, xs))
+            {
                 return Ok(Some(xs));
             }
             open = true;
@@ -272,7 +300,13 @@ impl Parameters {
                 return None;
             }
             // A method with a loop is outside this projection.
-            Term::Repeat(..) => return None,
+            Term::BitAnd(..)
+            | Term::BitOr(..)
+            | Term::BitXor(..)
+            | Term::Shl(..)
+            | Term::Shr(..)
+            | Term::BitNot(..)
+            | Term::Repeat(..) => return None,
         };
         if u8::try_from(value).is_ok() {
             return Some(value);

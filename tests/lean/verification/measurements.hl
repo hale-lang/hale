@@ -1,0 +1,48 @@
+// Count only emitted measurements. A reset consumes no output slot.
+type Log { node: Event = Event::End; }
+type Event = enum { End, Reset(Log), Sample(Int, Log) };
+type Report { node: Row = Row::Done; }
+type Row = enum { Done, More(Int, Report), Incomplete };
+
+fn readings(xs: Log) -> Report {
+    return match xs.node {
+        Event::End -> Report { node: Row::Done },
+        Event::Reset(rest) -> readings(rest),
+        Event::Sample(x, rest) -> Report { node: Row::More(x + 2, readings(rest)) },
+    };
+}
+
+fn take(xs: Report, n: Int) -> Report {
+    return match xs.node {
+        Row::Done -> Report { node: Row::Done },
+        Row::Incomplete -> Report { node: Row::Incomplete },
+        Row::More(x, rest) -> if n == 0 { Report { node: Row::Incomplete } }
+        else { Report { node: Row::More(x, take(rest, n - 1)) } },
+    };
+}
+fn expected(xs: Log, n: Int) -> Report { return take(readings(xs), n); }
+
+fn project(xs: Log, n: Int) -> Report {
+    return match xs.node {
+        Event::End -> Report { node: Row::Done },
+        Event::Reset(rest) -> project(rest, n),
+        Event::Sample(v, rest) -> if n != 0 {
+            Report { node: Row::More(v + 2, project(rest, n - 1)) }
+        } else { Report { node: Row::Incomplete } },
+    };
+}
+
+group projections = { project };
+claims { bounds: require refines(all projections, expected); }
+
+fn main() {
+    let xs = Log { node: Event::Reset(Log { node: Event::Sample(4, Log { }) }) };
+    match project(xs, 0).node {
+        Row::Incomplete -> std::test::assert(true, "short"),
+        _ -> std::test::assert(false, "lost truncation"),
+    }
+    match project(xs, 1).node {
+        Row::More(v, rest) -> std::test::assert(v == 6, "offset"),
+        _ -> std::test::assert(false, "failed to emit"),
+    }
+}

@@ -1,0 +1,26 @@
+fn charge(a: Int, b: Int) -> Int {
+    let d = (a - b) & 63;
+    if d < 23 { return d + d; }
+    return 46;
+}
+fn tariff(a: Int, b: Int) -> Int {
+    let d = (a - b) & 63;
+    if d > 22 { return 46; }
+    return d << 1;
+}
+fn invert(a: Int) -> Int {
+    let v = a & 31;
+    if v < 8 { return v + 24; }
+    return v - 8;
+}
+group charges = { charge };
+group rotations = { invert };
+claims {
+    capped: require refines(all charges, tariff);
+    shift: require ensures(all rotations, result == (((a & 31) + 24) & 31));
+}
+
+fn main() {
+    std::test::assert(charge(1, 9) == 46, "saturation");
+    std::test::assert(invert(3) == 27, "rotation");
+}

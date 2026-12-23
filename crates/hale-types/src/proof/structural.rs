@@ -1,4 +1,6 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
+mod observation;
+pub use observation::Observation;
 mod project;
 pub(super) use project::project;
 
@@ -10,12 +12,96 @@ use hale_model::{
 };
 use std::collections::BTreeSet;
 
+use hale_model::proof::{Compare, Condition, Term};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BitLaw {
+    pub inputs: usize,
+    pub left: Term,
+    pub right: Term,
+    /// A universally inverted output bit, or None for word equality.
+    pub different_at: Option<u8>,
+}
+
+/// Evidence for a constructor comparison that needs a word-level
+/// condition to show that some of its arms cannot be reached.
+#[derive(Debug)]
+pub struct Guarded {
+    pub slots: Vec<(usize, Sort)>,
+    pub left: Value,
+    pub right: Value,
+    pub names: Vec<usize>,
+    pub indicator: Term,
+    pub structure: Comparison,
+}
+
+#[derive(Debug)]
+pub enum Comparison {
+    Same,
+    Impossible,
+    Words,
+    Left(Box<Self>, Box<Self>),
+    Right(Box<Self>, Box<Self>),
+    Apply(Box<Self>, Box<Self>),
+}
+
 /// The arguments abstracted by the proof and their original specializations.
 #[derive(Debug)]
 pub struct Lemma {
     pub params: Vec<(Sort, Value)>,
     pub left: Value,
     pub right: Value,
+    pub bits: Vec<BitLaw>,
+    pub guarded: Vec<Guarded>,
+}
+
+/// A direct induction, or two independent inductions with the same
+/// intermediate function. Neither assumes the other's conclusion.
+#[derive(Debug)]
+pub enum Derivation {
+    Direct(Lemma),
+    Prefixes(Vec<Prefix>),
+    /// Prove equality on *every* intermediate input, then apply it to
+    /// the common producer at the actual arguments of the claim.
+    Precompose {
+        producer: usize,
+        outer: Lemma,
+    },
+    Compose(Box<Composition>),
+}
+
+impl Derivation {
+    pub fn uses_bits(&self) -> bool {
+        let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
+        match self {
+            Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
+            Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
+            Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
+        }
+    }
+}
+
+/// One constructor pattern in a complete recursive case split.
+/// Only the final case can assume the equation on a strict tail.
+#[derive(Debug)]
+pub struct Prefix {
+    pub input: Value,
+    pub fields: Vec<Sort>,
+    pub tail: Option<usize>,
+    pub laws: Vec<BitLaw>,
+}
+
+/// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)
+/// for every z and m(p(x)) = q(x) for every x.
+#[derive(Debug)]
+pub struct Composition {
+    pub producer: usize,
+    pub consumer: usize,
+    pub intermediate: usize,
+    pub reference_producer: usize,
+    pub reference_consumer: usize,
+    pub outer: Lemma,
+    pub inner: Lemma,
 }
 
 #[derive(Debug)]
@@ -24,8 +110,129 @@ pub struct Proof<'a> {
     pub family: usize,
     pub group: GroupId,
     pub spec: (FunctionId, usize),
-    pub entries: Vec<(FunctionId, usize, Lemma)>,
+    pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
+    pub capacity: Option<Capacity>,
+}
+
+/// A position in the result type contributing one element to its
+/// length, or a terminal constructor carrying no tail. Only linear
+/// result families have this sequence interpretation.
+#[derive(Debug)]
+pub struct Capacity {
+    pub limiter: usize,
+    /// The public word passed through to the limiting traversal.
+    pub budget: usize,
+    pub input: usize,
+    pub result: usize,
+    pub tails: Vec<Option<usize>>,
+}
+
+impl Capacity {
+    /// Bind the position to the replay root. Preserve the original
+    /// two-input name for a bound on argument one.
+    pub fn theorem(&self, ordinal: u32) -> String {
+        if self.budget == 1 {
+            format!("c_{ordinal}_capacity")
+        } else {
+            format!("c_{ordinal}_capacity_arg{}", self.budget)
+        }
+    }
+
+    pub(super) fn discover(ir: &Program, reference: usize) -> Option<Self> {
+        let f = &ir.functions[reference];
+        let Sort::Data(result) = f.result else {
+            return None;
+        };
+        // A specification may bound the output of another traversal.
+        // The traversal itself need not have any size invariant.
+        let (limiter, budget) = match f.equations.as_ref().ok()? {
+            Equations::Cases(_) => (reference, 1),
+            Equations::Return(Value::Apply(g, args)) => {
+                let [_, Value::Slot(slot)] = args.as_slice() else {
+                    return None;
+                };
+                (*g, *slot)
+            }
+            _ => return None,
+        };
+        if f.inputs.get(budget) != Some(&Sort::Word) {
+            return None;
+        }
+        // A chain of checked nonrecursive wrappers can change the data
+        // input while passing the budget on unchanged. Keep the original
+        // public slot, and never follow arithmetic on that slot.
+        let mut limiter = limiter;
+        while let Ok(Equations::Return(Value::Apply(next, args))) = &ir.functions[limiter].equations
+        {
+            if !matches!(args.as_slice(), [_, Value::Slot(1)]) {
+                return None;
+            }
+            limiter = *next;
+        }
+        let g = &ir.functions[limiter];
+        let [Sort::Data(input), Sort::Word] = g.inputs[..] else {
+            return None;
+        };
+        let Equations::Cases(rows) = g.equations.as_ref().ok()? else {
+            return None;
+        };
+        let mut tails = Vec::new();
+        for (_, fields) in &ir.families[result].variants {
+            let mut more = fields
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| **t == Sort::Data(result))
+                .map(|(i, _)| i);
+            tails.push(more.next());
+            if more.next().is_some() {
+                return None;
+            }
+        }
+        let c = Self {
+            limiter,
+            budget,
+            input,
+            result,
+            tails,
+        };
+        let mut spends = false;
+        for v in rows {
+            if !c.bound(v, false, &mut spends) {
+                return None;
+            }
+        }
+        spends.then_some(c)
+    }
+
+    // A recursive emission needs an available slot and must pass one
+    // less to a child. Traversing without emitting may reuse the budget.
+    fn bound(&self, v: &Value, positive: bool, spends: &mut bool) -> bool {
+        use Value::*;
+        match v {
+            Branch(op, test, yes, no) => {
+                let check =
+                    *op == Compare::Eq && matches!(**test, [Slot(1), Lit(0)] | [Lit(0), Slot(1)]);
+                self.bound(yes, positive, spends) && self.bound(no, positive || check, spends)
+            }
+            Apply(i, args) => *i == self.limiter && matches!(args.as_slice(), [Slot(_), Slot(1)]),
+            Construct(t, k, fields) if *t == self.result => {
+                let Some(index) = self.tails[*k] else {
+                    return true;
+                };
+                let Apply(i, args) = &fields[index] else {
+                    return false;
+                };
+                if !positive || *i != self.limiter {
+                    return false;
+                }
+                *spends = true;
+                matches!(args.as_slice(), [Slot(_), Binary(Op::Sub, x, y)]
+                    if **x == Slot(1) && **y == Lit(1))
+            }
+            _ => false,
+        }
+    }
 }
 
 fn callees(v: &Value, out: &mut BTreeSet<usize>) {
@@ -35,6 +242,11 @@ fn callees(v: &Value, out: &mut BTreeSet<usize>) {
     }
     match v {
         Apply(_, xs) | Construct(_, _, xs) => xs.iter().for_each(|x| callees(x, out)),
+        Branch(_, test, yes, no) => {
+            test.iter().for_each(|x| callees(x, out));
+            callees(yes, out);
+            callees(no, out);
+        }
         Binary(_, a, b) => {
             callees(a, out);
             callees(b, out);
@@ -94,12 +306,9 @@ pub(super) fn try_refinement<'a>(
     };
     let spec = key(reference)?;
     let decl = &ir.functions[spec];
-    let [Sort::Data(family)] = &decl.inputs[..] else {
+    let [Sort::Data(family), ..] = &decl.inputs[..] else {
         return None;
     };
-    if decl.result != Sort::Word {
-        return None;
-    }
     let mut proof = Proof {
         program: ir,
         family: *family,
@@ -107,6 +316,7 @@ pub(super) fn try_refinement<'a>(
         spec: (reference, spec),
         entries: vec![],
         order: vec![],
+        capacity: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -130,14 +340,16 @@ pub(super) fn try_refinement<'a>(
                 )));
             }
             visit(ir, f, &mut proof.order, &mut active)?;
-            let lemma = reduce::discover(ir, *family, f, spec, &proof.order).map_err(|why| {
-                match reduce::witness(ir, *family, f, spec) {
-                    Some(example) => Refusal::Violated(example),
-                    None => Missing(format!("`{}`: {why}", imp.name)),
-                }
-            })?;
+            let lemma =
+                reduce::discover(ir, f, spec, &mut proof.order).map_err(
+                    |why| match reduce::witness(ir, *family, f, spec) {
+                        Some(example) => Refusal::Violated(example),
+                        None => Missing(format!("`{}`: {why}", imp.name)),
+                    },
+                )?;
             proof.entries.push((id, f, lemma));
         }
+        proof.capacity = Capacity::discover(ir, spec);
         Ok(Evidence::Structural(Box::new(proof)))
     })())
 }

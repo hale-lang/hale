@@ -1,0 +1,19 @@
+// Four bodies under one reference: a sum through a helper, a counted
+// loop, a product less the argument, and three additions.
+fn triple(x: Int) -> Int { return x * 3; }
+fn twice(a: Int) -> Int { return a + a; }
+fn scale(v: Int) -> Int { return twice(v) + v; }
+fn folded(v: Int) -> Int {
+    let mut total = 0;
+    for i in 0..3 { total += v; }
+    return total;
+}
+fn apart(v: Int) -> Int { return v * 4 - v; }
+fn spare(v: Int) -> Int { return v + v + v; }
+group scales = { scale, folded, apart, spare };
+main locus Calibration {
+    claims {
+        agreed: require refines(all scales, triple);
+    }
+}
+fn main() { Calibration { }; }

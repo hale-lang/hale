@@ -2,6 +2,7 @@
 //! One assignment is one transition. A write is evaluated from arbitrary
 //! pre-state and arguments, without assuming a particular caller.
 mod child;
+mod service;
 use super::{decide, execute::Evaluator, Evidence, Refusal};
 pub(super) mod bounded;
 use crate::listener_window::{for_each_expression_root, visit_block, visit_expr, Root, Visited};
@@ -25,6 +26,7 @@ pub(super) struct Sites<'a> {
     indirect_fields: BTreeSet<&'a str>,
     pub(super) literals: BTreeMap<&'a str, Vec<&'a [StructInit]>>,
     pub(super) external: BTreeSet<&'a str>,
+    pub(super) callers: BTreeMap<NodeId, (Vec<String>, Write)>,
 }
 
 impl<'a> Sites<'a> {
@@ -108,6 +110,18 @@ impl<'a> Sites<'a> {
         sites
     }
 
+    pub(super) fn list(&self, name: &str, elem: &TypeExpr, cap: usize, init: &ParamInit) -> Result<(), &'static str> {
+        if !matches!(elem, TypeExpr::Primitive(PrimType::Int, _))
+            || !matches!(init, ParamInit::Inferred)
+            || !(1..=16).contains(&cap)
+            || self.outside_lists.contains(name)
+            || self.outside_lists.contains("")
+        {
+            return Err("needs an unaliased empty bounded[Int; 1..16] field");
+        }
+        Ok(())
+    }
+
     pub fn sent_fields(&self, site: hale_syntax::Span) -> Option<BTreeMap<String, i64>> {
         let mut hits = self
             .sends
@@ -158,14 +172,7 @@ impl<'a> Sites<'a> {
                         }
                         if let Some(TypeExpr::Bounded { elem, cap, .. }) = &p.ty {
                             let name = &p.name.name;
-                            if !matches!(elem.as_ref(), TypeExpr::Primitive(PrimType::Int, _))
-                                || !matches!(p.init, ParamInit::Inferred)
-                                || !(1..=16).contains(cap)
-                                || self.outside_lists.contains(name.as_str())
-                                || self.outside_lists.contains("")
-                            {
-                                return Err("needs an unaliased empty bounded[Int; 1..16] field");
-                            }
+                            self.list(name, elem, *cap as usize, &p.init)?;
                             bounded.insert(name.clone(), (fields.len(), *cap as usize));
                             fields.push(format!("{name}.count()"));
                             fields.extend((0..*cap).map(|i| format!("{name}[{i}]")));
@@ -197,6 +204,9 @@ impl<'a> Sites<'a> {
                                 let child =
                                     child::Child::new(self, definition, fields.len(), eval)?;
                                 default.extend(child.initial(self, e, eval)?);
+                                for (path, (base, cap)) in &child.state.bounded {
+                                    bounded.insert(format!("{}.{path}", p.name.name), (child.offset + base, *cap));
+                                }
                                 fields.extend(
                                     child
                                         .state
@@ -244,11 +254,10 @@ impl<'a> Sites<'a> {
                     }
                 }
                 LocusMember::Fn(f)
-                    if f.decorators.is_empty()
+                    if f.decorators.iter().all(|d| matches!(d.name.as_str(), "effects" | "idempotent"))
                         && f.rpc.is_none()
                         && f.generics.is_empty()
                         && f.ffi.is_none()
-                        && f.fallible.is_none()
                         && !f.export =>
                 {
                     methods.push(f)
@@ -319,7 +328,24 @@ impl<'a> Sites<'a> {
         if !children.is_empty() {
             methods = child::ordered(methods)?;
         }
+        let mut composed = !children.is_empty();
         for f in methods {
+            // A checked pure caller contributes a complete method outcome
+            // but no new writes. All its callee writes are already lifted,
+            // even when another caller can invoke the child independently.
+            if let Some((layout, operation)) = self.callers.get(&f.id) {
+                if layout != &fields {
+                    return Err("caller and receiver layouts differ");
+                }
+                composed = true;
+                updates.push(operation.clone());
+                continue;
+            }
+            if f.fallible.is_some() || !f.decorators.is_empty() {
+                composed = true;
+                updates.push(service::operation(self, l, f, &fields, &mut writes)?);
+                continue;
+            }
             let normalized;
             let f = if layouts.is_empty() {
                 f
@@ -338,6 +364,11 @@ impl<'a> Sites<'a> {
             {
                 continue;
             }
+            if f.ret.is_some() || f.body.tail.is_some() {
+                composed = true;
+                updates.push(service::operation(self, l, f, &fields, &mut writes)?);
+                continue;
+            }
             let mut scope: BTreeMap<_, _> = fields
                 .iter()
                 .enumerate()
@@ -348,9 +379,6 @@ impl<'a> Sites<'a> {
                     return Err("expected explicit Int arguments");
                 }
                 scope.insert(p.name.name.clone(), Term::Arg(fields.len() + i));
-            }
-            if f.body.tail.is_some() || f.ret.is_some() {
-                return Err("needs a unit update method");
             }
             let mut snapshot: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
             let mut budget = 16384usize;
@@ -456,7 +484,7 @@ impl<'a> Sites<'a> {
         }
         Ok(StateMachine {
             saturation: super::saturate::infer(&initial, &writes, bounded.values().copied()),
-            composed: !children.is_empty(),
+            composed,
             fields,
             framed,
             bounded,
@@ -606,7 +634,7 @@ pub(super) fn laws<'a>(
                     Reference::Element(_, _, i, k) => Some((*i, *k)),
                     _ => None,
                 };
-                let term = bounded::observe(state, name, *old, index, two_state, values)?;
+                let term = bounded::observe(&state.bounded, name, *old, index, two_state, values)?;
                 fuel = fuel
                     .checked_sub(term.nodes())
                     .ok_or_else(|| Missing("list observation exceeds projection budget".into()))?;
@@ -647,13 +675,13 @@ pub(super) fn laws<'a>(
         }
     }
     let before: Vec<_> = (0..fields.len()).map(Term::Arg).collect();
-    let validity = bounded::valid(state, &before).filter(|_| two_state);
+    let validity = bounded::valid(&state.bounded, &before).filter(|_| two_state);
     if let Some(p) = &validity {
         for init in &state.initial {
-            decide::check(name, fields.len(), bounded::valid(state, init).unwrap())?;
+            decide::check(name, fields.len(), bounded::valid(&state.bounded, init).unwrap())?;
         }
         for w in &state.writes {
-            let post = bounded::valid(state, &w.after).unwrap();
+            let post = bounded::valid(&state.bounded, &w.after).unwrap();
             let goal = Condition::Implies(p.clone().into(), post.into());
             if !decide::follows(&goal, &[], fields.len() + w.parameters) {
                 return Err(Missing(

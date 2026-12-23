@@ -1,0 +1,30 @@
+type Weights { arm: Shape = Shape::Parcel(1); }
+type Shape = enum { Parcel(Int), Omit(Weights, Weights), Combine(Weights, Weights) };
+
+fn total(w: Weights) -> Int {
+    return match w.arm {
+        Shape::Combine(l, r) -> total(l) + total(r),
+        Shape::Parcel(x) -> x,
+        Shape::Omit(l, r) -> total(l) - total(r),
+    };
+}
+
+fn measure(w: Weights) -> Int {
+    return match w.arm {
+        Shape::Parcel(x) -> x,
+        Shape::Combine(l, r) -> measure(l) + measure(r),
+        Shape::Omit(l, r) -> measure(l) - measure(r),
+    };
+}
+
+group aggregators = { measure };
+claims {
+    preserve: require refines(all aggregators, total);
+}
+fn main() {
+    let w = Weights {
+        arm: Shape::Omit(Weights { arm: Shape::Parcel(8) }, Weights { arm: Shape::Parcel(21) }),
+    };
+    std::test::assert(measure(w) == total(w), "tally");
+    println(measure(w));
+}
