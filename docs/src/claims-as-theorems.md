@@ -323,6 +323,14 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
+
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
@@ -679,12 +687,22 @@ one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -912,6 +930,32 @@ the old level. The handler must put that value in `result.previous`,
 install key 7 and store the requested level clamped below at zero.
 The receipt can be wrong even when both attempts leave identical
 storage. Changing the reply leaves the state and effect laws available.
+
+For a linked Wasm record handler, look up `dispatch_scope.entry` on
+its artifact entry. That computation follows the exported command
+through startup to the first decoded pair of calls. In `settings.hl`
+the request at this boundary is 18. If a branch skips the pair, the
+computation yields `none` and the individual method proofs remain
+available. The prefix assumes a quiescent queue, successful allocations
+and the stated runtime contracts. It does not prove that a reply was
+lost or that the whole command completed.
+
+When the source proof also supplies a pair of call sites, inspect
+`caller_segments`. Each segment names a `registered` computation.
+It checks which child the startup frame points to, the request read
+from that call and the initial journal word, if present. In the
+later pair in `settings.hl` the request is 27. Changing that journal
+increment can invalidate this match while leaving the earlier pair
+intact.
+
+The `outcome` computation replays both calls on the same memory.
+Check the result before using `verified`. An absent outcome leaves the
+execution open. On the later pair the two calls return 18 and 27,
+the stored level stays at 27 after the retry, and the journal moves
+from 0 to 1. Follow `store.routed` to compare those receipts and
+updates with provider attempts. The comparison requires `Implements`
+and `ReportsWith` for the resolved store operation and `Routes` for
+the queue. A loss can occur before admission or after the write.
 
 In `tests/lean/verification/station.hl` the method on a child increments
 a tag on every call. It has no retry marker. The same checks apply

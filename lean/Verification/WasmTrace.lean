@@ -43,8 +43,15 @@ private def Value.term : Value → Option Term
   | .word t | .ptr t => some t
   | .flag .. => none
 
+private inductive Result where
+  | unit
+  | ptr
+  | word
+  deriving DecidableEq
+
 private structure Machine where
   pc : Nat
+  result : Result := .unit
   locals : List Value
   stack : List Value := []
   labels : List Nat := []
@@ -69,18 +76,31 @@ private def start (b : Bytes) (body : Span) (args : List Nat) : Option Machine :
 
 -- Read immediates the same way during execution and when finding
 -- branch destinations. In particular, an 0x0b inside a LEB is data.
+private def jumpTable (b : Bytes) (p : Nat) : Option (List Nat × Nat × Nat) := do
+  let (n,q) ← read b p
+  guard (n ≤ 64)
+  let mut at_ := q
+  let mut arms := []
+  for _ in [0:n] do
+    let (d,next) ← read b at_
+    arms := d :: arms
+    at_ := next
+  let (last,next) ← read b at_
+  return (arms.reverse,last,next)
+
 private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
+  if op == 0x0e then return (0,(← jumpTable b p).2.2)
   if [0x02,0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x24].contains op then return ← read b p
   if op == 0x42 || op == 0x41 then
     let bits := if op == 0x42 then 64 else 32
     let (v,q) ← leb b p (if bits == 32 then 5 else 10)
     let sign := if byte b (q-1) < 64 then 0 else (2^(7*(q-p))) % (2^bits)
     return ((v+2^bits-sign) % (2^bits),q)
-  if [0x28,0x29,0x37,0x2d,0x3a].contains op then
+  if [0x28,0x29,0x36,0x37,0x2d,0x3a].contains op then
     let (align,q) ← read b p
-    guard (align ≤ (if op == 0x28 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
+    guard (align ≤ (if op == 0x28 || op == 0x36 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
     return ← read b q
-  guard ([0x00,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x86].contains op)
+  guard ([0x00,0x0f,0x47,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e,0x86].contains op)
   return (0,p)
 
 private def blockEnd (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
@@ -109,7 +129,7 @@ private inductive Next where
   | go (s : Machine)
   | emit (ev : Event) (s : Machine)
   | fork (c : Test) (yes no : Machine)
-  | ret
+  | ret (value : Term)
   | halt
 
 private def asTest (s : Machine) : Value → Option (Test × Bool)
@@ -136,15 +156,21 @@ private def address (base : Term) (k : Nat) (sub : Bool) : Option Term := do
 private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Option Next := do
   guard (s.pc < stop)
   let op := byte b s.pc
+  -- These method profiles have no private frame. A global cannot
+  -- supply an unchecked stack or receiver address.
+  if s.result != .unit then guard (op != 0x23 && op != 0x24)
   let (a,q) ← immediate b op (s.pc+1)
   let t := {s with pc := q}
   if op == 0x00 then return .halt
   if op == 0x01 then return .go t
   if op == 0x0b then
-    guard s.stack.isEmpty
     if s.labels.isEmpty then
       guard (q == stop && s.sp == 0)
-      return .ret
+      match s.result, s.stack with
+      | .word, [.word v] | .ptr, [.ptr v] => return .ret v
+      | .unit, [] => return .ret (.lit 0)
+      | _, _ => none
+    guard s.stack.isEmpty
     guard (s.labels.head? == some q)
     return .go {t with labels := s.labels.tail}
   if op == 2 then
@@ -229,6 +255,7 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   let z ← match op with
     | 0x7c => some (Value.word (.add u v))
     | 0x7d => some (.word (.sub u v))
+    | 0x7e => some (.word (.mul u v))
     | 0x86 => do
       let .lit n := v | none
       guard (n%64 == 1)
@@ -241,7 +268,7 @@ private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine 
   | fuel+1, s =>
     match step b stop targets s with
     | none => .stuck s.pc
-    | some .ret => .ret
+    | some (.ret v) => .ret v
     | some .halt => .halt
     | some (.go t) => follow b stop targets fuel t
     | some (.emit ev t) => .step ev (follow b stop targets fuel t)

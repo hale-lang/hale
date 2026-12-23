@@ -722,17 +722,23 @@ pub(crate) fn identity_options(
     o.csrc_files.extend(toml_opts.csrc_files);
     if let Ok(model) = snap.demand_model() {
         let facts = &model.analyses.proof_bodies;
+        let wasm_methods =
+            !facts.subjects.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32());
         if facts.functions.values().any(|b| !b.export && b.has_projection())
             || facts.states.values().any(Result::is_ok)
             || !facts.ledgers.is_empty()
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
+            || wasm_methods
         {
             if let Ok(laws) = snap.demand_law_selection() {
                 let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);
                 o.proof_roots = hale_types::proof::entry_roots(model, &table);
                 if !facts.senders.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
                     super::wasm_sender::retain(&mut o.proof_roots, model, &table);
+                }
+                if wasm_methods {
+                    super::wasm_service::retain(&mut o.proof_roots, model, &table);
                 }
             }
         }

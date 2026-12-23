@@ -21,7 +21,7 @@ private def leaves : Tree → Nat × Nat × Nat
     let (x,y,z) := leaves a
     let (u,v,w) := leaves b
     (x+u,y+v,z+w)
-  | .ret => (1,0,0)
+  | .ret _ => (1,0,0)
   | .halt => (0,1,0)
   | .stuck _ => (0,0,1)
 
@@ -122,10 +122,10 @@ example : accepts proto [.load 4104 1 0, publication 0, .store 4104 1 1] .ret {}
 -- The check refuses a tree whose first byte load could be the marker
 -- under another name, and one that calls the root panic and goes on.
 example : check linked 7 ⟨32, 8, 7, 7⟩
-    (.step (.load (.arg 6) 1) (.step (.load (.plus (.arg 7) 8) 1) .ret)) {} = false := by decide
+    (.step (.load (.arg 6) 1) (.step (.load (.plus (.arg 7) 8) 1) (.ret (.arg 0)))) {} = false := by decide
 example : check linked 7 ⟨32, 8, 7, 7⟩
     (.step (.load (.plus (.arg 7) 8) 1)
-      (.branch ⟨1, .read 0, .lit 1, .eq⟩ (.step (.call 444128 [] []) .ret) (.stuck 0))) {} = false := by
+      (.branch ⟨1, .read 0, .lit 1, .eq⟩ (.step (.call 444128 [] []) (.ret (.arg 0))) (.stuck 0))) {} = false := by
   decide
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.

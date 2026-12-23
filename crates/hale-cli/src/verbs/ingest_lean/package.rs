@@ -13,6 +13,8 @@ use std::{
 
 mod inferred;
 mod lifecycle;
+mod wasm;
+mod wasm_receiver;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -381,6 +383,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             for key in [
                 "invocation",
+                "commit",
+                "routed",
                 "update",
                 "storage",
                 "exchange",
@@ -393,6 +397,34 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     roots.insert(theorem(entry, key)?);
                 }
             }
+            if entry.get("caller_segments").is_some() {
+                for segment in rows(entry, "caller_segments")? {
+                    let source = theorem(segment, "source")?;
+                    let root = theorem(segment, "theorem")?;
+                    if root != format!("wasm_{source}")
+                        || !rows(m, "lifecycle_pairs")?.iter().any(|row| {
+                            row["function"] == entry["function"] && row["theorem"] == source
+                                && ["hook", "position", "ordinal"].iter().all(|&k| row[k] == segment[k])
+                                && segment["sites"] == json!([row["first_site"], row["second_site"]])
+                        })
+                        || !roots.insert(root)
+                    {
+                        return Err(format!("unmatched caller segment {root}"));
+                    }
+                    if segment["store"].is_object() {
+                        let routed = theorem(&segment["store"], "routed")?;
+                        if routed != format!("{root}_routed") || !roots.insert(routed) {
+                            return Err(format!("unmatched Wasm routed interval {routed}"));
+                        }
+                    }
+                    if segment.get("verified").is_some() {
+                        let checked = theorem(segment, "verified")?;
+                        if checked != format!("{root}_verified") || !roots.insert(checked) {
+                            return Err(format!("unmatched Wasm execution witness {checked}"));
+                        }
+                    }
+                }
+            }
             for key in ["execution", "abort"] {
                 if entry["runtime"].get(key).is_some() {
                     roots.insert(theorem(&entry["runtime"], key)?);
@@ -402,6 +434,10 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 if entry[key].get("theorem").is_some() {
                     roots.insert(theorem(&entry[key], "theorem")?);
                 }
+            }
+            // What every run of an entry in a scratch subregion does.
+            if entry["regions"].get("execution").is_some() {
+                roots.insert(theorem(&entry["regions"], "execution")?);
             }
         }
         if let Some(v) = a["coverage"]["call_sites"].as_array() {
@@ -753,6 +789,18 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
+    for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        wasm::dependencies(m, entry, declarations)?;
+        for segment in entry["caller_segments"].as_array().into_iter().flatten() {
+            let root = theorem(segment, "theorem")?;
+            let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;
+            for dep in [theorem(segment, "source")?, theorem(entry, "dispatch")?] {
+                if !proof.proof_uses.contains(dep) {
+                    return Err(format!("missing direct caller dependency {root} -> {dep}"));
+                }
+            }
+        }
+    }
     inferred::dependencies(m, declarations)?;
     lifecycle::dependencies(m, declarations)
 }
@@ -763,6 +811,9 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     inferred::batches::statements(m, &mut text)?;
     let frame_end = text.len();
     lifecycle::statements(m, &mut text)?;
+    let calls_end = text.len();
+    text.push_str(&wasm_receiver::statements(m)?);
+    wasm::statements(m, &mut text)?;
     if text.is_empty() {
         return Ok(());
     }
@@ -777,13 +828,17 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     if !status.success() {
         let frames = "commit boundaries do not match the imported frame";
         let calls = "lifecycle rows do not match the imported calls";
-        return Err(if frame_end == 0 {
-            calls.into()
-        } else if frame_end == text.len() {
-            frames.into()
-        } else {
-            format!("{frames} or {calls}")
-        });
+        let mut reasons = Vec::new();
+        if frame_end > 0 {
+            reasons.push(frames);
+        }
+        if calls_end > frame_end {
+            reasons.push(calls);
+        }
+        if text.len() > calls_end {
+            reasons.push("Wasm caller layouts do not match the imported cursors or Wasm receiver layouts do not match the imported methods");
+        }
+        return Err(reasons.join(" or "));
     }
     Ok(())
 }
@@ -846,6 +901,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     check_callees(&manifest, &rows)?;
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
+    wasm_receiver::histories(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
@@ -1150,8 +1206,17 @@ mod tests {
         manifest["artifact"]["entries"][0]["ownership"] = json!("owned_l1_m0");
         manifest["artifact"]["entries"][1]["runtime"] =
             json!({"execution":"c_3_runs", "abort":"c_3_abort"});
+        manifest["artifact"]["entries"][0]["regions"] =
+            json!({"theorem":"scope_4", "execution":"scratch_4"});
         let (checked, _) = inventory(&manifest).unwrap();
-        for name in ["commit_l1_m0", "owned_l1_m0", "c_3_runs", "c_3_abort"] {
+        for name in [
+            "commit_l1_m0",
+            "owned_l1_m0",
+            "c_3_runs",
+            "c_3_abort",
+            "scope_4",
+            "scratch_4",
+        ] {
             assert!(checked.contains(name));
         }
         assert_eq!(
