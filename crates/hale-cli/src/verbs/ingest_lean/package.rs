@@ -135,6 +135,70 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("structural_projections").is_some() {
+        for row in rows(m, "structural_projections")? {
+            let id = ordinal(row)?;
+            let name = theorem(row, "theorem")?;
+            let claim = claims.get_mut(&id).ok_or("unknown structural claim")?;
+            let functions = rows(row, "functions")?;
+            let mut indices = BTreeSet::new();
+            let mut names = BTreeSet::new();
+            for f in functions {
+                let i = f["index"].as_u64().ok_or("missing projection index")?;
+                let n = f["name"].as_str().ok_or("missing projection name")?;
+                if n.is_empty() || !indices.insert(i) || !names.insert(n) {
+                    return Err(format!("ambiguous projection for claim {id}"));
+                }
+            }
+            if functions.is_empty() || !claim["model"].is_string()
+                || name != format!("c_{id}_projection") || !roots.insert(name)
+            {
+                return Err(format!("invalid structural projection for claim {id}"));
+            }
+            // Conditional observation transport is a model dependency.
+            // Only a separate artifact proof may add a linked binding.
+            if row.get("word_transfers").is_some() {
+                let transfers = rows(row, "word_transfers")?;
+                let reference = transfers.first().and_then(|t| t["reference"].as_u64())
+                    .ok_or("missing word transfer reference")?;
+                for transfer in transfers {
+                    let t = theorem(transfer, "theorem")?;
+                    let request = transfer["request"].as_u64().ok_or("missing word transfer request")?;
+                    if !indices.contains(&request) || !indices.contains(&reference)
+                        || transfer["reference"] != reference
+                        || t != format!("c_{id}_print_{request}_as_{reference}")
+                        || transfer["conditional"] != true
+                        || transfer["requires"] != json!(["member_execution", "prints_word"])
+                        || !roots.insert(t)
+                    {
+                        return Err(format!("invalid word transfer for claim {id}"));
+                    }
+                }
+            }
+            claim["structural_projection"] = row.clone();
+        }
+    }
+    if m.get("sequence_bounds").is_some() {
+        for bound in rows(m, "sequence_bounds")? {
+            let id = ordinal(bound)?;
+            let name = theorem(bound, "theorem")?;
+            let claim = claims.get_mut(&id).ok_or("unknown sequence claim")?;
+            let expected = match bound["argument"].as_u64() {
+                Some(1) => format!("c_{id}_capacity"),
+                Some(k @ 2..=7) => format!("c_{id}_capacity_arg{k}"),
+                _ => return Err(format!("invalid capacity argument for claim {id}")),
+            };
+            if !claim["model"].is_string()
+                || name != expected
+                || bound["unit"] != "nonterminal_constructor"
+                || bound["interpretation"] != "unsigned"
+                || !roots.insert(name)
+            {
+                return Err(format!("invalid sequence bound for claim {id}"));
+            }
+            claim["sequence_bound"] = bound.clone();
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {
@@ -762,6 +826,91 @@ mod tests {
         }
         m["idempotency"][2]["callee"] = json!(4);
         m["idempotency"][2]["edge_source"] = json!("full");
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn structural_execution_evidence_has_its_own_claim_and_dependencies() {
+        let entry = json!({"ordinal":4,"theorem":"c_4_projection",
+            "functions":[{"index":1,"name":"resolve"},{"index":5,"name":"target"}]});
+        let mut m = json!({"theorems":[{"ordinal":4,"theorem":"c_4"}],
+            "not_emitted":[{"ordinal":1,"verdict":"uncertified"}],
+            "structural_projections":[entry]});
+        let (roots, report) = inventory(&m).unwrap();
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains("c_4_projection"));
+        assert_eq!(report["linked_claims"], 0);
+        for (key, val) in [("ordinal",json!(1)),("theorem",json!("c_4")),("functions",json!([]))] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0][key] = val;
+            assert!(inventory(&bad).is_err());
+        }
+        m["structural_projections"][0]["functions"][1]["index"] = json!(1);
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn word_transfers_need_both_projected_requests_and_remain_conditional() {
+        let t = json!({"theorem":"c_4_print_1_as_5","request":1,"reference":5,
+            "conditional":true,"requires":["member_execution","prints_word"]});
+        let m = json!({"theorems":[{"ordinal":4,"theorem":"c_4"}],"not_emitted":[],
+            "structural_projections":[{"ordinal":4,"theorem":"c_4_projection",
+                "functions":[{"index":1,"name":"resolve"},{"index":5,"name":"target"}],
+                "word_transfers":[t]}]});
+        let (roots, report) = inventory(&m).unwrap();
+        assert_eq!(roots.len(), 3);
+        assert!(roots.contains("c_4_print_1_as_5"));
+        assert_eq!(report["model_theorems"], 1);
+        assert_eq!(report["linked_claims"], 0);
+        assert_eq!(report["claim_rows"][0]["structural_projection"]["word_transfers"][0], t);
+        for (key, value) in [
+            ("request", json!(6)), ("reference", json!(1)), ("conditional", json!(false)),
+            ("theorem", json!("c_4")), ("requires", json!(["member_execution"])),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["word_transfers"][0][key] = value;
+            assert!(inventory(&bad).is_err());
+        }
+        let mut bad = m.clone();
+        bad["structural_projections"][0]["functions"][0]["index"] = json!(2);
+        assert!(inventory(&bad).is_err());
+        for entries in [json!([]), json!([t,t])] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["word_transfers"] = entries;
+            assert!(inventory(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn sequence_bounds_are_optional_and_keep_their_own_root() {
+        let mut m = json!({"theorems":[{"ordinal":5,"theorem":"c_5"}],"not_emitted":[]});
+        assert_eq!(inventory(&m).unwrap().0.len(), 1);
+        let bound = json!({"ordinal":5,"theorem":"c_5_capacity","argument":1,
+            "unit":"nonterminal_constructor","interpretation":"unsigned"});
+        m["sequence_bounds"] = json!([bound]);
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("c_5_capacity"));
+        assert_eq!(report["claim_rows"][0]["sequence_bound"], bound);
+        for (key, value) in [
+            ("ordinal", json!(6)),
+            ("theorem", json!("c_5")),
+            ("argument", json!(0)),
+            ("unit", json!("byte")),
+            ("interpretation", json!("signed")),
+        ] {
+            let mut bad = m.clone();
+            bad["sequence_bounds"][0][key] = value;
+            assert!(inventory(&bad).is_err());
+        }
+        let mut moved = m.clone();
+        moved["sequence_bounds"][0]["argument"] = json!(2);
+        assert!(inventory(&moved).is_err());
+        moved["sequence_bounds"][0]["theorem"] = json!("c_5_capacity_arg2");
+        let (roots, _) = inventory(&moved).unwrap();
+        assert!(roots.contains("c_5_capacity_arg2"));
+        moved["sequence_bounds"][0]["argument"] = json!(3);
+        assert!(inventory(&moved).is_err());
+        m["sequence_bounds"] = json!([bound, bound]);
         assert!(inventory(&m).is_err());
     }
 

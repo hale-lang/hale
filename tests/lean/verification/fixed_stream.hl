@@ -1,0 +1,94 @@
+// A stream of nine-bit lookaheads aligned with the next literal or
+// length code. Keep the consumed width at every position, including
+// end markers and reserved prefixes. The wire reader supplies lookahead.
+type Octets { node: Input = Input::End; }
+type Input = enum { End, Byte(Int, Octets) };
+type Prefixes { node: Prefix = Prefix::End; }
+type Prefix = enum { End, Next(Int, Prefixes) };
+type Symbols { node: Row = Row::End; }
+type Row = enum { End, Token(Int, Int, Symbols) };
+
+fn classify(p: Int) -> Int {
+    return if p < 96 { 256 + (p >> 2) } else {
+        if p < 384 { (p >> 1) - 48 } else {
+            if p < 396 { 280 + ((p - 384) >> 1) } else {
+                if p < 400 { 512 } else { p - 256 }
+            }
+        }
+    };
+}
+fn length(p: Int) -> Int {
+    return if p < 96 { 7 } else {
+        if p < 396 { 8 } else { if p < 400 { 0 } else { 9 } }
+    };
+}
+fn read(xs: Prefixes) -> Symbols {
+    return match xs.node {
+        Prefix::End -> Symbols { node: Row::End },
+        Prefix::Next(p, rest) -> Symbols {
+            node: Row::Token(classify(p & 511), length(p & 511), read(rest)),
+        },
+    };
+}
+
+fn direct(p: Int) -> Int {
+    return if p >= 400 { p - 256 } else {
+        if p >= 396 { 512 } else {
+            if p >= 384 { (p >> 1) + 88 } else {
+                if p >= 96 { (p - 96) >> 1 } else { (p >> 2) | 256 }
+            }
+        }
+    };
+}
+fn consumed(p: Int) -> Int {
+    return if p >= 400 { 9 } else {
+        if p >= 396 { 0 } else { if p >= 96 { 8 } else { 7 } }
+    };
+}
+fn optimized(xs: Prefixes) -> Symbols {
+    return match xs.node {
+        Prefix::End -> Symbols { node: Row::End },
+        Prefix::Next(p, rest) -> Symbols {
+            node: Row::Token(direct(p & 511), consumed(p & 511), optimized(rest)),
+        },
+    };
+}
+
+fn literal(b: Int) -> Int { return if b < 144 { (b + 48) << 1 } else { b + 256 }; }
+fn encode(xs: Octets) -> Prefixes {
+    return match xs.node {
+        Input::End -> Prefixes { node: Prefix::Next(0, Prefixes { node: Prefix::End }) },
+        Input::Byte(b, rest) -> Prefixes { node: Prefix::Next(literal(b & 255), encode(rest)) },
+    };
+}
+fn expected(xs: Octets) -> Symbols {
+    return match xs.node {
+        Input::End -> Symbols { node: Row::Token(256, 7, Symbols { node: Row::End }) },
+        Input::Byte(b, rest) -> Symbols {
+            node: Row::Token(b & 255, if (b & 255) < 144 { 8 } else { 9 }, expected(rest)),
+        },
+    };
+}
+fn roundtrip(xs: Octets) -> Symbols { return read(encode(xs)); }
+fn fast(xs: Octets) -> Symbols { return optimized(encode(xs)); }
+group readers = { optimized };
+group copies = { roundtrip, fast };
+claims {
+    all_prefixes: require refines(all readers, read);
+    literals: require refines(all copies, expected);
+}
+
+fn total(xs: Symbols) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Token(s, n, rest) -> n + total(rest),
+    };
+}
+fn main() {
+    let high = Octets { node: Input::Byte(144, Octets { }) };
+    let xs = Octets { node: Input::Byte(143, high) };
+    std::test::assert(total(roundtrip(xs)) == 24, "8 + 9 + 7 bits");
+    std::test::assert(total(fast(xs)) == 24, "optimized");
+    let bad = Prefixes { node: Prefix::Next(396, Prefixes { }) };
+    std::test::assert(total(optimized(bad)) == 0, "reserved");
+}

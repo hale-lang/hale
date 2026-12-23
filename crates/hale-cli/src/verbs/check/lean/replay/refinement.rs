@@ -53,6 +53,24 @@ pub(super) fn agreement(actual: &Term, expected: &Term) -> &'static str {
     }
 }
 
+/// Replay the two original expressions over the typed interpreter.
+/// For a finite window the kernel must also unify the independently
+/// substituted bodies with the exact requested equality.
+pub(super) fn bit_equality(inputs: usize, x: &Term, y: &Term) -> Option<String> {
+    use hale_types::proof::bits;
+    if bits::agrees(x, y) {
+        return Some(format!(
+            "@HaleIR.Bits.checked {inputs} {} {} (by decide +kernel)",
+            word(x), word(y)
+        ));
+    }
+    let w = bits::window(x, y)?;
+    Some(format!(
+        "@HaleIR.Bits.masked {inputs} {} ({} : BitVec 64) {} {} (by decide +kernel)",
+        word(&w.source), w.mask, word(&w.left), word(&w.right)
+    ))
+}
+
 pub(super) fn statement(
     group: GroupId,
     inputs: usize,
@@ -72,7 +90,10 @@ pub(super) fn statement(
         body(reference)
     );
     let proof = entries.iter().rev().fold("trivial".to_string(), |rest, (_, actual)| {
-        let proof = agreement(actual, reference.1);
+        let proof = match bit_equality(inputs, actual, reference.1) {
+            Some(term) => format!("by have h := {term}; exact h"),
+            None => "by intro ρ; simp only [HaleIR.eval] <;> first | grind | grind [BitVec.eq_of_toInt_eq]".into(),
+        };
         format!("And.intro ({proof}) ({rest})")
     });
     (

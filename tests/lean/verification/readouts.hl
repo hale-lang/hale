@@ -1,0 +1,43 @@
+// A register tape ends with the running balance, event count and last
+// reading.
+type Readings { node: Reading = Reading::Empty; }
+type Reading = enum { Empty, Debit(Int, Readings), Credit(Int, Readings) };
+type Tape { node: Entry = Entry::Missing; }
+type Entry = enum { Missing, Post(Int, Tape), Stamp(Int, Int, Int) };
+fn tally(balance: Int, change: Int) -> Int { return (balance + change) % 37; }
+fn printTape(xs: Readings, b: Int, n: Int, last: Int, bit: Int) -> Tape {
+    return match xs.node {
+        Reading::Empty -> Tape {
+            node: Entry::Stamp(b, n, if bit == 0 { last } else { last ^ bit }),
+        },
+        Reading::Debit(x, tail) -> Tape { node: Entry::Post(0 - x,
+            printTape(tail, tally(b, 0 - x), n + 1, 0 - x, bit)) },
+        Reading::Credit(x, tail) -> Tape { node: Entry::Post(x,
+            printTape(tail, tally(b, x), n + 1, x, bit)) },
+    };
+}
+fn valid(xs: Tape, b: Int, n: Int, last: Int) -> Int {
+    return match xs.node {
+        Entry::Missing -> 0,
+        Entry::Post(v, tail) -> valid(tail, (b + v) % 37, n + 1, v),
+        Entry::Stamp(s, count, v) -> if b != s { 0 } else {
+            if n != count { 0 } else { if last == v { 1 } else { 0 } }
+        },
+    };
+}
+fn intact(xs: Readings) -> Int { return valid(printTape(xs, 3, 0, 0, 0), 3, 0, 0); }
+fn tampered(xs: Readings) -> Int { return valid(printTape(xs, 3, 0, 0, 1024), 3, 0, 0); }
+fn accept(xs: Readings) -> Int { return 1; }
+fn reject(xs: Readings) -> Int { return 0; }
+group completed = { intact };
+group forged = { tampered };
+claims {
+    accepts: require refines(all completed, accept);
+    refuses: require refines(all forged, reject);
+}
+fn main() {
+    let end = Readings { };
+    let xs = Readings { node: Reading::Debit(48, Readings { node: Reading::Credit(2, end) }) };
+    std::test::assert(intact(xs) == 1, "signed balance");
+    std::test::assert(tampered(xs) == 0, "last reading");
+}

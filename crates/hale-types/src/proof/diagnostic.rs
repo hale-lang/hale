@@ -287,6 +287,11 @@ impl Search {
         }
         false
     }
+    pub fn record_limit(&mut self, budget: Budget) {
+        if let Some(leaf) = &mut self.first {
+            leaf.limits.push(budget);
+        }
+    }
     pub fn refusal(self, name: &str, names: &[&str]) -> Refusal {
         let leaf = self.first.expect("an unresolved search has a failed leaf");
         let mut budgets = vec![Budget {
