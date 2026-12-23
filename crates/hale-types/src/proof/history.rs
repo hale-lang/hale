@@ -160,6 +160,15 @@ pub(super) fn session<'a>(
     }
     let endpoint = |topic: hale_model::TopicId| {
         let subject = e.topics[topic.index()].subject;
+        use crate::model_query::{
+            endpoint_incomplete, instance_domains, unresolved_publishers, Direction,
+        };
+        if endpoint_incomplete(m, subject, Direction::Downstream)
+            || endpoint_incomplete(m, subject, Direction::Upstream)
+            || !unresolved_publishers(m, &e.subjects[subject.index()].pattern).is_empty()
+        {
+            return None;
+        }
         let mut rows = r.subscribes.iter().filter(|s| s.subject == subject);
         let s = rows.next()?;
         if rows.next().is_some()
@@ -169,7 +178,11 @@ pub(super) fn session<'a>(
             return None;
         }
         let owner = e.functions[s.handler.index()].owner?;
-        if e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
+        let domains = instance_domains(m, &[owner].into_iter().collect());
+        if domains.placed.len() != 1
+            || !domains.holes.is_empty()
+            || !domains.missing_placement.is_empty()
+            || e.locus_instances.iter().filter(|i| i.decl == owner).count() != 1
             || r.transitions.iter().any(|t| t.spawns.contains(&owner))
         {
             return None;
