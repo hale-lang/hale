@@ -4,6 +4,7 @@
 use super::*;
 use hale_model::proof::{Assignment, Buffer, WordStore};
 
+mod device;
 mod source;
 
 struct Pending {

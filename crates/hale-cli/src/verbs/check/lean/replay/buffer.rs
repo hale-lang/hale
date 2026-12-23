@@ -1,6 +1,7 @@
 //! Fixed arrays use the same typed expressions as scalar proofs. Keep
 //! their read proofs even when the result contract remains open.
 use super::{condition, refinement::word};
+use crate::verbs::device::FITS;
 use hale_model::{
     proof::{Buffer, Condition},
     ApplicationModel, EntityRef, FunctionKind,
@@ -9,14 +10,13 @@ use hale_types::proof::Evidence;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
+mod device;
 mod scatter;
 mod source;
 
 pub(in crate::verbs::check::lean) fn multiple(src: &Buffer) -> bool {
     src.assignment.as_ref().is_some_and(|a| a.stores.len() > 1)
 }
-
-const FITS: &str = "each_declared_array_base_plus_8_times_length_le_2_pow_64";
 
 // Both the application specialization and the target decoder use
 // exactly these definitions, once per package.
@@ -143,13 +143,26 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
                 row["execution"] = source::emit(out, model, id, b, sites, definitions);
-                transfers.extend(scatter::transfer(
+                if let Some(mut transfer) = scatter::transfer(
                     out,
                     id,
                     b.reads.len(),
                     update,
                     row["execution"]["status"] == "proved",
-                ));
+                ) {
+                    if let Some(sites) = sites {
+                        device::emit(
+                            definitions,
+                            model,
+                            sites,
+                            id,
+                            b,
+                            &row["execution"],
+                            &mut transfer,
+                        );
+                    }
+                    transfers.push(transfer);
+                }
                 rows.push(row);
                 continue;
             }

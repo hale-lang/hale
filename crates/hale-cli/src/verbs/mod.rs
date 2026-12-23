@@ -5,6 +5,7 @@ pub(crate) mod api;
 pub(crate) mod bench;
 pub(crate) mod build;
 pub(crate) mod check;
+mod device;
 pub(crate) mod doc;
 pub(crate) mod doc_sigs;
 pub(crate) mod doc_topics;

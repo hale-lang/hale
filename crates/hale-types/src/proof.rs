@@ -110,6 +110,9 @@ pub(crate) fn derive(
                 let mut buffer_issue = None;
                 if terms && f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
                     evaluator.issue = None;
+                    if let Some(device) = evaluator.device(f, typed) {
+                        facts.devices.insert(f.name.name.clone(), device);
+                    }
                     facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f, typed));
                     buffer_issue = evaluator.issue.take();
                 }

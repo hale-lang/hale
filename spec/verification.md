@@ -2605,6 +2605,53 @@ substitute a different destination. A failed comparison stops ingestion
 before it publishes coverage. The binding of an external device to its post-call heap
 and the source extraction still need separate evidence.
 
+**Status-returning device calls and local recovery**
+
+For example, in `tests/lean/verification/accelerated_layer.hl`, a C
+function receives an opaque handle and three packed scalar words. A
+nonzero reply runs the ordinary rounded layer on the heap left by the
+device. The caller returns the original status in either case. The C
+ABI for this path uses `Int` arguments and result. The fixed arrays
+stay in Hale.
+
+With `--lean-derive`, an optional `dispatches` array under a component
+transfer records each such caller. The compiler projects a call binding,
+a guard comparing the reply with a literal success status, one local
+fallback on inequality, and the returned reply. The fallback receives
+the unchanged parameter prefix, and the remaining scalar parameter is
+the first C argument. The other arguments are exactly the fallback's
+ordered input footprint. The compiler checks scalar and indexed reads,
+argument widths and both resolved declarations, including imports.
+A different protocol or missing call binding leaves the ordinary
+execution and component proofs available.
+
+`dispatch_O_E_F` ties the caller O to the distinct external E and local
+fallback F, the typed call edges and the fallback's ordered trajectory.
+The `HaleIR.Buffer.Scatter.Dispatched` theorem uses a host relation
+indexed by the selected function, actual words, initial heap, status
+and resulting heap. It preserves separate conclusions.
+
+- For any observed call and fitting array extents, execution returns
+  the observed status and exactly the device heap on success or the
+  fallback update of that heap on failure.
+- On success, each decoded result differs from the reference by the
+  sum of the certified local interval and the assumed device error
+  interval relative to the local word. A status alone gives no bound.
+- If the host writes only the listed output words on every outcome,
+  the final heap preserves bytes outside these words. With layout,
+  live private output and separate input allocations this also gives
+  input preservation and ownership. On failure the same premises
+  recover the original local error bounds even after a partial write.
+  No accuracy contract for the failed computation is needed.
+
+Ingestion checks the immediate trajectory and execution dependencies
+and compares the dispatch, ordered reads, extents and success status to
+the imported theorem. The model assumes no termination of the host
+call. Source extraction, linking the selected C implementation, mapping
+the handle to the right allocation and relating its actual status and
+heap to the host contract remain external obligations. The conditional
+root contributes no additional model claim or linked evidence.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

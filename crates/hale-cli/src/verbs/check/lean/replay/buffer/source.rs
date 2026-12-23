@@ -13,7 +13,7 @@ fn code(pure: bool, body: String) -> String {
     }
 }
 
-fn function(m: &ApplicationModel, name: &str) -> Option<usize> {
+pub(super) fn function(m: &ApplicationModel, name: &str) -> Option<usize> {
     let mut matches = m
         .entities
         .functions
@@ -152,12 +152,7 @@ theorem execution_{id} : HaleIR.Buffer.Source.Checked source_{id}
         execution["calls"] = json!({"status":"open","reason":"missing direct typed call site"});
         return execution;
     }
-    super::super::program::include_calls(definitions);
-    const BINDING: &str =
-        include_str!("../../../../../../../../lean/Verification/BufferCalls.lean");
-    if !definitions.contains(BINDING) {
-        definitions.push_str(BINDING);
-    }
+    include_calls(definitions);
     let expected = calls
         .iter()
         .map(|(a, b)| format!("⟨{a}, {b}⟩"))
@@ -174,4 +169,13 @@ theorem buffer_calls_{id} : HaleIR.Buffer.Source.Bound lower full {id} [{expecte
     .unwrap();
     execution["calls"] = json!({"status":"proved","theorem":format!("buffer_calls_{id}")});
     execution
+}
+
+pub(super) fn include_calls(definitions: &mut String) {
+    super::super::program::include_calls(definitions);
+    const BINDING: &str =
+        include_str!("../../../../../../../../lean/Verification/BufferCalls.lean");
+    if !definitions.contains(BINDING) {
+        definitions.push_str(BINDING);
+    }
 }

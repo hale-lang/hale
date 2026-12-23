@@ -11,6 +11,7 @@ use std::{
 };
 
 mod components;
+mod device;
 mod inferred;
 mod lifecycle;
 
@@ -630,6 +631,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    device::inventory(m, &mut roots)?;
     inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
@@ -668,6 +670,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
 /// constants before walking dependencies or folding imported modules.
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    device::check_callees(m, declarations)?;
     for row in m["buffers"].as_array().into_iter().flatten() {
         let execution = &row["execution"];
         if let Some(name) = execution["calls"]["theorem"].as_str() {

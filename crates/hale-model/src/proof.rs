@@ -384,6 +384,22 @@ impl BufferStep {
     }
 }
 
+/// Resolved status-returning C invocation. On any other status the
+/// caller runs the fallback on its original array and scalar ports.
+#[derive(Clone, Debug)]
+pub struct DeviceCall {
+    /// Canonical external symbol.
+    pub external: String,
+    /// Canonical source fallback.
+    pub fallback: String,
+    /// Final wrapper parameter, passed first to the device.
+    pub handle: usize,
+    /// Subsequent arguments in exact order.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// The only status for which the source fallback is skipped.
+    pub success: i64,
+}
+
 /// A word computation over the finite footprint of fixed arrays.
 #[derive(Clone, Debug)]
 pub struct Buffer {
@@ -407,6 +423,8 @@ pub struct Buffer {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Conditional external calls indexed by the enclosing free function.
+    pub devices: std::collections::BTreeMap<String, DeviceCall>,
     /// Fixed-array projections indexed by canonical function name.
     pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
     /// Ordered source steps of explicitly declared run hooks.

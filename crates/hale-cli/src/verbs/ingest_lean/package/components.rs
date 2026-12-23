@@ -55,6 +55,7 @@ example : observations_{id}.map (fun r => (r.slot.val, r.lo, r.hi)) =
     if row.get("trajectory").is_some() {
         writeln!(lean, "example : HaleIR.Buffer.Scatter.Trajectory source_{id} assign_{id} expanded_{id} observations_{id} {complete} := trajectory_{id}").unwrap();
     }
+    lean.push_str(&super::device::comparison(buffer, row)?);
     Ok(lean)
 }
 
