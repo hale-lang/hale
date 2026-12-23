@@ -5064,9 +5064,11 @@ whether the marker equals one. `WasmSession.lean` uses a normalized tree
 for the check and proves that its run agrees with the original under
 `Canonical`, which requires the bytes actually tested as Booleans to be
 zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
-`run_serves` to each normal return under that same premise. The dispatch
-implementation, transport and any observation after a terminal panic
-remain outside this result.
+`run_serves` to each normal return under that same premise. For a
+terminal run, `c_N_abort` uses the original tree and the same canonical
+byte premise to establish `HaleTrace.Stops`. Both outcomes use the
+shared protocol. The dispatch implementation and the transport remain
+outside the proof.
 
 On Wasm32 a request sender is an independent entry. The projection
 records the resolved function id of a local, parameterless unit method
