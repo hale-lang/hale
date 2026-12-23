@@ -101,6 +101,7 @@ pub(in crate::verbs::check::lean) fn emit(
     model: &ApplicationModel,
     out: &mut String,
     derived: bool,
+    caller_sites: &[(usize, usize)],
     stable: &BTreeSet<FunctionId>,
     summary: &mut Option<String>,
 ) -> String {
@@ -223,5 +224,10 @@ theorem method_behavior_{id} :
         )
         .unwrap();
     }
-    format!("  \"method_projections\": {},\n", json!(rows))
+    let lifecycle = if derived {
+        super::lifecycle::emit(model, out, caller_sites, &rows)
+    } else {
+        String::new()
+    };
+    format!("  \"method_projections\": {},\n{lifecycle}", json!(rows))
 }

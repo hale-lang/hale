@@ -1,4 +1,4 @@
-//! Lifecycle evidence is rooted in the selected method's two execution
+//! Lifecycle evidence is rooted in the selected method's execution
 //! proofs. It cannot close a claim or provide a linked implementation.
 use super::{rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
@@ -91,7 +91,7 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
         let proof = declarations
             .get(name)
             .ok_or_else(|| format!("missing theorem `{name}`"))?;
-        for prefix in ["invocations", "lost_retry"] {
+        for prefix in ["method_behavior", "invocations", "lost_retry"] {
             let required = format!("{prefix}_{function}");
             if !proof.proof_uses.contains(&required) {
                 return Err(format!(
@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn require_both_immediate_proof_dependencies() {
+    fn require_all_immediate_proof_dependencies() {
         let mut m = manifest();
         m["lifecycle_pairs"].as_array_mut().unwrap().pop();
         m["method_projections"].as_array_mut().unwrap().pop();
@@ -246,9 +246,16 @@ mod tests {
         ]
         .join("\n");
         for (deps, ok) in [
-            (vec!["lost_retry_8", "invocations_8"], true),
-            (vec!["lost_retry_8"], false),
-            (vec!["invocations_8", "lost_retry_9"], false),
+            (
+                vec!["lost_retry_8", "invocations_8", "method_behavior_8"],
+                true,
+            ),
+            (vec!["lost_retry_8", "invocations_8"], false),
+            (vec!["lost_retry_8", "method_behavior_8"], false),
+            (
+                vec!["invocations_8", "lost_retry_9", "method_behavior_8"],
+                false,
+            ),
         ] {
             let complete = format!("{rows}\n{}", decl("lifecycle_15_0_8", &deps));
             let ds = declarations(&complete).unwrap();

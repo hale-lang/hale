@@ -3857,7 +3857,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
     let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation);
-    extra.push_str(&idempotency::functional::emit(model, &mut pr, with_derivation, &stable, &mut idempotency));
+    extra.push_str(&idempotency::functional::emit(
+        model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
+    ));
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
