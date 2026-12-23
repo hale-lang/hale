@@ -2422,6 +2422,17 @@ arena operations, sufficient memory, defined accesses and separation
 of the stack, static data and monotone allocation area. The status
 belongs to the Wasm export. A launcher may discard it.
 
+Where the command uses a proved member, `c_N_outcome` transports the
+same execution relation to `specifiedResult`. The compiler replaces
+member applications in the observation by the reference at the same
+arguments, using the universal member equations. It retains ordered
+checks except those whose operands become identical. The program and
+its execution evidence are unchanged. `Command.Projects.compare` requires
+equality of the complete optional results for two projected commands
+even when they use different request types. It gives equivalence of
+their sets of outcomes in this fragment. A shared claim alone supplies
+no such equality. Both roots remain separate from linked evidence.
+
 For a structural claim returning a word, `c_N_print_I_as_R` applies
 `HaleIR.PrintsWord.transfer` to each member request `I` and the
 specification request `R`. The adapter supplies one decoder per

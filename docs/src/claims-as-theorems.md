@@ -346,6 +346,13 @@ still agree on every tree. `c_0_command` checks the entry against
 example. A failed assertion gives `none`, so the print is never
 reached. This describes the source program.
 
+The manifest's `outcome` field names a second theorem, `c_0_outcome`.
+Its `specifiedResult` uses the interpreter in place of calls to the
+compiler. The proof uses universal equality on every argument, including
+calls inside guards. This makes the original check reflexive. An extra
+assertion that the answer equals 18 still fails. Its failure remains
+visible even if two implementations satisfy the same refinement claim.
+
 To connect the expression compiler to a command, look up `compiled`
 and `interpret` in `structural_projections[0].functions` in
 `MANIFEST.json`. Their indices identify the `word_transfers` entry.

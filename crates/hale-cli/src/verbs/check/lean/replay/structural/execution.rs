@@ -192,7 +192,7 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
     writeln!(out, "{runs}end {ns}\nopen {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
 
     if let Some(entry) = structural_command(p) {
-        command::emit(out, entry, p.program.functions.len(), ordinal, ns);
+        command::emit(out, entry, p, ordinal, ns);
     }
 
     // Decoders may project several arguments from one host input. A
