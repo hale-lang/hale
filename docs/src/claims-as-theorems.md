@@ -647,6 +647,232 @@ The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
+## Checking precision loss
+
+```sh
+hale verify tests/lean/verification/quantized.hl --lean dot-proof --lean-derive --check-lean dot-proof
+```
+
+The two functions compute a two-element dot product. Each byte represents
+its unsigned value minus 128. The reference keeps all eight bits of each
+weight. The second function clears the low three bits. The claims bound
+both accumulators and the difference between the actual computations.
+
+The checker finds a shared activation in each product. The activation
+lies between −128 and 127, and the discarded part of the weight lies
+between 0 and 7. This gives an error of −896 through 889 per term.
+The generated `signed_1_0_0` proves the signed integer error for both
+terms together lies between −1792 and 1778. The subtraction fits even
+before accounting for cancellation, so a small wrapped result cannot
+hide a large error. Both endpoints occur in `main`.
+
+The calibration fixture uses a different, noncontiguous mask and puts
+the shared gain on the right. Both examples check results of pure
+word computations. Loading the correct weights, owning the storage
+and executing external code require separate evidence.
+
+## Checking array accesses
+
+```sh
+hale verify crates/hale-cli/tests/fixtures/strided/main.hl --lean samples --lean-derive --check-lean samples
+hale ingest-lean --fold-imports --package samples -o samples-audit
+```
+
+The example reads positions 1, 3 and 5 of a six-word buffer. It
+computes the subscript in a loop, passes it to a helper and swaps
+argument order in a wrapper. Lean recomputes the indices and checks
+the original parameter position and element of each load. Two reads
+of the same word share a value. Even a discarded load has to be safe.
+
+The `buffers` rows of `MANIFEST.json` point to `bounds_F` proofs.
+These include two distinct facts. Every recorded index is in bounds.
+Given a valid layout and the caller's permissions, each byte read is
+reachable in a live allocation. A private allocation requires its owner.
+With only read operations the returned result leaves memory unchanged.
+A change to the arithmetic bound can break the result claim while the
+load proofs still replay. A data-dependent subscript needs further
+evidence and leaves the affected function open.
+
+## Checking an external computation
+
+```sh
+hale verify tests/lean/verification/weights.hl --lean weights --lean-derive --check-lean weights
+hale ingest-lean --fold-imports --package weights -o weights-audit
+```
+
+Two four-element arrays hold signed offset-binary inputs and weights.
+A loop computes a full-precision dot product. A second loop keeps the
+five high bits of each weight. The program writes the second product
+to the caller's middle output word, reads it back and subtracts it
+from the first product. The signed difference is between −3584
+and 3556. This holds for every pair of arrays. The endpoints occur
+in the sample program.
+
+The `store_F` proofs for `inference` and `residual` follow that
+assignment through the call. The output is parameter 0 in the helper
+and parameter 2 in the caller. Both use index 1. Given a byte encoder
+and decoder that round trip every word, the observed result comes from
+the updated memory and only the eight specified bytes can change.
+With live storage and a private destination separate from the inputs,
+all the input bytes remain intact. `tests/lean/verification/word_copy.hl`
+demonstrates a calculated destination and two subsequent reads.
+
+For a little-endian byte heap, `bytes_F` supplies the codec and
+expresses the update with the linked backend's `HaleMemory.replace`.
+Its premise is `base.toNat + 8 * N ≤ 2^64` for each array, where
+`N` is its declared length in words. This includes the output.
+The theorem describes memory and leaves instruction selection and
+target-specific limits to the backend.
+
+The `execution_F` theorem compares two views of the function.
+`source_F` keeps the local bindings, ordered calls, reads and writes.
+The buffer model substitutes the arithmetic into the result and
+assigned words. Lean checks that both yield the same value and the
+same final memory, including in-place input and output aliases.
+This uses the ordered operations supplied by the compiler. Source
+extraction remains trusted. Lean computes each range's indices from
+the original bounds and checks that every index was consumed.
+
+Start at `transfer_1_0` in `Proofs.lean`. It ties the input reads,
+the actual byte write, the bound on the decoded output relative to
+the reference and the ownership and frame proofs together. In
+`MANIFEST.json` the corresponding `external_transfers` row names
+the assumptions for each observation separately.
+
+A caller can also substitute an external result. For example, if the five-bit product minus a device's
+returned result lies in [−2, 2], the eight-bit product minus that
+result lies in [−3586, 3558]. A failure has no numerical guarantee.
+The host can separately show that writes stay outside the input
+allocations, which preserves the inputs on success and failure.
+With that guarantee a fallback evaluation of the five-bit product
+after failure still meets the original [−3584, 3556] bound, including
+the word it writes when a round-trip codec is supplied.
+`HaleIR.Buffer.Store` gives one way to prove this for a single output
+word. The claims do not assert that a particular device, mapping or
+language binding implements these contracts.
+
+## Checking packed weights
+
+In `tests/lean/verification/packed_weights.hl`, eight activations share
+one `Int` and eight weights share a second. Calls select individual
+bytes with shifts and masks. The reference retains each weight byte.
+The approximation retains its top four bits while keeping the same
+byte layout. The reference minus the written dot product lies between
+−15360 and 15240. These bounds are separate claims so each search
+fits the interval budget. Tightening either by one refutes just that
+claim. The example also isolates the most significant byte at runtime.
+
+The `execution_F` root checks call evaluation, the four loads from
+two input words, the store and its readback. A host still has to
+establish the actual mapping and lifetime of the byte arrays.
+
+## Checking a vector of written results
+
+```sh
+hale verify tests/lean/verification/layer.hl --lean layer-proof --lean-derive --check-lean layer-proof
+hale ingest-lean --fold-imports --package layer-proof -o layer-graph
+```
+
+The two channels in `layer.hl` read the same inputs and different
+weights. The result claim bounds the sum of the two errors. The
+compiler also keeps each independently proved difference and checks
+it against the actual word in the final array. Inspect the
+`external_transfers` entry in `layer-proof/MANIFEST.json`.
+
+| Write slot | Array index | High weight bits kept | Reference minus decoded word |
+| --- | --- | --- | --- |
+| 0 | 2 | 6 | [−768, 762] |
+| 1 | 0 | 5 | [−1792, 1778] |
+
+The order of the writes differs from the order of the array indices.
+The byte projection proves the middle word is untouched.
+`transfer_buffer_1` covers both observations under the same array extent
+condition as the single-word example. Its `device` rule uses a
+single external status and heap. On success a bound for each
+device error adds to the corresponding row. On failure a private
+output separate from the inputs and a write footprint confined to
+those words suffice, with a valid layout, to preserve the inputs
+for fallback. A host must still supply the actual device contracts.
+Tightening the aggregate limit from 2540 to 2539 refutes the claim.
+Both component proofs and the footprint still replay independently.
+
+Try `tests/lean/verification/spread.hl` for a partial result. A loop
+writes three words at indices 1, 3 and 5. Only index 3 has an explicit
+comparison with the reference. Its interval is [0, 3]. The report
+lists slots 0 and 2 in `unresolved_slots` and sets `complete` to
+`false`. The aggregate result proof and all three store bounds still
+hold.
+
+## Rounding packed weights and repeating the computation
+
+```sh
+hale verify tests/lean/verification/rounded_layer.hl --lean rounded --lean-derive --check-lean rounded
+hale ingest-lean --fold-imports --package rounded -o rounded-graph
+python3 scripts/check-rounded-layer.py
+```
+
+Each input word holds four offset-binary bytes in its low 32 bits.
+The two filters round signed weights to multiples of eight and sixteen,
+respectively. They add half a step and clear the low bits. This chooses
+the higher multiple on ties, including negative weights. The accumulator
+uses signed Hale words. No target vector arithmetic is assumed.
+
+For the first channel the original weight minus the rounded weight lies
+in [−4, 3]. Multiplication by an activation in [−128, 127] and addition
+over four lanes gives [−2032, 2048]. The second channel's error lies in
+[−4064, 4096]. The sum lies in [−6096, 6144]. The component bounds are
+checked against the actual decoded outputs at indices 1 and 3.
+
+Start with `trajectory_0` in `rounded/Proofs.lean`. It uses the
+ordered calls in `execution_0` and the signed bounds, memory and
+external contracts in `transfer_buffer_0`. Its proof feeds the
+updated memory of every call to the next invocation.
+
+With `--lean-derive`, inspect `buffer_calls_0` beside that trajectory.
+It includes the same `execution_0` proof and checks every selected
+caller and callee against the typed sites and model edges. The list
+keeps repeated calls and the nested calls to `component`, including
+those in pure expressions. Source extraction and specialization of
+array arguments remain compiler responsibilities.
+
+The frame theorem keeps indices 0, 2 and 4 unchanged across any number
+of calls. With a fixed valid layout, nonwrapping extents and a private
+destination separate from the inputs, every reported result on another
+call equals the first and satisfies the same bound. This assumes no
+intervening updates. It imposes no behavior on an external device.
+The example operates on packed input bytes. It computes the lower
+precision values after loading them. The Python check runs the same
+40 calls on native and Wasm. It compares every written and untouched
+word, the inputs and the return against an integer division reference.
+
+In `tests/lean/verification/dither.hl`, the bias comes from another
+input and the two cleared bits are separated. The same rules prove a
+signed error in [−3, 10].
+
+## Auditing an application with a linked record and an array result
+
+The following example combines the declarations and two claims in
+`weights.hl` with the existing `Sampler` entry point in `record.hl`.
+Run from the checkout with a native Hale toolchain.
+
+```sh
+work=$(mktemp -d)
+fixtures=tests/lean/verification
+sed '/^claims {/,$d' "$fixtures/weights.hl" > "$work/main.hl"
+sed -n '/^claims {/,/^}/ { /require ensures/p; }' "$fixtures/weights.hl" > "$work/laws"
+sed "/^    claims {/r $work/laws" "$fixtures/record.hl" >> "$work/main.hl"
+cd "$work"
+hale build main.hl -o app --target-cpu portable
+hale verify main.hl --lean pkg --lean-derive --check-lean pkg --lean-artifact app
+hale ingest-lean --fold-imports --package pkg --artifact app -o graph
+```
+
+Inspect `graph/coverage.json` under `package.claim_rows`. Ordinals 0
+and 1 have model proofs with empty `bindings`. Ordinals 2 through 5
+also have native artifact evidence for the record. The artifact does
+not bind the array proof. A backend must still identify the actual
+input layouts and arithmetic and establish any external contracts.
+
 ## Checking a decoder with a finite input field
 
 In [the fixed Huffman alphabet](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6),

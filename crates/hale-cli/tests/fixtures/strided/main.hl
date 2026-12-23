@@ -1,0 +1,35 @@
+// Two views of an interleaved sensor. Ignore the unused high bit.
+fn sample(words: [Int; 6], offset: Int) -> Int {
+    return words[offset] & 127;
+}
+
+fn gather(xs: [Int; 6], bias: Int) -> Int {
+    let mut acc = bias & 3;
+    for i in 0..3 {
+        acc += sample(xs, 2 * i + 1);
+    }
+    return acc;
+}
+
+fn shift(amount: Int, bank: [Int; 6]) -> Int {
+    return gather(bank, amount);
+}
+
+fn repeated(xs: [Int; 6]) -> Int {
+    let saved = xs[2];
+    return xs[3] - xs[3];
+}
+
+group shifted = { shift, gather };
+group duplicate = { repeated };
+claims {
+    extrema: require ensures(all shifted, result >= 0 && result <= 384);
+    same_cell: require ensures(all duplicate, result == 0);
+}
+
+fn main() {
+    let data = [0, 127, 0, 127, 0, 127];
+    std::test::assert(shift(3, data) == 384, "upper");
+    std::test::assert(gather([1, 0, 1, 0, 1, 0], 4) == 0, "lower");
+    std::test::assert(repeated(data) == 0, "repeated read");
+}

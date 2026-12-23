@@ -12,6 +12,7 @@ crates/hale-cli/tests/claims_artifact_unknowns.rs#1	iso	forbid reaches(a_side, s
 crates/hale-cli/tests/claims_artifact_unknowns.rs#3	iso	forbid reaches(a_side, sinks)	Holds	None
 crates/hale-cli/tests/doc.rs#1	never_block	forbid reaches(workers, effects(block))	Holds	None
 crates/hale-cli/tests/doc.rs#1	workers_quiet	forbid reaches(workers, effects(stdio))	Holds	Some("Law")
+crates/hale-cli/tests/fixtures/calibration/main.hl	range_check	require ensures(all readings, ((-85 < result) && (result < 232)))	Holds	None
 crates/hale-cli/tests/fixtures/corrections/main.hl	accumulation	require refines(all updates, reference)	Holds	None
 crates/hale-cli/tests/fixtures/corrections/main.hl	range_check	require ensures(all corrections, ((result <= 3) && (result >= -2)))	Holds	None
 crates/hale-cli/tests/fixtures/demand_thresholds/main.hl	limits	require ensures(all changes, ((result >= -3) && (result <= 5)))	Holds	None
@@ -32,6 +33,8 @@ crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl	a_touches_nothin
 crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/stride/main.hl	channel_bound	require ensures(all rows, forall(height, implies((((0 <= j) && (j < height)) && (height <= 1000000000)), ((5 <= result) && (result < (5 + (height * 3)))))))	Holds	None
+crates/hale-cli/tests/fixtures/strided/main.hl	extrema	require ensures(all shifted, ((result >= 0) && (result <= 384)))	Holds	None
+crates/hale-cli/tests/fixtures/strided/main.hl	same_cell	require ensures(all duplicate, (result == 0))	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	apart	forbid reaches(stores, workers) via { calls }	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	one_writer	count publishers(topic Readings) <= 1	Holds	None
 crates/hale-cli/tests/fixtures/weighted/main.hl	signed_dose	require refines(all readings, balance)	Holds	None

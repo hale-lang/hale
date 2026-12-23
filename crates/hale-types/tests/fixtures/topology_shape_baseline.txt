@@ -52,6 +52,7 @@ crates/hale-cli/tests/fixtures/bounded-annotation/plain.hl 819fad877628690b
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use-script.hl 4d85266ab5ef7e98
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use-stdlib.hl 69ff94eb44b66094
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use.hl f1f18f8a2ba00029
+crates/hale-cli/tests/fixtures/calibration/main.hl 560d73d286af1279
 crates/hale-cli/tests/fixtures/claims-program/policy/policy.hl 5c26d41736ae0271
 crates/hale-cli/tests/fixtures/claims-program/shout/shout.hl 33515435be967f5c
 crates/hale-cli/tests/fixtures/corrections/main.hl 6245e9efef197ea5
@@ -118,6 +119,7 @@ crates/hale-cli/tests/fixtures/run-loop-reclaim/reclaimed.hl e8877add46668f7b
 crates/hale-cli/tests/fixtures/run-loop-reclaim/still_grows.hl 62cc4d85d14e99d0
 crates/hale-cli/tests/fixtures/sha256-stream/app.hl 2a84183cc5264aaa
 crates/hale-cli/tests/fixtures/stride/main.hl 3f76604f82c24259
+crates/hale-cli/tests/fixtures/strided/main.hl ff696f15c461dac6
 crates/hale-cli/tests/fixtures/three-hop-app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/three-hop-lib-mid/wrap.hl 6f502960693db966
 crates/hale-cli/tests/fixtures/three-hop-lib-util/box.hl f86b867c8ab3a29c

@@ -1,0 +1,32 @@
+// A sampled channel is narrowed to a six-bit display value.
+// Forward the output parameter first and derive its slot from a call.
+fn narrow(input: Int) -> Int {
+    return input & 63;
+}
+
+fn publish_sample(dst: [Int; 5], cell: Int, sample: Int) -> Int {
+    dst[2 * cell] = narrow(sample);
+    return dst[cell + cell] + dst[2 * cell];
+}
+
+fn measure(src: [Int; 5], display: [Int; 5]) -> Int {
+    return publish_sample(display, 2, src[4]);
+}
+
+group channels = { measure };
+group readings = { narrow };
+claims {
+    doubled: require ensures(all channels, result >= 0 && result <= 126);
+    width: require ensures(all readings, result >= 0 && result <= 63);
+}
+
+fn main() {
+    let input = [1, 3, 4, 9, 127];
+    let mut output = [7, 8, 9, 0, 42];
+    std::test::assert(measure(input, output) == 126, "two reads of the same output");
+    std::test::assert(output[4] == 63 && output[3] == 0, "last word and its neighbour");
+    std::test::assert(input[4] == 127, "source unchanged");
+    let mut in_place = [7, 8, 9, 0, 197];
+    std::test::assert(measure(in_place, in_place) == 10, "caller alias");
+    std::test::assert(in_place[4] == 5, "aliased destination changed");
+}

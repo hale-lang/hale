@@ -167,14 +167,12 @@ pub(super) fn emit(
     session::readers(text);
     if !text.contains(RECORD) {
         text.push_str(RECORD);
-        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
-        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
-        // Artifact imports Proofs, which already imports HaleCore.
-        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
-        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
-        text.push_str(include_str!(
-            "../../../../../../../../lean/Verification/Owned.lean"
-        ));
+        use crate::verbs::check::lean::replay::buffer;
+        // Array contracts already imported these declarations in Proofs.
+        if buffer::selected(model).is_empty() {
+            buffer::ownership(text);
+        }
+        text.push_str(include_str!("../../../../../../../../lean/Verification/Owned.lean"));
     }
     let native = if let Some(decode) = decode {
         let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);

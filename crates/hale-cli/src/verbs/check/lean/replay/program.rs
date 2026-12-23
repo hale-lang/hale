@@ -47,6 +47,12 @@ pub(crate) fn binds_calls(definitions: &str) -> bool {
     definitions.contains(CALL_SITES)
 }
 
+pub(super) fn include_calls(definitions: &mut String) {
+    if !binds_calls(definitions) {
+        definitions.push_str(CALL_SITES);
+    }
+}
+
 // Only direct typed pairs qualify. A missing pair opens this extra
 // obligation for the caller and its users, leaving sibling roots intact.
 fn typed(
@@ -106,8 +112,8 @@ pub(super) fn statement(
         }
         if !typed_proofs.iter().any(|(_, _, any)| *any) {
             typed_proofs.clear();
-        } else if !binds_calls(out) {
-            out.push_str(CALL_SITES);
+        } else {
+            include_calls(out);
         }
     }
     let ns = format!("HaleIR.Routines{ordinal}");

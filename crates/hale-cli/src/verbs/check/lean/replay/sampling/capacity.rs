@@ -91,6 +91,7 @@ impl Index {
         let [Evidence::Universal {
             inputs,
             goal: Condition::And(a, b),
+            ..
         }] = evidence
         else {
             return;

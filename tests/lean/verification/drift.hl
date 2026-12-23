@@ -1,0 +1,20 @@
+// Two gain channels share a single input table. Only some bits of a
+// non-contiguous sensor mask survive export through the second path.
+fn gain(x: Int) -> Int { return (x & 15) - 4; }
+fn full(samples: [Int; 3]) -> Int {
+    return (samples[2] & 95) * gain(samples[0]);
+}
+fn retained(samples: [Int; 3]) -> Int {
+    return (samples[2] & 74) * gain(samples[0]);
+}
+fn drift(samples: [Int; 3]) -> Int {
+    return full(samples) - retained(samples);
+}
+group channels = { drift };
+claims {
+    allowed: require ensures(all channels, -85 < result && result < 232);
+}
+fn main() {
+    std::test::assert(drift([0, 17, 95]) == -84, "lower");
+    std::test::assert(drift([15, 20, 95]) == 231, "upper");
+}

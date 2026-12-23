@@ -11,6 +11,7 @@ pub mod formula;
 pub mod index;
 pub mod proposition;
 mod history;
+pub mod interval;
 pub(crate) mod lifecycle;
 pub(crate) mod meaning;
 pub mod method;
@@ -132,9 +133,18 @@ pub(crate) fn derive(
                             .insert(f.name.name.clone(), (f.params.len(), condition));
                     }
                 }
+                let mut buffer_issue = None;
+                if terms && f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
+                    evaluator.issue = None;
+                    if let Some(device) = evaluator.device(f, typed) {
+                        facts.devices.insert(f.name.name.clone(), device);
+                    }
+                    facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f, typed));
+                    buffer_issue = evaluator.issue.take();
+                }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
-                let projection_issue = evaluator.issue.take();
+                let projection_issue = buffer_issue.or_else(|| evaluator.issue.take());
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
                 if terms && term.is_ok() && !scratch {
@@ -607,6 +617,12 @@ pub enum Evidence<'a> {
     },
     Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
+    Buffer {
+        source: &'a hale_model::proof::Buffer,
+        function: hale_model::FunctionId,
+        post: Condition<usize>,
+        scalar: Box<Evidence<'a>>,
+    },
     Position(Box<index::word::Proof>),
     Projection(Box<projection::Projection<'a>>),
     /// Projected outcome variables follow the entry words and binders.
@@ -629,6 +645,7 @@ pub enum Evidence<'a> {
     Universal {
         inputs: usize,
         goal: Condition<usize>,
+        interval: Option<Box<interval::Certificate>>,
     },
     Equal {
         inputs: usize,
@@ -1025,6 +1042,16 @@ pub fn evaluate_with_search<'a>(
                     continue;
                 }
                 let (name, b) = free(m, *x)?;
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, x) {
+                    let symbol = &m.entities.functions[id.index()].name;
+                    if let Some(projection) = m.analyses.proof_bodies.buffers.get(symbol) {
+                        let buf = projection.as_ref().map_err(|why| {
+                            diagnostic::projection(name, why, b.projection_issue.as_ref())
+                        })?;
+                        evidence.push(decide::buffer(*id, name, b, buf, spec)?);
+                        continue;
+                    }
+                }
                 if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
                     let facts = &m.analyses.proof_bodies;
                     if facts.measured.contains_key(&id) {

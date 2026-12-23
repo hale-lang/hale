@@ -6,6 +6,12 @@ mod build_record;
 mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
+#[path = "verification/buffer_calls.rs"]
+mod buffer_calls;
+#[path = "verification/device.rs"]
+mod device;
+#[path = "verification/interval.rs"]
+mod interval;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/projection.rs"]
