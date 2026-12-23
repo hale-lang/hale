@@ -1612,6 +1612,72 @@ fn delivery_effects_require_a_checked_full_graph_closure() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The slice has a one-edge tail. The full table also includes main's call.
+/// Exercise both destinations, including an effect present outside the slice.
+#[test]
+fn large_slices_check_every_chunk_for_groups_and_effects() {
+    let dir = scratch("slice_chunks");
+    let mut src = String::from("effect write;\n@effects(is: { write })\nfn commit() {}\n");
+    for i in 0..257 {
+        src.push_str(&format!("fn leaf_{i:03}() {{}}\n"));
+    }
+    src.push_str("fn scan() {\n");
+    for i in 0..257 {
+        src.push_str(&format!("    leaf_{i:03}();\n"));
+    }
+    src.push_str(r#"}
+group tasks = { scan };
+group sinks = { commit };
+main locus App {
+    claims {
+        no_commit: forbid reaches(tasks, sinks);
+        no_writes: forbid reaches(tasks, effects(write));
+    }
+}
+fn main() { App { }; scan(); }
+"#);
+    let source = dir.join("main.hl");
+    std::fs::write(&source, &src).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let pkg = dir.join("pkg");
+    let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
+    assert_eq!(proof.matches("namespace HaleSlice").count(), 1);
+    for n in [0, 1] {
+        assert!(proof.contains(&format!("Slice_{n}.ok c_{n}")));
+        assert!(proof.contains(&format!("theorem c_{n}_runs ")));
+    }
+
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "tight", "--lean-derive",
+        "--lean-runs-budget", "1"], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let skipped = manifest(&dir.join("tight"));
+    assert_eq!(skipped["derivation"]["runs_skipped"].as_array().unwrap().len(), 2);
+    assert!(!std::fs::read_to_string(dir.join("tight/Derivation.lean")).unwrap().contains("HaleSlice"));
+
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+        // Drop the last slice chunk but retain the full edge inventory.
+        // Check the emitted outgoing-edge obligations directly so that neither
+        // a stale digest nor a later type error can account for the refusal.
+        let (prefix, _) = proof.split_once("private theorem closed_0").unwrap();
+        let short = prefix.replace("HaleSlice.kept model_0 ", "HaleSlice.kept { model_0 with edges := edges_0_0 } ");
+        assert_ne!(short, prefix);
+        std::fs::write(pkg.join("Missing.lean"), format!("{short}end Slice_0\n")).unwrap();
+        let result = Command::new(lake).current_dir(&pkg)
+            .args(["env", "lean", "Missing.lean"]).output().unwrap();
+        let errors = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && errors.contains("edgesAll_1.all") && errors.contains("is false"), "{errors}");
+    }
+    // The final leaf now reaches the sink and carries its effect.
+    std::fs::write(source, src.replace("fn leaf_256() {}", "fn leaf_256() { commit(); }")).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "changed", "--lean-derive"], &dir);
+    assert_eq!(code, 1, "{out}\n{err}");
+    assert!(manifest(&dir.join("changed"))["theorems"].as_array().unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// F.69 (LN5): the kernel re-derives the pilot's relations from its lower
 /// rows, and refuses a package whose lower rows no longer derive to what it
 /// states — as a soundness bug, not a build failure.

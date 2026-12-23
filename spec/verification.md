@@ -3541,12 +3541,20 @@ sender can finish while the message remains pending. This lift applies
 only to a property of the frame itself. It gives no guarantee about
 the current receiver state, delivery time or acknowledgement.
 
-`sliceOk` costs the kernel the
-stated edges times the roots and closure; `--lean-runs-budget <n>`
-(default 1,000,000) leaves a theorem over it unread and the manifest's
-`derivation.runs_skipped` says so; `derivation.runs` names the theorems
-read. The generic theorem is checked when HaleCore builds, whatever a
-package states.
+For slices spanning more than one edge table chunk, the kernel checks
+each of the three `sliceOk` conditions in blocks of at most 64 edges.
+`lean/Verification/Slice.lean` joins each prefix to its entire remainder
+and joins the chunks in table order. The result has the original
+`sliceOk` type, including the same roots, avoidance set and closure.
+The blocks bound the size of each decision. The total work still
+includes scanning the opposite table for membership.
+
+The execution budget multiplies the full edge count by the number of
+roots and closure members combined (with a minimum multiplier of one).
+If the cost exceeds `--lean-runs-budget <n>` (default 1,000,000), the
+manifest records the skipped theorem in `derivation.runs_skipped`.
+`derivation.runs` names the theorems read. HaleCore checks the generic
+theorem whenever it builds, independently of the package.
 
 ### Which claims describe executions?
 

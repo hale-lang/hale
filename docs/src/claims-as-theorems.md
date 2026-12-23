@@ -161,6 +161,13 @@ A successful audit establishes the absence of known holes, admissions, extra axi
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
 
+Large dependency graphs can have hundreds of edges in one reachability
+proof. For slices over 256 edges, Hale asks Lean to check membership
+and closure in blocks of at most 64 edges, then prove that the blocks
+cover the original lists. The execution budget still applies to the
+whole claim. Check `derivation.runs_skipped` in `graph/MANIFEST.json`
+for any execution reading left open.
+
 Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
 `open_ordinals` lists claims with no model theorem. `model_only_ordinals`
 lists theorems without a target binding. Multiple bindings for one claim
