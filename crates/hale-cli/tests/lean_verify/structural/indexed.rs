@@ -77,6 +77,87 @@ fn directory_positions_are_nonnegative_only_under_the_checked_length_bound() {
 }
 
 #[test]
+fn word_fit_ingestion_rejects_a_promoted_input_condition_or_one_weakened_conjunct() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("indexed-coverage");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/indexed_codes.hl")).unwrap();
+    let proof = derive(&dir, &src, 2);
+    let ingest = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = ingest("graph");
+    assert_eq!(code, 0, "{out} {err}");
+    let read = |name| serde_json::from_slice::<Value>(&fs::read(dir.join(name)).unwrap()).unwrap();
+    let graph = read("graph/coverage.json");
+    let rows = &graph["package"]["claim_rows"];
+    assert!(rows[0]["sequence_bound"].get("word_fit").is_none());
+    assert_eq!(
+        rows[1]["sequence_bound"]["word_fit"]["theorem"],
+        "c_1_capacity_bytes"
+    );
+
+    let mut inventory = read("pkg/MANIFEST.json");
+    let reject = |changed: String, mut package: Value, dst| {
+        let digest: String = openssl::sha::sha256(changed.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        package["files"]["Proofs.lean"] = Value::String(digest);
+        fs::write(dir.join("pkg/Proofs.lean"), changed).unwrap();
+        fs::write(dir.join("pkg/MANIFEST.json"), package.to_string()).unwrap();
+        let (code, out, err) = ingest(dst);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            err.contains("could not confirm unconditional byte range"),
+            "{out} {err}"
+        );
+        assert!(
+            format!("{out}{err}").contains("byte range type mismatch"),
+            "{out} {err}"
+        );
+        assert!(!dir.join(dst).join("coverage.json").exists());
+    };
+
+    // Keep both proof dependencies and the second conjunct unchanged.
+    let marker = "theorem c_1_capacity_bytes :";
+    let (before, after) = proof.split_once(marker).unwrap();
+    let weaker = after
+        .replacen("x2 x3, HaleIR.", "x2 x3, False → HaleIR.", 1)
+        .replacen("x2 x3 => ⟨", "x2 x3 _ => ⟨", 1);
+    reject(
+        format!("{before}{marker}{weaker}"),
+        inventory.clone(),
+        "weaker",
+    );
+
+    // Preserve the entire conditional proof and statement. Only its name
+    // and claimed inventory status change.
+    let marker =
+        "namespace HaleIR.Equations0\nopen HaleIR.Structural.Output\ntheorem conditionalReady :";
+    let (before, after) = proof.split_once(marker).unwrap();
+    let (body, rest) = after.split_once("end HaleIR.Equations0").unwrap();
+    let promoted = format!("{before}open HaleIR.Equations0 in\nopen HaleIR.Structural.Output in\ntheorem c_0_capacity_bytes :{body}{rest}");
+    let mut fit = inventory["sequence_bounds"][1]["word_fit"].clone();
+    fit["theorem"] = "c_0_capacity_bytes".into();
+    fit["adapter"] = "c_0_capacity_buffer".into();
+    inventory["sequence_bounds"][0]["word_fit"] = fit;
+    reject(promoted, inventory, "promoted");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_fixed_positive_marker_can_supply_the_same_lower_bound() {
     let dir = scratch("signed-marker");
     let src = fs::read_to_string(repo().join("tests/lean/verification/indexed_codes.hl"))

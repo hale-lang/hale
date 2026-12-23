@@ -1,8 +1,11 @@
 //! Only the generated model adapter can receive conditional byte-output
 //! credit. Check the actual proof arguments before any dependency folding.
-use super::{ordinal, theorem, Decl};
+use super::{ordinal, theorem, Command, Decl, Path};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'a str, String> {
     if *row
@@ -37,7 +40,14 @@ fn indices<'a>(names: impl Iterator<Item = &'a String>, prefix: &str) -> BTreeSe
         .collect()
 }
 
-pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+pub(super) fn dependencies(
+    m: &Value,
+    declarations: &BTreeMap<String, Decl>,
+    lake: &Path,
+    dir: &Path,
+    out: &Path,
+) -> Result<(), String> {
+    let mut checks = String::new();
     let get = |name: &str| {
         declarations
             .get(name)
@@ -150,7 +160,42 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
             {
                 return Err(format!("byte range dependency mismatch for {root}"));
             }
+
+            // Inventory validated the canonical root name and argument.
+            // Derive every other identifier from the checked numeric indices.
+            let reference = references.first().unwrap();
+            let budget = bound["argument"]
+                .as_u64()
+                .ok_or("missing capacity argument")?;
+            let calls = requests
+                .iter()
+                .map(|i| format!("`{ns}.Request.r{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                checks,
+                "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkRange `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}]"
+            )
+            .unwrap();
         }
+    }
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("CheckByteRanges.lean");
+    const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckByteRanges.lean");
+    std::fs::write(&helper, format!("{CHECK}\n{checks}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(
+            "could not confirm unconditional byte range against the imported reference".into(),
+        );
     }
     Ok(())
 }

@@ -876,7 +876,10 @@ The selected fields require each literal to fit a byte and each tail to
 satisfy the same predicate. A copy distance is a full word. The program
 still reports invalid distances, even when the output is full. A caller
 can also pass an unmasked literal of 511, so this theorem requires the
-input predicate and gives no `word_fit` entry.
+input predicate and gives no `word_fit` entry. During package ingestion,
+Hale checks each reported range theorem against the compiled reference
+and capacity argument. Giving this conditional theorem a different name
+cannot discharge the input predicate.
 
 The third claim starts from raw instructions. The ordinary producer
 masks literals and preserves the tail condition through its copy

@@ -2530,12 +2530,17 @@ and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies
 the stronger contract to a projected call and a fitting destination.
 Ingestion checks the request set, reference and direct proof dependencies
-before folding imports. A missing range proof leaves the capacity and
-conditional output guarantees available. No additional claim ordinal
-or linked result follows. Source extraction remains trusted. A backend
-must still supply input correspondence, live writable ownership,
-separation from other live data and agreement of the actual stores,
-count and terminal with the model.
+before folding imports. For every reported range root it also checks
+each conjunct in the compiled package with Lean's kernel. Over exactly
+the reference arguments, the theorem must give `Ready` for the projected
+request, the corresponding reference call, the stream view and the
+unsigned budget from the reported argument. An additional premise
+on even one request prevents unconditional credit. A missing range
+proof leaves the capacity and conditional output guarantees available.
+No additional claim ordinal or linked result follows. Source extraction
+remains trusted. A backend must still supply input correspondence,
+live writable ownership, separation from other live data and agreement
+of the actual stores, count and terminal with the model.
 
 For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
 payload words are masked with 255. The round-trip theorem

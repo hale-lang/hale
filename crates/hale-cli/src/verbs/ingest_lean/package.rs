@@ -515,7 +515,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
-    if !Command::new(lake)
+    if !Command::new(&lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
         .arg(&helper)
@@ -535,7 +535,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         structural::check(row, &rows)?;
     }
     check_callees(&manifest, &rows)?;
-    byte_output::dependencies(&manifest, &rows)?;
+    byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
