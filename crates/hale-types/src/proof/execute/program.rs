@@ -10,6 +10,24 @@ pub(super) struct Calls {
     pub pending: Vec<(NodeId, NodeId, String, Vec<Term>)>,
 }
 
+// NodeId equality deliberately ignores the numeric identity. Compare the
+// recorded u32 declaration slots and reject absent or competing answers.
+pub(super) fn check_target(site: NodeId, target: NodeId, typed: &TypedBodies) -> Result<()> {
+    if site.is_none() || target.is_none() {
+        return Err("missing call or declaration identity");
+    }
+    let Some(rows) = typed.omitted_args().calls_at(site.0, &[]) else {
+        return Err("unresolved call");
+    };
+    let Some(row) = rows.first().filter(|_| rows.len() == 1) else {
+        return Err("ambiguous call");
+    };
+    if row.callee != Some(target.0) || row.from.is_some() {
+        return Err("call target or arguments changed");
+    }
+    Ok(())
+}
+
 enum Bind {
     Save(Term),
     Call(String, Vec<Term>),
@@ -83,18 +101,7 @@ impl Evaluator<'_> {
         let value = lower(self);
         let calls = self.recording.take().unwrap();
         for (site, target, name, args) in calls.pending {
-            let Some(row) = typed.omitted_args().calls_at(site.0, &[]).and_then(|xs| {
-                if xs.len() == 1 {
-                    xs.first()
-                } else {
-                    None
-                }
-            }) else {
-                return Err("ambiguous call");
-            };
-            if row.callee != Some(target.0) || row.from.is_some() {
-                return Err("call target or arguments changed");
-            }
+            check_target(site, target, typed)?;
             frame.push(Bind::Call(name, args))?;
         }
         value

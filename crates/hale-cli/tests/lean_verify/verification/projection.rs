@@ -145,3 +145,81 @@ fn binding_preserves_nested_calls_of_different_arities_and_both_arms() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn imported_calls_are_bound_by_scoped_alias_and_declared_function() {
+    let dir = super::scratch("qualified-calls");
+    let source = super::repo().join("tests/lean/verification/qualified_calls");
+    for file in [
+        "main.hl",
+        "east/lib.hl",
+        "east/inner/lib.hl",
+        "south/lib.hl",
+        "south/inner/lib.hl",
+        "west/lib.hl",
+    ] {
+        let dest = dir.join(file);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(source.join(file), dest).unwrap();
+    }
+    let emit = |name| {
+        run(
+            &["verify", "main.hl", "--lean", name, "--lean-derive"],
+            &dir,
+        )
+    };
+    let (code, out, err) = emit("pkg");
+    assert_eq!(code, 0, "{out} {err}");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(proof.matches("theorem calls_").count(), 6);
+    assert_eq!(proof.matches("theorem replaces_").count(), 2);
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    let original = fs::read_to_string(dir.join("main.hl")).unwrap();
+    // Both libraries call math::translate with the same signature but
+    // in different seeds. Swapping them must yield the real counterexample.
+    let swapped = original.replace("east::adjust(v)", "south::adjust(v)");
+    let receiver = original
+        .replace(
+            "fn distance",
+            "locus Meter { fn adjust(x: Int) -> Int { return x + 3; } }\nfn distance",
+        )
+        .replace(
+            "return west::adjust(east::adjust(v),",
+            "let m = Meter {}; return west::adjust(m.adjust(v),",
+        );
+    for (name, src, reason) in [
+        ("wrong_scope", swapped, "on [0] returns 3, expected 2"),
+        ("receiver", receiver, "claim `separated` uncertified"),
+    ] {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = emit(name);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(format!("{out} {err}").contains(reason), "{out} {err}");
+        let proof = fs::read_to_string(dir.join(name).join("Proofs.lean")).unwrap();
+        assert!(!proof.contains("theorem c_0 :"));
+        assert!(proof.contains("theorem c_1 :"));
+        assert!(!proof.contains("theorem calls_"));
+        assert!(!proof.contains("import Lower\n"));
+    }
+    for (name, target) in [("arity", "west::adjust(v)"), ("missing", "east::absent(v)")] {
+        fs::write(
+            dir.join("main.hl"),
+            original.replace("east::adjust(v)", target),
+        )
+        .unwrap();
+        let (code, out, err) = emit(name);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out} {err}").contains("does not typecheck"),
+            "{out} {err}"
+        );
+        assert!(!dir.join(name).join("Proofs.lean").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

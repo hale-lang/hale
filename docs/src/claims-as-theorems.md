@@ -349,6 +349,13 @@ caller–callee pair and a call step in the full model. A missing
 typed pair or skipped derivation leaves the pure result evidence
 available on its own.
 
+`tests/lean/verification/qualified_calls/main.hl` uses a local
+`adjust` and imported functions of the same name. The two libraries
+each call `math::translate` under a different import of `math`.
+The typed call rows retain the selected declarations. Replacing
+`east::adjust` with `south::adjust` refutes `separated` at zero
+while preserving `retained`.
+
 An expression-level comparison can survive a gap in execution coverage.
 Look for both projections and the specific execution comparison before
 using it as a result guarantee for the two routines. Calls to the same

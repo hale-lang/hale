@@ -2179,6 +2179,16 @@ reply. This fragment covers acyclic call graphs and branches where
 both paths yield a result. General joins and loops may retain only
 their separate expression-level guarantees.
 
+For a qualified direct call, the word evaluator requires the complete
+import path, including the alias in its declaring seed. The import
+table must resolve to one canonical free declaration. Its numeric
+declaration id must agree with the typechecker's unique answer at
+the call site on the ordinary evaluation path. The sequenced program
+checks that same identity for all recorded calls. A receiver, function
+value, missing argument or ambiguous binding cannot select an
+imported free body by its leaf name. The proof table carries the
+resolved function index separately from any display spelling.
+
 `HaleIR.Program.correct` proves by induction that substituting bindings
 and call arguments preserves execution. `HaleIR.Projects` checks the
 function identity and agreement with a separately projected expression.

@@ -82,7 +82,7 @@ pub(crate) fn derive(
                 _ => None,
             })
             .collect(),
-    );
+    ).with_imports(renames, typed);
     let sites = if terms {
         let s = state::Sites::collect(programs, renames);
         facts.structural = structural::project(programs, &s, typed);
