@@ -10,8 +10,10 @@ pub mod formula;
 pub mod index;
 mod history;
 pub(crate) mod lifecycle;
+pub(crate) mod meaning;
 pub mod method;
 mod progress;
+mod quantity;
 pub(crate) mod subject;
 mod saturate;
 mod state;
@@ -39,6 +41,7 @@ pub(crate) fn derive(
     renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
+    project_meanings: impl FnOnce() -> hale_model::proof::meaning::Meanings,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
@@ -65,6 +68,12 @@ pub(crate) fn derive(
             _ => false,
         });
     let mut facts = Facts::default();
+    if terms || programs.iter().flat_map(|p| &p.items).any(|d| {
+        matches!(d, TopDecl::Fn(f) if f.export)
+            || matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
+    }) {
+        facts.meanings = project_meanings();
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         if let TopDecl::Fn(f) = item {
             if let Some(chain) = text::project(f) {
@@ -191,6 +200,9 @@ pub(crate) fn derive(
             }
             _ => {}
         }
+    }
+    if terms && !facts.meanings.scalars.is_empty() {
+        quantity::project(&mut facts, &mut evaluator);
     }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
@@ -553,6 +565,18 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Measured {
+        domain: &'a hale_model::proof::meaning::Scalar,
+        goal: Condition<usize>,
+        inputs: usize,
+    },
+    Conversion {
+        source: &'a hale_model::proof::meaning::Scalar,
+        target: &'a hale_model::proof::meaning::Scalar,
+        d: u64,
+        reference: hale_model::FunctionId,
+        implementations: Vec<hale_model::FunctionId>,
+    },
     Structural(Box<structural::Proof<'a>>),
     Projection(Box<projection::Projection<'a>>),
     /// Projected outcome variables follow the entry words and binders.
@@ -733,6 +757,10 @@ pub fn evaluate<'a>(
             let (label, reference) = free(m, EntityRef::Function(id))?;
             if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
+            }
+            let facts = &m.analyses.proof_bodies;
+            if matches!(facts.measured.get(&id), Some(hale_model::proof::Measured::Conversion { .. })) {
+                return quantity::conversion(facts, id, xs).map(|e| vec![e]);
             }
             let expected = value(label, reference)?;
             let inputs = reference.inputs.len();
@@ -952,6 +980,13 @@ pub fn evaluate<'a>(
                     continue;
                 }
                 let (name, b) = free(m, *x)?;
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if facts.measured.contains_key(&id) {
+                        evidence.push(quantity::contract(facts, id, name, b, spec)?);
+                        continue;
+                    }
+                }
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
                         unreachable!()

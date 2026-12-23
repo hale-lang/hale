@@ -2158,6 +2158,7 @@ impl Snapshot {
                     });
                 }
                 let inputs = hale_types::model_builder::ModelInputs {
+                    units: self.demand_units().map_err(Clone::clone)?,
                     top: &self.scope().map_err(Clone::clone)?.top,
                     bus_graph: self.demand_bus_graph().map_err(Clone::clone)?,
                     ownership: self.demand_ownership_graph().map_err(Clone::clone)?,
