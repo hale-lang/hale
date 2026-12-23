@@ -2,6 +2,7 @@
 //! proof root only for an emitted induction over the extracted table.
 use super::{rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
+mod partition;
 mod transfers;
 
 pub(super) fn inventory<'a>(m: &'a Value, roots: &mut BTreeSet<&'a str>) -> Result<(), String> {
@@ -47,6 +48,7 @@ pub(super) fn inventory<'a>(m: &'a Value, roots: &mut BTreeSet<&'a str>) -> Resu
         }
         prefixes(m, state, proof, roots)?;
         transfers::inventory(m, proof, roots)?;
+        partition::inventory(m, proof, roots)?;
     }
     Ok(())
 }
@@ -204,6 +206,7 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
     for state in m["saturation"]["states"].as_array().into_iter().flatten() {
         let proof = &state["induction"];
         transfers::dependencies(proof, declarations)?;
+        partition::dependencies(proof, declarations)?;
         for link in proof["prefixes"].as_array().into_iter().flatten() {
             let name = theorem(link, "theorem")?;
             let uses = &declarations

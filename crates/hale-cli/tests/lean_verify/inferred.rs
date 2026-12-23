@@ -1,3 +1,6 @@
+#[path = "inferred/partition.rs"]
+mod partition;
+
 use super::{lake, manifest, repo, run, scratch};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
@@ -58,7 +61,13 @@ fn reject_forged_transfers(lake: &Path, pkg: &Path, proof: &str, hop: &Value) {
     let id = &hop["function"];
     let site = format!("[({id}, {}, {})]", hop["site"], hop["callee"]);
     let start = proof.find(&format!("def frame_sites_{id} ")).unwrap();
-    let body = proof[start..].split_once("\ntheorem c_").unwrap().0;
+    let body = proof[start..]
+        .split_once("\ntheorem c_")
+        .unwrap()
+        .0
+        .split("\n\n")
+        .next()
+        .unwrap();
     // Change only the argument used to rewrite the nested invocation.
     // Keep later applications of the state lemma well typed even after
     // Lean recovers from the failed rewrite.
