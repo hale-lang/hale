@@ -46,9 +46,20 @@ fn literal_writers_round_trip_through_the_scalar_decoders_independently() {
     );
     assert_ne!(wrong, source);
     fs::write(dir.join("main.hl"), wrong).unwrap();
-    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    // Compare like-for-like. Only derivation requests the optional
+    // word-fit evidence, and the unrelated edit must preserve that too.
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
     assert_eq!(code, 0, "{out} {err}");
     let surviving = manifest();
+    for (index, ordinal) in [5, 6].into_iter().enumerate() {
+        assert_eq!(
+            surviving["sequence_bounds"][index]["word_fit"]["theorem"],
+            format!("c_{ordinal}_capacity_bytes")
+        );
+    }
     for key in ["term_proofs", "structural_projections", "sequence_bounds"] {
         assert_eq!(surviving[key], roots[key], "{key}");
     }

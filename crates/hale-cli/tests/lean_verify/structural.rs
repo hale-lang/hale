@@ -917,11 +917,17 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     let dir = scratch("literal-run");
     let src = fs::read_to_string(repo().join("tests/lean/verification/literal_run.hl")).unwrap();
     let proof = check(&dir, &src);
-    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 2);
-    assert!(proof.contains("theorem induction_outer_"));
-    assert!(proof.contains("theorem induction_inner_"));
-    assert!(proof.contains("theorem c_2_projection"));
-    assert!(proof.contains("theorem c_2_capacity"));
+    // The decoder generalizes room, bit count and prefix. Bounded
+    // recovery now inducts directly on the encoded input with room free.
+    // Check the two obligations in their respective claim namespaces.
+    let (decoder, recovery) = proof.split_once("namespace HaleIR.Equations2\n").unwrap();
+    assert_eq!(comparisons_generalizing(decoder, "x1 x2 x3"), 1);
+    assert_eq!(comparisons_generalizing(recovery, "x1"), 1);
+    assert!(recovery.contains("theorem guarded_"));
+    assert!(recovery.contains("@HaleIR.Bits.masked"));
+    assert!(recovery.contains("theorem c_2_projection"));
+    assert!(recovery.contains("theorem c_2_capacity :"));
+    assert!(recovery.contains("theorem c_2_capacity_bytes :"));
     let changed = src.replace("run(encode(xs), n)", "run(encode(xs), 0)");
     refuse(&dir, &changed, "violated", &[0, 1]);
     assert!(proof.contains("theorem c_0_projection"));
@@ -932,7 +938,6 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     assert!(proof.contains("@HaleIR.Bits.masked"));
     for (from, to) in [
         ("(x & 1) ^ (p << 1)", "(x & 1) ^ (p << 2)"),
-        ("insert(p, x) < 198", "insert(p, x) < 199"),
         (
             "scan(rest, n, 8, insert(p, x))",
             "scan(rest, n, 7, insert(p, x))",
@@ -957,12 +962,18 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
         assert_ne!(src, bad);
         refuse(&dir, &bad, verdict, &[0]);
     }
+    // The encoder never emits a reserved symbol or ends before
+    // the end marker. Those reader changes break decoder agreement
+    // on arbitrary input but keep both round trips independently.
+    let reserved = src.replace("insert(p, x) < 198", "insert(p, x) < 199");
+    assert_ne!(src, reserved);
+    refuse(&dir, &reserved, "uncertified", &[1, 2]);
     let bad = src.replacen(
         "Bit::End -> Output { node: Status::Truncated }",
         "Bit::End -> Output { node: Status::EndBlock }",
         1,
     );
-    let report = refuse(&dir, &bad, "violated", &[1]);
+    let report = refuse(&dir, &bad, "violated", &[1, 2]);
     assert!(report.contains("Truncated") && report.contains("EndBlock"));
     fs::remove_dir_all(dir).unwrap();
 }
