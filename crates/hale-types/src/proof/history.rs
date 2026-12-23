@@ -110,6 +110,7 @@ pub(super) fn session<'a>(
     m: &'a ApplicationModel,
     q: &Goal,
     key: &str,
+    domain: keyed::Domain<'_>,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
     let e = &m.entities;
     let r = &m.relations;
@@ -229,16 +230,8 @@ pub(super) fn session<'a>(
                 return Err(Missing("session needs exhaustive key routing".into()));
             }
         }
-        let int = |p: &hale_model::Publish| match &p.key_domain {
-            Some(hale_model::KeyDomain::AnyOfType(t)) => t == "Int",
-            Some(hale_model::KeyDomain::Exact(values)) => {
-                !values.is_empty() && values.iter().all(|v| matches!(v, KeyValue::Int(_)))
-            }
-            Some(hale_model::KeyDomain::IntRange { .. }) => true,
-            _ => false,
-        };
-        if !requests.iter().all(|p| int(p))
-            || !int(send)
+        if !requests.iter().all(|p| domain.accepts(p.key_domain.as_ref()))
+            || !domain.accepts(send.key_domain.as_ref())
             || send.disposition != PublishDisposition::Default
         {
             return Err(Missing(
@@ -258,6 +251,22 @@ pub(super) fn session<'a>(
                 "handler and observed reply name different publication sites".into(),
             ));
         }
+        let meanings = &m.analyses.proof_bodies.meanings;
+        // Match the resolved payload type at each handler boundary, then
+        // re-read the actual pool index. Field spelling alone is insufficient.
+        let receives = |topic, function| {
+            let payload = meanings.topics.get(&topic)?;
+            let [arg] = meanings.functions.get(&function)?.params.as_slice() else {
+                return None;
+            };
+            (payload.ty == arg.ty).then_some(())
+        };
+        if receives(request, handler).is_none()
+            || receives(reply, listener.handler).is_none()
+            || !domain.index_matches(meanings, rule)
+        {
+            return Err(Missing("session needs matching payload and index identities".into()));
+        }
         let same = |w: &hale_model::proof::DeliveryWord| matches!(w, hale_model::proof::DeliveryWord::Field(f) if f == key);
         if !same(&rule.guard) || !same(&rule.insert) || !rule.reply.get(key).is_some_and(same) {
             return Err(Missing(format!(
@@ -273,6 +282,9 @@ pub(super) fn session<'a>(
             worker,
             listener,
         }]);
+    }
+    if domain != keyed::Domain::Int {
+        return Err(Missing("a nominal identity needs exhaustive key routing".into()));
     }
     let KeyPredicate::EqLiteral(KeyValue::Int(k)) = *in_key else {
         return Err(missing());

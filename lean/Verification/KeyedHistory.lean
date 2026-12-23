@@ -260,4 +260,63 @@ theorem checked (r : Rule) (guard : ∀ k, r.guard k = k) (reply : ∀ k, r.repl
   intro s k
   by_cases hit : k ∈ s.ledger <;> simp [step, direct, hit, mark, publish, State.setAck]
 
+/-- A domain stays on a request identifier even when a backend represents
+    two unrelated domains with the same integer width. -/
+structure Identity (domain : String) where
+  bits : W
+deriving DecidableEq
+
+variable {d : String}
+
+def forget (h : List (Identity d × Event)) : History :=
+  h.map fun (k,e) => (k.bits,e)
+
+def events (k : Identity d) : List (Identity d × Event) → List Event
+  | [] => []
+  | (a,e) :: earlier =>
+    if a = k then e :: events k earlier else events k earlier
+
+theorem bits_eq (a b : Identity d) : a.bits = b.bits ↔ a = b := by
+  cases a
+  cases b
+  simp
+
+theorem restrict_forget (h : List (Identity d × Event)) (k : Identity d) :
+    restrict k.bits (forget h) = events k h := by
+  induction h with
+  | nil => rfl
+  | cons pair earlier ih =>
+    obtain ⟨a,e⟩ := pair
+    simp only [forget] at ih
+    simp only [forget, List.map_cons, restrict, bits_eq, events, ih]
+
+/-- One checked word transition serves both the linked handler and the
+    typed observation. Restriction compares the original identities. -/
+structure Identified (domain : String) (r : Rule) : Prop where
+  raw : Checked r
+  faithful : ∀ a b : Identity domain, a.bits = b.bits ↔ a = b
+  other : ∀ s (a b : Identity domain) e, a ≠ b →
+    (step r s a.bits e).atKey b.bits = s.atKey b.bits
+  once : ∀ (h : List (Identity domain × Event)) (k : Identity domain),
+    let s := (run r (forget h)).atKey k.bits
+    let replies := s.replies.map (Identity.mk (domain := domain))
+    replies = (if Event.deliver ∈ events k h then [k] else []) ∧
+      (s.acked = true → replies = [k])
+
+theorem identified (domain : String) {r : Rule} (hr : Checked r) : Identified domain r := by
+  refine ⟨hr, bits_eq, ?_, ?_⟩
+  · intro s a b e ne
+    exact hr.other _ _ _ _ (fun eq => ne ((bits_eq a b).mp eq))
+  · intro h k
+    have obs := hr.once (forget h) k.bits
+    rw [restrict_forget] at obs
+    obtain ⟨pub, ack⟩ := obs
+    dsimp only
+    constructor
+    · rw [pub]
+      split <;> rfl
+    · intro ok
+      rw [ack ok]
+      rfl
+
 end HaleHistory.Keyed

@@ -1,0 +1,82 @@
+target wasm { }
+// JS imports carry numbers. Supply each ID as its signed high and
+// unsigned low 32 bits to avoid loss of precision.
+@ffi("js") fn next_piece() -> Int;
+
+type RequestId = distinct Int;
+
+type Message { id: RequestId; }
+
+fn next_request() -> RequestId {
+    let high = next_piece();
+    let low = next_piece();
+    return RequestId((high << 32) | low);
+}
+
+topic Requests {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
+
+topic Replies {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
+
+locus Gateway {
+    bus { publish Requests; }
+    fn send(id: RequestId) { Requests <- Message { id: id }; }
+}
+
+@form(set)
+locus Sent {
+    capacity { pool items of Message indexed_by id; }
+}
+
+locus Worker {
+    params { sent: Sent = Sent { }; }
+
+    bus {
+        subscribe Requests as handle where key == _;
+        publish Replies;
+    }
+
+    fn handle(msg: Message) {
+        if self.sent.contains(msg.id) { return; }
+
+        Replies <- Message { id: msg.id };
+        self.sent.insert(msg);
+    }
+}
+
+locus Receiver {
+    bus { subscribe Replies as complete where key == _; }
+    fn complete(msg: Message) { println(Int(msg.id)); }
+}
+
+main locus Demo {
+    params {
+        one: RequestId = RequestId(0);
+        two: RequestId = RequestId(0);
+        receiver: Receiver = Receiver { };
+        worker: Worker = Worker { };
+        gateway: Gateway = Gateway { };
+    }
+
+    run() {
+        self.gateway.send(self.one);
+        self.gateway.send(self.two);
+        self.gateway.send(self.one);
+        self.gateway.send(self.two);
+    }
+
+    claims {
+        routed: require no_silent_loss(topic Requests);
+        replies: require no_silent_loss(topic Replies);
+        once: require exactly_once(topic Requests, topic Replies, id, session);
+    }
+}
+
+fn main() { Demo { one: next_request(), two: next_request() }; }
