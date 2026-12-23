@@ -2344,6 +2344,29 @@ the diagnostic emitted on failure. A Wasm entry's return value and
 the process status propagated by its host are separate observations.
 Reading the entry and substitution of immutable locals remain trusted.
 
+On Wasm32 the linked structural command also interprets the forwarding
+wrapper and the exported entry. For supported unary calls it decodes
+each constructor argument in that call's pre-state. It checks the
+target, value and order of calls in the executed prefix, including
+the pass notices. It interprets wrapping addition and subtraction in
+the entry, conditional block exits, diagnostic calls, scratch region
+cleanup and the module return. An immutable local may supply the last
+checked application again at the printer. The stronger direct
+member-to-reference observation requires the final call separately.
+
+A successful check sequence must reach a signed print of the projected
+word and return zero. For the assertion profile, a first unequal pair
+must stop with an actual failed report and return one. The report
+includes the diagnostic label bytes from static memory and the number
+of earlier passes. Integer comparison diagnostics must also report the
+expected and actual values in that order. The model omits the label,
+so the theorem records its linked value without equating it to source
+text. A decoder failure supplies no execution. These results assume
+fresh clear test counters, faithful test and output services, successful
+arena operations, sufficient memory, defined accesses and separation
+of the stack, static data and monotone allocation area. The status
+belongs to the Wasm export. A launcher may discard it.
+
 For a structural claim returning a word, `c_N_print_I_as_R` applies
 `HaleIR.PrintsWord.transfer` to each member request `I` and the
 specification request `R`. The adapter supplies one decoder per

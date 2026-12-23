@@ -52,6 +52,57 @@ impl Call {
     }
 }
 
+/// Replay closed arithmetic and its operands in the same evaluation
+/// order as the checked command projection. In particular a literal
+/// contributes a value, but no invented call or entry.
+fn operand(
+    program: &Program,
+    order: &[usize],
+    family: usize,
+    v: &Value,
+    calls: &mut Vec<String>,
+) -> Option<String> {
+    use hale_model::proof::structural::Op;
+    match v {
+        Value::Lit(x) => Some(format!("({}#64)", *x as u64)),
+        Value::Apply(_, _) => {
+            let c = Call::read(program, order, family, v)?;
+            calls.push(c.event());
+            Some(format!("(f{} {})", c.index, c.input))
+        }
+        Value::Binary(op, a, b) => {
+            let op = match op {
+                Op::Add => "+",
+                Op::Sub => "-",
+                _ => return None,
+            };
+            let x = operand(program, order, family, a, calls)?;
+            let y = operand(program, order, family, b, calls)?;
+            Some(format!("({x} {op} {y})"))
+        }
+        _ => None,
+    }
+}
+
+fn checks(program: &Program, family: usize) -> Option<String> {
+    let command = program.command.as_ref()?;
+    let read = |x| {
+        let mut events = Vec::new();
+        let v = operand(program, &command.order, family, x, &mut events)?;
+        Some(format!("⟨{}, {v}⟩", lean_list(&events)))
+    };
+    let pairs = command
+        .equalities
+        .iter()
+        .map(|(x, y)| Some(format!("({}, {})", read(x)?, read(y)?)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!(
+        "⟨{}, {}⟩",
+        lean_list(&pairs),
+        read(&command.printed)?
+    ))
+}
+
 /// A decoding failure provides no witness. Only follow the fields of
 /// the selected constructor. A depth bound excludes cyclic inputs.
 fn decoder(text: &mut String, program: &Program, family: usize) {
@@ -105,7 +156,7 @@ pub(super) fn emit(
         .functions
         .iter()
         .position(|f| f.kind == FunctionKind::Free && f.name == "main")?;
-    let Value::Apply(printed, _) = &source.printed else {
+    if source.equalities.is_empty() {
         return None;
     };
     for fold in folds {
@@ -118,32 +169,37 @@ pub(super) fn emit(
         let [Evidence::Structural(p)] = proofs.as_slice() else {
             continue;
         };
-        if !p.entries.iter().any(|(_, i, _)| i == printed)
-            || super::super::super::structural_command(p).is_none()
-        {
+        if super::super::super::structural_command(p).is_none() {
             continue;
         }
         let k = p.family;
         let reference = p.spec.1;
-        let read = |x| Call::read(program, &source.order, k, x);
-        let last = read(&source.printed)?;
-        let pairs = source
-            .equalities
-            .iter()
-            .map(|(x, y)| Some(format!("({}, {})", read(x)?.event(), read(y)?.event())))
-            .collect::<Option<Vec<_>>>()?;
-        if pairs.is_empty() {
-            return None;
-        }
+        let Some(actions) = checks(program, k) else {
+            continue;
+        };
+        // Preserve the stronger separate reference and exact final
+        // call observation when the last word is a member call.
+        let member = |f: &usize| *f == reference || p.entries.iter().any(|(_, i, _)| i == f);
+        let simple = matches!(&source.printed,Value::Apply(f,_) if p.entries.iter().any(|(_,i,_)| i==f))
+            && source.equalities.iter().all(|(x, y)| {
+                matches!((x, y), (Value::Apply(f,a), Value::Apply(g,b))
+                    if member(f) && member(g) && a == b)
+            });
         command::machine(text, target);
         for lib in [
             command::WASM,
             include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmTests.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmProgram.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmPrint.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmLedger.lean"),
         ] {
             text.push_str(lib);
+        }
+        if !simple {
+            text.push_str(include_str!(
+                "../../../../../../../../lean/Verification/WasmCases.lean"
+            ));
         }
         let names = command::runtime_symbols()
             .into_iter()
@@ -157,6 +213,56 @@ open HaleWasm HaleIR.Equations{n}"
         )
         .unwrap();
         decoder(text, program, k);
+        if !simple {
+            writeln!(
+                text,
+                "
+def checks : Checks D{k} := {actions}
+def result := HaleWasm.execution artifactBytes {}
+end WasmCommand
+
+open WasmCommand HaleWasm HaleIR.Equations{n} in
+theorem command_checked :
+    Accounts artifactBytes checks (decode 64) result commandResult ∧
+    HaleIR.Structural.Command.Executes source HaleIR.Equations{n}.command commandResult ∧
+    (commandResult = none →
+      ∃ r passed x y, result = some (.stopped r) ∧ r.status = 1 ∧ r.passes = passed ∧
+        Plan.diagnostics passed x y r.diagnostics = true) ∧
+    (∀ v, commandResult = some v → ∃ r,
+      result = some (.printed r) ∧ r.output = ⟨.signed v.toNat,[],0,0⟩) := by
+  have h : Accounts artifactBytes checks (decode 64) result commandResult :=
+    accounts _ _ _ _ _ (by decide +kernel)
+  refine ⟨h,(c_{n}_command _).mpr rfl,?_,?_⟩
+  · intro eq
+    rw [eq] at h
+    exact h.stopped
+  · intro v eq
+    rw [eq] at h
+    exact h.printed
+",
+                lean_list(&names)
+            )
+            .unwrap();
+            checked.insert(main, "command_checked".into());
+            return Some(
+                json!({"function":main,"symbol":"main","theorem":"command_checked",
+                "evidence":"instruction-semantics","ordinal":n,
+                "assertions":source.equalities.len(),"dependencies":source.order,
+                "observation":"closed execution through first failed equality with diagnostic arguments and export status one, or signed print and export status zero",
+                "requires":"validated Wasm32, fresh test counters, separated stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots and test runtime, no extra effects",
+                "host":"printf renders the checked formats and arguments in order. Diagnostic labels come from linked data. JavaScript process exit is outside the claim"}),
+            );
+        }
+        let Value::Apply(printed, _) = &source.printed else {
+            unreachable!()
+        };
+        let read = |x| Call::read(program, &source.order, k, x);
+        let last = read(&source.printed)?;
+        let pairs = source
+            .equalities
+            .iter()
+            .map(|(x, y)| Some(format!("({}, {})", read(x)?.event(), read(y)?.event())))
+            .collect::<Option<Vec<_>>>()?;
         let input = &last.input;
         writeln!(
             text,

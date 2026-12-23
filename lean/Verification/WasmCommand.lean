@@ -95,7 +95,7 @@ private def decodeArg (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
     guard (a ≤ align)
     read b q
   else if [2,12,13,16,32,33,34,35,36].contains op then read b p
-  else if [11,26,69,80,81,82,106,107,132].contains op then return (0,p)
+  else if [11,26,69,80,81,82,106,107,124,125,132].contains op then return (0,p)
   else none
 
 private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
@@ -156,6 +156,8 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
     | 82 => some (if u == v then 0 else 1)
     | 106 => some ((u+v) % 2^32)
     | 107 => some ((u+2^32-v) % 2^32)
+    | 124 => some ((u+v) % 2^64)
+    | 125 => some ((u+2^64-v) % 2^64)
     | 132 => some (u ||| v)
     | _ => none
   return {s with stack := z::tail}
