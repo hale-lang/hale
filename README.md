@@ -56,14 +56,12 @@ type Message { id: Int = 0; }
 // Route by request ID. An unmatched key must fail explicitly.
 topic Requests {
     payload: Message;
-    subject: "requests";
     keyed_by id;
     on_unmatched: fail;
 }
 
 topic Replies {
     payload: Message;
-    subject: "replies";
     keyed_by id;
     on_unmatched: fail;
 }
