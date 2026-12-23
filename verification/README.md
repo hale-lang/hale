@@ -320,9 +320,9 @@ one.
 
 **CI gate (live).** The `genmc` job in `.github/workflows/tests.yml`
 builds GenMC (cached on `build_genmc.sh`, ~3 min on a cold cache) and
-runs `run_genmc.sh` on every merge group, and on a pull request or push
-whose diff the scope job classifies as code (its `substrate` output; a
-prose-only diff skips it), so a race / UAF / assertion violation in any
-model fails the build before it reaches `main`. New models are picked up
+runs `run_genmc.sh` on the full plan, including changes to the runtime,
+codegen or this directory, nightly and on promotion to `releases`.
+See the [CI matrix](../CONTRIBUTING.md#which-checks-run).
+New models are picked up
 automatically. `build_genmc.sh` + `run_genmc.sh` are also the local
 recipe.

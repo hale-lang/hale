@@ -62,6 +62,16 @@ inductive Tree where
   | stuck (pc : Nat)
   deriving Repr
 
+/-- Whether a word is an address in the frame, or is computed from one. -/
+def Term.hasFrame : Term → Bool
+  | .frame _ => true
+  | .plus b _ => b.hasFrame
+  | .add a b => a.hasFrame || b.hasFrame
+  | .sub a b => a.hasFrame || b.hasFrame
+  | .mul a b => a.hasFrame || b.hasFrame
+  | .pick _ _ a b t f => a.hasFrame || b.hasFrame || t.hasFrame || f.hasFrame
+  | _ => false
+
 /-- `t` shifted left by `n` bits, as sums. -/
 def Term.doubled : Term → Nat → Term
   | t, 0 => t
