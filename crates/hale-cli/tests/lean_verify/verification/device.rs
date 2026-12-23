@@ -136,24 +136,7 @@ fn dispatch_carries_the_actual_rounded_words_and_failure_path() {
 #[test]
 fn an_unrelated_nonzero_protocol_preserves_separate_evidence() {
     let dir = scratch("device-sensors");
-    let src = r#"@ffi("c") fn meter(key: Int, value: Int) -> Int;
-fn sample(xs: [Int; 1], dst: [Int; 3]) -> Int {
-    let data = xs[0];
-    let x = data & 255;
-    dst[0] = data & 252;
-    dst[2] = data & 240;
-    return (x - dst[0]) + (x - dst[2]);
-}
-fn observe(xs: [Int; 1], dst: [Int; 3], key: Int) -> Int {
-    let reply = meter(key, xs[0]);
-    if reply != 7 { sample(xs, dst); }
-    return reply;
-}
-group sensors = { sample };
-claims {
-    lower: require ensures(all sensors, result >= 0);
-}
-fn main() {}"#;
+    let src = include_str!("../../../../../tests/lean/verification/sensor_fallback.hl");
     let emit = |text: &str| {
         fs::write(dir.join("main.hl"), text).unwrap();
         package(&dir, true)
