@@ -113,3 +113,69 @@ fn wasm_scratch_handle_follows_locals_and_the_actual_release_operand() {
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("artifact proof refused"), "{err}");
 }
+
+#[test]
+fn wasm_branches_refine_the_function_and_its_caller() {
+    if lake().is_none()
+        || std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        return;
+    }
+    let dir = scratch("wasm-branches");
+    fs::copy(
+        repo().join("tests/lean/regressions/wasm-rebate.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let file = dir.join("app.wasm");
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let verify = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--target",
+                "wasm32",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app.wasm",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = verify();
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert!(a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["symbol"] == "invoice" && e["refinement"].is_string()));
+    // A strict comparison changes the answer exactly at equality.
+    // The advertised range still holds, so this tests refinement.
+    let mut bytes = fs::read(&file).unwrap();
+    let comparison = [0x20, 1, 0x20, 2, 0x57, 0x0d, 0];
+    let mut sites = bytes
+        .windows(comparison.len())
+        .enumerate()
+        .filter(|(_, w)| *w == comparison);
+    let (pos, _) = sites.next().unwrap();
+    assert!(sites.next().is_none());
+    bytes[pos + 4] = 0x53;
+    fs::write(&file, bytes).unwrap();
+    let (code, out, err) = verify();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("Artifact.lean"), "{out} {err}");
+}

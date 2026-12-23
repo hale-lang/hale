@@ -1,0 +1,72 @@
+type Message { id: Int = 0; }
+
+// Each subscriber accepts every Int ID.
+topic Requests {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
+
+topic Replies {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
+
+locus Gateway {
+    bus { publish Requests; }
+    fn send(id: Int) { Requests <- Message { id: id }; }
+}
+
+@form(set)
+locus Sent {
+    capacity { pool items of Message indexed_by id; }
+}
+
+locus Worker {
+    params { sent: Sent = Sent { }; }
+
+    bus {
+        subscribe Requests as handle where key == _;
+        publish Replies;
+    }
+
+    fn handle(msg: Message) {
+        if self.sent.contains(msg.id) { return; }
+
+        Replies <- Message { id: msg.id };
+        self.sent.insert(msg);
+    }
+}
+
+locus Receiver {
+    bus { subscribe Replies as complete where key == _; }
+    fn complete(msg: Message) { println(msg.id); }
+}
+
+main locus Demo {
+    params {
+        receiver: Receiver = Receiver { };
+        worker: Worker = Worker { };
+        gateway: Gateway = Gateway { };
+    }
+
+    run() {
+        let a = std::str::parse_int(std::env::arg(1)) or raise;
+        let b = std::str::parse_int(std::env::arg(2)) or raise;
+        self.gateway.send(a);
+        self.gateway.send(b);
+        self.gateway.send(a);
+        self.gateway.send(b);
+    }
+
+    claims {
+        routed: require no_silent_loss(topic Requests);
+        replies: require no_silent_loss(topic Replies);
+
+        // Check every delivery history within a single worker session.
+        once: require exactly_once(topic Requests, topic Replies, id, session);
+    }
+}
+
+fn main() { Demo { }; }

@@ -342,7 +342,10 @@ main locus Org {
   construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included, and with the `send`
-  of the adapter the main locus binds its subject to). A publish inside a
+  of the adapter the main locus binds its subject to). The walk compares
+  wire patterns. For example, publishing a topic named `Tide` on
+  `buoy.north` reaches a `buoy.**` subscription. A literal subscription
+  to `"Tide"` alone does not receive that publication. A publish inside a
   stdlib body composes the same way, with the program's subscribers and
   with every stdlib subscriber the program instantiates (2026-10-19:
   `Logger.info` → `log.**` → `StdoutSink::on_event` → `println` is a
@@ -583,7 +586,9 @@ The remaining verbs (#382 phases 2–5):
   reported (the grant list is the review surface, so the full diff
   matters). `publish T` and `subscribe T` admit the same bus edge —
   the verb names which end's declaration is the reviewable line.
-  Call edges are never grantable: a direct call across the boundary
+  A grant requires the sender's declared topic identity. A literal
+  publication has no grant even when its address equals the topic's
+  name or wire. Call edges are never grantable: a direct call across the boundary
   is always an un-granted edge. Transitive paths through third
   parties are `forbid reaches` territory; a subscriber outside B
   (the `log.**` sink shape) is not an A→B edge and needs no grant.
@@ -597,7 +602,9 @@ The remaining verbs (#382 phases 2–5):
   or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
   recursion the walk meets on the way, the api runtime's
   `Router::handle` among them, decides nothing by itself (GH #2264).
-  The witness carries the count and a representative chain. Built-ins
+  The walk counts each matching subscription, including multiple
+  registrations of one handler. The witness carries the count and a
+  representative chain. Built-ins
   keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
@@ -1343,7 +1350,7 @@ not resolve, a duplicate or vacuous group, a set difference over a
 refused base or exclusion) retains the refusal as its row evidence —
 the group, its selection status and the operand's location — so
 admission never meets a bare `invalid`. The evidence engine's
-`ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
+`ANALYSIS_SEMANTICS_VERSION` is 10. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic
 implicit-phase certificates and report-less subjects judging
@@ -1357,7 +1364,10 @@ fans to every conformer, so a constructor override can no longer
 hide a carrier; v8 is GH #540, where that fan-out narrows to the impls the
 program stores into the slot (see *Interface dispatch fans out* in
 the claims chapter) and stays at every conformer when a write is
-one the pre-pass cannot name. Evidence produced under an earlier version cannot
+one the pre-pass cannot name. Version 9 adds instance-domain separation
+(GH #1327). Version 10 matches bus deliveries by wire, checks grants by
+declared topic and separates literal routes from named endpoints
+(GH #2555). Evidence produced under an earlier version cannot
 share an `inputs_digest` with this one. Both digests are RECOMPUTED at
 admission: `law_digest` is the canonical-JSON fingerprint over
 the law rows (serde-canonical rendering, fnv1a64 — a row edit
@@ -1956,14 +1966,42 @@ are accepted. A linked theorem applies that expression to the
 return word obtained from the actual bytes.
 
 The `session` profile requires two distinct locally routed topics,
-unbounded queues, one static receiver per topic with the same literal
-`Int` key and explicit publication sites with matching key fields.
-There must be a request publisher. One private serialized handler is
-the only reply publisher. It returns early if its private Boolean ledger
-is set, publishes a literal reply with `or raise`, and sets the ledger.
-Constructor overrides, external writes, other entry paths, open
-populations, remote bindings, failure handlers and unmodeled transitions
-block certification.
+unbounded queues, one static receiver per topic and a request publisher.
+One private serialized handler is the only reply publisher. Its delivery
+transition must have the only output on the reply subject, at the actual
+reply site and at most once per invocation. Constructor overrides,
+external writes, other entry paths, open populations, remote bindings,
+failure handlers and unmodeled transitions block certification.
+
+* For a single literal `Int` key, both endpoints and the request sites
+  must agree on the key. The handler returns early if its private Boolean
+  ledger is set, publishes a literal reply with `or raise`, and sets the
+  ledger.
+* To accept all `Int` keys, both topics use `on_unmatched: fallback` and
+  a single `where key == _` subscriber. A delivery reads a private
+  non-evicting set or map. The projection walks both outcomes of the
+  membership test, using the resolved form methods and collection index.
+  A hit exits without effects. A miss must publish once before inserting.
+  The lookup operand, reply correlation field and inserted index must
+  each come from the same incoming correlation field. The private
+  collection starts empty. No other reader may escape with its handle.
+  Request expressions can supply any Int, including negative values.
+  The unbounded profile assumes successful storage and dispatch with
+  live subscribers. Its storage grows with distinct keys.
+
+The dynamic evidence carries the request publication sites, both
+subscriptions, reply site, handler identity and ledger projection.
+`HaleHistory.Keyed.Checked` proves the three key equations and the
+same-key and other-key effects of each step. A single shared history
+and the global publication stream are represented newest first.
+Restricting this history to any one key and filtering the actual
+reply stream gives the one-key observation. Lost acknowledgements
+clear only their own acknowledgement. Restart clears all volatile
+acknowledgements. A retained collection and an atomic commit are
+separate storage properties. `KeyedHistory.lean` proves the relation
+to the single-key semantics by induction. Source extraction, the
+resolved form operations and the dispatch assumptions are trusted.
+A linked wrapper needs its own check of those operations.
 
 The unit of identity is the correlation key throughout a session. The
 observation is a successful reply publication, independent of downstream
@@ -3015,7 +3053,8 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256); for a computed publish inside a stdlib body, bounded by its locus's declared patterns, a `bus` hop from the entering function to every subscription a pattern overlaps and every adapter bound to a subject a pattern admits |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
 | `groupDefs` | `⟨group, base, exFns, exLoci⟩` | F.69 set algebra: each group declared `base except { … }`, with its `group_exclusions` rows expanded as members are; the package proves `groups_defined : groupDefsOk model = true` — every such group's `fns` and `loci` are its base's less the exclusions — so the difference is the kernel's to re-check, not the compiler's to assert |
-| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
+| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | Named `declares_publish` rows and named `subscribes` rows through the handler's locus (`member_of`). |
+| `literalPublishers` / `literalSubscribers` | `⟨topic, locus⟩` | Route membership of literal ends whose wire has a declared topic. These contribute to `routesOf` alone. A literal address supplies no named endpoint, seed coverage or topic count. |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
@@ -3300,7 +3339,8 @@ projection table above describes them, and `derivationOk` compares:
   statement of `subjects_can_overlap`: two `**` patterns when one root
   is a prefix of the other, a `**` pattern and a literal when the
   literal lies under it, two literals when equal — carrying
-  `topicOf`, the named topic or the first declared on the wire; a hop
+  the sender's optional declared topic, with `none` for a literal.
+  The derivation also includes a hop
   from each send and each absorbed send to the `send` of each binding
   that **takes** it, `Binding.takes` as `BoundSend::takes` reads it;
   and, for a computed publish, a hop to every subscription a pattern
@@ -3308,9 +3348,12 @@ projection table above describes them, and `derivationOk` compares:
   put in the compiler's order (`canonEdges`: the call sites and the
   carried calls are stated sorted and merged in linear time, the bus
   hops sorted) and compared with `full.edges` for equality.
-- `fnPublishes`, `subscribersAt`, `locusSubjects`: as sets, each side
+- `fnPublishes`, `subscribersAt`, `literalSubscribers`, `locusSubjects` as sets, each side
   sorted (`setEq`, a fuelled merge sort the kernel can unfold;
   `List.mergeSort` is well-founded and `decide` cannot).
+  Route accounting uses `topicOf` for a send site or literal subscriber,
+  falling back to the first topic declared on an equal wire. The
+  publisher declaration tables remain compiler inputs to the model.
 - `routes`: row for row, one per topic in topic order, the shedding
   subscribers and discarding sends canonical.
 
@@ -3363,9 +3406,11 @@ handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
-derivation. A sample of ten cells runs in CI's `lean` job; the full
-matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
-workflow. A violated claim has no refutation certificate yet: the
+derivation. CI checks ten generated graphs with named endpoints
+and two more with literal or wildcard receivers. In the latter graphs
+the oracle retains the delivery path and expects zero named subscribers
+for the selected topic. The nightly `lean-corpus` workflow checks all
+98 graphs with `HALE_MATRIX=full`. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
 
 ### The semantics
@@ -3443,7 +3488,7 @@ them, and the theorem says so.
 the lower rows' derivation (`derivationOk`, which the package proves),
 `(forbidReaches s d v avoid during).holds m` gives that in every
 reachable configuration, no running frame of a function of `d` lies
-in scope of a root of `s`. In package schema 14, `InScope` requires an
+in scope of a root of `s`. Since package schema 14, `InScope` requires an
 unmasked root and either that very function or a chain from it.
 `inScope_reach` maps the former to `Reach.refl` and the latter through
 `carries_reach`. Regenerate earlier packages to get this statement.
@@ -3486,6 +3531,16 @@ destination, `effects_full` and `effects_runs` in
 `lean/Verification/Effects.lean` cover a non-avoided root at zero distance
 and every running frame carrying a selected positive path from a root.
 The frame's function carries none of the selected atoms.
+
+In schema 15, for either destination, `c_<ordinal>_visible` states the exclusion for
+a running frame or a sender still in the queue. The public
+`c_<ordinal>_runs` theorem specializes it to the running frames, so
+replaying this root checks the queue argument too. The induction in
+`Execution.visible_of_running` uses the frame at publication. The
+sender can finish while the message remains pending. This lift applies
+only to a property of the frame itself. It gives no guarantee about
+the current receiver state, delivery time or acknowledgement.
+
 `sliceOk` costs the kernel the
 stated edges times the roots and closure; `--lean-runs-budget <n>`
 (default 1,000,000) leaves a theorem over it unread and the manifest's
@@ -3874,6 +3929,14 @@ fixture across a list of target CPUs.
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
+* For the value of a private Wasm word function without a scratch
+  region, `WasmBranch.lean` also interprets empty blocks, `br` and
+  `br_if`. Branch depths count active blocks in the current function.
+  Each arm runs to completion with its own locals, operands and caller
+  frames. The shared word comparison selects the returned value.
+  Each path allows up to 512 instructions and six conditional branches.
+  Both arms must check. A value derived this way supplies no fixed
+  instruction trace for constant-time, step or deadline proofs.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -3881,8 +3944,9 @@ fixture across a list of target CPUs.
   `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
   effects(syscall))` binding checks host freedom directly. A function
   returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
+  `terminates` and `deadlock_free` use totality of the decoded word
+  expression. This includes private Wasm entries where both arms of a
+  structured branch have a checked result.
 * A linked `noninterference` law produces a theorem comparing the results
   of the linked function when only the named argument varies. An `equivalent`
   law requires two eligible functions in the same linked file. Both symbols
@@ -3962,6 +4026,15 @@ independent entry claims.
 `artifact.command` records the theorem, receiver layouts, call count
 and assumptions. `command_checked` equates two observations for one
 invocation on a fresh process or instance with no external inputs.
+
+For a signed Wasm command, `artifact.command.prints` separately inventories
+`command_prints`. It derives `HaleIR.PrintsWord` for that closed invocation
+from the linked result and the word selected by the source projection.
+The target observation requires a signed word in range and status zero.
+A missing result or a text result has no successful status. The host
+must render that signed argument in decimal with a trailing newline and
+no other output. Relating the word to a separate specification for a
+particular input still needs a proof of that relation.
 
 * The source computation produces the word passed to signed decimal
   printing, the private field values in projection order at that point, the
@@ -4322,12 +4395,11 @@ word.
 
 A locus with a signed slot in a value record keeps each record behind
 a pointer in its receiver, and the receiver decoder above reads only
-the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+the receiver's own words. On Linux x86-64, macOS ARM64 and Wasm32 the methods
 of such a locus are read by the instruction readers of the session
 proof below, and their entries have `"abi": "hale-record-receiver"`.
-Its other signed slots can be the receiver's own words. Wasm32 has no
-reader for these methods and the linked check refuses the claim there.
-A `linearizable` law over such a locus is refused as well.
+Its other signed slots can be the receiver's own words. A
+`linearizable` law over such a locus remains outside this proof.
 
 `cells` in the entry gives the word of each slot in field order. A
 slot of the receiver itself is one offset. A slot in a record is the
@@ -4346,8 +4418,8 @@ and the method's arguments:
   word's current value, which is the stored value after a store.
 * A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value in the same way. A pointer is eight bytes on both
-  targets that are read today.
+  current value in the same way. A pointer is eight bytes on the two native
+  targets and four bytes on Wasm32.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
 * A store has to be a whole word, of a followed value, to a state
@@ -4368,9 +4440,9 @@ and the method's arguments:
 A value is a record word at entry, an argument, a literal, a sum or a
 difference of two values, a value plus a literal, or a choice between
 two values by a whole-word comparison. Sums and differences wrap, as
-the projected transition's do. The readers have no multiplication,
-division or shift, so a method that needs one is refused and its claim
-has no linked proof.
+the projected transition's do. The Wasm reader also interprets a
+left shift by one as a wrapping sum. The record analysis does not
+admit general multiplication or division.
 
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
@@ -4430,9 +4502,19 @@ either width. A record's address is the pointer's bytes read as an
 unsigned number, a load is a pointer load only when it reads exactly
 those bytes, and separation is stated over them: a state word may
 begin where a four-byte pointer ends. The entry gives the width as
-`pointer_bytes`. Both native targets use `.eight`. The four-byte case
-is proved and exercised on trees written by hand, and no reader
-produces one from a linked file yet.
+`pointer_bytes`. Both native targets use `.eight`. Wasm32 uses `.four`.
+
+`WasmRecord.lean` resolves the body and its arena callees in the
+linked module. The receiver is the first i32 local and the arguments
+are the following i64 locals. The manifest records these local indices
+in `registers`. The reader checks the function types, interprets local
+and stack operations, follows both successors of conditional branches
+and reads memory through the shared event tree. This profile admits
+up to 32 signed arguments, 128 locals including parameters and 512
+instructions on an acyclic path. It refuses global access, including
+any use of the shadow stack. The module must validate, its accesses
+must be defined in one Wasm32 memory, and the arena routines must
+return normally.
 
 The package then proves, for each method:
 
@@ -4446,12 +4528,22 @@ The package then proves, for each method:
 `HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
 and numbers them by their index within it. An address has at most one
 allocation and byte index at a time. The allocation identity includes
-the arena generation. The layout labels the receiver allocation zero
+the arena generation. The native layout labels the receiver allocation zero
 and each record by its pointer slot plus one. It ties each offset to a
 whole word. Two distinct slots cannot overlap, even across modular
 address wrap. This yields both fields of `HaleTrace.Sep`.
 
-`HaleTrace.Frame` bounds each call's changed bytes by allocations
+On Wasm32 two pointers may share an eight-byte slot.
+`HaleWasm.Trace.Mapped` uses the four actual bytes at the pointer's
+offset and names the record by that byte offset plus one. It uses
+`WordAt` for the eight-byte state words. `clear` checks that logical
+word slots are distinct and direct words avoid every pointer range.
+The uniqueness of the allocation and byte index at an address then
+implies `Sep .four`. `CallsOutside` bounds runtime writes to other
+allocations. The proof uses this bound on the four pointer bytes
+and all eight bytes of every state word to derive `Keeps .four`.
+
+On native targets `HaleTrace.Frame` bounds each call's changed bytes by allocations
 outside the protected set. `Layout.keeps` derives the two equalities
 of `Keeps` from this bound and the same layout. A different instance
 confined to bytes it has permission to reach also satisfies `Keeps`
@@ -4468,7 +4560,7 @@ run to return. The analysis refuses a path that halts.
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'
 translation of each instruction and the offsets in `cells`. The
-readers keep a method's stack words to themselves: a store through a
+native readers keep a method's stack words to themselves: a store through a
 record's address is taken not to write them, and a store to the stack
 is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
@@ -4543,7 +4635,7 @@ was not inlined, callers of either, and Wasm32.
 
 ### Linked session handlers
 
-For a checked `exactly_once` law with `session`, `hale-session-v1`
+For a checked literal-key `exactly_once` law with `session`, `hale-session-v1`
 resolves the private subscription wrapper of the keyed handler. On
 Linux x86-64, macOS ARM64 and Wasm32 the reader follows the wrapper one
 instruction at a time from its entry and builds a tree of the loads,
@@ -4689,6 +4781,52 @@ zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
 `run_serves` to each normal return under that same premise. The dispatch
 implementation, transport and any observation after a terminal panic
 remain outside this result.
+
+On Wasm32 a request sender is an independent entry. The projection
+records the resolved function id of a local, parameterless unit method
+whose only statement sends a literal message or raises. It excludes
+conditional sends. The session check supplies the request topic,
+subject and integer key. A called method with exactly that one field
+in its payload is retained under its ordinary receiver ABI. Selection
+uses the same model rows at build and proof time. Unsupported senders
+leave the worker binding intact. A missing or damaged selected entry
+fails the check.
+
+`WasmSubmit.lean` uses the wrapper reader on the method's own body.
+For arbitrary load values and call results, `c_N_sF_runs` proves one
+dispatch with the checked request subject, length, key, high half and
+shadow-frame payload. It uses `HaleTrace.Spec.good` and
+`HaleTrace.publications`. Other than arena calls and loads, the allowed
+success path is a dispatch returning nonzero in its low four bytes,
+then a queue drain and a normal return. The failure path has a zero
+result, root panic and a terminal outcome. The method cannot store
+outside its private frame.
+
+Under the local insertion contract, `c_N_sF_submit` relates that
+successful dispatch to `HaleSession.advance .submit`. One request
+becomes pending at the insertion point, with the visible history
+unchanged. The drain can change the state before the method returns.
+`c_N_sF_stop` records the failed attempt without making any assertion
+about visible delivery. Both statements require a stable subject and
+local route, correct queue and serializer, preservation of the private
+frame and stack pointer, and the arena and runtime call contracts.
+The entry theorem does not count invocations by a caller or prove
+that a drain schedules a worker. The manifest keeps each call site
+separate from the proof of the called entry.
+
+`c_N_sF_paired` counts the actual calls to the dispatch routine in
+any finite list of matched, returning sender and worker invocations.
+The checker traces the queue argument of each dispatch and drain to
+a four-byte load from a common address. The runtime must keep the
+correct queue in that slot and supply the serializer. The receiver starts
+idle with no pending work. Each drain is assumed
+to schedule its corresponding handler before the next send, on the
+same live receiver. The first marker read of each worker agrees with
+the state after the previous commit. Under those premises the request
+count is the list length. The reply count is one for a nonempty list
+starting with an unset marker and zero otherwise. This uses the shared
+submission, acquisition, publication and storage transitions. It gives
+no scheduling guarantee and makes no claim about intervening writers.
 
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that

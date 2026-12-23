@@ -139,6 +139,9 @@ pub(crate) fn derive(
                 );
             }
             TopDecl::Locus(l) if terms => {
+                if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans) {
+                    facts.keyed_ledgers.insert(name, rule);
+                }
                 if let Some((name, rule)) = history::ledger(l, &sites) {
                     facts.ledgers.insert(name, rule);
                 }
@@ -460,6 +463,7 @@ pub enum Refusal {
     Invalid(String),
     Violated(String),
     Restart { key: i64, reason: String },
+    KeyedRestart(String),
     Missing(String),
     Open(Box<hale_syntax::error::ProofDiagnostic>),
 }
@@ -600,6 +604,15 @@ pub enum Evidence<'a> {
         property: Condition<usize>,
         strengthened: bool,
     },
+    KeyedSession {
+        handler: hale_model::FunctionId,
+        key: &'a str,
+        rule: &'a hale_model::proof::KeyedLedger,
+        requests: Vec<&'a hale_model::Publish>,
+        reply: &'a hale_model::Publish,
+        worker: &'a hale_model::Subscribe,
+        listener: &'a hale_model::Subscribe,
+    },
     Session {
         key: i64,
         rule: &'a hale_model::proof::Ledger,
@@ -675,12 +688,15 @@ pub fn evaluate_with_search<'a>(
             }
             return history::session(m, q, key);
         }
-        // For a recognized private Boolean ledger we can exhibit a
+        // For a recognized private ledger we can exhibit a
         // restart that loses the marker. Never infer this for an
         // unrecognized store or deployment.
         if ty.map(String::as_str) == Some("Int") {
             match history::session(m, q, key) {
                 Ok(rows) => {
+                    if let [Evidence::KeyedSession { .. }] = rows.as_slice() {
+                        return Err(KeyedRestart(format!("recovery counterexample for any {key}: deliver, lose acknowledgement, restart with the private ledger cleared, retry. Two replies are published")));
+                    }
                     if let [Evidence::Session { key: k, .. }] = rows.as_slice() {
                         return Err(Restart {
                             key: *k,
@@ -1073,7 +1089,7 @@ pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &Applicat
                     let report = e.diagnostic(row.ordinal, q);
                     let (v, why) = match e {
                         Invalid(s) => (Verdict::Invalid, s),
-                        Violated(s) | Restart { reason: s, .. } => (Verdict::Violated, s),
+                        Violated(s) | KeyedRestart(s) | Restart { reason: s, .. } => (Verdict::Violated, s),
                         Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();

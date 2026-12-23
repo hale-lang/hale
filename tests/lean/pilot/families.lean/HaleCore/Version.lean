@@ -6,7 +6,7 @@ emitter refuses to write a package when the compiler's constant differs:
 a verdict the judgment moved is not one this denotation was written for.
 When `ANALYSIS_SEMANTICS_VERSION` moves, this moves in the same change
 and the denotation is re-read against the new results. -/
-def analysisSemanticsVersion : Nat := 9
+def analysisSemanticsVersion : Nat := 10
 
 /-- The schema of the generated package (`MANIFEST.json` `schema`): the
 module names, the shape of `Model`, `Claim` and `Cert`, the theorem
@@ -82,7 +82,10 @@ for each `forbid reaches` theorem inside budget, its reading over the
 executions, `c_<ordinal>_runs`.
 Schema 13: directEffects replaces labels for effect destinations.
 Schema 14 (GH #2520): both destinations use zero or more steps from
-unmasked roots. The execution statements share `InScope`. -/
-def packageSchema : Nat := 14
+unmasked roots. The execution statements share `InScope`.
+Schema 15 (GH #2555) keeps literal route membership separate from
+named endpoints. Bus edges carry only the sender's declared topic.
+Contracted exclusions cover pending senders via `c_<ordinal>_visible`. -/
+def packageSchema : Nat := 15
 
 end HaleCore
