@@ -33,6 +33,15 @@ enum Bind {
     Call(String, Vec<Term>),
 }
 
+/// The continuation uses the environment from *before* entering the
+/// arm. Branch-local lets and discarded values cannot escape their block.
+struct Path<'a> {
+    stmts: &'a [Stmt],
+    tail: Option<&'a Expr>,
+    scope: Scope,
+    after: Option<&'a Path<'a>>,
+}
+
 struct Frame {
     params: usize,
     steps: Vec<Bind>,
@@ -77,9 +86,12 @@ impl Evaluator<'_> {
             .collect();
         self.remaining = 4096;
         let result = self.sequence(
-            &f.body.stmts,
-            f.body.tail.as_deref(),
-            scope,
+            &Path {
+                stmts: &f.body.stmts,
+                tail: f.body.tail.as_deref(),
+                scope,
+                after: None,
+            },
             f.params.len(),
             typed,
             24,
@@ -109,14 +121,14 @@ impl Evaluator<'_> {
 
     fn sequence(
         &mut self,
-        stmts: &[Stmt],
-        tail: Option<&Expr>,
-        mut scope: Scope,
+        path: &Path<'_>,
         params: usize,
         typed: &TypedBodies,
         depth: u8,
     ) -> Result<Routine> {
         let d = depth.checked_sub(1).ok_or("control depth")?;
+        let (stmts, tail, after) = (path.stmts, path.tail, path.after);
+        let mut scope = path.scope.clone();
         let mut frame = Frame {
             params,
             steps: vec![],
@@ -133,6 +145,9 @@ impl Evaluator<'_> {
                     let rhs = self.record(&mut frame, typed, |e| e.word(value, &scope, 128))?;
                     scope.insert(name.name.clone(), frame.push(Bind::Save(rhs))?);
                 }
+                Stmt::Assign { .. } if after.is_some() => {
+                    return Err("local update across a branch needs a state join")
+                }
                 Stmt::Assign { target, .. } => {
                     self.record(&mut frame, typed, |e| e.assignment(stmt, &mut scope, 128))?;
                     let x = scope.get_mut(&target.head.name).ok_or("unknown local")?;
@@ -143,29 +158,69 @@ impl Evaluator<'_> {
                     return Ok(frame.close(Routine::Result(rhs)));
                 }
                 Stmt::If(b) => {
-                    let p = self.record(&mut frame, typed, |e| e.guard(&b.cond, &scope, 128))?;
-                    // No assumed fall-through. Both paths must deliver a result.
-                    let t = &b.then_block;
-                    let yes = self.sequence(
-                        &t.stmts,
-                        t.tail.as_deref(),
-                        scope.clone(),
-                        frame.next(),
-                        typed,
-                        d,
-                    )?;
-                    let (rest, end) = match b.else_block.as_deref() {
-                        Some(ElseBranch::Else(no)) if i + 1 == stmts.len() && tail.is_none() => {
-                            (no.stmts.as_slice(), no.tail.as_deref())
-                        }
-                        None => (&stmts[i + 1..], tail),
-                        _ => return Err("branch requires a continuation"),
+                    // The term evaluator joins assignment-only arms in the
+                    // incoming scope. That needs a different routine witness.
+                    let writes = |arm: &Block| {
+                        arm.tail.is_none()
+                            && arm.stmts.iter().all(|s| matches!(s, Stmt::Assign { .. }))
                     };
-                    let no = self.sequence(rest, end, scope, frame.next(), typed, d)?;
+                    if after.is_none()
+                        && writes(&b.then_block)
+                        && match b.else_block.as_deref() {
+                            None => true,
+                            Some(ElseBranch::Else(no)) => writes(no),
+                            _ => false,
+                        }
+                    {
+                        return Err("branch needs an assignment join");
+                    }
+                    let p = self.record(&mut frame, typed, |e| e.guard(&b.cond, &scope, 128))?;
+                    let rest = Path {
+                        stmts: &stmts[i + 1..],
+                        tail,
+                        scope,
+                        after,
+                    };
+                    let next = if rest.stmts.is_empty() && tail.is_none() {
+                        after
+                    } else {
+                        Some(&rest)
+                    };
+                    let mut arm = |body: &Block| {
+                        self.sequence(
+                            &Path {
+                                stmts: &body.stmts,
+                                tail: body.tail.as_deref(),
+                                scope: rest.scope.clone(),
+                                after: next,
+                            },
+                            frame.next(),
+                            typed,
+                            d,
+                        )
+                    };
+                    let yes = arm(&b.then_block)?;
+                    let no = match b.else_block.as_deref() {
+                        Some(ElseBranch::Else(no)) => arm(no)?,
+                        None => {
+                            self.sequence(next.ok_or("missing result")?, frame.next(), typed, d)?
+                        }
+                        _ => return Err("unsupported else-if"),
+                    };
                     return Ok(frame.close(Routine::Branch(p, yes.into(), no.into())));
                 }
                 _ => return Err("no sequential execution for this statement"),
             }
+        }
+        if let Some(next) = after {
+            if let Some(expr) = tail {
+                // Preserve evaluation (including calls) even though this
+                // value is discarded. Only an explicit return skips next.
+                let rhs = self.record(&mut frame, typed, |e| e.word(expr, &scope, 128))?;
+                frame.push(Bind::Save(rhs))?;
+            }
+            let body = self.sequence(next, frame.next(), typed, d)?;
+            return Ok(frame.close(body));
         }
         let expr = tail.ok_or("missing result")?;
         let rhs = self.record(&mut frame, typed, |e| e.word(expr, &scope, 128))?;
