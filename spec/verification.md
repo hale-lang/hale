@@ -2600,12 +2600,38 @@ For example, `lease.hl` matches a saved local and three stores in
 `Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
 the eight-write receiver table. This transfer covers only that call.
 Other table entries, extraction of the typed frame and constructor
-vectors, and the source ownership model remain trusted. A bounded list
-may take several private puts per logical write. Such frames, or a
-mismatch in the number of entry witnesses, omit the prefix transfer.
-The induction over the extracted table and method proofs remain
-separately available. No result here identifies native storage offsets
-or establishes persistence.
+vectors, and the source ownership model remain trusted. A mismatch in
+the number of entry witnesses omits the prefix transfer. The induction
+over the extracted table and method proofs remain separately available.
+
+For a bounded child, `method_projections[].list_writes` records half-open
+ranges of frame instructions, indexed from zero, and `instruction_count`
+gives the frame length. The caller's `induction.prefixes` row repeats the
+ranges. Each list operation saves the new words in private frame slots,
+then installs those words in the list. Only the last install has a
+transition index in `write_rows`. A null index inside a range marks a
+private intermediate instruction. The logical receiver at that point is
+the last completed state, even if a physical slot has already changed.
+
+`HaleIR.Batches` checks the entire ordered frame against that partition.
+A single instruction may update a scalar or local outside the list
+intervals. A list operation must save and install all elements of one
+list in order, optionally including its count. Every install must read
+its corresponding saved word. Each completed operation is checked
+against a lifted table transition, including all outer fields and
+the entry guard. `frame_prefix_F` uses `HaleIR.committed` to count the
+instructions through the last completed operation at an arbitrary
+instruction prefix. `Batches.complete` checks that the full frame ends
+on such a boundary, so `frame_result_F` observes the actual final state.
+
+For example, `catalog.hl` projects `Sensor::replace` through
+`Gauge::apply` and checks each clear and push. In `reservations.hl`
+a rejected fill leaves the entire parent state unchanged. This rule
+assumes exclusive serialized access, with no observation, callback or
+failure between a list operation's internal instructions. Extraction of
+the source operation boundaries and list layout is trusted. The result
+concerns logical storage and establishes neither native offsets nor
+persistence.
 
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting

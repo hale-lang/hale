@@ -47,13 +47,47 @@ fn plan(
     let mut old = BTreeSet::new();
     let d = state.fields.len();
     let count = state.initial.len() + state.writes.len();
-    for (dest, _) in &frame.writes {
-        if *dest >= callee.fields.len() {
-            if *dest < callee.fields.len() + callee.arguments.len() {
+    let batched = !callee.bounded.is_empty();
+    let mut groups = frame.list_writes.iter().copied().peekable();
+    let mut at = 0;
+    while at < frame.writes.len() {
+        // Each list operation has one table transition. All intermediate
+        // saves and installs are private until that transition commits.
+        let start = at;
+        at = match groups.peek().copied() {
+            Some((first, _)) if first < at => return None,
+            Some((first, end)) if first == at => {
+                groups.next();
+                if !batched || end <= first || end > frame.writes.len() {
+                    return None;
+                }
+                end
+            }
+            _ => at + 1,
+        };
+        let len = at - start;
+        let step = |s: &str| {
+            if batched {
+                format!("({len}, {s})")
+            } else {
+                s.to_owned()
+            }
+        };
+        let block = &frame.writes[start..at];
+        let mut changed = BTreeSet::new();
+        for (dest, _) in block {
+            if *dest < callee.fields.len() {
+                changed.insert(offset + dest);
+            } else if *dest < callee.fields.len() + callee.arguments.len() {
+                return None;
+            }
+        }
+        if changed.is_empty() {
+            if len != 1 {
                 return None;
             }
             rows.push(None);
-            steps.push("id".to_owned());
+            steps.push(step("id"));
             coverage.push("fun _ h => h".to_owned());
             continue;
         }
@@ -70,7 +104,7 @@ fn plan(
             write!(body, "let x{i} := {arg}; ").unwrap();
         }
         body.push_str(&tuple(d, |i| replay::expr(&write.after[i], None)));
-        steps.push(body);
+        steps.push(step(&body));
         let k = state.initial.len() + index;
         let conjunct = format!(
             "c{}{}",
@@ -81,22 +115,27 @@ fn plan(
             "fun t h P c => {conjunct} {} (h P c)",
             inputs.join(" ")
         ));
+        rows.resize(at - 1, None);
         rows.push(Some(index));
-        old.insert(offset + dest);
+        old.extend(changed);
     }
-    if candidates.next().is_some() {
+    if groups.next().is_some() || candidates.next().is_some() {
         return None;
     }
     Some(Plan {
         width: frame.width,
         rows,
         steps: steps.join(",\n    "),
-        coverage: coverage
-            .into_iter()
-            .rev()
-            .fold("True.intro".to_string(), |tail, proof| {
-                format!("⟨?_, {proof}, {tail}⟩")
-            }),
+        coverage: coverage.into_iter().rev().fold(
+            if batched { "rfl" } else { "True.intro" }.to_string(),
+            |tail, proof| {
+                if batched {
+                    format!("⟨rfl, rfl, ?_, {proof}, {tail}⟩")
+                } else {
+                    format!("⟨?_, {proof}, {tail}⟩")
+                }
+            },
+        ),
     })
 }
 
@@ -132,11 +171,6 @@ pub(in crate::verbs::check::lean) fn emit(
         let MethodSource::Frame(frame) = &callee.program else {
             continue;
         };
-        // A list operation can require several puts for one observable
-        // update. Its private microsteps are outside this rule.
-        if !callee.bounded.is_empty() {
-            continue;
-        }
         let target = &model.entities.functions[adapter.target.index()];
         let Some(owner) = target.owner else { continue };
         let canonical = format!("{}::", model.entities.loci[owner.index()].name);
@@ -165,12 +199,14 @@ pub(in crate::verbs::check::lean) fn emit(
         }
         let id = fid.index();
         render(out, locus, id, caller, adapter, callee, &plan);
-        prefixes.push(
-            json!({"function":id,"callee":adapter.target.index(),"child":child,
+        let mut link = json!({"function":id,"callee":adapter.target.index(),"child":child,
             "offset":adapter.offset,"write_rows":plan.rows,
             "correspondence":format!("frame_checked_{id}"),
-            "prefix":format!("frame_prefix_{id}"),"theorem":format!("frame_result_{id}")}),
-        );
+            "prefix":format!("frame_prefix_{id}"),"theorem":format!("frame_result_{id}")});
+        if !callee.bounded.is_empty() {
+            link["list_writes"] = json!(frame.list_writes);
+        }
+        prefixes.push(link);
     }
     if !prefixes.is_empty() {
         induction["prefixes"] = json!(prefixes);
@@ -211,26 +247,54 @@ fn render(
     };
     let steps = &plan.steps;
     let cover = &plan.coverage;
+    let transform = format!("({s}) → ({s})");
+    let mut kind = "Covers";
+    let mut step_type = transform.clone();
+    let mut layout = String::new();
+    let mut cut = "i".to_owned();
+    let mut complete = String::new();
+    let mut reduce = String::new();
+    let mut proof_options = "";
+    let mut fast = "first | rfl | ";
+    if !callee.bounded.is_empty() {
+        kind = "Batches";
+        // Several typed inputs feed one operation. Expose the evaluated
+        // guards before asking for equality of their selected words.
+        fast = "";
+        proof_options = "set_option maxHeartbeats 1600000 in\n";
+        step_type = format!("Nat × ({transform})");
+        let locals = callee.fields.len() + callee.arguments.len();
+        let lists = callee
+            .bounded
+            .values()
+            .map(|(base, cap)| format!("({base}, {cap})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        layout = format!(" {locals} [{lists}]");
+        cut = format!("(HaleIR.committed (frame_steps_{id} s b) i)");
+        complete = format!("(frame_checked_{id} s {request}).complete, ");
+        reduce = format!(", HaleIR.runWrites, Functional.writes_{target}, List.take, List.drop");
+    }
     let holes = "_ ".repeat(caller.fields.len());
     writeln!(out, "
 def frame_input_{id} (s : {s}) (b : {b}) : HaleIR.Inputs {n} :=
   {start}
 def frame_view_{id} (s : {s}) (b : {b}) (t : HaleIR.Inputs {n}) : {s} :=
   {view}
-def frame_steps_{id} (s : {s}) (b : {b}) : List (({s}) → ({s})) :=
+def frame_steps_{id} (s : {s}) (b : {b}) : List ({step_type}) :=
   [ {steps} ]
 
-theorem frame_checked_{id} (s : {s}) (b : {b}) :
-    HaleIR.Covers frame_reachable_{locus} (frame_view_{id} s b)
+{proof_options}theorem frame_checked_{id} (s : {s}) (b : {b}) :
+    HaleIR.{kind} frame_reachable_{locus} (frame_view_{id} s b){layout}
       Functional.writes_{target} (frame_input_{id} s b) (frame_steps_{id} s b) := by
   refine {cover}
-  all_goals first | rfl | (simp only [frame_view_{id}, frame_input_{id}{guards}, HaleIR.write, HaleIR.eval, ite_true, ite_false, decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true, decide_eq_false_iff_not] <;> first | rfl | simp <;> grind)
+  all_goals {fast}(simp only [frame_view_{id}, frame_input_{id}{guards}{reduce}, HaleIR.write, HaleIR.eval, ite_true, ite_false, decide_eq_true_eq, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true, decide_eq_false_iff_not] <;> first | rfl | simp <;> grind)
 
 theorem frame_prefix_{id} (s : {s}) (b : {b}) (h : frame_reachable_{locus} s) (i : Nat) :
     frame_reachable_{locus} (frame_view_{id} s b
-      (HaleIR.runWrites (Functional.writes_{target}.take i) (frame_input_{id} s b))) := by
+      (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))) := by
   apply (frame_checked_{id} s b).prefix _ i
-  simpa [frame_view_{id}, frame_input_{id}] using h
+  first | exact h | (unfold frame_view_{id}; split <;> exact h)
 
 theorem frame_result_{id} (s : {s}) (a : {args}) (h : frame_reachable_{locus} s) :
     (Functional.invoke_{id} s a).map Prod.fst = some (Functional.method_{id} s a).1 ∧
@@ -238,7 +302,7 @@ theorem frame_result_{id} (s : {s}) (a : {args}) (h : frame_reachable_{locus} s)
     frame_bounds_{locus} (Functional.method_{id} s a).1 := by
   have run := HaleIR.ReturnsStep.at_call method_behavior_{id}.1 s a
   have result := frame_prefix_{id} s {request} h Functional.writes_{target}.length
-  rw [List.take_length] at result
+  rw [{complete}List.take_length] at result
   have link : (Functional.invoke_{id} s a).map Prod.fst = some (frame_view_{id} s {request}
       (HaleIR.runWrites Functional.writes_{target} (frame_input_{id} s {request}))) := by
     unfold Functional.invoke_{id} Functional.invoke_{target}

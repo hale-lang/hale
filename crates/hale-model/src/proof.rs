@@ -169,6 +169,9 @@ pub struct MethodProgram {
     pub width: usize,
     /// Each destination and unmodified right hand side in program order.
     pub writes: Vec<(usize, Term)>,
+    /// Half-open instruction ranges of complete bounded-list operations.
+    /// Each captures new words in private slots before installing them.
+    pub list_writes: Vec<(usize, usize)>,
     /// Final reply words evaluated in the last frame, empty for unit.
     pub returns: Vec<Term>,
 }
