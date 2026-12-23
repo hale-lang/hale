@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 mod execution;
 mod guarded;
+mod modular;
 mod measure;
 mod output;
 
@@ -335,6 +336,7 @@ impl Replay<'_> {
             induction(out, name, data, l, &stage, &defs, guards)
         };
         match derivation {
+            Derivation::Modular(m) => modular::emit(out, family, i, m),
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }

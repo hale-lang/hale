@@ -6,6 +6,7 @@ mod project;
 pub(super) use project::project;
 
 mod reduce;
+pub use reduce::modular::{Modular, ModularCase};
 mod closure;
 use super::{Evidence, Refusal};
 use hale_model::{
@@ -76,6 +77,7 @@ pub struct Rewrite {
 /// A structural proof and every auxiliary induction on which it depends.
 #[derive(Debug)]
 pub enum Derivation {
+    Modular(Modular),
     Direct(Lemma),
     Measure(Measure),
     Rewrite(Vec<Rewrite>),
@@ -95,6 +97,7 @@ impl Derivation {
     pub fn uses_bits(&self) -> bool {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {
+            Self::Modular(_) => false,
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),

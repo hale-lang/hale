@@ -2196,6 +2196,36 @@ recursive step. The final specialization requires the matching identity
 element. `tests/lean/verification/weighted_scan.hl` exercises changing
 prices, positions and product factors.
 
+A seeded tail recursion can also refine an independent formula over
+right folds of the same data. Both wrappers pass the data and identical
+literal seeds. Discovery generalizes the state words to arbitrary
+residues below a common positive literal divisor. Each constructor
+has at most one recursive child. A simultaneous induction bounds every
+summary on the child, proves each next state stays in range and checks
+equality of the two resulting observations. If a common function
+combines several components, each component must agree individually.
+
+The procedure accepts nonnegative constants, masked word fields,
+bounded state and summary words, addition, multiplication and signed
+remainder. Discovery checks signed upper bounds and compares the two
+natural polynomials obtained by ignoring reductions modulo that divisor.
+Lean independently proves the bounds, the arithmetic identities and
+the equality on each actual constructor equation. In particular each
+symbolic addition and multiplication must fit before taking the
+remainder. A possible negative dividend or overflow leaves that
+derivation unavailable. There is no bound on the length of the data.
+
+In `tests/lean/verification/checksum.hl` the implementation is the
+seeded Adler calculation from `deflate/envelope.hl`. The reference
+counts suffix length, sums the octets and weights each octet by its
+inclusive suffix length, all modulo 65521. For incoming state `a, b`
+the components are `a + sum` and `b + a * length + weightedSum`
+modulo 65521. Separate laws check the order of the two 16-bit halves
+and writer/reader agreement. Changing the shared step divisor can
+preserve agreement while losing the independent checksum guarantee.
+`points_ledger.hl` uses the same induction with one accumulator,
+several constructor shapes, products and modulus 97.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
