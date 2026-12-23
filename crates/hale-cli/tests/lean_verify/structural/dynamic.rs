@@ -1,4 +1,4 @@
-use super::{check, deflate_entry, deflate_library, fs, run, scratch};
+use super::{check, deflate_entry, deflate_library, fs, refuse, run, scratch};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -7,7 +7,12 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let dir = scratch("dynamic-proof");
     let source = format!("{}\n{}", deflate_library(), deflate_entry("dynamic_block"));
     let proof = check(&dir, &source);
-    for root in ["c_1_capacity", "c_9_capacity", "c_1_projection"] {
+    for root in [
+        "c_1_capacity",
+        "c_9_capacity",
+        "c_1_projection",
+        "c_12_projection",
+    ] {
         assert!(proof.contains(&format!("theorem {root} ")), "{root}");
     }
     let manifest = || -> Value {
@@ -16,8 +21,24 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let m = manifest();
     assert_eq!(
         m["term_proofs"],
-        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     );
+    let batches = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ordinal"] == 12)
+        .unwrap();
+    for name in ["span", "prepend", "copiesOf", "row64", "emit128"] {
+        assert!(
+            batches["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == name),
+            "{name}"
+        );
+    }
     let decoder = &m["structural_projections"][0];
     assert_eq!(decoder["ordinal"], 1);
     for name in [
@@ -34,6 +55,32 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     }
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
+
+    // Dropping half an earlier batch changes the 138-cell example.
+    // Both decoders still share that defect. Only the independent
+    // repeat-length law loses its proof.
+    let short = source.replacen("row32(w, row32(w, t))", "row32(w, t)", 1);
+    refuse(
+        &dir,
+        &short,
+        "uncertified",
+        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    );
+    // An uncertified required law prevents compilation. Run the same
+    // mutated implementation without claims to check the concrete failure.
+    let declarations = short.split_once("group units").unwrap().0;
+    let main = short.split_once("fn main()").unwrap().1;
+    fs::write(
+        dir.join("main.hl"),
+        format!("{declarations}fn main(){main}"),
+    )
+    .unwrap();
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_ne!(code, 0);
+    assert!(
+        format!("{out} {err}").contains("longest zero repeat"),
+        "{out} {err}"
+    );
 
     // Corrupt independent policies. The streaming and scalar decoders
     // still use the same parser. Their comparison alone cannot detect
@@ -59,7 +106,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_ne!(code, 0, "{out} {err}");
     let m = manifest();
-    assert_eq!(m["term_proofs"], serde_json::json!([1, 2, 10, 11]));
+    assert_eq!(m["term_proofs"], serde_json::json!([1, 2, 10, 11, 12]));
     assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 1);
     assert_eq!(m["sequence_bounds"][0]["ordinal"], 1);
     let rejected = m["not_emitted"].as_array().unwrap();

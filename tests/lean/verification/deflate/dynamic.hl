@@ -245,7 +245,18 @@ fn copiesOf(n: Int, w: Int, t: Octets) -> Octets {
     return emit128(n, w, emit64(n, w, emit32(n, w, emit16(n, w,
         emit8(n, w, emit4(n, w, emit2(n, w, emit1(n, w, t))))))));
 }
-fn prepend(t: Octets, cmd: Int) -> Octets { return copiesOf(cmd >> 4, cmd & 15, t); }
+// The repeat instruction carries a four-bit width and at most eight
+// count bits. Each emission stage tests one of those eight bits.
+fn prepend(t: Octets, cmd: Int) -> Octets { return copiesOf((cmd >> 4) & 255, cmd & 15, t); }
+
+fn span(xs: Octets) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> span(t) + 1,
+    };
+}
+fn materialized(xs: Octets, cmd: Int) -> Int { return span(prepend(xs, cmd)); }
+fn requested(xs: Octets, cmd: Int) -> Int { return span(xs) + ((cmd >> 4) & 255); }
 
 // Tag zero reads a new code. Tags 16, 17 and 18 collect the extra
 // bits, in low-bit order. The whole header has at most 318 lengths.

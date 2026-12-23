@@ -28,7 +28,9 @@ import "./deflate" as wire {
     prefixOf,
     prefixLimit,
     shorter,
-    occurrences
+    occurrences,
+    materialized,
+    requested
 };
 
 group units = { wireArea };
@@ -70,8 +72,16 @@ claims {
     earlier_symbols: require refines(all ordinals, occurrences);
 }
 
+group batches = { materialized };
+claims {
+    batch_size: require refines(all batches, requested);
+}
+
 fn main() {
     let end = Octets { };
+    let prior = put(5, end);
+    std::test::assert(materialized(prior, 138 << 4) == 139, "longest zero repeat");
+    std::test::assert(materialized(prior, (6 << 4) | 7) == 7, "previous width repeat");
     std::test::assert(status(dynDecode(put(5, end), 0)) == 1, "short header");
     std::test::assert(status(dynDecode(put(3, end), 0)) == 2, "fixed header");
     let empty = put(5, put(192, put(183, put(13, put(0,
