@@ -42,7 +42,7 @@ fn expectedFrame(xs: Octets) -> Octets { return wrap(encode(xs), weightedTrailer
 fn emitStatus(xs: Octets, sum: Int, w: Int) -> Output {
     return match xs.node {
         Item::End -> if sum == w { Output { node: ResultCode::End } }
-            else { Output { node: ResultCode::Checksum } },
+        else { Output { node: ResultCode::Checksum } },
         Item::More(x, t) -> Output { node: ResultCode::Byte(x & 255, emitStatus(t, sum, w)) },
     };
 }
