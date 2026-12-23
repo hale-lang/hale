@@ -20,6 +20,8 @@ mod setter;
 mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_shift.rs"]
+mod wasm_shift;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
 use super::{lake, repo, run, scratch};
@@ -1862,9 +1864,9 @@ fn scoreboard(wasm: bool) {
     for method in &methods {
         assert_eq!(method["runtime"]["symbol"], "lotus_set_caller_arena");
         assert_eq!(method["runtime"]["evidence"], "instruction-semantics");
-        // Only System V has a theorem over every state of the setter.
+        // Both System V and Wasm prove the setter on every state.
         let sysv = !wasm && cfg!(all(target_os = "linux", target_arch = "x86_64"));
-        assert_eq!(method["runtime"]["execution"].is_string(), sysv);
+        assert_eq!(method["runtime"]["execution"].is_string(), wasm || sysv);
         assert!(method["dispatch"].is_string());
     }
     if check.is_empty() {

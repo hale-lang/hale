@@ -3827,7 +3827,13 @@ fixture across a list of target CPUs.
   above SP. ARM64 has no theorem over every state yet.
   On Wasm32 it follows constants, the parameter and `i32.store` on an
   operand stack and checks that the address is aligned and in bounds.
-  Wasm32 has no theorem over every state yet.
+  `arenaSlot_runs` proves that on every initial byte heap and every
+  i32 argument the decoded operations finish with an empty stack,
+  install the argument in that four-byte slot and preserve all bytes
+  outside it. The effective address adds the offset without wrapping.
+  The checker uses the module's minimum memory size. Identification of
+  that slot as the runtime's caller arena still depends on the linker
+  name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
   A package with a keyed session claim admits up to 64 KiB to
   accommodate the bus runtime, including when the reply layout
@@ -3847,10 +3853,18 @@ fixture across a list of target CPUs.
   in Wasm order, and starts a fresh frame. The callee receives up to
   32 words, optionally preceded by the original parent arena. Its one
   word result goes back on the saved caller stack. Local moves preserve
-  the distinction between words, comparisons and arena handles. Each
-  frame admits up to 64 extra locals in at most 64 groups. The whole
+  the distinction between words, comparisons and arena handles.
+  An `i64.shr_u` with a constant count uses the low six bits of
+  that word and shifts in zeros. It consumes two words and leaves
+  one. Signed right shifts and variable counts remain outside the
+  fragment. Each frame admits up to 64 extra locals in at most 64
+  groups. The whole
   straight-line path has a 4096-instruction decoding limit including
-  nested calls and returns. Progress assumes sufficient engine call
+  nested calls and returns. For an `i64.mul` with a negative literal
+  on top of the stack, `product_eval` proves that subtracting the
+  product of the negated coefficient from zero gives the same wrapping
+  result. This keeps coefficients small during arithmetic replay and
+  still charges one instruction. Progress assumes sufficient engine call
   stack for those activations. The public wrapper's optional leading void
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
