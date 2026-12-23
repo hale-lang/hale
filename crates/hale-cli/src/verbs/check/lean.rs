@@ -2056,6 +2056,7 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 
 mod artifact;
 mod expanded;
+mod delivery;
 mod idempotency;
 mod replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
@@ -3222,18 +3223,29 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         p.sys = Some((sys, names));
     }
+    let mut sampling = Vec::new();
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
     let mut positions = false;
     let mut restarts = Vec::new();
+    let mut keyed = false;
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
-    let mut has_refinement = method_programs;
+    let signed_wasm = opts.artifact.is_some()
+        && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+        && matches!(
+            model.analyses.proof_bodies.command.as_ref().map(|c| &c.output),
+            Some(hale_model::proof::Print::Signed(_))
+        );
+    let mut has_refinement = method_programs || signed_wasm;
+    let mut has_bits = false;
     let mut expanded_rows = None;
     let mut histories = BTreeMap::new();
+    let mut deliveries = BTreeMap::new();
+    let mut incoming = BTreeMap::new();
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
             "holds" => "holds",
@@ -3254,15 +3266,20 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate(&table, model, q) {
+            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
+                    if opts.derive.is_some() {
+                        sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
+                    }
                     for (member, ev) in evidence.iter().enumerate() {
+                        keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
+                    has_bits |= evidence.iter().any(replay::uses_bits);
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3270,7 +3287,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     continue;
                 }
                 Err(hale_types::proof::Refusal::Restart { key, reason }) if verdict == "violated" => {
-                    restarts.push((row.ordinal, key));
+                    restarts.push(replay::restart(row.ordinal, key));
+                    reason
+                }
+                Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
+                    keyed = true;
+                    restarts.push(replay::keyed_restart(row.ordinal));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -3335,6 +3357,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 }
                 let (claim, mut cert) = lowered.lean();
                 match &lowered {
+                    Lowered::Depends { l, declared, .. } => {
+                        incoming.insert(row.ordinal, delivery::Incoming { locus: *l, declared: declared.clone() });
+                    }
+                    Lowered::NoSilentLoss { t, .. } => {
+                        deliveries.insert(row.ordinal, delivery::Route::Topic(*t));
+                    }
+                    Lowered::NoSilentLossGroup { g, .. } => {
+                        deliveries.insert(row.ordinal, delivery::Route::Group(*g));
+                    }
                     Lowered::OnlyEdges { .. } => {
                         histories.insert(row.ordinal, expanded::History::Boundary);
                     }
@@ -3709,8 +3740,24 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         // executions, inside the budget `sliceOk` costs the kernel.
         let mut effects_loaded = prove_absence;
         let mut observations_loaded = false;
+        let mut delivery_loaded = false;
+        let mut incoming_loaded = false;
         let runs_budget = opts.runs_budget.unwrap_or(RUNS_DEFAULT_BUDGET);
         for t in &theorems {
+            if let Some(path) = incoming.get(&t.ordinal) {
+                match path.emit(&mut dv, &p, t.ordinal, runs_budget, &mut observations_loaded, &mut incoming_loaded) {
+                    Ok(()) => runs_stated.push(t.ordinal),
+                    Err(why) => runs_skipped.push((t.ordinal, why)),
+                }
+                continue;
+            }
+            if let Some(route) = deliveries.get(&t.ordinal) {
+                match route.emit(&mut dv, &p, t.ordinal, runs_budget, &mut delivery_loaded) {
+                    Ok(()) => runs_stated.push(t.ordinal),
+                    Err(why) => runs_skipped.push((t.ordinal, why)),
+                }
+                continue;
+            }
             if let Some(history) = histories.get(&t.ordinal) {
                 match history.emit(&mut dv, &p, t.ordinal, runs_budget, &mut observations_loaded) {
                     Ok(()) => runs_stated.push(t.ordinal),
@@ -3787,20 +3834,27 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
-        if has_refinement || adapters {
+        if keyed {
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+        }
+        if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         }
+        if has_bits {
+            pr.push_str(include_str!("../../../../../lean/Verification/Bits.lean"));
+        }
         pr.push('\n');
-    } else if method_programs {
-        // A standalone method has a typed frame, but no history claim.
+    } else if method_programs || signed_wasm {
+        // Standalone method frames and signed Wasm output can use
+        // the shared observations without a separate history claim.
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         pr.push('\n');
     }
     // A negative witness can be replayed even when no positive law
     // was admitted. Keep the failed ordinal out of the theorem list.
-    for (ordinal, key) in restarts {
-        pr.push_str(&replay::restart(ordinal, key));
+    for witness in restarts {
+        pr.push_str(&witness);
     }
     if prove_absence {
         pr.push_str("-- Globally absent effects are proved directly from the label rows.\n");
@@ -3871,6 +3925,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
     let (mut extra, idempotency) = idempotency::emit(model, &mut pr, with_derivation);
+    if with_derivation && !sampling.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
+        let mut rows = Vec::new();
+        for law in sampling {
+            pr.push_str(&law.proof);
+            rows.push(law.row);
+        }
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+    }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),
@@ -3947,7 +4010,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             p.lower.carried_stdlib,
             p.lower.dispatch_sites,
             mismatches.iter().map(|m| json_str(m)).collect::<Vec<_>>().join(", "),
-            runs.iter().map(|o| format!("{{\"ordinal\": {}, \"theorem\": \"c_{}_runs\"}}", o, o)).collect::<Vec<_>>().join(", "),
+            runs.iter().map(|o| {
+                let extra = if deliveries.contains_key(o) {
+                    ", \"loss_permissions\": \"excluded\", \"balance\": \"conditional\", \"requires\": [\"Execution.Journal.honors\"]"
+                } else { "" };
+                format!("{{\"ordinal\": {}, \"theorem\": \"c_{}_runs\"{}}}", o, o, extra)
+            }).collect::<Vec<_>>().join(", "),
             runs_skipped.iter().map(|(o, why)| format!("{{\"ordinal\": {}, \"reason\": {}}}", o, json_str(why))).collect::<Vec<_>>().join(", ")
         ),
         Derivation::Skipped(reason) => format!("{{\"skipped\": {}}}", json_str(reason)),

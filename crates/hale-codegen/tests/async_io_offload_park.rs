@@ -350,6 +350,11 @@ fn same_answers(asan: bool) {
             println("missing ", std::io::fs::read_file(d + "/none") or kind(err));
             println("missing size ", std::io::fs::file_size(d + "/none") or len(kind(err)));
             println("dir ", std::io::fs::read_file(d) or kind(err));
+            // a regular file is no directory: listing it fails (it counted 0)
+            println("not dir ", std::io::fs::list_dir_count(f) or -1, " ", std::io::fs::list_dir_at(f, 0) or kind(err));
+            std::io::fs::mkdir(d + "/e") or raise;
+            println("empty dir ", std::io::fs::list_dir_count(d + "/e") or -1);
+            println("kinds ", std::io::fs::is_dir(d), " ", std::io::fs::is_file(d), " ", std::io::fs::is_dir(f), " ", std::io::fs::is_file(f), " ", std::io::fs::is_dir(d + "/none"));
         }
     "#;
     let src = format!(
@@ -387,6 +392,9 @@ fn same_answers(asan: bool) {
     let on_main = part("/main");
     let on_pool = part("/pool");
     assert!(on_main.iter().any(|l| l == "missing not_found /D/none"), "{on_main:?}");
+    assert!(on_main.iter().any(|l| l == "not dir -1 not_dir /D/a.txt"), "{on_main:?}");
+    assert!(on_main.iter().any(|l| l == "empty dir 0"), "{on_main:?}");
+    assert!(on_main.iter().any(|l| l == "kinds true false false true false"), "{on_main:?}");
     assert!(!on_main.iter().any(|l| l.starts_with("raised")), "{on_main:?}");
     assert_eq!(on_main, on_pool);
     run.ends_well();

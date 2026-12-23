@@ -559,6 +559,26 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     let off := ((w >>> 5) % 524288) * 4 + (w >>> 29) % 4
     let page : Int := (((base + pc) / 4096 * 4096 : Nat) : Int)
     return .go (pc+4) (s.put rd (.image (page + 4096 * signed off 21)))
+  if w &&& 0xff800000 == 0xa9000000 && rn != 31 then
+    -- STP and LDP Xt1,Xt2,[Xn,#imm]: two words through a register, the
+    -- first at the lower address. The stack is not reached this way.
+    let rt2 := (w >>> 10) % 32
+    guard (rd != 31 && rt2 != 31)
+    let pair : Option Next :=
+      match (s.get rn).offset (8 * field w 15 7) with
+      | .frame _ => none
+      | a =>
+        if (w >>> 22) % 2 == 1 then
+          if rd != rt2 && rd != rn && rt2 != rn then
+            let s' := {s with site := s.site+2,
+                              widths := (s.site+1,8) :: (s.site,8) :: s.widths}
+            some (.emit2 (.load a 8) (.load (a.offset 8) 8) (pc+4)
+              ((s'.put rd (.read s.site)).put rt2 (.read (s.site+1))))
+          else none
+        else
+          some (.emit2 (.store a 8 (s.get rd)) (.store (a.offset 8) 8 (s.get rt2)) (pc+4)
+            {s with site := s.site+2})
+    return ← pair
   if w &&& 0xff800000 == 0xa9000000 then
     -- STP and LDP Xt1,Xt2,[SP,#imm]: the registers this function saves.
     let rt2 := (w >>> 10) % 32

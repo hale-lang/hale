@@ -72,6 +72,8 @@ fn record_state_methods_are_followed_on_native_targets() {
     assert_eq!(entry["registers"], serde_json::json!([if arm { 1 } else { 6 }]));
     assert_eq!(entry["update"], "update_l1_m0");
     assert_eq!(entry["execution"], "commit_l1_m0");
+    assert_eq!(entry["ownership"], "owned_l1_m0");
+    assert_eq!(entries[1]["ownership"], "owned_l1_m1");
     assert!(entry["requires"].as_str().unwrap().contains("share no byte"));
     assert_eq!(entries[1]["symbol"], "Window.reset");
     assert_eq!(entries[1]["execution"], "commit_l1_m1");
@@ -82,8 +84,11 @@ fn record_state_methods_are_followed_on_native_targets() {
         ),
         "{artifact}"
     );
+    assert!(artifact.contains("theorem owned_l1_m0 :\n    HaleTrace.Owned"));
+    assert!(artifact.contains("HaleTrace.Realizes.owned commit_l1_m1 (by decide)"));
     // Both targets' methods and their edits, whichever host runs this.
     check_examples(&dir, "record-trace");
+    check_examples(&dir, "ownership");
 
     let path = dir.join("app");
     let original = fs::read(&path).unwrap();
@@ -233,5 +238,66 @@ fn record_methods_that_compute_are_followed_on_native_targets() {
         bytes[at + 46] = 0x4c;
     }
     refused(&bytes);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// State in the receiver's own words beside a record it owns. One
+/// method counts in the receiver, compares a record word with a
+/// receiver word and writes both kinds.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn state_in_the_receiver_and_in_a_record_is_followed_on_native_targets() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("gauge.hl", "record-mixed");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app",
+            "--check-lean",
+            "pkg",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let a = manifest(&dir)["artifact"].clone();
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 3, "{a}");
+    let entries = a["entries"].as_array().unwrap();
+    let symbols = entries
+        .iter()
+        .map(|e| e["symbol"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(symbols, ["Gauge.note", "Gauge.cap", "Gauge.reset"]);
+    let entry = &entries[0];
+    assert_eq!(entry["abi"], "hale-record-receiver");
+    assert_eq!(
+        entry["fields"],
+        serde_json::json!(["count", "row.high", "row.last", "limit"])
+    );
+    // A word of the receiver is one offset. A record's word is the
+    // pointer's offset and the word's.
+    let cells = entry["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 4, "{entry}");
+    assert_eq!(cells[0].as_array().unwrap().len(), 1, "{entry}");
+    assert_eq!(cells[1].as_array().unwrap().len(), 2, "{entry}");
+    assert_eq!(cells[1][0], cells[2][0], "{entry}");
+    assert_eq!(cells[3].as_array().unwrap().len(), 1, "{entry}");
     fs::remove_dir_all(dir).unwrap();
 }

@@ -94,7 +94,7 @@ macro_rules! no_position {
     };
 }
 
-no_position!(String, bool, u8, u16, u32, u64, i64, f64);
+no_position!(GroupHead, String, bool, u8, u16, u32, u64, i64, f64);
 
 // GH #1674: a doc comment's text carries no position.
 no_position!(Doc);
@@ -231,9 +231,22 @@ shift_struct!(UnitDecl { name, equation, span, id });
 shift_struct!(UnitEquation { num, den, target, span, id });
 shift_struct!(GroupDecl { name, members, base, except, may_be_empty, span, id, doc });
 shift_struct!(ConstitutionDecl { name, extends, entries, span, doc });
-shift_struct!(GroupMember { segments, glob, role, span });
+shift_struct!(GroupMember { segments, glob, role, head, span });
 shift_struct!(ClaimsBlock { entries, adopts, lib_tier, span });
 shift_struct!(ClaimDecl { name, form, span, doc });
+
+shift_struct!(ClaimBinder { name, sort, parameter });
+impl Shift for ClaimProposition {
+    fn shift(&mut self, d: Move) {
+        use ClaimProposition::*;
+        match self {
+            Forall(bs, body) | Exists(bs, body) => sh!(d; bs, body),
+            Implies(p, q) => sh!(d; p, q),
+            Not(p) => p.shift(d),
+            Atom(e) => e.shift(d),
+        }
+    }
+}
 
 impl Shift for ClaimForm {
     fn shift(&mut self, d: Move) {
@@ -257,7 +270,7 @@ impl Shift for ClaimForm {
             ClaimForm::Cover { alias, group } => sh!(d; alias, group),
             ClaimForm::RouteCoverage { topic, range, group } => sh!(d; topic, range, group),
             ClaimForm::Count { publishers, topic, cmp, n } => sh!(d; publishers, topic, cmp, n),
-            ClaimForm::Proof { predicate, groups, topics, operand, formula, .. } => sh!(d; predicate, groups, topics, operand, formula),
+            ClaimForm::Proof { predicate, groups, topics, operand, formula, proposition, .. } => sh!(d; predicate, groups, topics, operand, formula, proposition),
             ClaimForm::Temporal { form, invariant } => sh!(d; form, invariant),
         }
     }
