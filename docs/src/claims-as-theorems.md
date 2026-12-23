@@ -601,7 +601,11 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
-On Wasm the command check follows the constructors first. A constructor
+On Wasm the host passes two zeros to the exported command. Lean tracks
+each argument separately through the wrapper, including local spills.
+It checks that the wrapper forwards both arguments in order and returns
+the implementation's exit status. It also follows the constructor calls
+that run before the implementation. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.
 It also checks that the command drops the host print result before any

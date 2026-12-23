@@ -3995,9 +3995,16 @@ This check gives no guarantee about concurrent writers. An ARM64
 and refuses a symbolic pointer or runtime handle.
 On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
-its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
-constructors and the command body for up to 2048 instructions. The host
-invokes `main` on a fresh instance. An exported `_hale_start` may exist
+its upper lanes were also cleared.
+
+On Wasm32 the checker executes up to 256 instructions in the exported
+wrapper. It tracks the origins of both parameters and the command's
+return value through locals and the operand stack. The wrapper must
+invoke a checked constructor tree once, call the command with the
+original arguments in order and return its exit status. The constructor
+reader has a depth budget of 256. The command body has a budget of 2048
+instructions. The host invokes `main(0, 0)` on a fresh instance.
+An exported `_hale_start` may exist
 but has not run. A start section is refused. Replay collects the byte
 ranges that constructors can write across branches and nested calls.
 An overlap with the format string or input literal, including the
