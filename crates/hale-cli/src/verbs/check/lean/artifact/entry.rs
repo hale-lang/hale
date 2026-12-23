@@ -427,7 +427,17 @@ pub(super) fn emit(
     {
         return Ok(None);
     }
-    let limit = if !wasm { NATIVE_LIMIT } else { super::LIMIT };
+    let limit = if !wasm {
+        NATIVE_LIMIT
+    } else if table.rows.iter().any(|row| {
+        matches!(&row.law, ClaimIr::Proof(q) if matches!(q.predicate, Predicate::SessionOnce(_)))
+    }) {
+        // The bus runtime is linked even when a wider reply leaves
+        // just the independent word claims eligible for checking.
+        64 * 1024
+    } else {
+        super::LIMIT
+    };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
@@ -828,6 +838,16 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .unwrap();
         bindings.push(record);
     }
+    // The record reader also consumes the session reader's event
+    // semantics. Include that interpreter only once in a mixed package.
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
     heap::emit(
         &states,
         model,
@@ -838,14 +858,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    session::emit(
-        &sessions,
-        target,
-        &bytes,
-        &mut text,
-        &mut entries,
-        &mut bindings,
-    )?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);

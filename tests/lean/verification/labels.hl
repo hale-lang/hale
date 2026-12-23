@@ -1,0 +1,55 @@
+// Print one detachable label per selected destination, in order.
+// Sealing a batch records the batch number in the footer.
+type Orders { item: Item = Item::End; }
+type Item = enum { End, More(Int, Int, Orders) };
+type Sheet { line: Line = Line::Open; }
+type Line = enum { Open, Batch(Int), Label(Sheet, Int, Int), Tear(Sheet) };
+
+fn route(t: Sheet, x: Int, mask: Int, place: Int) -> Sheet {
+    return if (mask & place) == 0 { t }
+    else { Sheet { line: Line::Label(Sheet { line: Line::Tear(t) }, x, place) } };
+}
+fn region(t: Sheet, x: Int, mask: Int, start: Int) -> Sheet {
+    return route(route(route(t, x, mask, start * 4), x, mask, start * 2), x, mask, start);
+}
+fn label(t: Sheet, x: Int, mask: Int) -> Sheet {
+    return region(region(region(t, x, mask, 64), x, mask, 8), x, mask, 1);
+}
+fn printLabels(xs: Orders, n: Int, sealed: Int) -> Sheet {
+    return match xs.item {
+        Item::End -> if sealed == 0 {
+            Sheet { line: Line::Open }
+        } else {
+            Sheet { line: Line::Batch(n) }
+        },
+        Item::More(x, mask, rest) -> label(printLabels(rest, n, sealed), x, mask),
+    };
+}
+fn finish(xs: Sheet, batch: Int) -> Sheet {
+    return match xs.line {
+        Line::Open -> Sheet { line: Line::Batch(batch) },
+        Line::Batch(x) -> Sheet { line: Line::Batch(x) },
+        Line::Label(t, x, place) -> Sheet { line: Line::Label(finish(t, batch), x, place) },
+        Line::Tear(t) -> Sheet { line: Line::Tear(finish(t, batch)) },
+    };
+}
+fn direct(xs: Orders, n: Int) -> Sheet { return printLabels(xs, n, 1); }
+fn deferred(xs: Orders, n: Int) -> Sheet { return finish(printLabels(xs, n, 0), n); }
+
+group batches = { direct };
+claims { footer: require refines(all batches, deferred); }
+
+fn amount(xs: Sheet) -> Int {
+    return match xs.line {
+        Line::Open -> -1,
+        Line::Batch(x) -> x,
+        Line::Label(t, x, place) -> x + place + amount(t),
+        Line::Tear(t) -> amount(t),
+    };
+}
+fn main() {
+    let jobs = Orders { item: Item::More(2, 257, Orders { item: Item::More(5, 16, Orders { }) }) };
+    std::test::assert(amount(direct(jobs, 8)) == 290, "printed");
+    std::test::assert(amount(deferred(jobs, 8)) == 290, "finished");
+    std::test::assert(amount(direct(Orders { }, -1)) == -1, "no labels");
+}

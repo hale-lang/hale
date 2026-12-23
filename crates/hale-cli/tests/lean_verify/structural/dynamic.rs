@@ -10,6 +10,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     for root in [
         "c_1_capacity",
         "c_1_capacity_buffer",
+        "c_1_capacity_bytes",
         "c_9_capacity",
         "c_9_capacity_buffer",
         "c_1_projection",

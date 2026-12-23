@@ -1,8 +1,11 @@
 //! Only the generated model adapter can receive conditional byte-output
 //! credit. Check the actual proof arguments before any dependency folding.
-use super::{ordinal, theorem, Decl};
+use super::{ordinal, theorem, Command, Decl, Path};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 pub(super) fn validate<'a>(row: &'a Value, capacity: &str, id: u64) -> Result<&'a str, String> {
     if *row
@@ -37,7 +40,14 @@ fn indices<'a>(names: impl Iterator<Item = &'a String>, prefix: &str) -> BTreeSe
         .collect()
 }
 
-pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+pub(super) fn dependencies(
+    m: &Value,
+    declarations: &BTreeMap<String, Decl>,
+    lake: &Path,
+    dir: &Path,
+    out: &Path,
+) -> Result<(), String> {
+    let mut checks = String::new();
     let get = |name: &str| {
         declarations
             .get(name)
@@ -45,20 +55,45 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
             .ok_or_else(|| format!("missing byte output dependency {name}"))
     };
     for bound in m["sequence_bounds"].as_array().into_iter().flatten() {
+        let id = ordinal(bound)?;
+        let parent = theorem(bound, "theorem")?;
+        let capacity = get(parent)?;
+        let ns = format!("HaleIR.Equations{id}");
+        let budget = bound["argument"]
+            .as_u64()
+            .ok_or("missing capacity argument")?;
+        let entries = indices(capacity.type_uses.iter(), &format!("{ns}.entry"));
+        let claim = get(&format!("c_{id}"))?;
+        if entries.is_empty() || entries != indices(claim.type_uses.iter(), &format!("{ns}.entry"))
+        {
+            return Err(format!(
+                "capacity does not cover the projected entries for {parent}"
+            ));
+        }
+        // A name and its digest can be updated together without changing
+        // which argument the kernel actually bounds. Check every conjunct,
+        // including length-only claims without a byte adapter.
+        let functions = entries
+            .iter()
+            .map(|i| format!("(`{ns}.entry{i}, `{ns}.f{i})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            checks,
+            "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkCapacity `{parent} `{ns}.span {budget} [{functions}]"
+        )
+        .unwrap();
+
         let Some(output) = bound.get("byte_output") else {
             continue;
         };
-        let id = ordinal(bound)?;
-        let parent = theorem(bound, "theorem")?;
         let name = theorem(output, "theorem")?;
-        let capacity = get(parent)?;
         let proof = get(name)?;
         let adapter = get(ADAPTER)?;
         let run = slot(adapter, "run")?;
         let size = slot(adapter, "bound")?;
-        let ns = format!("HaleIR.Equations{id}");
         let requests = indices(proof.type_uses.iter(), &format!("{ns}.Request.r"));
-        let entries = indices(capacity.type_uses.iter(), &format!("{ns}.entry"));
         let functions = m["structural_projections"]
             .as_array()
             .into_iter()
@@ -111,6 +146,23 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
         {
             return Err(format!("byte output dependency mismatch for {name}"));
         }
+        let producers = indices(proof.type_uses.iter(), &format!("{ns}.f"));
+        let Some(&reference) = producers
+            .first()
+            .filter(|i| producers.len() == 1 && entries.contains(*i))
+        else {
+            return Err(format!("invalid byte reference for {name}"));
+        };
+        let calls = requests
+            .iter()
+            .map(|i| format!("`{ns}.Request.r{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut observation = |kind: &str, root: &str| {
+            writeln!(checks, "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkOutput `HaleIR.Structural.Output.{kind} `{root} `{ns}.f{reference} `{ns}.source `{ns}.stream {budget} [{calls}]").unwrap();
+        };
+        observation("Provides", name);
         if let Some(fit) = bound.get("word_fit") {
             let root = theorem(fit, "theorem")?;
             let ready = get(root)?;
@@ -140,8 +192,7 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
                 || !ready.type_uses.contains(&format!("{ns}.source"))
                 || !ready.type_uses.contains(&format!("{ns}.stream"))
                 || indices(ready.type_uses.iter(), &format!("{ns}.Request.r")) != requests
-                || references.len() != 1
-                || references != indices(proof.type_uses.iter(), &format!("{ns}.f"))
+                || references != producers
                 || !ready
                     .proof_uses
                     .contains("HaleIR.Structural.Output.Ready.mk")
@@ -150,7 +201,26 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
             {
                 return Err(format!("byte range dependency mismatch for {root}"));
             }
+
+            observation("Ready", root);
         }
+    }
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("CheckByteRanges.lean");
+    const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckByteRanges.lean");
+    std::fs::write(&helper, format!("{CHECK}\n{checks}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(
+            "could not confirm capacity or byte range against the imported declarations".into(),
+        );
     }
     Ok(())
 }

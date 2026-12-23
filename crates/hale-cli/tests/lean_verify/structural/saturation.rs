@@ -14,7 +14,8 @@ fn manifest(dir: &std::path::Path) -> Value {
 #[test]
 fn keep_identical_calls_while_rewriting_two_other_arguments() {
     let dir = scratch("keep-prefix");
-    let source = fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
     fs::write(dir.join("main.hl"), &source).unwrap();
     let (status, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(status, 1, "{out} {err}");
@@ -56,19 +57,39 @@ fn keep_decoder_proofs_independent_of_the_other_implementation_and_specification
             &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
             &dir,
         );
-        let ok = expected.as_array().unwrap().len() == 8;
+        let ok = expected.as_array().unwrap().len() == 10;
         assert_eq!(status, if ok { 0 } else { 1 }, "{out} {err}");
         let report = manifest(&dir);
         assert_eq!(report["term_proofs"], expected);
         report
     };
-    let all = json!([0, 1, 2, 3, 4, 5, 6, 7]);
+    let all = json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     project(&source, &envelope, all.clone());
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-    for ordinal in [0, 1] {
+    for ordinal in [0, 1, 7] {
+        assert!(proof.contains(&format!("theorem c_{ordinal}_capacity_bytes :")));
         assert!(proof.contains(&format!("theorem c_{ordinal}_capacity :")));
         assert!(proof.contains(&format!("theorem c_{ordinal}_projection :")));
     }
+    // The next block may consume the unread suffix of a dynamic
+    // block. A non-bit in this position invalidates the mixed byte
+    // argument while leaving every comparison and bound intact.
+    let dynamic = fs::read_to_string(lib.join("dynamic.hl")).unwrap();
+    let poisoned = dynamic.replace(
+        "Action::Boundary(t)",
+        "Action::Boundary(Tape { node: Bit::Next(2, t) })",
+    );
+    assert_ne!(dynamic, poisoned);
+    fs::write(local.join("dynamic.hl"), poisoned).unwrap();
+    let result = project(&source, &envelope, all.clone());
+    let rows = result["sequence_bounds"].as_array().unwrap();
+    assert_eq!(rows.len(), 6);
+    for row in rows {
+        assert_eq!(row["byte_output"]["conditional"], true);
+        assert!(row.get("word_fit").is_none());
+    }
+    fs::write(local.join("dynamic.hl"), dynamic).unwrap();
+
     let (head, body) = source.split_once("claims {\n").unwrap();
     let (rows, tail) = body.split_once("}\n").unwrap();
     let reversed = rows.lines().rev().collect::<Vec<_>>().join("\n");
@@ -78,16 +99,20 @@ fn keep_decoder_proofs_independent_of_the_other_implementation_and_specification
         all,
     );
     for (from, to, retained) in [
-        ("(x & 143) == 8", "(x & 127) == 8", json!([3, 4, 5, 6, 7])),
+        (
+            "(x & 143) == 8",
+            "(x & 127) == 8",
+            json!([3, 4, 5, 6, 7, 8, 9]),
+        ),
         (
             "readBytes(prefix(xs, 0, 0), n)",
             "readBytes(prefix(xs, 0, 0), n + 1)",
-            json!([0, 2, 3, 4, 5, 6]),
+            json!([0, 2, 3, 4, 5, 6, 8, 9]),
         ),
         (
             "allBytes(prefix(xs, 0, 0)), n",
             "allBytes(prefix(xs, 0, 0)), n + 1",
-            json!([1, 2, 3, 4, 5, 6]),
+            json!([1, 2, 3, 4, 5, 6, 8, 9]),
         ),
     ] {
         let altered = envelope.replacen(from, to, 1);
@@ -102,13 +127,100 @@ fn keep_decoder_proofs_independent_of_the_other_implementation_and_specification
     ] {
         let changed = source.replace(from, to);
         assert_ne!(changed, source);
-        let report = project(&changed, &envelope, json!([2, 4, 5, 6, 7]));
+        let report = project(&changed, &envelope, json!([2, 4, 5, 6, 7, 8, 9]));
         if from == "ResultCode::Dictionary" {
             assert!(report["not_emitted"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|r| r["ordinal"] == 3 && r["verdict"] == "violated"));
+        }
+    }
+    // Both readers and the frame specification share the same
+    // primitive. A bug there can leave all eight comparisons intact.
+    let shared = fs::read_to_string(lib.join("shared.hl")).unwrap();
+    for (from, to, indexed, witness) in [
+        ("d == 1 { b & 255 }", "d == 2 { b & 255 }", false, true),
+        ("((d - 1) & 32767)", "((d - 1) & 32766)", true, false),
+        ("((d - 1) & 32767)", "((d - 1) & 65535)", true, false),
+        (
+            "at(h, d) } else { 256 }",
+            "at(h, d - 1) } else { 256 }",
+            true,
+            true,
+        ),
+    ] {
+        let changed = shared.replacen(from, to, 1);
+        assert_ne!(changed, shared);
+        fs::write(local.join("shared.hl"), changed).unwrap();
+        let end = if indexed { 9 } else { 8 };
+        let report = project(&source, &envelope, json!((0..end).collect::<Vec<_>>()));
+        for row in report["not_emitted"].as_array().unwrap() {
+            assert_eq!(
+                row["verdict"],
+                if witness { "violated" } else { "uncertified" }
+            );
+        }
+    }
+    fs::write(local.join("shared.hl"), shared).unwrap();
+    for (from, to, end) in [
+        ("distance > 32768", "distance > 32767", 9),
+        ("distance < 1", "distance < 0", 9),
+        ("offset == 0", "offset == 1", 8),
+        ("    indexing: require refines(all slots, lookup);", "", 8),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        project(&changed, &envelope, json!((0..end).collect::<Vec<_>>()));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_offsets_keep_distinct_inputs_and_require_both_endpoints() {
+    let dir = scratch("price-band");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/price_band.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 1, "{out} {err}");
+    assert!(manifest(&dir).get("term_proofs").is_none());
+    let proof = check(&dir, &source);
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1]));
+    if let Some(lake) = lake() {
+        // A wrong endpoint in a replay rule must fail even with the
+        // original implementation, reference and claim intact.
+        let wrong = proof.replacen("31#64 71#64 5", "31#64 72#64 5", 1);
+        assert_ne!(wrong, proof);
+        fs::write(dir.join("Changed.lean"), wrong).unwrap();
+        let rejected = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Changed.lean"])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        let diagnostics = String::from_utf8_lossy(&rejected.stdout);
+        assert!(diagnostics.contains("decide"), "{diagnostics}");
+    }
+    for (from, to, inner) in [
+        ("cost > 71", "cost > 72", false),
+        ("cost - waiver", "cost + waiver", false),
+        ("count > 9", "count > 8", true),
+        ("selected(items, waiver)", "selected(items, count)", true),
+        ("count - 2", "count - 9223372036854775805", true),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        fs::write(dir.join("main.hl"), changed).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let report = manifest(&dir);
+        if inner {
+            assert_eq!(report["term_proofs"], json!([1]));
+        } else {
+            assert!(report.get("term_proofs").is_none());
         }
     }
     fs::remove_dir_all(dir).unwrap();

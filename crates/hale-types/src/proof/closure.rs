@@ -248,6 +248,15 @@ fn prune(
     (pruned_lemmas, pruned_facts)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchExhaustion {
+    Work,
+    Rounds,
+    Depth,
+    Subgoals,
+    TermSize,
+}
+
 /// Bounded forward saturation combined with opt-in backward goal decomposition
 /// and intermediate lemma synthesis. Synthesized candidates stay disjoint from
 /// `table`, never enter round 0, and enter the published frontier only after
@@ -264,12 +273,30 @@ pub fn search(
     search_observed(table, limits, &mut peak, check)
 }
 
+pub(crate) fn search_with_reason(
+    table: &Table,
+    limits: SearchLimits,
+    check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
+) -> Result<(SearchOutcome, Option<SearchExhaustion>), String> {
+    let mut peak = 0;
+    search_detailed(table, limits, &mut peak, check)
+}
+
 fn search_observed(
     table: &Table,
     limits: SearchLimits,
     peak_pending: &mut usize,
-    mut check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
+    check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
 ) -> Result<SearchOutcome, String> {
+    search_detailed(table, limits, peak_pending, check).map(|(out, _)| out)
+}
+
+fn search_detailed(
+    table: &Table,
+    limits: SearchLimits,
+    peak_pending: &mut usize,
+    mut check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
+) -> Result<(SearchOutcome, Option<SearchExhaustion>), String> {
     let domain = validate::table_domain(table)?;
     let mut out = SearchOutcome::default();
     let mut meter = Meter(limits.work);
@@ -280,9 +307,11 @@ fn search_observed(
     let mut known_statements: BTreeSet<Statement> = table.values().cloned().collect();
     let mut open_goals = BTreeSet::new();
     let mut open_subgoals = BTreeSet::new();
+    let mut immediate_reason = None;
     for (id, s) in table {
         if meter.visit().is_err() {
             out.exhausted = true;
+            immediate_reason = Some(SearchExhaustion::Work);
             break;
         }
         if check(id, s, &published_lemmas, None) {
@@ -302,11 +331,14 @@ fn search_observed(
     let mut expanded_at: BTreeMap<String, usize> = BTreeMap::new();
     let mut round = 0usize;
     let mut next_lemma = 0usize;
-    let mut hit_expansion_limit = false;
+    let mut hit_depth = false;
+    let mut hit_subgoals = false;
+    let mut hit_term_size = false;
     while !out.exhausted && !open_goals.is_empty() {
         if !active.is_empty() {
             if round == limits.rounds {
                 out.exhausted = true;
+                immediate_reason = Some(SearchExhaustion::Rounds);
                 break;
             }
             let next_round = round + 1;
@@ -338,6 +370,7 @@ fn search_observed(
                     Ok(None) => (),
                     Err(Limit) => {
                         out.exhausted = true;
+                        immediate_reason = Some(SearchExhaustion::Work);
                         break;
                     }
                 }
@@ -390,6 +423,7 @@ fn search_observed(
         // goals remaining. Expand open goals/subgoals backward one layer.
         if round == limits.rounds {
             out.exhausted = true;
+            immediate_reason = Some(SearchExhaustion::Rounds);
             break;
         }
         let to_expand: Vec<String> = open_goals
@@ -432,15 +466,21 @@ fn search_observed(
                 });
                 match probe {
                     Ok(term_limited) => {
-                        if blocked || term_limited {
-                            hit_expansion_limit = true;
+                        if blocked {
+                            if depth >= limits.depth {
+                                hit_depth = true;
+                            } else {
+                                hit_subgoals = true;
+                                capacity_full = true;
+                            }
                         }
-                        if blocked && remaining == 0 {
-                            capacity_full = true;
+                        if term_limited {
+                            hit_term_size = true;
                         }
                     }
                     Err(Limit) => {
                         out.exhausted = true;
+                        immediate_reason = Some(SearchExhaustion::Work);
                         break;
                     }
                 }
@@ -456,11 +496,11 @@ fn search_observed(
                     return Ok(true);
                 }
                 if validate::lemma_statement(&domain, &sub).is_err() {
-                    hit_expansion_limit = true;
+                    hit_term_size = true;
                     return Ok(true);
                 }
                 if pending.len() >= remaining {
-                    hit_expansion_limit = true;
+                    hit_subgoals = true;
                     capacity_full = true;
                     return Ok(false);
                 }
@@ -471,11 +511,12 @@ fn search_observed(
             match expanded {
                 Ok(term_limited) => {
                     if term_limited {
-                        hit_expansion_limit = true;
+                        hit_term_size = true;
                     }
                 }
                 Err(Limit) => {
                     out.exhausted = true;
+                    immediate_reason = Some(SearchExhaustion::Work);
                     break;
                 }
             }
@@ -502,14 +543,29 @@ fn search_observed(
             break;
         }
     }
-    if !open_goals.is_empty() && hit_expansion_limit {
+    if !open_goals.is_empty() && (hit_depth || hit_subgoals || hit_term_size) {
         out.exhausted = true;
     }
+    let reason = if !out.exhausted {
+        None
+    } else {
+        immediate_reason.or({
+            if hit_subgoals {
+                Some(SearchExhaustion::Subgoals)
+            } else if hit_depth {
+                Some(SearchExhaustion::Depth)
+            } else if hit_term_size {
+                Some(SearchExhaustion::TermSize)
+            } else {
+                None
+            }
+        })
+    };
     let (pruned_lemmas, pruned_facts) = prune(table, &published_lemmas, &out.facts);
     out.lemmas = pruned_lemmas;
     out.facts = pruned_facts;
     out.work = limits.work - meter.0;
-    Ok(out)
+    Ok((out, reason))
 }
 
 /// Replay a search outcome with synthesized intermediate lemmas without

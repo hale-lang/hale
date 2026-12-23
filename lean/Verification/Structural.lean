@@ -79,6 +79,22 @@ def Certified (x y : A) (ok : BitVec 64) : Prop := ok = 1#64 → x = y
 
 namespace Certified
 
+theorem proven {x y : BitVec 64} (h : x = y) : Certified x y 1#64 := fun _ => h
+
+theorem join {x y z : BitVec 64} (apart : x &&& y = 0#64) (merge : x ||| y = z) :
+    x + y = z := (BitVec.add_eq_or_of_and_eq_zero x y apart).trans merge
+
+theorem complement {x y z : BitVec 64} (sub : x &&& z = x) (flip : x ^^^ z = y) :
+    x + y = z := by
+  rw [← flip]
+  apply join
+  all_goals
+    apply BitVec.eq_of_getLsbD_eq
+    intro i _
+    have h := congrArg (fun (v : BitVec 64) => v.getLsbD i) sub
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_xor, BitVec.getLsbD_zero] at *
+    cases hx : x.getLsbD i <;> cases hz : z.getLsbD i <;> simp_all
+
 theorem same (x : A) : Certified x x 1#64 := fun _ => rfl
 
 theorem skip (x y : A) : Certified x y 0#64 := by
@@ -113,6 +129,18 @@ theorem shared {p : Prop} [Decidable p] {x y z w : A} {a b : BitVec 64}
   intro h
   split at h
   · rw [t ‹a = 1#64›, f h]
+  · contradiction
+
+theorem aligned {p q : Prop} [Decidable p] [Decidable q] {x y z w : A} {a b : BitVec 64}
+    (agree : p ↔ q) (t : Certified x z a) (f : Certified y w b) :
+    Certified (if p then x else y) (if q then z else w)
+      (if a = 1#64 then b else 0#64) := by
+  intro valid
+  split at valid
+  · rw [t ‹a = 1#64›, f valid]
+    by_cases h : p
+    · simp [h, agree.mp h]
+    · simp [h, mt agree.mpr h]
   · contradiction
 
 theorem app {B : Type} {f g : A → B} {x y : A} {a b : BitVec 64}
@@ -249,4 +277,35 @@ theorem consume {B : Type} (push : A → A) (read : A → BitVec 64 → B)
 
 end Builds
 
+/-- An exact bit expression and an upper bound on its set of positions. -/
+def Packed (x y m : BitVec 64) : Prop := x = y ∧ y &&& m = y
+
+namespace Packed
+variable {x y m a b n : BitVec 64}
+
+theorem low (x m : BitVec 64) : Packed (x &&& m) (x &&& m) m :=
+  ⟨rfl, by rw [BitVec.and_assoc, BitVec.and_self]⟩
+
+theorem scale (k : Nat) (p : Packed x y m) :
+    Packed (x * BitVec.twoPow 64 k) (y <<< k) (m <<< k) := by
+  exact ⟨by rw [p.1, BitVec.mul_twoPow_eq_shiftLeft],
+    by rw [← BitVec.shiftLeft_and_distrib, p.2]⟩
+
+theorem sum (p : Packed x y m) (q : Packed a b n) (h : m &&& n = 0#64) :
+    Packed (x + a) (y ||| b) (m ||| n) := by
+  have apart : y &&& b = 0#64 := by
+    calc
+      _ = (y &&& m) &&& (n &&& b) := by rw [BitVec.and_comm n, p.2, q.2]
+      _ = _ := by rw [BitVec.and_assoc, ← BitVec.and_assoc m, h]; simp
+  refine ⟨by rw [p.1, q.1, BitVec.add_eq_or_of_and_eq_zero y b apart], ?_⟩
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  have u := congrArg (fun (v : BitVec 64) => v.getLsbD i) p.2
+  have v := congrArg (fun (v : BitVec 64) => v.getLsbD i) q.2
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at *
+  cases hy : y.getLsbD i <;> cases hb : b.getLsbD i <;> simp_all
+
+theorem value (p : Packed x y m) : x = y := p.1
+
+end Packed
 end HaleIR.Structural

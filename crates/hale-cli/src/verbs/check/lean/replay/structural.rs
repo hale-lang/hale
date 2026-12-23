@@ -11,6 +11,10 @@ mod modular;
 mod measure;
 mod output;
 mod staged;
+mod transport;
+mod supply;
+
+const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
 
 fn sort(s: Sort) -> String {
     match s {
@@ -221,6 +225,13 @@ fn prefixes(
     guards: &str,
 ) {
     let mut arms = String::new();
+    // Short endings and the last arbitrary tail use the same reduction
+    // of closed phase tests. Otherwise a reader may unfold both arms.
+    let config = if cases.iter().any(|case| case.guard.is_some()) {
+        " (config := { decide := true })"
+    } else {
+        ""
+    };
     for (k, case) in cases.iter().enumerate() {
         let id = format!("prefix_{i}_{k}");
         let route = routes(out, &id, &case.laws, guards);
@@ -237,11 +248,23 @@ fn prefixes(
             write!(args, " (induction_{i} x{j})").unwrap();
             prepare = format!("\n  try simp only [{defs}] at ih");
         }
+        let finish = if let Some(law) = &case.guard {
+            let step = format!("guarded_{id}");
+            guarded::emit(out, &step, law);
+            let xs = law
+                .slots
+                .iter()
+                .map(|(j, _)| format!(" x{j}"))
+                .collect::<String>();
+            format!("simp{config} only [{defs}, *] <;> exact {step}{xs}")
+        } else {
+            format!("simp{config} only [{defs}, *] <;> try rfl{route}")
+        };
         let pat = term(&case.input);
         writeln!(
             out,
             "theorem {id}{binders} : f{i} {pat} = f{reference} {pat} := by{prepare}
-  simp only [{defs}, *] <;> try rfl{route}"
+  {finish}"
         )
         .unwrap();
         writeln!(arms, "  | {pat} => exact {id}{args}").unwrap();
@@ -255,6 +278,17 @@ fn prefixes(
     .unwrap();
 }
 
+// Split after generalizing the parameters, so no decision about this
+// invocation can restrict an induction hypothesis on the tail.
+fn split_test(slot: usize, value: i64) -> String {
+    // A guard can put the literal first. In the unequal case, give
+    // simp the reversed disequality as well as the original one.
+    format!(
+        " <;> (by_cases h : x{slot} = {}) <;> (try have hs := Ne.symm h)",
+        literal(value)
+    )
+}
+
 fn induction(
     out: &mut String,
     i: &str,
@@ -264,6 +298,7 @@ fn induction(
     defs: &str,
     guards: &str,
 ) -> String {
+    let mut direct = String::new();
     let mut branches_checked = String::new();
     for (k, law) in lemma.guarded.iter().enumerate() {
         let name = format!("guarded_{i}_{k}");
@@ -271,8 +306,24 @@ fn induction(
         // Match the entire residual equation, before rewriting any of
         // its subexpressions. An induction may have several cases.
         let args = " _".repeat(law.slots.len());
+        write!(direct, "\n  all_goals try with_reducible exact {name}{args}").unwrap();
         write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
     }
+    // A failed reflexivity test or case match can unfold a recursive
+    // continuation. Try all the checked equations at low transparency
+    // first. Keep the ordinary conversions for remaining goals.
+    let close = if direct.is_empty() {
+        " <;> try rfl"
+    } else {
+        "\n  all_goals try rfl"
+    };
+    // The first simplification pass can leave exactly the bit
+    // obligation for a checked route, with nothing left to simplify.
+    let progress = if lemma.bits.is_empty() && lemma.guarded.is_empty() {
+        ""
+    } else {
+        ", failIfUnchanged := false"
+    };
     let route = routes(out, i, &lemma.bits, guards);
     let vars = lemma
         .params
@@ -302,7 +353,7 @@ fn induction(
     writeln!(
         out,
         "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general}{stage} <;> simp (config := {{ decide := true }}) only [{defs}, *] <;> try rfl{branches_checked}{route}"
+  induction x0{general}{stage} <;> simp (config := {{ decide := true{progress} }}) only [{defs}, *]{direct}{close}{branches_checked}{route}"
     )
     .unwrap();
     args
@@ -338,10 +389,22 @@ impl Replay<'_> {
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Supply(plan) => supply::emit(out, self, i, plan),
+            Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
+            Derivation::Guard(law) => {
+                let name = format!("guarded_entry_{i}");
+                guarded::emit(out, &name, law);
+                // Discovery reserved slot zero for the constructor subject.
+                // This equation still quantifies over the whole subject.
+                let args = law.slots.iter()
+                    .map(|(n, _)| format!(" x{}", n - 1))
+                    .collect::<String>();
+                format!("simpa only [{defs}{extra}] using {name}{args}")
+            }
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }
-            Derivation::Rewrite(steps) | Derivation::Closure { steps, .. } => {
+            Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
@@ -385,6 +448,17 @@ end {ns}"
                         "(congrArg (fun x{arity} : {ty} => {context}) {equality})"
                     ));
                 }
+                if matches!(derivation, Derivation::Rewrite { through_cases: true, .. }) {
+                    // Leave each gap as an explicit equality. Replay must
+                    // close every one, including the two public endpoints.
+                    let chain = terms.iter().rev().fold("?_".to_string(), |rest, eq| {
+                        format!("(Eq.trans ?_ (Eq.trans {eq} {rest}))")
+                    });
+                    return format!(
+                        "refine {chain}
+  all_goals first | rfl | simp (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}{extra}] <;> rfl"
+                    );
+                }
                 let proof = terms
                     .into_iter()
                     .reduce(|l, r| format!("(Eq.trans {l} {r})"))
@@ -392,6 +466,14 @@ end {ns}"
                 format!("exact {proof}")
             }
 
+            Derivation::FoldPrefixes { family: sub, helper, split, cases } => {
+                let name = format!("aux_{i}");
+                let test = split.map(|(slot, value)| split_test(slot, value));
+                induction(out, &name, *sub, helper, test.as_deref().unwrap_or(""), defs, guards);
+                let rules = format!("{defs}, induction_{name}");
+                prefixes(out, i, reference, family, cases, &rules, guards);
+                format!("exact induction_{i} x0")
+            }
             Derivation::Prefixes(cases) => {
                 prefixes(out, i, reference, family, cases, &defs, guards);
                 format!("exact induction_{i} x0")
@@ -404,6 +486,11 @@ end {ns}"
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
+            Derivation::Split { lemma, slot, value } => {
+                let test = split_test(*slot, *value);
+                let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");
@@ -458,29 +545,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
     writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
-    let mut sorts = BTreeSet::new();
-    for &i in &p.order {
-        let f = &p.program.functions[i];
-        for t in f.inputs.iter().chain([&f.result]) {
-            if let Sort::Data(k) = t {
-                sorts.insert(*k);
-            }
-        }
-    }
-    // Embedded types may occur only inside a constructor. The
-    // projection numbers them before the types that use them.
-    for k in (0..p.program.families.len()).rev() {
-        if sorts.contains(&k) {
-            for (_, fields) in &p.program.families[k].variants {
-                for sort in fields {
-                    if let Sort::Data(j) = sort {
-                        sorts.insert(*j);
-                    }
-                }
-            }
-        }
-    }
-    for k in sorts {
+    for k in hale_types::proof::structural::families(p.program, &p.order) {
         writeln!(out, "inductive D{k} where").unwrap();
         for (j, (_, fields)) in p.program.families[k].variants.iter().enumerate() {
             let args = fields
@@ -674,7 +739,7 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
     )
     .unwrap();
     let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, ite_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
-    let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
+    let defs = format!("{defs}, {ARITHMETIC}, {guards}{branches}");
     for (_, i, derivation) in &p.entries {
         let target = run(*i);
         let extra = if arity > 1 {
@@ -712,8 +777,8 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         .entries
         .iter()
         .rev()
-        .fold("trivial".to_string(), |rest, (_, i, _)| {
-            format!("And.intro {ns}.returns_{i} ({rest})")
+        .fold("HaleIR.MembersAgree.nil".to_string(), |rest, (_, i, _)| {
+            format!("HaleIR.MembersAgree.cons {ns}.returns_{i} ({rest})")
         });
     let goal = format!(
         "(@HaleIR.ReturnsLike {domain} {result} model {} ⟨{}, {ns}.{spec_run}⟩ [{entries}])",

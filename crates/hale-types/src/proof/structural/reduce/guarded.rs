@@ -3,11 +3,52 @@
 //! guard of a branch the universal indicator proof rules out.
 use super::*;
 
+/// A wrapper can inspect a short header and forward an opaque suffix.
+/// Splitting the suffix first may unfold an unrelated recursive reader.
+/// Reserve slot zero as in an induction case, but never introduce an IH.
+pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let inputs = &ir.functions[target].inputs;
+    let params = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| (t, Slot(i + 1)))
+        .collect::<Vec<_>>();
+    let mut fuel = NORMALIZATION;
+    let mut endpoint = |f| {
+        let call = Apply(f, (1..=inputs.len()).map(Slot).collect());
+        reduce_with(Reduction::Conversion, ir, call, None, DEPTH, &mut fuel).ok()
+    };
+    let left = endpoint(target)?;
+    let right = endpoint(spec)?;
+    if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
+        return None;
+    }
+    if let Some(proof) = compare_results(&left, &right, &params, &[], &mut fuel, true) {
+        return Some(Derivation::Guard(Box::new(proof)));
+    }
+    for mask in masked::windows(&left, &right, &mut fuel)? {
+        let mut laws = vec![];
+        let mut adapt = |v| masked::project_fields(v, &mask, &mut laws, &mut fuel, true);
+        let Some((a, b)) = adapt(&left).zip(adapt(&right)) else {
+            continue;
+        };
+        if laws.is_empty() {
+            continue;
+        }
+        if let Some(mut proof) = compare_results(&a, &b, &params, &[], &mut fuel, true) {
+            proof.recovery = Some(Recovery::Mask(left, right, laws));
+            return Some(Derivation::Guard(Box::new(proof)));
+        }
+    }
+    None
+}
+
 fn compare(
     x: &Value,
     y: &Value,
     names: &mut Vec<usize>,
     paired: bool,
+    extended: bool,
     fuel: &mut usize,
 ) -> Option<(Term, Comparison)> {
     use Comparison as C;
@@ -24,7 +65,7 @@ fn compare(
         let mut ok = one();
         let mut proof = C::Same;
         for (x, y) in a.iter().zip(b) {
-            let (this, step) = compare(x, y, names, paired, fuel)?;
+            let (this, step) = compare(x, y, names, paired, extended, fuel)?;
             if matches!(&step, C::Impossible) {
                 return Some((zero(), C::Impossible));
             }
@@ -46,18 +87,38 @@ fn compare(
     }
     // Keep the original test in both executable equations. We need no
     // truth table for that test if both possible branches agree for
-    // every input. Different tests require the ordinary path analysis.
+    // every input. The extended pass can first prove two remainder
+    // operands equal. Otherwise use ordinary path analysis.
     if let (Branch(op, args, a, b), Branch(other, tests, c, d)) = (x, y) {
-        if paired && op == other && args == tests {
-            let (yes, t) = compare(a, c, names, paired, fuel)?;
-            let (no, f) = compare(b, d, names, paired, fuel)?;
+        let aligned = if paired && extended && op == other && args != tests {
+            (0..2).find_map(|i| {
+                if args[1 - i] != tests[1 - i] {
+                    return None;
+                }
+                modular::guard(&args[i], &tests[i], fuel)
+            })
+        } else {
+            None
+        };
+        let balanced = if paired && extended && op == other && args != tests && aligned.is_none() {
+            balance::guard(*op, args, tests, names, fuel)
+        } else {
+            None
+        };
+        if paired && op == other && (args == tests || aligned.is_some() || balanced.is_some()) {
+            let (yes, t) = compare(a, c, names, paired, extended, fuel)?;
+            let (no, f) = compare(b, d, names, paired, extended, fuel)?;
             return Some((
                 Term::If(
                     Condition::Compare(Compare::Eq, yes, one()).into(),
                     no.into(),
                     zero().into(),
                 ),
-                C::Shared(t.into(), f.into()),
+                match (aligned, balanced) {
+                    (Some(law), _) => C::Aligned(Box::new(law), t.into(), f.into()),
+                    (_, Some(steps)) => C::Balanced(steps, t.into(), f.into()),
+                    _ => C::Shared(t.into(), f.into()),
+                },
             ));
         }
     }
@@ -68,9 +129,9 @@ fn compare(
         spend(fuel, size(&test[0]) + size(&test[1])).ok()?;
         let mut child = |v| {
             if left {
-                compare(v, other, names, paired, fuel)
+                compare(v, other, names, paired, extended, fuel)
             } else {
-                compare(other, v, names, paired, fuel)
+                compare(other, v, names, paired, extended, fuel)
             }
         };
         let (a, t) = child(yes)?;
@@ -92,6 +153,9 @@ fn compare(
     }
     spend(fuel, size(x) + size(y)).ok()?;
     if let (Some(a), Some(b)) = (word(x, names), word(y, names)) {
+        if paired && extended && crate::proof::bits::agrees(&a, &b) {
+            return Some((one(), C::Routed(Box::new((a, b)))));
+        }
         return Some((
             Term::If(
                 Condition::Compare(Compare::Eq, a, b).into(),
@@ -135,14 +199,35 @@ pub(super) fn guarded(
     params: &[(Sort, Value)],
     fields: &[Sort],
     fuel: &mut usize,
+    extended: bool,
 ) -> Option<Guarded> {
-    if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
+    let conditional = matches!((&left, &right), (Branch(..), _) | (_, Branch(..)));
+    if !conditional && !extended {
         return None;
     }
-    if let Some(evidence) = compare_results(&left, &right, params, fields, fuel) {
+    if let Some(evidence) = compare_results(&left, &right, params, fields, fuel, extended) {
         return Some(evidence);
     }
 
+    if extended {
+        let mut steps = vec![];
+        let mut room = (*fuel).min(crate::proof::diagnostic::NODES);
+        if let Some((x, y)) = pack::project(&left, &mut steps, &mut room)
+            .zip(pack::project(&right, &mut steps, &mut room))
+        {
+            if !steps.is_empty() {
+                if let Some(mut evidence) = compare_results(&x, &y, params, fields, fuel, true) {
+                    evidence.recovery = Some(Recovery::Fields(left, right, steps));
+                    return Some(evidence);
+                }
+            }
+        }
+    }
+    // Packed sums may occur directly in a constructor payload.
+    // Only try factoring arbitrary masks at a conditional root.
+    if !conditional {
+        return None;
+    }
     // Reuse a small mask already present in the program. Charge each
     // insertion to the induction budget and require a word equality
     // recovering the original operand at every adjusted occurrence.
@@ -186,8 +271,8 @@ pub(super) fn guarded(
         if proofs.is_empty() {
             continue;
         }
-        if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel) {
-            evidence.unmasked = Some((left, right, proofs));
+        if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel, extended) {
+            evidence.recovery = Some(Recovery::Mask(left, right, proofs));
             return Some(evidence);
         }
     }
@@ -200,6 +285,7 @@ fn compare_results(
     params: &[(Sort, Value)],
     fields: &[Sort],
     fuel: &mut usize,
+    extended: bool,
 ) -> Option<Guarded> {
     let sort = |i: usize| {
         let pos = i.checked_sub(1)?;
@@ -211,10 +297,10 @@ fn compare_results(
     };
     // Try the original rule first. A standalone branch may be invalid
     // when its enclosing condition excludes all the bad inputs.
-    let (indicator, structure, names) = [false, true].into_iter().find_map(|paired| {
+    let (indicator, structure, names, offsets) = [false, true].into_iter().find_map(|paired| {
         let mut names = vec![];
         let mut room = crate::proof::diagnostic::NODES.min(*fuel);
-        let (indicator, structure) = compare(left, right, &mut names, paired, &mut room)?;
+        let (indicator, structure) = compare(left, right, &mut names, paired, extended, &mut room)?;
         let nodes = indicator.nodes();
         if nodes > crate::proof::diagnostic::NODES
             || names.iter().any(|&i| sort(i) != Some(Sort::Word))
@@ -226,9 +312,16 @@ fn compare_results(
         // without a finite mask. Reuse the word checker on the complete
         // indicator, with no assumptions outside this equation.
         let goal = Condition::Compare(Compare::Eq, indicator.clone(), Term::Lit(1));
-        (crate::proof::bits::certifies(&indicator, &Term::Lit(1))
-            || crate::proof::decide::follows(&goal, &[], names.len()))
-            .then_some((indicator, structure, names))
+        let used = if crate::proof::bits::certifies(&indicator, &Term::Lit(1))
+            || crate::proof::decide::follows(&goal, &[], names.len())
+        {
+            vec![]
+        } else if extended {
+            offset::prove(&indicator, names.len(), fuel)?
+        } else {
+            return None;
+        };
+        Some((indicator, structure, names, used))
     })?;
     let mut used = BTreeSet::new();
     collect(left, &mut used);
@@ -241,7 +334,8 @@ fn compare_results(
         slots,
         left: left.clone(),
         right: right.clone(),
-        unmasked: None,
+        recovery: None,
+        offsets,
         names,
         indicator,
         structure,

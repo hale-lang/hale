@@ -5,7 +5,9 @@ pub use observation::Observation;
 mod project;
 pub(super) use project::project;
 
+mod failure;
 mod reduce;
+pub use reduce::supply;
 pub use reduce::modular::{Modular, ModularCase};
 mod closure;
 use super::{Evidence, Refusal};
@@ -36,8 +38,40 @@ pub struct Guarded {
     pub names: Vec<usize>,
     pub indicator: Term,
     pub structure: Comparison,
-    /// Original terms and the checked equations removing a shared mask.
-    pub unmasked: Option<(Value, Value, Vec<BitLaw>)>,
+    /// Word tests discharged by the opt-in offset comparison.
+    pub offsets: Vec<Offset>,
+    /// Original terms and the checked field or mask projection.
+    pub recovery: Option<Recovery>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Packing {
+    pub sum: Term,
+    pub bits: BitLaw,
+}
+
+#[derive(Debug)]
+pub enum Recovery {
+    Mask(Value, Value, Vec<BitLaw>),
+    Fields(Value, Value, Vec<Packing>),
+}
+
+/// An equation instantiated at a test in the original indicator.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum Offset {
+    /// Subtraction is zero exactly when the original operands are equal.
+    Zero,
+    /// A contiguous low mask on the difference from a literal base.
+    Window {
+        /// Input ordinal within the indicator.
+        slot: usize,
+        /// First included word.
+        lo: i64,
+        /// Low bits retained.
+        mask: i64,
+        /// Last included word.
+        hi: i64,
+    },
 }
 
 #[derive(Debug)]
@@ -49,7 +83,43 @@ pub enum Comparison {
     Right(Box<Self>, Box<Self>),
     /// Both results inspect the same resolved condition. Check both arms.
     Shared(Box<Self>, Box<Self>),
+    /// A changed operand of the same comparison. Replay checks its
+    /// signed remainder equality and both outcomes of the test.
+    Aligned(Box<ResidueLaw>, Box<Self>, Box<Self>),
+    /// Recheck bit identities and cancel the sums in the original tests.
+    Balanced(Vec<WordFact>, Box<Self>, Box<Self>),
+    /// Result payloads that agree at all 64 bit positions.
+    Routed(Box<(Term, Term)>),
     Apply(Box<Self>, Box<Self>),
+}
+
+/// Unconditional equations over the compacted word inputs of a Guarded law.
+#[derive(Debug)]
+pub enum WordFact {
+    Equal(Term, Term),
+    /// Disjoint bits and their union.
+    Join(Term, Term, Term),
+    /// A submask and its complement within the third operand.
+    Complement(Term, Term, Term),
+}
+
+#[derive(Debug)]
+pub struct ResidueLaw {
+    pub left: Value,
+    pub right: Value,
+    pub modulus: i64,
+}
+
+impl Comparison {
+    fn uses_alignment(&self) -> bool {
+        match self {
+            Self::Aligned(..) | Self::Balanced(..) => true,
+            Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
+                a.uses_alignment() || b.uses_alignment()
+            }
+            Self::Same | Self::Impossible | Self::Words | Self::Routed(..) => false,
+        }
+    }
 }
 
 /// The arguments abstracted by the proof and their original specializations.
@@ -74,19 +144,46 @@ pub struct Rewrite {
     pub proof: Derivation,
 }
 
+/// A consumer commutes with each builder at the indicated argument.
+#[derive(Debug)]
+pub struct Transport {
+    pub producer: usize,
+    pub consumer: usize,
+    pub helpers: Vec<(usize, usize)>,
+    pub lemma: Lemma,
+}
+
 /// A structural proof and every auxiliary induction on which it depends.
 #[derive(Debug)]
 pub enum Derivation {
     Modular(Modular),
+    /// Compare the public equations before exposing the constructors of
+    /// an arbitrary argument. No induction hypothesis is available.
+    Guard(Box<Guarded>),
+    Transport(Box<Transport>),
+    Supply(Box<supply::Supply>),
     Direct(Lemma),
+    /// A fresh, exhaustive split inside each constructor case. The
+    /// induction hypothesis remains universal over the word parameter.
+    Split { lemma: Lemma, slot: usize, value: i64 },
     /// A separately proved equation used while reducing the constructor
     /// cases of a second induction. Neither induction assumes the claim.
     Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
     Measure(Measure),
-    Rewrite(Vec<Rewrite>),
+    /// Rewriting through case equations can leave conversion steps
+    /// between consecutive equalities. Replay checks those too.
+    Rewrite { steps: Vec<Rewrite>, through_cases: bool },
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
+    /// A universal auxiliary equation applied before comparing the
+    /// result of each sequence prefix.
+    FoldPrefixes {
+        family: usize,
+        helper: Box<Lemma>,
+        split: Option<(usize, i64)>,
+        cases: Vec<Prefix>,
+    },
     Staged(Staged),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
@@ -98,16 +195,69 @@ pub enum Derivation {
 }
 
 impl Derivation {
+    /// Number of additional structural proofs reconstructed when this
+    /// seed is used once. Count every occurrence in a rewritten tree,
+    /// including auxiliary equations hidden behind a single application.
+    fn extra_inductions(&self) -> usize {
+        match self {
+            Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
+            Self::Transport(plan) => plan.helpers.len(),
+            // The step summaries, extension and empty-cursor equation
+            // precede the induction comparing the two allowances.
+            Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Staged(plan) => plan.lemmas.len(),
+            Self::Measure(plan) => plan.steps.len(),
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
+                .iter()
+                .map(|step| 1 + step.proof.extra_inductions())
+                .sum(),
+            Self::Direct(_)
+            | Self::Guard(_)
+            | Self::Modular(_)
+            | Self::Prefixes(_)
+            | Self::Split { .. }
+            | Self::Precompose { .. } => 0,
+        }
+    }
+
+    /// Only opt-in inductions and their consumers use these rules.
+    pub fn uses_offsets(&self) -> bool {
+        let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
+        };
+        match self {
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
+            Self::Guard(g) => !g.offsets.is_empty(),
+            Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
+            Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_offsets())
+            }
+            _ => false,
+        }
+    }
+
     pub fn uses_bits(&self) -> bool {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
+        };
         match self {
-            Self::Modular(_) => false,
+            Self::Modular(_) | Self::Transport(_) | Self::Supply(_) => false,
+            Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
+            Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
+                uses(l)
+            }
             Self::Measure(m) => !m.laws.is_empty(),
-            Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_bits())
+            }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
-            Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
             Self::Staged(p) => p.lemmas.iter().any(uses),
         }
     }
@@ -185,6 +335,7 @@ pub struct Prefix {
     pub fields: Vec<Sort>,
     pub tail: Option<usize>,
     pub laws: Vec<BitLaw>,
+    pub guard: Option<Box<Guarded>>,
 }
 
 /// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)
@@ -200,6 +351,34 @@ pub struct Composition {
     pub inner: Lemma,
 }
 
+/// Data types needed by these projected definitions, in declaration
+/// order. Include fields whose types occur only inside a constructor.
+pub fn families(ir: &Program, order: &[usize]) -> BTreeSet<usize> {
+    let mut sorts = BTreeSet::new();
+    for &i in order {
+        let f = &ir.functions[i];
+        for t in f.inputs.iter().chain([&f.result]) {
+            if let Sort::Data(k) = t {
+                sorts.insert(*k);
+            }
+        }
+    }
+    // Embedded types may occur only inside a constructor. The
+    // projection numbers them before the types that use them.
+    for k in (0..ir.families.len()).rev() {
+        if sorts.contains(&k) {
+            for (_, fields) in &ir.families[k].variants {
+                for sort in fields {
+                    if let Sort::Data(j) = sort {
+                        sorts.insert(*j);
+                    }
+                }
+            }
+        }
+    }
+    sorts
+}
+
 #[derive(Debug)]
 pub struct Proof<'a> {
     pub program: &'a Program,
@@ -209,7 +388,7 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
-    pub bytes: Option<Vec<range::Summary>>,
+    pub bytes: Option<range::Plan>,
 }
 
 /// A position in the result type contributing one element to its
@@ -395,26 +574,42 @@ fn visit(
     order: &mut Vec<usize>,
     active: &mut BTreeSet<usize>,
 ) -> Result<(), Refusal> {
-    use Refusal::Missing;
+    use failure::Failure;
+    use hale_model::proof::ProjectionIssue::Unsupported;
     if order.contains(&f) {
         return Ok(());
     }
+    let decl = &ir.functions[f];
+    let refuse = |error: Failure| error.project(&decl.name);
     if active.contains(&f) {
-        return Err(Missing("cyclic structural dependency graph".into()));
+        return Err(refuse(
+            Unsupported("cyclic structural dependency graph").into(),
+        ));
     }
-    if active.len() >= 64 {
-        return Err(Missing("structural dependency depth exceeds 64".into()));
+    const DEPTH: usize = 64;
+    const COUNT: usize = 192;
+    if active.len() >= DEPTH {
+        return Err(refuse(Failure::limit(
+            "structural_dependency_depth",
+            DEPTH,
+            active.len() + 1,
+            "structural dependency depth exceeds 64",
+        )));
     }
-    if active.len() + order.len() >= 192 {
-        return Err(Missing("structural dependency count exceeds 192".into()));
+    if active.len() + order.len() >= COUNT {
+        return Err(refuse(Failure::limit(
+            "structural_dependency_count",
+            COUNT,
+            active.len() + order.len() + 1,
+            "structural dependency count exceeds 192",
+        )));
     }
     active.insert(f);
-    let decl = &ir.functions[f];
     let mut needs = BTreeSet::new();
     match decl
         .equations
         .as_ref()
-        .map_err(|why| Missing(format!("`{}`: {why}", decl.name)))?
+        .map_err(|issue| refuse(issue.clone().into()))?
     {
         Equations::Return(v) => callees(v, &mut needs),
         Equations::Cases(rows) => rows.iter().for_each(|v| callees(v, &mut needs)),
@@ -581,12 +776,7 @@ pub(super) fn try_refinement<'a>(
                 })
                 .map_err(|why| match reduce::witness(ir, *family, f, spec) {
                     Some(example) => Refusal::Violated(example),
-                    None => match exhausted {
-                        Some(budget) => super::diagnostic::oversized(
-                            &imp.name, format!("{} refines {}", imp.name, decl.name), budget,
-                        ),
-                        None => Missing(format!("`{}`: {why}", imp.name)),
-                    },
+                    None => why.report(&imp.name, &decl.name, exhausted),
                 })?;
             proof.entries.push((id, f, lemma));
         }

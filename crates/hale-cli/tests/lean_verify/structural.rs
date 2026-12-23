@@ -13,6 +13,12 @@ mod measure;
 mod scalar;
 #[path = "structural/range.rs"]
 mod range;
+#[path = "structural/indexed.rs"]
+mod indexed;
+#[path = "structural/phase.rs"]
+mod phase;
+#[path = "structural/transport.rs"]
+mod transport;
 #[path = "structural/saturation.rs"]
 mod saturation;
 #[path = "structural/synthesis.rs"]
@@ -413,18 +419,24 @@ fn deflate_entry(name: &str) -> String {
 }
 
 fn loses_comparison(dir: &Path, source: &str, rest: &[u32]) {
+    missing_comparisons(dir, source, &[0], rest);
+}
+
+fn missing_comparisons(dir: &Path, source: &str, lost: &[u32], rest: &[u32]) {
     fs::write(dir.join("main.hl"), source).unwrap();
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], dir);
     assert_eq!(code, 1, "{out} {err}");
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     let missing = manifest["not_emitted"].as_array().unwrap();
-    assert_eq!(missing.len(), 1, "{manifest}");
-    assert_eq!(missing[0]["ordinal"], 0);
-    assert!(
-        matches!(missing[0]["verdict"].as_str(), Some("violated" | "uncertified")),
-        "{manifest}"
-    );
+    assert_eq!(missing.len(), lost.len(), "{manifest}");
+    for (row, ordinal) in missing.iter().zip(lost) {
+        assert_eq!(row["ordinal"], *ordinal);
+        assert!(
+            matches!(row["verdict"].as_str(), Some("violated" | "uncertified")),
+            "{row}"
+        );
+    }
     if rest.is_empty() {
         assert!(manifest.get("term_proofs").is_none(), "{manifest}");
     } else {
@@ -436,9 +448,43 @@ fn loses_comparison(dir: &Path, source: &str, rest: &[u32]) {
 fn common_tests_keep_both_field_decisions_and_the_actual_remainder() {
     let dir = scratch("shared-header");
     let source = format!("{}\n{}", deflate_library(), deflate_entry("header"));
+    // The extra modular comparison is a worklist retry. Plain
+    // verification still sees the two original independent laws.
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (status, out, err) = run(&["verify", "main.hl", "--lean", "plain"], &dir);
+    assert_eq!(status, 1, "{out} {err}");
+    let ordinary: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("plain/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(ordinary["term_proofs"], serde_json::json!([0, 1]));
+    assert_eq!(ordinary["not_emitted"][0]["ordinal"], 2);
     let proof = check(&dir, &source);
     assert!(proof.contains("(.shared "));
     assert!(proof.contains("route_guarded_"));
+    assert!(proof.contains("(.aligned "));
+    assert!(proof.contains("Residue.coefficient 31 256 8 "));
+    assert!(proof.contains("theorem c_2_projection"));
+    if let Some(lake) = lake() {
+        let changed = proof.replacen(
+            "Residue.coefficient 31 256 8 ",
+            "Residue.coefficient 31 256 9 ",
+            1,
+        );
+        let pkg = dir.join("pkg");
+        fs::write(dir.join("Altered.lean"), changed).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../Altered.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "a false residue replayed");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("256 % 31 = 9"));
+    }
+    // An identical change in both readers evades the original
+    // comparison. The independent flag calculation must reject it.
+    let corrupted = source.replacen("% 31 == 0", "% 29 == 0", 2);
+    missing_comparisons(&dir, &corrupted, &[2], &[0, 1]);
+    let wrong = source.replace("(cmf & 255) * 8 +", "(cmf & 255) * 9 +");
+    missing_comparisons(&dir, &wrong, &[2], &[0, 1]);
     // A valid method nibble is eight. Dropping its low bit preserves
     // the header, while losing bit four changes some valid windows.
     let equivalent = source.replace("fields(t, 1, x & 255)", "fields(t, 1, x & 254)");
@@ -456,7 +502,11 @@ fn common_tests_keep_both_field_decisions_and_the_actual_remainder() {
         let (start, end) = source.split_once("fn prefix(xs: Octets").unwrap();
         let changed = format!("{start}fn prefix(xs: Octets{}", end.replacen(from, to, 1));
         assert_ne!(changed, source);
-        loses_comparison(&dir, &changed, &[1]);
+        if from.starts_with('%') {
+            missing_comparisons(&dir, &changed, &[0, 2], &[1]);
+        } else {
+            loses_comparison(&dir, &changed, &[1, 2]);
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -477,6 +527,31 @@ fn common_tests_do_not_hide_a_different_tail_or_calendar_rule() {
         let changed = source.replacen(from, to, 1);
         assert_ne!(changed, source);
         loses_comparison(&dir, &changed, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn modular_guards_require_bounded_machine_operands() {
+    let dir = scratch("bounded-calendar");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/tickets.hl")).unwrap();
+    let scaled = source
+        .replace("head(selected(items, 7))", "head(selected(items, 3))")
+        .replacen("day % 7", "((day & 127) * 15 + (id & 31)) % 7", 1)
+        .replace("day % 7", "((day & 127) + (id & 31)) % 7");
+    let proof = check(&dir, &scaled);
+    assert!(proof.contains("Residue.coefficient 7 15 1 "));
+    // 7e18+1 has the very same residue as 15 but day 3 and
+    // ticket 4 wrap the multiplication and change the chosen arm.
+    for bad in [
+        scaled.replace("* 15 +", "* 7000000000000000001 +"),
+        scaled.replace("(day & 127)", "day"),
+        scaled.replace("* 15 +", "* 16 +"),
+        scaled.replacen("id & 31", "id & 15", 1),
+        scaled.replacen("== 0", "!= 0", 1),
+    ] {
+        assert_ne!(bad, scaled);
+        loses_comparison(&dir, &bad, &[]);
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -560,7 +635,21 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     assert!(proof.contains("theorem c_0_capacity"));
     assert!(proof.contains("theorem c_1_projection"));
     assert!(proof.contains("theorem c_2_projection"));
-    assert_eq!(proof.matches("theorem prefix_").count(), 27);
+    // Each of the three packet proofs needs every length from zero
+    // through eight. The separate prefix bound has no case suffix.
+    let mut lengths = Vec::new();
+    let mut bounds = 0;
+    for line in proof.lines().filter_map(|s| s.strip_prefix("theorem prefix_")) {
+        let name = line.split_whitespace().next().unwrap();
+        if let Some((_, k)) = name.split_once('_') {
+            lengths.push(k.parse::<usize>().unwrap());
+        } else {
+            assert!(line.contains(" (xs : ") && line.contains(" (n : BitVec 64)"));
+            bounds += 1;
+        }
+    }
+    assert_eq!(lengths, (0..=8).cycle().take(27).collect::<Vec<_>>());
+    assert_eq!(bounds, 1);
     assert_eq!(proof.matches("namespace Cut_").count(), 14);
     for i in 3..=12 {
         assert!(proof.contains(&format!("theorem c_{i}_projection")));
@@ -913,11 +1002,17 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     let dir = scratch("literal-run");
     let src = fs::read_to_string(repo().join("tests/lean/verification/literal_run.hl")).unwrap();
     let proof = check(&dir, &src);
-    assert_eq!(comparisons_generalizing(&proof, "x1 x2 x3"), 2);
-    assert!(proof.contains("theorem induction_outer_"));
-    assert!(proof.contains("theorem induction_inner_"));
-    assert!(proof.contains("theorem c_2_projection"));
-    assert!(proof.contains("theorem c_2_capacity"));
+    // The decoder generalizes room, bit count and prefix. Bounded
+    // recovery now inducts directly on the encoded input with room free.
+    // Check the two obligations in their respective claim namespaces.
+    let (decoder, recovery) = proof.split_once("namespace HaleIR.Equations2\n").unwrap();
+    assert_eq!(comparisons_generalizing(decoder, "x1 x2 x3"), 1);
+    assert_eq!(comparisons_generalizing(recovery, "x1"), 1);
+    assert!(recovery.contains("theorem guarded_"));
+    assert!(recovery.contains("@HaleIR.Bits.masked"));
+    assert!(recovery.contains("theorem c_2_projection"));
+    assert!(recovery.contains("theorem c_2_capacity :"));
+    assert!(recovery.contains("theorem c_2_capacity_bytes :"));
     let changed = src.replace("run(encode(xs), n)", "run(encode(xs), 0)");
     refuse(&dir, &changed, "violated", &[0, 1]);
     assert!(proof.contains("theorem c_0_projection"));
@@ -928,7 +1023,6 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
     assert!(proof.contains("@HaleIR.Bits.masked"));
     for (from, to) in [
         ("(x & 1) ^ (p << 1)", "(x & 1) ^ (p << 2)"),
-        ("insert(p, x) < 198", "insert(p, x) < 199"),
         (
             "scan(rest, n, 8, insert(p, x))",
             "scan(rest, n, 7, insert(p, x))",
@@ -953,12 +1047,18 @@ fn literal_runs_preserve_boundaries_and_error_precedence() {
         assert_ne!(src, bad);
         refuse(&dir, &bad, verdict, &[0]);
     }
+    // The encoder never emits a reserved symbol or ends before
+    // the end marker. Those reader changes break decoder agreement
+    // on arbitrary input but keep both round trips independently.
+    let reserved = src.replace("insert(p, x) < 198", "insert(p, x) < 199");
+    assert_ne!(src, reserved);
+    refuse(&dir, &reserved, "uncertified", &[1, 2]);
     let bad = src.replacen(
         "Bit::End -> Output { node: Status::Truncated }",
         "Bit::End -> Output { node: Status::EndBlock }",
         1,
     );
-    let report = refuse(&dir, &bad, "violated", &[1]);
+    let report = refuse(&dir, &bad, "violated", &[1, 2]);
     assert!(report.contains("Truncated") && report.contains("EndBlock"));
     fs::remove_dir_all(dir).unwrap();
 }

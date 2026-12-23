@@ -4,7 +4,7 @@
 //! derivation. The worklist never receives a verdict as a proof. It can
 //! propose earlier facts and synthesized lemmas, whose proofs are
 //! reconstructed in the current program.
-use super::{reduce, visit, Derivation, Op, Program, Rewrite, Sort, Value};
+use super::{reduce, visit, Derivation, Equations, Op, Program, Rewrite, Sort, Value};
 use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
@@ -58,6 +58,14 @@ fn parse_op(s: &str) -> Option<Op> {
     })
 }
 
+fn valid_binary_rhs(op: Op, rhs: &Value) -> bool {
+    match op {
+        Op::Rem => matches!(rhs, Value::Lit(1..)),
+        Op::Shl | Op::Shr => matches!(rhs, Value::Lit(0..=63)),
+        _ => true,
+    }
+}
+
 // Symbols and sorts are relative to one immutable program. In particular
 // distinct tagged families never agree just because their layouts do.
 fn term(ir: &Program, v: &Value) -> Option<Term> {
@@ -71,7 +79,18 @@ fn term(ir: &Program, v: &Value) -> Option<Term> {
         Value::Binary(op, x, y) => {
             return Some(Term::App {
                 sort: sort(Sort::Word),
-                symbol: format!("hale:binary:{op:?}"),
+                symbol: match op {
+                    Op::Add => "hale:binary:Add",
+                    Op::Sub => "hale:binary:Sub",
+                    Op::Mul => "hale:binary:Mul",
+                    Op::Rem => "hale:binary:Rem",
+                    Op::BitAnd => "hale:binary:BitAnd",
+                    Op::BitOr => "hale:binary:BitOr",
+                    Op::BitXor => "hale:binary:BitXor",
+                    Op::Shl => "hale:binary:Shl",
+                    Op::Shr => "hale:binary:Shr",
+                }
+                .into(),
                 args: vec![term(ir, x)?, term(ir, y)?],
             })
         }
@@ -150,10 +169,7 @@ fn parse_value(ir: &Program, inputs: &[Sort], t: &Term) -> Option<(Value, Sort)>
                 }
                 let (a, sa) = parse_value(ir, inputs, &args[0])?;
                 let (b, sb) = parse_value(ir, inputs, &args[1])?;
-                if sa != Sort::Word || sb != Sort::Word {
-                    return None;
-                }
-                if matches!(op, Op::Shl | Op::Shr) && !matches!(b, Value::Lit(_)) {
+                if sa != Sort::Word || sb != Sort::Word || !valid_binary_rhs(op, &b) {
                     return None;
                 }
                 return Some((Value::Binary(op, Box::new(a), Box::new(b)), Sort::Word));
@@ -200,8 +216,21 @@ fn projection(ir: &Program, entry: usize, reference: usize) -> Option<(Pair, Sta
         return None;
     }
     let expand = |i| {
-        let args = (0..f.inputs.len()).map(Value::Slot).collect();
-        reduce::rewrite::expose(ir, Value::Apply(i, args), &mut 1024, 48).ok()
+        let args = || (0..f.inputs.len()).map(Value::Slot).collect();
+        // A wrapper may expose a call with a conditional definition.
+        // Retain its resolved function identity and every input. Direct
+        // conditionals continue through the separate two-arm comparison.
+        let term = reduce::rewrite::expose(ir, Value::Apply(i, args()), &mut 1024, 48).ok()?;
+        if matches!(term, Value::Branch(..))
+            && !matches!(
+                ir.functions[i].equations,
+                Ok(Equations::Return(Value::Branch(..)))
+            )
+        {
+            return reduce::rewrite::expose_at(ir, Value::Apply(i, args()), &mut 1024, 48, true)
+                .ok();
+        }
+        Some(term)
     };
     let (left, right) = (expand(entry)?, expand(reference)?);
     let conclusion = Term::eq(term(ir, &left)?, term(ir, &right)?);
@@ -235,7 +264,12 @@ fn rename(v: &Value, args: &[Value]) -> Option<Value> {
         Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
         Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
         Value::Binary(op, x, y) => {
-            Value::Binary(*op, rename(x, args)?.into(), rename(y, args)?.into())
+            let lhs = rename(x, args)?;
+            let rhs = rename(y, args)?;
+            if !valid_binary_rhs(*op, &rhs) {
+                return None;
+            }
+            Value::Binary(*op, lhs.into(), rhs.into())
         }
         _ => return None,
     })
@@ -260,11 +294,14 @@ fn rename_with_hole(
         Value::Lit(n) => Value::Lit(*n),
         Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
         Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
-        Value::Binary(op, x, y) => Value::Binary(
-            *op,
-            rename_with_hole(x, inner_arity, args, outer_hole)?.into(),
-            rename_with_hole(y, inner_arity, args, outer_hole)?.into(),
-        ),
+        Value::Binary(op, x, y) => {
+            let lhs = rename_with_hole(x, inner_arity, args, outer_hole)?;
+            let rhs = rename_with_hole(y, inner_arity, args, outer_hole)?;
+            if !valid_binary_rhs(*op, &rhs) {
+                return None;
+            }
+            Value::Binary(*op, lhs.into(), rhs.into())
+        }
         _ => return None,
     })
 }
@@ -282,11 +319,14 @@ fn substitute_hole(outer_ctx: &Value, hole: usize, inner_ctx: &Value) -> Option<
         Value::Lit(n) => Value::Lit(*n),
         Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
         Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
-        Value::Binary(op, x, y) => Value::Binary(
-            *op,
-            substitute_hole(x, hole, inner_ctx)?.into(),
-            substitute_hole(y, hole, inner_ctx)?.into(),
-        ),
+        Value::Binary(op, x, y) => {
+            let lhs = substitute_hole(x, hole, inner_ctx)?;
+            let rhs = substitute_hole(y, hole, inner_ctx)?;
+            if !valid_binary_rhs(*op, &rhs) {
+                return None;
+            }
+            Value::Binary(*op, lhs.into(), rhs.into())
+        }
         _ => return None,
     })
 }
@@ -356,12 +396,12 @@ fn congruence_context<'a>(
             Some((xs.get(slot)?, ys.get(slot)?, Value::Construct(*t1, *k1, fields)))
         }
         (Value::Binary(op1, a1, b1), Value::Binary(op2, a2, b2)) if op1 == op2 => match slot {
-            0 if b1 == b2 => Some((
+            0 if b1 == b2 && valid_binary_rhs(*op1, b1) => Some((
                 a1,
                 a2,
                 Value::Binary(*op1, Value::Slot(hole).into(), b1.clone()),
             )),
-            1 if a1 == a2 => Some((
+            1 if a1 == a2 && !matches!(op1, Op::Rem | Op::Shl | Op::Shr) => Some((
                 b1,
                 b2,
                 Value::Binary(*op1, a1.clone(), Value::Slot(hole).into()),
@@ -369,18 +409,6 @@ fn congruence_context<'a>(
             _ => None,
         },
         _ => None,
-    }
-}
-
-fn extra_inductions(d: &Derivation) -> usize {
-    match d {
-        Derivation::Fold { .. } | Derivation::Compose(_) => 1,
-        Derivation::Staged(s) => s.lemmas.len().saturating_sub(1),
-        Derivation::Rewrite(steps) | Derivation::Closure { steps, .. } => steps
-            .iter()
-            .map(|step| 1 + extra_inductions(&step.proof))
-            .sum(),
-        _ => 0,
     }
 }
 
@@ -609,8 +637,7 @@ impl Selection<'_> {
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
             let proof = self.seed(row, order)?;
-            let extra = extra_inductions(&proof);
-            *used += extra.min(MAX_USES + 1 - *used);
+            *used += proof.extra_inductions().min(MAX_USES + 1 - *used);
             if *used > MAX_USES {
                 return None;
             }
@@ -655,7 +682,7 @@ struct Use {
 pub(super) struct Plan<'a> {
     selection: Selection<'a>,
     saturated: closure::Outcome,
-    synthesized: Option<closure::SearchOutcome>,
+    synthesized: Option<(closure::SearchOutcome, Option<closure::SearchExhaustion>)>,
     last_selected: Option<(usize, usize)>,
 }
 
@@ -681,7 +708,8 @@ impl<'a> Plan<'a> {
         }
         // Run the original forward saturation path first; fall back to
         // backward decomposition and intermediate lemma synthesis only
-        // when at least one selected obligation remains open.
+        // when at least one selected obligation remains open, preserving
+        // checked forward facts even if optional search or replay fails.
         let mut seed_cache = BTreeMap::new();
         let saturated = closure::saturate(&table, Limits::default(), |i, r| {
             let ok = selection.check_forward(i, r);
@@ -692,30 +720,30 @@ impl<'a> Plan<'a> {
         })
         .ok()?;
         closure::replay(&table, &saturated.facts, |i, r| selection.check_forward(i, r)).ok()?;
-        let synthesized = if saturated.facts.len() < table.len() {
-            let res = closure::search(
-                &table,
-                SearchLimits::default(),
-                |id, stmt, lemmas, r| match r {
-                    None => seed_cache
-                        .get(id)
-                        .copied()
-                        .unwrap_or_else(|| selection.check_search(id, stmt, lemmas, None)),
-                    Some(_) => selection.check_search(id, stmt, lemmas, r),
-                },
-            )
-            .ok()?;
-            closure::replay_search(
-                &table,
-                &res.lemmas,
-                &res.facts,
-                |id, stmt, lemmas, r| selection.check_search(id, stmt, lemmas, r),
-            )
-            .ok()?;
-            Some(res)
-        } else {
-            None
-        };
+        let synthesized = (saturated.facts.len() < table.len())
+            .then(|| {
+                let (res, reason) = closure::search_with_reason(
+                    &table,
+                    SearchLimits::default(),
+                    |id, stmt, lemmas, r| match r {
+                        None => seed_cache
+                            .get(id)
+                            .copied()
+                            .unwrap_or_else(|| selection.check_search(id, stmt, lemmas, None)),
+                        Some(_) => selection.check_search(id, stmt, lemmas, r),
+                    },
+                )
+                .ok()?;
+                closure::replay_search(
+                    &table,
+                    &res.lemmas,
+                    &res.facts,
+                    |id, stmt, lemmas, r| selection.check_search(id, stmt, lemmas, r),
+                )
+                .ok()?;
+                Some((res, reason))
+            })
+            .flatten();
         Some(Self {
             selection,
             saturated,
@@ -739,6 +767,36 @@ impl<'a> Plan<'a> {
             return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
         }
         if !self.selection.rows.contains_key(&id) {
+            // A conditional expression has no unconditional application
+            // identity in the worklist. Use the same bounded candidates
+            // to prove it directly, retaining both arms and the guard.
+            let ir = self.selection.ir;
+            // Either endpoint can be the conditional definition. Preserve
+            // the direction of the user's claim in discovery and replay.
+            if [target, spec].into_iter().any(|i| {
+                matches!(
+                    ir.functions[i].equations,
+                    Ok(Equations::Return(Value::Branch(..)))
+                )
+            }) {
+                if self.last_selected.is_some_and(|last| (target, spec) > last) {
+                    return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
+                }
+                let result = reduce::rewrite::conditional(
+                    ir,
+                    target,
+                    spec,
+                    order,
+                    &self.selection.candidates,
+                );
+                if result
+                    .as_ref()
+                    .is_some_and(|p| p.extra_inductions() >= MAX_USES)
+                {
+                    return Err(limit("closure_replay_uses", MAX_USES, MAX_USES + 1));
+                }
+                return Ok(result);
+            }
             return Ok(None);
         }
         if self.saturated.facts.contains_key(&id) {
@@ -761,20 +819,36 @@ impl<'a> Plan<'a> {
             }
             return Ok(d);
         }
-        let Some(synth) = &self.synthesized else {
+        let Some((synth, reason)) = &self.synthesized else {
+            if self.saturated.exhausted {
+                let limits = Limits::default();
+                if self.saturated.work == limits.work {
+                    return Err(limit("closure_work", limits.work, limits.work + 1));
+                }
+                return Err(limit("closure_rounds", limits.rounds, limits.rounds + 1));
+            }
             return Ok(None);
         };
         if !synth.facts.contains_key(&id) {
             if synth.exhausted {
                 let limits = SearchLimits::default();
-                if synth.work == limits.work {
-                    return Err(limit("closure_work", limits.work, limits.work + 1));
-                }
-                let max_round = synth.facts.values().map(|f| f.round).max().unwrap_or(0);
-                if max_round >= limits.rounds {
-                    return Err(limit("closure_rounds", limits.rounds, limits.rounds + 1));
-                }
-                return Err(limit("closure_depth", limits.depth, limits.depth + 1));
+                return Err(match reason {
+                    Some(closure::SearchExhaustion::Work) => {
+                        limit("closure_work", limits.work, limits.work + 1)
+                    }
+                    Some(closure::SearchExhaustion::Rounds) => {
+                        limit("closure_rounds", limits.rounds, limits.rounds + 1)
+                    }
+                    Some(closure::SearchExhaustion::Subgoals) => {
+                        limit("closure_subgoals", limits.subgoals, limits.subgoals + 1)
+                    }
+                    Some(closure::SearchExhaustion::TermSize) => {
+                        limit("closure_term_depth", 64, 65)
+                    }
+                    Some(closure::SearchExhaustion::Depth) | None => {
+                        limit("closure_depth", limits.depth, limits.depth + 1)
+                    }
+                });
             }
             return Ok(None);
         }
@@ -795,5 +869,56 @@ impl<'a> Plan<'a> {
             *order = deps;
         }
         Ok(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_and_remainder_keep_valid_literal_right_operands_under_parse_and_congruence() {
+        let ir = Program::default();
+        let inputs = vec![Sort::Word];
+        let word = |n: i64| Term::App {
+            sort: sort(Sort::Word),
+            symbol: format!("hale:word:{n}"),
+            args: vec![],
+        };
+        let bin = |op: &str, a: Term, b: Term| Term::App {
+            sort: sort(Sort::Word),
+            symbol: format!("hale:binary:{op}"),
+            args: vec![a, b],
+        };
+
+        assert!(parse_value(&ir, &inputs, &bin("Shl", Term::Var(0), word(0))).is_some());
+        assert!(parse_value(&ir, &inputs, &bin("Shr", Term::Var(0), word(63))).is_some());
+        assert!(parse_value(&ir, &inputs, &bin("Shl", Term::Var(0), word(-1))).is_none());
+        assert!(parse_value(&ir, &inputs, &bin("Shr", Term::Var(0), word(64))).is_none());
+        assert!(parse_value(&ir, &inputs, &bin("Shl", Term::Var(0), Term::Var(0))).is_none());
+
+        assert!(parse_value(&ir, &inputs, &bin("Rem", Term::Var(0), word(7))).is_some());
+        assert!(parse_value(&ir, &inputs, &bin("Rem", Term::Var(0), word(0))).is_none());
+        assert!(parse_value(&ir, &inputs, &bin("Rem", Term::Var(0), word(-3))).is_none());
+        assert!(parse_value(&ir, &inputs, &bin("Rem", Term::Var(0), Term::Var(0))).is_none());
+
+        // Congruence on slot 0 of Shl/Shr/Rem is permitted when the right literal matches,
+        // while slot 1 is refused so a context hole never enters a shift count or modulus.
+        let shl_a = Value::Binary(Op::Shl, Value::Slot(0).into(), Value::Lit(3).into());
+        let shl_b = Value::Binary(Op::Shl, Value::Lit(9).into(), Value::Lit(3).into());
+        assert!(congruence_context(&shl_a, &shl_b, 0, 1).is_some());
+        let shl_c = Value::Binary(Op::Shl, Value::Slot(0).into(), Value::Lit(4).into());
+        assert!(congruence_context(&shl_a, &shl_c, 1, 1).is_none());
+
+        let rem_a = Value::Binary(Op::Rem, Value::Slot(0).into(), Value::Lit(5).into());
+        let rem_b = Value::Binary(Op::Rem, Value::Lit(9).into(), Value::Lit(5).into());
+        assert!(congruence_context(&rem_a, &rem_b, 0, 1).is_some());
+        let rem_c = Value::Binary(Op::Rem, Value::Slot(0).into(), Value::Lit(7).into());
+        assert!(congruence_context(&rem_a, &rem_c, 1, 1).is_none());
+
+        // Ordinary word operations still permit congruence in either operand position.
+        let add_a = Value::Binary(Op::Add, Value::Slot(0).into(), Value::Lit(3).into());
+        let add_c = Value::Binary(Op::Add, Value::Slot(0).into(), Value::Lit(4).into());
+        assert!(congruence_context(&add_a, &add_c, 1, 1).is_some());
     }
 }

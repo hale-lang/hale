@@ -192,6 +192,71 @@ private def staticLimit (b : Bytes) : Option Nat := do
   guard (cursor == data.hi)
   return bound
 
+-- The loader supplies (0,0), but the forwarding proof keeps the
+-- parameters distinct. A literal zero cannot stand for either one.
+private inductive Forward where
+  | argc | argv | zero | result
+  deriving BEq
+
+private structure WrapperFrame where
+  locals : List Forward
+  stack : List Forward := []
+  boot : Option InitTrace := none
+  command : Option Span := none
+
+-- Both command frames have two i32 parameters. Each group of
+-- additional integer locals is initialized to zero on entry.
+private def commandLocals (b : Bytes) (body : Span) (wrapper : Bool) :
+    Option (Nat × Nat) := do
+  let (groups,q) ← read b body.lo
+  guard (groups ≤ 64)
+  let mut p := q
+  let mut n := 0
+  for _ in [0:groups] do
+    let (count,r) ← read b p
+    let ty := byte b r
+    guard (ty == 127 || (!wrapper && ty == 126))
+    n := n+count
+    guard (n ≤ 64)
+    p := r+1
+  guard (p < body.hi)
+  return (n,p)
+
+-- Enter the constructor tree and the command once each. Only moves
+-- and drops can intervene, so the wrapper cannot alter memory, perform
+-- another service or substitute a different status for the return.
+private def forward (m : Module) (size p stop : Nat) (s : WrapperFrame) :
+    Nat → Option (InitTrace × Span)
+  | 0 => none
+  | fuel+1 => do
+    guard (p < stop)
+    let op := byte m.bytes p
+    if op == 0x0b then
+      guard (p+1 == stop && s.stack == [.result])
+      return (← s.boot, ← s.command)
+    if op == 0x01 then return ← forward m size (p+1) stop s fuel
+    if op == 0x1a then
+      let _ :: xs := s.stack | none
+      return ← forward m size (p+1) stop {s with stack := xs} fuel
+    let (i,q) ← read m.bytes (p+1)
+    if op == 0x10 then
+      if s.boot.isNone then
+        let init ← initEntry m i
+        let boot ← initCode m size init.lo init.hi [] 256
+        return ← forward m size q stop {s with boot := some boot} fuel
+      guard s.command.isNone
+      let .argv :: .argc :: rest := s.stack | none
+      let body ← entryBody m i [96,2,127,127,1,127]
+      forward m size q stop {s with command := some body, stack := .result :: rest} fuel
+    else
+      let v ← s.locals[i]?
+      if op == 0x20 then
+        return ← forward m size q stop {s with stack := v :: s.stack} fuel
+      guard (op == 0x21 || op == 0x22)
+      let x :: rest := s.stack | none
+      let stack := if op == 0x21 then rest else s.stack
+      forward m size q stop {s with locals := s.locals.set i x, stack} fuel
+
 def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
     (literal : Option HaleText.Text) :
     Option HaleCommand.Result := do
@@ -210,18 +275,11 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   guard (findSection b 8 8 64).isNone
   let entry ← findExport b [109,97,105,110] start count
   let wrapper ← entryBody m entry sig
-  let p ← expect b wrapper.lo [0,16]
-  let (ctor,q) ← read b p
-  let init ← initEntry m ctor
   let size ← memorySize b
-  let boot ← initCode m size init.lo init.hi [] 256
-  let q ← expect b q [32,0,32,1,16]
-  let (main,r) ← read b q
-  guard (byte b r == 11 && r+1 == wrapper.hi)
-  let body ← entryBody m main sig
-  let p ← expect b body.lo [1]
-  let (n,p) ← read b p
-  guard (n ≤ 64 && byte b p == 127)
+  let (count,p) ← commandLocals b wrapper true
+  let args := Forward.argc :: Forward.argv :: List.replicate count Forward.zero
+  let (boot,body) ← forward m size p wrapper.hi {locals := args} 256
+  let (n,p) ← commandLocals b body false
   let g ← findSection b 6 8 64
   let (_,p0) ← read b g.lo
   let p1 ← expect b p0 [127,1,65]
@@ -232,6 +290,6 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let calls ← resolveCalls m literal.isSome names
   let d := Driver.mk m top limit layout calls boot.writes
   let world : World := {literal}
-  runCommand d (p+1) body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
+  runCommand d p body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
 
 end HaleWasm

@@ -1,17 +1,149 @@
 //! Recheck the entire conditional result, including branches for which
 //! discovery found no common constructor. A mismatching branch must be
 //! excluded by a kernel proof about its actual guard.
-use super::{literal, sort, term};
+use super::{literal, modular, sort, term};
 use hale_model::proof::Term;
-use hale_types::proof::structural::{Comparison, Guarded};
+use hale_types::proof::structural::{Comparison, Guarded, Packing, Recovery, WordFact};
 use std::fmt::Write;
 
-fn proof(c: &Comparison) -> String {
+fn packed(v: &Term) -> String {
+    use super::super::render_expr;
+    match v {
+        Term::Add(x, y) => format!("(sum {} {} (by decide))", packed(x), packed(y)),
+        Term::Mul(x, k) => {
+            let Term::Lit(k) = **k else { unreachable!() };
+            format!("(scale {} {})", k.trailing_zeros(), packed(x))
+        }
+        Term::BitAnd(x, y) => format!(
+            "(low {} {})",
+            render_expr(x, None, literal),
+            render_expr(y, None, literal)
+        ),
+        _ => unreachable!("checked field sum"),
+    }
+}
+
+fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, String)> {
+    let mut rules = Vec::new();
+    for (i, p) in steps.iter().enumerate() {
+        let rule = format!("packed_{name}_{i}");
+        let args = (0..p.bits.inputs)
+            .map(|j| format!("x{j}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lhs = super::super::render_expr(&p.sum, None, literal);
+        let rhs = super::super::render_expr(&p.bits.right, None, literal);
+        let proof = packed(&p.sum);
+        super::route_rules(
+            out,
+            &rule,
+            std::slice::from_ref(&p.bits),
+            "first | exact result | simpa [HaleIR.eval] using result",
+        );
+        writeln!(
+            out,
+            "open HaleIR.Structural.Packed in
+theorem {rule} ({args} : BitVec 64) : {lhs} = {rhs} := by
+  have h := value {proof}
+  exact h.trans (route_{rule}_0 {args})"
+        )
+        .unwrap();
+        rules.push((p.sum.nodes(), rule));
+    }
+    rules
+}
+
+fn render(v: &Term, names: &[usize]) -> String {
+    let mapped = v
+        .bind(&mut |i| Ok::<_, std::convert::Infallible>(Term::Arg(names[*i])))
+        .unwrap();
+    super::super::render_expr(&mapped, None, literal)
+}
+
+struct Steps<'a> {
+    names: &'a [usize],
+    args: &'a str,
+    residues: Vec<String>,
+    facts: Vec<String>,
+}
+
+impl Steps<'_> {
+    fn check(&self, x: &Term, y: &Term) -> String {
+        let proof = super::super::refinement::bit_equality(self.names.len(), x, y)
+            .expect("discovered routing identity");
+        format!(
+            "(by have h := {proof} (fun i => ([{}] : List (BitVec 64)).get i); simp only [HaleIR.eval] at h; exact h)",
+            self.args
+        )
+    }
+
+    fn equal(&mut self, x: &Term, y: &Term) -> String {
+        let name = format!("word_{}", self.facts.len());
+        let a = render(x, self.names);
+        let b = render(y, self.names);
+        self.facts
+            .push(format!("  have {name} : {a} = {b} := {}", self.check(x, y)));
+        name
+    }
+
+    fn fact(&mut self, step: &WordFact) {
+        use WordFact::*;
+        match step {
+            Equal(x, y) => {
+                self.equal(x, y);
+            }
+            Join(x, y, z) | Complement(x, y, z) => {
+                let (rule, first, second) = if matches!(step, Join(..)) {
+                    (
+                        "join",
+                        self.check(
+                            &Term::BitAnd(x.clone().into(), y.clone().into()),
+                            &Term::Lit(0),
+                        ),
+                        self.check(&Term::BitOr(x.clone().into(), y.clone().into()), z),
+                    )
+                } else {
+                    (
+                        "complement",
+                        self.check(&Term::BitAnd(x.clone().into(), z.clone().into()), x),
+                        self.check(&Term::BitXor(x.clone().into(), z.clone().into()), y),
+                    )
+                };
+                let i = self.facts.len();
+                let [a, b, c] = [x, y, z].map(|v| render(v, self.names));
+                self.facts.push(format!(
+                    "  have word_{i} : {a} + {b} = {c} := HaleIR.Structural.Certified.{rule} {first} {second}"));
+            }
+        }
+    }
+}
+
+fn proof(c: &Comparison, steps: &mut Steps<'_>) -> String {
     use Comparison::*;
     match c {
         Same => "(.same _)".into(),
         Impossible => "(.skip _ _)".into(),
         Words => "(.words _ _)".into(),
+        Routed(pair) => format!("(.proven {})", steps.equal(&pair.0, &pair.1)),
+        Balanced(facts, a, b) => {
+            for fact in facts {
+                steps.fact(fact);
+            }
+            format!(
+                "(.aligned (by grind) {} {})",
+                proof(a, steps),
+                proof(b, steps)
+            )
+        }
+        Aligned(law, a, b) => {
+            let i = steps.residues.len();
+            steps.residues.push(modular::guard(law));
+            format!(
+                "(.aligned (by rw [guard_{i}]) {} {})",
+                proof(a, steps),
+                proof(b, steps)
+            )
+        }
         Left(a, b) | Right(a, b) | Shared(a, b) | Apply(a, b) => {
             let rule = match c {
                 Left(..) => "left",
@@ -19,7 +151,7 @@ fn proof(c: &Comparison) -> String {
                 Shared(..) => "shared",
                 _ => "app",
             };
-            format!("(.{rule} {} {})", proof(a), proof(b))
+            format!("(.{rule} {} {})", proof(a, steps), proof(b, steps))
         }
     }
 }
@@ -38,24 +170,60 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         .join(", ");
     let verdict =
         super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1));
-    let mapped = law
-        .indicator
-        .bind(&mut |i| Ok::<_, std::convert::Infallible>(Term::Arg(law.names[*i])))
-        .unwrap();
-    let signal = super::super::render_expr(&mapped, None, literal);
-    let (lhs, rhs, tree) = (term(&law.left), term(&law.right), proof(&law.structure));
-    let checked_name = if law.unmasked.is_some() {
+    let signal = render(&law.indicator, &law.names);
+    let mut steps = Steps {
+        names: &law.names,
+        args: &args,
+        residues: vec![],
+        facts: vec![],
+    };
+    let tree = proof(&law.structure, &mut steps);
+    let Steps {
+        residues, facts, ..
+    } = steps;
+    let (lhs, rhs) = (term(&law.left), term(&law.right));
+    let checked_name = if law.recovery.is_some() {
         format!("{name}_projected")
     } else {
         name.to_string()
     };
+    if !residues.is_empty() {
+        let ns = format!("{checked_name}_bounds");
+        writeln!(
+            out,
+            "namespace {ns}\n{}\nend {ns}\nopen {ns} in",
+            modular::RESIDUE
+        )
+        .unwrap();
+    }
     writeln!(out, "theorem {checked_name}{binders} : {lhs} = {rhs} := by").unwrap();
+    for (i, residue) in residues.iter().enumerate() {
+        writeln!(out, "  have guard_{i} := {residue}").unwrap();
+    }
+    for fact in facts {
+        writeln!(out, "{fact}").unwrap();
+    }
     if let Some(verdict) = verdict {
         writeln!(out, "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by
     simp only [HaleIR.subst] at checked
     simp only [HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le] at checked
     exact checked").unwrap();
+    } else if !law.offsets.is_empty() {
+        use hale_types::proof::structural::Offset;
+        let rules = law.offsets.iter().map(|step| match *step {
+            Offset::Zero => "HaleIR.Structural.offset_zero".to_owned(),
+            Offset::Window { slot, lo, mask, hi } => {
+                let x = law.names[slot];
+                let width = mask.count_ones();
+                format!("HaleIR.Structural.mask_range x{x} {lo}#64 {mask}#64 {hi}#64 {width} (by decide)")
+            }
+        }).collect::<Vec<_>>().join(", ");
+        writeln!(
+            out,
+            "  have valid : {signal} = 1#64 := by\n    simp only [{rules}] <;> grind"
+        )
+        .unwrap();
     } else {
         writeln!(
             out,
@@ -69,17 +237,25 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         "  apply HaleIR.Structural.Certified.checked valid\n  exact {tree}"
     )
     .unwrap();
-    if let Some((left, right, laws)) = &law.unmasked {
-        let rules = super::route_rules(
-            out,
-            name,
-            laws,
-            "first | exact result | simpa [HaleIR.eval] using result",
-        )
-        .into_iter()
-        .map(|(_, n)| format!("↓{n}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    if let Some(recovery) = &law.recovery {
+        let (left, right, rules) = match recovery {
+            Recovery::Fields(left, right, steps) => (left, right, field_rules(out, name, steps)),
+            Recovery::Mask(left, right, laws) => (
+                left,
+                right,
+                super::route_rules(
+                    out,
+                    name,
+                    laws,
+                    "first | exact result | simpa [HaleIR.eval] using result",
+                ),
+            ),
+        };
+        let rules = rules
+            .into_iter()
+            .map(|(_, n)| format!("↓{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let values = law
             .slots
             .iter()
@@ -90,8 +266,7 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
             out,
             "theorem {name}{binders} : {x} = {y} := by
   have h := {checked_name}{values}
-  simp only [{rules}] at h ⊢
-  exact h"
+  simpa only [{rules}] using h"
         )
         .unwrap();
     }

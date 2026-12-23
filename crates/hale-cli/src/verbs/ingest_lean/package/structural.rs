@@ -1,7 +1,8 @@
 //! A structural claim, its command, and the print adapter share an
 //! equation namespace. Inspect direct dependencies before imports are
 //! folded. A helper reachable through another proof is not an invocation.
-use super::{ordinal, rows, theorem, BTreeMap, BTreeSet, Decl, Value};
+use super::{ordinal, rows, theorem, BTreeMap, BTreeSet, Command, Decl, Path, Value};
+use std::fmt::Write;
 
 // A package may omit a structural projection or just its optional
 // outcome. The declaration is still a model root in Proofs.lean.
@@ -162,6 +163,54 @@ pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Resul
                 "structural outcome dependency mismatch for {outcome}"
             ));
         }
+    }
+    Ok(())
+}
+
+/// Verify the exact observations of each selected structural entry.
+/// Inventory has checked the canonical names. Use only numbers from
+/// these rows to construct the imported constants.
+pub(super) fn observations(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut checks = String::new();
+    for row in m["structural_projections"].as_array().into_iter().flatten() {
+        let id = ordinal(row)?;
+        let ns = format!("HaleIR.Equations{id}");
+        for (role, result) in [("command", "commandResult"), ("outcome", "specifiedResult")] {
+            if row.get(role).is_some() {
+                writeln!(checks,
+                    "example : HaleIR.Structural.Command.Projects {ns}.source {ns}.command {ns}.{result} := @c_{id}_{role}"
+                ).unwrap();
+            }
+        }
+        for t in row["word_transfers"].as_array().into_iter().flatten() {
+            let i = t["request"].as_u64().ok_or("missing transfer request")?;
+            let r = t["reference"]
+                .as_u64()
+                .ok_or("missing transfer reference")?;
+            writeln!(
+                checks,
+                "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkPrint `c_{id}_print_{i}_as_{r} `{ns}.source `{ns}.Request.r{i} `{ns}.f{r}"
+            )
+            .unwrap();
+        }
+    }
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("CheckStructural.lean");
+    const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckStructural.lean");
+    std::fs::write(&helper, format!("{CHECK}\n{checks}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(
+            "could not confirm structural observations against the imported package".into(),
+        );
     }
     Ok(())
 }

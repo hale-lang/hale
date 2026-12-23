@@ -64,8 +64,8 @@ pub struct Function {
     pub inputs: Vec<Sort>,
     /// Successful return type.
     pub result: Sort,
-    /// Full typed definition, or the unsupported projection reason.
-    pub equations: Result<Equations, &'static str>,
+    /// Full typed definition, or the exact projection failure.
+    pub equations: Result<Equations, super::ProjectionIssue>,
 }
 
 /// Source observations of a free entry with pure structural inputs.

@@ -273,6 +273,13 @@ the JSON diagnostic. Group failures by `proof.kind` and use
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
 
+For recursive comparisons the report also shows the constructor and
+the induction hypothesis on each recursive child. In plain verification of
+`tests/lean/verification/playback.hl`, `reading` needs more normalization
+work on `Row::Next`. The `selecting` comparison stays open without
+exhausting that allowance. Both close with `--lean-derive`. A variable
+remainder divisor instead stops projection at the affected function.
+
 ## Exact lengths and positions
 
 For proofs about a buffer, its mathematical length can exceed any
@@ -347,9 +354,11 @@ even outside these scene assumptions.
 
 The `radiance` claim compares a running-total implementation with a
 separate reference. The `exposure` claim bounds the contribution of one
-ray. The command prints a small P2 gray map, visiting all four subpixels
-of each pixel once. It scales the maximum by four to represent means
-without rounding. This preview is deterministic.
+ray. The command prints a small P2 gray map, using the four subpixels
+of each pixel as possible origins. Each ray consumes a fresh draw from
+`std::rand::next_int(4)` with replacement. The same subpixel may be
+chosen several times. Scaling the P2 maximum by four preserves the
+exact pixel sums without rounding.
 
 For sampling, choose a finite list of ray origins per pixel and hold the
 scene fixed. The target is its mean reference intensity. The generated
@@ -359,13 +368,149 @@ exact combination of signed chunk sums, the expected estimate equals
 the target. Its mean squared error is the population variance divided
 by the number of rays. Expected absolute error converges to zero.
 
+When you run `hale ingest-lean --package`, Hale checks each sampling
+row against the compiled proof before reporting coverage. The proof
+name includes a digest of the complete row, including scene geometry,
+numerical bounds and assumptions. Hale also checks how the generated
+theorems depend on each other. This catches drift in a trusted generated
+package. The compiler remains responsible for describing the theorem
+accurately. For an older package without these labels, regenerate it
+from the original program with `hale verify main.hl --lean pkg --lean-derive`
+before auditing it.
+
+Here the compiler can discharge the signed-sum condition from
+`exposure`. Look for `c_0_sampling_0_capacity` in the package. It
+connects the intensity expression to the member selected by the
+refinement and uses the independently checked range 16 through 224.
+A zero-seeded chunk may contain up to 41,175,768,021,673,106 rays,
+which covers each four-ray exposure.
+
+Look for `c_0_sampling_0_output` to see how this applies to `main`.
+For every tape of valid random answers the model prints three header
+lines followed by the 64 reference totals in row order. The output
+proof covers the actual nested loops and the position of each
+`println`. It requires no assumption about randomness for this
+pointwise statement.
+
+Inspect `sweep_0_0_source` to see the ordered range loops and the
+arguments passed to the update. The theorem `c_0_sampling_0_command`
+checks that these lexical bindings produce exactly the projected
+sequence of draws and writes. It covers every valid answer tape and
+rejects a missing, extra or out-of-range answer at any pixel.
+
+The trace in `c_0_sampling_0_trace` records 323 calls on a successful
+run. The command writes the three header lines, then draws four times
+and writes one line at each of the 64 pixels. If the first pixel write
+fails, the completed prefix contains three lines and four answers.
+The result records the attempted line, the error and the host state
+after that call. If a draw fails, its requested bound remains visible
+and there is no answer for that call.
+
+This rule requires a valid tape for successful draws, line writes
+that commit atomically and a host that stops on the first error.
+A refusal can change host state. Partial byte writes and the concrete
+error behavior of the runtime require separate evidence.
+
+The proof in `c_0_sampling_0_frames` reads the signed totals directly
+from the lines in the trace. Each new frame starts with the host state
+left by the preceding one. If any frame stops early, no pixel gets a
+reading, even a pixel written before the error. A malformed total at
+one pixel also invalidates the whole frame. A complete history
+yields the exact rational average of the signed totals divided by four.
+
+For repeated images hold the scene fixed. Suppose each pixel receives
+independent uniform draws across all frames. Combine the printed totals
+in a wider type and normalize by four times the frame count. The
+expected sum of squared errors over the whole frame equals the sum of
+pixel variances divided by that same count of rays per pixel. The
+expected sum of absolute errors tends to zero. The proof makes no
+claim that a particular random generator satisfies this law.
+
+For this scene the compiler also evaluates all 64 coordinates and
+all four possible ray origins. The kernel checks the sum of squared
+error expectations in `c_0_sampling_0_error`. The variances add up
+to 67,296. With four draws per pixel, one frame has expected total
+squared error 16,824 in squared intensity units. Averaging F frames
+under the same draw assumptions divides this value by F.
+For the decoded lines, `c_0_sampling_0_recorded` proves the same
+error formula and convergence in expectation. Its `observed` field
+compares the decoded value at every pixel directly with the camera
+average for that seed. A zero-width image cannot satisfy the camera
+relation. Every seed must produce all F frames. Discarding failed
+runs can bias the result.
+
+The compiler checks the projected geometry in `c_0_sampling_0_visibility`.
+All the coordinate calculations and squared distances for these rays
+fit in signed words. Of the 256 possible rays, 49 see the nearer sphere,
+61 see the other sphere and 146 miss both. The counts include 20 rays
+that hit both spheres and 16 tangent to at least one sphere. A tangent
+to a hidden sphere still counts. These are counts over all possible
+origins, independent of the random answers in any one run.
+
+Look for `c_0_sampling_0_depth` to interpret the same priorities along
+a ray. The camera starts at depth zero. Give the two spheres center
+depths 6 and 17. The checked bound on the squared radius minus the
+squared distance in the image plane is 25, so every point in either
+sphere is at most 5 depth units from that sphere's center. The slabs
+[1, 11] and [12, 22] are disjoint. The theorem covers any placement
+with this separation. If a ray sees a sphere, it intersects that solid
+in front of every other solid it intersects. Otherwise the ray misses
+them all. The model includes tangencies and uses rational depths for
+this discrete orthographic scene.
+
+The compiler also reconstructs the scene from the margins.
+Inspect `camera_0_0` and
+`c_0_sampling_0_scene`. The camera visits rows before columns, so
+its centers are written as [8, 5] and [7, 10] in row-column order.
+The inferred subpixel grid is 2 by 2, the squared radii are 16 and
+25 and the background is 16. The proof checks even those parts of
+the second sphere that the first sphere hides. The image target now
+has a definition using the camera alone. Its expected intensity and
+error come from uniform draws over the four subpixels at each pixel.
+
+This camera is one possible explanation of a finite set of samples.
+Another observation grid or a continuous scene needs its own proof.
+If a layer becomes elliptical, the spherical fit may fail while the
+image proof over ordered signed scores continues to hold.
+
+To connect a finite source of random inputs, inspect
+`c_0_sampling_0_marginal`. Give every possible seed the same weight.
+At one pixel there are 256 ordered sequences of four subpixels. If
+every sequence occurs equally often over the seeds, that pixel has
+the required distribution for one frame. Check this at each pixel.
+Different pixels may even share an entire tape. Within a pixel, using
+one draw four times gives the wrong distribution, even when each
+individual draw is uniform.
+
+For F frames the same check concerns sequences of length 4F. A fixed
+finite set of seeds cannot realize every such sequence for arbitrary
+F. The limit theorem quantifies over a family of populations. The
+concrete random source and its failure modes remain external proof
+obligations. The generated host theorem also accepts approximate
+readings whose error varies with hidden seed state. A missing reading
+fails its premise even at a pixel whose expected value is zero.
+
+For an approximate intersection test use the squared radius minus
+the squared distance as the score. Exact scores work everywhere. An
+approximate score must differ by strictly less than the absolute
+exact score, so a tangent must use an exact zero. This suffices to
+preserve which sphere is visible. A bound of η on selected intensity
+error and δ on the final normalized output error gives a per-pixel
+tolerance of η + δ. This relation requires successful observations at
+every step. When the combined tolerance tends to zero over successive
+frames, the expected total absolute error again tends to zero. A
+fixed display tolerance only provides a bound.
+
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
 prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
 transfers this numerical tolerance to the reference and bounds the
 resulting mean squared error. Missing pixels fail the relation. A
 shrinking tolerance retains convergence. The compiler leaves the
-sampler, display path and target arithmetic for separate verification.
+generator, host I/O and target arithmetic for separate verification.
+The same proof also accepts a bounded display error across the image.
+With 64 pixels and absolute tolerance d, the expected sum of squared
+errors is at most twice the exact value plus 128 × d².
 
 ### Recursive data
 
@@ -420,9 +565,10 @@ Its theorem takes an input decoder and two proofs under the same
 precondition. The decoded call must return the observed word. The
 command must print that word in signed decimal followed by a newline
 and exit with status zero. The theorem then gives that exact command
-behavior for the interpreter's result. Auditing this conditional
-theorem leaves the linked claim open until a target supplies the
-proofs.
+behavior for the interpreter's result. The package audit checks the
+types of the closed command proofs and both premises of the print
+transfer in order. The linked claim stays open until a target supplies
+those proofs.
 
 The program and equation both depend on the compiler reading the
 resolved source correctly. The proof covers pure calls and their
@@ -672,6 +818,7 @@ single packages and cartons. The intervening bit can have either value.
 ### A buffered zlib frame
 
 ```sh
+hale verify tests/lean/verification/header.hl --lean header --lean-derive --check-lean header
 hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
 hale verify tests/lean/verification/zlib.hl --lean framed --lean-derive --check-lean framed
 hale ingest-lean --fold-imports --package framed -o framed-audit
@@ -692,6 +839,14 @@ the trailer split for arbitrary window values. `distance` compares
 one copy in each reader with a separate outcome for any history and
 room. A distance outside the window fails before the room check. A
 valid copy with no space returns `Full` without writing a byte.
+
+In `header.hl`, the two readers in `header` use the same remainder
+test. If you change both divisors from 31 to 29, that claim still
+passes. The separate `checkBits` claim catches the change. Its
+reference weights the first byte by 8 because 256 leaves a remainder
+of 8 modulo 31. Hale checks that the actual word operations fit
+before using this identity. It compares the returned envelope on
+both paths, including a missing byte and a preset dictionary.
 
 In `zlib.hl`, `baseline` checks the full output before limiting it.
 `inflate` checks the bounded expansion. The `boundedFrame` claim compares
@@ -862,6 +1017,283 @@ leave the byte proof open. In `sensor_readings.hl`, the compiler
 uses a reversed comparison, `4097 != bucket(x, bias)`, even inside
 a nested saturation check. Both examples retain their terminal status
 when a reading fails.
+
+A compiler-generated predicate can also carry this guarantee across
+intermediate data types. To inspect the input conditions on expansion
+and the corresponding proof for a producer, run
+
+```sh
+hale verify tests/lean/verification/plan_ranges.hl --lean plans --lean-derive --check-lean plans
+```
+
+In `plans/Proofs.lean`, find `HaleIR.Equations0.conditionalReady`.
+The selected fields require each literal to fit a byte and each tail to
+satisfy the same predicate. A copy distance is a full word. The program
+still reports invalid distances, even when the output is full. A caller
+can also pass an unmasked literal of 511, so this theorem requires the
+input predicate and gives no `word_fit` entry. During package ingestion,
+Hale checks each reported range theorem against the compiled reference
+and capacity argument. Giving this conditional theorem a different name
+cannot discharge the input predicate.
+
+The third claim starts from raw instructions. The ordinary producer
+masks literals and preserves the tail condition through its copy
+builders. Its `c_2_capacity_bytes` theorem therefore applies to all
+instruction sequences. It leaves address fit, ownership and backend
+execution to the caller. In `mail_ranges.hl` the same search tracks a
+sample inside a message, skips the message ID and keeps the terminal
+status intact. A separate header word induces its own visible premise
+on the last claim.
+
+For a parser that builds a literal one bit at a time, inspect the
+generated `region_` declarations in these packages.
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean fixed --lean-derive --check-lean fixed
+hale verify tests/lean/verification/stored_ranges.hl --lean stored --lean-derive --check-lean stored
+hale verify tests/lean/verification/packed_fields.hl --lean packed --lean-derive --check-lean packed
+```
+
+Each row describes the word values allowed at one counter value.
+For the fixed reader, the seven-bit prefix is at least 24. Adding a
+bit therefore gives at least 48, so the first literal subtraction
+cannot underflow. The longer form reaches a prefix between 200 and
+255 before its final bit. In the stored reader, after seven bits the
+accumulator is at most 127 and the next weight is 128. These proofs
+supply `c_0_capacity_bytes` for the fixed reader and
+`c_1_capacity_bytes` for the stored reader, for arbitrary wire inputs.
+
+The two bounded readers in `stored_ranges.hl` share their length
+check. Change the shift on the final length bit from 15 to 14 and
+both can still agree on the wrong answer. The separate `complement`
+claim checks the last step against two independently extracted
+16-bit fields. Hale proves that the last bit and the other 15 bits
+do not overlap, then checks the complement relation. The claim
+preserves rejection, the exact unread tape after an empty block and
+the payload count for a nonempty block. It assumes the supplied
+31-bit accumulator and reuses the payload reader. Plain verification
+leaves both independent length claims open and keeps the two earlier
+comparisons.
+
+The `complete` claim starts earlier, at the first length byte. For
+zero through three available bytes it checks `Short`. For any four
+bytes and tail, Hale proves that the bit-by-bit reader accumulates
+the same fields as the byte reader. Changing the weights of the first
+31 bits can break this proof while preserving the final transition.
+For nonempty blocks the reference then reads one byte per step.
+The `bytes` proof shows that eight bit steps emit the low byte of
+the same word and reach the same next state. It includes an early
+end and the exact suffix when the count reaches one. A zero count
+on entry starts the length phase. In that case the byte reader
+consumes the first length byte and shares the following continuation.
+The four-byte specification handles an empty block separately.
+
+Try changing the decrement in `counted` from one to two. `bytes`,
+`complete` and `dispatched` lose their proofs. The original decoder's
+byte bound still holds. Change the decoder's own weight update from
+doubling to tripling and it loses that bound too.
+
+The `dispatched` claim goes back one more byte. Give the dispatcher
+any nonfinal stored header at an octet boundary. Its three low bits
+are zero and the five padding bits can take any values. Hale checks
+the header bits and the alignment of the remaining octets, proves
+that the dispatcher skips the five bits and then reuses `complete`.
+The resulting plan must equal the byte reader's plan. Change the
+skip counter and `padding` and `dispatched` fail while `complete`
+still holds. Swap the two complement bytes in the reference and
+`complete` and `dispatched` fail while `padding` still holds.
+
+The `flagRead` claim also covers headers that start partway through
+a byte. The eight functions in `starts` call the same dispatcher with
+zero through seven arbitrary padding bits after the header. The low
+bit of `tag` selects whether this is the final block. Three rounds
+of proof reuse connect all eight calls to `independent`, which reads
+whole bytes and uses `ending` to interpret the final flag.
+
+Try changing the condition in `endBody` to `last == 1`. The `flagPolicy`
+claim finds a counterexample even though `flagAlign` still compares two
+calls with the same faulty helper. The independent comparison cannot
+use that helper until the policy checks again. The final padding scan
+is shared. Its separate `finalTail` claim rejects an extra octet and
+accepts an empty suffix. These checks begin with a complete three-bit
+stored header. They do not establish how a preceding compressed block
+reached that position.
+
+The dispatcher can choose between stored, fixed and dynamic blocks,
+or report the reserved type. Run
+
+```sh
+hale verify tests/lean/verification/block_choices.hl --lean choices --lean-derive --check-lean choices
+hale verify tests/lean/verification/report_policy.hl --lean reports --lean-derive --check-lean reports
+```
+
+In `block_choices.hl`, `reader` feeds the three low bits of a word to
+the actual dispatcher. The specification classifies the type with
+one mask. The remaining tape is arbitrary. The proof checks the
+selected reader, its starting arguments, final flag and exact suffix.
+Both sides call the same payload readers. Independent claims check
+all shorter headers and distinguish up to seven final padding bits
+from a trailing byte. Ordinary verification checks both of those
+claims without the extra search.
+
+With `--lean-derive`, the compiler can compare two conditional
+results before splitting the input tape into cases. It collects the
+bit positions read from a word, then tries the smallest low-bit
+window containing them. Replay checks the masked observations
+against the original operations over all 64 bits. Every value in
+the window must select equal results, including arguments passed to
+recursive functions. In `report_policy.hl`, the two settings use bits
+zero and two. The window includes bit one, even though changing that
+bit alone leaves the report unchanged.
+
+Final blocks must apply the end policy after all the literal and
+copy actions. To compare an inline check with a separate pass, run
+
+```sh
+hale verify tests/lean/verification/fixed_end.hl --lean final-block --lean-derive --check-lean final-block
+hale verify tests/lean/verification/labels.hl --lean labels --lean-derive --check-lean labels
+```
+
+For every input tape and every setting of the fixed reader's five
+state words, the two calls in `fixed_end.hl` produce identical plans.
+They share the symbol decoder. One checks padding at the end symbol.
+The other returns the exact unread tape there and checks it after
+parsing. This compares every literal, copy distance and failure, even
+if output later stops at a capacity limit. It establishes where the
+end check can run. It does not establish the code table itself.
+
+Expanding a chain of conditional builders can duplicate the tail many
+times. With `--lean-derive`, the compiler can prove once for each builder
+that a traversal preserves its prefix and continues at the tail. The
+constructor case must retain the payload and every parameter passed to
+the recursive call. Neither a test nor a payload may inspect the tail.
+Lean rechecks these equations in dependency order before the induction
+on the input. In `labels.hl` the tail is the first argument. The same
+rule checks that printing a batch number immediately or adding it in a
+second pass preserves every selected destination and tear line.
+
+To check the transition between blocks, run
+
+```sh
+hale verify tests/lean/verification/block_sequence.hl --lean blocks --lean-derive --check-lean blocks
+hale verify tests/lean/verification/print_queue.hl --lean queue --lean-derive --check-lean queue
+```
+
+The first comparison follows the actual loop. Its reference appends
+a list of actions when the current block reaches a successful boundary.
+It preserves earlier errors. Both traversals use the same single-block
+parser and suffix extractor. Try changing the extractor to return an
+empty tape at every boundary. Both traversals still agree, but the
+separate `cursor` claim loses its proof. That claim checks the returned
+plan against continuing directly on the tape stored in the boundary.
+
+Two loops given the same allowance can both stop early. To check
+that the decoder starts with enough iterations, run
+
+```sh
+hale verify tests/lean/verification/block_budget.hl --lean budget --lean-derive --check-lean budget
+hale verify tests/lean/verification/trace_budget.hl --lean runs --lean-derive --check-lean runs
+```
+
+In `block_budget.hl`, the decoder gets one iteration per input bit.
+The reference extends that allowance by an arbitrary tape. They
+return the same action plan on all byte inputs, including malformed
+ones. The compiler proves that each recursive call has strictly
+less unread input. It counts only input links, so a long sequence
+of copy actions can still carry a short unread suffix. The proof
+checks both branches of every helper that can carry that suffix.
+
+The second example counts runs of equal readings. Its cursor can
+skip several readings in one step. Returning the original cursor
+can make the result depend on how many iterations remain. The
+comparison then loses its proof.
+
+The print queue uses the block sequence rule with different input
+and output types. Each job supplies a stop flag and a report that can
+include pages or a jam. The compiler proves how a report combines
+with the remaining pages, then applies that equation inside the job
+case. Changing only the stop flag breaks the queue comparison while
+keeping the report equation.
+
+The same reasoning applies to the receiver in
+`tests/lean/verification/channel_pairs.hl`. Each sample feeds two
+channels. The receiver strips a marker when an odd number of words
+arrives. Even though the claim about the received data appears first,
+Hale discovers that the samples contribute an even count, then uses
+that fact inside the receiver's parity calculation. Plain verification
+proves the count. Pass `--lean-derive` to check all three claims. The
+third reuses the receiver comparison under a conditional consumer.
+Changing the marker passed to that consumer loses only the third
+proof.
+
+In `tests/lean/verification/playback.hl`, each reading occupies ten
+ticks. Mode 23 mutes them without shortening playback. The filter
+checks the same mode at every tick. The compiler splits on the mode
+once per reading and checks both cases. It reuses the resulting
+equation when a separate function reads the mode from the stream.
+
+For a smaller example, run
+`hale verify tests/lean/verification/category_rows.hl --lean rows --lean-derive --check-lean rows`.
+The filter reconstructs a three-bit category with weights 1, 2 and 4.
+Its specification masks the row identifier once and shifts it right.
+The proof preserves every selected identifier in order.
+
+In `tests/lean/verification/ticket_marks.hl` the same reasoning filters
+an arbitrary list of bookings. It checks the even-numbered bits of the
+gate against the complementary bits of each booking. A collision
+between the two gate masks can produce a carry and loses the proof.
+
+The compiler must also prove how the parser enters and resets the
+counter and where the one-bit inputs come from. `packed_fields.hl`
+uses different argument and field orders to pack six low bits at a
+time. Changing its initial accumulator to 256 in both implementations
+keeps the comparison valid but leaves the byte guarantee open.
+
+A signed test such as `code < 256` also accepts negative codes. The
+compiler follows the lower bound through the lookup and the table
+builder. To inspect this proof in two domains, run
+
+```sh
+hale verify tests/lean/verification/indexed_codes.hl --lean directory --lean-derive --check-lean directory
+hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
+hale verify tests/lean/verification/decoder.hl --lean decoder --lean-derive --check-lean decoder
+```
+
+The directory example preserves positions while skipping unused
+names. A supplied directory can contain position −2, so the first
+claim retains an input condition. The second claim starts its index
+at zero and bounds the number of names first. Its generated proof
+keeps the position plus the remaining length at most 2^63. Look for
+`Index.current` and `Index.advance` in `directory/Proofs.lean`.
+
+The dynamic reader uses the same argument for a literal alphabet.
+Its limit comes from the actual header field `257 + (s & 31)`.
+The mixed reader also needs the unread suffix to contain only bits
+when it starts the next block. In the decoder package, the scalar and
+streamed comparisons against `frameSpec` have `c_0_capacity_bytes` and
+`c_1_capacity_bytes`. The `zlib.hl` reader has `c_8_capacity_bytes`
+on arbitrary wire inputs, independently of the writer round trip.
+
+A fault shared by both readers can escape their comparison. In
+`decoder.hl`, change the first-byte test in the imported `at` from
+`d == 1` to `d == 2`. The frame comparisons still hold. The
+`indexing` and `historyRead` claims have counterexamples because they
+use a separate zero-based definition. Changing only the distance mask
+from 32767 to 32766 leaves `indexing` proved and `historyRead` open.
+The history proof covers the word and sequence operations, assuming
+the supplied history and distance. It gives no physical address or
+allocation guarantee.
+
+For a different use of the same rules, run
+
+```sh
+hale verify tests/lean/verification/price_band.hl --lean prices --lean-derive --check-lean prices
+```
+
+This example compares a masked selection with a direct price range
+and checks a second range on the size of the order. The price, waiver
+and order size have independent values. Changing just the count bound
+leaves the price filter proved.
 
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
@@ -1153,7 +1585,18 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
-On Wasm the command check follows the constructors first. A constructor
+For a signed Wasm command, `command_prints` gives the printed line
+and normal exit in the shared `HaleIR.PrintsWord` relation. The host
+must format the signed argument in decimal, append one newline and
+produce no additional output. The claim covers this invocation of
+`main`. Relating its output to an independent reference function
+requires a separate proof for the selected input.
+
+On Wasm the host passes two zeros to the exported command. Lean tracks
+each argument separately through the wrapper, including local spills.
+It checks that the wrapper forwards both arguments in order and returns
+the implementation's exit status. It also follows the constructor calls
+that run before the implementation. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.
 It also checks that the command drops the host print result before any
@@ -1321,13 +1764,18 @@ returned by the preceding call. The command checks all four values,
 so changing the category alone invalidates the proof even though both
 versions print `22`.
 
+On Wasm32, follow `runtime.execution` to `arenaSlot_runs`. For any
+caller arena pointer, the linked setter writes its four bytes in
+little-endian order and leaves every other byte alone. This check
+does not establish that the pointer names a live arena.
+
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
 
 `tests/lean/verification/record.hl` keeps its state in two records,
 `active` and `backup`, and its claims name the fields by path. On
-Linux x86-64 and macOS ARM64 the same commands check them against the
+Linux x86-64, macOS ARM64 and Wasm32 the same commands check them against the
 linked file. A receiver holds a pointer to each record, so Lean
 follows each method one instruction at a time, as it does for the
 session wrapper below, and works out what the method leaves in every
@@ -1341,8 +1789,15 @@ x86-64 build branches where another build might select, and each owes
 the same transition. It has two premises you should read as
 assumptions: the records and the receiver's pointers to them share no
 byte, and the runtime routines the method calls leave them alone. Edit `self.active.last = 0;` to write `backup`
-and the `frame` claim fails before any linked file is read. Wasm32 has
-no reader for these methods yet.
+and the `frame` claim fails before any linked file is read.
+
+The entry gives the pointer width as `pointer_bytes`. The native
+targets use eight bytes. With `--target wasm32`, Lean follows
+four-byte pointers at offsets 4 and 8 in the linked `Window` methods.
+Every state word is still eight bytes. The `owned_l1_m0` theorem
+derives the same result given a live mapping of those bytes and a
+bound on writes by the arena routines. Construction, the allocator
+implementation and the callers remain outside this check.
 
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
@@ -1359,8 +1814,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 and macOS ARM64 you can check the same claim against
-the linked file.
+On Linux x86-64, macOS ARM64 and Wasm32 you can check the same claim
+against the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -1370,8 +1825,22 @@ registers hold at entry and whatever each load and call returns. The
 manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. Wasm32
-keeps the model theorem for this claim.
+receiver and the runtime contracts the specification lists.
+
+For Wasm, use `--target wasm32` on both commands and pass
+`--lean-artifact app.wasm` to the verifier. A branch on a marker byte
+treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
+to be zero or one. `c_0_serves` relates the publications of a returning
+wrapper to the model worker under the live receiver and ledger
+premises. A failed dispatch that ends in panic is a separate path.
+Nothing here guarantees that a remote observer received a reply.
+
+In `retry.hl` the Wasm package also checks the method that submits
+the request. Look for `keyed-sender` in the manifest. It proves one
+request per successful call and checks that a failure goes to panic.
+The local dispatch contract must insert the request. A subsequent
+queue drain can change the queue again. The sender theorem does not
+prove how many times the application calls it.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
@@ -1759,6 +2228,32 @@ whose known effects belong to the allowed set. These readings assume
 faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
+
+### Reusing a checked exclusion
+
+`Language.Substitution` in `lean/HaleCore` can join the compiler's
+existing closure certificates across a binding, including a callback
+through a reachable hole. Each part uses its own generated
+`model_<ordinal>`, `claim_<ordinal>` and `cert_<ordinal>`. For instance,
+with the `Model`, `Claims` and `Certs` modules of the `pilot.hl` package
+and `Language.Substitution` imported, this checks the identity binding.
+
+```lean
+open HaleCore HaleCore.Composition
+def parts : List Part := [{ model := model_2, claim := claim_2, cert := cert_2 }]
+#guard (compose? parts model_2 claim_2).isSome
+```
+
+For multiple components, give each part a `qualify` function mapping
+its local indices into the common function table. Supply the full
+joined model and desired group or effect exclusion to `compose?`. It
+checks root coverage, selected steps and forbidden observations before
+returning a standard certificate. `none` leaves the claim unresolved.
+The caller remains responsible for supplying the actual joined tables.
+
+Run `scripts/check-composition.sh` to exercise the compiler pilots, or
+pass a trusted local package directory and the ordinal of an exclusion.
+The script checks the returned certificate and rejects a missing one.
 
 ### Following a message
 

@@ -1015,3 +1015,100 @@ fn universal_first_premise_does_not_block_later_ground_binding() {
         replay_search(&t, &out_with_pb.lemmas, &out_with_pb.facts, ok).unwrap();
     }
 }
+
+#[test]
+fn search_with_reason_distinguishes_rounds_subgoals_depth_and_work_after_pruning() {
+    let c = |name: &str| app("Node", name, vec![]);
+    let f = |x| app("Node", "f", vec![x]);
+    let g = |x| app("Node", "g", vec![x]);
+
+    // `g(f(a)) = g(f(b))` expands to `f(a) = f(b)`, which proves at round 1
+    // from seed `a = b`, and then stops at `rounds: 1` before proving `goal`
+    // at round 2. Pruning removes `f(a) = f(b)`, leaving only round-0 seeds,
+    // while `search_with_reason` still reports `Rounds`.
+    let nested = Table::from([
+        (
+            "ab".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: Term::eq(c("a"), c("b")),
+            },
+        ),
+        (
+            "goal".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: Term::eq(g(f(c("a"))), g(f(c("b")))),
+            },
+        ),
+    ]);
+    let (out_rounds, reason_rounds) = search_with_reason(
+        &nested,
+        SearchLimits {
+            rounds: 1,
+            ..SearchLimits::default()
+        },
+        |id, _, _, r| r.is_some() || id == "ab",
+    )
+    .unwrap();
+    assert!(out_rounds.exhausted && out_rounds.lemmas.is_empty());
+    assert_eq!(reason_rounds, Some(SearchExhaustion::Rounds));
+
+    let t = Table::from([
+        (
+            "grow".into(),
+            Statement {
+                binders: vec!["Node".into()],
+                assumptions: vec![],
+                conclusion: Term::eq(Var(0), f(Var(0))),
+            },
+        ),
+        (
+            "goal".into(),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: Term::eq(f(f(f(c("a")))), c("z")),
+            },
+        ),
+    ]);
+    let ok = |id: &str, _: &Statement, _: &Table, r: Option<&Rule>| r.is_some() || id == "grow";
+
+    let (out_subgoals, reason_subgoals) = search_with_reason(
+        &t,
+        SearchLimits {
+            subgoals: 1,
+            ..SearchLimits::default()
+        },
+        ok,
+    )
+    .unwrap();
+    assert!(out_subgoals.exhausted && out_subgoals.lemmas.is_empty());
+    assert_eq!(reason_subgoals, Some(SearchExhaustion::Subgoals));
+
+    let (out_depth, reason_depth) = search_with_reason(
+        &t,
+        SearchLimits {
+            depth: 1,
+            ..SearchLimits::default()
+        },
+        ok,
+    )
+    .unwrap();
+    assert!(out_depth.exhausted && out_depth.lemmas.is_empty());
+    assert_eq!(reason_depth, Some(SearchExhaustion::Depth));
+
+    let (out_work, reason_work) = search_with_reason(
+        &t,
+        SearchLimits {
+            work: 1,
+            ..SearchLimits::default()
+        },
+        ok,
+    )
+    .unwrap();
+    assert!(out_work.exhausted);
+    assert_eq!(reason_work, Some(SearchExhaustion::Work));
+}

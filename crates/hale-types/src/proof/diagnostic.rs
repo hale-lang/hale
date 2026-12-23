@@ -34,7 +34,7 @@ impl Refusal {
                 return p;
             }
             Self::Missing(s) => ("unresolved", s),
-            Self::Violated(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
+            Self::Violated(s) | Self::KeyedRestart(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
             Self::Invalid(s) => ("invalid", s),
         };
         let (law, arg, bound) = goal.predicate.parts();
@@ -102,7 +102,10 @@ pub fn describe(p: &Report) -> String {
     } else {
         s.push_str(&format!(" Assuming {}.", p.assumptions.join(", ")));
     }
-    if !p.unsupported.is_empty() {
+    // Projection can already name the unsupported operation verbatim.
+    if !p.unsupported.is_empty()
+        && !matches!(p.unsupported.as_slice(), [op] if p.detail.ends_with(*op))
+    {
         s.push_str(&format!(
             " The unsupported step involves {}.",
             p.unsupported.join(", ").replace('_', " ")

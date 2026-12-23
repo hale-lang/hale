@@ -1,0 +1,96 @@
+// A sparse directory records positions in the original name list.
+// Skipped names still consume one position. An absent name stops
+// delivery and returns the complete prefix already written.
+type Names { node: Name = Name::End; }
+type Name = enum { End, More(Int, Names) };
+type Directory { row: Record = Record::Empty; }
+type Record = enum { Empty, Key(Directory, Int, Int) };
+type Report { node: Item = Item::End; }
+type Item = enum { End, Missing, Full, Sent(Report, Int) };
+
+fn put(id: Int, tail: Names) -> Names {
+    return Names { node: Name::More(id, tail) };
+}
+fn prefix(xs: Names, n: Int) -> Names {
+    return match xs.node {
+        Name::End -> Names { node: Name::End },
+        Name::More(id, t) -> if n == 0 { Names { node: Name::End } }
+        else { put(id, prefix(t, n - 1)) },
+    };
+}
+fn enumerate(xs: Names, i: Int) -> Directory {
+    return match xs.node {
+        Name::End -> Directory { row: Record::Empty },
+        Name::More(id, t) -> if id == 0 { enumerate(t, i + 1) }
+        else { Directory { row: Record::Key(enumerate(t, i + 1), id, i) } },
+    };
+}
+fn build(xs: Names, flags: Int) -> Directory {
+    return enumerate(prefix(xs, 7 + (flags & 511)), 0);
+}
+fn locate(dir: Directory, id: Int) -> Int {
+    return match dir.row {
+        Record::Empty -> 999,
+        Record::Key(t, label, i) -> if label == id { i } else { locate(t, id) },
+    };
+}
+fn answers(q: Names, dir: Directory) -> Report {
+    return match q.node {
+        Name::End -> Report { node: Item::End },
+        Name::More(id, t) -> if 256 > locate(dir, id) {
+            Report { node: Item::Sent(answers(t, dir), locate(dir, id)) }
+        } else { Report { node: Item::Missing } },
+    };
+}
+fn take(xs: Report, n: Int) -> Report {
+    return match xs.node {
+        Item::End -> Report { node: Item::End },
+        Item::Missing -> Report { node: Item::Missing },
+        Item::Full -> Report { node: Item::Full },
+        Item::Sent(t, i) -> if n == 0 { Report { node: Item::Full } }
+        else { Report { node: Item::Sent(take(t, n - 1), i) } },
+    };
+}
+fn transmit(q: Names, n: Int, dir: Directory) -> Report {
+    return match q.node {
+        Name::End -> Report { node: Item::End },
+        Name::More(id, t) -> if 256 > locate(dir, id) {
+            if n == 0 { Report { node: Item::Full } }
+            else { Report { node: Item::Sent(transmit(t, n - 1, dir), locate(dir, id)) } }
+        } else { Report { node: Item::Missing } },
+    };
+}
+fn requested(q: Names, n: Int, dir: Directory) -> Report {
+    return take(answers(q, dir), n);
+}
+fn process(q: Names, n: Int, names: Names, flags: Int) -> Report {
+    return transmit(q, n, build(names, flags));
+}
+fn planned(q: Names, n: Int, names: Names, flags: Int) -> Report {
+    return take(answers(q, build(names, flags)), n);
+}
+
+group direct = { transmit };
+claims { raw: require refines(all direct, requested); }
+group packed = { process };
+claims { response: require refines(all packed, planned); }
+
+fn read(xs: Report, n: Int) -> Int {
+    return match xs.node {
+        Item::End -> 600,
+        Item::Missing -> 601,
+        Item::Full -> 602,
+        Item::Sent(t, i) -> if n == 0 { i } else { read(t, n - 1) },
+    };
+}
+fn main() {
+    let e = Names { };
+    let xs = put(7, put(0, put(1234, e)));
+    let q = put(1234, put(7, put(55, e)));
+    std::test::assert(read(process(q, 3, xs, -1), 0) == 2, "original position");
+    std::test::assert(read(process(q, 3, xs, -1), 1) == 0, "first position");
+    std::test::assert(read(process(q, 3, xs, -1), 2) == 601, "missing label");
+    std::test::assert(read(process(q, 1, xs, -1), 1) == 602, "full");
+    let bad = Directory { row: Record::Key(Directory { }, 1234, -2) };
+    std::test::assert(read(transmit(q, 1, bad), 0) == -2, "raw negative position");
+}

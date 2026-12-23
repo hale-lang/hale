@@ -1956,14 +1956,42 @@ are accepted. A linked theorem applies that expression to the
 return word obtained from the actual bytes.
 
 The `session` profile requires two distinct locally routed topics,
-unbounded queues, one static receiver per topic with the same literal
-`Int` key and explicit publication sites with matching key fields.
-There must be a request publisher. One private serialized handler is
-the only reply publisher. It returns early if its private Boolean ledger
-is set, publishes a literal reply with `or raise`, and sets the ledger.
-Constructor overrides, external writes, other entry paths, open
-populations, remote bindings, failure handlers and unmodeled transitions
-block certification.
+unbounded queues, one static receiver per topic and a request publisher.
+One private serialized handler is the only reply publisher. Its delivery
+transition must have the only output on the reply subject, at the actual
+reply site and at most once per invocation. Constructor overrides,
+external writes, other entry paths, open populations, remote bindings,
+failure handlers and unmodeled transitions block certification.
+
+* For a single literal `Int` key, both endpoints and the request sites
+  must agree on the key. The handler returns early if its private Boolean
+  ledger is set, publishes a literal reply with `or raise`, and sets the
+  ledger.
+* To accept all `Int` keys, both topics use `on_unmatched: fallback` and
+  a single `where key == _` subscriber. A delivery reads a private
+  non-evicting set or map. The projection walks both outcomes of the
+  membership test, using the resolved form methods and collection index.
+  A hit exits without effects. A miss must publish once before inserting.
+  The lookup operand, reply correlation field and inserted index must
+  each come from the same incoming correlation field. The private
+  collection starts empty. No other reader may escape with its handle.
+  Request expressions can supply any Int, including negative values.
+  The unbounded profile assumes successful storage and dispatch with
+  live subscribers. Its storage grows with distinct keys.
+
+The dynamic evidence carries the request publication sites, both
+subscriptions, reply site, handler identity and ledger projection.
+`HaleHistory.Keyed.Checked` proves the three key equations and the
+same-key and other-key effects of each step. A single shared history
+and the global publication stream are represented newest first.
+Restricting this history to any one key and filtering the actual
+reply stream gives the one-key observation. Lost acknowledgements
+clear only their own acknowledgement. Restart clears all volatile
+acknowledgements. A retained collection and an atomic commit are
+separate storage properties. `KeyedHistory.lean` proves the relation
+to the single-key semantics by induction. Source extraction, the
+resolved form operations and the dispatch assumptions are trusted.
+A linked wrapper needs its own check of those operations.
 
 The unit of identity is the correlation key throughout a session. The
 observation is a successful reply publication, independent of downstream
@@ -2068,6 +2096,30 @@ For each discovered position, `Proofs.lean` includes
 These additional roots are included in `ingest-lean` coverage without
 increasing the number of claims or the linked count.
 
+For each listed row, package ingestion requires a direct dependency
+from `c_N_sampling_i` to `sampling_evidence_<digest>`, the theorem
+that applies `HaleIR.Sampling.checked` to the refinement. The digest
+is lowercase SHA-256 of the UTF-8 prefix `hale:sampling:v1:` followed
+by the complete compact JSON row with object keys sorted recursively.
+Array order matters. Before folding imports, the importer checks the
+claim and range dependencies and the supporting theorem arguments.
+It independently validates the reported assumptions and observations
+against the contract schema used for emission.
+
+The importer also asks Lean to compare the inventory with the compiled
+definitions and theorem types. This includes the signature, chunk bounds
+and membership, header code points, loop extents, draw count and domain,
+update and accumulator, source binding count and printed slot, variance,
+visibility counts, depth bound and camera geometry wherever present.
+Changing the same header in both the source and the sweep still fails
+if it differs from the reported lines. The comparison runs only for
+packages with sampling rows. Any disagreement stops coverage generation.
+
+Regenerate older sampling packages with `--lean-derive`. Source
+extraction remains a compiler obligation. The manifest selects the roots,
+and successful ingestion does not authenticate source files, establish
+the random generator law or discharge host and backend premises.
+
 * An observation is one complete input vector. The evaluator overwrites
   the running total at every call. The signal is the signed result of the
   reference at zero. Folding any group member over any finite batch from
@@ -2097,10 +2149,333 @@ increasing the number of claims or the linked count.
   absolute error tends to zero too. A fixed positive tolerance gives
   only the finite error bound.
 
+**Checked chunk capacity.** For a scalar sampling proof, discovery can
+use a second proved claim with one universal result and a pair of
+inclusive comparisons against signed constants. The comparisons must
+bound exactly the same word from below and above. The compiler sets
+the accumulator of a selected member to zero and removes additions
+and subtractions of zero. It matches the remaining word to the bounded
+term by positional renaming, preserving repeated arguments. This can
+match a call whose parameters were reordered during projection.
+
+A match emits `c_N_sampling_i_capacity` and records the proof, source
+range ordinal, member, endpoints and `max_chunk` in the sampling row's
+`capacity` field. Lean checks the selected member against the model and
+the refinement, applies the independent bound theorem, and checks both
+endpoint products. For a signed lower bound L and upper bound U, the
+chosen limit K satisfies
+
+```text
+-2^63 <= K * min(L, 0)
+          K * max(U, 0) < 2^63
+```
+
+The count is capped at 2^64 - 1 even if every contribution is zero.
+Every zero-seeded batch of length at most K has a representable signed
+sum. The same holds for each prefix. A segmentation with this length
+bound and a permutation of all samples satisfies the exact partition
+requirement. The caller still must establish the segmentation, its
+lengths and exact widening. An unavailable or unrelated bound leaves
+the original fold and expectation proofs intact.
+
 Source extraction, scene selection, actual sampling, target arithmetic,
 the batch driver, image encoding and the link to the backend remain
 outside this model theorem. The typed expression, the folded calls and
 their observations are checked separately from those obligations.
+
+**Sampled commands.** The optional `sampling[].output` record is
+available only if the compiler projects the whole body of an ordinary
+command. The projection starts with an optional sequence of literal
+`println` calls and follows zero-based ranges in source order. At each
+coordinate, a zero-initialized word accumulates the results of a
+positive fixed number of calls. Each update consumes a fresh
+`std::rand::next_int` with a fixed positive upper bound. The arguments
+can use pure word expressions over the draw and coordinate indices.
+The accumulator is passed unchanged in its inferred position. The
+iteration index cannot be observed, and the final statement prints
+the accumulator once. Call identities come from the type checker.
+Unprojected commands leave any independent refinement, exposure
+statistics and capacity theorems available.
+
+`HaleIR.Sampling.Sweep` records the index space, argument expressions,
+resolved member and draw contract in the application model.
+`c_N_sampling_i_output` is a replay root of type
+`HaleIR.Sampling.Rendered`. Its checked premises include a capacity
+proof covering the draw count and membership of the actual callee.
+The kernel evaluates the arguments and the selected update body. It
+proves exact signed totals for every input tape of the required shape.
+`MatchesOutput` observes the whole ordered list of printed lines,
+including literal lines and repeated observations. A failed execution
+has no successful observation. The theorem preserves the prefix lines
+as data. Interpreting a header as metadata for an external image
+format requires a separate format check.
+
+The optional `c_N_sampling_i_command` theorem checks the typed entry
+against that sweep. In `HaleIR.Sampling.Command.Source`, a header print
+retains its string or signed literal. Each nested range has its own
+bound. Inside the ranges, a mutable word starts at the source initializer.
+A counted loop introduces the actual counter and retains local expressions
+on either side of the draw. Slots follow lexical order. The assignment
+contains the resolved body and *all* of its original operands, including
+the running word. A final signed print reads the designated word slot.
+
+`Command.Projects` proves that exactly the valid tapes can supply the
+entry. On those tapes it preserves request order, returned draws and
+printed lines. `Command.Executes` uses the same driver and result type
+as the ordered trace. Its outcomes agree with the specification even
+when a driver refuses a request and changes its state.
+`Command.Projects.histories` proves that successive invocations on
+a valid multi-frame tape produce exactly the records consumed by
+the numerical reader, including any stopped frame. Tape rejection
+is distinct from a host refusal on a valid tape. The proof is by
+induction over the nested ranges and the iteration count. At every
+iteration the kernel checks the arguments obtained by evaluating the
+lexical bindings against those of the closed reduction for arbitrary
+coordinates, counter, draw and accumulator.
+
+This check caps the combined number of axes, bindings and arguments at
+128 and charges 32,768 nodes for local terms and their substitutions.
+An unsupported substitution or a limit leaves just `output.source`
+open. Resolution of typed calls, extraction of pure word terms, matching
+the supported statement forms and serialization remain trusted.
+
+For each coordinate, a fixed population consists of the integers from
+zero up to the exclusive bound. The reference maps each integer and
+the coordinate to a contribution. Statistical guarantees assume
+independent uniform draws with replacement at this coordinate across
+all frames. No independence between coordinates is needed. For F
+positive frames of D draws each, split the tape into F consecutive
+groups, execute the same word reduction on each, widen the printed
+totals and divide their sum by F × D exactly. Each normalized pixel is
+unbiased. The expected sum of squared errors over the image is the sum
+of the population variances divided by F × D. The expected sum of
+absolute errors converges to zero as F increases.
+
+`WithinImage` accepts other decoded observations that succeed within
+a nonnegative absolute tolerance d on every supported tape. The
+theorem transfers that relation to the reference. For P coordinates
+the expected sum of squared errors is at most twice the exact error
+expectation plus 2 × d² × P. This statement does not require independent
+rounding errors. A nonzero fixed display tolerance need not vanish.
+
+For a chain of ordered comparisons, `c_N_sampling_i_visibility`
+checks the alternatives at every coordinate and draw in the support.
+The relation uses mathematical integers. It checks that every input
+expression, guard operand, candidate and fallback fits a signed word,
+including hidden alternatives. The first satisfied comparison wins.
+The conclusion relates this selection to the exact contribution used
+for the image. For `x < y` or `x ≤ y` the
+signed margin is `y - x`. A zero margin satisfies only the closed
+comparison. The manifest records how often
+the first candidate, a later candidate or the fallback wins. Separate
+counts report multiple satisfied comparisons and any zero margin.
+
+A numerical implementation can supply the scores and candidate values
+through `Visibility.Errors`. For each score, require exact agreement or
+absolute perturbation strictly below the magnitude of the margin. This
+forces exact agreement at tangencies. Selection is then identical. If
+each selected value is within η of the exact value and normalization
+and display add at most δ per pixel, `Certified.numerical` establishes
+the image bound above with d = η + δ. All samples and pixels must be
+present. The model imposes no particular mechanism for computing or
+rounding approximate scores. When that total tolerance tends to zero
+with more frames, `Certified.converges` preserves convergence of the
+expected sum of absolute errors over the entire image.
+
+The conditional interpretation in `c_N_sampling_i_depth` treats a layer
+as a solid along the positive ray. At rational depth t, compare the
+squared distance from its center depth with its signed margin, using
+the layer's own strict or closed comparison. For projected spheres
+the margin is r² − dx² − dy². The kernel checks the resulting equivalence
+to the three-coordinate squared distance test. For other applications
+this geometric interpretation is optional.
+
+The compiler proposes a nonnegative upper bound B on every margin,
+including hidden alternatives. The kernel rechecks it over the full
+support. Let w be a nonnegative slab half-width with w² ≥ B. Assume
+center depths at least w, in layer order, separated by more than 2w.
+For example, the proof constructs equally spaced centers starting at
+w + 1 with spacing 2w + 1. Each ray either misses every solid or the
+selected layer has an intersection and all its intersections precede
+those of all other layers. The selected value agrees with the signed
+contribution in the output theorem. This relation uses solid membership
+and requires no computation of a surface root. Interleaved depth ranges,
+perspective projection and continuous pixel integrals need separate
+specifications.
+
+For a regular grid the compiler attempts an independent geometric
+witness. The candidates are ordered integer factorizations of the
+number of possible draws, one subpixel stride per axis. The last axis
+varies fastest, for both pixels and their subpixels. For a signed
+margin g and unit vector eᵢ, the candidate center component Cᵢ
+satisfies `2 Cᵢ = g(eᵢ) − g(0) + 1`. The squared radius is
+`g(0) + sum(Cᵢ²)`. The search requires at least two points per axis,
+integer centers, nonnegative squared radii and constant layer values
+and background. It checks every coordinate, draw and layer against
+the candidate, even after an earlier success. It tries multiple grid
+shapes within 262,144 work units, charging for every divisor attempted
+and for support size times rank times one plus the number of layers.
+The first complete fit supplies one possible scene. No uniqueness or
+agreement off the finite grid is implied.
+
+The kernel checks `c_N_sampling_i_scene` against the original expression.
+Its `Camera` contains the extents, strides, centers, squared radii, tie
+rules, layer values, background and a slab half-width w. The compiler
+chooses the smallest integer w covering every radius. The theorem
+checks coverage and supplies center depths w + 1, 3w + 2 and so on.
+The camera layout and image relations require at least one spatial
+axis with every extent positive. A header without pixels cannot
+satisfy these relations by ranging over an empty grid.
+At every supported position and draw the reconstructed contact scores
+and values agree with the full list of alternatives. The theorem
+certifies the frontmost intersection or miss, the ordered output
+lines, the expected pixel values and the equality of squared image
+error with the reduction proof. Expected absolute image error tends
+to zero under the same sampling law, including for successful
+observations with vanishing tolerance.
+
+The optional `c_N_sampling_i_marginal` theorem takes a nonempty finite
+population of seeds. Repeated entries have multiplicity. For each
+coordinate, map the population to tapes of length n and supply a
+permutation to a fixed number of copies of the Cartesian product of
+the one-draw list with itself n times. `HaleIR.Sampling.Marginal.Histogram` expresses
+this finite check. Its proof implies that every emitted tape is valid
+and its expectation on every statistic agrees with the product law.
+The number of independent draws required at one coordinate is the
+number of frames times the number of draws per frame.
+
+The population may vary with the number of frames. For example, four
+draws per frame from four alternatives require support for 4^(4f)
+different tapes at each coordinate after f frames. A deterministic
+driver with a single initial 64-bit state and no fresh inputs could
+supply at most 2^64 tapes, insufficient by nine frames. A backend must
+justify its own draw law to transfer the expectation guarantee. Exact
+per-tape results remain available independently of that law.
+
+This suffices for the ordered single-frame observation and transfers
+unbiasedness and expected squared error to normalized output over
+the seed population. A constructed witness reuses a single product
+tape across coordinates. No independence between coordinates is
+needed. Numerical observations may depend on all seed state. The
+`Reads` premise requires them to succeed at every supported seed and
+pixel and differ from the exact camera average by at most a uniform
+absolute tolerance. The aggregate squared error bound and convergence
+of expected absolute error at vanishing tolerance apply to that
+joint population.
+
+The `substitute` field compares two commands certified independently
+against one explicit camera. Require equal headers and draws per pixel.
+Then the coordinate order, requested bound, valid tape set and ordered
+outputs over every valid tape agree. Two commands can have the same
+refinement and range claims while printing different headers. This
+relation requires the separate camera proofs and interface equalities.
+This successful-output relation also supplies the premises for
+the ordered call comparison below.
+
+The host theorem is conditional. A fixed finite seed space may
+fail the multiplicity test even for one frame. For a nontrivial
+draw domain it cannot cover all finite tape lengths. The limit
+quantifies over populations indexed by frame count. The compiler
+neither enumerates those populations during verification nor assumes
+that a particular random generator satisfies the premise.
+
+The object at `sampling[].output.visibility.scene` records the inferred
+parameters or the reason reconstruction remained open. In particular
+a failed fit does not affect the ordered comparisons, the independently
+proved range or the statistical error law.
+
+For each projected sweep, `c_N_sampling_i_trace` gives a
+`HaleIR.Sampling.Host.Certified` contract. It uses the same update and
+argument mapping as the image theorem. The required sequence is defined
+by the header, ordered coordinates, bound, tape and specified signal.
+Each draw precedes its coordinate's line. The full schedule contains
+the header length plus the coordinate count times one plus the number
+of draws per coordinate. Filtering the successful schedule for writes
+recovers the command output. This proof uses no distributional or
+geometric assumptions.
+
+A backend supplies a `Host.Driver` over its own state and error types.
+On a draw the driver sees the exclusive upper bound. On a write it sees
+the requested text. A success commits the event, including the answer
+from the tape for a draw, and advances the state. A refusal has its own
+post-state and error. The `outcomes` field proves that running the
+projected schedule gives exactly `Host.Observed` on the required
+sequence. The `failure` field applies to every decomposition into a
+successful prefix, one refused request and an arbitrary suffix. Only
+the prefix is committed. A failed draw supplies no answer.
+
+The manifest records this conditional result in `sampling[].output.trace`.
+The host must bind successful draws to a valid tape, preserve call order,
+write complete lines atomically and stop on the first error. A partial
+run can use any valid tape extending the answers it observed. Byte
+encoding, actual device behavior, runtime error handling and linked
+execution remain open. For substitution, give the trace theorem's
+`substitute` field the `lines`, `order`, `requests`, `domain` and
+`output` fields from `Marginal.Agreement`, or prove them separately.
+The result preserves accepted tapes and every outcome for the same
+driver and initial state, including error states.
+
+For repeated invocations, `c_N_sampling_i_frames` checks the signed
+lines of each frame in the ordered trace. The host state carries across
+frame boundaries. A failed request ends the sequence and retains the
+last frame's completed prefix, refusal and post-state. The reader
+rejects histories with a failure or the wrong frame count. It checks
+the header and line count of every frame and verifies that every
+data line is a canonical signed decimal before reading a coordinate.
+A malformed line invalidates every reading from that history, even
+at other coordinates. The proof relates exact
+integer addition of these values and rational division by the total
+number of draws per coordinate to the normalized estimate. A valid
+tape supplies that many in-range values to each coordinate.
+
+When camera inference succeeds, `c_N_sampling_i_recorded` proves
+unbiasedness, the exact expected total squared error and convergence
+of the expected total absolute error for these decoded readings. It
+requires a positive frame count, the product law at each coordinate
+and completion for **every** seed in the population. No premise about
+the numeric value observed on a successful run is needed. The
+`observed` field proves the decoded values satisfy `Marginal.Reads`
+for this camera with zero tolerance. Every seed supplies a reading at
+the all-zero coordinate and at every other position in the grid. One
+witness uses the product tape shared across all coordinates with an
+always-accepting driver. This witness does not discharge the random
+generator law or the host contract for a concrete runtime. A host
+using rounded values still owes the corresponding error bound.
+Two implementations with the same checked camera, header and draws
+per coordinate preserve entire histories under this driver interface,
+including failures. Their declared claims alone are insufficient.
+
+For small finite spaces, discovery also proposes a reduced rational
+value for the sum of coordinate variances. With D possible draws and
+signed signal values x, each coordinate contributes
+`(D × sum(x²) - sum(x)²) / D²`. The calculator evaluates the projected
+words using their wrapping semantics and accumulates these moments
+with checked integers. `c_N_sampling_i_error` checks the coefficient
+again by kernel evaluation of the rational definition. Its conclusion
+covers every positive number of frames. The manifest records the
+numerator and denominator in `sampling[].output.variance`. The expected
+sum of squared errors equals that coefficient divided by the total
+draws per coordinate. The number of possible draw values can differ
+from the number of draws per frame.
+
+The optional calculation limits the index space to 32 axes and
+131,072 units of work. The estimate multiplies the number of
+coordinates and possible draws by the sum of the expression sizes,
+rank, coordinate count and population size. A data-dependent loop,
+excess work or a moment outside the calculator's range leaves a
+symbolic error identity with the reason recorded. These limits
+apply to the optional variance and visibility checks. Integer overflow,
+an unsupported comparison or an absent ordered choice leaves visibility
+open with a reason in `sampling[].output.visibility`. The word-level
+proof and any independently checked variance remain available.
+
+The application model treats a random call as a request for one
+answer on its input tape and a print as a successful line event. The
+generator's distribution, host failures, byte encoding, exact
+normalization by the consumer and linked execution require their own
+evidence. Extraction from checked syntax to the lexical command
+remains trusted. When `output.source` is open, the further projection
+to the sampled sweep also remains trusted.
 
 The structural fragment accepts one inductive argument. The result is
 an `Int` or a value of a declared inductive family. The argument and
@@ -2386,9 +2761,15 @@ The bound quantifies over all finite inputs and interprets the selected
 word as an unsigned number of slots. Its entry in `sequence_bounds`
 identifies the zero-based argument, unit and interpretation. The root
 is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
-argument K. Ingestion rejects disagreement between name and position.
-Ingestion checks it as a separate root. An unbounded reference may
-still admit a refinement proof without this additional theorem.
+argument K. The importer checks each conjunct against the imported
+entry and the declared argument of its function type. It uses the
+same argument for the capacity, buffer and byte range theorems.
+Renaming the roots and changing the manifest together cannot substitute
+a different word. For instance, in `history.hl` the copy distance can
+be one when the room and actual output length are both three.
+Removing either optional byte report leaves the capacity check active.
+An unbounded reference may still admit a refinement proof without
+this additional theorem.
 
 A bounded result with a single recursive constructor carrying one word
 and one tail also admits a lossless byte-buffer view. The payload and
@@ -2425,23 +2806,240 @@ retain those facts within their own scope. A second unhandled marker,
 a wider mask or a check at a different index leaves the bound open.
 The proof observes the original word before any narrowing.
 
+If this direct proof leaves the bound open, the compiler can infer
+predicates on intermediate constructor families. Each predicate
+requires the same property on every recursive child and bounds only
+the additional fields demanded by consumers. Different variants can
+carry different obligations, including an embedded family or an
+unrestricted terminal code. A helper may require several arguments
+at arbitrary positions. The search propagates those requirements
+back to the actual arguments, including changed recursive arguments,
+and repeats until the selected fields and input positions stabilize.
+The limit is 64 passes and 131072 expression visits in total. An
+unsupported expression or exhausted search leaves the dependent
+range proof open.
+
+The generated `selected_K` definitions state the inferred predicates
+over the same inductive types as the source equations. In the presence
+of remaining input premises, `HaleIR.EquationsN.conditionalReady`
+states those implications for every member and the reference. This
+is an auxiliary theorem in the generated package. It supplies no
+unconditional `word_fit` evidence. Closing all premises at the public
+reference permits the usual `_bytes` root.
+
+In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
+passes unrestricted `Copy` distances to the window and lookup checks.
+An arbitrary public plan may contain a literal of 511. The producer
+`prepare` masks each literal and passes the remainder through the
+copy builders, so the composed comparison earns `c_2_capacity_bytes`.
+This covers prepared plans through expansion and limiting. Deriving
+the same property for an arbitrary wire parser requires evidence for
+its actual producer equations.
+
+For selected arithmetic payloads, a second analysis discovers an
+inductive table of intervals indexed by a word counter. Common equality
+and disequality tests on ordinary arguments guard the table. Literal
+resets provide row zero. Each continuing edge increments the counter
+or sets the next value directly. A row must establish every possible
+successor or contradict an actual branch guard. At a call from outside
+the recursion the proof must establish a reset or show that the phase
+is inactive. No invariant on internal function parameters is assumed
+at the public boundary.
+
+The compiler checks bounds on the actual 64-bit additions, products
+and subtractions before using mathematical intervals. A failed signed
+less-than test against a nonnegative literal can raise a lower bound on
+the same resolved expression. One-bit fields require an explicit input
+predicate or a producer proof, such as a mask with 1. Generalization
+is over the entire recursive input, including malformed suffixes. The
+analysis attempts up to eight counters and tracks up to eight word
+parameters, 512 relevant call or emission sites and 32 rows per
+function. Each generated arithmetic induction has a local limit of two
+million Lean heartbeats. Unsupported or unbounded arithmetic leaves
+the independent byte adapter and length theorem intact.
+
+For `fixed_block.hl`, the reference parses the actual bit stream.
+In the literal phase the compiler derives prefix intervals of 24 to
+127 at seven bits and 200 to 255 at eight bits. These justify both
+subtractions on the respective literal paths. The resulting
+`c_0_capacity_bytes` covers arbitrary input words and room, including
+invalid and truncated inputs. The independent writer round trip retains
+`c_5_capacity_bytes`. In `stored_ranges.hl`, the same analysis infers
+a payload accumulator between 0 and 127 and weight 128 at the last
+bit. Length validation, skip count, malformed input and terminal
+statuses remain in the ordinary program. These bounds establish the
+byte condition on the projected readers.
+
+The independent `complement` claim uses the same stored block reader.
+It supplies the low 31 bits of an arbitrary word as the partial
+accumulator and bit 31 as the last input, followed by an arbitrary
+tape. The reference compares the high half of the low 32 bits to the
+16-bit complement of the low half. An invalid pair yields `Length`.
+A valid zero length yields `Boundary` with the exact unread suffix.
+A positive length starts the payload reader with the decoded count.
+Equality covers the whole returned plan. Both sides use the same
+payload reader. This claim starts at the last field transition and
+does not establish how earlier bits reached the accumulator.
+
+The separate `complete` claim starts at an octet boundary, before any
+length bits have been read. It compares `parseStored(xs, 0)` with a
+reader of two little-endian 16-bit fields. Sequence induction checks
+each earlier end, then four arbitrary words and an arbitrary suffix.
+The reference independently masks every octet. Equality covers
+truncation, complement failure, the empty boundary, every literal,
+premature end and the exact remaining tape. A nonempty length passes
+the low 16 bits to a separate byte reader.
+
+The `bytes` equation compares a bitwise machine at an octet boundary
+with `counted` on arbitrary octets and an arbitrary count word. At
+zero the machine is in the length phase. The reference consumes one
+length byte at once, then shares the remaining length continuation.
+At a positive decoded length, the reference consumes whole bytes and
+stops at one, preserving the unread suffix. This path cannot enter
+the zero arm recursively. `complete` compares the original machine
+with a four-byte length specification that calls `counted` only on
+nonzero lengths. The proof uses `bytes` at the actual suffix and
+length. It does not assume the program satisfies the helper claim.
+
+For a repeated comparison with a literal, opt-in discovery can split
+an induction case before unfolding the recursive calls. It tries up
+to eight equalities between a public word parameter and a literal
+exposed by the equations. Constant word operations, including negated
+literals, use the usual wrapping reduction. Either operand order can
+match. A result applies only to that exact test in that case. Both decisions must close. The induction hypothesis
+quantifies over the parameter again, including changed arguments on
+the tail. Replay performs the split after generalization. Reusing a
+helper for a grouped prefix requires a separate induction, the full
+argument substitution and the existing prefix checks, including all
+short endings. No evidence may depend on the prefix goal itself.
+The same rule supports packed sums in constructor fields.
+
+In the same example, the domain of the `padding` and `dispatched`
+claims is an aligned, nonfinal stored block. The low three bits of
+the first octet are zero. All five padding bits and the entire
+remaining input are arbitrary. `tagFields` checks the bit layout and
+`boundaryAtEnd` checks that the suffix of complete octets has length
+zero modulo eight. The dispatcher `one` calls `storedBlock` with the
+offset computed from the actual unread tape. The `padding` proof
+compares that call with entering the reader at the next octet.
+`dispatched` composes this result with `complete` to compare `one`
+with the four-byte specification, preserving the full plan. No
+alignment fact for a block following a compressed block, final-block
+handling or physical input bound follows from this domain.
+
+The separate `flagRead` group quantifies over complete stored headers
+at all eight bit positions. Each entry supplies the low bit of a word
+as BFINAL, two zero block-type bits, zero to seven arbitrary padding
+bits and any suffix of octets. The reference consumes the length pair
+and payload in bytes. It preserves the unread tail on a nonfinal
+boundary. On a final block it keeps all literal and copy actions and
+earlier errors and checks the remaining padding at a successful
+boundary. The `finalTail` claim checks the common padding scan on
+complete octets, including the empty suffix. A prior compressed
+block's choice of cursor and incomplete headers remain outside
+this group.
+
+`flagAlign` compares the actual dispatch with a call at the length
+field. In the first reuse round, `endPolicy` carries the checked
+byte comparison under the original final-flag function. The separate
+`flagPolicy` and `interpreted` comparisons check flag selection with
+a recursive reference for terminal actions. `alignedMeaning` composes
+the results in round two. The last round uses `flagAlign` for each
+member of `starts`. Every required equality must replay in the
+consumer's own context.
+
+After the earlier opt-in composition attempts fail, search can pause
+at a known constructor to reuse a proved equation under a word
+operation. It matches the resolved expression, including both operands,
+and rebuilds the original application or word context. This retry
+allows up to 32 intermediate reductions within the existing budget
+of 131072 units, eight uses and sixteen candidate trials. The proof
+must reestablish each auxiliary equation, every intermediate equality
+and both public endpoints. A definitionally equal step may close by
+reflexivity. Other conversions must follow from the emitted equations
+and checked word identities. No claim verdict enters as a hypothesis.
+
+A call to a conditional consumer may remain an application of the
+resolved function when a wrapper would otherwise expose an open
+test. The worklist retains all arguments. A congruence step under
+that call proves equality of the substituted argument and retains
+the other arguments exactly. The retry can expose one constructor
+inside such an argument before expanding the entire consumer.
+A rule whose head function is absent cannot match. Grouped prefix
+search considers direct calls of the required function before
+unfolding candidate wrappers, retaining model order within each
+class. These choices give no evidence for either outcome of a test.
+
+The opt-in search reuses the existing prefix limit and separate
+conditional comparisons. It can project sums of low or shifted
+masked inputs scaled by powers of two. It tracks the set of possible
+output bits of each summand, rejects overlap and groups fields by
+input position and displacement. Each candidate sum has at most 512
+expression nodes, with at most eight different projections per
+comparison. Lean replays each multiplication as a machine-word
+shift, proves all partial sums disjoint, and checks all 64 bit
+positions of the grouped expression against the routed sum. Neither
+a truncated example nor a shared implementation supplies a premise.
+
+A signed upper test against a positive literal at most 256 contributes
+a byte proof only with an independent lower bound on the same lookup
+and arguments. For a word, an unsigned value below 2^63 establishes
+nonnegativity. The compiler follows this property through branches,
+recursive searches and selected fields. A sparse enumeration can
+establish it at each emitted position by proving that the position
+plus the remaining input length is at most 2^63. The current cell
+makes that length positive. The increment and recursive descent
+preserve the inequality without wrapping. A zero start requires the
+actual source to satisfy the length bound.
+
+The compiler can discharge this premise through the same capacity
+rule on an internal prefix traversal. It can expose a constructor
+helper whose fields are formal parameters, unfolding that helper
+in the proof. The count argument must itself be bounded at its callers.
+Static initializers support nonnegative literals, a bitwise AND with
+a nonnegative literal on the right, and checked addition. An arbitrary
+count argument can instead induce a visible input condition.
+
+In `dynamic_block.hl`, the literal alphabet comes from
+`take(widths, nl)`, with `nl` initialized to `257 + (s & 31)`.
+The bound of 288 on this count holds before any further validation.
+The enumerator starts at zero. A selected lookup returns a nonnegative
+code or a nonnegative sentinel, so the branch that emits a literal
+establishes its byte range. The result is `c_1_capacity_bytes`.
+An unrestricted caller-supplied codebook can contain negative indices.
+
+For a mixed stream the one-bit predicate also follows the unread
+suffix through a block boundary and into the next header. In
+`decoder.hl`, `c_0_capacity_bytes` and `c_1_capacity_bytes` apply
+to the scalar and streamed readers against `frameSpec` for every finite
+wire input and unsigned room. The comparison against `baseline` also
+has `c_7_capacity_bytes`. These proofs cover any emitted prefix on
+malformed input. Correctness of the wire format against an external
+standard and the linked implementation remain separate obligations.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies
 the stronger contract to a projected call and a fitting destination.
 Ingestion checks the request set, reference and direct proof dependencies
-before folding imports. A missing range proof leaves the capacity and
-conditional output guarantees available. No additional claim ordinal
-or linked result follows. Source extraction remains trusted. A backend
-must still supply input correspondence, live writable ownership,
-separation from other live data and agreement of the actual stores,
-count and terminal with the model.
+before folding imports. For every reported range root it also checks
+each conjunct in the compiled package with Lean's kernel. Over exactly
+the reference arguments, the theorem must give `Ready` for the projected
+request, the corresponding reference call, the stream view and the
+unsigned budget from the reported argument. An additional premise
+on even one request prevents unconditional credit. A missing range
+proof leaves the capacity and conditional output guarantees available.
+No additional claim ordinal or linked result follows. Source extraction
+remains trusted. A backend must still supply input correspondence,
+live writable ownership, separation from other live data and agreement
+of the actual stores, count and terminal with the model.
 
 For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
 payload words are masked with 255. The round-trip theorem
 `c_9_capacity_bytes` covers arbitrary finite input and all unsigned
 budgets. This range proof covers the round trip through the writer.
-Arbitrary malformed input is a separate decoder obligation. In
+The separate `c_8_capacity_bytes` covers the decoder on arbitrary
+wire inputs, including malformed input. In
 `ledger_bytes.hl`, two implementations refine a reference that skips
 input cells, masks a transformed signal and may report exhaustion.
 Its budget is argument 2 and its terminal payload can exceed 255.
@@ -2518,6 +3116,52 @@ functions reject copies beyond that distance even if earlier blocks
 supplied enough bytes. An invalid distance reports `Distance` before
 checking for room to emit the next byte. An earlier `Full` still wins.
 
+`tests/lean/verification/block_sequence.hl` compares the block loop at
+arbitrary fuel and unread tape with a traversal that appends action
+lists. It also checks the packed entry that supplies both arguments
+from the same octets. Earlier errors are terminal and both copy
+distances and literal values retain their order. The `ordering` lemma
+checks the implementation's join on arbitrary plans. The cursor law
+compares joining with a recursive call on the extracted suffix to
+calling the loop on the tape at the actual successful boundary.
+The `flag` law checks selection on an arbitrary encoded bit and tail.
+
+These comparisons share the single-block decoder. Its format rules
+need independent evidence. The cursor observation is the complete
+returned plan. Eager evaluation of a later call can still occur when
+an earlier error discards its result.
+
+`block_budget.hl` separately compares the framed entry with an entry
+that extends its iteration allowance by an arbitrary tape. The
+compiler proves a stronger statement over the projected fold. For
+any unread tape, any two allowances at least as long as that tape
+give identical results. At an empty cursor the result must be the
+same with either an empty or a nonempty allowance. In the nonempty
+case the next cursor must fit within the tail of the current input.
+An iteration can therefore consume one allowance cell. The step may
+pass its remaining allowance only to the recursive call. Neither the
+result nor a branch test may inspect its contents.
+
+With `--lean-derive` the compiler infers a natural number measure for
+a linear recursive type and types carrying it. It counts a link in
+the selected type as one and follows at most one carrying field per
+constructor in other types. It checks each relevant helper for every
+upper bound on all its carrying arguments. Returning the original
+input cell can preserve the bound. Adding a link without a matching
+input link is outside this rule. Lean checks the helper inductions,
+the strict decrease, both allowances and the original call arguments.
+`trace_budget.hl` uses the same proof with a different tail position
+and a word result. This is a bound on iterations in the application
+model. Stack space, allocation and machine costs need other evidence.
+
+In opt-in composition, the search can inspect the result positions
+of one layer of constructor equations. A call there can suggest an
+auxiliary induction even when the original entry is recursive and
+its body remains folded until the constructor case. The compiler
+rechecks the helper on every input, then checks the outer induction
+at the original arguments. Neither a guard nor the goal supplies a
+premise for the helper.
+
 The `width` claim compares the exponent calculation with an independent
 table on all three-bit CINFO values. `carried` reconstructs the body,
 window and low 32 checksum bits for any octets and window. `distance`
@@ -2567,8 +3211,35 @@ the scalar solver cannot decide the shared condition. For example,
 with a field-by-field definition over arbitrary streams and parser states.
 Both use the same remainder check. The proof compares their outcomes on
 both sides of this check and preserves the error, remaining stream and
-window information. It does not independently validate the shared
-remainder operation.
+window information. This comparison alone cannot detect a mistake
+shared by both computations.
+
+With `--lean-derive`, the independent `checkBits` claim compares the
+second-byte transition against a reader that weights the first byte
+by 8 instead of 256. For two comparisons with the same operator and
+one common operand, the compiler can prove equality of the other
+operands by the existing residue rules. Both remainders must have
+the same positive constant modulus. Masks and nonnegative constants
+supply bounds. The checker uses the **original** coefficients when
+bounding every intermediate sum and product below 2^63. Only the
+polynomial comparison may reduce a coefficient modulo the divisor.
+Replay checks these bounds, the signed remainder, equality of the
+guards and both continuations. The two readers still share the
+trailer split and window calculation. Changing 31 to 29 in both
+original readers loses `checkBits` even though `header` still holds.
+
+The same opt-in comparison can align two word equality tests or two
+disequality tests. For operands `a, b` and `c, d`, either `a + d = b + c`
+or `a + c = b + d` suffices. All sums wrap at 64 bits. No order
+comparison follows from this cancellation. Search flattens at most
+eight addends on each side, respecting multiplicity, and greedily
+matches individual terms and pairs under the structural budget.
+Two disjoint operands sum to their bitwise union. A submask and
+its complement within a mask sum to that mask. Replay checks
+disjointness and the union, or containment and the exclusive-or,
+at every bit position. It checks the original guard equivalence
+and both continuations even when the test appears only in the
+reference's outer definition. A failed match supplies no evidence.
 
 If ordinary comparison fails, the compiler can factor out a small mask
 already present in either expression. It considers at most eight masks
@@ -2590,6 +3261,28 @@ All three comparisons quantify over malformed inputs as well. They
 share the block parser, history lookup, trailer split and checksum
 primitives. The reference specifies this codec profile. An error common
 to all uses of a primitive needs an independent check on that primitive.
+
+The decoder's separate `indexing` and `historyRead` claims check that
+shared history lookup. The first compares one-based recursion with
+zero-based indexing from the newest byte. The second compares the
+actual load to an independent signed range check followed by that
+indexing specification. The input is any history and any signed word.
+An unavailable byte or a distance outside 1 through 32768 gives 256.
+The entry at a valid distance contributes its low eight bits. The
+negotiated window check in the caller is a separate operation.
+
+With `--lean-derive`, a constructor comparison can use two additional
+word identities. A wrapping subtraction gives zero exactly on equal
+words. A mask test `((x - lo) & mask) == x - lo` with a contiguous
+low mask `2^k - 1` describes the closed signed interval from `lo`
+through `lo + mask` when both endpoints fit in the nonnegative signed
+half. The proof checks these side conditions on the original literals
+and proves the test for every word, including subtraction across zero.
+Discovery uses at most 32 distinct simplifications per indicator and
+charges extra copies to the induction budget. Replay checks the full
+original predicate and both results. A conditional wrapper can use a
+separately rediscovered induction in its result arms. Its guard stays
+in the equation. No branch condition becomes a premise for the helper.
 
 For opt-in structural saturation, a failed seed can retry the existing
 rewrite search while keeping applications that occur identically in
@@ -2621,9 +3314,16 @@ pending words as literals. The grouping theorem preserves the **full
 input words**. Only the subsequent octet interpretation keeps the low
 eight bits. The parser proof handles both literal widths, the extra
 length and distance bits, the end marker and all terminal alignments.
-For every finite input and every signed capacity the scalar and fused
-readers each refine the same limit of the normalized input, including
-the terminal status. A capacity cut can fall inside an overlapping copy.
+The literal writer and the coalescing writer each feed the scalar and
+fused readers. Both groups refine the same imported `observed` function
+on every finite input and every room word. It retains the low byte of
+each input up to the unsigned capacity, including the terminal status.
+A capacity cut can fall inside an overlapping copy. Each group has
+its own projection, length bound and byte-range proof. Changing one
+writer's pipeline leaves the other group independently checkable.
+Changing the common capacity in `observed` invalidates both groups.
+These comparisons constrain the decoded results. The writers may
+choose different encodings.
 This is a fixed-code writer with a 32768-byte advertised window.
 It makes no optimality claim and places no bound on runtime resources.
 Use `hale run --lean-derive tests/lean/verification/distance_writer.hl`
@@ -2705,7 +3405,12 @@ rediscovers the proposed helper proofs without access to the worklist.
 Its equations are candidates, never unproved premises. The selected
 proof tree is rebuilt against the same typed definitions. Both the
 worklist uses and the helper proofs in these substitutions consume the
-64-use expansion budget. A binary word operation retains its operator
+64-use expansion budget. The same ceiling applies to a conditional
+comparison. Each occurrence costs one, plus the auxiliary equations
+for its folds, compositions, stages, builder summaries and iteration
+bounds. A repeated substitution pays for each copy. The checker
+reports the first excess use and leaves the comparison open.
+A binary word operation retains its operator
 and both operands as a typed application during matching. No arithmetic
 law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection
@@ -2829,9 +3534,15 @@ stated request, reference and member equation. For a closed command,
 the request indices in its code must match the functions in its
 result and the execution proofs used directly. A transported outcome
 must use that command proof and the member equations for its
-replacements. The audit checks sets of dependencies. Lean checks the
-order, arguments and multiplicity of the supplied calls. Source names
-remain compiler-supplied labels. The target still owes both premises.
+replacements. Ingestion imports the compiled package and checks each
+reported command or outcome against its complete type without extra
+premises. It reconstructs each print transfer from the reference
+argument types and the member request. The same host input
+must drive the decoders and the same precondition must apply to both
+premises and the conclusion. An extra premise or a change to their
+order invalidates the reported contract. Lean checks the order, arguments
+and multiplicity of the supplied calls. Source names remain
+compiler-supplied labels. The target still owes both premises.
 
 The structural projection, command, outcome and conditional print
 transfer are model proofs. The inventory reserves those names even
@@ -3003,6 +3714,18 @@ table and returns the same structure.
   visits across the whole attempted search, including probes. Its limit
   is 1024. A structural bound reports the allowed size and the requested
   size. No search counter is inferred for an unsupported operation.
+
+For structural refinement, report the attempted constructor equation
+and its child hypotheses using the slots of the generalized lemma.
+The report retains the first failed constructor when no specialized
+lemma succeeds. A cutoff in a later attempted equation identifies that
+equation. The normalization allowance is 131072 units per primary
+equation. A failed multi-unit charge leaves the remaining units
+unspent and reports the total requested. Projection depth, dependency
+depth and count, reduction depth, context size and closure limits are
+separate resources. Auxiliary probes that are discarded do not
+contribute hypotheses or counters. A closed witness of disagreement
+still takes priority over search diagnostics.
 
 The control projection uses a maximum over both branches to witness
 finite evaluation. Its abstract steps apply to the expanded expression.
@@ -3718,6 +4441,10 @@ imports the union of the manifest's model, derivation, execution and
 linked theorem roots. It records the roots in `roots.txt`. A manifest
 with no theorem roots cannot be audited. If supplied, the linked file
 must match the manifest's byte length and SHA-256.
+For a supplied Wasm module Lean also checks that the entire byte
+sequence equals the imported `artifactBytes` used by the instruction
+reader. This includes custom sections and trailing zero bytes. Omitting
+`--artifact` leaves the external file unchecked.
 
 Before folding imports, each direct artifact proof must be a theorem
 or lemma with a body declared in the package's `Artifact` module.
@@ -4612,8 +5339,18 @@ fixture across a list of target CPUs.
   above SP. ARM64 has no theorem over every state yet.
   On Wasm32 it follows constants, the parameter and `i32.store` on an
   operand stack and checks that the address is aligned and in bounds.
-  Wasm32 has no theorem over every state yet.
+  `arenaSlot_runs` proves that on every initial byte heap and every
+  i32 argument the decoded operations finish with an empty stack,
+  install the argument in that four-byte slot and preserve all bytes
+  outside it. The effective address adds the offset without wrapping.
+  The checker uses the module's minimum memory size. Identification of
+  that slot as the runtime's caller arena still depends on the linker
+  name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
+  A package with a keyed session claim admits up to 64 KiB to
+  accommodate the bus runtime, including when the reply layout
+  leaves that claim at the model level. The separate host-call profile keeps
+  its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
@@ -4628,10 +5365,18 @@ fixture across a list of target CPUs.
   in Wasm order, and starts a fresh frame. The callee receives up to
   32 words, optionally preceded by the original parent arena. Its one
   word result goes back on the saved caller stack. Local moves preserve
-  the distinction between words, comparisons and arena handles. Each
-  frame admits up to 64 extra locals in at most 64 groups. The whole
+  the distinction between words, comparisons and arena handles.
+  An `i64.shr_u` with a constant count uses the low six bits of
+  that word and shifts in zeros. It consumes two words and leaves
+  one. Signed right shifts and variable counts remain outside the
+  fragment. Each frame admits up to 64 extra locals in at most 64
+  groups. The whole
   straight-line path has a 4096-instruction decoding limit including
-  nested calls and returns. Progress assumes sufficient engine call
+  nested calls and returns. For an `i64.mul` with a negative literal
+  on top of the stack, `product_eval` proves that subtracting the
+  product of the negated coefficient from zero gives the same wrapping
+  result. This keeps coefficients small during arithmetic replay and
+  still charges one instruction. Progress assumes sufficient engine call
   stack for those activations. The public wrapper's optional leading void
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
@@ -4725,6 +5470,15 @@ independent entry claims.
 and assumptions. `command_checked` equates two observations for one
 invocation on a fresh process or instance with no external inputs.
 
+For a signed Wasm command, `artifact.command.prints` separately inventories
+`command_prints`. It derives `HaleIR.PrintsWord` for that closed invocation
+from the linked result and the word selected by the source projection.
+The target observation requires a signed word in range and status zero.
+A missing result or a text result has no successful status. The host
+must render that signed argument in decimal with a trailing newline and
+no other output. Relating the word to a separate specification for a
+particular input still needs a proof of that relation.
+
 * The source computation produces the word passed to signed decimal
   printing, the private field values in projection order at that point, the
   number of completed method calls and the normal exit code.
@@ -4776,9 +5530,16 @@ This check gives no guarantee about concurrent writers. An ARM64
 and refuses a symbolic pointer or runtime handle.
 On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
-its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
-constructors and the command body for up to 2048 instructions. The host
-invokes `main` on a fresh instance. An exported `_hale_start` may exist
+its upper lanes were also cleared.
+
+On Wasm32 the checker executes up to 256 instructions in the exported
+wrapper. It tracks the origins of both parameters and the command's
+return value through locals and the operand stack. The wrapper must
+invoke a checked constructor tree once, call the command with the
+original arguments in order and return its exit status. The constructor
+reader has a depth budget of 256. The command body has a budget of 2048
+instructions. The host invokes `main(0, 0)` on a fresh instance.
+An exported `_hale_start` may exist
 but has not run. A start section is refused. Replay collects the byte
 ranges that constructors can write across branches and nested calls.
 An overlap with the format string or input literal, including the
@@ -4904,23 +5665,56 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### The parts of a linked proof
+
+The two linked proofs below, of record state and of a session handler,
+have four parts, and each is named apart from the others.
+
+* The **reference** is a term of the application model. It comes from
+  the source and is the same for every artifact built from it:
+  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
+  keyed handler.
+* The **obligation** is a statement that relates a run of the linked
+  code to the reference: `HaleTrace.Realizes` for a method, and
+  `HaleTrace.accepts` with `run_serves` for a handler. It names no
+  instruction, no analysis and no target, and it covers what a run
+  does that an observer can tell: the state it leaves, the calls it
+  makes with their arguments, their order, and whether it returns.
+* The **discharge** proves the obligation for one artifact. Today it
+  is an instruction reader and an analysis with a soundness theorem,
+  evaluated by the kernel on the linked bytes.
+* The **trusted base** is what the obligation takes without proof: the
+  reader's translation of each instruction, and the representation,
+  which says where the model's state and arguments are in the machine.
+
+Another compiler, another optimization or another target changes the
+bytes the discharge is run on and nothing else. Two artifacts that
+share no instruction meet one obligation or are refused, and the tests
+hold x86-64 and ARM64 builds of one method to one transition. Checking
+an artifact that some other tool produced needs its symbols and a
+representation for it. The compiler supplies the representation today,
+from its own layout and calling convention.
+
+What the obligations do not yet cover is failure in a method, since
+`Realizes` requires the run to return, and anything the model has no
+term for, such as a failed publication in `HaleSession`.
+
 ### Record state behind the receiver's pointers
 
-A locus whose signed slots are fields of value records keeps each
-record behind a pointer in its receiver, and the receiver decoder above
-reads only the receiver's own words. On Linux x86-64 and macOS ARM64
-the methods of such a locus are read by the instruction readers of the
-session proof below, and their entries have
-`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
-linked check refuses the claim there. A locus that mixes scalar and
-record slots is refused, and so is a `linearizable` law over record
-slots.
+A locus with a signed slot in a value record keeps each record behind
+a pointer in its receiver, and the receiver decoder above reads only
+the receiver's own words. On Linux x86-64, macOS ARM64 and Wasm32 the methods
+of such a locus are read by the instruction readers of the session
+proof below, and their entries have `"abi": "hale-record-receiver"`.
+Its other signed slots can be the receiver's own words. A
+`linearizable` law over such a locus remains outside this proof.
 
-`cells` in the entry gives, for each slot in field order, the offset
-of the receiver's pointer to the record and the offset of the word in
-the record: the header word, then one pointer for each record in the
-receiver's physical order, and in a record one word for each field in
-declaration order. A method that keeps its records anywhere else fails
+`cells` in the entry gives the word of each slot in field order. A
+slot of the receiver itself is one offset. A slot in a record is the
+offset of the receiver's pointer to the record and the offset of the
+word in the record. The receiver's words follow its header word in its
+physical order, a pointer for each record among them, and a record has
+one word for each field in declaration order. A method that keeps its records anywhere else fails
 the check. Nothing else ties these offsets to the source names, so
 they are trusted in the way the receiver offsets are.
 
@@ -4928,14 +5722,18 @@ they are trusted in the way the receiver offsets are.
 method leaves in each record word in scope, over the words at entry
 and the method's arguments:
 
-* An eight-byte load of one of the receiver's record pointers is that
+* An eight-byte load of a state word of the receiver itself is that
+  word's current value, which is the stored value after a store.
+* A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value, which is the stored value after a store.
+  current value in the same way. A pointer is eight bytes on the two native
+  targets and four bytes on Wasm32.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
-* A store has to be a whole word, of a followed value, to a record
-  word in scope. A store to the receiver, through an argument, or to
-  a word outside the scope is refused.
+* A store has to be a whole word, of a followed value, to a state
+  word in scope. A store to any other word of the receiver, a pointer
+  to a record among them, through an argument, or to a word outside
+  the scope is refused.
 * A test has to compare two followed values as whole words, for
   equality or signed order. The two sides are joined word by word.
 * A call has to be to `lotus_arena_create_subregion`,
@@ -4947,9 +5745,9 @@ and the method's arguments:
 A value is a record word at entry, an argument, a literal, a sum or a
 difference of two values, a value plus a literal, or a choice between
 two values by a whole-word comparison. Sums and differences wrap, as
-the projected transition's do. The readers have no multiplication,
-division or shift, so a method that needs one is refused and its claim
-has no linked proof.
+the projected transition's do. The Wasm reader also interprets a
+left shift by one as a wrapping sum. The record analysis does not
+admit general multiplication or division.
 
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
@@ -4995,11 +5793,33 @@ one that loads, adds and stores, and a build for another processor
 each meet the same statement or are refused. `update` and `program`
 are one way to meet it.
 
-The representation is part of the statement: `cells`, and `registers`,
-where the arguments arrive. Today the compiler supplies both from its
-own layout and calling convention, and they are trusted. An artifact
-that keeps its records elsewhere would need its own, and nothing reads
-one from an artifact yet.
+The representation is part of the statement: the width of a pointer,
+`cells`, and `registers`, where the arguments arrive. Today the
+compiler supplies all three from its own layout and calling
+convention, and they are trusted. An artifact that keeps its records
+elsewhere would need its own, and nothing reads one from an artifact
+yet.
+
+The width of a pointer is the first argument of `Realizes`, and of
+`update`, `program`, `Sep` and `Keeps`: `.eight`, or `.four` for a
+target whose addresses are 32 bits. A state word is eight bytes at
+either width. A record's address is the pointer's bytes read as an
+unsigned number, a load is a pointer load only when it reads exactly
+those bytes, and separation is stated over them: a state word may
+begin where a four-byte pointer ends. The entry gives the width as
+`pointer_bytes`. Both native targets use `.eight`. Wasm32 uses `.four`.
+
+`WasmRecord.lean` resolves the body and its arena callees in the
+linked module. The receiver is the first i32 local and the arguments
+are the following i64 locals. The manifest records these local indices
+in `registers`. The reader checks the function types, interprets local
+and stack operations, follows both successors of conditional branches
+and reads memory through the shared event tree. This profile admits
+up to 32 signed arguments, 128 locals including parameters and 512
+instructions on an acyclic path. It refuses global access, including
+any use of the shadow stack. The module must validate, its accesses
+must be defined in one Wasm32 memory, and the arena routines must
+return normally.
 
 The package then proves, for each method:
 
@@ -5013,12 +5833,22 @@ The package then proves, for each method:
 `HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
 and numbers them by their index within it. An address has at most one
 allocation and byte index at a time. The allocation identity includes
-the arena generation. The layout labels the receiver allocation zero
+the arena generation. The native layout labels the receiver allocation zero
 and each record by its pointer slot plus one. It ties each offset to a
 whole word. Two distinct slots cannot overlap, even across modular
 address wrap. This yields both fields of `HaleTrace.Sep`.
 
-`HaleTrace.Frame` bounds each call's changed bytes by allocations
+On Wasm32 two pointers may share an eight-byte slot.
+`HaleWasm.Trace.Mapped` uses the four actual bytes at the pointer's
+offset and names the record by that byte offset plus one. It uses
+`WordAt` for the eight-byte state words. `clear` checks that logical
+word slots are distinct and direct words avoid every pointer range.
+The uniqueness of the allocation and byte index at an address then
+implies `Sep .four`. `CallsOutside` bounds runtime writes to other
+allocations. The proof uses this bound on the four pointer bytes
+and all eight bytes of every state word to derive `Keeps .four`.
+
+On native targets `HaleTrace.Frame` bounds each call's changed bytes by allocations
 outside the protected set. `Layout.keeps` derives the two equalities
 of `Keeps` from this bound and the same layout. A different instance
 confined to bytes it has permission to reach also satisfies `Keeps`
@@ -5035,7 +5865,7 @@ run to return. The analysis refuses a path that halts.
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'
 translation of each instruction and the offsets in `cells`. The
-readers keep a method's stack words to themselves: a store through a
+native readers keep a method's stack words to themselves: a store through a
 record's address is taken not to write them, and a store to the stack
 is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
@@ -5044,13 +5874,13 @@ concurrent observers and an interruption in the middle of a method.
 
 ### Linked session handlers
 
-For a checked `exactly_once` law with `session`, `hale-session-v1`
+For a checked literal-key `exactly_once` law with `session`, `hale-session-v1`
 resolves the private subscription wrapper of the keyed handler. On
-Linux x86-64 and macOS ARM64 `Trace.lean` follows the wrapper one
+Linux x86-64, macOS ARM64 and Wasm32 the reader follows the wrapper one
 instruction at a time from its entry and builds a tree of the loads,
 stores and calls it performs and the tests it branches on. Registers
-hold terms over the entry registers, the values loaded and the results
-of calls. Each target has its own instruction reader. The tree and the
+or locals hold terms over the incoming arguments, the values loaded
+and the results of calls. Each target has its own instruction reader. The tree and the
 check are the same. Lean then holds every path of that tree to the
 handler's rules:
 
@@ -5145,10 +5975,11 @@ routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not
 change between its read and the publication. The marker is the
-receiver's first field and the retired word is at offset 32. The
-payload literal is the key, and the key fits in 31 bits on x86-64 and
-in 16 on ARM64. No stack word of the wrapper is taken to survive a
-call, since a callee owns its incoming argument words. A store keeps
+receiver's first field and the retired word is at offset 32 on native
+or 24 on Wasm32. The payload literal is the key, and the key fits in
+31 bits on x86-64 and Wasm32 or 16 on ARM64. The native readers discard the
+wrapper’s stack words on calls because a callee owns its incoming
+argument words. A store keeps
 only the bytes it writes: a literal is truncated to the store's width,
 and any other value stored narrower than a word is not followed.
 
@@ -5159,8 +5990,82 @@ their calls, so a publication placed there is refused. It claims
 nothing about what the two routines do. The live-receiver premise below
 excludes those executions.
 
-Wasm32 has no interpreter for the wrapper yet. There the claim keeps
-its model theorem.
+On Wasm32, `WasmTrace.lean` resolves the wrapper and runtime callees by
+linker name, function index and signature. It follows the operand stack,
+locals, empty blocks, branches, loads, stores and calls for up to 512
+instructions per path. The receiver is local 0. The marker is at byte 4.
+Global 0 holds the mutable shadow stack pointer. The environment uses
+index 128 for its entry value, outside the admitted local indices.
+The reader follows stores into a private frame and discards its known
+contents when a frame address escapes to a call. A callee without a
+frame argument must have no access to the frame, including through a
+retained alias. Stable local routing, the correct queue and serializer
+and the behavior of the local dispatch routine are runtime contracts.
+The linked profile requires a single integer key as the entire reply.
+A wider payload keeps its model theorem and leaves independent entries
+eligible. A failed check on an eligible wrapper fails the package.
+Normal return requires
+the shadow stack pointer restored. Address arithmetic on frame pointers
+stays within 4096 bytes below the incoming pointer. Defined accesses,
+sufficient disjoint shadow stack space, preservation of the stack
+pointer across calls and stable subject bytes from the checked data
+segment are premises. The other immutable i32 globals used by the
+wrapper are read from the module.
+
+A Wasm branch on a byte tests for nonzero. The shared monitor tests
+whether the marker equals one. `WasmSession.lean` uses a normalized tree
+for the check and proves that its run agrees with the original under
+`Canonical`, which requires the bytes actually tested as Booleans to be
+zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
+`run_serves` to each normal return under that same premise. The dispatch
+implementation, transport and any observation after a terminal panic
+remain outside this result.
+
+On Wasm32 a request sender is an independent entry. The projection
+records the resolved function id of a local, parameterless unit method
+whose only statement sends a literal message or raises. It excludes
+conditional sends. The session check supplies the request topic,
+subject and integer key. A called method with exactly that one field
+in its payload is retained under its ordinary receiver ABI. Selection
+uses the same model rows at build and proof time. Unsupported senders
+leave the worker binding intact. A missing or damaged selected entry
+fails the check.
+
+`WasmSubmit.lean` uses the wrapper reader on the method's own body.
+For arbitrary load values and call results, `c_N_sF_runs` proves one
+dispatch with the checked request subject, length, key, high half and
+shadow-frame payload. It uses `HaleTrace.Spec.good` and
+`HaleTrace.publications`. Other than arena calls and loads, the allowed
+success path is a dispatch returning nonzero in its low four bytes,
+then a queue drain and a normal return. The failure path has a zero
+result, root panic and a terminal outcome. The method cannot store
+outside its private frame.
+
+Under the local insertion contract, `c_N_sF_submit` relates that
+successful dispatch to `HaleSession.advance .submit`. One request
+becomes pending at the insertion point, with the visible history
+unchanged. The drain can change the state before the method returns.
+`c_N_sF_stop` records the failed attempt without making any assertion
+about visible delivery. Both statements require a stable subject and
+local route, correct queue and serializer, preservation of the private
+frame and stack pointer, and the arena and runtime call contracts.
+The entry theorem does not count invocations by a caller or prove
+that a drain schedules a worker. The manifest keeps each call site
+separate from the proof of the called entry.
+
+`c_N_sF_paired` counts the actual calls to the dispatch routine in
+any finite list of matched, returning sender and worker invocations.
+The checker traces the queue argument of each dispatch and drain to
+a four-byte load from a common address. The runtime must keep the
+correct queue in that slot and supply the serializer. The receiver starts
+idle with no pending work. Each drain is assumed
+to schedule its corresponding handler before the next send, on the
+same live receiver. The first marker read of each worker agrees with
+the state after the previous commit. Under those premises the request
+count is the list length. The reply count is one for a nonempty list
+starting with an unset marker and zero otherwise. This uses the shared
+submission, acquisition, publication and storage transitions. It gives
+no scheduling guarantee and makes no claim about intervening writers.
 
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that
@@ -5408,6 +6313,42 @@ topics and instances in a common table.
 | Application endpoint | The witness remains in the group and keeps its endpoint. A fleet needs a deployed witness on the correct side of a matching route with a nonempty opposite side. |
 | `cover keys` | Group membership and the entire registration list for the topic are unchanged. A new explicit match outside the group can take a key away from a fallback inside it. |
 
+`Language.Substitution` constructs a joined certificate when a filled
+hole **is reachable**. `Composition.Part` carries the model slice,
+claim and certificate used by an existing check, plus a function
+mapping local function indices into the joined table. `compose?` takes
+a list of those parts, the joined model and the desired claim. It
+accepts group and direct-effect exclusions. It checks all of the
+following conditions.
+
+1. Each part has a `Cert.closure` accepted by `HaleCore.check`. Its
+   region consists of the unmasked, phase-selected roots and that
+   closure, qualified into the joined table.
+2. Each selected joined root is a qualified part root. Every selected
+   step out of the union of the regions either goes to a part root or
+   matches the qualified endpoints of a selected step from a part's
+   region. These tests include callback cycles and new route edges.
+3. On each supplied vertex any forbidden joined observation must
+   already be forbidden in the supplying part. This includes paths of
+   length zero. Group membership and direct effects are checked in
+   their own tables.
+
+On success `compose_checked` establishes that the ordinary checker
+accepts the returned closure. `compose_sound` derives the joined law.
+The result can itself be a part. Failure leaves the claim open to
+other evidence. Even a safe join can fail these sufficient conditions,
+for example when it adds a root in a part's interior. Only parts used
+for this claim need to be supplied.
+
+For visible frames and queued senders, `compose_group_runs` and
+`compose_effects_runs` check the union of the contracted and detailed
+edges in `Execution.combined`. They require the existing lower-row
+derivation and equality of the selected source roots before masking.
+They cover every in-scope frame history followed by a selected
+detailed suffix. Qualification and matching selected endpoints suffice
+for these reachability claims alone. These checks do not establish
+routing policy, wire identity or behavioral equivalence.
+
 `Fleet.count_sound` uses one row per distinct deployed instance for
 a resolved wire subject and direction. The lower bound counts known
 hits. The upper bound adds every as yet uncounted instance lacking
@@ -5415,6 +6356,14 @@ the relevant completeness. For every completion of those rows a
 decided comparison is correct in both directions. An undecided
 comparison supplies no verdict. A second possible publisher can
 preserve a minimum of one while reopening equality to one.
+
+For the same population, `Fleet.narrows` checks distinct instance ids
+and compares rows by identity, allowing reordering. Every known hit
+must remain known and every new possibility must have been possible
+before. `Fleet.prior_completion` shows that any completion of the new
+rows also completes the old rows. `Fleet.count_stable` preserves every
+decided equality, upper bound or lower bound, including refutations.
+Adding or removing a replica requires a fresh count.
 
 These results are checked by `lake build` in `lean/HaleCore`. Artifact
 admission, identity qualification, coverage of changed sites, route

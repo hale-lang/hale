@@ -1,5 +1,9 @@
 import "./deflate" as wire {
     Octets,
+    Item,
+    Envelope,
+    Field,
+    split,
     put,
     prefix,
     fields,
@@ -9,11 +13,30 @@ import "./deflate" as wire {
     tabulatedWindow
 };
 
+// The caller supplies the first octet. Missing, malformed and
+// preset-dictionary cases remain observable before the body.
+fn flagByte(xs: Octets, cmf: Int) -> Envelope {
+    return prefix(xs, 1, cmf & 255);
+}
+
+// Weight the high octet by eight, since 256 = 8 * 31 + 8.
+fn weighted(xs: Octets, cmf: Int) -> Envelope {
+    return match xs.node {
+        Item::End -> Envelope { node: Field::Missing },
+        Item::More(x, t) -> if ((cmf & 255) * 8 + (x & 255)) % 31 == 0 {
+            if (x & 32) == 0 { split(t, distanceLimit(cmf & 255)) }
+            else { Envelope { node: Field::Preset } }
+        } else { Envelope { node: Field::Invalid } },
+    };
+}
+
+group flagReaders = { flagByte };
 group parsers = { prefix };
 group windows = { distanceLimit };
 claims {
     header: require refines(all parsers, fields);
     width: require refines(all windows, tabulatedWindow);
+    checkBits: require refines(all flagReaders, weighted);
 }
 
 fn main() {
