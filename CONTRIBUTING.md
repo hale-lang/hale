@@ -46,6 +46,61 @@ The in-tree `.hl` corpus lives at
 `crates/hale-codegen/tests/fixtures/examples/` — the broadest
 acceptance surface.
 
+## Which checks run?
+
+For a PR into `main`, run `bash scripts/ci-scope.sh origin/main HEAD` to
+preview the Linux jobs. The queue checks the combined change, including
+earlier pending PRs. The push checks the actual change to `main`.
+Every plan checks the scope tests and changelog fragments. All except
+README/art-only changes run the six quick partitions (parser, types,
+model, graph, stdlib and corpus).
+
+| Diff | Additional Linux PR checks |
+|---|---|
+| README and assets alone | None |
+| Prose | Embedded spec |
+| Browser app alone | Embedded spec, Face API and browser |
+| DNA or Iris app | Formatting, CLI, DNA, Face API and browser |
+| Verification alone | Formatting, CLI, Lean replay and full Lean corpus |
+| Shared compiler | Verification checks, codegen, DNA, Face, ASan/UBSan and TSan |
+| Runtime, codegen, build infrastructure, unknown paths or unusable diff | Full suite |
+
+The full Lean corpus gates verification and compiler PRs. Scoped merge
+groups and main pushes keep Lean replay and the differential sample
+without repeating that full corpus. Full plans always include it.
+
+The verification plan covers Lean, the CLI proof emitter and importer,
+their fixtures and the scripts listed in [the classifier](scripts/ci-scope.sh).
+Shared type checking, application model and CLI options take the compiler
+plan. Mixed changes keep the broader plan or run in full. The full Linux
+suite adds cross-target execution, parity, doctests and GenMC, and runs
+every job above. The separate docs and site workflows keep their own
+triggers. Stacked PRs targeting feature branches keep the path-triggered
+Lean corpus check until retargeted.
+
+On `main` development PRs and queue entries the macOS gate only checks
+scope. Main pushes run ARM64 proof replay for verification, the macOS
+matrix for DNA, and both for compiler and full changes.
+
+### Promoting a release
+
+The nightly workflow always validates one revision of `main` with the full
+Linux suite, Lean corpus, macOS matrix and ARM64 proofs. Publishing the
+nightly waits for both platforms. Manual test dispatches also run in full
+on their respective platforms.
+
+Prepare the version, changelog and Lean manifests on `main` first. Open
+a PR from this repository's `main` into `releases`. Both the promotion PR
+and its merge group run the full suite regardless of the paths changed.
+Fix failures on `main` and promote again. Use a merge commit to preserve
+ancestry. Tag the promoted revision for the existing release workflows.
+
+Repository setup is separate from the workflow change. Initialize
+`releases` from a fully validated revision containing these workflows.
+Require a PR with `required` and `required (macos)` on that branch and
+disallow direct pushes. The existing version-tag publishers still respond
+to `v*` tags.
+
 ## Conventions
 
 - **`spec/` is the canonical contract.** It describes shipped behavior,
