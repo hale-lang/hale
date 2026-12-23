@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+mod origin;
 mod structural;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
@@ -75,7 +76,15 @@ fn tally(evidence: &mut [usize; 3], record: &Value) {
     evidence[slot] += 1;
 }
 
+#[cfg(test)]
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
+    inventory_with_origins(m, &mut origin::Roots::default())
+}
+
+fn inventory_with_origins<'a>(
+    m: &'a Value,
+    origins: &mut origin::Roots<'a>,
+) -> Result<(BTreeSet<&'a str>, Value), String> {
     let mut roots = BTreeSet::new();
     let mut claims = BTreeMap::new();
     let mut linked = BTreeSet::new();
@@ -260,12 +269,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .get_mut(&id)
                 .filter(|r| r["model"].is_string())
                 .ok_or_else(|| format!("artifact binding without a model theorem for {id}"))?;
-            let t = structural::artifact_root(binding, "theorem")?;
+            let t = origins.read(binding, "theorem")?;
             if !roots.insert(t) {
                 return Err(format!("duplicate binding {t}"));
             }
             if binding.get("cost_theorem").is_some() {
-                roots.insert(structural::artifact_root(binding, "cost_theorem")?);
+                roots.insert(origins.read(binding, "cost_theorem")?);
             }
             linked.insert(id);
             row["bindings"]
@@ -274,20 +283,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .push(binding.clone());
         }
         if let Some(command) = a.get("command") {
-            roots.insert(structural::artifact_root(command, "theorem")?);
+            roots.insert(origins.read(command, "theorem")?);
             for key in ["prints", "input_frame"] {
                 if command.get(key).is_some() {
-                    roots.insert(structural::artifact_root(command, key)?);
+                    roots.insert(origins.read(command, key)?);
                 }
             }
             tally(&mut evidence, command);
         }
         if let Some(allocator) = a.get("allocator") {
-            roots.insert(structural::artifact_root(allocator, "theorem")?);
+            roots.insert(origins.read(allocator, "theorem")?);
             tally(&mut evidence, allocator);
             for key in ["growth", "serialization", "reservation"] {
                 if let Some(record) = allocator.get(key) {
-                    roots.insert(structural::artifact_root(record, "theorem")?);
+                    roots.insert(origins.read(record, "theorem")?);
                     tally(&mut evidence, record);
                 }
             }
@@ -309,17 +318,17 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "ownership",
             ] {
                 if entry.get(key).is_some() {
-                    roots.insert(structural::artifact_root(entry, key)?);
+                    roots.insert(origins.read(entry, key)?);
                 }
             }
             for key in ["execution", "abort"] {
                 if entry["runtime"].get(key).is_some() {
-                    roots.insert(structural::artifact_root(&entry["runtime"], key)?);
+                    roots.insert(origins.read(&entry["runtime"], key)?);
                 }
             }
             for key in ["runtime", "regions"] {
                 if entry[key].get("theorem").is_some() {
-                    roots.insert(structural::artifact_root(&entry[key], "theorem")?);
+                    roots.insert(origins.read(&entry[key], "theorem")?);
                 }
             }
         }
@@ -330,7 +339,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let mut enclosed = 0;
     for site in sites {
         if !site["enclosing_theorem"].is_null() {
-            roots.insert(structural::artifact_root(site, "enclosing_theorem")?);
+            roots.insert(origins.read(site, "enclosing_theorem")?);
             enclosed += 1;
         }
     }
@@ -457,7 +466,8 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let bytes = fs::read(dir.join("MANIFEST.json")).map_err(io)?;
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     check_files(dir, &manifest)?;
-    let (roots, mut summary) = inventory(&manifest)?;
+    let mut origins = origin::Roots::default();
+    let (roots, mut summary) = inventory_with_origins(&manifest, &mut origins)?;
     if let Some(file) = artifact {
         let data = fs::read(file).map_err(io)?;
         if summary["artifact_sha256"] != sha(&data) || manifest["artifact"]["size"] != data.len() {
@@ -500,6 +510,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     }
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
+    origins.check(&rows)?;
     for row in manifest["structural_projections"].as_array().into_iter().flatten() {
         structural::check(row, &rows)?;
     }

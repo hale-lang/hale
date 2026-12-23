@@ -329,6 +329,20 @@ fn a_model_outcome_cannot_claim_a_linked_scalar_entry() {
             serde_json::from_slice(&fs::read(dir.join("valid/coverage.json")).unwrap()).unwrap();
         assert_eq!(graph["package"]["linked_claims"], 2);
         assert_eq!(graph["package"]["model_only_ordinals"], json!([2]));
+        // This valid theorem is already a selected root and has no
+        // reserved structural name. Its module is Derivation.
+        assert_eq!(m["derivation"]["theorem"], "derivation_checked");
+        let mut wrong = m.clone();
+        wrong["artifact"]["command"] = json!({"theorem":"derivation_checked",
+            "evidence":"instruction-semantics"});
+        fs::write(&path, serde_json::to_vec(&wrong).unwrap()).unwrap();
+        let (code, out, err) = audit("other-module");
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(
+            err.contains("derivation_checked belongs to module Derivation, expected Artifact"),
+            "{err}"
+        );
+        assert!(!dir.join("other-module/coverage.json").exists());
     }
     // Keep every checked file and the Wasm image byte for byte. Only
     // reassign the manifest's optional proof to a different role.
