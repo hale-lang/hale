@@ -13,6 +13,7 @@ pub(in crate::verbs::check::lean) struct Law<'a> {
     inputs: usize,
     members: Vec<(usize, &'a Term)>,
     reference: String,
+    refines_witness: String,
     spec: &'a Term,
     image: String,
     proof: String,
@@ -28,13 +29,14 @@ impl Law<'_> {
         let Self {
             ordinal,
             slot,
+            refines_witness,
             image,
             ..
         } = self;
         text.push_str(&format!(
             "
 theorem {label} : {image} :=
-  HaleIR.Sampling.checked c_{ordinal} (by
+  HaleIR.Sampling.checked {refines_witness} (by
     intro ρ a
     simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
 
@@ -91,9 +93,15 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
         let reference_code = word(reference.1);
         let members = entries
             .iter()
-            .map(|(id, t)| format!("⟨{}, {}⟩", id.index(), word(t)))
+            .map(|(id, t, _)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
+        let refines_witness =
+            if super::quantity::refinement_uniform_quantity(entries).is_some() {
+                format!("c_{ordinal}.2")
+            } else {
+                format!("c_{ordinal}")
+            };
         let image = format!(
             "@HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩",
             group.index(), reference.0.index()
@@ -106,9 +114,10 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
             ordinal,
             slot,
             inputs: *inputs,
-            members: entries.iter().map(|(id, t)| (id.index(), *t)).collect(),
+            members: entries.iter().map(|(id, t, _)| (id.index(), *t)).collect(),
             spec: reference.1,
             reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
+            refines_witness,
             image,
             proof: String::new(),
             row,
