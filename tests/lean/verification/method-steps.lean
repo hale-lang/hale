@@ -1,0 +1,127 @@
+import Artifact
+open HaleTrace
+open HaleWord (W)
+
+/-! What `respond` reads on trees built by hand: a word reply, a reply
+chosen by a test, a record the method makes, and what it refuses. The
+receiver arrives in register 0 and has one state word, at offset 8.
+The argument arrives in register 1. -/
+
+private def scope : List Cell := [.direct 8]
+
+/-- Remember the word, store the argument, return what was there. -/
+private def swap : Tree :=
+  .step (.load (.plus (.arg 0) 8) 8)
+    (.step (.store (.plus (.arg 0) 8) 8 (.arg 1)) (.ret (.read 0)))
+
+example : respond .eight 0 [] [] scope [1] [] swap = some ([.arg 0], .word (.state 0)) := by
+  decide +kernel
+
+-- The obligation on that tree, in the analysis's own programs: the
+-- state after is the argument and the reply is the state before.
+example : Answers .eight 0 31 [] scope [1] [] swap
+    (fun all => [Pos.arg 0].map fun q => q.eval (all.take scope.length) (all.drop scope.length))
+    (fun all => (Reply.word (Pos.state 0)).map fun q =>
+      q.eval (all.take scope.length) (all.drop scope.length)) :=
+  answers_of_respond (calls := []) 31 (by decide +kernel)
+
+/-- Store the argument and return nothing the analysis follows. -/
+private def set : Tree :=
+  .step (.store (.plus (.arg 0) 8) 8 (.arg 1)) (.step (.call 200 [] []) (.ret (.result 1)))
+
+example : respond .eight 0 [200] [] scope [1] [] set = some ([.arg 0], .other) := by decide +kernel
+
+-- A method whose step stores its argument repeats: the second of two
+-- runs with the same argument leaves the word as the first left it.
+example : Repeats .eight 0 31 [] scope [1] [] set := by
+  refine Answers.repeats
+    (answers_of_respond (calls := [200]) (st := [.arg 0]) (rp := .other) 31 (by decide +kernel)) ?_
+  intro s a hs ha
+  rcases s with _ | ⟨x, _ | ⟨_, _⟩⟩ <;> first | (simp [scope] at hs; done) | skip
+  rcases a with _ | ⟨y, _ | ⟨_, _⟩⟩ <;> first | (simp at ha; done) | skip
+  rfl
+
+/-- Return the larger of the word and the argument. -/
+private def larger : Tree :=
+  .step (.load (.plus (.arg 0) 8) 8)
+    (.branch ⟨8, .read 0, .arg 1, .lt⟩ (.ret (.arg 1)) (.ret (.read 0)))
+
+-- Two outcomes that return different words are a choice by the test.
+example : respond .eight 0 [] [] scope [1] [] larger =
+    some ([.state 0], .word (.pick .lt (.state 0) (.arg 0) (.arg 0) (.state 0))) := by
+  decide +kernel
+
+/-- Store the argument, then return a one-word record that holds the
+    old value. The record is made a second time where the first copy
+    is not the caller's to keep, as a compiled method does. `100` and
+    `101` allocate, and their second argument is the size. `200`
+    answers whether the caller can keep a pointer. -/
+private def record : Tree :=
+  .step (.load (.plus (.arg 0) 8) 8)
+    (.step (.store (.plus (.arg 0) 8) 8 (.arg 1))
+      (.step (.call 100 [.arg 9, .lit 8, .lit 16] [])
+        (.step (.store (.result 2) 8 (.read 0))
+          (.step (.call 200 [.arg 9, .result 2] [])
+            (.branch ⟨4, .result 4, .lit 0, .eq⟩
+              (.step (.call 101 [.arg 9, .lit 8, .lit 16] [])
+                (.step (.load (.result 2) 8)
+                  (.step (.store (.result 5) 8 (.read 6)) (.ret (.result 5)))))
+              (.ret (.result 2)))))))
+
+-- Both outcomes return a fresh record with the same word, whichever
+-- object it is in.
+example : respond .eight 0 [200] [100, 101] scope [1] [] record =
+    some ([.arg 0], .record [.state 0]) := by decide +kernel
+
+-- A record returned before its word is stored is refused.
+example : respond .eight 0 [200] [100, 101] scope [1] []
+    (.step (.call 100 [.arg 9, .lit 8, .lit 16] []) (.ret (.result 0))) = none := by
+  decide +kernel
+
+-- So is a store past the end of the object,
+example : respond .eight 0 [200] [100, 101] scope [1] []
+    (.step (.call 100 [.arg 9, .lit 8, .lit 16] [])
+      (.step (.store (.plus (.result 0) 8) 8 (.arg 1)) (.ret (.result 0)))) = none := by
+  decide +kernel
+
+-- a store to a word of the receiver that is not state,
+example : respond .eight 0 [] [] scope [1] []
+    (.step (.store (.plus (.arg 0) 16) 8 (.arg 1)) (.ret (.lit 0))) = none := by
+  decide +kernel
+
+-- a store to a word the caller handed over,
+example : respond .eight 0 [] [] scope [] [(1, 0)]
+    (.step (.store (.arg 1) 8 (.lit 3)) (.ret (.lit 0))) = none := by
+  decide +kernel
+
+-- a call to a routine of neither kind,
+example : respond .eight 0 [] [100, 101] scope [1] [] record = none := by decide +kernel
+
+-- and an allocation whose size is not a constant.
+example : respond .eight 0 [200] [100, 101] scope [1] []
+    (.step (.call 100 [.arg 9, .arg 1, .lit 16] [])
+      (.step (.store (.result 0) 8 (.arg 1)) (.ret (.result 0)))) = none := by
+  decide +kernel
+
+/-! A request that arrives as a record: its pointer is in register 1,
+and the method reads the record's first word. That word is an input
+after the argument registers' words, of which there are none here. -/
+
+/-- Store the request's word and return what was there. -/
+private def take : Tree :=
+  .step (.load (.arg 1) 8)
+    (.step (.load (.plus (.arg 0) 8) 8)
+      (.step (.store (.plus (.arg 0) 8) 8 (.read 0)) (.ret (.read 1))))
+
+example : respond .eight 0 [] [] scope [] [(1, 0)] take = some ([.arg 0], .word (.state 0)) := by
+  decide +kernel
+
+-- A word of the request that was not listed is not followed, so a
+-- method that stores it is refused.
+example : respond .eight 0 [] [] scope [] [(1, 8)] take = none := by decide +kernel
+
+-- Half of a listed word is not followed either.
+example : respond .eight 0 [] [] scope [] [(1, 0)]
+    (.step (.load (.arg 1) 4)
+      (.step (.store (.plus (.arg 0) 8) 8 (.read 0)) (.ret (.lit 0)))) = none := by
+  decide +kernel
