@@ -194,6 +194,11 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Index(candidate) => {
+                goals.push(candidate.proposition.clone());
+                proofs.push(candidate.proof.clone());
+                continue;
+            }
             Evidence::Position(p) => {
                 let member = rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);

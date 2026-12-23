@@ -3,6 +3,9 @@ use hale_model::proof::index::{Binder::*, Expr::*, Proposition::*, Statement};
 use hale_types::proof::index::{discover, Error};
 use std::{fmt::Write, fs, process::Command};
 
+#[path = "indices/existential.rs"]
+mod existential;
+
 #[test]
 fn finite_positions_have_dependent_bounds_in_the_prelude_alone() {
     let fixed = |i| Eq(Arg(i), Rev(Arg(i).into()));
@@ -59,8 +62,13 @@ fn finite_positions_have_dependent_bounds_in_the_prelude_alone() {
         )
         .unwrap();
     }
+    let weaker = source.replacen("(x2 = (Fin.rev x2)) → ", "", 1);
+    check_replay("position-replay", &source, &[weaker]);
+}
+
+fn check_replay(name: &str, source: &str, mutations: &[String]) {
     let Some(lake) = lake() else { return };
-    let dir = scratch("position-replay");
+    let dir = scratch(name);
     let file = dir.join("Positions.lean");
     let compile = |src: &str| {
         fs::write(&file, src).unwrap();
@@ -72,19 +80,20 @@ fn finite_positions_have_dependent_bounds_in_the_prelude_alone() {
             .output()
             .unwrap()
     };
-    let out = compile(&source);
+    let out = compile(source);
     assert!(
         out.status.success(),
-        "{} {}",
+        "{source}\n{} {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let weaker = source.replacen("(x2 = (Fin.rev x2)) → ", "", 1);
-    assert_ne!(weaker, source);
-    assert!(
-        !compile(&weaker).status.success(),
-        "a missing premise still replayed"
-    );
+    for changed in mutations {
+        assert_ne!(changed, source);
+        assert!(
+            !compile(changed).status.success(),
+            "changed proof still replayed: {changed}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

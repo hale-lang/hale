@@ -2956,6 +2956,57 @@ impl Parser {
         })
     }
 
+    fn parse_proposition(&mut self, depth: u8) -> Result<ClaimProposition, Diag> {
+        use ClaimProposition::*;
+        let d = depth.checked_sub(1).ok_or_else(|| {
+            Diag::parse(self.peek_token().span, "theorem nesting exceeds 64")
+        })?;
+        if self.at(&TokenKind::Bang) {
+            self.bump();
+            self.expect(TokenKind::LParen, "(")?;
+            let body = self.parse_proposition(d)?;
+            self.expect(TokenKind::RParen, ")")?;
+            return Ok(Not(Box::new(body)));
+        }
+        if matches!(self.peek(), TokenKind::Ident(w) if w == "implies") && matches!(self.peek_at(1), TokenKind::LParen) {
+            self.bump();
+            self.bump();
+            let premise = self.parse_proposition(d)?;
+            self.expect(TokenKind::Comma, ",")?;
+            let body = self.parse_proposition(d)?;
+            self.expect(TokenKind::RParen, ")")?;
+            return Ok(Implies(Box::new(premise), Box::new(body)));
+        }
+        if matches!(self.peek(), TokenKind::Ident(w) if w == "forall" || w == "exists")
+            && matches!(self.peek_at(1), TokenKind::LParen)
+        {
+            let all = matches!(self.peek(), TokenKind::Ident(w) if w == "forall");
+            self.bump();
+            self.bump();
+            let mut binders = Vec::new();
+            loop {
+                let name = self.expect_ident("bound variable")?;
+                self.expect(TokenKind::Colon, ":")?;
+                let sort = self.expect_ident("binder type")?;
+                let parameter = if self.at(&TokenKind::Lt) {
+                    self.bump();
+                    let bound = self.expect_ident("index bound")?;
+                    self.expect(TokenKind::Gt, ">")?;
+                    Some(bound)
+                } else {
+                    None
+                };
+                binders.push(ClaimBinder { name, sort, parameter });
+                self.expect(TokenKind::Comma, ",")?;
+                if !matches!(self.peek_at(1), TokenKind::Colon) { break; }
+            }
+            let body = Box::new(self.parse_proposition(d)?);
+            self.expect(TokenKind::RParen, ")")?;
+            return Ok(if all { Forall(binders, body) } else { Exists(binders, body) });
+        }
+        Ok(Atom(Box::new(self.parse_expr()?)))
+    }
+
     /// Contextual operators inside a named claim. Keep the scalar
     /// operand local to the selected function or locus.
     fn parse_proof_requirement(&mut self) -> Result<ClaimForm, Diag> {
@@ -2966,7 +3017,11 @@ impl Parser {
         let mut operand = None;
         let mut number = None;
         let mut formula = None;
+        let mut proposition = None;
         match predicate.name.as_str() {
+            "theorem" if !matches!(self.peek(), TokenKind::Ident(w) if w == "all") => {
+                proposition = Some(Box::new(self.parse_proposition(64)?));
+            }
             "exactly_once" => {
                 for _ in 0..2 {
                     self.expect_contextual("topic")?;
@@ -3019,7 +3074,7 @@ impl Parser {
             }
         }
         self.expect(TokenKind::RParen, ")")?;
-        Ok(ClaimForm::Proof { predicate, groups, topics, operand, number, formula })
+        Ok(ClaimForm::Proof { predicate, groups, topics, operand, number, formula, proposition })
     }
 
     /// `require subscribes(some G, topic T)` /
@@ -13946,6 +14001,13 @@ fn main() { L { }; }
             assert!(!crate::keywords::all().contains(&w), "`{w}` is no keyword");
         }
     }
+}
+
+/// Parse one complete proposition for the canonical theorem reader.
+pub fn proof_proposition(source: &str) -> Option<ClaimProposition> {
+    let mut parser = Parser::new(crate::lex(source).ok()?);
+    let p = parser.parse_proposition(64).ok()?;
+    (parser.diags.is_empty() && matches!(parser.peek(), TokenKind::Eof)).then_some(p)
 }
 
 /// Parse one complete expression for the canonical proof-operand reader.
