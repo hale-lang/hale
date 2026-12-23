@@ -3287,7 +3287,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate(&table, model, q) {
+            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
@@ -3321,6 +3321,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             if structural_command(p).is_some() {
                                 has_structural_command = true;
                                 projection["command"] = serde_json::json!(format!("c_{}_command", row.ordinal));
+                            }
+                            let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
+                                if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {
+                                    Some(serde_json::json!({"index":index,"round":round}))
+                                } else {
+                                    None
+                                }
+                            }).collect();
+                            if !rounds.is_empty() {
+                                projection["closure"] = serde_json::json!(rounds);
                             }
                             projections.push(projection);
                             if let Some(bound) = &p.capacity {

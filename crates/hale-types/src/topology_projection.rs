@@ -797,6 +797,19 @@ pub fn judge_all(
     Vec<hale_syntax::Diag>,
     BTreeMap<u32, crate::judgment::Judged>,
 ) {
+    judge_with_search(false, table, model, evidence, source_bases)
+}
+
+pub(crate) fn judge_with_search(
+    search: bool,
+    table: &hale_model::ClaimIrTable,
+    model: &ApplicationModel,
+    evidence: &hale_model::EvidenceTable,
+    source_bases: &[u32],
+) -> (
+    Vec<hale_syntax::Diag>,
+    BTreeMap<u32, crate::judgment::Judged>,
+) {
     let mut judged: BTreeMap<u32, crate::judgment::Judged> =
         BTreeMap::new();
     let (pre, r5a) =
@@ -817,7 +830,7 @@ pub fn judge_all(
     for j in crate::judgment::judge_forbid_flows(table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }
-    for j in crate::proof::judge(table, model, source_bases) {
+    for j in crate::proof::judge_with_search(search, table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }
     for j in crate::temporal::judge_temporal(table, model, source_bases) {
@@ -877,10 +890,35 @@ pub fn project_law_rows(
     // disappear between checking and artifact projection.
     Vec<(String, Option<(String, u32, u32)>)>,
 ) {
+    project_law_rows_with_search(false, bundle, model, table, evidence, source_bases, legacy_unmigrated)
+}
+
+pub(crate) fn project_law_rows_with_search(
+    search: bool,
+    bundle: &crate::symbol::Bundle<'_>,
+    model: &ApplicationModel,
+    table: &hale_model::ClaimIrTable,
+    evidence: &hale_model::EvidenceTable,
+    source_bases: &[u32],
+    legacy_unmigrated: &std::collections::BTreeMap<
+        u32,
+        crate::verdict::Verdict,
+    >,
+) -> (
+    Vec<ProjectedClaimRow>,
+    Vec<ProjectedLoweredRow>,
+    Vec<ProjectedLawRow>,
+    // Round 9: the table-level LAW-SELECTION account — lowering
+    // issues (unknown/cyclic constitutions, illegal adoption,
+    // collisions) plus the judgment pre-pass (duplicate claim
+    // names), each with its source location. No claim error may
+    // disappear between checking and artifact projection.
+    Vec<(String, Option<(String, u32, u32)>)>,
+) {
     use hale_model::{ClaimIr, ClaimOrigin};
     let _ = bundle;
     let (pre, judged) =
-        judge_all(table, model, evidence, source_bases);
+        judge_with_search(search, table, model, evidence, source_bases);
     // Bundle-global diag spans → (source path, local span), the
     // same placement rule the artifact's provenance section uses.
     let locate = |sp: hale_syntax::Span|

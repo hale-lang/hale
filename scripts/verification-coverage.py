@@ -111,7 +111,7 @@ def measure(src, backend, root, hale, cpu, check_terms):
 
     report = None
     tuning = [] if target or cpu == "native" else ["--target-cpu", cpu]
-    if backend != "model" and run("build", "build", "main.hl", *target, *tuning, "-o", binary):
+    if backend != "model" and run("build", "build", "--lean-derive", "main.hl", *target, *tuning, "-o", binary):
         report = audit("linked", True)
     if report is None:
         report = audit("model", False)

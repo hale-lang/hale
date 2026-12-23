@@ -1,0 +1,116 @@
+//! Checked facts must be reusable without relying on claim order or
+//! treating the surrounding application as an extra hypothesis.
+use super::{check, fs, lake, repo, run, scratch, Command};
+use serde_json::{json, Value};
+
+fn example() -> String {
+    fs::read_to_string(repo().join("tests/lean/verification/packet_formats.hl")).unwrap()
+}
+
+fn manifest(dir: &std::path::Path) -> Value {
+    serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn packet_formats_use_transitivity_then_congruence_in_either_order() {
+    let dir = scratch("packet-order");
+    let source = example();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    // Both original proofs still run without saturation. Unresolved
+    // refines rows keep their existing gate.
+    let (status, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(status, 1, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], json!([2, 3]));
+    // A program argument must not turn proof discovery on.
+    assert_ne!(run(&["run", "main.hl", "--lean-derive"], &dir).0, 0);
+    let (status, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(status, 0, "{out} {err}");
+    let original = check(&dir, &source);
+    let audit = |rounds: &[u64]| {
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], json!([0, 1, 2, 3]));
+        let rows = m["structural_projections"].as_array().unwrap();
+        assert_eq!(rows.len(), rounds.len());
+        for (i, round) in rounds.iter().enumerate() {
+            assert_eq!(rows[i]["ordinal"], i);
+            assert_eq!(rows[i]["closure"][0]["round"].as_u64().unwrap_or(0), *round);
+        }
+    };
+    audit(&[2, 1, 0, 0]);
+    assert!(original.contains("Eq.symm (Cut_"));
+    if let Some(lake) = lake() {
+        // Swap the independent history with the input. Both have
+        // exactly the same inductive type.
+        let wrong = original.replacen(" x1 x2)) (Cut_", " x0 x2)) (Cut_", 1);
+        assert_ne!(original, wrong);
+        fs::write(dir.join("Changed.lean"), wrong).unwrap();
+        let rejected = Command::new(lake)
+            .current_dir(dir.join("pkg"))
+            .args(["env", "lean", "../Changed.lean"])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        let diagnostics = String::from_utf8_lossy(&rejected.stdout);
+        assert!(diagnostics.contains("mismatch"), "{diagnostics}");
+    }
+    let (prefix, rest) = source.split_once("claims {\n").unwrap();
+    let (rows, suffix) = rest.split_once("}\n").unwrap();
+    let flipped = rows.lines().rev().collect::<Vec<_>>().join("\n");
+    let reversed = format!("{prefix}claims {{\n{flipped}\n}}\n{suffix}");
+    check(&dir, &reversed);
+    audit(&[0, 0, 1, 2]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unsupported_cycles_changed_context_and_missing_edges_stay_local() {
+    let dir = scratch("packet-negatives");
+    let source = example();
+    let wide = "wide_readings: require refines(all wide, readings);";
+    for (from, to, remaining, kind, count) in [
+        (
+            "join(oldLog, large(xs))",
+            "join(xs, large(xs))",
+            json!([1, 2, 3]),
+            "violated",
+            1,
+        ),
+        (wide, "", json!([2]), "uncertified", 2),
+        (
+            wide,
+            "reverse: require refines(all wide, small);",
+            json!([2]),
+            "uncertified",
+            3,
+        ),
+        (
+            "pack(xs, 7, 0, 0)",
+            "pack(xs, 7, 0, 1)",
+            json!([2]),
+            "violated",
+            3,
+        ),
+        (
+            "agreement: require refines(all compact, large);",
+            "",
+            json!([1, 2]),
+            "uncertified",
+            1,
+        ),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        assert_ne!(source, bad);
+        fs::write(dir.join("main.hl"), bad).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["term_proofs"], remaining, "{from}");
+        let missing = m["not_emitted"].as_array().unwrap();
+        assert_eq!(missing.len(), count, "{from}");
+        assert!(missing.iter().all(|x| x["verdict"] == kind), "{missing:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -7,6 +7,8 @@ mod dynamic;
 mod measure;
 #[path = "structural/scalar.rs"]
 mod scalar;
+#[path = "structural/saturation.rs"]
+mod saturation;
 #[path = "structural/scan.rs"]
 mod scan;
 use super::{lake, repo, run, scratch};

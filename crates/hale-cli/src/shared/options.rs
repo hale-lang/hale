@@ -244,10 +244,13 @@ pub(crate) fn take_output_flags(
 /// image built on a CI runner's Arm CPU died with SIGILL under Docker
 /// on another; that cost every `hale build` the host's vector width
 /// to protect the one path that already passes the flag.)
-pub(crate) fn parse_build_options(
+pub(crate) fn build_request(
     cmd: &str,
     args: &[String],
-) -> Result<hale_codegen::BuildOptions, String> {
+) -> Result<(hale_codegen::BuildOptions, bool), String> {
+    // Proof selection belongs to the frontend. Keep it out of codegen
+    // and the program's execution fingerprint.
+    let mut derive = false;
     let mut opts = build_env::build_options_from_env();
     // #8 dev profile: `HALE_DEV=1` is the environment spelling of
     // `--dev` below. Read here, with the flag, so every command that
@@ -367,6 +370,11 @@ pub(crate) fn parse_build_options(
                 opts.target_cpu = parse_target_cpu(v)?;
                 i += 2;
             }
+            // Proof selection is not a code generation option.
+            "--lean-derive" if matches!(cmd, "build" | "run") => {
+                derive = true;
+                i += 1;
+            }
             // #8 dev profile (2026-07-02): LLVM O1 instead of the
             // O3 release default — build-latency mode. Set HERE
             // since GH #904: `run_build` re-derived it from
@@ -385,7 +393,12 @@ pub(crate) fn parse_build_options(
             }
         }
     }
-    Ok(opts)
+    Ok((opts, derive))
+}
+
+#[cfg(test)]
+fn parse_build_options(cmd: &str, args: &[String]) -> Result<hale_codegen::BuildOptions, String> {
+    build_request(cmd, args).map(|(opts, _)| opts)
 }
 
 /// `--target`'s value, as `hale build` and `hale check` read it alike:
@@ -470,10 +483,10 @@ pub(crate) fn refuse_unexecutable(cmd: &str, snap: &hale_frontend::snapshot::Sna
 /// execution identity, so `--dev`, `--target-cpu`, `--link` and
 /// `--csrc` were unreachable from the documented spot-check, and a
 /// recording said it was made under options it was not.
-pub(crate) fn parse_exec_build_options(
+pub(crate) fn exec_request(
     cmd: &str,
     flags: &[String],
-) -> Result<hale_codegen::BuildOptions, String> {
+) -> Result<(hale_codegen::BuildOptions, bool), String> {
     if let Some(bad) =
         flags.iter().find(|f| BUILD_ONLY_FLAGS.contains(&f.as_str()))
     {
@@ -484,7 +497,7 @@ pub(crate) fn parse_exec_build_options(
              binary: --dev, --target-cpu, --link, --csrc"
         ));
     }
-    let opts = parse_build_options(cmd, flags)?;
+    let (opts, derive) = build_request(cmd, flags)?;
     if matches!(opts.target, hale_codegen::CompileTarget::Wasm32) {
         return Err(format!(
             "hale {cmd}: --target wasm32 emits an artifact this host \
@@ -500,7 +513,11 @@ pub(crate) fn parse_exec_build_options(
             spec.triple, spec.triple,
         ));
     }
-    Ok(opts)
+    Ok((opts, derive))
+}
+
+pub(crate) fn parse_exec_build_options(cmd: &str, flags: &[String]) -> Result<hale_codegen::BuildOptions, String> {
+    exec_request(cmd, flags).map(|(opts, _)| opts)
 }
 
 /// Stage-2 FFI (2026-05-22): walk a program's top-level imports,
