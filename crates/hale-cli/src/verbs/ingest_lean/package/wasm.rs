@@ -40,6 +40,17 @@ pub(super) fn dependencies(
         }
         require(root, source)?;
         require(root, &format!("WasmService{id}.answered"))?;
+        let commit = format!("service_{id}_commit");
+        if entry.get("commit").is_some() || declarations.contains_key(&commit) {
+            if theorem(entry, "commit")? != commit
+                || !retry["session"].is_object()
+                || entry["invocation"] != format!("service_{id}_invoke")
+            {
+                return Err(format!("mismatched Wasm commit for method {id}"));
+            }
+            require(&commit, theorem(entry, "invocation")?)?;
+            require(&commit, &format!("functional_retry_{id}"))?;
+        }
         retry.get("session")
     } else {
         None
@@ -96,6 +107,7 @@ mod tests {
                     "theorem":"frame_session_4"}}}
         ]}}]}});
         let entry = json!({"function":4,"execution":"service_4_session",
+            "commit":"service_4_commit","invocation":"service_4_invoke",
             "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
             "caller_segments":[{"theorem":"pair","outcome":"pair_outcome","verified":"pair_verified",
                 "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
@@ -117,6 +129,13 @@ mod tests {
                     &["frame_retry_4", "WasmService4.answered"],
                 ),
             ),
+            (
+                "service_4_commit".to_owned(),
+                decl(
+                    "service_4_commit",
+                    &["service_4_invoke", "functional_retry_4"],
+                ),
+            ),
             ("pair".to_owned(), decl("pair", &[replay, "retry_view_4"])),
             (
                 "pair_verified".to_owned(),
@@ -129,6 +148,8 @@ mod tests {
         dependencies(&m, &entry, &proofs).unwrap();
         for (path, other) in [
             ("/frame_transfer/operation", json!(7)),
+            ("/commit", json!("service_3_commit")),
+            ("/invocation", json!("service_3_invoke")),
             ("/frame_transfer/source", json!("frame_retry_3")),
             ("/caller_segments/0/store/operation", json!(7)),
             ("/caller_segments/0/store/agreement", json!("retry_view_3")),
@@ -151,6 +172,8 @@ mod tests {
             ("pair_verified", "pair"),
             ("pair_verified", "pair_available"),
             ("pair_verified", "HaleWasm.Trace.Dispatch.verified"),
+            ("service_4_commit", "service_4_invoke"),
+            ("service_4_commit", "functional_retry_4"),
             ("pair", replay),
             ("pair", "retry_view_4"),
             ("service_4_session", "frame_retry_4"),

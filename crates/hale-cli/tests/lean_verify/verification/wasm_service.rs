@@ -373,6 +373,49 @@ example : prior changed = some ([(19,0),(19,19)],19,some 0) := by decide +kernel
     check_interval_lean(&dir, &check);
 }
 
+// Keep the same ABI and independently relink each different transition.
+// Build with the matching law, then check against the original claims.
+#[test]
+fn wasm_service_rejects_changed_key_receipt_and_clamp() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-commit-control");
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    for (body, replacement, law, adjusted) in [
+        (
+            "self.key = 7;",
+            "self.key = 6;",
+            "store.key == 7",
+            "store.key == 6",
+        ),
+        (
+            "previous: prior }",
+            "previous: prior + 1 }",
+            "result.previous == old(store.level)",
+            "result.previous == old(store.level) + 1",
+        ),
+        (
+            "self.level = 0; } else",
+            "self.level = 1; } else",
+            "choose(change.level < 0, 0,",
+            "choose(change.level < 0, 1,",
+        ),
+    ] {
+        assert_eq!(original.matches(body).count(), 1);
+        assert_eq!(original.matches(law).count(), 1);
+        fs::write(
+            &path,
+            original.replace(body, replacement).replace(law, adjusted),
+        )
+        .unwrap();
+        build(&dir);
+        fs::write(&path, &original).unwrap();
+        reject(&dir);
+    }
+}
+
 #[test]
 fn wasm_service_checks_record_state_reply_and_parent() {
     if !available() {
@@ -416,6 +459,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
             .unwrap();
         let id = entry["function"].as_u64().unwrap();
         assert_eq!(entry["execution"], format!("service_{id}_session"));
+        assert_eq!(entry["commit"], format!("service_{id}_commit"));
         assert_eq!(
             entry["frame_transfer"]["source"],
             format!("frame_retry_{id}")

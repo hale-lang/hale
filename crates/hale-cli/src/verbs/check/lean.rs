@@ -3970,6 +3970,15 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     pr.push_str(&inferred);
     idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
+    // An independent Wasm caller can have a lifecycle without an
+    // inferred frame. Its stamped history needs the shared definitions
+    // in the same module as the private lifting lemma.
+    if linked_history && !lifecycle.is_empty() {
+        let partition = include_str!("../../../../../lean/Verification/Partition.lean");
+        if !pr.contains(partition) {
+            pr.push_str(partition);
+        }
+    }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();

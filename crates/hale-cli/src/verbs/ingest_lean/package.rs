@@ -323,6 +323,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             for key in [
                 "invocation",
+                "commit",
                 "update",
                 "storage",
                 "exchange",

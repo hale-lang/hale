@@ -437,6 +437,34 @@ theorem service_{id}_session (a : Env) {{Event : Type}} (o : Observer ({state}) 
   serviceSession (project := seen view a) {checked}.1 (answered.simulates depends a o)
     ({faithful}) (quiet reads a o)
 ").unwrap();
+            if retry["session"].is_object() {
+                // Keep the value returned by this invocation and the
+                // adapter's commit together, including scalar seams.
+                let (request, reply, word) = if *scalar {
+                    ("e.reg 1", "some p", "p")
+                } else {
+                    ("m.word (e.reg 1)", "(n.word p,())", "(n.word p)")
+                };
+                writeln!(
+                    text,
+                    "
+open WasmService{id} HaleWasm.Trace HaleTrace in
+theorem service_{id}_commit (e : Env) (m n : Mem)
+    (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
+    ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
+      Functional.invoke_{id} (view e m) ({request},()) = some (view e n,{reply}) ∧
+      method_{id} (pack_{id} (view e m)) ({request},()) =
+        (pack_{id} (view e n),some {word}) := by
+  obtain ⟨p,ret,call⟩ := service_{id}_invoke e m n ok
+  refine ⟨p,ret,call,?_⟩
+  have link := functional_retry_{id}.2 (view e m) ({request},())
+  rw [call] at link
+  exact (Option.some.inj link).symm
+"
+                )
+                .unwrap();
+                meta["commit"] = json!(format!("service_{id}_commit"));
+            }
             meta["execution"] = json!(format!("service_{id}_session"));
             meta["frame_transfer"] = json!({
                 "projection": projection, "source": checked,
