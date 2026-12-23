@@ -269,8 +269,9 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
     let .ptr (.lit k) := y | none
     let .ptr base :: tail := ys | none
     if op == 0x6a then
-      if let .read _ := base then
-        return .go {t with stack := .ptr (add32 base (.lit k)) :: tail}
+      match base with
+      | .arg _ | .read _ => return .go {t with stack := .ptr (add32 base (.lit k)) :: tail}
+      | _ => pure ()
     let v ← address base k (op == 0x6b)
     return .go {t with stack := .ptr v :: tail}
   if op == 0x3a then

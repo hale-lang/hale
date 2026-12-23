@@ -5711,8 +5711,8 @@ survival across crashes.
 
 ### Wasm32 session entries with runtime keys
 
-For a one-word private set under `HaleHistory.Keyed.Checked`, the Wasm
-binding takes a single-word request and reply, unbounded local topics
+For a private collection under `HaleHistory.Keyed.Checked`, the Wasm
+binding takes a single-word request, a flat reply, unbounded local topics
 with exhaustive routing, one called sender and one serialized worker.
 The sender has a receiver in local zero and an arbitrary signed
 64-bit argument in local one. The worker has a receiver and a pointer
@@ -5726,8 +5726,8 @@ The driver supplies examples. No proof depends on their values or order.
 * `c_N_runs` interprets the worker. The live receiver has an intact
   child link and zero quarantine and drain words. Membership uses the
   stack copy of the input ID. A hit returns without publishing or
-  inserting. A miss publishes that ID and inserts the original message
-  into the same table. A store outside the private frame, a stop or
+  inserting. A miss publishes that ID and inserts a record with that
+  index into the same table. A store outside the private frame, a stop or
   reclamation cannot be hidden on either path.
 * `c_N_paired` relates these two runs to the source delivery step.
   It preserves every other key. `c_N_bytes` relates a finite series
@@ -5760,8 +5760,10 @@ at the model. A checked worker can still supply `c_N_runs` and
 relates the worker's actual calls to a single delivery and its reply
 operands, without establishing where that message came from.
 
-The worker proof also covers a private hash map whose value is a
-copy of the input record. A flat payload can include several fields
+The worker proof also covers multiword requests. A set or a hash
+map can receive the original message or a stack copy. In both cases
+the key pointer must select the index within the passed value.
+A flat payload can include several fields
 of the same nominal type. The payload contract supplies declaration
 order. Each field must resolve in the checked record and have the
 signed 64-bit carrier. For a reply from a request field the declared

@@ -111,13 +111,11 @@ pub(super) fn retain(roots: &mut Vec<String>, model: &ApplicationModel, table: &
         let (Some(input), Some(output)) = (request.topic, reply.topic) else {
             continue;
         };
-        if !word_payload(model, output, field) {
+        if let [Evidence::KeyedSession { requests, .. }] = proof.as_slice() {
+            roots.extend(keyed(model, input, field, requests).map(|s| s.symbol));
             continue;
         }
-        if let [Evidence::KeyedSession { requests, rule, .. }] = proof.as_slice() {
-            if rule.storage == hale_model::proof::Membership::Set {
-                roots.extend(keyed(model, input, field, requests).map(|s| s.symbol));
-            }
+        if !word_payload(model, output, field) {
             continue;
         }
         let [Evidence::Session { key, .. }] = proof.as_slice() else {

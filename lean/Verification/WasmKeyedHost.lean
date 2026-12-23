@@ -23,7 +23,7 @@ def Answered (w : Worker) (s : State) (k : W) (ds : List Did) : Prop :=
   ∀ args frame r, Did.call w.has args frame r ∈ ds → (low 4 r = 0 ↔ k ∉ s.ledger)
 
 theorem Ordered.realizes (diff : w.separate) (ne : w.has ≠ w.insert)
-    (order : Ordered l w x e ds) (key : l.copied = false → value x.message = x.id)
+    (order : Ordered l w x e ds) (key : value (x.message + BitVec.ofNat 64 l.keyOffset) = x.id)
     (answers : Answered w s x.id ds) :
     Contract w (x.handle l) value ds s (HaleHistory.Keyed.step direct s x.id .deliver) := by
   apply Visible.contract
@@ -134,7 +134,7 @@ def CanHandle (l : Layout) (w : Worker) : Prop :=
 def Admits (l : Layout) (w : Worker) : Prop :=
   ∀ (s : State) (k : W) (other : Nat → W), ∃ (x : Input) (e : Env) (value : W → W),
     let ds := (w.wrapper.tree.run 128 e 0 (fun _ => 8)).1
-    x.id = k ∧ x.other = other ∧ Active l x e ds ∧ (l.copied = false → value x.message = x.id) ∧
+    x.id = k ∧ x.other = other ∧ Active l x e ds ∧ (value (x.message + BitVec.ofNat 64 l.keyOffset) = x.id) ∧
     Contract w (x.handle l) value ds s (HaleHistory.Keyed.step direct s k .deliver)
 
 theorem admits (exec : Follows l w) (diff : w.has ≠ w.insert)
@@ -143,8 +143,8 @@ theorem admits (exec : Follows l w) (diff : w.has ≠ w.insert)
   let x : Input := ⟨0x20000,0x23000,0x22000,k,other⟩
   let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) other
   obtain ⟨_,active,answers⟩ := receive s k other
-  exact ⟨x,e,fun _ => k,rfl,rfl,active,fun _ => rfl,
-    (exec.2 e x active).2.realizes exec.1 diff (fun _ => rfl) answers⟩
+  exact ⟨x,e,fun _ => k,rfl,rfl,active,rfl,
+    (exec.2 e x active).2.realizes exec.1 diff rfl answers⟩
 
 theorem realize {a : Sender} {l : Layout} {w : Worker}
     (send : CanSubmit a) (receive : CanHandle l w) (exec : Follows l w)
@@ -155,7 +155,7 @@ theorem realize {a : Sender} {l : Layout} {w : Worker}
   obtain ⟨same,d,c⟩ := send k
   obtain ⟨q,active,answers⟩ := receive s k (fun _ => 0)
   exact ⟨⟨submitEnv a k,e,x,fun _ => k⟩,same,
-    ⟨rfl,rfl,by decide,d,q,c,(fun _ => rfl),active,(exec.2 e x active).2.realizes exec.1 diff (fun _ => rfl) answers⟩⟩
+    ⟨rfl,rfl,by decide,d,q,c,rfl,active,(exec.2 e x active).2.realizes exec.1 diff rfl answers⟩⟩
 
 theorem realizations {a : Sender} {l : Layout} {w : Worker}
     (source : Checked direct) (send : Submits a) (receive : Follows l w)
