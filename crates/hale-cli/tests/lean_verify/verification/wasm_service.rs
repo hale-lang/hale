@@ -108,6 +108,10 @@ example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
        (service_{id}_entry.map (fun row => row.1.branches)).getD []]
 "
     );
+    serde_json::from_slice(&check_interval_lean(dir, &check)).unwrap()
+}
+
+fn check_interval_lean(dir: &Path, check: &str) -> Vec<u8> {
     fs::write(dir.join("Intervals.lean"), check).unwrap();
     let checked = std::process::Command::new(lake().unwrap())
         .args(["env", "lean", "../Intervals.lean"])
@@ -120,7 +124,35 @@ example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
-    serde_json::from_slice(&checked.stdout).unwrap()
+    checked.stdout
+}
+
+// The application observation can hide a journal write only after
+// showing it leaves the selected state and receipts intact. Its own
+// effect can be checked independently using the record interpreter.
+fn check_journal(dir: &Path, bytes: &[u8], end: usize) {
+    let inc = bytes[..end]
+        .windows(4)
+        .rposition(|w| w == [0x42, 1, 0x7c, 0x37])
+        .unwrap()
+        + 1;
+    let check = format!(
+        "import Artifact
+open HaleWasm HaleWasm.Trace HaleWasm.Trace.Dispatch
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+def journalEffects (b : Bytes) :=
+  (Dispatch.linked b {:?}).map (List.map fun i => betweenCalls i (runtime b) 2 [.direct 8] [])
+def changed : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{inc}))}}
+example : byte changed {inc} = 2 := by decide +kernel
+example : journalEffects artifactBytes =
+    some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 1)]] := by decide +kernel
+example : journalEffects changed =
+    some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
+",
+        b"Panel.apply"
+    );
+    check_interval_lean(dir, &check);
 }
 
 fn reject(dir: &Path) {
@@ -182,6 +214,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
+    check_journal(&dir, &bytes, sites[2]);
     // The body still contains the same pairs. Flip the guard that
     // controls whether the run hook is entered. A scan alone cannot
     // prove the first pair reachable. The method proofs still stand.

@@ -298,6 +298,63 @@ theorem Run.path (h : Run l rt body o i env a b s u v t p q r r' ds)
   rw [(quiet reads a o u x v _ (h.gap.internal x)).1] at finish
   exact .next (r := (r',seen view a t)) (events := events o view b v t q) visibleFirst ⟨finish,rfl⟩
 end HaleWasm.Trace.Dispatch
+
+namespace HaleWasm.Trace.Dispatch
+open HaleTrace hiding W
+open HaleWord (W)
+
+-- The two calls bound an interval. Project its interior effect from
+-- the post-state of the first call to the pre-state of the next one.
+-- Retain both events for site numbering. The end marker closes only
+-- this projection and makes no assertion about returning from main.
+def segment (i : Interval) : Tree := i.events.foldr Tree.step (.ret (.lit 0))
+
+private theorem same_events (last : Nat) (es : List Event) (env : Env) (n : Nat)
+    (w : Nat → Nat) :
+    ((es.foldr Tree.step (.ret (.lit 0))).run 128 env n w).1 =
+    ((es.foldr Tree.step (.stuck last)).run 128 env n w).1 := by
+  induction es generalizing n w with
+  | nil => rfl
+  | cons ev es ih => simp only [List.foldr_cons,Tree.run,ih]
+
+private theorem close {m n : Mem} {keep : Mem → Mem → Prop} (fixed : ∀ m, keep m m)
+    {ds : List Did} (run : Replay Eq m ds n) (f : Int) (args : List W) (q : W) :
+    Replay keep m (ds ++ [.call f args [] q]) n := by
+  induction run with
+  | done => exact .call (fixed _) (.done _)
+  | load read _ ih => exact .load read ih
+  | store _ ih => exact .store ih
+  | call eq _ ih => cases eq; exact .call (fixed _) ih
+
+def betweenCalls (i : Interval) (rt : Runtime) (self : Nat) (scope : List Cell)
+    (regs : List Nat) :=
+  HaleTrace.program .four self [i.target,rt.set] scope regs (segment i)
+
+def Projects (rt : Runtime) (i : Interval) (env : Env) (before after : Mem) : Prop :=
+  ∀ (self : Nat) (scope : List Cell) (regs : List Nat) (ys : List W),
+    Sep .four (env.reg self) before scope →
+    HaleTrace.run scope.length (betweenCalls i rt self scope regs)
+      (state .four (env.reg self) before before scope ++ regs.map env.reg) = some ys →
+    state .four (env.reg self) before after scope = ys
+
+theorem Run.projects {S E : Type} {l : Layout} {rt : Runtime} {body : Tree} {o : Observer S E}
+    {i : Interval} {env a b : Env} {s u v t : Caller} {p q : W} {r r' : Note} {ds : List Did}
+    (run : Run l rt body o i env a b s u v t p q r r' ds) :
+    Projects rt i env u.mem v.mem := by
+  intro self scope regs ys sep computed
+  have replay : Replay (Keeps .four (env.reg self) u.mem scope)
+      u.mem ((segment i).run 128 env 0 (fun _ => 8)).1 v.mem := by
+    unfold segment
+    rw [same_events i.last]
+    change Replay _ _ (i.run env) _
+    rw [run.trace]
+    have fixed : ∀ m, Keeps .four (env.reg self) u.mem scope m m :=
+      fun _ _ _ => ⟨fun _ _ => rfl,rfl⟩
+    exact .call (fixed _) (close fixed run.gap.replay _ _ _)
+  exact (program_runs 128 env _ _ sep replay computed).2
+
+end HaleWasm.Trace.Dispatch
+
 namespace HaleWasm.Trace.Dispatch
 open HaleTrace hiding W
 open HaleWord (W)
@@ -328,6 +385,7 @@ def Refines {S : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env →
     (step : Method S) (segments : List Interval) : Prop :=
   ∀ i ∈ segments, ∀ {E : Type} (o : Observer S E) env a b s u v t p q r r' ds,
     Run l rt body o i env a b s u v t p q r r' ds →
+    Projects rt i env u.mem v.mem ∧
     Observed l rt body view step i o a b s u v t p q r r' ds
 
 theorem refine_intervals {S : Type} {l : Layout} {rt : Runtime} {body : Tree}
@@ -337,6 +395,7 @@ theorem refine_intervals {S : Type} {l : Layout} {rt : Runtime} {body : Tree}
     (reads : Reads l view) (segments : List Interval) :
     Refines l rt body view step segments := by
   intro i _ E o env a b s u v t p q r r' ds run
+  refine ⟨run.projects,?_⟩
   unfold Observed
   intro x y log
   obtain ⟨fits,p',ret,_,_,first⟩ := answer a s.mem u.mem run.first.live

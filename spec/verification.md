@@ -5033,6 +5033,13 @@ may update only the runtime override, with the same live handle, and
 must be silent for this observer. A separate byte replay checks loads
 and stores between the calls. The private-step proof requires each
 write to miss the protected headers, link, fields and retained receipts.
+A separate projection applies the shared four-byte record interpreter
+to the intervening memory effects. Given separation for a chosen scope
+and a successful symbolic evaluation, its result equals those words in
+the byte replay just before the second invocation. The endpoint calls
+remain in the event numbering but their bodies are outside this range.
+A private journal can thus have an independently checked update.
+
 The two invocation equations use the actual request words at the two
 boundaries. Reuse of a request local is derived from interpreted
 operands. It proves equal requests when intervening stores also miss

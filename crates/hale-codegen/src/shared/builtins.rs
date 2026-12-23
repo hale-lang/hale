@@ -4630,6 +4630,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let fs_exists_ty = i32_t.fn_type(&[ptr_t.into()], false);
         self.module
             .add_function("lotus_fs_file_exists", fs_exists_ty, None);
+        // declare i32 @lotus_fs_is_dir(ptr path) / @lotus_fs_is_file(ptr path)
+        // returns 0 or 1: a directory, a regular file, through links.
+        self.module
+            .add_function("lotus_fs_is_dir", fs_exists_ty, None);
+        self.module
+            .add_function("lotus_fs_is_file", fs_exists_ty, None);
 
         // declare ptr @lotus_fs_extension_global(ptr path)
         // returns the basename's last-dot suffix (".go", ".md"),
