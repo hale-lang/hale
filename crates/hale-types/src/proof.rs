@@ -9,6 +9,7 @@ mod execute;
 pub mod formula;
 pub mod index;
 mod history;
+pub(crate) mod lifecycle;
 pub mod method;
 mod progress;
 pub(crate) mod subject;
