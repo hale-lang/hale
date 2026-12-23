@@ -235,3 +235,122 @@ fn wasm_conditional_request_leaves_the_worker_bound() {
     assert_eq!(a["entries"][0]["abi"], "keyed-handler");
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
 }
+
+fn runtime_keys(tag: &str) -> PathBuf {
+    let dir = scratch(tag);
+    fs::copy(
+        repo().join("tests/lean/regressions/wasm-runtime-keys.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn wasm_runtime_keys_use_the_whole_word_and_a_private_ledger() {
+    if !available() {
+        return;
+    }
+    let dir = runtime_keys("wasm-runtime-keys");
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["profile"], "hale-session-v1");
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1])
+    );
+    assert_eq!(a["entries"][0]["execution"], "c_2_submit");
+    assert_eq!(a["entries"][0]["dispatch"], "c_2_queue");
+    assert_eq!(a["entries"][1]["execution"], "c_2_runs");
+    assert_eq!(a["entries"][1]["runtime"]["theorem"], "c_2_paired");
+    assert_eq!(a["entries"][1]["ledger"]["slot"], "sent");
+    assert_eq!(a["bindings"][0]["theorem"], "c_2_bytes");
+    let wasm = dir.join("app.wasm");
+    let original = fs::read(&wasm).unwrap();
+    let reject = |before: &[u8], offset: usize, after: &[u8]| {
+        let mut bytes = original.clone();
+        let mut positions = original
+            .windows(before.len())
+            .enumerate()
+            .filter_map(|(i, w)| (w == before).then_some(i));
+        let pos = positions.next().unwrap() + offset;
+        assert!(positions.next().is_none());
+        bytes[pos..pos + after.len()].copy_from_slice(after);
+        fs::write(&wasm, bytes).unwrap();
+        if let Ok(status) = std::process::Command::new("node")
+            .args([
+                "-e",
+                "new WebAssembly.Module(require('fs').readFileSync('app.wasm'))",
+            ])
+            .current_dir(&dir)
+            .status()
+        {
+            assert!(status.success());
+        }
+        let (code, out, err) = prove(&dir);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("Artifact.lean"),
+            "{out} {err}"
+        );
+    };
+    // Change just the routed request key, keeping the payload word.
+    reject(&[0x6a, 0x20, 1, 0x42, 0, 0x10], 1, &[0x42, 0]);
+    // Query a single global key instead of loading the incoming ID.
+    reject(
+        &[0x20, 1, 0x29, 3, 0, 0x37, 3, 0, 2, 0x40, 0x20, 0],
+        0,
+        &[0x42, 0, 1, 1, 1],
+    );
+    // Publish a different ID, keeping its key and payload consistent.
+    reject(
+        &[0x20, 1, 0x29, 3, 0, 0x22, 5, 0x37, 3, 8],
+        0,
+        &[0x42, 1, 1, 1, 1],
+    );
+    // Pass the receiver in place of the queue copy as the insertion key.
+    reject(&[0x41, 0xe0, 0, 0x6a, 0x20, 1, 0x20, 1, 0x10], 5, &[0]);
+}
+
+#[test]
+fn wasm_runtime_keys_interleave_distinct_equal_and_negative_ids() {
+    if !available()
+        || std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        return;
+    }
+    let dir = runtime_keys("wasm-runtime-key-order");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    for (a, b) in [(83i64, -7i64), (83, 83), (0, 1 << 32), (-1, 4294967295)] {
+        fs::write(
+            &path,
+            src.replace("let a = 83;", &format!("let a = {a};"))
+                .replace("let b = -7;", &format!("let b = {b};")),
+        )
+        .unwrap();
+        build(&dir);
+        let result = std::process::Command::new("node")
+            .arg("app.mjs")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let expected = if a == b {
+            format!("{a}\n")
+        } else {
+            format!("{a}\n{b}\n")
+        };
+        assert_eq!(String::from_utf8(result.stdout).unwrap(), expected);
+    }
+}

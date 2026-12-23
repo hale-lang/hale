@@ -1,0 +1,188 @@
+//! Runtime-keyed private sets. Resolve the same checked publication,
+//! subscriber and collection as the shared multi-key history theorem.
+use super::*;
+use crate::shared::wasm_sender;
+use hale_model::proof::Membership;
+use hale_types::proof::{evaluate, Evidence};
+
+pub(super) struct Law {
+    ordinal: u32,
+    handler: usize,
+    wrapper: String,
+    reclaim: String,
+    reply: String,
+    slot: String,
+    collection: String,
+    index: String,
+    sender: wasm_sender::Sender,
+}
+
+pub(super) fn select(
+    model: &ApplicationModel,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+) -> Vec<Law> {
+    theorems
+        .iter()
+        .filter_map(|t| {
+            let row = table.rows.iter().find(|r| r.ordinal == t.ordinal)?;
+            let ClaimIr::Proof(q) = &row.law else {
+                return None;
+            };
+            let Predicate::SessionOnce(_) = &q.predicate else {
+                return None;
+            };
+            let evidence = evaluate(table, model, q).ok()?;
+            let [Evidence::KeyedSession {
+                handler,
+                key,
+                rule,
+                requests,
+                reply,
+                worker,
+                listener,
+            }] = evidence.as_slice()
+            else {
+                return None;
+            };
+            let input = worker.declared_topic?;
+            let output = reply.declared_topic?;
+            let subject = &model.entities.subjects[reply.subject.index()].pattern;
+            let method = &model.entities.functions[handler.index()];
+            let owner = &model.entities.loci[method.owner?.index()];
+            let [child] = owner.params.as_slice() else {
+                return None;
+            };
+            let collection = &model.entities.loci[child.decl?.index()];
+            if model.entities.topics[input.index()].bound.is_some()
+                || model.entities.topics[output.index()].bound.is_some()
+            {
+                return None;
+            }
+            if rule.storage != Membership::Set
+                || child.name != rule.slot
+                || collection.name != rule.collection
+                || !collection.params.is_empty()
+                || rule.index != *key
+                || worker.handler != *handler
+                || listener.declared_topic != Some(output)
+                || subject.is_empty()
+                || subject.as_bytes().contains(&0)
+                || !wasm_sender::word_payload(model, output, key)
+            {
+                return None;
+            }
+            let (_, name) = method.name.rsplit_once("::")?;
+            Some(Law {
+                ordinal: t.ordinal,
+                handler: handler.index(),
+                wrapper: format!("__hwrap_{}_{name}", owner.name),
+                reclaim: format!("__reclaim_{}", owner.name),
+                reply: subject.clone(),
+                slot: child.name.clone(),
+                collection: collection.name.clone(),
+                index: rule.index.clone(),
+                sender: wasm_sender::keyed(model, input, key, requests)?,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn emit(
+    laws: &[Law],
+    text: &mut String,
+    entries: &mut Vec<serde_json::Value>,
+    bindings: &mut Vec<serde_json::Value>,
+) {
+    if laws.is_empty() {
+        return;
+    }
+    session::readers(text);
+    for reader in [
+        include_str!("../../../../../../../../lean/Verification/WasmTrace.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmSession.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmSubmit.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmKeyed.lean"),
+    ] {
+        if !text.contains(reader) {
+            text.push_str(reader);
+        }
+    }
+    for law in laws {
+        let n = law.ordinal;
+        let send = lean_list(law.sender.symbol.as_bytes());
+        let req = lean_list(law.sender.subject.as_bytes());
+        let wrapper = lean_list(law.wrapper.as_bytes());
+        let reclaim = lean_list(law.reclaim.as_bytes());
+        let rep = lean_list(law.reply.as_bytes());
+        let prove = include_str!("../../../../../../../../lean/Verification/WasmKeyedProof.lean")
+            .replace("workerEntry", &format!("worker_{n}"));
+        let submit = include_str!("../../../../../../../../lean/Verification/WasmKeyedSend.lean")
+            .replace("senderEntry", &format!("sender_{n}"));
+        // Cooperative Wasm32 ABI. The single child pointer follows the
+        // arena. The child has no ordinary params and one inline table.
+        writeln!(
+            text,
+            "
+section
+open HaleTrace HaleWasm.Trace HaleWasm.Trace.Keyed
+
+def layout_{n} : Layout := ⟨4,24,40,96⟩
+def worker_{n} := (Keyed.worker artifactBytes {wrapper} {reclaim} {rep}).getD
+  ⟨⟨⟨0,0,[],[]⟩,.stuck 0⟩,0,0,0,0⟩
+def sender_{n} := (Keyed.sender artifactBytes {send} {req}).getD
+  ⟨⟨0,0,[],[]⟩,0,.stuck 0⟩
+
+set_option cbv.maxSteps 900000 in
+theorem c_{n}_runs : Follows layout_{n} worker_{n} := by
+  unfold layout_{n}
+{prove}
+set_option cbv.maxSteps 900000 in
+theorem c_{n}_submit : Submits sender_{n} := by
+{submit}
+theorem c_{n}_queue : Route.sameQueue sender_{n} worker_{n}.wrapper = true := by
+  decide +kernel
+
+theorem c_{n}_paired {{owner child : HaleTrace.W}} {{p : Pair}} {{s t : HaleHistory.Keyed.State}}
+    (live : Live layout_{n} sender_{n} worker_{n} owner child p s t) :
+    let k := p.send.reg 1
+    p.input.id = k ∧
+    (∃ args frame, outgoing sender_{n} p.send = [(args,frame)] ∧ args[5]? = some k) ∧
+    (worker_{n}.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
+    t = HaleHistory.Keyed.step HaleHistory.Keyed.direct s k .deliver ∧
+    ∀ y, k ≠ y → t.atKey y = s.atKey y :=
+  live.delivers c_{n} c_{n}_submit c_{n}_runs
+
+theorem c_{n}_bytes {{owner child : HaleTrace.W}} {{h : HaleHistory.Keyed.History}}
+    {{t : HaleHistory.Keyed.State}}
+    (matched : Matched layout_{n} sender_{n} worker_{n} owner child HaleHistory.Keyed.direct h t) :
+    Route.sameQueue sender_{n} worker_{n}.wrapper = true ∧
+    t = HaleHistory.Keyed.run HaleHistory.Keyed.direct h ∧
+    t.replies = t.ledger ∧ t.ledger.Nodup ∧
+    ∀ k, HaleHistory.Keyed.Exact (t.atKey k) k (HaleHistory.Keyed.restrict k h) :=
+  ⟨c_{n}_queue, histories c_{n} c_{n}_submit c_{n}_runs matched⟩
+end"
+        )
+        .unwrap();
+        entries.push(json!({
+            "function":law.sender.index,"symbol":law.sender.symbol,"abi":"keyed-sender",
+            "subject":law.sender.subject,"key_local":1,"evidence":"instruction-semantics",
+            "execution":format!("c_{n}_submit"),"dispatch":format!("c_{n}_queue"),
+            "requires":"validated module, defined accesses, stable subject data and queue, preserved private shadow stack with 4096 bytes headroom, successful arena calls, correct local dispatch and serializer"
+        }));
+        entries.push(json!({
+            "function":law.handler,"symbol":law.wrapper,"abi":"keyed-handler",
+            "subject":law.reply,"evidence":"instruction-semantics","message_local":1,
+            "ledger":{"slot":law.slot,"collection":law.collection,"index":law.index,
+                "child_offset":4,"table_offset":96,"key_bytes":8,"value_bytes":8},
+            "retired_offset":24,"drain_offset":40,"execution":format!("c_{n}_runs"),
+            "runtime":{"symbol":"lotus_bus_dispatch_keyed_flat","theorem":format!("c_{n}_paired")},
+            "requires":"validated module, defined accesses, stable nonaliasing receiver and queue copy, private shadow stack with 4096 bytes headroom, successful arena calls preserving observations, intact subject data and serializer, one live serialized receiver without reentry, private initially empty set, successful membership and insertion by Int contents, queue pairing and publication, no interruption between publication and insertion, transport supplied separately"
+        }));
+        bindings.push(json!({
+            "ordinal":n,"function":law.handler,"symbol":law.wrapper,
+            "theorem":format!("c_{n}_bytes"),"observation":"session-publication",
+            "delivery":"paired local dispatch in a single live session"
+        }));
+    }
+}

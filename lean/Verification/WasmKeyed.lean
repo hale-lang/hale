@@ -1,0 +1,272 @@
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding W
+open HaleWord (W)
+
+structure Worker where
+  wrapper : Wrapper
+  has : Int
+  insert : Int
+  reclaim : Int
+  stop : Int
+
+def worker (b : Bytes) (name reclaim subject : List Nat) : Option Worker := do
+  let has := symbol "lotus_hashmap_has"
+  let put := symbol "lotus_hashmap_set"
+  let w ← readDispatch false b name subject [127,127] [
+    (reclaim,[127],false),
+    (symbol "lotus_bus_stop_failed_self",[127],true),
+    (symbol "lotus_arena_flush_retired",[127],false),
+    (has,[127,127],true), (put,[127,127,127],false)]
+  return ⟨w,← privateIndex b has,← privateIndex b put,← privateIndex b reclaim,
+    ← privateIndex b (symbol "lotus_bus_stop_failed_self")⟩
+
+def sender (b : Bytes) (name subject : List Nat) : Option Sender := do
+  let drain := symbol "lotus_bus_queue_drain"
+  let w ← readDispatch false b name subject [127,126] [(drain,[127],false)]
+  return ⟨w.rt,← privateIndex b drain,w.tree⟩
+
+end HaleWasm.Trace.Keyed
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding W
+open HaleWord (W)
+
+structure Layout where
+  child : Nat
+  retired : Nat
+  drain : Nat
+  table : Nat
+
+-- The input copy belongs to the queue. Its address need not equal the
+-- earlier sender's scratch slot. A table is inside the live set child.
+structure Input where
+  parent : W
+  message : W
+  child : W
+  id : W
+
+def Input.handle (x : Input) (l : Layout) : W := x.child + BitVec.ofNat 64 l.table
+
+-- Stability only constrains loads of the registered input, the live
+-- receiver and the child's link. No map or dispatch operand is assumed.
+def Reads (l : Layout) (x : Input) : List Did → Prop
+  | [] => True
+  | .load p n v :: ds =>
+    (n = 8 → p = x.parent + BitVec.ofNat 64 l.retired → v = 0) ∧
+    (n = 8 → p = x.parent + BitVec.ofNat 64 l.drain → v = 0) ∧
+    (n = 8 → p = x.message → v = x.id) ∧
+    (n = 4 → p = x.parent + BitVec.ofNat 64 l.child → v = x.child) ∧
+    Reads l x ds
+  | _ :: ds => Reads l x ds
+
+def Active (l : Layout) (x : Input) (e : Env) (ds : List Did) : Prop :=
+  x.parent = e.reg 0 ∧ x.message = e.reg 1 ∧
+  (x.child ≠ 0 ∧ x.parent ≠ 0 ∧ x.message ≠ 0 ∧
+    x.parent.toNat + l.drain + 8 ≤ 2^32 ∧ x.message.toNat + 8 ≤ 2^32 ∧
+    16 < (e.reg 128).toNat ∧ (e.reg 128).toNat < 2^32) ∧
+  x.child.toNat + l.table < 2^32 ∧ Reads l x ds
+
+def Worker.important (w : Worker) : Did → Bool
+  | .call f .. => f == w.has || f == w.insert || f == w.wrapper.rt.dispatch ||
+                    f == w.reclaim || f == w.stop || f == w.wrapper.rt.panic || !w.wrapper.rt.other.contains f
+  | .store .. => true
+  | .load .. => false
+
+def sent (rt : HaleTrace.Runtime) (e : Env) (id : W) (args : List W)
+    (frame : List (W × Nat × W)) : Prop :=
+  (spec rt 0 ⟨0,0,id.toNat,id.toNat⟩ e).good args frame = true
+
+-- The map call checks membership using a stack copy. The insertion uses
+-- the actual queue-owned input as both the key and value pointers.
+def Ordered (l : Layout) (w : Worker) (x : Input) (e : Env) (ds : List Did) : Prop :=
+  ∃ p r rest,
+    let query := Did.call w.has [x.handle l,p] [(p,8,x.id)] r
+    ds.filter w.important = query :: rest ∧
+    if low 4 r = 0 then
+      ∃ args frame ignored done,
+        rest = [.call w.wrapper.rt.dispatch args frame ignored,
+          .call w.insert [x.handle l,x.message,x.message] [] done] ∧
+        sent w.wrapper.rt e x.id args frame
+    else rest = []
+
+def Follows (l : Layout) (w : Worker) : Prop :=
+  ∀ e x, let run := w.wrapper.tree.run 128 e 0 (fun _ => 8)
+         Active l x e run.1 → run.2 = .ret ∧ Ordered l w x e run.1
+
+theorem fits (a : W) (n : Nat) (fits : a.toNat + n < 2^32) :
+    (a + BitVec.ofNat 64 n).slt (BitVec.ofNat 64 (2^32)) = true := by
+  rw [BitVec.slt_eq_decide]
+  simp [BitVec.toInt, BitVec.toNat_add, BitVec.toNat_ofNat]
+  omega
+end HaleWasm.Trace.Keyed
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding State W
+open HaleWord (W)
+open HaleHistory.Keyed
+
+-- Each external contract consumes the actual arguments. No clause
+-- identifies a key with the incoming message or postulates a retry law.
+def Responds (w : Worker) (table : W) (value : W → W) (s t : State) : Did → Prop
+  | .call f args frame result =>
+    (f = w.has → ∀ p k, args = [table,p] → (p,8,k) ∈ frame →
+      (low 4 result = 0 ↔ k ∉ s.ledger) ∧ t = s) ∧
+    (f = w.wrapper.rt.dispatch → ∀ e k, sent w.wrapper.rt e k args frame →
+      args[5]? = some k → t = publish direct s k) ∧
+    (f = w.insert → ∀ p v, args = [table,p,v] → t = mark direct s (value p))
+  | _ => False
+
+-- The host supplies the contents of the queue copy, stable throughout
+-- an invocation. Hash membership and publication cover a single
+-- serialized worker session. No interruption between publish and set.
+def Visible (w : Worker) (table : W) (value : W → W) (ds : List Did) (s t : State) : Prop :=
+  (ds.filter w.important).foldr
+    (fun d rest u => ∃ v, Responds w table value u v d ∧ rest v) (fun u => u = t) s
+
+-- For each actual step the host must witness the next observed
+-- state. Hiding a load or an arena call requires unchanged observations.
+def Contract (w : Worker) (table : W) (value : W → W) (ds : List Did) (s t : State) : Prop :=
+  ds.foldr (fun d rest u => ∃ v, (if w.important d then Responds w table value u v d
+    else v = u) ∧ rest v) (fun u => u = t) s
+
+theorem Contract.visible {w : Worker} {table : W} {value : W → W} {ds : List Did}
+    {s t : State} (host : Contract w table value ds s t) : Visible w table value ds s t := by
+  unfold Contract at host
+  unfold Visible
+  induction ds generalizing s with
+  | nil => exact host
+  | cons d tail ih =>
+    obtain ⟨u,effect,rest⟩ := host
+    cases ok : w.important d <;> simp only [ok, Bool.false_eq_true, ite_true, ite_false,
+      List.filter_cons, List.foldr_cons] at effect ⊢
+    · subst u
+      exact ih rest
+    · exact ⟨u,effect,ih rest⟩
+
+theorem sent.key {rt : HaleTrace.Runtime} {e : Env} {k : W} {args : List W}
+    {frame : List (W × Nat × W)} (ok : sent rt e k args frame) : args[5]? = some k := by
+  unfold sent Spec.good at ok
+  split at ok
+  · simp [spec] at ok
+    simp [ok]
+  · contradiction
+
+variable {w : Worker} {x : Input} {l : Layout} {e : Env} {ds : List Did}
+  {s t : State} {value : W → W} {r : Rule}
+
+theorem Ordered.delivery (order : Ordered l w x e ds)
+    (key : value x.message = x.id)
+    (host : Contract w (x.handle l) value ds s t) (source : Checked r) :
+    t = HaleHistory.Keyed.step r s x.id .deliver ∧ ∀ y, x.id ≠ y → t.atKey y = s.atKey y := by
+  suffices effect : t = HaleHistory.Keyed.step r s x.id .deliver from
+    ⟨effect, fun y distinct => by rw [effect]; exact source.other s _ y _ distinct⟩
+  obtain ⟨p,a,rest,trace,choice⟩ := order
+  have host := host.visible
+  unfold Visible at host
+  rw [trace] at host
+  simp only [List.foldr_cons,Responds] at host
+  obtain ⟨u,⟨check,_,_⟩,host⟩ := host
+  obtain ⟨absent,back⟩ := check trivial p x.id rfl List.mem_cons_self
+  subst u
+  rw [source.delivery]
+  split at choice
+  · rename_i zero
+    obtain ⟨args,frame,out,done,rfl,reply⟩ := choice
+    simp only [List.foldr_cons,List.foldr_nil] at host
+    obtain ⟨v,⟨_,dispatch,_⟩,z,⟨_,_,put⟩,rfl⟩ := host
+    rw [put trivial _ _ rfl,dispatch trivial e x.id reply reply.key,key]
+    simp [publish,mark,direct,State.setAck,List.insert,absent.mp zero]
+  · subst rest
+    have present := Classical.byContradiction (fun miss => ‹low 4 a ≠ 0› (absent.mpr miss))
+    simpa [present] using (Eq.symm (show s = t from host))
+
+end HaleWasm.Trace.Keyed
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding State W
+open HaleWord (W)
+open HaleHistory.Keyed
+
+def specFor (a : Sender) (e : Env) := spec a.rt 0 ⟨0,0,(e.reg 1).toNat,(e.reg 1).toNat⟩ e
+def outgoing (a : Sender) (e : Env) :=
+  publications (specFor a e) (a.tree.run 128 e 0 (fun _ => 8)).1
+
+def Submits (a : Sender) : Prop :=
+  ∀ e, let run := a.tree.run 128 e 0 (fun _ => 8)
+       run.2 = .ret ∧
+       (∃ r, run.1.flatMap (observe (specFor a e) a.drain) = [.request true r,.drain]) ∧
+       ∃ args frame, outgoing a e = [(args,frame)] ∧ sent a.rt e (e.reg 1) args frame
+
+-- Queue contract for this pairing. The input copy may have moved.
+-- Its bytes must be the bytes passed at the actual dispatch pointer.
+def Copied (a : Sender) (e : Env) (x : Input) : Prop :=
+  ∀ args frame, (args,frame) ∈ outgoing a e → ∀ p k, args[2]? = some p →
+    (p,8,k) ∈ frame → x.id = k
+
+theorem sent.payload {rt : HaleTrace.Runtime} {e : Env} {k : W} {args : List W}
+    {frame : List (W × Nat × W)} (ok : sent rt e k args frame) :
+    ∃ p, args[2]? = some p ∧ (p,8,k) ∈ frame := by
+  unfold sent Spec.good at ok
+  split at ok
+  · simp [spec] at ok
+    simp [ok]
+  · contradiction
+
+structure Pair where
+  send : Env
+  handle : Env
+  input : Input
+  value : W → W
+
+structure Live (l : Layout) (a : Sender) (w : Worker) (owner child : W)
+    (p : Pair) (s t : State) : Prop where
+  receiver : p.input.parent = owner
+  ledger : p.input.child = child
+  copy : Copied a p.send p.input
+  stable : p.value p.input.message = p.input.id
+  reads : Active l p.input p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
+  host : Contract w (p.input.handle l) p.value (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1 s t
+
+variable {l : Layout} {a : Sender} {w : Worker} {r : Rule} {owner child : W}
+  {s t : State} {p : Pair}
+
+theorem Live.delivers (source : Checked r) (send : Submits a) (exec : Follows l w)
+    (live : Live l a w owner child p s t) :
+    let k := p.send.reg 1
+    p.input.id = k ∧
+    (∃ args frame, outgoing a p.send = [(args,frame)] ∧ args[5]? = some k) ∧
+    (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
+    t = HaleHistory.Keyed.step r s k .deliver ∧ ∀ y, k ≠ y → t.atKey y = s.atKey y := by
+  obtain ⟨_,_,args,frame,h,request⟩ := send p.send
+  obtain ⟨ptr,loc,key⟩ := request.payload
+  have same := live.copy args frame (by simp [h]) ptr _ loc key
+  obtain ⟨ret,order⟩ := exec p.handle p.input live.reads
+  have result := order.delivery live.stable live.host source
+  rw [same] at result
+  exact ⟨same,⟨args,frame,h,request.key⟩,ret,result⟩
+
+-- Newest first, like the shared history. The transport must account
+-- separately for refusal, acknowledgement, loss and session resumption.
+inductive Matched (l : Layout) (a : Sender) (w : Worker) (owner child : W)
+    (r : Rule) : History → State → Prop where
+  | start : Matched l a w owner child r [] empty
+  | delivery {h s t p} : Matched l a w owner child r h s →
+      Live l a w owner child p s t →
+      Matched l a w owner child r ((p.send.reg 1,.deliver) :: h) t
+  | transport {h s t k ev} : Matched l a w owner child r h s → ev ≠ .deliver →
+      t = HaleHistory.Keyed.step r s k ev → Matched l a w owner child r ((k,ev) :: h) t
+
+theorem histories (source : Checked r) (send : Submits a) (exec : Follows l w)
+    {h : History} (matched : Matched l a w owner child r h t) :
+    t = run r h ∧ t.replies = t.ledger ∧ t.ledger.Nodup ∧
+      ∀ k, Exact (t.atKey k) k (restrict k h) := by
+  suffices same : t = run r h from by
+    subst t
+    exact ⟨rfl,(source.stream h).1,(source.stream h).2,source.once h⟩
+  induction matched with
+  | start => rfl
+  | delivery _ live ih =>
+    rw [(live.delivers source send exec).2.2.2.1,ih]
+    rfl
+  | transport _ _ effect ih =>
+    rw [effect,ih]
+    rfl
+
+end HaleWasm.Trace.Keyed

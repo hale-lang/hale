@@ -23,6 +23,7 @@ mod record;
 mod session;
 mod text;
 mod wasm_service;
+mod wasm_keyed;
 mod wasm_scratch;
 mod wasm_fold;
 mod wasm_program;
@@ -471,6 +472,7 @@ pub(super) fn emit(
     let (states, reads) = heap::select(model, table, theorems)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let services = if wasm { wasm_service::select(model, table, stable) } else { Vec::new() };
     let folds = if wasm { wasm_fold::select(model, table, theorems) } else { Vec::new() };
     if selected.is_empty()
@@ -478,6 +480,7 @@ pub(super) fn emit(
         && services.is_empty()
         && states.is_empty()
         && reads.is_empty()
+        && keyed.is_empty()
         && sessions.is_empty()
         && strings.is_empty()
     {
@@ -1011,6 +1014,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut entries,
         &mut bindings,
     )?;
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     heap::emit(
         &states,
         model,
@@ -1047,7 +1051,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         "hale-structural-wasm-v1"
     } else if !services.is_empty() {
         "hale-receiver-v1"
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"

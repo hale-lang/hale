@@ -46,6 +46,40 @@ pub(crate) fn select(model: &ApplicationModel, input: TopicId, field: &str) -> V
         .collect()
 }
 
+/// Keep a single ordinary publisher. The source API identifies the
+/// endpoints. The linked reader checks the method signature, operand
+/// flow, payload bytes, dispatch key and queue drain independently.
+pub(crate) fn keyed(
+    model: &ApplicationModel,
+    input: TopicId,
+    field: &str,
+    requests: &[&hale_model::Publish],
+) -> Option<Sender> {
+    let [request] = requests else { return None };
+    let id = request.function;
+    let f = &model.entities.functions[id.index()];
+    let topic = &model.entities.topics[input.index()];
+    let subject = &model.entities.subjects[topic.subject.index()].pattern;
+    if f.kind != hale_model::FunctionKind::Method
+        || request.in_loop
+        || request.declared_topic != Some(input)
+        || request.disposition != hale_model::PublishDisposition::Default
+        || request.subject != topic.subject
+        || subject.is_empty()
+        || subject.as_bytes().contains(&0)
+        || !word_payload(model, input, field)
+        || !model.relations.calls.iter().any(|site| site.to == id)
+    {
+        return None;
+    }
+    let (owner, name) = f.name.rsplit_once("::")?;
+    Some(Sender {
+        index: id.index(),
+        symbol: format!("{owner}.{name}"),
+        subject: subject.clone(),
+    })
+}
+
 pub(super) fn retain(roots: &mut Vec<String>, model: &ApplicationModel, table: &ClaimIrTable) {
     for row in &table.rows {
         let ClaimIr::Proof(q) = &row.law else {
@@ -57,16 +91,25 @@ pub(super) fn retain(roots: &mut Vec<String>, model: &ApplicationModel, table: &
         let Ok(proof) = evaluate(table, model, q) else {
             continue;
         };
-        let [Evidence::Session { key, .. }] = proof.as_slice() else {
-            continue;
-        };
         let [request, reply] = q.topics.as_slice() else {
             continue;
         };
         let (Some(input), Some(output)) = (request.topic, reply.topic) else {
             continue;
         };
-        if (0..1 << 31).contains(key) && word_payload(model, output, field) {
+        if !word_payload(model, output, field) {
+            continue;
+        }
+        if let [Evidence::KeyedSession { requests, rule, .. }] = proof.as_slice() {
+            if rule.storage == hale_model::proof::Membership::Set {
+                roots.extend(keyed(model, input, field, requests).map(|s| s.symbol));
+            }
+            continue;
+        }
+        let [Evidence::Session { key, .. }] = proof.as_slice() else {
+            continue;
+        };
+        if (0..1 << 31).contains(key) {
             roots.extend(select(model, input, field).into_iter().map(|s| s.symbol));
         }
     }
