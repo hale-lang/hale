@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Stable source identity, not a proposition key or proof label.
 pub type Table = BTreeMap<String, Statement>;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Statement {
     /// Data binders, outermost first. An application retains its result
     /// sort even for constants, abstract domains and opaque operations.
