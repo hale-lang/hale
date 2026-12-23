@@ -29,6 +29,14 @@ pub(super) fn rules(out: &mut String) {
     out.push_str(private.strip_prefix("import Language.Attempt\n").unwrap());
 }
 
+pub(super) struct Bindings {
+    store: String,
+    requires: String,
+    run: String,
+    effects: String,
+    pub(super) signature: String,
+}
+
 impl Contract {
     pub(super) fn new(leaf: usize, m: &Method) -> Self {
         Self {
@@ -39,13 +47,7 @@ impl Contract {
         }
     }
 
-    pub(super) fn emit(
-        &self,
-        out: &mut String,
-        row: &mut Value,
-        id: usize,
-        call: Option<&Adapter>,
-    ) {
+    pub(super) fn bindings(&self) -> Bindings {
         let Self {
             leaf,
             input,
@@ -62,6 +64,45 @@ impl Contract {
             format!("execute_{leaf}")
         };
         let requires = format!("(h : HaleCore.Retry.Implements b {leaf} {source})");
+        // Reported attempts carry the complete projected reply, including
+        // error variants. This is a stronger assumption than state alone.
+        let run = format!("(run : HaleCore.Retry.Attempt Store Event {source})");
+        let effects = format!("(events : ({state}) → ({args}) → List Event)");
+        let stopped = format!("(stopped : ({state}) → ({args}) → List Event)");
+        let reject = if guarded {
+            format!("(fun s x => admission_{leaf} s x ≠ none)")
+        } else {
+            "(fun _ _ => False)".to_owned()
+        };
+        let info = format!(
+            "(info : HaleCore.Retry.ReportsWith b {leaf} run {source} events stopped {reject})"
+        );
+        let signature =
+            format!("{store} {requires} {{Event : Type}} {run} {effects} {stopped} {info}");
+        Bindings {
+            store,
+            requires,
+            run,
+            effects,
+            signature,
+        }
+    }
+
+    pub(super) fn emit(
+        &self,
+        out: &mut String,
+        row: &mut Value,
+        id: usize,
+        call: Option<&Adapter>,
+    ) {
+        let leaf = self.leaf;
+        let Bindings {
+            store,
+            requires,
+            run,
+            effects,
+            signature,
+        } = self.bindings();
         let (view, proof, stable) = if let Some(a) = call {
             let target = a.target.index();
             let rule = if a.child.is_some() {
@@ -95,25 +136,11 @@ theorem after_commit_{id} {store} {requires} :
   HaleCore.Retry.Implements.retries (implements_{id} b h) {stable}"
         )
         .unwrap();
-        // Reported attempts carry the complete projected reply, including
-        // error variants. This is a stronger assumption than state alone.
-        let run = format!("(run : HaleCore.Retry.Attempt Store Event {source})");
-        let effects = format!("(events : ({state}) → ({args}) → List Event)");
-        let stopped = format!("(stopped : ({state}) → ({args}) → List Event)");
-        let (reject, kept) = if guarded {
-            (
-                format!("(fun s x => admission_{leaf} s x ≠ none)"),
-                format!("rw [← method_projection_{id}]\n  exact HaleRetry.guarded_rejection _ _"),
-            )
+        let kept = if self.guarded {
+            format!("rw [← method_projection_{id}]\n  exact HaleRetry.guarded_rejection _ _")
         } else {
-            (
-                "(fun _ _ => False)".to_owned(),
-                "exact fun _ _ no => False.elim no".to_owned(),
-            )
+            "exact fun _ _ no => False.elim no".to_owned()
         };
-        let info = format!(
-            "(info : HaleCore.Retry.ReportsWith b {leaf} run {source} events stopped {reject})"
-        );
         let (actual, visible, trace) = if let Some(a) = call {
             let target = a.target.index();
             let (rule, route) = if a.child.is_some() {
@@ -139,8 +166,6 @@ theorem after_commit_{id} {store} {requires} :
                 format!("by\n  rw [method_projection_{id}] at info\n  refine HaleCore.Retry.Implements.reportsWith (implements_{id} b h) info ?_\n  {kept}"),
             )
         };
-        let signature =
-            format!("{store} {requires} {{Event : Type}} {run} {effects} {stopped} {info}");
         writeln!(
             out,
             "
@@ -164,7 +189,7 @@ theorem history_{id} {signature} :
                 "reports":format!("reports_{id}"), "theorem":format!("history_{id}"),
                 "requires":"every attempt reports a completed operation or a refusal before execution, including possible loss and the selected ordered trace for that path",
                 "events":{"completed":"events","refused":"stopped","route":format!("events_{id}")},
-                "uncommitted_rejection":if guarded { Some(format!("admission_{leaf}")) } else { None },
+                "uncommitted_rejection":if self.guarded { Some(format!("admission_{leaf}")) } else { None },
                 "scope":"finite serialized attempts of the same request including the first, with no intervening writes"
             },
             "status":"conditional", "operation":leaf,
