@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 
+mod structural;
+
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
         .as_object()
@@ -486,6 +488,9 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     }
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
+    for row in manifest["structural_projections"].as_array().into_iter().flatten() {
+        structural::check(row, &rows)?;
+    }
     check_callees(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
