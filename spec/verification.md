@@ -6319,8 +6319,9 @@ concurrent observers and an interruption in the middle of a method.
 A locus can hold another locus as a parameter. The child's signed
 words are state of the parent too, named through the parameter
 (`probe.peak`), and the projection lifts each of the child's methods
-into the parent's state. On Linux x86-64 and macOS ARM64 the linked
-check follows both.
+into the parent's state. The linked check follows both on Linux
+x86-64, macOS ARM64 and Wasm32. A parent with no method of its own
+still has the child's transitions to check.
 
 `cells` gives a child's word as the offset of the parent's pointer to
 the child and the offset of the word in the child. The second is read
@@ -6370,7 +6371,11 @@ words of its own, each is the parent's cell at the stated position,
 and the parent names each word once.
 
 `c_N_lL_bytes` then runs over the parent's updates and the lifted
-ones.
+ones. On Wasm32, the receiver in local zero must equal the four-byte
+pointer loaded from the parent. `HaleWasm.Trace.OwnedUnder` derives
+separation and call preservation from the live allocation map and
+the restriction that runtime calls write outside these allocations.
+The child uses its own field layout, including its arena header.
 
 Assumed, beyond the two premises of the record proof, which are now
 about the parent's state: that the child a method runs on is the one
@@ -6378,7 +6383,7 @@ this parent points to. A child reached from two parents, and a method
 run on another instance of the child's locus, are outside the
 statement. Not covered: a child that keeps records or children of its
 own, a `linearizable` law, a parent's call to a child's method that
-was not inlined, callers of either, and Wasm32.
+was not inlined, and callers of either.
 
 ### A method's model step on its linked body
 
