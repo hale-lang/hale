@@ -408,6 +408,28 @@ framed Hale output for every possible padding length and checks the
 big-endian Adler-32 bytes. These tests cannot prove conformance to the
 standard.
 
+### Independent scalar round trips
+
+```sh
+hale verify tests/lean/verification/scalar_roundtrip.hl --lean scalar --lean-derive --check-lean scalar
+hale ingest-lean --fold-imports --package scalar -o scalar-audit
+```
+
+`rawRound` checks `scalar(encode(xs), n)`. `frameRound` checks
+`baseline(compress(xs), n)`. Both compare every emitted byte and the
+terminal status with the low bytes of `xs` limited by the unsigned room
+word. Each has its own capacity theorem. The claims cover arbitrary
+finite inputs to the literal writer, including empty inputs and exact
+fits.
+
+The scalar readers expand the whole plan before clipping the result.
+These proofs use no fused reader and no claim comparing the two readers.
+The raw proof reconstructs the packing, token and literal equations.
+The framed proof also reconstructs the envelope and checksum equations.
+Changing the initial checksum breaks just the framed result. Corrupting
+the common writer can affect both. The tests also check that changing
+the fused reader leaves both scalar projections intact.
+
 ### A buffered zlib frame
 
 ```sh
