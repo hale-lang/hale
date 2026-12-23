@@ -10,7 +10,12 @@ use hale_model::{
     ApplicationModel,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, fmt::Write};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    fmt::Write,
+};
+
+mod transfer;
 
 struct Plan {
     width: usize,
@@ -146,9 +151,11 @@ pub(in crate::verbs::check::lean) fn emit(
     state: &StateMachine,
     induction: &mut Value,
     included: &mut bool,
+    lower: Option<&[(usize, usize)]>,
 ) {
     let methods = &model.analyses.proof_bodies.subjects;
     let mut prefixes = Vec::new();
+    let mut seeds = VecDeque::new();
     for (fid, method) in methods {
         let Ok(caller) = method else { continue };
         if model.entities.functions[fid.index()]
@@ -207,9 +214,11 @@ pub(in crate::verbs::check::lean) fn emit(
             link["list_writes"] = json!(frame.list_writes);
         }
         prefixes.push(link);
+        seeds.push_back(*fid);
     }
     if !prefixes.is_empty() {
         induction["prefixes"] = json!(prefixes);
+        transfer::emit(out, model, locus, lower, induction, seeds);
     }
 }
 

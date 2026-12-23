@@ -18,12 +18,23 @@ locus Monitor {
         let previous = self.log.replace(n + self.offset);
         return previous;
     }
+    seam forward(n: Int) -> Int {
+        n
+            -> self.record;
+    }
+    fn measure(n: Int) -> Int {
+        let shifted = n + 4;
+        let saved = self.forward(shifted);
+        return saved + 6;
+    }
 }
 
+group measurements = { Monitor::measure };
 group updates = { Monitor::record };
 claims {
     stored: require ensures(all updates, log.version == n + offset);
     unchanged: require ensures(all updates, limit == old(limit));
+    adjusted: require ensures(all measurements, log.version == n + 4 + offset);
 }
 fn main() {
     let monitor = Monitor { };
@@ -32,4 +43,6 @@ fn main() {
     std::test::assert(first == 0 && second == 0, "empty on entry");
     std::test::assert(monitor.log.version == 20, "latest version");
     std::test::assert(monitor.log.values.count() == 0, "truncated");
+    let observed = monitor.measure(11);
+    std::test::assert(observed == 6 && monitor.log.version == 23, "adjusted call");
 }

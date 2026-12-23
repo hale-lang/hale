@@ -2,6 +2,8 @@
 //! proof root only for an emitted induction over the extracted table.
 use super::{rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
+mod transfers;
+
 pub(super) fn inventory<'a>(m: &'a Value, roots: &mut BTreeSet<&'a str>) -> Result<(), String> {
     let Some(summary) = m.get("saturation") else {
         return Ok(());
@@ -44,6 +46,7 @@ pub(super) fn inventory<'a>(m: &'a Value, roots: &mut BTreeSet<&'a str>) -> Resu
             return Err(format!("invalid inferred state induction for {locus}"));
         }
         prefixes(m, state, proof, roots)?;
+        transfers::inventory(m, proof, roots)?;
     }
     Ok(())
 }
@@ -200,6 +203,7 @@ fn list_prefix(
 pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     for state in m["saturation"]["states"].as_array().into_iter().flatten() {
         let proof = &state["induction"];
+        transfers::dependencies(proof, declarations)?;
         for link in proof["prefixes"].as_array().into_iter().flatten() {
             let name = theorem(link, "theorem")?;
             let uses = &declarations

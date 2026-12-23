@@ -3823,7 +3823,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     let (states, inferred) = if obligations.is_empty() {
         Default::default()
     } else {
-        inferred::emit(model, &state_groups)
+        inferred::emit(model, &state_groups, with_derivation.then_some(&p.lower.call_sites))
     };
     if has_terms || !restarts.is_empty() || adapters || !inferred.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.

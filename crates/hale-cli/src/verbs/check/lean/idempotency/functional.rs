@@ -193,6 +193,7 @@ theorem method_behavior_{id} :
                     let callee = methods[&a.target].as_ref().expect("checked callee");
                     call(out, id, m, a, callee, edges);
                     row["callee"] = json!(a.target.index());
+                    row["site"] = json!(a.site);
                     if a.fallback.is_some() {
                         row["rejection_handler"] = json!(format!("adapt_{id}"));
                     }

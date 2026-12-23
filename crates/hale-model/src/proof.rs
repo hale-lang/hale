@@ -193,6 +193,8 @@ pub struct Rejection {
 pub struct Adapter {
     /// Resolved identity of the direct callee.
     pub target: crate::FunctionId,
+    /// Ordinal of this invocation in the caller's resolved call relation.
+    pub site: u32,
     /// None for a call on the same receiver.
     pub child: Option<String>,
     /// Position of the child among the caller fields, zero for self.

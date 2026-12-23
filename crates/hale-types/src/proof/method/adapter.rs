@@ -59,7 +59,7 @@ pub(crate) fn derive<'a>(
                     {
                         let sites =
                             sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
-                        project(sites, typed, methods[&id], methods[&target], target)
+                        project(sites, typed, methods[&id], methods[&target], c)
                     }
                     _ => Err("needs exactly one direct, non-looping method call"),
                 };
@@ -98,7 +98,7 @@ pub(in crate::proof) fn project(
     typed: &TypedBodies,
     (l, f): Decl<'_>,
     (owner, callee): Decl<'_>,
-    target: FunctionId,
+    call: &Call,
 ) -> Result<Adapter> {
     if !l.generics.is_empty()
         || l.export
@@ -322,7 +322,8 @@ pub(in crate::proof) fn project(
     captured.retain(|key, _| key.split('.').next() != Some("err"));
     let fallback = substitute.map(|expr| pure(expr, &captured)).transpose()?;
     Ok(Adapter {
-        target,
+        target: call.to,
+        site: call.site,
         child,
         offset,
         frame,
