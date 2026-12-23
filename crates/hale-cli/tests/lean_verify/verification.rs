@@ -795,10 +795,12 @@ fn main() { Console { }; }
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     assert_eq!(m["theorems"][0]["name"], "growing");
 
-    // A child's field is named like a record's, and it is not laid out
-    // like one: the child's own header comes first. The linked check has
-    // no layout for it, with the parent's own word beside it or without,
-    // and refuses before it assigns an offset.
+    // The linked check. A child's field is named like a record's and is
+    // not laid out like one: the child's own header comes first. Its
+    // words are placed from the child's own layout, behind the parent's
+    // pointer to it. The parent's methods are followed with the child's
+    // inlined in them, and the child's own method is a case of the
+    // parent's claims too, in the parent's words.
     let child_only = source
         .replace("observed: Int = 0; probe:", "probe:")
         .replace("        self.observed = self.probe.peak;\n", "")
@@ -806,24 +808,98 @@ fn main() { Console { }; }
         .replace("        warm: require invariant(all gauges, observed >= 0);\n", "")
         .replace("        std::test::assert(self.gauge.observed == 8, \"monotone\");\n", "");
     assert!(!child_only.contains("observed"));
-    for (src, theorems) in [(source.to_owned(), 3), (child_only, 1)] {
-        fs::write(dir.join("main.hl"), &src).unwrap();
-        let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
-        assert_eq!(code, 0, "{out} {err}");
-        let (code, out, err) = run(
-            &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--lean-artifact", "app"],
-            &dir,
-        );
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(
-            err.contains("child receiver offsets require a linked storage proof"),
-            "{err}"
-        );
-        // The model's theorems are not what was refused.
-        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
-        assert_eq!(code, 0, "{out} {err}");
-        assert_eq!(manifest(&dir)["theorems"].as_array().unwrap().len(), theorems);
+    if !READS_SCRATCH || lake().is_none() {
+        let _ = fs::remove_dir_all(&dir);
+        return;
     }
+    let arm = cfg!(target_arch = "aarch64");
+    let linked = |src: &str| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let mut build = vec!["build", "main.hl", "-o", "app"];
+        if !arm {
+            build.extend(["--target-cpu", "portable"]);
+        }
+        let (code, out, err) = run(&build, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    };
+    let check = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    for (src, theorems, cells) in [
+        (source.to_owned(), 3, serde_json::json!([[16], [8, 8]])),
+        (child_only, 1, serde_json::json!([[8, 8]])),
+    ] {
+        linked(&src);
+        let (code, out, err) = check();
+        assert_eq!(code, 0, "{out} {err}");
+        let a = manifest(&dir)["artifact"].clone();
+        assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+        assert_eq!(a["bindings"].as_array().unwrap().len(), theorems);
+        let entries = a["entries"].as_array().unwrap();
+        let symbols: Vec<_> = entries.iter().map(|e| e["symbol"].as_str().unwrap()).collect();
+        assert_eq!(symbols, ["Gauge.forward", "Gauge.record", "Meter.feed"], "{a}");
+        for e in entries {
+            assert_eq!(e["cells"], cells, "{e}");
+        }
+        // The parent's own methods owe `Realizes`. The child's owes the
+        // parent's state the lifted update, and says whose child it is.
+        assert!(entries[0]["under"].is_null() && entries[1]["under"].is_null());
+        let feed = &entries[2];
+        assert_eq!(feed["under"]["child"], "Meter");
+        assert_eq!(feed["under"]["field"], 8);
+        assert_eq!(feed["under"]["cells"], serde_json::json!([[8]]));
+        assert_eq!(
+            feed["under"]["positions"],
+            serde_json::json!([theorems / 3])
+        );
+        let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+        assert!(
+            artifact.contains("    HaleTrace.RealizesUnder .eight 8 scope_l1 "),
+            "{artifact}"
+        );
+        assert_eq!(artifact.matches("    HaleTrace.Realizes .eight ").count(), 2);
+    }
+    // An edit of the child's linked method is refused: keep the smaller
+    // value in place of the larger.
+    let path = dir.join("app");
+    let original = fs::read(&path).unwrap();
+    let a = manifest(&dir)["artifact"].clone();
+    let feed = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Meter.feed")
+        .unwrap()
+        .clone();
+    let at = feed["offset"].as_u64().unwrap() as usize;
+    let mut bytes = original;
+    if arm {
+        assert_eq!(&bytes[at + 8..at + 12], &0x5400004au32.to_le_bytes());
+        bytes[at + 8] = 0x4b;
+    } else {
+        // cmp [rdi+8],rsi ; jge
+        let jge = (at..at + 16)
+            .find(|i| bytes[*i] == 0x7d)
+            .expect("the comparison's branch");
+        bytes[jge] = 0x7c;
+    }
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = check();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     let _ = fs::remove_dir_all(&dir);
 }
 

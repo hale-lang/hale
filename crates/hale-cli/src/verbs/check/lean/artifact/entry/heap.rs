@@ -436,7 +436,8 @@ pub(super) fn emit(
         return Ok(());
     }
     let setter = "lotus_set_caller_arena";
-    let mut runtime = json!({"symbol":setter,"theorem":"arenaSlot_checked","evidence":"instruction-semantics"});
+    let mut runtime =
+        json!({"symbol":setter,"theorem":"arenaSlot_checked","evidence":"instruction-semantics"});
     let mut execution = String::new();
     let decoder = if target.arch == TargetArch::Wasm32 {
         text.push_str(include_str!(
@@ -511,12 +512,23 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     "`{name}` keeps its state in records, and a linearizable law over them has no linked proof yet"
                 ));
             }
-            let cells = record::cells(model, name, s, if wasm { 4 } else { 8 })?;
+            let width = if wasm { 4 } else { 8 };
+            let cells = record::cells(model, name, s, width)?;
+            let (extended, lifts) = record::lifted(model, s, &cells, width)?;
             if emitted.insert(l) {
-                record::emit(model, target, bytes, text, entries, l, s, &cells)?;
+                record::emit(
+                    model, target, bytes, text, entries, l, &extended, &cells, &lifts,
+                )?;
             }
             claim(
-                law,
+                &Law {
+                    ordinal: law.ordinal,
+                    locus: law.locus,
+                    machine: &extended,
+                    invariant: law.invariant.clone(),
+                    linear: law.linear,
+                    spec: law.spec,
+                },
                 text,
                 bits,
                 &[],

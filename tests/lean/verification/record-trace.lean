@@ -156,9 +156,22 @@ example : update .eight 7 [] one (.step (.store (.arg 6) 8 (.lit 0)) (.ret (.arg
 example : update .eight 7 [] one
     (.step pointer (.step (.load (.arg 6) 8) (.step (.store (.read 0) 8 (.read 1)) (.ret (.arg 0))))) {} =
     none := by decide
--- So is a test of it.
+-- A test of it is refused where its two outcomes leave a state word
+-- with different values: nothing says which one the run took.
 example : update .eight 7 [] one
-    (.step (.load (.arg 6) 8) (.branch ⟨8, .read 0, .lit 0, .eq⟩ (.ret (.arg 0)) (.ret (.arg 0)))) {} = none := by decide
+    (.step pointer (.step (.load (.arg 6) 8) (.branch ⟨8, .read 1, .lit 0, .eq⟩
+      (.step (.store (.read 0) 8 (.lit 1)) (.ret (.arg 0))) (.ret (.arg 0))))) {} = none := by
+  decide
+-- Where both outcomes leave every state word the same, the test does
+-- not matter, and the method is followed whatever was compared.
+example : update .eight 7 [] one
+    (.step (.load (.arg 6) 8) (.branch ⟨8, .read 0, .lit 0, .eq⟩ (.ret (.arg 0)) (.ret (.arg 0)))) {} =
+    some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
+example : update .eight 7 [] one
+    (.step pointer (.step (.load (.arg 6) 8) (.branch ⟨8, .read 1, .lit 0, .eq⟩
+      (.step (.store (.read 0) 8 (.arg 6)) (.ret (.arg 0)))
+      (.step (.store (.read 0) 8 (.arg 6)) (.ret (.arg 0)))))) {} =
+    some [((.behind 8 0), .arg 6), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- A pointer read as four bytes is not a pointer.
 example : update .eight 7 [] one
     (.step (.load (.plus (.arg 7) 8) 4) (.step (.store (.read 0) 8 (.lit 0)) (.ret (.arg 0)))) {} = none := by
@@ -166,10 +179,16 @@ example : update .eight 7 [] one
 -- A four-byte store to a record word is refused.
 example : update .eight 7 [] one (.step pointer (.step (.store (.read 0) 4 (.lit 0)) (.ret (.arg 0)))) {} = none := by
   decide
--- A test narrower than a word is refused.
+-- A test narrower than a word is not followed as a choice: with two
+-- outcomes that differ it is refused, and with two that agree it does
+-- not matter.
+example : update .eight 7 [] one
+    (.step pointer (.step (.load (.read 0) 8) (.branch ⟨4, .read 1, .lit 0, .eq⟩
+      (.step (.store (.read 0) 8 (.lit 1)) (.ret (.arg 0))) (.ret (.arg 0))))) {} = none := by
+  decide
 example : update .eight 7 [] one
     (.step pointer (.step (.load (.read 0) 8) (.branch ⟨4, .read 1, .lit 0, .eq⟩ (.ret (.arg 0)) (.ret (.arg 0))))) {} =
-    none := by decide
+    some [((.behind 8 0), .cell (.behind 8 0)), ((.behind 8 8), .cell (.behind 8 8))] := by decide
 -- A call outside the list, a halt and an instruction the reader could not follow.
 example : update .eight 7 [9] one (.step (.call 10 [] []) (.ret (.arg 0))) {} = none := by decide
 example : update .eight 7 [9] one (.step (.call 9 [] []) (.ret (.arg 0))) {} =
@@ -417,3 +436,74 @@ private def pair : List Cell := [.behind 8 0, .behind 12 0]
 example : tight.pointer .four 4104 = 8192 ∧ tight.pointer .four 4108 = 12288 := by decide +kernel
 example : tight.pointer .eight 4104 ≠ 8192 := by decide +kernel
 example : Sep .four 4096 tight pair := ⟨by decide +kernel, by decide +kernel⟩
+
+/-! A method of a child locus, in its parent's words. The parent keeps
+a word of its own at 16 and points, at 8, to a child whose word is at 8
+in the child. The child's method keeps the larger of its word and its
+argument, and is read with the child as its receiver. -/
+
+private def parent : List Cell := [.direct 16, .behind 8 8]
+private def childOwn : List Cell := [.direct 8]
+private def keep : Tree :=
+  .step (.load (.plus (.arg 0) 8) 8)
+    (.branch ⟨8, .read 0, .arg 1, .lt⟩
+      (.step (.store (.plus (.arg 0) 8) 8 (.arg 1)) (.ret (.arg 0))) (.ret (.arg 0)))
+-- The child's word is the parent's second: `under 2 [1]`.
+private def keepCode : Option (List Pos) := under 2 [1] (program .eight 0 [] childOwn [1] keep)
+example : keepCode = some [.state 0, .pick .lt (.state 1) (.arg 0) (.arg 0) (.state 1)] := by
+  decide +kernel
+private theorem keepUpdate (x0 x1 x2 : W) :
+    run 2 keepCode [x0, x1, x2] = some [x0, if x1.slt x2 then x2 else x1] := by
+  conv => lhs; arg 2; cbv
+  simp [run, Pos.eval, Rel.holds, List.getD]
+-- The obligation to the parent: its own word stays, the child's takes
+-- the larger value.
+example : RealizesUnder .eight 8 parent 0 31 [1] keep
+    (fun all => match all with | [a, b, x] => [a, if b.slt x then x else b] | _ => []) :=
+  realizes_under_of_program 31 (scalar_of_direct (by decide)) (by decide) (by decide)
+    fun _ _ _ => keepUpdate _ _ _
+-- The positions have to be the parent's. The child's word is not the
+-- parent's first, and not behind another pointer.
+example : childOwn.map (Cell.lifted 8) ≠ [0].map fun j => parent[j]? := by decide
+example : childOwn.map (Cell.lifted 24) ≠ [1].map fun j => parent[j]? := by decide
+-- A child that keeps a record of its own is not read this way.
+example : direct [.behind 8 0] = false := by decide
+-- A position the child does not have is no word of the parent's.
+example : (Pos.state 0).under [1] = .state 1 := by decide
+example : (Pos.state 3).under [1] = .lit 0 := by decide
+-- A parent that names one word twice cannot tell them apart.
+example : ¬ [Cell.direct 16, .direct 16].Nodup := by decide
+
+/-! A method that keeps a word in its frame across calls. This is
+`Gauge.record` of the parent-and-child program built for Linux x86-64:
+it pushes RAX to align its stack, then stores the caller's arena in
+that word, makes five more calls and loads it back. -/
+
+private def spills : List Nat := [85,65,87,65,86,65,85,65,84,83,80,73,137,244,72,137,251,72,139,63,232,231,40,0,0,73,137,198,232,207,81,2,0,72,137,4,36,76,137,247,232,179,99,3,0,72,139,59,232,203,40,0,0,73,137,197,232,179,81,2,0,72,137,197,76,139,123,8,76,137,239,232,148,99,3,0,77,57,103,8,125,4,77,137,103,8,76,137,239,232,34,45,0,0,72,137,239,232,122,99,3,0,72,139,67,8,72,139,64,8,72,137,67,16,76,137,247,232,6,45,0,0,72,139,60,36,72,131,196,8,91,65,92,65,93,65,94,65,95,93,233,79,99,3,0]
+private def arena : List Int := [184960, 186112, 326512, 396640]
+-- Told that the arena routines take their arguments in registers, the
+-- reader follows both paths to a return, and the method keeps the
+-- larger value in the child's word and copies it to the parent's.
+example : ends (followSysV 174464 [443360] arena spills) = (2, 0) := by decide +kernel
+example : program .eight 7 arena parent [6] (followSysV 174464 [443360] arena spills) =
+    some [.pick .lt (.state 1) (.arg 0) (.arg 0) (.state 1),
+          .pick .lt (.state 1) (.arg 0) (.arg 0) (.state 1)] := by decide +kernel
+-- Not told, it cannot say the frame word survived, and neither path
+-- is followed to its end.
+example : ends (readSysV 174464 [443360] spills) = (0, 2) := by decide +kernel
+-- Told of only some of them, the same.
+example : ends (followSysV 174464 [443360] [184960, 186112] spills) = (0, 2) := by decide +kernel
+-- A frame address handed to a call ends the frame's privacy for good:
+-- lea rdi,[rsp]; call; then a load of the word is not followed, even
+-- though the callee is one of the quiet routines.
+-- push rax; mov [rsp],rsi; lea rdi,[rsp]; call +0; mov rax,[rsp]; add rsp,8; ret
+private def handed : List Nat :=
+  [0x50, 0x48,0x89,0x34,0x24, 0x48,0x8d,0x3c,0x24, 0xe8,0,0,0,0, 0x48,0x8b,0x04,0x24,
+   0x48,0x83,0xc4,0x08, 0xc3]
+example : ends (followSysV 0 [] [14] handed) = (0, 1) := by decide +kernel
+-- The same code without the address passed keeps the word.
+-- push rax; mov [rsp],rsi; nop x4; call +0; mov rax,[rsp]; add rsp,8; ret
+private def kept : List Nat :=
+  [0x50, 0x48,0x89,0x34,0x24, 0x90,0x90,0x90,0x90, 0xe8,0,0,0,0, 0x48,0x8b,0x04,0x24,
+   0x48,0x83,0xc4,0x08, 0xc3]
+example : ends (followSysV 0 [] [14] kept) = (1, 0) := by decide +kernel
