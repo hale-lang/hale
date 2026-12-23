@@ -349,7 +349,7 @@ fn hints(
     ir: &Program,
     canonical: bool,
 ) -> Vec<(usize, usize)> {
-    const MAX_PAIRS: usize = 32;
+    use closure::MAX_PAIRS;
     let mut pairs = vec![];
     let mut selected = BTreeSet::new();
     for row in &table.rows {
@@ -389,8 +389,18 @@ fn hints(
             if canonical {
                 // The closure frontier depends on model identities, including
                 // at the selection limit. Claim ordering must not break ties.
+                // Scalar declarations and unavailable projections cannot
+                // supply structural equations. Keep one overflow entry
+                // so that omitted goals can report the refused operation.
+                let (f, g) = (&ir.functions[entry], &ir.functions[reference]);
+                if !matches!(f.inputs.first(), Some(Sort::Data(_)))
+                    || f.inputs != g.inputs || f.result != g.result
+                    || f.equations.is_err() || g.equations.is_err()
+                {
+                    continue;
+                }
                 selected.insert(pair);
-                if selected.len() > MAX_PAIRS {
+                if selected.len() > MAX_PAIRS + 1 {
                     selected.pop_last();
                 }
             } else if !pairs.contains(&pair) {
@@ -454,6 +464,7 @@ pub(super) fn try_refinement<'a>(
                 )));
             }
             visit(ir, f, &mut proof.order, &mut active)?;
+            let mut exhausted = None;
             let lemma = reduce::discover(ir, f, spec, &mut proof.order)
                 .or_else(|why| {
                     let rows = batch.reuse.hints.get_or_init(|| hints(model, table, ir, false));
@@ -465,13 +476,21 @@ pub(super) fn try_refinement<'a>(
                             let plan = batch.reuse.plan.get_or_init(|| {
                                 closure::Plan::new(ir, &hints(model, table, ir, true))
                             });
-                            plan.as_ref()?.derive(f, spec, &mut proof.order)
+                            plan.as_ref()?.derive(f, spec, &mut proof.order).unwrap_or_else(|budget| {
+                                exhausted = Some(budget);
+                                None
+                            })
                         })
                         .ok_or(why)
                 })
                 .map_err(|why| match reduce::witness(ir, *family, f, spec) {
                     Some(example) => Refusal::Violated(example),
-                    None => Missing(format!("`{}`: {why}", imp.name)),
+                    None => match exhausted {
+                        Some(budget) => super::diagnostic::oversized(
+                            &imp.name, format!("{} refines {}", imp.name, decl.name), budget,
+                        ),
+                        None => Missing(format!("`{}`: {why}", imp.name)),
+                    },
                 })?;
             proof.entries.push((id, f, lemma));
         }
