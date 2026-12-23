@@ -2679,8 +2679,22 @@ the scalar solver cannot decide the shared condition. For example,
 with a field-by-field definition over arbitrary streams and parser states.
 Both use the same remainder check. The proof compares their outcomes on
 both sides of this check and preserves the error, remaining stream and
-window information. It does not independently validate the shared
-remainder operation.
+window information. This comparison alone cannot detect a mistake
+shared by both computations.
+
+With `--lean-derive`, the independent `checkBits` claim compares the
+second-byte transition against a reader that weights the first byte
+by 8 instead of 256. For two comparisons with the same operator and
+one common operand, the compiler can prove equality of the other
+operands by the existing residue rules. Both remainders must have
+the same positive constant modulus. Masks and nonnegative constants
+supply bounds. The checker uses the **original** coefficients when
+bounding every intermediate sum and product below 2^63. Only the
+polynomial comparison may reduce a coefficient modulo the divisor.
+Replay checks these bounds, the signed remainder, equality of the
+guards and both continuations. The two readers still share the
+trailer split and window calculation. Changing 31 to 29 in both
+original readers loses `checkBits` even though `header` still holds.
 
 If ordinary comparison fails, the compiler can factor out a small mask
 already present in either expression. It considers at most eight masks

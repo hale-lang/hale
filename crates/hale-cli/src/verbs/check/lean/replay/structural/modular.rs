@@ -3,12 +3,22 @@
 use super::*;
 use hale_types::proof::structural::Modular;
 
-const RESIDUE: &str = include_str!("../../../../../../../../lean/Verification/Residue.lean");
+pub(super) const RESIDUE: &str =
+    include_str!("../../../../../../../../lean/Verification/Residue.lean");
 
 fn track(v: &Value, m: i64) -> String {
+    tracked(v, m, false)
+}
+
+fn tracked(v: &Value, m: i64, reduce: bool) -> String {
     use Value::*;
+    let track = |x: &Value| tracked(x, m, reduce);
     match v {
         Slot(i) => format!("(Residue.input u{i})"),
+        Lit(n) if reduce && *n >= m => format!(
+            "(Residue.coefficient {m} {n} {} (by decide) (by decide))",
+            *n % m
+        ),
         Lit(n) => format!("(Residue.literal {m} {n} (by decide))"),
         Apply(g, _) => format!("(Residue.input h{g})"),
         Binary(Op::BitAnd, x, k) => {
@@ -17,18 +27,20 @@ fn track(v: &Value, m: i64) -> String {
         }
         Binary(Op::Rem, x, _) => format!(
             "(Residue.rem {} (by decide) (by decide) (by decide))",
-            track(x, m)
+            track(x)
         ),
         Binary(op @ (Op::Add | Op::Mul), x, y) => {
             let rule = if *op == Op::Add { "add" } else { "mul" };
-            format!(
-                "(Residue.{rule} {} {} (by decide))",
-                track(x, m),
-                track(y, m)
-            )
+            format!("(Residue.{rule} {} {} (by decide))", track(x), track(y))
         }
         _ => unreachable!("checked modular expression"),
     }
+}
+
+pub(super) fn guard(law: &hale_types::proof::structural::ResidueLaw) -> String {
+    let a = tracked(&law.left, law.modulus, true);
+    let b = tracked(&law.right, law.modulus, true);
+    format!("Residue.same {a} {b} (by decide) (by decide) (by grind only)")
 }
 
 pub(super) fn emit(out: &mut String, family: usize, i: usize, proof: &Modular) -> String {

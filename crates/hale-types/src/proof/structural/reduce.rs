@@ -427,7 +427,7 @@ fn induct_using(
     family: usize,
     lemma: &mut Lemma,
     fuel: &mut usize,
-    offsets: bool,
+    extended: bool,
     mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
 ) -> Checked<bool> {
     let mut laws = Vec::new();
@@ -454,11 +454,8 @@ fn induct_using(
         let checkpoint = laws.len();
         if !equal(&left, &right, &mut laws) {
             laws.truncate(checkpoint);
-            let Some(check) = (if offsets {
-                guarded::compare_results(&left, &right, &lemma.params, fields, fuel, true)
-            } else {
-                guarded::guarded(left, right, &lemma.params, fields, fuel)
-            }) else {
+            let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel, extended)
+            else {
                 return Ok(false);
             };
             branches.push(check);

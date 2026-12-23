@@ -15,6 +15,13 @@ theorem input (h : x.toNat < m) : Tracks m (m - 1) x x.toNat :=
 theorem literal (m n : Nat) (fits : n < 2^63) : Tracks m n (BitVec.ofNat 64 n) n := by
   constructor <;> simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2^64 by omega), Nat.le_refl]
 
+/-- Reduce the coefficient only in the polynomial. The bound still
+uses the original literal, including at every enclosing operation. -/
+theorem coefficient (m n r : Nat) (fits : n < 2^63) (reduced : n % m = r) :
+    Tracks m n (BitVec.ofNat 64 n) r := by
+  have t := literal m n fits
+  exact ⟨t.bound, t.residue.trans (by rw [← reduced, Nat.mod_mod])⟩
+
 theorem mask (m k : Nat) (x : BitVec 64) :
     Tracks m k (x &&& BitVec.ofNat 64 k) (x &&& BitVec.ofNat 64 k).toNat := by
   refine ⟨?_, rfl⟩

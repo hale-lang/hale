@@ -673,6 +673,7 @@ single packages and cartons. The intervening bit can have either value.
 ### A buffered zlib frame
 
 ```sh
+hale verify tests/lean/verification/header.hl --lean header --lean-derive --check-lean header
 hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
 hale verify tests/lean/verification/zlib.hl --lean framed --lean-derive --check-lean framed
 hale ingest-lean --fold-imports --package framed -o framed-audit
@@ -693,6 +694,14 @@ the trailer split for arbitrary window values. `distance` compares
 one copy in each reader with a separate outcome for any history and
 room. A distance outside the window fails before the room check. A
 valid copy with no space returns `Full` without writing a byte.
+
+In `header.hl`, the two readers in `header` use the same remainder
+test. If you change both divisors from 31 to 29, that claim still
+passes. The separate `checkBits` claim catches the change. Its
+reference weights the first byte by 8 because 256 leaves a remainder
+of 8 modulo 31. Hale checks that the actual word operations fit
+before using this identity. It compares the returned envelope on
+both paths, including a missing byte and a preset dictionary.
 
 In `zlib.hl`, `baseline` checks the full output before limiting it.
 `inflate` checks the bounded expansion. The `boundedFrame` claim compares

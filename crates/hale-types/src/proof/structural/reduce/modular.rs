@@ -84,6 +84,7 @@ struct Scope<'a> {
     modulus: i64,
     first_field: usize,
     tail: Option<usize>,
+    reduce_literals: bool,
 }
 
 impl Scope<'_> {
@@ -91,14 +92,19 @@ impl Scope<'_> {
         spend(fuel, 1).ok()?;
         let m = self.modulus;
         match v {
-            Lit(n) if *n >= 0 => Some(Polynomial {
-                terms: if *n == 0 {
-                    Terms::new()
-                } else {
-                    Terms::from([(vec![], *n as u64)])
-                },
-                upper: *n,
-            }),
+            Lit(n) if *n >= 0 => {
+                // Only the symbolic coefficient may be reduced. The
+                // actual machine instruction must fit before reduction.
+                let c = if self.reduce_literals { *n % m } else { *n };
+                Some(Polynomial {
+                    terms: if c == 0 {
+                        Terms::new()
+                    } else {
+                        Terms::from([(vec![], c as u64)])
+                    },
+                    upper: *n,
+                })
+            }
             Slot(i) if (1..self.first_field).contains(i) => {
                 Some(Polynomial::atom(Atom::State(*i), m - 1))
             }
@@ -130,6 +136,34 @@ impl Scope<'_> {
         let p = self.polynomial(v, fuel)?;
         (p.upper < self.modulus).then_some(p.terms)
     }
+}
+
+/// A guard has no fold invariant to assume. Only literals and
+/// explicitly masked inputs can provide bounds. Recover the original
+/// words at replay, including every intervening signed operation.
+pub(super) fn guard(left: &Value, right: &Value, fuel: &mut usize) -> Option<ResidueLaw> {
+    let (Binary(Op::Rem, _, a), Binary(Op::Rem, _, b)) = (left, right) else {
+        return None;
+    };
+    let Lit(m) = **a else { return None };
+    if a != b || m <= 0 {
+        return None;
+    }
+    let scope = Scope {
+        summaries: &[],
+        modulus: m,
+        first_field: 0,
+        tail: None,
+        reduce_literals: true,
+    };
+    if scope.residue(left, fuel)? != scope.residue(right, fuel)? {
+        return None;
+    }
+    Some(ResidueLaw {
+        left: left.clone(),
+        right: right.clone(),
+        modulus: m,
+    })
 }
 
 fn returned(ir: &Program, i: usize) -> Option<&Value> {
@@ -219,6 +253,7 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Modul
             modulus: m,
             first_field,
             tail,
+            reduce_literals: false,
         };
         let node = Construct(
             family,

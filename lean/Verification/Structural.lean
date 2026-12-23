@@ -115,6 +115,18 @@ theorem shared {p : Prop} [Decidable p] {x y z w : A} {a b : BitVec 64}
   · rw [t ‹a = 1#64›, f h]
   · contradiction
 
+theorem aligned {p q : Prop} [Decidable p] [Decidable q] {x y z w : A} {a b : BitVec 64}
+    (agree : p ↔ q) (t : Certified x z a) (f : Certified y w b) :
+    Certified (if p then x else y) (if q then z else w)
+      (if a = 1#64 then b else 0#64) := by
+  intro valid
+  split at valid
+  · rw [t ‹a = 1#64›, f valid]
+    by_cases h : p
+    · simp [h, agree.mp h]
+    · simp [h, mt agree.mpr h]
+  · contradiction
+
 theorem app {B : Type} {f g : A → B} {x y : A} {a b : BitVec 64}
     (hf : Certified f g a) (hx : Certified x y b) :
     Certified (f x) (g y) (if a = 1#64 then b else 0#64) := by

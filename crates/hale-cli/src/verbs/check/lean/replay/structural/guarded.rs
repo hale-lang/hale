@@ -1,17 +1,26 @@
 //! Recheck the entire conditional result, including branches for which
 //! discovery found no common constructor. A mismatching branch must be
 //! excluded by a kernel proof about its actual guard.
-use super::{literal, sort, term};
+use super::{literal, modular, sort, term};
 use hale_model::proof::Term;
 use hale_types::proof::structural::{Comparison, Guarded};
 use std::fmt::Write;
 
-fn proof(c: &Comparison) -> String {
+fn proof(c: &Comparison, residues: &mut Vec<String>) -> String {
     use Comparison::*;
     match c {
         Same => "(.same _)".into(),
         Impossible => "(.skip _ _)".into(),
         Words => "(.words _ _)".into(),
+        Aligned(law, a, b) => {
+            let i = residues.len();
+            residues.push(modular::guard(law));
+            format!(
+                "(.aligned (by rw [guard_{i}]) {} {})",
+                proof(a, residues),
+                proof(b, residues)
+            )
+        }
         Left(a, b) | Right(a, b) | Shared(a, b) | Apply(a, b) => {
             let rule = match c {
                 Left(..) => "left",
@@ -19,7 +28,7 @@ fn proof(c: &Comparison) -> String {
                 Shared(..) => "shared",
                 _ => "app",
             };
-            format!("(.{rule} {} {})", proof(a), proof(b))
+            format!("(.{rule} {} {})", proof(a, residues), proof(b, residues))
         }
     }
 }
@@ -43,13 +52,27 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         .bind(&mut |i| Ok::<_, std::convert::Infallible>(Term::Arg(law.names[*i])))
         .unwrap();
     let signal = super::super::render_expr(&mapped, None, literal);
-    let (lhs, rhs, tree) = (term(&law.left), term(&law.right), proof(&law.structure));
+    let mut residues = vec![];
+    let tree = proof(&law.structure, &mut residues);
+    let (lhs, rhs) = (term(&law.left), term(&law.right));
     let checked_name = if law.unmasked.is_some() {
         format!("{name}_projected")
     } else {
         name.to_string()
     };
+    if !residues.is_empty() {
+        let ns = format!("{checked_name}_bounds");
+        writeln!(
+            out,
+            "namespace {ns}\n{}\nend {ns}\nopen {ns} in",
+            modular::RESIDUE
+        )
+        .unwrap();
+    }
     writeln!(out, "theorem {checked_name}{binders} : {lhs} = {rhs} := by").unwrap();
+    for (i, residue) in residues.iter().enumerate() {
+        writeln!(out, "  have guard_{i} := {residue}").unwrap();
+    }
     if let Some(verdict) = verdict {
         writeln!(out, "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by

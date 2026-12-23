@@ -149,6 +149,7 @@ impl Pipeline<'_> {
                 &self.params,
                 &slots,
                 &mut self.fuel,
+                false,
             )?);
         }
         let lemma = self.checked.len();

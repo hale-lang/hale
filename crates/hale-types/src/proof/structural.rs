@@ -69,7 +69,29 @@ pub enum Comparison {
     Right(Box<Self>, Box<Self>),
     /// Both results inspect the same resolved condition. Check both arms.
     Shared(Box<Self>, Box<Self>),
+    /// A changed operand of the same comparison. Replay checks its
+    /// signed remainder equality and both outcomes of the test.
+    Aligned(Box<ResidueLaw>, Box<Self>, Box<Self>),
     Apply(Box<Self>, Box<Self>),
+}
+
+#[derive(Debug)]
+pub struct ResidueLaw {
+    pub left: Value,
+    pub right: Value,
+    pub modulus: i64,
+}
+
+impl Comparison {
+    fn uses_residues(&self) -> bool {
+        match self {
+            Self::Aligned(..) => true,
+            Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
+                a.uses_residues() || b.uses_residues()
+            }
+            Self::Same | Self::Impossible | Self::Words => false,
+        }
+    }
 }
 
 /// The arguments abstracted by the proof and their original specializations.
