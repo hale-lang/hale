@@ -186,7 +186,6 @@ pub(super) fn emit(
             });
         let names = command::wasm_heap(text);
         for lib in [
-            include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmTests.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmProgram.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmPrint.lean"),

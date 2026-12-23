@@ -115,7 +115,7 @@ theorem {theorem} (k : Nat) (xs : List Interval)
         proofs.push(json!({
             "theorem":theorem, "source":source,
             "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
-            "prefix":"for the first selected interval only when it heads the unfiltered list of decoded pairs, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and a live owner local",
+            "prefix":"for the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and a live owner local",
             "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
             "sites":[row["first_site"],row["second_site"]],
             "receiver_offset":link,"journal":journal,

@@ -1,6 +1,56 @@
 namespace HaleWasm.Trace.Dispatch
 open HaleCommand
 
+
+-- Replay earlier invocations with the same receiver ABI and heap.
+-- The call result is a pointer. Keep both the result and its contents
+-- even when the command drops it or later overwrites its local.
+structure Prior where
+  receiver : Nat
+  argument : Nat
+  request : Nat
+  pointer : Nat
+  receipt : Nat
+  trace : List HaleTrace.Did
+
+private def answer (rt : Runtime) : Invoke := fun f xs h => do
+  if f == rt.query then
+    guard (xs.isEmpty && h.live.contains h.caller)
+    return (BitVec.ofNat 64 h.caller,h)
+  if f == rt.contains then
+    let [a,p] := xs | none
+    guard (h.live.contains a.toNat && inside h p.toNat 1)
+    let hit := h.blocks.any fun block =>
+      block.arena == a.toNat && block.address ≤ p.toNat && p.toNat < block.address + block.size
+    return (if hit then 1 else 0,h)
+  if f == rt.create then return ← serve h .create xs
+  if f == rt.set then return ← serve h .set xs
+  if f == rt.release then
+    let [a] := xs | none
+    -- Destroying the current arena clears the override. Refuse to
+    -- guess a fallback if the program queries it before restoring it.
+    let caller := if h.caller == a.toNat then 0 else h.caller
+    return ← serve {h with caller} .release xs
+  guard (rt.alloc.contains f)
+  serve h .alloc xs
+
+private def resume (b : Bytes) (target self arg : Nat) (h : Storage) :
+    Option (Prior × Storage) := do
+  guard (self < 2^32 && arg < 2^32 && inside h self 4 && inside h arg 8)
+  let request ← HaleCommand.load arg 8 h.world.memory
+  let body ← serviceAt b target
+  let regs := fun k => if k == 0 then self else if k == 1 then arg else 0
+  let e : HaleTrace.Env := ⟨fun k => BitVec.ofNat 64 (regs k),fun _ => 0,fun _ => 0⟩
+  let done := fun (env : HaleTrace.Env) (result : HaleWord.W) (u : Storage) (holes : List Nat) => do
+    guard (holes.isEmpty && u.live == h.live && u.caller == h.caller && u.live.contains u.caller)
+    guard (body.value 128 env 0 (fun _ => 8) == some result)
+    let pointer := result.toNat
+    guard (pointer < 2^32 && inside u pointer 8)
+    let receipt ← HaleCommand.load pointer 8 u.world.memory
+    let trace := (body.run 128 env 0 (fun _ => 8)).1
+    return (Prior.mk self arg request pointer receipt trace,u)
+  driveTo (answer (runtime b)) done body e 0 (fun _ => 8) h []
+
 -- Keep the command frame and allocation log distinct. In this profile
 -- every pointer, including every opaque runtime handle, fits in i32.
 -- The schedule begins just above the shadow stack and requires enough
@@ -11,6 +61,8 @@ structure Arrival where
   top : Nat
   bus : Option Nat := none
   branches : List Nat := []
+  target : Nat
+  prior : List Prior := []
 
 private def runtimeRoles (m : Module) : Option Calls :=
   calls m [(symbol "lotus_unwind_set_head",[127],false),
@@ -22,6 +74,10 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     Option Arrival := do
   let t := s.frame
   let h := s.heap
+  if f == s.target then
+    let arg :: self :: rest := t.stack | none
+    let (call,u) ← resume d.module.bytes f self arg h
+    return {s with frame := {t with stack := call.pointer :: rest}, heap := u, prior := call :: s.prior}
   if let some role := roles.lookup f then
     guard (role.args.length ≤ t.stack.length)
     let xs := (t.stack.take role.args.length).reverse
@@ -120,10 +176,12 @@ def arrive (b : Bytes) (names : List (List Nat × Service)) (i : Interval) : Opt
   guard (p == i.entryPc)
   let roles ← runtimeRoles d.module
   guard (roles.all fun r => !d.calls.any fun c => r.1 == c.1)
+  guard (!roles.any fun r => r.1 == i.target)
+  guard (!d.calls.any fun r => r.1 == i.target)
   let base := (d.top+15)/16*16
   guard (base > 0 && base+16 ≤ 2^32)
   let heap : Storage := {next := base+16, caller := base, live := [base]}
-  walk d roles i.startPc stop 4096 p {frame := t, heap, top := d.top}
+  walk d roles i.startPc stop 4096 p {frame := t, heap, top := d.top, target := i.target}
 
 end HaleWasm.Trace.Dispatch
 
@@ -203,7 +261,7 @@ def Arrival.current (z : Arrival) (rt : Runtime) (body : Tree) (a b : Env) (ds :
 
 def FromEntry {S : Type} (l : Layout) (bytes : Bytes) (names : List (List Nat × HaleCommand.Service))
     (body : Tree) (view : Env → Mem → S) (step : Method S) (xs : List Interval) : Prop :=
-  ∀ i z x, xs.head? = some i → enter bytes names xs = some (z,x) →
+  ∀ i z x, i ∈ xs → enter bytes names [i] = some (z,x) →
     ∀ {E : Type} (o : Observer S E) (env a b : Env) (s u v t : Caller) p q r r' ds,
     z.agrees s.mem → z.current (runtime bytes) body a b ds →
     Executed l (runtime bytes) body o i {env with reg := z.reg} a b s u v t p q r r' ds →
@@ -216,8 +274,7 @@ theorem connect {S : Type} {l : Layout} {body : Tree} {view : Env → Mem → S}
     {step : Method S} {bytes : Bytes} {xs : List Interval} (names : List (List Nat × HaleCommand.Service))
     (refined : Refines l (runtime bytes) body view step xs) :
     FromEntry l bytes names body view step xs := by
-  intro i z x head reached E o env a b s u v t p q r r' ds init tls exec
-  obtain ⟨tail,rfl⟩ := List.head?_eq_some_iff.mp head
+  intro i z x member reached E o env a b s u v t p q r r' ds init tls exec
   cases hz : arrive bytes names i with
   | none => simp [enter,hz] at reached
   | some pre =>
@@ -242,7 +299,7 @@ theorem connect {S : Type} {l : Layout} {body : Tree} {view : Env → Mem → S}
           change Did.call _ args passed result ∈ i.run {env with reg := pre.reg}
           rw [exec.trace]
           exact List.mem_cons_of_mem _ (List.mem_append_left _ mem)
-        refine ⟨rfl,?_,run,refined i (by simp) o _ _ _ _ _ _ _ _ _ _ _ _ run⟩
+        refine ⟨rfl,?_,run,refined i member o _ _ _ _ _ _ _ _ _ _ _ _ run⟩
         rw [run.input hk]
         have eq := init _ _ _ (by simp) h
         change _ &&& BitVec.allOnes 64 = _ at eq
