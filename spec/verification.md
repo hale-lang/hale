@@ -2821,8 +2821,15 @@ result and the execution proofs used directly. A transported outcome
 must use that command proof and the member equations for its
 replacements. The audit checks sets of dependencies. Lean checks the
 order, arguments and multiplicity of the supplied calls. Source names
-remain compiler-supplied labels. The transfer contributes no linked
-binding. The target still owes both premises.
+remain compiler-supplied labels. The target still owes both premises.
+
+The structural projection, command, outcome and conditional print
+transfer are model proofs. The inventory reserves those names even
+if an optional projection row or field was omitted. Linked evidence
+requires a separate artifact proof. A claim ordinal in a linked root
+name must agree with the ordinal on the binding. A command may cite
+a model outcome as a reference while supplying its own proof of the
+printed result.
 
 Parsing, typing, resolution, mapping the checked declarations to the
 request signatures and extracting their match arms and expressions

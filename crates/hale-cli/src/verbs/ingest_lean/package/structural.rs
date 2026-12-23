@@ -3,6 +3,37 @@
 //! folded. A helper reachable through another proof is not an invocation.
 use super::{ordinal, rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
+// A package may omit a structural projection or just its optional
+// outcome. The declaration is still a model root in Proofs.lean.
+// Check ownership before counting a linked claim or command, even
+// when that name has not been selected as a model root elsewhere.
+pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
+    let name = theorem(row, key)?;
+    let Some(claim) = name.strip_prefix("c_") else {
+        return Ok(name);
+    };
+    let (owner, role) = claim.split_once('_').unwrap_or((claim, ""));
+    let Ok(id) = owner.parse::<u64>() else {
+        return Ok(name);
+    };
+    let print = role
+        .strip_prefix("print_")
+        .and_then(|s| s.split_once("_as_"))
+        .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
+    // Bytes and capacity describe the model even when the optional
+    // projection inventory has been removed.
+    if matches!(role, "" | "projection" | "command" | "outcome")
+        || role.starts_with("capacity")
+        || print
+    {
+        return Err(format!("model proof {name} cannot certify an artifact"));
+    }
+    if row.get("ordinal").is_some() && ordinal(row)? != id {
+        return Err(format!("artifact proof {name} belongs to claim {id}"));
+    }
+    Ok(name)
+}
+
 pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     let id = ordinal(row)?;
     let ns = format!("HaleIR.Equations{id}.");
@@ -177,6 +208,62 @@ mod tests {
             (qualify(name), serde_json::from_value(d).unwrap())
         })
         .collect()
+    }
+
+    #[test]
+    fn optional_structural_proofs_cannot_be_reassigned_to_linked_evidence() {
+        let inventory = super::super::inventory;
+        let mut manifest = json!({
+            "theorems":[{"ordinal":4,"theorem":"c_4"},{"ordinal":5,"theorem":"c_5"}],
+            "not_emitted":[], "files":{"Artifact.lean":"digest"},
+            "artifact":{
+                "bindings":[{"ordinal":5,"theorem":"c_5_bytes","cost_theorem":"c_5_cost"}],
+                "entries":[{"execution":"dispatch_checked"}],
+                "coverage":{"call_sites":[{"enclosing_theorem":"owner"}]},
+                "command":{"theorem":"command_checked","reference_outcome":"c_4_outcome",
+                    "prints":"command_prints","input_frame":"command_input",
+                    "evidence":"instruction-semantics"}
+            }
+        });
+        // Even if the optional projection row is missing, referencing
+        // the outcome does not itself establish a linked claim.
+        let (roots, report) = inventory(&manifest).unwrap();
+        assert_eq!(report["linked_claims"], 1);
+        assert_eq!(report["model_only_ordinals"], json!([4]));
+        assert!(!roots.contains("c_4_outcome"));
+        for root in [
+            "c_4",
+            "c_4_outcome",
+            "c_4_command",
+            "c_4_print_1_as_2",
+            "c_4_projection",
+            "c_4_capacity",
+            "c_4_capacity_bytes",
+            "c_4_capacity_buffer",
+        ] {
+            for path in [
+                "/bindings/0/theorem",
+                "/bindings/0/cost_theorem",
+                "/command/theorem",
+                "/command/prints",
+                "/command/input_frame",
+                "/entries/0/execution",
+                "/coverage/call_sites/0/enclosing_theorem",
+            ] {
+                let mut bad = manifest.clone();
+                *bad["artifact"].pointer_mut(path).unwrap() = json!(root);
+                let error = inventory(&bad).unwrap_err();
+                assert!(
+                    error.contains("model proof") && error.contains(root),
+                    "{path}: {error}"
+                );
+            }
+        }
+        // Keep a genuine artifact root but move the binding to a sibling.
+        manifest["artifact"]["bindings"][0]["ordinal"] = json!(4);
+        assert!(inventory(&manifest)
+            .unwrap_err()
+            .contains("belongs to claim 5"));
     }
 
     #[test]

@@ -280,18 +280,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .get_mut(&id)
                 .filter(|r| r["model"].is_string())
                 .ok_or_else(|| format!("artifact binding without a model theorem for {id}"))?;
-            let t = theorem(binding, "theorem")?;
-            // Omitting the optional contract cannot turn its model
-            // theorem into evidence about the linked executable.
-            if t.starts_with("c_") && t.contains("_capacity")
-                && (t.ends_with("_buffer") || t.ends_with("_bytes")) {
-                return Err(format!("byte output is not an artifact binding {t}"));
-            }
+            let t = structural::artifact_root(binding, "theorem")?;
             if !roots.insert(t) {
                 return Err(format!("duplicate binding {t}"));
             }
             if binding.get("cost_theorem").is_some() {
-                roots.insert(theorem(binding, "cost_theorem")?);
+                roots.insert(structural::artifact_root(binding, "cost_theorem")?);
             }
             linked.insert(id);
             row["bindings"]
@@ -300,15 +294,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 .push(binding.clone());
         }
         if let Some(command) = a.get("command") {
-            roots.insert(theorem(command, "theorem")?);
+            roots.insert(structural::artifact_root(command, "theorem")?);
+            for key in ["prints", "input_frame"] {
+                if command.get(key).is_some() {
+                    roots.insert(structural::artifact_root(command, key)?);
+                }
+            }
             tally(&mut evidence, command);
         }
         if let Some(allocator) = a.get("allocator") {
-            roots.insert(theorem(allocator, "theorem")?);
+            roots.insert(structural::artifact_root(allocator, "theorem")?);
             tally(&mut evidence, allocator);
             for key in ["growth", "serialization", "reservation"] {
                 if let Some(record) = allocator.get(key) {
-                    roots.insert(theorem(record, "theorem")?);
+                    roots.insert(structural::artifact_root(record, "theorem")?);
                     tally(&mut evidence, record);
                 }
             }
@@ -330,17 +329,17 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "ownership",
             ] {
                 if entry.get(key).is_some() {
-                    roots.insert(theorem(entry, key)?);
+                    roots.insert(structural::artifact_root(entry, key)?);
                 }
             }
             for key in ["execution", "abort"] {
                 if entry["runtime"].get(key).is_some() {
-                    roots.insert(theorem(&entry["runtime"], key)?);
+                    roots.insert(structural::artifact_root(&entry["runtime"], key)?);
                 }
             }
             for key in ["runtime", "regions"] {
                 if entry[key].get("theorem").is_some() {
-                    roots.insert(theorem(&entry[key], "theorem")?);
+                    roots.insert(structural::artifact_root(&entry[key], "theorem")?);
                 }
             }
         }
@@ -351,7 +350,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let mut enclosed = 0;
     for site in sites {
         if !site["enclosing_theorem"].is_null() {
-            roots.insert(theorem(site, "enclosing_theorem")?);
+            roots.insert(structural::artifact_root(site, "enclosing_theorem")?);
             enclosed += 1;
         }
     }
