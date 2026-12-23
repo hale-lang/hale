@@ -154,10 +154,10 @@ impl Scope {
     }
 }
 
-// Odd is the shared model's abbreviation for this exact quantified
-// formula. Never capture an occurrence of the existential variable
-// on its left side. Every other existential keeps its complete body.
-fn existential(i: usize, p: Prop) -> Prop {
+/// Bind a natural at the next data position `i`. Use the shared Odd
+/// abbreviation only for its defining proposition with a fresh witness.
+/// Every other existential keeps its complete body.
+pub fn existential(i: usize, p: Prop) -> Prop {
     fn independent(e: &Expr, i: usize) -> bool {
         match e {
             Expr::Lit(_) => true,
