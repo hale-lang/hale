@@ -1,7 +1,6 @@
 namespace HaleWasm.Trace.Dispatch
 open HaleCommand
 
-
 -- Replay earlier invocations with the same receiver ABI and heap.
 -- The call result is a pointer. Keep both the result and its contents
 -- even when the command drops it or later overwrites its local.
@@ -63,12 +62,17 @@ structure Arrival where
   branches : List Nat := []
   target : Nat
   prior : List Prior := []
+  test : TestState := {}
+  -- Positions after earlier method calls, newest first.
+  passes : List Nat := []
 
 private def runtimeRoles (m : Module) : Option Calls :=
   calls m [(symbol "lotus_unwind_set_head",[127],false),
     (symbol "lotus_unwind_push",[127,127,127],false),
     (symbol "lotus_caller_arena_or_global",[],true),
-    (symbol "lotus_arena_alloc",[127,126,126],true)]
+    (symbol "lotus_arena_alloc",[127,126,126],true),
+    (symbol "lotus_arena_alloc_reusable",[127,126,126],true),
+    (symbol "lotus_arena_contains_ptr",[127,127],true)]
 
 private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     Option Arrival := do
@@ -83,7 +87,10 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     let xs := (t.stack.take role.args.length).reverse
     let rest := t.stack.drop role.args.length
     let matchesRole := fun n => privateIndex d.module.bytes (symbol n) == some f
-    if matchesRole "lotus_arena_alloc" then
+    if matchesRole "lotus_arena_contains_ptr" then
+      let (v,_) ← answer (runtime d.module.bytes) f (xs.map (BitVec.ofNat 64)) h
+      return {s with frame := {t with stack := v.toNat :: rest}}
+    if matchesRole "lotus_arena_alloc" || matchesRole "lotus_arena_alloc_reusable" then
       let [a,n,k] := xs | none
       let (p,u) ← reserve h a n k
       return {s with frame := {t with stack := p.toNat :: rest}, heap := u}
@@ -122,6 +129,12 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
   | .setter, [a] =>
     let (_,u) ← serve h .set [BitVec.ofNat 64 a]
     return {s with frame := {t with stack := rest}, heap := u}
+  | .destroy, [a] =>
+    let (_,u) ← answer (runtime d.module.bytes) f [BitVec.ofNat 64 a] h
+    return {s with frame := {t with stack := rest}, heap := u}
+  | .test, [] =>
+    guard (t.world.phase == .ready && !s.test.failed)
+    return {s with frame := {t with stack := 0 :: rest}}
   | .zero, [p,x,k] =>
     if p < d.top then return {s with frame := ← runtimeCall d t f}
     guard (x == 0 && inside h p k)
@@ -130,12 +143,69 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
       heap := {h with world := h.world.write p k 0}}
   | _,_ => none
 
+-- The assertion is an ordinary linked function. Execute its selected
+-- branch and observe a real pass call on the success path. A report,
+-- unwind or failed test cannot reach the next interval in this profile.
+private def checkStep (d : Driver) (roles : Calls) (test : TestCalls) (outer : Nat)
+    (s : Arrival) (op a : Nat) : Option Arrival := do
+  let t := s.frame
+  if t.skip > 0 then return {s with frame := ← nextFrame d t op a}
+  if op == 36 then
+    let v :: rest := t.stack | none
+    guard (a == 0 && d.limit ≤ v && v ≤ outer && v%16 == 0)
+    return {s with frame := {t with stack := rest, sp := v}}
+  if op == 16 then
+    if test.passed == some a then
+      guard (!s.test.failed && s.test.log.isEmpty && s.test.count+1 < 2^63)
+      return {s with test := {s.test with count := s.test.count+1}}
+    let some (_,kind,_) := d.calls.find? (fun r => r.1 == a) | none
+    guard (kind == .subregion || kind == .destroy || kind == .setter || kind == .test)
+    return ← startCall d roles s a
+  -- No assertion memory effects are hidden. Reject even a stack
+  -- load or store on this path. The enclosing frame remains intact.
+  guard (![40,41,54,55,58,59].contains op)
+  return {s with frame := ← nextFrame d t op a}
+
+private def checkBody (d : Driver) (roles : Calls) (test : TestCalls) (outer stop : Nat) :
+    Nat → Nat → Arrival → Option Arrival
+  | 0,_,_ => none
+  | fuel+1,p,s => do
+    guard (p < stop)
+    let op := byte d.module.bytes p
+    if p+1 == stop then
+      guard (op == 11 && s.frame.skip == 0 && s.frame.depth == 0 &&
+        s.frame.stack.isEmpty && s.frame.sp == outer)
+      return s
+    let (a,q) ← decodeArg d.module.bytes op (p+1)
+    let z ← checkStep d roles test outer s op a
+    checkBody d roles test outer stop fuel q z
+
+private def assertion (d : Driver) (targets : Calls) (s : Arrival) (f : Nat) :
+    Option Arrival := do
+  let msg :: flag :: arena :: tail := s.frame.stack | none
+  guard (s.frame.world.phase == .ready && arena < 2^32 && flag < 2^32 && msg < 2^32)
+  let body ← entryBody d.module f [96,3,127,127,127,0]
+  let (n,p) ← commandLocals d.module.bytes body false
+  let t : Frame := {
+    world := s.frame.world, sp := s.frame.sp,
+    locals := [arena,flag,msg] ++ List.replicate n 0}
+  let test ← testCalls d (← Trace.roles d.module.bytes)
+  guard (!d.calls.any fun r => r.1 == f)
+  guard ((targets.lookup f).isNone && f != s.target)
+  let endState ← checkBody d targets test t.sp body.hi 512 p {s with frame := t}
+  guard (flag == 1 && endState.test.count == s.test.count+1)
+  guard (endState.heap.live == s.heap.live && endState.heap.caller == s.heap.caller)
+  return {endState with frame := {s.frame with stack := tail}, passes := s.prior.length :: s.passes}
+
 private def advanceStart (d : Driver) (roles : Calls) (s : Arrival) (op a : Nat) :
     Option Arrival := do
   let t := s.frame
   let h := s.heap
   if t.skip > 0 then return {s with frame := ← nextFrame d t op a}
-  if op == 16 then return ← startCall d roles s a
+  if op == 16 then
+    if privateIndex d.module.bytes (symbol "__test_assert") == some a then
+      return ← assertion d roles s a
+    return ← startCall d roles s a
   if op == 35 && a > 1 then
     let g ← baseGlobal d.module.bytes a
     return {s with frame := {t with stack := g :: t.stack}}

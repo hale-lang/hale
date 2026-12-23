@@ -155,6 +155,13 @@ fn check_interval_lean(dir: &Path, check: &str) -> Vec<u8> {
 // showing it leaves the selected state and receipts intact. Its own
 // effect can be checked independently using the record interpreter.
 fn check_journal(dir: &Path, bytes: &[u8], end: usize) {
+    // Flip the earlier comparison inside the caller, keeping every
+    // receipt pointer, method and retry site unchanged.
+    let cmp = bytes[..end]
+        .windows(7)
+        .position(|w| w == [0x29, 3, 0, 0x42, 18, 0x51, 0x21])
+        .unwrap()
+        + 5;
     let inc = bytes[..end]
         .windows(4)
         .rposition(|w| w == [0x42, 1, 0x7c, 0x37])
@@ -174,7 +181,19 @@ example : journalEffects artifactBytes =
 def selection (b : Bytes) (segment : HaleCore.Retry.Lifecycle.Pair) (cursor : Cursor) :=
   (Dispatch.linked b {:?}).map (List.map (selected b lifecycleTrace_0 segment cursor))
 example : (wasm_lifecycle_0_0_1_arrival 2).map Prod.snd = some none := by decide +kernel
-example : (wasm_lifecycle_0_10_1_arrival 2).isNone = true := by decide +kernel
+def earlier (b : Bytes) :=
+  (Dispatch.linked b {:?}).bind fun xs =>
+    (Dispatch.capture b wasmServiceCalls lifecycleTrace_0 lifecycle_0_10_1_segment
+      (27,()) (wasm_lifecycle_0_10_1_cursor 2) xs).map fun row =>
+      (row.1.prior.reverse.map (fun call => (call.request,call.receipt)),row.1.passes.reverse,row.2)
+example : (wasm_lifecycle_0_10_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : earlier artifactBytes =
+    some ([(18,0),(18,18),(2^64-9,18),(18,0)],[2,2,4,4],some 0) := by decide +kernel
+def switched : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{cmp}))}}
+example : byte switched {cmp} = 0x52 := by decide +kernel
+example : earlier switched = none := by decide +kernel
+example : selection switched lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,true] := by decide +kernel
 example : selection artifactBytes lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
     some [true,false,false] := by decide +kernel
 example : selection artifactBytes lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
@@ -186,7 +205,7 @@ example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor
 example : journalEffects changed =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
 ",
-        b"Panel.apply", b"Panel.apply"
+        b"Panel.apply", b"Panel.apply", b"Panel.apply"
     );
     check_interval_lean(dir, &check);
 }

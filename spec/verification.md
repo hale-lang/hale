@@ -5311,7 +5311,15 @@ and the projected private word at entry and exit. It describes the
 source bindings. Later use of saved values by the command is outside
 this interval. A separate loss history requires a transport observation.
 No match gives no caller result. Method proofs remain separate.
-Intervening lookups, test assertions and command completion remain open.
+The prefix can cross inlined lookups and successful assertion calls.
+It follows the linked assertion body using the live caller and shadow
+stack, checks the Boolean operand and records a pass at its position
+among method calls. The test state must start clear and the runtime
+must honor the pass and status contracts. A report or unwind stops
+this replay. In `settings.hl` the later journal pair requires four
+earlier calls, a lookup and four passes. The source keeps assertions
+as barriers. This result covers reaching the pair under the prefix
+assumptions. Whole-command completion is open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
