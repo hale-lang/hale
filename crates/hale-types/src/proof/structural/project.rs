@@ -1,5 +1,6 @@
 //! Resolve every constructor and every call before accepting structural
 //! equations. No matching by spelling of operations or induction examples.
+mod command;
 use crate::{proof::state::Sites, typed_bodies::TypedBodies};
 use hale_model::proof::structural::{Equations, Family, Function, Op, Program as Ir, Sort, Value};
 use hale_syntax::ast::*;
@@ -159,6 +160,17 @@ pub(in crate::proof) fn project(
         };
         ir.functions[index].equations = reader.read(f);
     }
+    // The entry has no structural signature and cannot be a self call.
+    ir.command = command::project(
+        programs,
+        &Reader {
+            ir: &ir,
+            sites,
+            typed,
+            index: decls.len(),
+            decls: &decls,
+        },
+    );
     ir
 }
 
@@ -315,6 +327,15 @@ impl Reader<'_, '_> {
                 .filter(|(_, t)| *t == ty)
                 .map(|(i, _)| Value::Slot(*i))
                 .ok_or("unbound or mistyped slot"),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } if ty == Sort::Word => Ok(Value::Binary(
+                Op::Sub,
+                Value::Lit(0).into(),
+                self.expr(operand, ty, scope, d)?.into(),
+            )),
             Expr::Unary {
                 op: UnaryOp::BitNot,
                 operand,

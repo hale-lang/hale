@@ -247,6 +247,12 @@ that constructs a continuation must supply the correct argument to the
 outer call. A changed subtraction in the execution alone invalidates
 the projection even when the original equations still agree.
 
+The entry in this example makes an assertion before printing.
+The structural command projection keeps both sides of that check
+and the expression passed to `println`. A different literal in
+`main` can make the assertion fail while the compiler and interpreter
+still agree on every tree.
+
 To connect the expression compiler to a command, look up `compiled`
 and `interpret` in `structural_projections[0].functions` in
 `MANIFEST.json`. Their indices identify the `word_transfers` entry.

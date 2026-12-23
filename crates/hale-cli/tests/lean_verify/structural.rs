@@ -2,6 +2,9 @@
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 
+#[path = "structural/command.rs"]
+mod command;
+
 // Each recursive source function also has an execution induction.
 // Check the generalizations on the comparison lemmas specifically.
 fn comparisons_generalizing(proof: &str, variables: &str) -> usize {

@@ -2229,6 +2229,28 @@ command's output follows. The projection inventory is stored in
 `structural_projections`. It records the request indices within
 this package and the resolved function names.
 
+The structural program's optional `command` records the arguments of
+the equality assertions and the final signed print in an ordinary
+free `main`. Each `Value::Apply` uses the program's function table.
+A `Value::Construct` carries the family and the variant index in that
+family. Neither index is a position in a claim's dependency list.
+
+The command accepts immutable locals, `std::test::assert` on word
+equality or `std::test::assert_eq_int` with a literal message, and
+one final builtin `println` of a word. `equalities` preserves both
+operands in source order. The first false equality prevents the
+print. `printed` is the argument expression even when the command
+would fail. The projection never assumes a check passes.
+
+The same typed reader projects the operands and constructor fields.
+It substitutes every local with a closed value and validates all
+called definitions, including unused initializers. `order` gives
+the checked dependency indices with callees before callers. Closed
+expressions allow 96 levels and the entry allows 4096 nodes counting
+each expanded use and each initializer. The projection rejects
+additional effects, other statements and unresolved calls. An absent
+command leaves the independent return and projection theorems intact.
+
 For a structural claim returning a word, `c_N_print_I_as_R` applies
 `HaleIR.PrintsWord.transfer` to each member request `I` and the
 specification request `R`. The adapter supplies one decoder per
