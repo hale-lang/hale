@@ -3104,6 +3104,31 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+/// A command belongs to these equations only if they contain all its
+/// dependencies and it actually calls a member or the specification.
+fn structural_command<'a>(
+    p: &hale_types::proof::structural::Proof<'a>,
+) -> Option<&'a hale_model::proof::structural::Command> {
+    let command = p.program.command.as_ref()?;
+    let relevant = command.order.contains(&p.spec.1)
+        || p.entries.iter().any(|(_, i, _)| command.order.contains(i));
+    (relevant && command.order.iter().all(|i| p.order.contains(i))
+        && command.equalities.len() <= 64).then_some(command)
+}
+
+/// Each transfer is conditional on an actual command observation. Its
+/// name records the same request indices as the execution projection.
+fn word_transfers<'a>(
+    p: &'a hale_types::proof::structural::Proof<'_>,
+    ordinal: u32,
+) -> impl Iterator<Item = (usize, String)> + 'a {
+    let reference = p.spec.1;
+    let word = p.program.functions[reference].result == hale_model::proof::structural::Sort::Word;
+    p.entries.iter().filter(move |_| word).map(move |(_, i, _)| {
+        (*i, format!("c_{ordinal}_print_{i}_as_{reference}"))
+    })
+}
+
 /// Emit the package for the checked program: the model, one theorem per
 /// certified row the projection carries, and the manifest.
 pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Result<Emission, String> {
@@ -3243,6 +3268,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     let mut diagnostics = BTreeMap::new();
     let mut structural_definitions = String::new();
+    let mut has_structural_command = false;
+    let mut sequence_bounds = Vec::new();
+    let mut projections = Vec::new();
     let mut positions = false;
     let mut restarts = Vec::new();
     let mut keyed = false;
@@ -3301,6 +3329,41 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     has_bits |= evidence.iter().any(replay::uses_bits);
+                    for e in &evidence {
+                        if let hale_types::proof::Evidence::Structural(p) = e {
+                            let functions: Vec<_> = p.order.iter().map(|i| {
+                                serde_json::json!({"index":i,"name":p.program.functions[*i].name})
+                            }).collect();
+                            let mut projection = serde_json::json!({
+                                "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
+                                "functions":functions
+                            });
+                            let transfers: Vec<_> = word_transfers(p, row.ordinal).map(|(i, name)| {
+                                serde_json::json!({
+                                    "theorem":name, "request":i, "reference":p.spec.1,
+                                    "conditional":true, "requires":["member_execution","prints_word"]
+                                })
+                            }).collect();
+                            if !transfers.is_empty() {
+                                projection["word_transfers"] = transfers.into();
+                            }
+                            if let Some(command) = structural_command(p) {
+                                has_structural_command = true;
+                                projection["command"] = serde_json::json!(format!("c_{}_command", row.ordinal));
+                                if p.observation(command).is_some() {
+                                    projection["outcome"] = serde_json::json!(format!("c_{}_outcome",row.ordinal));
+                                }
+                            }
+                            projections.push(projection);
+                            if let Some(bound) = &p.capacity {
+                                sequence_bounds.push(serde_json::json!({
+                                    "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
+                                    "argument": bound.budget, "unit": "nonterminal_constructor",
+                                    "interpretation": "unsigned"
+                                }));
+                            }
+                        }
+                    }
                     let (statement, proof) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3890,6 +3953,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    if !structural_definitions.is_empty() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+        if has_structural_command {
+            pr.push_str(include_str!("../../../../../lean/Verification/StructuralCommand.lean"));
+        }
+    }
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
@@ -4003,6 +4072,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
         }
         extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if !projections.is_empty() {
+        extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
+    }
+    if !sequence_bounds.is_empty() {
+        extra.push_str(&format!("  \"sequence_bounds\": {},\n", serde_json::json!(sequence_bounds)));
     }
     if has_terms {
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();

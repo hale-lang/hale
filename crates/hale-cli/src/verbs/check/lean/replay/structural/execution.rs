@@ -1,0 +1,227 @@
+//! Reify the ordered evaluation of every resolved structural call.
+//! Its equations are rendered separately in the enclosing module.
+mod command;
+use super::super::super::{structural_command, word_transfers};
+use super::{literal, sort, Equations, Op, Proof, Sort, Value};
+use std::fmt::Write;
+
+struct Evaluation {
+    code: String,
+    evidence: String,
+}
+
+impl Evaluation {
+    fn ret(x: String) -> Self {
+        Self {
+            code: format!("(.ret {x})"),
+            evidence: "(.ret _)".into(),
+        }
+    }
+
+    fn args(mut self, args: &[&Value], owner: usize) -> Self {
+        // Each argument has its own expression scope. Earlier argument
+        // values are used only in the innermost continuation.
+        for (i, x) in args.iter().enumerate().rev() {
+            let arg = Self::lower(x, owner);
+            self.code = format!("(.bind {} (fun v{i} => {}))", arg.code, self.code);
+            self.evidence = format!("(.bind {} {})", arg.evidence, self.evidence);
+        }
+        self
+    }
+
+    fn lower(v: &Value, owner: usize) -> Self {
+        match v {
+            Value::Slot(i) => Self::ret(format!("x{i}")),
+            Value::Lit(x) => Self::ret(literal(*x)),
+            Value::Binary(op, a, b) => {
+                let instruction = match op {
+                    Op::Add => "add",
+                    Op::Mul => "mul",
+                    Op::Sub => "sub",
+                    Op::BitAnd => "band",
+                    Op::BitOr => "bor",
+                    Op::BitXor => "bxor",
+                    Op::Rem => return Self::ret("(BitVec.srem v0 v1)".into()).args(&[a, b], owner),
+                    Op::Shl | Op::Shr => {
+                        let Value::Lit(k) = **b else {
+                            unreachable!("checked shift")
+                        };
+                        let op = if *op == Op::Shl { "shl" } else { "shr" };
+                        return Self::ret(format!(
+                            "(@HaleIR.eval 0 Fin.elim0 .word (.{op} (.lit v0) ⟨{k}, by decide⟩))"
+                        ))
+                        .args(&[a], owner);
+                    }
+                };
+                Self::ret(format!(
+                    "(@HaleIR.eval 0 Fin.elim0 .word (.{instruction} (.lit v0) (.lit v1)))"
+                ))
+                .args(&[a, b], owner)
+            }
+            Value::Branch(op, test, yes, no) => {
+                let a = Self::lower(yes, owner);
+                let b = Self::lower(no, owner);
+                Self {
+                    code: format!(
+                        "(.guard {} {} {})",
+                        super::comparison(*op, "v0", "v1"),
+                        a.code,
+                        b.code
+                    ),
+                    evidence: format!("(.select {} {})", a.evidence, b.evidence),
+                }
+                .args(&[&test[0], &test[1]], owner)
+            }
+            Value::Apply(i, xs) => {
+                let args = (0..xs.len()).map(|j| format!(" v{j}")).collect::<String>();
+                let evidence = if *i == owner {
+                    let Value::Slot(slot) = xs[0] else {
+                        unreachable!("checked child")
+                    };
+                    format!("(ih{slot}{})", " _".repeat(xs.len() - 1))
+                } else {
+                    format!("(run_{i}{})", " _".repeat(xs.len()))
+                };
+                Self {
+                    code: format!("(.call (.r{i}{args}))"),
+                    evidence,
+                }
+                .args(&xs.iter().collect::<Vec<_>>(), owner)
+            }
+            Value::Construct(t, k, xs) => {
+                let args = (0..xs.len()).map(|j| format!(" v{j}")).collect::<String>();
+                Self::ret(format!("(D{t}.c{k}{args})")).args(&xs.iter().collect::<Vec<_>>(), owner)
+            }
+        }
+    }
+}
+
+pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
+    writeln!(out, "namespace {ns}\nopen HaleIR.Structural\nset_option maxRecDepth 4096\ninductive Request : Type → Type where").unwrap();
+    for &i in &p.order {
+        let f = &p.program.functions[i];
+        let args = f
+            .inputs
+            .iter()
+            .map(|t| format!("{} → ", sort(*t)))
+            .collect::<String>();
+        writeln!(out, "  | r{i} : {args}Request ({})", sort(f.result)).unwrap();
+    }
+    writeln!(out, "def source : Bodies Request").unwrap();
+    let mut runs = String::new();
+    let mut goals = "True".to_owned();
+    let mut proofs = "trivial".to_owned();
+    for &i in &p.order {
+        let f = &p.program.functions[i];
+        let xs = (0..f.inputs.len())
+            .map(|j| format!(" x{j}"))
+            .collect::<String>();
+        let vars = f
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
+            .collect::<String>();
+        let arity = f.inputs.len();
+        write!(out, "  | _, .r{i}{xs} => ").unwrap();
+        writeln!(
+            runs,
+            "theorem run_{i}{vars} : Runs source (.call (.r{i}{xs})) (f{i}{xs}) := by"
+        )
+        .unwrap();
+        match f.equations.as_ref().expect("checked equations") {
+            Equations::Return(v) => {
+                let e = Evaluation::lower(v, i);
+                writeln!(out, "{}", e.code).unwrap();
+                writeln!(runs, "  exact .invoke {}", e.evidence).unwrap();
+            }
+            Equations::Cases(rows) => {
+                let Sort::Data(t) = f.inputs[0] else {
+                    unreachable!()
+                };
+                let extra = if arity > 1 {
+                    format!(
+                        " generalizing{}",
+                        (1..arity).map(|j| format!(" x{j}")).collect::<String>()
+                    )
+                } else {
+                    String::new()
+                };
+                writeln!(out, "match x0 with").unwrap();
+                writeln!(runs, "  induction x0{extra} with").unwrap();
+                for (k, v) in rows.iter().enumerate() {
+                    let fields = &p.program.families[t].variants[k].1;
+                    let args = (arity..arity + fields.len())
+                        .map(|j| format!(" x{j}"))
+                        .collect::<String>();
+                    let ih = fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| **s == Sort::Data(t))
+                        .map(|(j, _)| format!(" ih{}", arity + j))
+                        .collect::<String>();
+                    let e = Evaluation::lower(v, i);
+                    writeln!(out, "    | .c{k}{args} => {}", e.code).unwrap();
+                    writeln!(runs, "  | c{k}{args}{ih} => exact .invoke {}", e.evidence).unwrap();
+                }
+            }
+        }
+        goals = format!("(∀{vars}, Projects source (.r{i}{xs}) (f{i}{xs})) ∧ {goals}");
+        proofs = format!("And.intro (fun{xs} => (run_{i}{xs}).projects) ({proofs})");
+    }
+    let reference = p.spec.1;
+    let inputs = &p.program.functions[reference].inputs;
+    let vars = inputs
+        .iter()
+        .enumerate()
+        .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
+        .collect::<String>();
+    let names = (0..inputs.len())
+        .map(|j| format!("x{j}"))
+        .collect::<Vec<_>>();
+    let xs = format!(" {}", names.join(" "));
+    let value = if inputs.len() > 1 {
+        format!("({})", names.join(", "))
+    } else {
+        "x0".into()
+    };
+    for (_, i, _) in p.entries.iter().rev() {
+        goals = format!("(∀{vars} value, Runs source (.call (.r{i}{xs})) value ↔ Runs source (.call (.r{reference}{xs})) value) ∧ {goals}");
+        proofs = format!("And.intro (fun{xs} => Projects.substitute (run_{i}{xs}).projects (run_{reference}{xs}).projects (returns_{i} {value} trivial)) ({proofs})");
+    }
+    writeln!(out, "{runs}end {ns}\nopen {ns} HaleIR.Structural in\ntheorem c_{ordinal}_projection : {goals} := {proofs}").unwrap();
+
+    if let Some(entry) = structural_command(p) {
+        command::emit(out, entry, p, ordinal, ns);
+    }
+
+    // Decoders may project several arguments from one host input. A
+    // target only owes execution and output for inputs satisfying pre.
+    let decoders = inputs
+        .iter()
+        .enumerate()
+        .map(|(j, t)| format!(" (x{j} : H → {})", sort(*t)))
+        .collect::<String>();
+    let args = names.iter().map(|x| format!("({x} h)")).collect::<Vec<_>>();
+    let apply = args.join(" ");
+    let tuple = args.join(", ");
+    for (i, theorem) in word_transfers(p, ordinal) {
+        writeln!(
+            out,
+            "open {ns} HaleIR.Structural in
+theorem {theorem} {{H O : Type}}{decoders}
+    {{stdout : O → String}} {{status : O → Option Int}}
+    {{pre : H → Prop}} {{run : H → O}} {{word : H → BitVec 64}}
+    (result : ∀ h, pre h → Runs source (.call (.r{i} {apply})) (word h))
+    (printed : HaleIR.PrintsWord stdout status pre run word) :
+    HaleIR.PrintsWord stdout status pre run (fun h => f{reference} {apply}) := by
+  have member : HaleIR.PrintsWord stdout status pre run (fun h => f{i} {apply}) := by
+    intro h ready
+    dsimp only
+    rw [← ((run_{i} {apply}).projects _).mp (result h ready)]
+    exact printed h ready
+  exact member.transfer (fun h _ => returns_{i} ({tuple}) trivial)"
+        )
+        .unwrap();
+    }
+}
