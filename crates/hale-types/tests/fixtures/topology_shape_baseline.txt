@@ -121,6 +121,7 @@ crates/hale-cli/tests/fixtures/three-hop-lib-mid/wrap.hl 6f502960693db966
 crates/hale-cli/tests/fixtures/three-hop-lib-util/box.hl f86b867c8ab3a29c
 crates/hale-cli/tests/fixtures/topology/pipeline.hl 90786a864909a4f9
 crates/hale-cli/tests/fixtures/unbounded-alloc-opt-in/app.hl 819fad877628690b
+crates/hale-cli/tests/fixtures/weighted/main.hl 42b059dc5827a364
 crates/hale-cli/tests/fixtures/ws33-lib-hb/topics.hl a7db3ea340a6c86c
 crates/hale-cli/tests/fixtures/ws33-run-dir-app/main.hl 247d8765ca2f1d9c
 crates/hale-cli/tests/fixtures/xseed-bound-adapter/lib/sink/sink.hl f58c2adfa4aaadd5
