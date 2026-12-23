@@ -11,21 +11,22 @@
     obtain ⟨parent,msg,_,valid,loads⟩ := active
     have lt := fits _ _ valid
     simp (config := {maxSteps := 500000}) [Tree.run,Test.holds,Rel.test,Term.eval,Event.did,
-      Event.width,mask,Reads,parent,msg] at loads
+      Event.width,mask,Reads,Input.agrees,Input.atOffset,parent,msg] at loads
     simp (config := {maxSteps := 500000}) [Tree.run,Test.holds,Rel.test,Term.eval,Event.did,
       Event.width,mask]
     repeat'
       first
-      | (split at loads <;> simp [Reads] at loads)
+      | (split at loads <;> simp [Reads,Input.agrees,Input.atOffset] at loads)
       | (split at loads)
     all_goals
       try solve | grind [BitVec.and_allOnes]
     all_goals
-      simp (config := {maxSteps := 500000}) [Ordered,Worker.important,Input.handle,sent,spec,
+      simp (config := {maxSteps := 500000}) [Ordered,Packet,Published,contents,Input.resolve,
+        Input.atOffset,Placement,indexAt,initialized,Worker.important,Input.handle,sent,spec,
         Spec.good,low,mask,and_assoc, *]
     all_goals grind [BitVec.and_allOnes]
-  · intro s k
+  · intro s k other
     by_cases hit : k ∈ s.ledger <;>
       simp (config := {maxSteps := 500000}) [hit,handleEnv,startEnv,proposal,Tree.run,Term.eval,
-        Event.did,Event.width,Test.holds,Rel.test,mask,Queue,Active,Reads,Answered,low]
+        Event.did,Event.width,Test.holds,Rel.test,mask,Queue,Active,Reads,Input.agrees,Input.atOffset,Answered,low]
     all_goals grind [BitVec.and_allOnes]

@@ -5711,7 +5711,7 @@ survival across crashes.
 
 ### Wasm32 session entries with runtime keys
 
-For the private set case of `HaleHistory.Keyed.Checked`, the Wasm
+For a one-word private set under `HaleHistory.Keyed.Checked`, the Wasm
 binding takes a single-word request and reply, unbounded local topics
 with exhaustive routing, one called sender and one serialized worker.
 The sender has a receiver in local zero and an arbitrary signed
@@ -5760,9 +5760,29 @@ at the model. A checked worker can still supply `c_N_runs` and
 relates the worker's actual calls to a single delivery and its reply
 operands, without establishing where that message came from.
 
+The worker proof also covers a private hash map whose value is a
+copy of the input record. A flat payload can include several fields
+of the same nominal type. The payload contract supplies declaration
+order. Each field must resolve in the checked record and have the
+signed 64-bit carrier. For a reply from a request field the declared
+domains must agree. An integer literal requires an ordinary Int slot.
+
+`c_N_runs` checks the lookup, every published word in declaration
+order and the arguments to insertion. For a copied value it requires
+a write to every word of the exposed row and reads the inserted key
+at the index offset in that frame. Only the key of the stored record
+is observed. `c_N_receives` includes the fields of every actual
+publication. `c_N_accepts` witnesses the abstract host predicates for
+each prior state, ID and assignment of the other input words. A real
+host still needs to establish these predicates for its addresses.
+The map examples in `stamps.hl` and `identity_session.hl` use several
+publications in the run hook. Their worker proofs give no sender
+binding, and the session claim remains at the model.
+
 The host supplies a validated module with defined accesses, a
 disjoint shadow stack, stable subject data, a nonzero stable queue,
-faithful routing and copying, and a private initially empty set with
+faithful local routing and copying without remote fanout, and a
+private initially empty collection with
 successful lookup and insertion by word contents. Each hidden load
 or arena call must preserve the observed state. Publication must
 succeed and insertion must complete without interruption or reentry.

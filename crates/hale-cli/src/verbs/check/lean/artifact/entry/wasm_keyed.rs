@@ -1,9 +1,92 @@
-//! Runtime-keyed private sets. Resolve the same checked publication,
+//! Runtime-keyed private sets and maps. Resolve the same checked publication,
 //! subscriber and collection as the shared multi-key history theorem.
 use super::*;
 use crate::shared::wasm_sender;
-use hale_model::proof::Membership;
+use hale_model::proof::{
+    meaning::{Carrier, Meaning},
+    DeliveryWord, Membership,
+};
+use hale_model::TopicId;
 use hale_types::proof::{evaluate, Evidence};
+
+struct Payload {
+    bytes: usize,
+    offset: usize,
+    fields: Vec<(String, Meaning)>,
+}
+
+// The shared judgment resolves the identity, guard, reply selector and stored
+// index. The payload contract supplies declaration order. Cross-check
+// each flat field before using the Wasm ABI for consecutive i64 words.
+fn layout(
+    model: &ApplicationModel,
+    topic: TopicId,
+    field: &str,
+    cell: Option<&str>,
+) -> Option<Payload> {
+    let facts = &model.analyses.proof_bodies.meanings;
+    let Meaning::Record(record) = &facts.topics.get(&topic)?.ty else {
+        return None;
+    };
+    let fields = facts.records.get(record)?;
+    let row = &model.entities.topics[topic.index()];
+    let payload = &model.entities.payloads[row.payload.index()];
+    if cell.is_some_and(|name| name != record)
+        || payload.opaque
+        || row.bound.is_some()
+        || fields.len() > 4096 / 8
+        || facts.topic_key(topic)?.name != field
+    {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut offset = None;
+    let mut ordered = Vec::new();
+    for (i, slot) in payload.shape.split(';').enumerate() {
+        let name = slot.strip_suffix(":i")?;
+        if !seen.insert(name) || facts.carrier(&fields.get(name)?.ty)? != Carrier::INT {
+            return None;
+        }
+        ordered.push((name.to_owned(), fields.get(name)?.ty.clone()));
+        if name == field {
+            offset = Some(8 * i);
+        }
+    }
+    (seen.len() == fields.len()).then_some(Payload {
+        bytes: 8 * fields.len(),
+        offset: offset?,
+        fields: ordered,
+    })
+}
+
+// Retain the source of each word separately, even when two fields
+// have the same declared identity and identical machine layout.
+fn projection(
+    input: &Payload,
+    output: &Payload,
+    reply: &BTreeMap<String, DeliveryWord>,
+) -> Option<Vec<String>> {
+    if reply.len() != output.fields.len() {
+        return None;
+    }
+    output
+        .fields
+        .iter()
+        .map(|(name, ty)| match reply.get(name)? {
+            DeliveryWord::Field(field) => {
+                let i = input
+                    .fields
+                    .iter()
+                    .position(|(n, t)| n == field && t == ty)?;
+                Some(format!(".field {}", 8 * i))
+            }
+            DeliveryWord::Literal(n) if *ty == Meaning::Integer(Carrier::INT) => {
+                Some(format!(".literal (BitVec.ofInt 64 ({n}))"))
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 pub(super) struct Law {
     ordinal: u32,
@@ -17,6 +100,10 @@ pub(super) struct Law {
     identity: Option<String>,
     cell: String,
     sender: Option<wasm_sender::Sender>,
+    input: Payload,
+    output: Payload,
+    copied: bool,
+    projection: Vec<String>,
 }
 
 pub(super) fn select(
@@ -56,12 +143,10 @@ pub(super) fn select(
                 return None;
             };
             let collection = &model.entities.loci[child.decl?.index()];
-            if model.entities.topics[input.index()].bound.is_some()
-                || model.entities.topics[output.index()].bound.is_some()
-            {
-                return None;
-            }
-            if rule.storage != Membership::Set
+            let request = layout(model, input, key, Some(&rule.cell))?;
+            let response = layout(model, output, key, None)?;
+            let copied = rule.storage == Membership::HashMap;
+            if (!copied && request.bytes != 8)
                 || child.name != rule.slot
                 || collection.name != rule.collection
                 || !collection.params.is_empty()
@@ -70,8 +155,6 @@ pub(super) fn select(
                 || listener.declared_topic != Some(output)
                 || subject.is_empty()
                 || subject.as_bytes().contains(&0)
-                || !wasm_sender::word_payload(model, input, key)
-                || !wasm_sender::word_payload(model, output, key)
             {
                 return None;
             }
@@ -87,7 +170,13 @@ pub(super) fn select(
                 index: rule.index.clone(),
                 cell: rule.cell.clone(),
                 identity: rule.identity.clone(),
-                sender: wasm_sender::keyed(model, input, key, requests),
+                sender: (!copied && response.bytes == 8)
+                    .then(|| wasm_sender::keyed(model, input, key, requests))
+                    .flatten(),
+                projection: projection(&request, &response, &rule.reply)?,
+                input: request,
+                output: response,
+                copied,
             })
         })
         .collect()
@@ -126,6 +215,12 @@ pub(super) fn emit(
         let rep = lean_list(law.reply.as_bytes());
         let prove = include_str!("../../../../../../../../lean/Verification/WasmKeyedProof.lean")
             .replace("workerEntry", &format!("worker_{n}"));
+        let request_size = law.input.bytes;
+        let key_offset = law.input.offset;
+        let reply_size = law.output.bytes;
+        let reply_offset = law.output.offset;
+        let copied = law.copied;
+        let fields = law.projection.join(", ");
         // Cooperative Wasm32 ABI. The single child pointer follows the
         // arena. The child has no ordinary params and one inline table.
         writeln!(
@@ -134,7 +229,7 @@ pub(super) fn emit(
 section
 open HaleTrace HaleWasm.Trace HaleWasm.Trace.Keyed
 
-def layout_{n} : Layout := ⟨4,24,40,96⟩
+def layout_{n} : Layout := ⟨4,24,40,96,{request_size},{key_offset},{reply_size},{reply_offset},{copied},[{fields}]⟩
 def worker_{n} := (Keyed.worker artifactBytes {wrapper} {reclaim} {rep}).getD
   ⟨⟨⟨0,0,[],[]⟩,.stuck 0⟩,0,0,0,0⟩
 set_option cbv.maxSteps 900000 in
@@ -144,17 +239,24 @@ theorem c_{n}_handler : Follows layout_{n} worker_{n} ∧ worker_{n}.has ≠ wor
 {prove}
 theorem c_{n}_runs : Follows layout_{n} worker_{n} := c_{n}_handler.1
 
+theorem c_{n}_accepts : Admits layout_{n} worker_{n} :=
+  admits c_{n}_runs c_{n}_handler.2.1 c_{n}_handler.2.2
+
 theorem c_{n}_receives {{e : HaleTrace.Env}} {{x : Input}}
     {{s t : HaleHistory.Keyed.State}} {{value : HaleTrace.W → HaleTrace.W}}
     (active : Active layout_{n} x e (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1)
-    (key : value x.message = x.id)
+    (key : layout_{n}.copied = false → value x.message = x.id)
     (host : Contract worker_{n} (x.handle layout_{n}) value
       (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1 s t) :
     t = HaleHistory.Keyed.step HaleHistory.Keyed.direct s x.id .deliver ∧
     (∀ y, x.id ≠ y → t.atKey y = s.atKey y) ∧
     t.replies.map some = observed worker_{n} e
-      (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1 ++ s.replies.map some :=
-  (c_{n}_runs.2 e x active).2.delivery c_{n}_runs.1 key host {raw}
+      (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1 ++ s.replies.map some ∧
+    ∀ p ∈ packets worker_{n} e (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1,
+      Published layout_{n} x p.1 p.2 := by
+  have order := (c_{n}_runs.2 e x active).2
+  obtain ⟨step,others,replies⟩ := order.delivery c_{n}_runs.1 key host {raw}
+  exact ⟨step,others,replies,order.published c_{n}_runs.1⟩
 end"
         )
         .unwrap();
@@ -167,10 +269,13 @@ end"
             "function":law.handler,"symbol":law.wrapper,"abi":"keyed-handler",
             "subject":law.reply,"evidence":"instruction-semantics","message_local":1,
             "ledger":{"slot":law.slot,"collection":law.collection,"index":law.index,
-                "child_offset":4,"table_offset":96,"cell":law.cell,"identity":law.identity,"key_bytes":8,"value_bytes":8},
+                "child_offset":4,"table_offset":96,"cell":law.cell,"identity":law.identity,"key_bytes":8,
+                "key_offset":key_offset,"value_bytes":request_size,"copied":copied},
+            "reply_bytes":reply_size,"reply_offset":reply_offset,
+            "invocation":format!("c_{n}_accepts"),
             "retired_offset":24,"drain_offset":40,"execution":format!("c_{n}_runs"),
             "runtime":{"symbol":"lotus_bus_dispatch_keyed_flat","execution":format!("c_{n}_receives")},
-            "requires":format!("validated module, defined accesses, stable nonaliasing receiver and queue copy, private shadow stack with 4096 bytes headroom, successful arena calls preserving observations, intact subject data and serializer, one live serialized receiver without reentry, private initially empty set, successful membership and insertion by Int contents, publication, no interruption between publication and insertion, transport supplied separately{pairing}")
+            "requires":format!("validated module, defined accesses, stable nonaliasing receiver and queue copy, private shadow stack with 4096 bytes headroom, successful arena calls preserving observations, intact subject data, local delivery on the registered queue without remote fanout, one live serialized receiver without reentry, private initially empty collection, successful membership and insertion by Int contents, publication, no interruption between publication and insertion, transport supplied separately{pairing}")
         });
         // A delivered message can still be checked if the publisher's
         // parameter has a different nominal type or there are several senders.

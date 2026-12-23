@@ -95,7 +95,7 @@ private def readDispatch (fallible : Bool) (b : Bytes) (name subject args : List
   let addrs := (← subjects pub tree).eraseDups
   let size ← memorySize b
   for p in addrs do
-    guard (0 ≤ p && p.toNat + literal.length ≤ size)
+    guard (0 < p && p.toNat + literal.length ≤ size)
     literalData b p.toNat literal
   return ⟨⟨pub,(fail.map Int.ofNat).getD (-1),others.map Int.ofNat,addrs⟩,tree⟩
 

@@ -269,35 +269,7 @@ fn wasm_runtime_keys_use_the_whole_word_and_a_private_ledger() {
     assert_eq!(a["entries"][1]["runtime"]["theorem"], "c_2_paired");
     assert_eq!(a["entries"][1]["ledger"]["slot"], "sent");
     assert_eq!(a["bindings"][0]["theorem"], "c_2_bytes");
-    let wasm = dir.join("app.wasm");
-    let original = fs::read(&wasm).unwrap();
-    let reject = |before: &[u8], offset: usize, after: &[u8]| {
-        let mut bytes = original.clone();
-        let mut positions = original
-            .windows(before.len())
-            .enumerate()
-            .filter_map(|(i, w)| (w == before).then_some(i));
-        let pos = positions.next().unwrap() + offset;
-        assert!(positions.next().is_none());
-        bytes[pos..pos + after.len()].copy_from_slice(after);
-        fs::write(&wasm, bytes).unwrap();
-        if let Ok(status) = std::process::Command::new("node")
-            .args([
-                "-e",
-                "new WebAssembly.Module(require('fs').readFileSync('app.wasm'))",
-            ])
-            .current_dir(&dir)
-            .status()
-        {
-            assert!(status.success());
-        }
-        let (code, out, err) = prove(&dir);
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(
-            format!("{out}{err}").contains("Artifact.lean"),
-            "{out} {err}"
-        );
-    };
+    let reject = edits(&dir);
     // Change just the routed request key, keeping the payload word.
     reject(&[0x6a, 0x20, 1, 0x42, 0, 0x10], 1, &[0x42, 0]);
     // Query a single global key instead of loading the incoming ID.
@@ -394,4 +366,117 @@ fn wasm_runtime_keys_require_the_senders_declared_identity() {
     assert_eq!(a["entries"][0]["runtime"]["execution"], "c_2_receives");
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(!proof.contains("theorem c_2_identity"));
+}
+
+fn edits(dir: &Path) -> impl Fn(&[u8], usize, &[u8]) + '_ {
+    let wasm = dir.join("app.wasm");
+    let original = fs::read(&wasm).unwrap();
+    move |before, offset, after| {
+        let mut bytes = original.clone();
+        let mut positions = original
+            .windows(before.len())
+            .enumerate()
+            .filter_map(|(i, w)| (w == before).then_some(i));
+        let pos = positions.next().unwrap() + offset;
+        assert!(positions.next().is_none());
+        bytes[pos..pos + after.len()].copy_from_slice(after);
+        fs::write(&wasm, bytes).unwrap();
+        if let Ok(status) = std::process::Command::new("node")
+            .args([
+                "-e",
+                "new WebAssembly.Module(require('fs').readFileSync('app.wasm'))",
+            ])
+            .current_dir(dir)
+            .status()
+        {
+            assert!(status.success());
+        }
+        let (code, out, err) = prove(dir);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("Artifact.lean"),
+            "{out} {err}"
+        );
+    }
+}
+
+fn warehouse(name: &str, tag: &str, offset: usize, first: &str, expected: &str) -> PathBuf {
+    let dir = fixture(name, tag);
+    // The Wasm JS host does not supply env::arg. Only the run hook
+    // changes. The delivered record remains universally quantified.
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace("std::str::parse_int(std::env::arg(1)) or raise", first)
+        .replace("std::str::parse_int(std::env::arg(2)) or raise", "-18");
+    fs::write(&path, source).unwrap();
+    build(&dir);
+    if let Ok(run) = std::process::Command::new("node")
+        .arg("app.mjs")
+        .current_dir(&dir)
+        .output()
+    {
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8(run.stdout).unwrap(), expected);
+    }
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    // A delivered record has evidence even with four independent
+    // publications in the run hook. No sender or transport is bound.
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 2])
+    );
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    let worker = &a["entries"][0];
+    assert_eq!(worker["execution"], "c_0_runs");
+    assert_eq!(worker["invocation"], "c_0_accepts");
+    assert_eq!(worker["runtime"]["execution"], "c_0_receives");
+    assert_eq!(worker["ledger"]["key_offset"], offset);
+    assert_eq!(worker["ledger"]["value_bytes"], offset + 8);
+    assert_eq!(worker["ledger"]["copied"], true);
+    assert_eq!(worker["reply_bytes"], 16);
+    assert_eq!(worker["reply_offset"], 0);
+    dir
+}
+
+#[test]
+fn wasm_map_reads_the_index_on_the_copied_row() {
+    if !available() {
+        return;
+    }
+    let dir = warehouse("stamps.hl", "wasm-map-int", 8, "47", "47\n0\n");
+    assert!(manifest(&dir)["artifact"]["entries"][0]["ledger"]["identity"].is_null());
+}
+
+#[test]
+fn wasm_map_keeps_same_typed_fields_distinct() {
+    if !available() {
+        return;
+    }
+    let dir = warehouse("identity_session.hl", "wasm-map-id", 16, "7", "7\n-18\n");
+    assert_eq!(
+        manifest(&dir)["artifact"]["entries"][0]["ledger"]["identity"],
+        "RequestId"
+    );
+    let reject = edits(&dir);
+    // Load the alternate RequestId. The type, width and alignment match.
+    reject(&[0x20, 1, 0x29, 3, 16, 0x22, 5, 0x37, 3, 0], 4, &[0]);
+    // Preserve the request ID, reply key and insertion. Publish the
+    // alternate word in the destination slot instead of the lane.
+    reject(&[0x20, 1, 0x29, 3, 8, 0x37, 3, 16, 0x23], 4, &[0]);
+    // Keep the guard and publication, pass the alternate key to set.
+    reject(
+        &[0x20, 2, 0x41, 40, 0x6a, 0x20, 2, 0x41, 24, 0x6a, 0x10],
+        3,
+        &[24],
+    );
+    // Clobber the adjacent word, leaving the first slot uninitialized.
+    reject(&[0x20, 1, 0x29, 3, 0, 0x37, 3, 24, 0x20, 2], 7, &[32]);
 }

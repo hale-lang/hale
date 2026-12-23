@@ -23,7 +23,7 @@ def Answered (w : Worker) (s : State) (k : W) (ds : List Did) : Prop :=
   ∀ args frame r, Did.call w.has args frame r ∈ ds → (low 4 r = 0 ↔ k ∉ s.ledger)
 
 theorem Ordered.realizes (diff : w.separate) (ne : w.has ≠ w.insert)
-    (order : Ordered l w x e ds) (key : value x.message = x.id)
+    (order : Ordered l w x e ds) (key : l.copied = false → value x.message = x.id)
     (answers : Answered w s x.id ds) :
     Contract w (x.handle l) value ds s (HaleHistory.Keyed.step direct s x.id .deliver) := by
   apply Visible.contract
@@ -43,17 +43,18 @@ theorem Ordered.realizes (diff : w.separate) (ne : w.has ≠ w.insert)
     exact ⟨by rw [mem.2.2]; exact absent,rfl⟩
   split at choice
   · rename_i zero
-    obtain ⟨args,frame,out,done,rfl,reply⟩ := choice
+    obtain ⟨args,frame,out,done,pointer,cell,copy,rfl,reply,_,place⟩ := choice
     simp only [List.foldr_cons,List.foldr_nil]
     refine ⟨publish direct s x.id,⟨fun h => (different h.symm).elim,?_,fun h =>
       (other h.symm).elim⟩,mark direct (publish direct s x.id) x.id,
       ⟨fun h => (ne h.symm).elim,fun h => (other h).elim,?_⟩,?_⟩
-    · intro _ _ k _ arg
+    · intro _ _ _ k _ arg
       rw [reply.key] at arg
       rw [Option.some.inj arg]
-    · intro _ a b arg
+    · intro _ a b k arg read
       simp only [List.cons.injEq] at arg
-      rw [← arg.2.1,key]
+      rw [← arg.2.1,place.index key] at read
+      rw [Option.some.inj read]
     · simp [HaleHistory.Keyed.step,direct,absent.mp zero]
   · subst rest
     have present := Classical.byContradiction (fun miss => ‹low 4 r ≠ 0› (absent.mpr miss))
@@ -95,7 +96,7 @@ def proposal (answer : Did → W) : Tree → Env → Nat → (Nat → Nat) → E
       (i+1) (fun j => if i = j then ev.width else widths j)
   | _,e,_,_ => e
 
--- One separated address assignment witnesses satisfiability. These
+-- One address assignment witnesses the abstract host predicates. These
 -- addresses are never used in the universal refinement statements.
 -- The receiver, child, message, queue, sender and stack are distinct.
 def startEnv (owner key : W) : Env :=
@@ -103,40 +104,58 @@ def startEnv (owner key : W) : Env :=
     fun _ => 0,fun _ => 0⟩
 
 def submitEnv (a : Sender) (k : W) : Env :=
-  proposal (fun _ => 0x20400) a.tree (startEnv 0x20500 k) 0 (fun _ => 8)
+  proposal (fun _ => 0x24000) a.tree (startEnv 0x25000 k) 0 (fun _ => 8)
 
 def CanSubmit (a : Sender) : Prop :=
   ∀ k : W, let e := submitEnv a k
            e.reg 1 = k ∧
-           Queue 0x20400 (fun f => f = a.rt.dispatch ∨ f = a.drain)
+           Queue 0x24000 (fun f => f = a.rt.dispatch ∨ f = a.drain)
              (a.tree.run 128 e 0 (fun _ => 8)).1 ∧
-           Copied a e ⟨0x20000,0x20300,0x20200,k⟩
+           Copied a e ⟨0x20000,0x23000,0x22000,k,fun _ => 0⟩
 
-def handleEnv (l : Layout) (w : Worker) (k present : W) : Env :=
+def handleEnv (l : Layout) (w : Worker) (k present : W) (other : Nat → W) : Env :=
   let answer : Did → W := fun d => match d with
-    | .load p 8 _ => if p = 0x20300 then k else 0
-    | .load p 4 _ => if p = 0x20000 + BitVec.ofNat 64 l.child then 0x20200 else 0x20400
+    | .load p 8 _ => if p = 0x23000 + BitVec.ofNat 64 l.keyOffset then k
+        else if 0x23000 ≤ p.toNat then other (p.toNat - 0x23000) else 0
+    | .load p 4 _ => if p = 0x20000 + BitVec.ofNat 64 l.child then 0x22000 else 0x24000
     | .call f .. => if f = w.has then present else 1
     | _ => 0
-  proposal answer w.wrapper.tree (startEnv 0x20000 0x20300) 0 (fun _ => 8)
+  proposal answer w.wrapper.tree (startEnv 0x20000 0x23000) 0 (fun _ => 8)
 
 def CanHandle (l : Layout) (w : Worker) : Prop :=
-  ∀ (s : State) (k : W),
-    let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0)
+  ∀ (s : State) (k : W) (other : Nat → W),
+    let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) other
     let ds := (w.wrapper.tree.run 128 e 0 (fun _ => 8)).1
-    Queue 0x20400 (· = w.wrapper.rt.dispatch) ds ∧
-    Active l ⟨0x20000,0x20300,0x20200,k⟩ e ds ∧ Answered w s k ds
+    Queue 0x24000 (· = w.wrapper.rt.dispatch) ds ∧
+    Active l ⟨0x20000,0x23000,0x22000,k,other⟩ e ds ∧ Answered w s k ds
+
+-- Check satisfiability for each delivered record independently of the
+-- existence of an ordinary sender in the module.
+def Admits (l : Layout) (w : Worker) : Prop :=
+  ∀ (s : State) (k : W) (other : Nat → W), ∃ (x : Input) (e : Env) (value : W → W),
+    let ds := (w.wrapper.tree.run 128 e 0 (fun _ => 8)).1
+    x.id = k ∧ x.other = other ∧ Active l x e ds ∧ (l.copied = false → value x.message = x.id) ∧
+    Contract w (x.handle l) value ds s (HaleHistory.Keyed.step direct s k .deliver)
+
+theorem admits (exec : Follows l w) (diff : w.has ≠ w.insert)
+    (receive : CanHandle l w) : Admits l w := by
+  intro s k other
+  let x : Input := ⟨0x20000,0x23000,0x22000,k,other⟩
+  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) other
+  obtain ⟨_,active,answers⟩ := receive s k other
+  exact ⟨x,e,fun _ => k,rfl,rfl,active,fun _ => rfl,
+    (exec.2 e x active).2.realizes exec.1 diff (fun _ => rfl) answers⟩
 
 theorem realize {a : Sender} {l : Layout} {w : Worker}
     (send : CanSubmit a) (receive : CanHandle l w) (exec : Follows l w)
-    (diff : w.has ≠ w.insert) : Realizable l a w 0x20000 0x20200 0x20400 := by
+    (diff : w.has ≠ w.insert) : Realizable l a w 0x20000 0x22000 0x24000 := by
   intro s k
-  let x : Input := ⟨0x20000,0x20300,0x20200,k⟩
-  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0)
+  let x : Input := ⟨0x20000,0x23000,0x22000,k,fun _ => 0⟩
+  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) (fun _ => 0)
   obtain ⟨same,d,c⟩ := send k
-  obtain ⟨q,active,answers⟩ := receive s k
+  obtain ⟨q,active,answers⟩ := receive s k (fun _ => 0)
   exact ⟨⟨submitEnv a k,e,x,fun _ => k⟩,same,
-    ⟨rfl,rfl,by decide,d,q,c,rfl,active,(exec.2 e x active).2.realizes exec.1 diff rfl answers⟩⟩
+    ⟨rfl,rfl,by decide,d,q,c,(fun _ => rfl),active,(exec.2 e x active).2.realizes exec.1 diff (fun _ => rfl) answers⟩⟩
 
 theorem realizations {a : Sender} {l : Layout} {w : Worker}
     (source : Checked direct) (send : Submits a) (receive : Follows l w)
