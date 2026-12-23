@@ -99,19 +99,9 @@ pub(super) fn check_callees(
     Ok(())
 }
 
-fn optional_nat(v: &Value) -> Result<String, String> {
-    if v.is_null() {
-        return Ok("none".into());
-    }
-    v.as_u64()
-        .map(|n| format!("some {n}"))
-        .ok_or("invalid optional natural".into())
-}
-
-// Only interpolate checked numbers. Equality of the imported type binds
-// the exact decision (including the sentinel) and the ordered arguments,
-// even when the manifest's buffer and route were edited in tandem.
-pub(super) fn comparison(buffer: &Value, transfer: &Value) -> Result<String, String> {
+// The common buffer comparison has already checked the exact read
+// footprint and port count. Use that same imported shape here.
+pub(super) fn comparison(transfer: &Value) -> Result<String, String> {
     use std::fmt::Write;
     if transfer.get("dispatches").is_none() {
         return Ok(String::new());
@@ -120,29 +110,7 @@ pub(super) fn comparison(buffer: &Value, transfer: &Value) -> Result<String, Str
     let complete = transfer["complete"]
         .as_bool()
         .ok_or("missing completeness")?;
-    let widths = rows(buffer, "widths")?
-        .iter()
-        .map(optional_nat)
-        .collect::<Result<Vec<_>, _>>()?;
-    let handle = widths.len();
-    let reads = rows(buffer, "reads")?
-        .iter()
-        .map(|read| {
-            let Some([port, loc]) = read.as_array().map(Vec::as_slice) else {
-                return Err("invalid dispatch read".to_string());
-            };
-            Ok(format!(
-                "({}, {})",
-                port.as_u64().ok_or("invalid dispatch port")?,
-                optional_nat(loc)?
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?
-        .join(", ");
-    let mut lean = format!(
-        "example : shape_{fallback}.widths = [{}] := by decide +kernel\n",
-        widths.join(", ")
-    );
+    let mut lean = String::new();
     for row in rows(transfer, "dispatches")? {
         let owner = index(row, "owner")?;
         let external = index(row, "external")?;
@@ -150,7 +118,7 @@ pub(super) fn comparison(buffer: &Value, transfer: &Value) -> Result<String, Str
         writeln!(
             lean,
             "example : HaleIR.Buffer.Scatter.Dispatched lower full
-    ⟨{owner}, {external}, {fallback}, {handle}, [{reads}], {success}#64⟩
+    ⟨{owner}, {external}, {fallback}, shape_{fallback}.widths.length, shape_{fallback}.reads, {success}#64⟩
     source_{fallback} assign_{fallback} expanded_{fallback} observations_{fallback} {complete} :=
   dispatch_{owner}_{external}_{fallback}"
         )

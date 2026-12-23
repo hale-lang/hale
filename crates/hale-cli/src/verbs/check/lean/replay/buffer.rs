@@ -1,13 +1,13 @@
 //! Fixed arrays use the same typed expressions as scalar proofs. Keep
 //! their read proofs even when the result contract remains open.
 use super::{condition, refinement::word};
-use crate::verbs::device::FITS;
+use crate::verbs::buffer_reports as reports;
 use hale_model::{
     proof::{Buffer, Condition},
     ApplicationModel, EntityRef, FunctionKind,
 };
 use hale_types::proof::Evidence;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Write};
 
 mod device;
@@ -136,9 +136,7 @@ theorem bounds_{id} : HaleIR.Buffer.Safe shape_{id} :=
   HaleIR.Buffer.checked (by decide +kernel)"
         )
         .unwrap();
-        let mut row = json!({"function":id,"theorem":format!("bounds_{id}"),"widths":b.widths,
-            "reads":b.reads, "loads":b.loads.len(), "bounds":"proved", "ownership":"conditional",
-            "requires":["live_layout","permission_and_loan_for_foreign_holder"]});
+        let mut row = reports::shape(id, &b.widths, &b.reads, b.loads.len());
         if let Some(update) = &b.assignment {
             if multiple(b) {
                 row["store"] = scatter::shape(out, id, b, update);
@@ -192,17 +190,12 @@ theorem bytes_{id} : HaleIR.Buffer.LittleEndian.Projected assign_{id} expanded_{
   HaleIR.Buffer.LittleEndian.checked store_{id}"
             )
             .unwrap();
-            row["store"] = json!({
-                "theorem":format!("store_{id}"),"port":port,
-                "index":store.index.eval(&|_| unreachable!("closed index")),
-                "readback_count":store.readback.len(),"bounds":"proved",
-                "written":{"status":"conditional","requires":["round_trip_codec"]},
-                "little_endian":{"theorem":format!("bytes_{id}"),"status":"conditional",
-                    "requires":[FITS]},
-                "preservation":{"status":"conditional","requires":[
-                    "round_trip_codec","layout","private_output","separate_input_allocations"
-                ]}
-            });
+            row["store"] = reports::word(
+                id,
+                port,
+                store.index.eval(&|_| unreachable!("closed index")),
+                store.readback.len(),
+            );
             row["execution"] = source::emit(out, model, id, b, sites, definitions);
         }
         rows.push(row);
@@ -311,32 +304,11 @@ theorem {root} : HaleIR.Buffer.{goal} ({lo}) ({hi}) :=
   HaleIR.Buffer.{proof} (fun ρ => ({name}{actual}).2.2)"
     )
     .unwrap();
-    let mut row = json!({
-        "ordinal":ordinal, "member":member, "function":id, "theorem":root,
-        "source_error":[lo,hi], "source":"proved",
-        "success":{"status":"conditional", "requires":["signed_error_relative_to_right_operand"]},
-        "preservation":{"status":"conditional", "requires":["layout","writes_exclude_input_allocations"]},
-        "single_word_frame":{"status":"conditional","requires":[
-            "layout","index_in_bounds","allocated_word","permission","private_output",
-            "separate_input_allocations","writes_only_output_word"
-        ]},
-        "failure":"no_value_guarantee",
-        "fallback":{"status":"conditional","requires":["layout","writes_exclude_input_allocations"],"error":[lo,hi]}
-    });
-    if src.assignment.is_some() {
-        row["little_endian"] = json!({
-            "theorem":format!("bytes_{id}"),"status":"conditional","requires":[FITS],
-            "observation":"decoded_destination_word","error":[lo,hi],
-            "ownership_requires":["layout","private_output","separate_input_allocations"],
-            "fallback_requires":["layout","writes_exclude_input_allocations"]
-        });
-        row["written"] = json!({
-            "theorem":format!("store_{id}"),"status":"conditional",
-            "requires":["round_trip_codec"],"error":[lo,hi],
-            "fallback":{"status":"conditional","error":[lo,hi],"requires":[
-                "layout","writes_exclude_input_allocations","round_trip_codec"
-            ]}
-        });
-    }
-    Some(row)
+    Some(reports::scalar(
+        u64::from(ordinal),
+        member,
+        id,
+        [lo, hi],
+        src.assignment.is_some(),
+    ))
 }

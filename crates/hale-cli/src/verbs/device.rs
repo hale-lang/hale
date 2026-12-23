@@ -1,8 +1,7 @@
 //! Shared wire contract for a conditional, status-returning device call.
 //! Independent ingestion also compares these values with the imported theorem.
+use super::buffer_reports::FITS;
 use serde_json::{json, Value};
-
-pub(super) const FITS: &str = "each_declared_array_base_plus_8_times_length_le_2_pow_64";
 
 pub(super) struct Dispatch {
     pub owner: usize,

@@ -155,12 +155,59 @@ fn strided_reads_follow_the_actual_index_and_callee_arguments() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Change only the reporting layer. Keeping every copy of a false
+// interval in sync must still fail the imported theorem comparison.
+fn audit_scalar_interval(dir: &Path, m: &serde_json::Value) {
+    if lake().is_none() {
+        return;
+    }
+    let path = dir.join("pkg/MANIFEST.json");
+    let bytes = fs::read(&path).unwrap();
+    let audit = |out: &str| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("original");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut altered = m.clone();
+    let row = &mut altered["external_transfers"][0];
+    for pointer in [
+        "/source_error",
+        "/fallback/error",
+        "/little_endian/error",
+        "/written/error",
+        "/written/fallback/error",
+    ] {
+        if let Some(pair) = row.pointer_mut(pointer) {
+            *pair = serde_json::json!([0, 0]);
+        }
+    }
+    fs::write(&path, serde_json::to_vec(&altered).unwrap()).unwrap();
+    let (code, out, err) = audit("false-interval");
+    assert!(
+        code != 0 && err.contains("confirm component coverage"),
+        "{out} {err}"
+    );
+    assert!(!dir.join("false-interval/coverage.json").exists());
+    fs::write(path, bytes).unwrap();
+}
+
 #[test]
 fn array_comparison_composes_external_error_and_write_contracts() {
     let dir = scratch("external-buffer");
     let src = fs::read_to_string(repo().join("tests/lean/verification/weights.hl")).unwrap();
     let m = package(&dir, &src, true);
     check(&dir);
+    audit_scalar_interval(&dir, &m);
     assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
     let rows = m["buffers"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
@@ -416,6 +463,7 @@ fn a_sparse_sensor_drift_uses_the_same_transfer_rule() {
         serde_json::json!([[0, 2], [0, 0]])
     );
     check(&dir);
+    audit_scalar_interval(&dir, &m);
     let shifted = src.replace("retained(samples);", "retained(samples) + 1;");
     let relaxed = shifted.replace("< 232", "< 233");
     let m = package(&dir, &relaxed, true);
@@ -690,6 +738,63 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
 }
 
 #[test]
+fn conflicting_component_references_leave_only_that_slot_open() {
+    use serde_json::json;
+    let dir = scratch("conflicting-observations");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/rounded_layer.hl")).unwrap();
+    let with_reference = |name: &str| {
+        src.replace(
+            "return (lo - output[1])",
+            &format!("return 0 * ({name} - output[1]) + (lo - output[1])"),
+        )
+    };
+    let repeated = package(&dir, &with_reference("lo"), true);
+    let complete = &repeated["external_transfers"][0];
+    assert_eq!(complete["complete"], true);
+    assert_eq!(
+        complete["components"],
+        json!([
+            {"slot":0,"index":1,"error":[-2032,2048]},
+            {"slot":1,"index":3,"error":[-4064,4096]},
+        ])
+    );
+    let pkg = dir.join("pkg");
+    let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let observations = proof
+        .lines()
+        .find(|l| l.starts_with("def observations_0 "))
+        .unwrap();
+
+    // Both pointwise errors for the first slot have arithmetic proofs,
+    // but the new first occurrence compares the assigned word to itself.
+    let m = package(&dir, &with_reference("a"), true);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    assert_eq!(m["buffers"][0]["execution"]["status"], "proved");
+    let partial = &m["external_transfers"][0];
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["unresolved_slots"], json!([0]));
+    assert_eq!(partial["components"], json!([complete["components"][1]]));
+    assert!(partial["trajectory"]["theorem"].is_string());
+    check(&dir);
+    if let Some(lake) = lake() {
+        // The store values are unchanged. Replay the original references
+        // against the new return expression, independently of all bounds.
+        let stale = observations.replacen("observations_0", "stale", 1);
+        fs::write(pkg.join("Conflict.lean"), format!(
+            "import Proofs\n{stale}\nexample : ∀ r ∈ stale, r.Declared :=\n  List.forall_mem_cons.mpr ⟨⟨rfl, rfl⟩, List.forall_mem_cons.mpr ⟨⟨rfl, rfl⟩, List.forall_mem_nil _⟩⟩\n"
+        )).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "Conflict.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && error.contains("rfl"), "{error}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn only_explicit_component_differences_receive_external_contracts() {
     use serde_json::json;
     let dir = scratch("strided-output");
@@ -737,6 +842,14 @@ fn only_explicit_component_differences_receive_external_contracts() {
         let coverage: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("good/coverage.json")).unwrap()).unwrap();
         assert_eq!(coverage["package"]["external_transfers"][0], *t);
+        let mut port = m.clone();
+        port["buffers"][0]["store"]["port"] = json!(1);
+        let mut shape = m.clone();
+        shape["buffers"][0]["widths"][0] = json!(7);
+        let mut reads = m.clone();
+        reads["buffers"][0]["reads"] = json!([[0, 0]]);
+        let mut counts = m.clone();
+        counts["buffers"][0]["store"]["words"][0]["readback_count"] = json!(99);
         let mut full = m.clone();
         let claimed = &mut full["external_transfers"][0];
         claimed["components"] = json!([
@@ -754,6 +867,10 @@ fn only_explicit_component_differences_receive_external_contracts() {
         moved["external_transfers"][0]["components"][0] = json!({"slot":0,"index":1,"error":[0,3]});
         moved["external_transfers"][0]["unresolved_slots"] = json!([1, 2]);
         for (name, draft) in [
+            ("port", port),
+            ("width", shape),
+            ("reads", reads),
+            ("counts", counts),
             ("full", full),
             ("tight", tight),
             ("offset", offset),
@@ -765,6 +882,34 @@ fn only_explicit_component_differences_receive_external_contracts() {
             assert!(
                 err.contains("confirm component coverage"),
                 "{name} {out} {err}"
+            );
+            assert!(!dir.join(name).join("coverage.json").exists());
+        }
+        for (name, pointer, forged) in [
+            (
+                "status",
+                "/external_transfers/0/trajectory/status",
+                json!("proved"),
+            ),
+            (
+                "frame",
+                "/external_transfers/0/output_frame/requires",
+                json!([]),
+            ),
+            (
+                "layout",
+                "/buffers/0/store/preservation/requires",
+                json!([]),
+            ),
+            ("borrow", "/buffers/0/ownership", json!("proved")),
+        ] {
+            let mut changed = m.clone();
+            *changed.pointer_mut(pointer).unwrap() = forged;
+            fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+            let (code, out, err) = audit(name);
+            assert!(
+                code != 0 && err.contains("invalid buffer contract"),
+                "{out} {err}"
             );
             assert!(!dir.join(name).join("coverage.json").exists());
         }
@@ -841,5 +986,50 @@ fn only_explicit_component_differences_receive_external_contracts() {
         json!(["repeated_array_store"])
     );
     assert!(open.get("buffers").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_equal_shape_does_not_relabel_a_transfer() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("transfer-siblings");
+    let src=fs::read_to_string(repo().join("tests/lean/verification/drift.hl")).unwrap()
+        .replace("group channels = { drift };",
+            "fn twin(samples: [Int; 3]) -> Int { return full(samples) - retained(samples); }\ngroup channels = { drift, twin };");
+    let mut m = package(&dir, &src, true);
+    let audit = |out: &str| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = audit("valid");
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(m["external_transfers"].as_array().unwrap().len(), 2);
+    assert_ne!(
+        m["external_transfers"][0]["function"],
+        m["external_transfers"][1]["function"]
+    );
+    m["external_transfers"][0]["function"] = m["external_transfers"][1]["function"].clone();
+    fs::write(
+        dir.join("pkg/MANIFEST.json"),
+        serde_json::to_vec(&m).unwrap(),
+    )
+    .unwrap();
+    let (code, out, err) = audit("changed");
+    assert!(
+        code != 0 && err.contains("transfer function mismatch"),
+        "{out} {err}"
+    );
+    assert!(!dir.join("changed/coverage.json").exists());
     fs::remove_dir_all(dir).unwrap();
 }

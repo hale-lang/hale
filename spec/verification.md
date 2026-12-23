@@ -2547,10 +2547,17 @@ These little-endian observations all require the extent premise
 stated above. The manifest lists the additional ownership and
 fallback premises separately in the transfer's `little_endian` row.
 
-For multiple stores the compiler separately checks differences between
-pre-state expressions and post-state words in the return expression. Each
-explicit comparison needs a signed error proof for that same reference
-and assigned value. No component interval follows from an aggregate
+For multiple stores the compiler checks each explicit difference between
+a pre-state expression and a post-state word in the return expression.
+A component report names one reference per written slot.
+`HaleIR.Buffer.Scatter.Transfer.declared` checks that the projected return
+expression contains a comparison for every reported slot and that all
+its comparisons use structurally identical pre-state references. This
+includes comparisons inside guards and zero-weight terms, even if their
+own bounds could not be proved. Conflicting references leave just that
+slot unresolved. Other components and scalar claims remain independent.
+Each reported comparison also needs a signed error proof for that same
+reference and assigned value. No component interval follows from an aggregate
 bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
 component intervals against decoded words of the same final heap.
 Its `device` rule substitutes one external call, with one optional
@@ -2599,11 +2606,19 @@ checks that the observations and missing slots partition the listed
 writes. Before reporting coverage, ingestion imports the built package
 and checks the type of the transfer and any attached trajectory against
 the actual observation list and completeness bit. Kernel reduction
-checks the full ordered list of destination indices and every reported
-slot and signed interval endpoint. Changing both manifest tables cannot
-substitute a different destination. A failed comparison stops ingestion
-before it publishes coverage. The binding of an external device to its post-call heap
-and the source extraction still need separate evidence.
+compares the argument widths, input slots, load count, destination port,
+ordered indices, readback counts and each signed interval endpoint.
+Changing both manifest tables cannot substitute a different destination.
+
+For scalar transfers, the reader recovers the operands from the proved
+computation or the assignment’s expanded return value. It checks the
+interval against the transfer theorem and compares direct declaration
+identities so equal buffer shapes cannot stand in for one another.
+The report and reader share the same conditional requirements for the
+codec, layout, ownership, external calls and fallback. Dropping a frame
+premise or changing a conditional status stops coverage generation.
+The binding of an external device to its post-call heap and source
+extraction still need separate evidence.
 
 **Status-returning device calls and local recovery**
 

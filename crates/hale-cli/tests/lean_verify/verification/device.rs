@@ -154,6 +154,18 @@ fn an_unrelated_nonzero_protocol_preserves_separate_evidence() {
         );
         assert_eq!(code, 0, "{out} {err}");
     }
+    // The protocol and second output remain usable when the return
+    // expression no longer identifies a unique first reference.
+    let conflict = emit(&src.replace(
+        "return (x - dst[0])",
+        "return 0 * ((data & 252) - dst[0]) + (x - dst[0])",
+    ));
+    let partial = &conflict["external_transfers"][0];
+    assert_eq!(conflict["term_proofs"], m["term_proofs"]);
+    assert_eq!(partial["dispatches"], t["dispatches"]);
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["unresolved_slots"], json!([0]));
+    assert_eq!(partial["components"], json!([t["components"][1]]));
     for bad in [
         src.replace("!= 7", "== 7"),
         src.replace("return reply;", "return reply + 1;"),

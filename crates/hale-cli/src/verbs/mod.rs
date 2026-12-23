@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 pub(crate) mod bench;
+mod buffer_reports;
 pub(crate) mod build;
 pub(crate) mod check;
 mod device;
