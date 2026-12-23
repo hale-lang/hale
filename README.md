@@ -24,7 +24,9 @@
 
 Hale is a general-purpose programming language for everything from small scripts to distributed systems. It compiles to native code and WebAssembly.
 
-Each piece of state has one owner. Components communicate through typed messages. That gives the compiler enough structure to check your architecture the way it checks your types.
+*“The gateway can retry a request. The worker should reply exactly once.”*
+
+That’s how you might describe a service to another engineer. It’s also how you write it in Hale. The gateway and worker each own their state. Requests and replies are typed messages. And **“exactly once” is a claim the compiler can check.**
 
 **Lean is entirely optional.** You can build, run, test and verify your programs with Hale alone. For a tour starting with a chat room, see [Hale as a general-purpose language](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md).
 
@@ -60,7 +62,7 @@ locus Worker {
 }
 ```
 
-Copy [the full program](./tests/lean/verification/retry.hl) to `worker.hl` and replace its `claims` block with these three rules.
+The application declares what must hold across both message routes and the worker’s session.
 
 ```hale
 claims {
@@ -69,6 +71,56 @@ claims {
     once: require exactly_once(topic Requests, topic Replies, id, session);
 }
 ```
+
+<details>
+<summary>Full runnable example · Save as <code>worker.hl</code></summary>
+
+```hale
+type Message { id: Int = 0; }
+
+topic Requests { payload: Message; subject: "requests"; keyed_by id; on_unmatched: fail; }
+topic Replies { payload: Message; subject: "replies"; keyed_by id; on_unmatched: fail; }
+
+locus Gateway {
+    bus { publish Requests; }
+    fn retry() { Requests <- Message { id: 7 } or raise; }
+}
+
+locus Worker {
+    params { sent: Bool = false; }
+    bus { subscribe Requests as handle where key == 7; publish Replies; }
+    fn handle(msg: Message) {
+        if self.sent { return; }
+        Replies <- Message { id: 7 } or raise;
+        self.sent = true;
+    }
+}
+
+locus Receiver {
+    bus { subscribe Replies as complete where key == 7; }
+    fn complete(msg: Message) { println(msg.id); }
+}
+
+main locus Demo {
+    params {
+        receiver: Receiver = Receiver { };
+        worker: Worker = Worker { };
+        gateway: Gateway = Gateway { };
+    }
+    run() { self.gateway.retry(); self.gateway.retry(); }
+    claims {
+        routed: require no_silent_loss(topic Requests);
+        replies: require no_silent_loss(topic Replies);
+        once: require exactly_once(topic Requests, topic Replies, id, session);
+    }
+}
+
+fn main() { Demo { }; }
+```
+
+This is [the retry test](./tests/lean/verification/retry.hl) with two additional routing claims.
+
+</details>
 
 ```sh
 hale run worker.hl       # prints 7 once
