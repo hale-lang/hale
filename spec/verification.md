@@ -2433,6 +2433,14 @@ even when they use different request types. It gives equivalence of
 their sets of outcomes in this fragment. A shared claim alone supplies
 no such equality. Both roots remain separate from linked evidence.
 
+The Wasm command adapter keeps the invocation ledger in source order
+and uses that same execution as input to `c_N_outcome`, when available.
+The optional word in the signed print or assertion stop then agrees
+with `specifiedResult`. The manifest identifies this model dependency
+in `reference_outcome`. A null entry means the command only has the
+original source observation. This transport adds no all-input theorem
+about a compiled entry.
+
 For a structural claim returning a word, `c_N_print_I_as_R` applies
 `HaleIR.PrintsWord.transfer` to each member request `I` and the
 specification request `R`. The adapter supplies one decoder per

@@ -57,6 +57,9 @@ fn accepts(dir: &Path, member: bool) {
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("HaleIR.Structural.Command.Executes"));
     assert!(proof.contains("c_0_command"));
+    assert_eq!(a["command"]["reference_outcome"], "c_0_outcome");
+    assert!(proof.contains("c_0_outcome"));
+    assert!(proof.contains("specifiedResult"));
 }
 
 fn rejects(dir: &Path) {
@@ -121,6 +124,9 @@ fn checked_outcome(dir: &Path, checks: usize) {
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("Accounts artifactBytes checks (decode 64)"));
     assert!(proof.contains("c_0_command"));
+    assert_eq!(a["command"]["reference_outcome"], "c_0_outcome");
+    assert!(proof.contains("c_0_outcome"));
+    assert!(proof.contains("specifiedResult"));
     assert!(proof.contains("r.status = 1"));
     assert!(proof.contains(".signed v.toNat,[],0,0"));
 }
