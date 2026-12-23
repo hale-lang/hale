@@ -324,6 +324,10 @@ structure Model where
   groupDefs : List GroupDef := []
   publishersAt : List EndpointRow := []
   subscribersAt : List EndpointRow := []
+  /-- Route membership of literal endpoints on a declared wire.
+  Excluded from named endpoint, count and coverage claims. -/
+  literalPublishers : List EndpointRow := []
+  literalSubscribers : List EndpointRow := []
   registrations : List Registration := []
   routes : List Route := []
   /-- The loci declared `@sealed`. -/
@@ -418,7 +422,7 @@ or subscribes, and every topic a function of the group publishes
 def routesOf (m : Model) (g : Group) : List Topic :=
   let loci := m.groupLoci g
   let fns := m.groupFns g
-  let atLoci := (m.publishersAt ++ m.subscribersAt).filter (fun r => loci.contains r.locus)
+  let atLoci := (m.publishersAt ++ m.subscribersAt ++ m.literalPublishers ++ m.literalSubscribers).filter (fun r => loci.contains r.locus)
   let byFn := m.fnPublishes.filter (fun r => fns.contains r.fn)
   (atLoci.map (·.topic) ++ byFn.map (·.topic)).eraseDups
 

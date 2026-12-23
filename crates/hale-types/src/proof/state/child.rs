@@ -34,6 +34,11 @@ impl<'a> Child<'a> {
         })
     }
 
+    /// The locus this child is an instance of.
+    pub fn locus(&self) -> &str {
+        &self.decl.name.name
+    }
+
     pub fn initial(
         &self,
         sites: &Sites<'_>,

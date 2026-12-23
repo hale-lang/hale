@@ -278,6 +278,13 @@ A successful audit establishes the absence of known holes, admissions, extra axi
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
 
+Large dependency graphs can have hundreds of edges in one reachability
+proof. For slices over 256 edges, Hale asks Lean to check membership
+and closure in blocks of at most 64 edges, then prove that the blocks
+cover the original lists. The execution budget still applies to the
+whole claim. Check `derivation.runs_skipped` in `graph/MANIFEST.json`
+for any execution reading left open.
+
 Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
 `open_ordinals` lists claims with no model theorem. `model_only_ordinals`
 lists theorems without a target binding. Multiple bindings for one claim
@@ -372,6 +379,37 @@ Removing that obstacle can expose others. Only translated claims enter
 Use `hale verify` with `--check-lean` for a kernel check of the emitted
 proofs.
 
+### Verifying a closed, unfolded tower
+
+For a large single-theorem audit, run these commands where the pinned
+HaleCore Lean toolchain is installed. Use the original root and the
+directory containing `main.hl` and `declarations.jsonl`.
+
+```sh
+hale ingest-lean --verify-architecture app My.theorem -o certificate
+hale ingest-lean --check-architecture certificate app My.theorem
+python3 scripts/check-lean-tower.py app My.theorem certificate
+```
+
+The first command checks the exact canonical source one top-level
+item at a time and writes a source-only Lean package. Its data
+includes all statement and proof calls, even across theory boundaries
+and within cycles. The second rebuilds the inputs, compares their
+digests and checks the proofs in a fresh directory. Neither command
+runs sources from the supplied package. The Python 3.10+ command
+independently reconstructs both the Hale text and the packed graph.
+It checks correspondence only. Use the Lean check as well.
+
+`MANIFEST.json` records every claim, its execution theorem when
+applicable, and the derivation. An effect anywhere in this reachable
+graph would violate a headline prohibition. The verifier therefore
+refuses flagged graphs. It also refuses folded graphs with changed
+topology, missing rows, unreachable extras and hand-edited source.
+General Hale applications and negative audit findings still use
+`hale verify`. These proofs cover architecture relative to the supplied
+dump. They cannot establish a mathematical theorem or authenticate
+that dump.
+
 ## Understanding an open proof
 
 ```sh
@@ -440,6 +478,14 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
+
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
@@ -464,9 +510,11 @@ even outside these scene assumptions.
 
 The `radiance` claim compares a running-total implementation with a
 separate reference. The `exposure` claim bounds the contribution of one
-ray. The command prints a small P2 gray map, visiting all four subpixels
-of each pixel once. It scales the maximum by four to represent means
-without rounding. This preview is deterministic.
+ray. The command prints a small P2 gray map, using the four subpixels
+of each pixel as possible origins. Each ray consumes a fresh draw from
+`std::rand::next_int(4)` with replacement. The same subpixel may be
+chosen several times. Scaling the P2 maximum by four preserves the
+exact pixel sums without rounding.
 
 For sampling, choose a finite list of ray origins per pixel and hold the
 scene fixed. The target is its mean reference intensity. The generated
@@ -476,13 +524,149 @@ exact combination of signed chunk sums, the expected estimate equals
 the target. Its mean squared error is the population variance divided
 by the number of rays. Expected absolute error converges to zero.
 
+When you run `hale ingest-lean --package`, Hale checks each sampling
+row against the compiled proof before reporting coverage. The proof
+name includes a digest of the complete row, including scene geometry,
+numerical bounds and assumptions. Hale also checks how the generated
+theorems depend on each other. This catches drift in a trusted generated
+package. The compiler remains responsible for describing the theorem
+accurately. For an older package without these labels, regenerate it
+from the original program with `hale verify main.hl --lean pkg --lean-derive`
+before auditing it.
+
+Here the compiler can discharge the signed-sum condition from
+`exposure`. Look for `c_0_sampling_0_capacity` in the package. It
+connects the intensity expression to the member selected by the
+refinement and uses the independently checked range 16 through 224.
+A zero-seeded chunk may contain up to 41,175,768,021,673,106 rays,
+which covers each four-ray exposure.
+
+Look for `c_0_sampling_0_output` to see how this applies to `main`.
+For every tape of valid random answers the model prints three header
+lines followed by the 64 reference totals in row order. The output
+proof covers the actual nested loops and the position of each
+`println`. It requires no assumption about randomness for this
+pointwise statement.
+
+Inspect `sweep_0_0_source` to see the ordered range loops and the
+arguments passed to the update. The theorem `c_0_sampling_0_command`
+checks that these lexical bindings produce exactly the projected
+sequence of draws and writes. It covers every valid answer tape and
+rejects a missing, extra or out-of-range answer at any pixel.
+
+The trace in `c_0_sampling_0_trace` records 323 calls on a successful
+run. The command writes the three header lines, then draws four times
+and writes one line at each of the 64 pixels. If the first pixel write
+fails, the completed prefix contains three lines and four answers.
+The result records the attempted line, the error and the host state
+after that call. If a draw fails, its requested bound remains visible
+and there is no answer for that call.
+
+This rule requires a valid tape for successful draws, line writes
+that commit atomically and a host that stops on the first error.
+A refusal can change host state. Partial byte writes and the concrete
+error behavior of the runtime require separate evidence.
+
+The proof in `c_0_sampling_0_frames` reads the signed totals directly
+from the lines in the trace. Each new frame starts with the host state
+left by the preceding one. If any frame stops early, no pixel gets a
+reading, even a pixel written before the error. A malformed total at
+one pixel also invalidates the whole frame. A complete history
+yields the exact rational average of the signed totals divided by four.
+
+For repeated images hold the scene fixed. Suppose each pixel receives
+independent uniform draws across all frames. Combine the printed totals
+in a wider type and normalize by four times the frame count. The
+expected sum of squared errors over the whole frame equals the sum of
+pixel variances divided by that same count of rays per pixel. The
+expected sum of absolute errors tends to zero. The proof makes no
+claim that a particular random generator satisfies this law.
+
+For this scene the compiler also evaluates all 64 coordinates and
+all four possible ray origins. The kernel checks the sum of squared
+error expectations in `c_0_sampling_0_error`. The variances add up
+to 67,296. With four draws per pixel, one frame has expected total
+squared error 16,824 in squared intensity units. Averaging F frames
+under the same draw assumptions divides this value by F.
+For the decoded lines, `c_0_sampling_0_recorded` proves the same
+error formula and convergence in expectation. Its `observed` field
+compares the decoded value at every pixel directly with the camera
+average for that seed. A zero-width image cannot satisfy the camera
+relation. Every seed must produce all F frames. Discarding failed
+runs can bias the result.
+
+The compiler checks the projected geometry in `c_0_sampling_0_visibility`.
+All the coordinate calculations and squared distances for these rays
+fit in signed words. Of the 256 possible rays, 49 see the nearer sphere,
+61 see the other sphere and 146 miss both. The counts include 20 rays
+that hit both spheres and 16 tangent to at least one sphere. A tangent
+to a hidden sphere still counts. These are counts over all possible
+origins, independent of the random answers in any one run.
+
+Look for `c_0_sampling_0_depth` to interpret the same priorities along
+a ray. The camera starts at depth zero. Give the two spheres center
+depths 6 and 17. The checked bound on the squared radius minus the
+squared distance in the image plane is 25, so every point in either
+sphere is at most 5 depth units from that sphere's center. The slabs
+[1, 11] and [12, 22] are disjoint. The theorem covers any placement
+with this separation. If a ray sees a sphere, it intersects that solid
+in front of every other solid it intersects. Otherwise the ray misses
+them all. The model includes tangencies and uses rational depths for
+this discrete orthographic scene.
+
+The compiler also reconstructs the scene from the margins.
+Inspect `camera_0_0` and
+`c_0_sampling_0_scene`. The camera visits rows before columns, so
+its centers are written as [8, 5] and [7, 10] in row-column order.
+The inferred subpixel grid is 2 by 2, the squared radii are 16 and
+25 and the background is 16. The proof checks even those parts of
+the second sphere that the first sphere hides. The image target now
+has a definition using the camera alone. Its expected intensity and
+error come from uniform draws over the four subpixels at each pixel.
+
+This camera is one possible explanation of a finite set of samples.
+Another observation grid or a continuous scene needs its own proof.
+If a layer becomes elliptical, the spherical fit may fail while the
+image proof over ordered signed scores continues to hold.
+
+To connect a finite source of random inputs, inspect
+`c_0_sampling_0_marginal`. Give every possible seed the same weight.
+At one pixel there are 256 ordered sequences of four subpixels. If
+every sequence occurs equally often over the seeds, that pixel has
+the required distribution for one frame. Check this at each pixel.
+Different pixels may even share an entire tape. Within a pixel, using
+one draw four times gives the wrong distribution, even when each
+individual draw is uniform.
+
+For F frames the same check concerns sequences of length 4F. A fixed
+finite set of seeds cannot realize every such sequence for arbitrary
+F. The limit theorem quantifies over a family of populations. The
+concrete random source and its failure modes remain external proof
+obligations. The generated host theorem also accepts approximate
+readings whose error varies with hidden seed state. A missing reading
+fails its premise even at a pixel whose expected value is zero.
+
+For an approximate intersection test use the squared radius minus
+the squared distance as the score. Exact scores work everywhere. An
+approximate score must differ by strictly less than the absolute
+exact score, so a tangent must use an exact zero. This suffices to
+preserve which sphere is visible. A bound of η on selected intensity
+error and δ on the final normalized output error gives a per-pixel
+tolerance of η + δ. This relation requires successful observations at
+every step. When the combined tolerance tends to zero over successive
+frames, the expected total absolute error again tends to zero. A
+fixed display tolerance only provides a bound.
+
 An implementation may rearrange rays into chunks when it accounts for
 every copy and each final chunk sum fits. To bind another implementation,
 prove `HaleIR.Sampling.Close` for its pixel observations. The theorem
 transfers this numerical tolerance to the reference and bounds the
 resulting mean squared error. Missing pixels fail the relation. A
 shrinking tolerance retains convergence. The compiler leaves the
-sampler, display path and target arithmetic for separate verification.
+generator, host I/O and target arithmetic for separate verification.
+The same proof also accepts a bounded display error across the image.
+With 64 pixels and absolute tolerance d, the expected sum of squared
+errors is at most twice the exact value plus 128 × d².
 
 ### Recursive data
 
@@ -614,18 +798,31 @@ the physical call under a live arena premise. An optimized helper can
 be inlined into the checked instructions. If a direct call remains on
 Wasm, Lean follows its arguments into a fresh set of locals and puts
 the returned word back on the caller's stack. The step count includes
-the callee. Both bodies have to decode in full. For scratch regions
+the callee. Both bodies have to decode in full. A private word
+calculation can also branch. Lean checks both paths, including any
+caller that resumes after a return. The resulting value proof supplies
+no fixed instruction count or constant-time guarantee. For scratch regions
 Lean also checks that the handle passed to the release routine is the
 one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -932,6 +1129,54 @@ derives the same result given a live mapping of those bytes and a
 bound on writes by the arena routines. Construction, the allocator
 implementation and the callers remain outside this check.
 
+A locus can hold a child locus, and a claim over the parent can speak
+of the child's fields: `preserves(all gauges, probe.peak >=
+old(probe.peak))`. The linked check places the child's word behind the
+parent's pointer to the child, at the offset the child's own layout
+gives it, and follows the parent's methods with the child's inlined in
+them. The child's method can also be called on its own, so it is a
+case of the parent's claim as well: `commit_lL_mM` for it is
+`HaleTrace.RealizesUnder`, which says what a run of the child's linked
+method does to the parent's state words when the child is the one the
+parent points to. Its entry has an `under` object with the child's
+locus and the parent's pointer. A parent's method that calls the
+child's as a separate routine is refused for now.
+
+An `@idempotent` method of a repository has one more linked theorem,
+and it needs no claim. The model gives such a method a step,
+`method_N`: the state after it and its reply, from the state before it
+and the request. `handles_N` says the linked method does that step on
+every run: it leaves its state words as `method_N` gives them and
+delivers the reply `method_N` gives. Where the model proved the step
+idempotent, `repeats_N` says the linked method repeats: run again at
+once on the same receiver with the same request, it leaves the state
+as the first run left it. `repeats_N` is not a second proof of
+idempotence on the instructions. The linked method does the step, and
+the step repeats.
+
+The same holds one level up. The model composes a step for a caller
+that adapts a request, makes one call to such a method and adapts the
+reply, and the linked check holds the caller to it. In
+`tests/lean/verification/settings.hl`, `Register::install` is the
+method, `Panel::commit` a seam into it, and `Panel::apply` the API
+handler over the seam: it takes a `Change` record and replies a
+`Receipt`. All three have `handles_N` and `repeats_N`. The handler's
+linked body reads the request record through the pointer it arrives
+as, changes the child's state behind its own pointer to the child, and
+returns a record it has just made, and its theorem is about the
+composed step: that request, that state, that reply.
+`tests/lean/verification/desk.hl` has a caller of another shape, which
+keeps a field of its own beside the child, takes a request of two
+words and replies a word it computes from the callee's.
+
+`artifact.methods` in the manifest has a row for each method with a
+step. `"status": "linked"` names the theorems. `"status": "open"`
+gives a reason, and means the linked check says nothing of that
+method: it keeps what the model proved, and the rest of the package is
+checked as usual. Open today are a method that can fail and a method
+of its own that replies a record. `tests/lean/verification/store.hl`
+has five methods that are linked and three that are open.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -965,8 +1210,10 @@ For Wasm, use `--target wasm32` on both commands and pass
 treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
 to be zero or one. `c_0_serves` relates the publications of a returning
 wrapper to the model worker under the live receiver and ledger
-premises. A failed dispatch that ends in panic is a separate path.
-Nothing here guarantees that a remote observer received a reply.
+premises. For a dispatch failure ending in panic, `c_0_abort` proves
+that the worker tried to publish once and left the marker unset.
+A reply can still have reached an observer unless the dispatch contract
+rules that out. This terminal result supplies no successor worker.
 
 In `retry.hl` the Wasm package also checks the method that submits
 the request. Look for `keyed-sender` in the manifest. It proves one
@@ -1345,7 +1592,7 @@ For example, a function in both groups violates the law even with
 `via { bus }` and no messages. The check starts at each function left
 after phase selection and masking. It tests that function before
 following any outgoing edge. Regenerate older packages with
-`hale verify --lean` to get this schema 14 statement. A package emitted with
+`hale verify --lean` to get this statement introduced in schema 14. A package emitted with
 `--lean-derive` states each such claim's reading over its own executions
 (`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
 with a check the kernel decides. What the theorem does not say is said
@@ -1400,6 +1647,20 @@ the declared pattern. It also checks every incoming path to a method of
 the locus, including calls through helpers. The same check on
 `tests/lean/pilot/annotations.hl` follows the archive's input back to
 the earlier planning message. A supervision failure starts a new chain.
+
+The `indirect` claim rules out calls from the sensor to the watch.
+Remove `via { calls }` and Hale reports a path through the bus.
+It matches the wire `buoy.north` against the subscription, even
+though the publisher wrote `Tide`. The declaration controls which
+grant can cover that edge. A literal publication on the same wire
+would still reach the watch and would need a named topic to be granted.
+
+Regenerate older packages to use schema 15. In `Derivation.lean`,
+`c_1_visible` covers running frames and queued
+senders. It still applies after the sender finishes. The effect
+exclusion `public_data` gets the same treatment in `c_2_visible`.
+The two `_runs` roots use those proofs. Neither promises that the
+watch will run.
 
 The gauge also asks for `no_silent_loss`. The manifest distinguishes
 two results. The source sites exclude swallowing, shedding and

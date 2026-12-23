@@ -1,6 +1,11 @@
 //! Translate compiled declarations or audit a theorem's dependency cone. Keep
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
+// Closed, unfolded architecture verification.
+mod frontend;
+mod packed;
+mod verify_tower;
+
 mod audit;
 mod kernel;
 mod lower;
@@ -8,7 +13,7 @@ mod package;
 mod roundtrip;
 mod tower;
 mod translate;
-use super::check::lean::lake;
+use super::{check::lean::lake, lean_evidence::sha};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -21,6 +26,8 @@ use std::{
 pub(crate) const USAGE: &str =
     "hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
+hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR
+hale ingest-lean --check-architecture PROOF_DIR APP ROOT
 hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
 hale ingest-lean --kernel [--prove] --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
@@ -34,6 +41,8 @@ hale ingest-lean --plan-structural EXPRESSIONS.jsonl [...] -o NEW_FILE
   --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
   --check-translation regenerates the selection and compares all six files.
+  --verify-architecture checks the complete canonical closed single-root audit.
+  --check-architecture regenerates the proof inputs and checks them with Lean.
   --package builds a trusted emitted Lake package and follows every manifest theorem.
   --artifact also checks the linked file digest against that package.
   --fold-imports groups foreign declarations by top-level module and unions all edges and effects.
@@ -170,13 +179,6 @@ fn flags(name: &str, d: Option<&Decl>) -> Vec<&'static str> {
         tags.push("hole");
     }
     tags
-}
-
-fn sha(data: &[u8]) -> String {
-    openssl::sha::sha256(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn declarations(input: &str) -> Result<BTreeMap<String, Decl>, String> {
@@ -353,6 +355,15 @@ fn ingest(args: &[String]) -> Result<(), String> {
         Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")
     ) {
         return translate::run(args);
+    }
+    match args {
+        [flag, app, root, out, dir] if flag == "--verify-architecture" && out == "-o" => {
+            return verify_tower::run(app, root, dir, false)
+        }
+        [flag, dir, app, root] if flag == "--check-architecture" => {
+            return verify_tower::run(app, root, dir, true)
+        }
+        _ => (),
     }
     let fold = args.first().is_some_and(|s| s == "--fold-imports");
     let args = &args[usize::from(fold)..];

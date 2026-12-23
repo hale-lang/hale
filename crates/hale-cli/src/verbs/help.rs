@@ -17,6 +17,8 @@ pub(crate) fn usage() {
     eprintln!("    hale verify <file.hl | dir>   check + FAIL on any advisory (discipline gate)");
     eprintln!("    hale ingest-lean [--fold-imports] <dump.jsonl | --module NAME> THEOREM -o DIR");
     eprintln!("    hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o DIR");
+    eprintln!("    hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR");
+    eprintln!("    hale ingest-lean --check-architecture PROOF_DIR APP ROOT");
     eprintln!("    hale ingest-lean --translate --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-translation DIR --module NAME ROOT [ROOT ...]");
     eprintln!("    hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE");
