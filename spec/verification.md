@@ -5049,6 +5049,8 @@ and history name against the projected method and its identifier.
 Lean checks the child link and ordered offsets against the imported
 layout and the reader against the imported service tree. This includes
 scalar methods and direct receivers without a matching interval.
+A service execution needs its own frame transfer and the corresponding
+session theorem, even if a sibling already uses that theorem as a root.
 
 The optional `outcome` continues through both calls and the gap. It
 checks the request and owner link at entry, executes the linked method

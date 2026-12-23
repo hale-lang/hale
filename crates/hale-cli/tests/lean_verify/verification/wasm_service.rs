@@ -491,6 +491,28 @@ fn check_caller_layout(dir: &Path) {
     assert!(err.contains("Wasm caller layouts do not match"), "{err}");
     assert!(!dir.join("swapped-caller/coverage.json").exists());
 
+    // The direct leaf has no frame. Reusing the adapter's session
+    // changes only one field and adds no theorem to the root set.
+    let mut edited = manifest(dir);
+    let entries = edited["artifact"]["entries"].as_array_mut().unwrap();
+    let adapter = entries
+        .iter()
+        .find(|entry| entry["profile"] == "wasm-service")
+        .unwrap();
+    let session = adapter["execution"].as_str().unwrap().to_owned();
+    let leaf = entries
+        .iter_mut()
+        .find(|entry| entry["profile"] == "wasm-direct")
+        .unwrap();
+    assert!(leaf.get("frame_transfer").is_none() && leaf.get("execution").is_none());
+    leaf["execution"] = serde_json::json!(session);
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("borrowed-session");
+    fs::write(&path, &original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("missing Wasm frame transfer"), "{err}");
+    assert!(!dir.join("borrowed-session/coverage.json").exists());
+
     // Keep the owner, the source field order and the proof fixed.
     // The two equal-width words have different meanings.
     let mut edited = manifest(dir);

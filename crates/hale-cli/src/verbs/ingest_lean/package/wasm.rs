@@ -41,7 +41,8 @@ pub(super) fn dependencies(
             transfer().ok_or_else(|| format!("missing source retry for Wasm method {id}"))?;
         let root = theorem(entry, "execution")?;
         let source = theorem(retry, "theorem")?;
-        if root != format!("service_{id}_session")
+        if !method
+            || root != format!("service_{id}_session")
             || frame["source"] != source
             || frame["projection"] != retry["projection"]
             || frame["operation"] != retry["session"]["operation"]
@@ -79,7 +80,11 @@ pub(super) fn dependencies(
         retry.get("session")
     } else if entry.get("routed").is_some()
         || entry.get("commit").is_some()
-        || (method && transfer().is_some())
+        // The direct leaf may have no source transfer of its own.
+        // A sibling's session is already in the root set, so check
+        // the association even if adding it creates no new root.
+        || (method && (entry.get("execution").is_some() || transfer().is_some()))
+        || entry["execution"].as_str().is_some_and(|s| s.starts_with("service_"))
     {
         return Err("missing Wasm frame transfer".to_owned());
     } else {
@@ -427,7 +432,17 @@ mod tests {
             ),
         ]);
         dependencies(&m, &entry, &proofs).unwrap();
+        let mut leaf = json!({"function":6,"profile":"wasm-direct"});
+        dependencies(&m, &leaf, &proofs).unwrap();
+        leaf["execution"] = entry["execution"].clone();
+        assert!(dependencies(&m, &leaf, &proofs).is_err());
+        leaf.as_object_mut().unwrap().remove("profile");
+        assert!(dependencies(&m, &leaf, &proofs).is_err());
+        // Ordinary record executions have no service frame.
+        leaf["execution"] = json!("commit_6");
+        dependencies(&m, &leaf, &proofs).unwrap();
         for (path, other) in [
+            ("/execution", json!("service_3_session")),
             ("/frame_transfer/operation", json!(7)),
             ("/commit", json!("service_3_commit")),
             ("/routed", json!("service_3_routed")),
