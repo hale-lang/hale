@@ -12,6 +12,8 @@ mod commands;
 mod record;
 #[path = "verification/scratch.rs"]
 mod scratch_entries;
+#[path = "verification/wasm_record.rs"]
+mod wasm_record;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/wasm_session.rs"]
