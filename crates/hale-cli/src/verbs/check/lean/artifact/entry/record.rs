@@ -167,21 +167,24 @@ pub(super) fn slot(
 /// against these offsets, so a method that keeps its state anywhere
 /// else is refused there.
 ///
-/// A child locus is not a record. Its words follow its own header, its
-/// methods are reached by dispatch, and nothing here says where either
-/// is. A locus whose signed state includes a child's is refused before
-/// any offset is assigned: a method that leaves a mistaken word alone
-/// would otherwise pass against it.
+/// A child locus has its own header. Check its layout again when
+/// lifting its updates into the parent. A dotted field alone cannot
+/// justify using the record calling convention for a service method.
 pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
     pointer_bytes: usize,
 ) -> Result<Vec<Cell>, String> {
+    // A composed leaf can return a reply through a hidden pointer.
+    // Its service updates need their own calling convention proof.
+    if machine.composed && machine.children.is_empty() {
+        return Err("composed updates require a linked storage proof".into());
+    }
     // A child's words are placed from its own layout, which is read
     // where pointers are eight bytes. Elsewhere a locus with a child
     // has no linked storage proof.
-    if machine.composed && pointer_bytes != 8 {
+    if !machine.children.is_empty() && pointer_bytes != 8 {
         return Err("child receiver offsets require a linked storage proof".into());
     }
     // The record or the child each dotted field is in.

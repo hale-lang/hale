@@ -6657,6 +6657,13 @@ word, so its first signed word is not at its start, as a record's is.
 The compiler keeps the methods of a locus with a child, and the
 child's, in the linked file for the check to read.
 
+Before lifting a child's updates the record reader checks the child's
+own state machine. It refuses a composed machine with no child of its
+own. Such a machine can include a service method whose failure or reply
+uses a hidden result pointer. The record proof only accounts for the
+receiver and ordinary arguments. Projecting its fields into the parent
+does not establish that calling convention.
+
 The parent's own methods owe `Realizes`, as before. Where the compiler
 inlined a child's method into a parent's, the parent's tree stores to
 the child's word through the pointer and the analysis follows that. A

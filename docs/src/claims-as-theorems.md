@@ -2082,6 +2082,12 @@ parent points to. Its entry has an `under` object with the child's
 locus and the parent's pointer. A parent's method that calls the
 child's as a separate routine is refused for now.
 
+In `tests/lean/verification/lease.hl`, all six claims about `Kiosk`
+can be checked on the model. The native record check refuses to lift
+`Vault::reserve` into the parent because the fallible method returns
+through a hidden pointer. A linked proof needs to account for that
+pointer as well as the receiver and request.
+
 An `@idempotent` method of a repository has one more linked theorem,
 and it needs no claim. The model gives such a method a step,
 `method_N`: the state after it and its reply, from the state before it
