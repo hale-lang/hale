@@ -9,6 +9,7 @@ mod masked;
 mod offset;
 mod pack;
 mod split;
+mod transport;
 
 use super::failure::Failure;
 type Checked<T> = Result<T, Failure>;
@@ -45,7 +46,12 @@ fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
 // Replaying an induction can use algebraic rewrites. Matching two
 // adjacent endpoints of Eq.trans permits only definitional reduction.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reduction {
+enum Reduction<'a> {
+    Transport {
+        producer: usize,
+        consumer: usize,
+        helpers: &'a [(usize, usize)],
+    },
     Induction,
     Conversion,
     Case {
@@ -59,7 +65,7 @@ fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
     bind_with(Reduction::Induction, term, args, fuel)
 }
 
-impl Reduction {
+impl Reduction<'_> {
     fn decision(self, op: Compare, a: &Value, b: &Value) -> Option<bool> {
         match (a, b) {
             (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
@@ -75,7 +81,7 @@ impl Reduction {
     }
 }
 
-fn bind_with(mode: Reduction, term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
+fn bind_with(mode: Reduction<'_>, term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
     spend(fuel, 1)?;
     let mut sub = |x: &Value| bind_with(mode, x, args, fuel);
     Ok(match term {
@@ -199,7 +205,7 @@ fn reduce(
 }
 
 fn reduce_with(
-    mode: Reduction,
+    mode: Reduction<'_>,
     ir: &Program,
     term: Value,
     hyp: Option<&Hypothesis<'_>>,
@@ -265,6 +271,23 @@ fn reduce_with(
         }
         x => return Ok(x),
     };
+    if let Reduction::Transport { producer, consumer, helpers } = mode {
+        // Keep auxiliary calls opaque. A checked builder equation moves
+        // only this consumer, and only to the designated continuation.
+        if index != producer && index != consumer {
+            return Ok(Apply(index, args));
+        }
+        if let (true, Some(Apply(id, _))) = (index == consumer, args.first()) {
+            if let Some(&(_, hole)) = helpers.iter().find(|(i, _)| i == id) {
+                let mut call = args;
+                let Apply(id, mut fields) = call.remove(0) else { unreachable!() };
+                call.insert(0, fields.remove(hole));
+                let tail = reduce_with(mode, ir, Apply(index, call), hyp, d, fuel)?;
+                fields.insert(hole, tail);
+                return Ok(Apply(id, fields));
+            }
+        }
+    }
     let f = &ir.functions[index];
     let body = match f.equations.as_ref().map_err(Clone::clone)? {
         Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
@@ -458,6 +481,16 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
 
 // Expand wrappers once before looking for a reusable induction equation.
 fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> {
+    normal_with(Reduction::Induction, ir, f, g, fuel)
+}
+
+fn normal_with(
+    mode: Reduction<'_>,
+    ir: &Program,
+    f: usize,
+    g: usize,
+    fuel: &mut usize,
+) -> Checked<Lemma> {
     let types = &ir.functions[f].inputs;
     let call = |k| Apply(k, (0..types.len()).map(Slot).collect());
     Ok(Lemma {
@@ -467,8 +500,8 @@ fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> 
             .skip(1)
             .map(|(i, &t)| (t, Slot(i)))
             .collect(),
-        left: reduce(ir, call(f), None, DEPTH, fuel)?,
-        right: reduce(ir, call(g), None, DEPTH, fuel)?,
+        left: reduce_with(mode, ir, call(f), None, DEPTH, fuel)?,
+        right: reduce_with(mode, ir, call(g), None, DEPTH, fuel)?,
         guarded: vec![],
         bits: vec![],
     })
@@ -519,7 +552,7 @@ fn induct_case(
     lemma: &mut Lemma,
     fuel: &mut usize,
     extended: bool,
-    mode: Reduction,
+    mode: Reduction<'_>,
     mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
 ) -> Checked<Option<usize>> {
     let mut laws = Vec::new();
@@ -555,6 +588,14 @@ fn induct_case(
             if let Some(value) = rewrite(&left, n + fields.len(), fuel).map_err(context)? {
                 left = reduce_with(mode, ir, value, Some(&h), DEPTH, fuel).map_err(context)?;
             }
+        }
+        // A transport certificate contains only the universal builder
+        // equations. Require conversion after applying those equations.
+        if matches!(mode, Reduction::Transport { .. }) {
+            if left != right {
+                return Ok(Some(tag));
+            }
+            continue;
         }
         let checkpoint = laws.len();
         if !equal(&left, &right, &mut laws) {

@@ -1146,6 +1146,32 @@ recursive functions. In `report_policy.hl`, the two settings use bits
 zero and two. The window includes bit one, even though changing that
 bit alone leaves the report unchanged.
 
+Final blocks must apply the end policy after all the literal and
+copy actions. To compare an inline check with a separate pass, run
+
+```sh
+hale verify tests/lean/verification/fixed_end.hl --lean final-block --lean-derive --check-lean final-block
+hale verify tests/lean/verification/labels.hl --lean labels --lean-derive --check-lean labels
+```
+
+For every input tape and every setting of the fixed reader's five
+state words, the two calls in `fixed_end.hl` produce identical plans.
+They share the symbol decoder. One checks padding at the end symbol.
+The other returns the exact unread tape there and checks it after
+parsing. This compares every literal, copy distance and failure, even
+if output later stops at a capacity limit. It establishes where the
+end check can run. It does not establish the code table itself.
+
+Expanding a chain of conditional builders can duplicate the tail many
+times. With `--lean-derive`, the compiler can prove once for each builder
+that a traversal preserves its prefix and continues at the tail. The
+constructor case must retain the payload and every parameter passed to
+the recursive call. Neither a test nor a payload may inspect the tail.
+Lean rechecks these equations in dependency order before the induction
+on the input. In `labels.hl` the tail is the first argument. The same
+rule checks that printing a batch number immediately or adding it in a
+second pass preserves every selected destination and tear line.
+
 To check the transition between blocks, run
 
 ```sh

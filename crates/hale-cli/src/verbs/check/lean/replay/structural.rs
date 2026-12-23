@@ -11,6 +11,9 @@ mod modular;
 mod measure;
 mod output;
 mod staged;
+mod transport;
+
+const ARITHMETIC: &str = "BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul";
 
 fn sort(s: Sort) -> String {
     match s {
@@ -385,6 +388,7 @@ impl Replay<'_> {
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Transport(plan) => transport::emit(out, self, i, family, plan),
             Derivation::Guard(law) => {
                 let name = format!("guarded_entry_{i}");
                 guarded::emit(out, &name, law);
@@ -755,7 +759,7 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
     )
     .unwrap();
     let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, ite_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
-    let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
+    let defs = format!("{defs}, {ARITHMETIC}, {guards}{branches}");
     for (_, i, derivation) in &p.entries {
         let target = run(*i);
         let extra = if arity > 1 {

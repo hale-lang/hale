@@ -143,6 +143,15 @@ pub struct Rewrite {
     pub proof: Derivation,
 }
 
+/// A consumer commutes with each builder at the indicated argument.
+#[derive(Debug)]
+pub struct Transport {
+    pub producer: usize,
+    pub consumer: usize,
+    pub helpers: Vec<(usize, usize)>,
+    pub lemma: Lemma,
+}
+
 /// A structural proof and every auxiliary induction on which it depends.
 #[derive(Debug)]
 pub enum Derivation {
@@ -150,6 +159,7 @@ pub enum Derivation {
     /// Compare the public equations before exposing the constructors of
     /// an arbitrary argument. No induction hypothesis is available.
     Guard(Box<Guarded>),
+    Transport(Box<Transport>),
     Direct(Lemma),
     /// A fresh, exhaustive split inside each constructor case. The
     /// induction hypothesis remains universal over the word parameter.
@@ -208,7 +218,7 @@ impl Derivation {
             cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
         };
         match self {
-            Self::Modular(_) => false,
+            Self::Modular(_) | Self::Transport(_) => false,
             Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {

@@ -374,3 +374,86 @@ fn sparse_policy_rechecks_masks_and_every_result_argument() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fixed_ending_passes_through_nested_copy_builders() {
+    let dir = scratch("fixed-ending");
+    let src = format!(
+        "{}\n{}",
+        super::deflate_library(),
+        super::deflate_entry("fixed_end")
+    );
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    // The same payload and continuation must cross every builder.
+    assert!(proof.matches("private theorem through_").count() >= 3);
+    for (old, new) in [
+        (
+            "Action::Copy(d, joinBlocks(t, next, last))",
+            "Action::Copy(d + 1, joinBlocks(t, next, last))",
+        ),
+        (
+            "Action::Literal(x, joinBlocks(t, next, last))",
+            "Action::Literal(x, joinBlocks(t, next, 0))",
+        ),
+        (
+            "endBody(parse(t, stage, n, p, len, weight, 1, 0), 1)",
+            "endBody(parse(t, stage, n, p, len, weight, 1, 0), 0)",
+        ),
+        (
+            "copies(len, p + x * weight,",
+            "copies(len + last, p + x * weight,",
+        ),
+    ] {
+        let changed = src.replacen(old, new, 1);
+        assert_ne!(changed, src);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn batch_footer_rechecks_builders_with_a_leading_tail() {
+    let dir = scratch("printed-labels");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/labels.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert_eq!(proof.matches("private theorem through_").count(), 3);
+    if let Some(lake) = lake() {
+        let law = proof
+            .lines()
+            .find(|x| x.starts_with("private theorem through_"))
+            .unwrap();
+        let (left, right) = law.split_once(" = ").unwrap();
+        let forged = format!("{left} = {}", right.replacen(" x4)", " x1)", 1));
+        assert_ne!(law, forged);
+        fs::write(dir.join("WrongBatch.lean"), proof.replacen(law, &forged, 1)).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../WrongBatch.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !output.status.success() && err.contains("unsolved goals"),
+            "{err}"
+        );
+    }
+    for (old, new) in [
+        ("finish(t, batch), x, place", "finish(t, batch), place, x"),
+        (
+            "finish(t, batch), x, place",
+            "finish(t, batch + 1), x, place",
+        ),
+        ("Line::Tear(finish(t, batch))", "Line::Tear(t)"),
+        ("(mask & place) == 0", "(mask & place) == amount(t)"),
+        ("}, x, place) } };", "}, x + amount(t), place) } };"),
+        ("== 0 { t }", "== 0 { Sheet { line: Line::Open } }"),
+        ("printLabels(xs, n, 0), n", "printLabels(xs, n, 0), n + 1"),
+    ] {
+        let changed = src.replacen(old, new, 1);
+        assert_ne!(changed, src);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
