@@ -14,6 +14,8 @@ mod session;
 mod setter;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_calls.rs"]
+mod wasm_calls;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -348,6 +350,7 @@ fn linked_ordinary(wasm: bool) {
     // The source costs three abstract steps. The Wasm shift uses four
     // instructions including the end opcode.
     if wasm && lake().is_some() {
+        check_examples(&dir, "wasm-calls");
         fs::write(
             dir.join("tight.hl"),
             original.replace("500 ns, cost(2, 10)", "3 ns, cost(1, 0)"),

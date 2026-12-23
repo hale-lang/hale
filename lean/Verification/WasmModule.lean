@@ -86,15 +86,18 @@ private def namedIndex (b : Bytes) (name : List Nat) (p stop : Nat)
       namedIndex b name s.hi stop (some i) n
     else namedIndex b name s.hi stop found n
 
-private def entryBody (m : Module) (f : Nat) (ty : List Nat) : Option Span := do
+private def definedType (m : Module) (f : Nat) : Option Nat := do
   guard (f >= m.imported)
   let i := f - m.imported
-  let body ← m.bodies[i]?
+  guard (i < m.bodies.length)
   let n ← nthIndex m.bytes m.indexStart i
   guard (n < m.typeCount)
-  let p ← typeAt m.bytes m.types n
+  typeAt m.bytes m.types n
+
+private def entryBody (m : Module) (f : Nat) (ty : List Nat) : Option Span := do
+  let p ← definedType m f
   guard (matchesAt m.bytes p ty)
-  pure body
+  m.bodies[f - m.imported]?
 
 private def memorySize (b : Bytes) : Option Nat := do
   let s ← findSection b 5 8 64
