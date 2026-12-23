@@ -137,6 +137,9 @@ impl Scope {
             Clause::Not(p) => Ok(Prop::Not(self.proposition(p)?.into())),
             Clause::Exists(bs, p) => {
                 let start = self.names.len();
+                if start + bs.len() > super::index::MAX_NODES {
+                    return Err("too many data binders for an existential theorem".into());
+                }
                 for b in bs {
                     if self.bind(b)? != Binder::Nat {
                         return Err("the index model supports existential Nat binders only".into());
@@ -252,7 +255,7 @@ pub(super) fn evaluate(
                         "index_search"
                     },
                     configured,
-                    1,
+                    consumed + 1,
                 );
                 b.consumed = consumed;
                 report.budgets.push(b);

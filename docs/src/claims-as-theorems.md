@@ -1003,6 +1003,42 @@ or an incomplete reachable region prevent the proof from checking.
 The result concerns those bytes and that export. It says nothing about
 who built the module or whether it calculates the right price.
 
+## Standalone mathematical claims
+
+A theorem can quantify over natural numbers and finite positions without
+naming an executable function. For example, reversing a sequence can
+leave a position unchanged only when its size is odd.
+
+```text
+claims {
+    mirror: require theorem(
+        forall(s: Nat, b: Fin<s>,
+            implies(b == b.rev(), exists(k: Nat, s == 2 * k + 1)))
+    );
+}
+```
+
+`Nat` has no upper bound. `Fin<s>` ranges over positions strictly below
+a previously bound natural `s`. Use `b.val` for a natural value,
+`b.rev()` for reversal, `!(...)` for negation and `implies(p, q)` for
+a local assumption. The size index is part of the type.
+
+An ordinary check typechecks the statement and reports it as unchecked.
+To request discovery and check the emitted proof, run
+
+```sh
+src=tests/lean/verification/finite_positions.hl
+hale verify "$src" --lean positions --lean-derive --check-lean positions
+hale ingest-lean --fold-imports --package positions -o positions-audit
+```
+
+Without `--lean-derive`, `--lean` lists the deferred law under
+`not_emitted` with diagnostic kind `unchecked`. The `--json` flag exposes
+the same status and assumptions. The topology retains an uncertified row.
+Ordinary `Int` contracts, untyped `forall` in those contracts and
+`theorem(all group, predicate)` keep their existing semantics. The
+quantified types introduce no runtime representation.
+
 ## Who is trusted
 
 The compiler supplies the model, the selected members and the projection
