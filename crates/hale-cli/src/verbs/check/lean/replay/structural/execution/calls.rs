@@ -4,7 +4,7 @@
 use super::{super::super::super::structural_command, super::sort, super::term, Evaluation};
 use hale_model::proof::{
     structural::{Command, Equations, Op, Program, Sort, Value},
-    Compare,
+    Compare, ProjectionIssue,
 };
 use hale_types::proof::structural::Proof;
 use std::{fmt::Write, rc::Rc};
@@ -249,20 +249,27 @@ fn run(
                 ));
             }
             *left -= 1;
-            let body = match program.functions[*i]
-                .equations
-                .as_ref()
-                .map_err(|e| e.to_string())?
-            {
-                Equations::Return(v) => v,
-                Equations::Cases(rows) => {
-                    let Datum::Node(k, fields) = inner[0].clone() else {
-                        return Err("the command matches on a word".into());
-                    };
-                    inner.extend(fields.iter().cloned());
-                    &rows[k]
-                }
-            };
+            let body =
+                match program.functions[*i]
+                    .equations
+                    .as_ref()
+                    .map_err(|issue| match issue {
+                        ProjectionIssue::Unsupported(what) => {
+                            format!("a called function has no equations: {what} is unsupported")
+                        }
+                        ProjectionIssue::Limit(what, limit, ..) => {
+                            format!("a called function has no equations: {what} passes {limit}")
+                        }
+                    })? {
+                    Equations::Return(v) => v,
+                    Equations::Cases(rows) => {
+                        let Datum::Node(k, fields) = inner[0].clone() else {
+                            return Err("the command matches on a word".into());
+                        };
+                        inner.extend(fields.iter().cloned());
+                        &rows[k]
+                    }
+                };
             run(program, body, &inner, left, depth + 1)?
         }
     })

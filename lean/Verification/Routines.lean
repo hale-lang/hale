@@ -937,8 +937,7 @@ def value (regs : Known) (got : Known) : Term → Option Nat
   | .pick bytes rel a b t f => do
     if ← test bytes rel (← value regs got a) (← value regs got b) then value regs got t
     else value regs got f
-  | .frame _ => none
-  | .fresh _ => none
+  | _ => none
 
 /-- Reduce the words before they are used. -/
 def settledArgs {A : Type} : List (Option Nat) → (List (Option Nat) → A) → A
