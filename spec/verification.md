@@ -3669,7 +3669,11 @@ fixture across a list of target CPUs.
   in Wasm order, and starts a fresh frame. The callee receives up to
   32 words, optionally preceded by the original parent arena. Its one
   word result goes back on the saved caller stack. Local moves preserve
-  the distinction between words, comparisons and arena handles. Each
+  the distinction between words, comparisons and arena handles.
+  An `i64.shr_u` with a constant count uses the low six bits of
+  that word and shifts in zeros. It consumes two words and leaves
+  one. Signed right shifts and variable counts remain outside the
+  fragment. Each
   frame admits up to 64 extra locals in at most 64 groups. The whole
   straight-line path has a 4096-instruction decoding limit including
   nested calls and returns. Progress assumes sufficient engine call
