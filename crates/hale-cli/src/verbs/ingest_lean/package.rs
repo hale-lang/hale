@@ -140,6 +140,13 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid command projection for claim {id}"));
                 }
             }
+            if row.get("outcome").is_some() {
+                let result = theorem(row, "outcome")?;
+                if row.get("command").is_none() || result != format!("c_{id}_outcome")
+                    || !roots.insert(result) {
+                    return Err(format!("invalid command outcome for claim {id}"));
+                }
+            }
             // Conditional observation transport is a model dependency.
             // Only a separate artifact proof may add a linked binding.
             if row.get("word_transfers").is_some() {
@@ -591,6 +598,16 @@ mod tests {
         assert_eq!(report["linked_claims"], 0);
         assert_eq!(report["claim_rows"][1]["structural_projection"]["command"], "c_4_command");
         let mut bad = m.clone();
+        m["structural_projections"][0]["outcome"] = json!("c_4_outcome");
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("c_4_outcome"));
+        assert_eq!(report["linked_claims"], 0);
+        assert_eq!(report["claim_rows"][1]["structural_projection"]["outcome"], "c_4_outcome");
+        bad["structural_projections"][0]["outcome"] = json!("c_1_outcome");
+        assert!(inventory(&bad).is_err());
+        bad = m.clone();
+        bad["structural_projections"][0].as_object_mut().unwrap().remove("command");
+        assert!(inventory(&bad).is_err());
         bad["structural_projections"][0]["command"] = json!("c_1_command");
         assert!(inventory(&bad).is_err());
         for (key, val) in [("ordinal",json!(1)),("theorem",json!("c_4")),("functions",json!([]))] {

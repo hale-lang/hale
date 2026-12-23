@@ -3320,9 +3320,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             if !transfers.is_empty() {
                                 projection["word_transfers"] = transfers.into();
                             }
-                            if structural_command(p).is_some() {
+                            if let Some(command) = structural_command(p) {
                                 has_structural_command = true;
                                 projection["command"] = serde_json::json!(format!("c_{}_command", row.ordinal));
+                                if p.observation(command).is_some() {
+                                    projection["outcome"] = serde_json::json!(format!("c_{}_outcome",row.ordinal));
+                                }
                             }
                             let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
                                 if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {

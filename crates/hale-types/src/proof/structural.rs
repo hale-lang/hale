@@ -1,4 +1,6 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
+mod observation;
+pub use observation::Observation;
 mod project;
 pub(super) use project::project;
 
