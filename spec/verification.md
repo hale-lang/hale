@@ -3370,6 +3370,10 @@ imports the union of the manifest's model, derivation, execution and
 linked theorem roots. It records the roots in `roots.txt`. A manifest
 with no theorem roots cannot be audited. If supplied, the linked file
 must match the manifest's byte length and SHA-256.
+For a supplied Wasm module Lean also checks that the entire byte
+sequence equals the imported `artifactBytes` used by the instruction
+reader. This includes custom sections and trailing zero bytes. Omitting
+`--artifact` leaves the external file unchecked.
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
 their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists
