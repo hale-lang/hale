@@ -76,7 +76,7 @@ fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool
 
 // Reduce the linked reader in the kernel. The conditional dispatch
 // theorem is useful only with a nonempty list of interpreted calls.
-fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize>; 2] {
+fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize>; 3] {
     let pkg = manifest(dir);
     let entry = pkg["artifact"]["entries"]
         .as_array()
@@ -141,7 +141,9 @@ example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
   decide +kernel
 {evidence}
 #eval [(service_{id}_intervals.getD []).map Interval.last,
-       (service_{id}_entry.map (fun row => row.1.branches)).getD []]
+       (service_{id}_entry.map (fun row => row.1.branches)).getD [],
+       ((service_{id}_intervals.getD []).head?.bind (fun i => serviceSpan artifactBytes i.target)
+         |>.map (fun body => [body.lo,body.hi])).getD []]
 "
     );
     serde_json::from_slice(&check_interval_lean(dir, &check)).unwrap()
@@ -283,6 +285,13 @@ fn reject(dir: &Path) {
                     .any(|prefix| s.starts_with(prefix))
             })
             .last();
+        // The same changed word can also refute the shared method
+        // equation. Require the independent service proof to fail too.
+        if enclosing.is_some_and(|s| s.starts_with("theorem hrun_"))
+            && (message.contains("`grind` failed") || message.contains("unsolved goals"))
+        {
+            continue;
+        }
         assert!(
             enclosing.is_some_and(|s| s.starts_with("theorem answered :"))
                 && message.contains("`grind` failed"),
@@ -316,7 +325,7 @@ fn wasm_service_reaches_the_journal_with_the_checked_request_and_receiver() {
     text.replace_range(begin..end, "");
     fs::write(&source, text).unwrap();
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
-    let [sites, _] = dispatches(&dir, &[true], Some(27));
+    let [sites, _, _] = dispatches(&dir, &[true], Some(27));
     check_interval_lean(
         &dir,
         "
@@ -369,7 +378,7 @@ fn wasm_service_carries_the_prior_receipts_and_heap_into_a_later_retry() {
     text.replace_range(begin..end, "");
     fs::write(source, text).unwrap();
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
-    let [sites, _] = dispatches(&dir, &[true, true], Some(18));
+    let [sites, _, _] = dispatches(&dir, &[true, true], Some(18));
     let bytes = fs::read(dir.join("app.wasm")).unwrap();
     // Change only the earlier request, before the first retry.
     let at = bytes[..sites[0]]
@@ -452,6 +461,39 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
     let package = manifest(&dir);
     let service = &package["artifact"];
+    let methods = service["methods"].as_array().unwrap();
+    let linked = methods.iter().filter(|m| m["status"] == "linked");
+    assert_eq!(linked.clone().count(), 3);
+    for m in linked {
+        let id = m["function"].as_u64().unwrap();
+        let e = service["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["function"] == id && e["invocation"].is_string())
+            .unwrap();
+        assert_eq!(m["theorem"], format!("handles_{id}"));
+        assert_eq!(e["method_step"], m["theorem"]);
+        assert_eq!(m["reply"], true);
+        assert_eq!(m["pointer_bytes"], 4);
+        assert_eq!(m["run"], format!("hrun_{id}"));
+        assert_eq!(m["tree"], format!("WasmService{id}.serviceTree"));
+        assert_eq!(m["repetition"], format!("repeats_{id}"));
+        assert_eq!(e["repetition"], m["repetition"]);
+        if e["symbol"] == "Register.install" {
+            assert_eq!(m["cells"], serde_json::json!([[8], [24], [16]]));
+        } else {
+            assert_eq!(m["cells"], serde_json::json!([[4, 8], [4, 24], [4, 16]]));
+        }
+        assert_eq!(
+            e["parameter"],
+            if e["symbol"] == "Panel.apply" {
+                "record"
+            } else {
+                "word"
+            }
+        );
+    }
     assert!(service["bindings"]
         .as_array()
         .unwrap()
@@ -508,7 +550,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     }
     assert!(write["frame_transfer"].is_null());
     check_examples(&dir, "wasm-service");
-    let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
+    let [sites, branches, span] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
     check_journal(&dir, &bytes, sites[2]);
@@ -538,11 +580,14 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     // Use the child link instead of the arena word as input to the
     // first subregion creation. Every observed field is unchanged.
     let prefix = [0x20, 0, 0x28, 2, 0, 0x10];
-    let i = bytes
+    // Several retained methods have the same load. Only mutate the
+    // callee reached by the linked dispatch, regardless of link order.
+    let [lo, hi]: [usize; 2] = span.try_into().unwrap();
+    let i = bytes[lo..hi]
         .windows(prefix.len())
         .position(|v| v == prefix)
-        .unwrap();
-    bytes[i + 4] = 4;
+        .expect("receiver header load in the selected method");
+    bytes[lo + i + 4] = 4;
     fs::write(path, bytes).unwrap();
     reject(&dir);
 }
@@ -554,7 +599,7 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     }
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
-    let [sites, _] = dispatches(&dir, &[true], Some(4));
+    let [sites, _, _] = dispatches(&dir, &[true], Some(4));
     check_interval_lean(
         &dir,
         "

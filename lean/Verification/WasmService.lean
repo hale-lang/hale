@@ -4,9 +4,17 @@ open HaleTrace
 -- Record request and reply pointers cross the Wasm32 method boundary.
 -- Reads and writes remain visible, including any copy to the caller's
 -- arena. There is no implicit successful answer for a stuck path.
-private def serviceAt (b : Bytes) (f : Nat) : Option Tree := do
+private def recordEntry (b : Bytes) (f : Nat) : Option (Module × Span) := do
   let m ← openModule b
   let body ← entryBody m f [96,2,127,127,1,127]
+  return (m,body)
+
+-- The exact code range of the method called at a dispatch site.
+def serviceSpan (b : Bytes) (f : Nat) : Option Span :=
+  (recordEntry b f).map Prod.snd
+
+private def serviceAt (b : Bytes) (f : Nat) : Option Tree := do
+  let (m,body) ← recordEntry b f
   let initial ← start b body [127,127]
   let targets ← calls m (arenaCalls ++ [
     (symbol "lotus_arena_alloc",[127,126,126],true),
