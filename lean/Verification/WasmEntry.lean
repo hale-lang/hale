@@ -179,6 +179,9 @@ private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation :
     | 0x7d => some (Expr.sub x y)
     | 0x7e => some (product x y)
     | 0x83 => some (Expr.band x y)
+    | 0x88 => do
+      let .lit shift := y | none
+      pure (Expr.shr x (shift.toNat % 64))
     | 0x86 => do
       let .lit shift := y | none
       pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))

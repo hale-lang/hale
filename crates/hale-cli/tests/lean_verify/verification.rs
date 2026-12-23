@@ -32,6 +32,8 @@ mod setter;
 mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_shift.rs"]
+mod wasm_shift;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
 #[path = "verification/wasm_reference.rs"]
