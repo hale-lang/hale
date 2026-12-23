@@ -232,3 +232,25 @@ def priorWords : Option (List HaleWord.W × Bool × Bool) := do
   return (pre.receipts.reverse,pre.readable e.finish,pre.readable changed)
 
 example : priorWords = some ([0,18,18,0],true,false) := by decide +kernel
+
+open HaleWasm.Trace HaleWasm.Trace.Dispatch WasmService1 in
+def earlierConnections : Option (List (Nat × Nat) × Bool × Bool × Bool × Bool) := do
+  let (cursor,pre,_) ← wasm_lifecycle_0_10_1_registered
+  let xs ← service_1_intervals
+  let i ← xs.find? (selected artifactBytes lifecycleTrace_0 lifecycle_0_10_1_segment cursor)
+  let e ← followPair artifactBytes i pre
+  let p :: older := pre.prior | none
+  let test := fun (z : Arrival) => connected locations (runtime artifactBytes) serviceTree cursor
+    (e.env z) e.first z.prior z
+  -- Touch an old receipt and restore it. A final byte comparison
+  -- alone cannot distinguish these two overlapping caller stores.
+  let overwritten := {pre with writes := (p.pointer,8) :: (p.pointer,8) :: pre.writes}
+  let stale := {pre with prior := {p with before := p.after} :: older}
+  let wrong := {p.env with reg := fun k => if k == 0 then p.env.reg 0 + 4 else p.env.reg k}
+  let moved := {pre with prior := {p with env := wrong} :: older}
+  return (pre.prior.reverse.map (fun d => (d.request,d.receipt)),
+    test pre,test overwritten,test stale,test moved)
+
+example : earlierConnections =
+    some ([(18,0),(18,18),(2^64-9,18),(18,0)],true,false,false,false) := by
+  decide +kernel

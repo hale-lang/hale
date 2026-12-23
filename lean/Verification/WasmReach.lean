@@ -12,7 +12,9 @@ structure Prior where
   receipt : Nat
   trace : List HaleTrace.Did
   env : HaleTrace.Env
+  before : Storage
   after : Storage
+  preceding : List (Nat × Nat) := []
 
 private def answer (rt : Runtime) : Invoke := fun f xs h => do
   if f == rt.query then
@@ -49,7 +51,7 @@ private def resume (b : Bytes) (target self arg : Nat) (h : Storage) :
     guard (pointer < 2^32 && inside u pointer 8)
     let receipt ← HaleCommand.load pointer 8 u.world.memory
     let trace := (body.run 128 env 0 (fun _ => 8)).1
-    return (Prior.mk self arg request pointer receipt trace env u,u)
+    return (Prior.mk self arg request pointer receipt trace env h u [],u)
   driveTo (answer (runtime b)) done body e 0 (fun _ => 8) h []
 
 -- Keep the command frame and allocation log distinct. In this profile
@@ -68,6 +70,8 @@ structure Arrival where
   branches : List Nat := []
   target : Nat
   prior : List Prior := []
+  -- Heap writes outside methods since the most recent return.
+  writes : List (Nat × Nat) := []
   test : TestState := {}
   -- Positions after earlier method calls, newest first.
   passes : List Nat := []
@@ -87,7 +91,9 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
   if f == s.target then
     let arg :: self :: rest := t.stack | none
     let (call,u) ← resume d.module.bytes f self arg h
-    return {s with frame := {t with stack := call.pointer :: rest}, heap := u, prior := call :: s.prior}
+    return {s with
+      frame := {t with stack := call.pointer :: rest}, heap := u,
+      prior := {call with preceding := s.writes} :: s.prior, writes := []}
   if let some role := roles.lookup f then
     guard (role.args.length ≤ t.stack.length)
     let xs := (t.stack.take role.args.length).reverse
@@ -149,7 +155,7 @@ private def startCall (d : Driver) (roles : Calls) (s : Arrival) (f : Nat) :
     guard (x == 0 && inside h p k)
     return {s with
       frame := {t with stack := p :: rest}
-      heap := {h with world := h.world.write p k 0}}
+      heap := {h with world := h.world.write p k 0}, writes := (p,k) :: s.writes}
   | _,_ => none
 
 -- The assertion is an ordinary linked function. Execute its selected
@@ -234,7 +240,7 @@ private def advanceStart (d : Driver) (roles : Calls) (s : Arrival) (op a : Nat)
       guard (inside h (p+a) k && x < 2^(8*k))
       return {s with
         frame := {t with stack := rest}
-        heap := {h with world := h.world.write (p+a) k x}}
+        heap := {h with world := h.world.write (p+a) k x}, writes := (p+a,k) :: s.writes}
   if [54,55,58,59].contains op then
     let x :: p :: _ := t.stack | none
     let addr := p+a

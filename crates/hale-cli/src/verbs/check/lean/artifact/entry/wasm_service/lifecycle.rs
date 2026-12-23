@@ -107,6 +107,9 @@ pub(super) fn emit(
             text.push_str(include_str!(
                 "../../../../../../../../../lean/Verification/WasmPair.lean"
             ));
+            text.push_str(include_str!(
+                "../../../../../../../../../lean/Verification/WasmPrefix.lean"
+            ));
         }
         writeln!(text,"
 open HaleWasm.Trace in
@@ -149,7 +152,7 @@ theorem {theorem} (xs : List Interval) (found : service_{id}_intervals = some xs
   obtain ⟨_,dispatch,entry⟩ := service_{id}_dispatch xs found
   have kept := Dispatch.preserve {source} {law} depends dispatch
   refine ⟨Dispatch.automatic entry kept,
-    Dispatch.Automatic.replayed (Dispatch.automatic entry kept) {project}, ?_⟩
+    Dispatch.Automatic.replayed (Dispatch.automatic entry kept) answered reads depends {project}, ?_⟩
   intro k supported
   have atLocal := kept ({theorem}_cursor k)
   exact ⟨List.any_eq_true.mp supported,atLocal,Dispatch.atEntry entry atLocal⟩
@@ -164,7 +167,7 @@ theorem {theorem} (xs : List Interval) (found : service_{id}_intervals = some xs
                 "provider":s["provider"], "session":s["theorem"],
                 "scope":"both logical updates and returned words via the checked adapter chain. A physical provider requires Implements and ReportsWith for this operation, and Routes for its queue. No restart guarantee"
             })),
-            "replay":"a successful outcome checks caller and method events against one evolving byte memory, both receipts, the repository words before and after each call, and the final private journal. Assumes initialized prefix memory, successful fresh subregions and aligned allocations, truthful TLS and membership queries, and a quiescent startup queue. Runtime metadata is disjoint from application bytes. Transport supplies loss or delivery separately",
+            "replay":"a successful outcome checks earlier calls to this receiver and both attempts, retaining the actual requests, receipts, ordered events and repository post-states with separate delivery notices. Caller writes between calls must miss observed words and retained receipts. Assumes initialized prefix memory, successful fresh subregions and aligned allocations, truthful TLS and membership queries, and a quiescent startup queue. Runtime metadata is disjoint from application bytes. Transport supplies loss or delivery separately",
             "prefix":"automatic discovery checks the unique registered stack owner, its i32 frame local, live arena and exact child allocation. For the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and faithful startup registration",
             "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
             "sites":[row["first_site"],row["second_site"]],
