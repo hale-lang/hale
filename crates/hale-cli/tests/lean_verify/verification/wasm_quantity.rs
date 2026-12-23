@@ -9,6 +9,10 @@ fn edit(source: &str, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8
 }
 
 fn edit_file(source: PathBuf, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8])) {
+    edit_source(&fs::read_to_string(source).unwrap(), tag, patch);
+}
+
+fn edit_source(source: &str, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8])) {
     if lake().is_none()
         || std::process::Command::new("wasm-ld")
             .arg("--version")
@@ -18,7 +22,7 @@ fn edit_file(source: PathBuf, tag: &str, patch: impl FnOnce(&serde_json::Value, 
         return;
     }
     let dir = scratch(tag);
-    fs::copy(source, dir.join("main.hl")).unwrap();
+    fs::write(dir.join("main.hl"), source).unwrap();
     let (code, out, err) = run(
         &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
         &dir,
@@ -50,7 +54,7 @@ fn edit_file(source: PathBuf, tag: &str, patch: impl FnOnce(&serde_json::Value, 
     fs::write(&file, bytes).unwrap();
     let (code, out, err) = verify();
     assert_ne!(code, 0, "{out} {err}");
-    assert!(err.contains("Artifact.lean"), "{out} {err}");
+    assert!(err.contains("Artifact.lean:"), "{out} {err}");
 }
 
 fn quantity_edit(tag: &str, before: &[u8], after: &[u8]) {
@@ -97,6 +101,30 @@ fn wasm_quantity_checks_rounding_at_ties() {
         &[0xa7, 0x41, 1, 0x71],
         &[0xa7, 0x41, 0, 0x71],
     );
+}
+
+#[test]
+fn wasm_quantity_public_abi_requires_start_even_without_a_parent_load() {
+    // Keep only the additive claim. A conversion in the same package
+    // would independently check the loaded parent and mask this error.
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-quantity.hl"))
+        .unwrap()
+        .replace("rounded: require refines(all sizes, count);", "");
+    edit_source(&source, "wasm-quantity-start", |a, bytes| {
+        assert_eq!(a["profile"], "hale-int64-v3");
+        assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(a["entries"][0]["export"], "total");
+        // Only change the function export, leaving debug names and
+        // the subtraction untouched.
+        let export = b"\x0b_hale_start\0";
+        let mut sites = bytes
+            .windows(export.len())
+            .enumerate()
+            .filter_map(|(i, w)| (w == export).then_some(i));
+        let i = sites.next().unwrap();
+        assert!(sites.next().is_none());
+        bytes[i..i + export.len()].copy_from_slice(b"\x0b_hale_stert\0");
+    });
 }
 
 #[test]

@@ -227,6 +227,12 @@ def internal (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
   let frame ← activate b s (.parent :: inputs arity)
   wordCode m frame [] .plain [] 4096
 
+-- The loader selects the public word ABI by this export even when
+-- optimization has removed every use of the scratch parent.
+private def exportStart (m : Module) (q exports : Nat) : Option Span := do
+  let start ← findExport m.bytes ("_hale_start".toList.map Char.toNat) q exports
+  entryBody m start [0x60,0,0]
+
 /-- Host callers supply words only. A leading void constructor tree
     executes before the straight-line computation and has its own
     public cost bound. A direct call returning a word is ordinary code. -/
@@ -234,8 +240,7 @@ def exported (b : Bytes) (name : List Nat) (arity : Nat) : Option Entry := do
   let m ← openModule b
   let e ← findSection b 7 8 64
   let (exports,q) ← read b e.lo
-  let start ← findExport b [95,104,97,108,101,95,115,116,97,114,116] q exports
-  let _ ← entryBody m start [0x60,0,0]
+  let _ ← exportStart m q exports
   let f ← findExport b name q exports
   guard (arity ≤ 32)
   let sig := [0x60,arity] ++ List.replicate arity 0x7e ++ [1,0x7e]
