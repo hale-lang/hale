@@ -12,10 +12,15 @@ locus Watch {
     fn observe(d: Depth) { self.last = d.cm; }
 }
 
+group sensors = { Sensor };
+group watches = { Watch };
+
 main locus Harbor {
     params { gauge: Sensor = Sensor { }; watch: Watch = Watch { }; }
     claims {
         routed: require no_silent_loss(topic Tide);
+        indirect: forbid reaches(sensors, watches) via { calls };
+        public_data: forbid reaches(sensors, effects(secret_use));
     }
     run() { self.gauge.sample(); }
 }
