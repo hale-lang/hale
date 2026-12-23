@@ -55,6 +55,31 @@ fn rewrite(module: &[u8], index: usize, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8>
     out
 }
 
+// The command profile has one imported function, so definition zero
+// is at function index one. Resolve the wrapper by its public export.
+fn main_wrapper(bytes: &[u8]) -> usize {
+    let mut p = 8;
+    while bytes[p] != 7 {
+        p += 1;
+        let n = number(bytes, &mut p);
+        p += n;
+    }
+    p += 1;
+    let _size = number(bytes, &mut p);
+    for _ in 0..number(bytes, &mut p) {
+        let len = number(bytes, &mut p);
+        let name = &bytes[p..p + len];
+        p += len;
+        let kind = bytes[p];
+        p += 1;
+        let index = number(bytes, &mut p);
+        if name == b"main" && kind == 0 {
+            return index - 1;
+        }
+    }
+    panic!("missing command export");
+}
+
 #[test]
 fn replay_rejects_constructor_writes_and_print_result_branches() {
     if lake().is_none()
@@ -104,6 +129,45 @@ fn replay_rejects_constructor_writes_and_print_result_branches() {
         }
     };
     check(&original, "-1", true);
+
+    // Spill argv to a local before running the constructors and the
+    // result to a different local afterwards. Both are i32.
+    let wrapper = main_wrapper(&original);
+    let moved = rewrite(&original, wrapper, |body| {
+        assert_eq!(body[0], 0);
+        let arg = body.windows(2).position(|w| w == [0x20, 1]).unwrap();
+        body[arg + 1] = 2;
+        body.splice(0..1, [1, 2, 127, 0x20, 1, 0x21, 2]);
+        let end = body.len() - 1;
+        body.splice(end..end, [0x21, 3, 0x20, 3]);
+    });
+    // The command can also spill to an additional i64 local. Place
+    // the new group after the i32 locals so their indices stay fixed.
+    let moved = rewrite(&moved, 2, |body| {
+        assert_eq!(body[0], 1);
+        let mut p = 1;
+        let count = number(body, &mut p);
+        assert_eq!(body[p], 127);
+        body[0] = 2;
+        let mut extra = vec![1, 126, 0x42, 0, 0x21];
+        emit(2 + count, &mut extra);
+        body.splice(p + 1..p + 1, extra);
+    });
+    check(&moved, "-1", true);
+
+    // Both arguments are zero on this host. The observation is also
+    // unchanged if the implementation's exit code is discarded. The
+    // forwarding obligation must distinguish both edits.
+    let swapped = rewrite(&original, wrapper, |body| {
+        let i = body.windows(4).position(|w| w == [32, 0, 32, 1]).unwrap();
+        body.swap(i + 1, i + 3);
+    });
+    check(&swapped, "-1", false);
+    let replaced = rewrite(&original, wrapper, |body| {
+        let end = body.len() - 1;
+        body.splice(end..end, [0x1a, 0x20, 0]);
+    });
+    check(&replaced, "-1", false);
 
     // Capture the complete printf call in main, including the operands.
     let mut fmt = 0;

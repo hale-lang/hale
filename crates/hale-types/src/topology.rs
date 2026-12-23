@@ -426,7 +426,8 @@ pub fn dump_topology_over(
         crate::verdict::Verdict,
     > = std::collections::BTreeMap::new();
     let (outcomes, projected_lowered, law_rows, law_issues) =
-        crate::topology_projection::project_law_rows(
+        crate::topology_projection::project_law_rows_with_search(
+            laws.derive_theorems,
             bundle,
             &vmodel,
             &law_table,
