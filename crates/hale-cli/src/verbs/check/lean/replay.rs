@@ -4,6 +4,7 @@ use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
 pub(super) mod refinement;
+pub(super) mod sampling;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
     let child = |x| expr(x, changed);
@@ -57,6 +58,10 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod structural;
+
+// Retry without the global hint database when expansion of nonlinear
+// signed guards into remainders exhausts recursion before a case split.
+const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only";
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -224,7 +229,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                         continue;
                     }
                 }
-                proofs.push("by first | grind | grind [BitVec.eq_of_toInt_eq]".to_owned());
+                proofs.push(SOLVE.to_owned());
                 continue;
             }
             Evidence::Equal {

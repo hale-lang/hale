@@ -1,0 +1,18 @@
+// Signed energy reserve. Debit below a cut and credit above it.
+fn balance(input: Int, reserve: Int, cut: Int) -> Int {
+    let dose = input * input;
+    if input < cut { return reserve - dose; }
+    return reserve + dose;
+}
+fn update(level: Int, total: Int, threshold: Int) -> Int {
+    if level >= threshold { return level * level + total; }
+    return total - level * level;
+}
+group readings = { update };
+claims {
+    signed_dose: require refines(all readings, balance);
+}
+fn main() {
+    let start = update(-4, 0, 3);
+    println(update(5, start, 3));
+}
