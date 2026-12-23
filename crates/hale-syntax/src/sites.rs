@@ -201,9 +201,19 @@ macro_rules! walk {
             // these calls do not become executable roots or call edges.
             fn claims(entries: & $($m)? [ClaimDecl], f: &mut Visit<'_>) {
                 for entry in entries {
-                    if let ClaimForm::Proof { formula: Some(e), .. } = & $($m)? entry.form {
-                        expr(e, f);
+                    if let ClaimForm::Proof { formula, proposition, .. } = & $($m)? entry.form {
+                        if let Some(e) = formula { expr(e, f); }
+                        if let Some(p) = proposition { prop_sites(p, f); }
                     }
+                }
+            }
+
+            fn prop_sites(p: & $($m)? ClaimProposition, f: &mut Visit<'_>) {
+                use ClaimProposition::*;
+                match p {
+                    Forall(_, body) | Exists(_, body) | Not(body) => prop_sites(body, f),
+                    Implies(p, q) => { prop_sites(p, f); prop_sites(q, f); }
+                    Atom(e) => expr(e, f),
                 }
             }
 
