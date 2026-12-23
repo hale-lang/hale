@@ -3888,6 +3888,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
                 pr.push_str(include_str!("../../../../../lean/Verification/Sweep.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/SampledTrace.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/ObservedFrames.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/SampledCommand.lean"));
                 output = true;
             }
             if !visibility && law.row["output"]["visibility"]["status"] == "checked" {

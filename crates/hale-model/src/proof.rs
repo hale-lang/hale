@@ -282,10 +282,39 @@ impl TextOp {
     }
 }
 
+/// Source literal passed to a header print, before decimal rendering.
+#[derive(Clone, Debug)]
+pub enum SampledLine {
+    Text(String),
+    Signed(i64),
+}
+
+/// A loop-local binding. The sole draw position is observable.
+#[derive(Clone, Debug)]
+pub enum SampledBinding {
+    Word(Term),
+    Draw(u64),
+}
+
+/// Typed operands before eliminating the immutable locals. Lexical slots
+/// are the range indices in order, mutable word, iteration counter, then
+/// the preceding local declarations. Bounds and the resolved update
+/// identity are shared with the enclosing sampled command.
+#[derive(Clone, Debug)]
+pub struct SampledCommand {
+    pub header: Vec<SampledLine>,
+    pub initial: i64,
+    pub locals: Vec<SampledBinding>,
+    pub arguments: Vec<Term>,
+    pub output: Print,
+}
+
 /// A finite rectangular sweep that prints one zero-seeded reduction
 /// per coordinate, consuming one fresh word at each update.
 #[derive(Clone, Debug)]
 pub struct SampledOutput {
+    /// A failed lexical projection leaves the reduction proof available.
+    pub source: Result<SampledCommand, &'static str>,
     /// Literal lines emitted before visiting the index space.
     pub prefix: Vec<String>,
     /// Positive bounds in outer-to-inner order, all zero based.

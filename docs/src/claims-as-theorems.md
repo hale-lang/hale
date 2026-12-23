@@ -266,6 +266,12 @@ proof covers the actual nested loops and the position of each
 `println`. It requires no assumption about randomness for this
 pointwise statement.
 
+Inspect `sweep_0_0_source` to see the ordered range loops and the
+arguments passed to the update. The theorem `c_0_sampling_0_command`
+checks that these lexical bindings produce exactly the projected
+sequence of draws and writes. It covers every valid answer tape and
+rejects a missing, extra or out-of-range answer at any pixel.
+
 The trace in `c_0_sampling_0_trace` records 323 calls on a successful
 run. The command writes the three header lines, then draws four times
 and writes one line at each of the 64 pixels. If the first pixel write

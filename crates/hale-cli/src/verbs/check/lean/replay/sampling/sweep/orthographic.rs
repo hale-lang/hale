@@ -212,6 +212,7 @@ mod tests {
     #[test]
     fn identify_axes_from_mixed_subpixel_rates() {
         let d = SampledOutput {
+            source: Err("no source command"),
             prefix: vec![],
             axes: vec![2, 3, 2],
             draws: 5,

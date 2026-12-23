@@ -2111,6 +2111,35 @@ has no successful observation. The theorem preserves the prefix lines
 as data. Interpreting a header as metadata for an external image
 format requires a separate format check.
 
+The optional `c_N_sampling_i_command` theorem checks the typed entry
+against that sweep. In `HaleIR.Sampling.Command.Source`, a header print
+retains its string or signed literal. Each nested range has its own
+bound. Inside the ranges, a mutable word starts at the source initializer.
+A counted loop introduces the actual counter and retains local expressions
+on either side of the draw. Slots follow lexical order. The assignment
+contains the resolved body and *all* of its original operands, including
+the running word. A final signed print reads the designated word slot.
+
+`Command.Projects` proves that exactly the valid tapes can supply the
+entry. On those tapes it preserves request order, returned draws and
+printed lines. `Command.Executes` uses the same driver and result type
+as the ordered trace. Its outcomes agree with the specification even
+when a driver refuses a request and changes its state.
+`Command.Projects.histories` proves that successive invocations on
+a valid multi-frame tape produce exactly the records consumed by
+the numerical reader, including any stopped frame. Tape rejection
+is distinct from a host refusal on a valid tape. The proof is by
+induction over the nested ranges and the iteration count. At every
+iteration the kernel checks the arguments obtained by evaluating the
+lexical bindings against those of the closed reduction for arbitrary
+coordinates, counter, draw and accumulator.
+
+This check caps the combined number of axes, bindings and arguments at
+128 and charges 32,768 nodes for local terms and their substitutions.
+An unsupported substitution or a limit leaves just `output.source`
+open. Resolution of typed calls, extraction of pure word terms, matching
+the supported statement forms and serialization remain trusted.
+
 For each coordinate, a fixed population consists of the integers from
 zero up to the exclusive bound. The reference maps each integer and
 the coordinate to a contribution. Statistical guarantees assume
@@ -2329,8 +2358,9 @@ The application model treats a random call as a request for one
 answer on its input tape and a print as a successful line event. The
 generator's distribution, host failures, byte encoding, exact
 normalization by the consumer and linked execution require their own
-evidence. Projection from the checked syntax to this command model
-remains trusted.
+evidence. Extraction from checked syntax to the lexical command
+remains trusted. When `output.source` is open, the further projection
+to the sampled sweep also remains trusted.
 
 The structural fragment accepts one inductive argument and an `Int`
 result. A family is a monomorphic record wrapping one nonoptional enum

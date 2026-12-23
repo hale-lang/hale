@@ -108,6 +108,7 @@ mod tests {
     #[test]
     fn closed_evaluation_has_independent_limits() {
         let mut d = SampledOutput {
+            source: Err("no source command"),
             prefix: vec![],
             axes: vec![3, 2],
             draws: 1,

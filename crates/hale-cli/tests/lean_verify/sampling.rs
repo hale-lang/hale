@@ -120,6 +120,10 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(image["trace"]["status"], "conditional");
     assert_eq!(image["frames"]["theorem"], "c_0_sampling_0_frames");
     assert_eq!(image["frames"]["status"], "conditional");
+    assert_eq!(image["source"]["status"], "checked");
+    assert_eq!(image["source"]["entry"], "sweep_0_0_source");
+    assert_eq!(image["source"]["theorem"], "c_0_sampling_0_command");
+    assert_eq!(image["source"]["printed_slot"], 2);
     assert_eq!(image["axes"], serde_json::json!([8, 8]));
     assert_eq!(image["draws"], 4);
     let visible = &image["visibility"];

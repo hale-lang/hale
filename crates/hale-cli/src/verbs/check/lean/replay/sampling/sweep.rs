@@ -1,5 +1,6 @@
 //! Bind a certified fold to its enclosing finite command. All geometry
 //! and call arguments are data. The Lean proof works for every sweep.
+mod command;
 mod orthographic;
 mod variance;
 mod visibility;
@@ -86,6 +87,19 @@ theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
                 "refused_or_incomplete_none","state_between_frames"]
         }
     });
+    law.row["output"]["source"] = match &d.source {
+        Ok(source) => command::emit(
+            &mut law.proof,
+            d,
+            source,
+            &command,
+            &name,
+            member,
+            &update,
+            reference,
+        ),
+        Err(reason) => serde_json::json!({"status":"open","reason":reason}),
+    };
     match variance::evaluate(d, law.spec) {
         Ok((num, den)) => {
             let certificate = format!("{name}_error");

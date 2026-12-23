@@ -153,6 +153,23 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                         return Err(format!("invalid sampled trace for claim {id}"));
                     }
                 }
+                if let Some(source) = output.get("source") {
+                    match source["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(source, "theorem")?;
+                            if t != format!("{name}_command")
+                                || source["entry"] != format!("sweep_{id}_{slot}_source")
+                                || output.get("trace").is_none() || !roots.insert(t)
+                            {
+                                return Err(format!("invalid sampled command for claim {id}"));
+                            }
+                        }
+                        Some("open") if source.get("theorem").is_none()
+                            && source.get("entry").is_none()
+                            && source["reason"].is_string() => {}
+                        _ => return Err(format!("invalid sampled command status for claim {id}")),
+                    }
+                }
                 if let Some(frames) = output.get("frames") {
                     let t = theorem(frames, "theorem")?;
                     if t != format!("{name}_frames") || frames["status"] != "conditional"
@@ -572,6 +589,23 @@ mod tests {
         m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_0_trace");
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_1_trace");
+        m["sampling"][0]["output"]["source"] =
+            json!({"status":"open","reason":"unsupported"});
+        assert!(!inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        m["sampling"][0]["output"]["source"] = json!({
+            "theorem":"c_3_sampling_1_command","entry":"sweep_3_1_source","status":"checked"
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        for (key, value) in [
+            ("status", "open"), ("entry", "sweep_3_2_source"), ("theorem", "c_3_sampling_0_command")
+        ] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["source"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
         m["sampling"][0]["output"]["frames"] =
             json!({"theorem":"c_3_sampling_1_frames","status":"conditional"});
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_frames"));

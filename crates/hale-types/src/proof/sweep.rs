@@ -1,10 +1,11 @@
 //! Stream commands over a rectangular index space. Every iteration
 //! consumes a fresh bounded draw. Only the loop-carried word may
 //! change. Omit the command if any statement lacks these semantics.
+mod command;
 use super::execute::Evaluator;
 use crate::stdlib_surface::{row, IntrinsicId, Lower};
 use crate::typed_bodies::{CalleeRef, TypedBodies};
-use hale_model::proof::{SampledOutput, Term};
+use hale_model::proof::{SampledLine, SampledOutput, Term};
 use hale_syntax::ast::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,12 +90,19 @@ pub(super) fn project(
         return None;
     }
     let mut body = &main.body.stmts[..];
+    let mut source = command::Reader::default();
     let mut prefix = vec![];
     while let Some((stmt, tail)) = body.split_first() {
         let Some(x) = printed(typed, stmt) else { break };
         prefix.push(match x {
-            Expr::Literal(Literal::String(s), _) if !s.chars().any(char::is_control) => s.clone(),
-            Expr::Literal(Literal::Int(n), _) => n.to_string(),
+            Expr::Literal(Literal::String(s), _) if !s.chars().any(char::is_control) => {
+                source.header.push(SampledLine::Text(s.clone()));
+                s.clone()
+            }
+            Expr::Literal(Literal::Int(n), _) => {
+                source.header.push(SampledLine::Signed(*n));
+                n.to_string()
+            }
             _ => return None,
         });
         body = tail;
@@ -107,6 +115,7 @@ pub(super) fn project(
         if !bound_names.insert(id) {
             return None;
         }
+        source.axes.push(id);
         axes.push(n);
         scope.insert(id.to_string(), Term::Arg(axes.len()));
         body = inner;
@@ -115,13 +124,14 @@ pub(super) fn project(
         name,
         is_mut: true,
         ty: None | Some(TypeExpr::Primitive(PrimType::Int, _)),
-        value: Expr::Literal(Literal::Int(0), _),
+        value: Expr::Literal(Literal::Int(initial), _),
         ..
     }, inner, output] = body
     else {
         return None;
     };
-    if !bound_names.insert(&name.name)
+    if *initial != 0
+        || !bound_names.insert(&name.name)
         || !matches!(printed(typed,output)?,Expr::Ident(id) if id.name==name.name)
     {
         return None;
@@ -147,7 +157,9 @@ pub(super) fn project(
         if !bound_names.insert(&name.name) {
             return None;
         }
-        let term = if let Some(n) = draw(typed, value) {
+        let limit = draw(typed, value);
+        source.locals.push((&name.name, value, limit));
+        let term = if let Some(n) = limit {
             if domain.replace(n).is_some() {
                 return None;
             }
@@ -193,13 +205,18 @@ pub(super) fn project(
         budget = budget.checked_sub(value.nodes())?;
         arguments.push(value);
     }
+    let slot = slot?;
+    source.accumulator = &name.name;
+    source.initial = *initial;
+    source.counter = counter;
     Some(SampledOutput {
+        source: source.read(eval, &scope, args, &arguments, slot),
         prefix,
         axes,
         draws,
         domain: domain?,
         callee: callee.clone(),
-        slot: slot?,
+        slot,
         arguments,
     })
 }

@@ -13,6 +13,14 @@ def ones : List Nat := [1,1,1,1,1]
 def title : List Event := [.line "Levels"]
 def batch : List Event := List.replicate 5 (.draw 7 1)
 
+def attempt (answers : List Nat) := Command.events sweep_1_1_source (fun _ => answers)
+
+#guard decide (attempt ones = some
+  (title ++ batch ++ [.line "-15"] ++ batch ++ [.line "25"] ++ batch ++ [.line "25"]))
+#guard decide (attempt [1,1,1,1,7] = none)
+#guard decide (attempt [1,1,1,1] = none)
+#guard decide (attempt [1,1,1,1,1,1] = none)
+
 #guard decide (observe 0 ones = ⟨[], 1000, some (.line "Levels","device")⟩)
 #guard decide (observe 3 ones =
   ⟨title ++ [.draw 7 1, .draw 7 1], 1003, some (.draw 7,"device")⟩)
