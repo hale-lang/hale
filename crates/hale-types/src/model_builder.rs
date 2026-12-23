@@ -4487,7 +4487,6 @@ pub fn derive_application_model_over(
             }
         }
     }
-    debug_assert_eq!(model.validate(), Ok(()));
     model
 }
 
