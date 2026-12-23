@@ -1,0 +1,60 @@
+// A ticket is free with a waiver, otherwise its value has to
+// fall in the advertised inclusive price band.
+type Tickets { node: Line = Line::Done; }
+type Line = enum { Done, Next(Int, Tickets) };
+
+fn selected(items: Tickets, waiver: Int) -> Tickets {
+    return match items.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(cost, xs) -> if cost - waiver == 0 {
+            Tickets { node: Line::Next(0, selected(xs, waiver)) }
+        } else { if ((cost - 40) & 31) == cost - 40 {
+            Tickets { node: Line::Next(cost, selected(xs, waiver)) }
+        } else { selected(xs, waiver) } },
+    };
+}
+
+fn priced(items: Tickets, waiver: Int) -> Tickets {
+    return match items.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(cost, xs) -> if cost == waiver {
+            Tickets { node: Line::Next(0, priced(xs, waiver)) }
+        } else { if cost < 40 { priced(xs, waiver) }
+            else { if cost > 71 { priced(xs, waiver) }
+                else { Tickets { node: Line::Next(cost, priced(xs, waiver)) } } } },
+    };
+}
+
+// An order must also be within the daily item limit.
+fn offer(items: Tickets, waiver: Int, count: Int) -> Tickets {
+    return if ((count - 2) & 7) == count - 2 {
+        selected(items, waiver)
+    } else { Tickets { node: Line::Done } };
+}
+
+fn orderSpec(items: Tickets, waiver: Int, count: Int) -> Tickets {
+    return if count < 2 { Tickets { node: Line::Done } } else {
+        if count > 9 { Tickets { node: Line::Done } } else { priced(items, waiver) }
+    };
+}
+
+group filters = { selected };
+group orders = { offer };
+claims {
+    sale: require refines(all orders, orderSpec);
+    admission: require refines(all filters, priced);
+}
+
+fn first(items: Tickets) -> Int {
+    return match items.node {
+        Line::Done -> -1,
+        Line::Next(cost, xs) -> cost,
+    };
+}
+
+fn main() {
+    let items = Tickets { node: Line::Next(39, Tickets { node: Line::Next(71, Tickets { }) }) };
+    std::test::assert(first(offer(items, 39, 2)) == 0, "waiver");
+    std::test::assert(first(offer(items, 41, 9)) == 71, "price band");
+    std::test::assert(first(offer(items, 41, 10)) == -1, "too many items");
+}

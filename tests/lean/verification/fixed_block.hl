@@ -1,0 +1,61 @@
+import "./deflate" as wire {
+    Octets,
+    put,
+    status,
+    totalBytes,
+    scalar,
+    decode,
+    rebuild,
+    octets,
+    encode,
+    padded,
+    unpacked,
+    relative,
+    tokens,
+    restored,
+    payload,
+    receive,
+    observed
+};
+
+group readers = { decode };
+claims {
+    bounded: require refines(all readers, scalar);
+}
+
+group wires = { rebuild };
+claims {
+    packing: require refines(all wires, octets);
+}
+
+group octetReaders = { unpacked };
+claims {
+    padding: require refines(all octetReaders, padded);
+}
+
+group emitted = { tokens };
+claims { valid: require refines(all emitted, relative); }
+
+group literalReaders = { restored };
+claims { content: require refines(all literalReaders, payload); }
+
+group codecs = { receive };
+claims { roundtrip: require refines(all codecs, observed); }
+
+fn main() {
+    let end = Octets { };
+    let payload = put(143, put(144, put(255, put(0, end))));
+    let recovered = decode(encode(payload), 4);
+    std::test::assert(totalBytes(recovered) == 542, "two code widths");
+    std::test::assert(status(recovered) == 0, "trailing padding");
+    let overlap = put(115, put(116, put(4, put(1, put(0, end)))));
+    let s = decode(overlap, 6);
+    std::test::assert(totalBytes(s) == 390, "overlapping copy");
+    std::test::assert(status(s) == 0, "end after full prefix");
+    let cut = decode(overlap, 5);
+    std::test::assert(totalBytes(cut) == 325, "short prefix");
+    std::test::assert(status(cut) == 5, "output space");
+    std::test::assert(status(decode(put(3, end), 0)) == 1, "truncated end");
+    std::test::assert(status(decode(put(0, end), 0)) == 2, "not a final fixed block");
+    std::test::assert(status(decode(put(3, put(2, end)), 0)) == 4, "missing history");
+}

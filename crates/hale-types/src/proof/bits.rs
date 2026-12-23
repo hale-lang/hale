@@ -3,6 +3,14 @@
 //! recomputes the routing from the original typed expressions.
 use hale_model::proof::Term;
 
+mod window;
+pub use window::{window, Window};
+pub(super) use window::{search, Outcome, CANDIDATES, VALUES};
+
+pub fn certifies(x: &Term, y: &Term) -> bool {
+    agrees(x, y) || window(x, y).is_some()
+}
+
 #[derive(PartialEq, Eq)]
 enum Wire {
     Fixed(bool),
@@ -62,8 +70,20 @@ fn route(t: &Term, i: u8) -> Wire {
 /// equality. Ordinary arithmetic keeps its own discovery and replay.
 pub fn agrees(x: &Term, y: &Term) -> bool {
     x != y
-        && x.nodes() + y.nodes() <= 256
+        && x.nodes() + y.nodes() <= 512
         && supported(x)
         && supported(y)
         && (0..64).all(|i| route(x, i) == route(y, i))
+}
+
+/// Return a bit whose values must be opposite. A mere mismatch of
+/// circuit shapes is insufficient to prove a comparison false.
+pub(super) fn separates(x: &Term, y: &Term) -> Option<u8> {
+    if x.nodes() + y.nodes() > 256 || !supported(x) || !supported(y) {
+        return None;
+    }
+    (0..64).find(|&i| {
+        route(x, i) == parity(route(y, i), Fixed(true))
+            || route(y, i) == parity(route(x, i), Fixed(true))
+    })
 }

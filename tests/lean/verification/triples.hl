@@ -1,0 +1,67 @@
+// A logger multiplexes three five-bit readings into each packet.
+// Missing positions in the last packet carry the idle code, 31.
+type Feed { node: Sample = Sample::End; }
+type Sample = enum { End, Next(Int, Feed) };
+type Log { node: Packet = Packet::End; }
+type Packet = enum { End, Write(Int, Log) };
+
+fn record(p: Int, t: Log) -> Log { return Log { node: Packet::Write(p, t) }; }
+fn send(xs: Feed, k: Int, p: Int) -> Log {
+    return match xs.node {
+        Sample::End -> if k == 0 { Log { node: Packet::End } }
+        else { if k == 1 { record(p | 32736, Log { node: Packet::End }) }
+            else { record(p | 31744, Log { node: Packet::End }) } },
+        Sample::Next(x, rest) -> if k == 0 { send(rest, 1, x & 31) }
+        else { if k == 1 { send(rest, 2, p | ((x & 31) << 5)) }
+            else { record(p | ((x & 31) << 10), send(rest, 0, 0)) } },
+    };
+}
+fn push(x: Int, t: Feed) -> Feed { return Feed { node: Sample::Next(x & 31, t) }; }
+fn receive(xs: Log) -> Feed {
+    return match xs.node {
+        Packet::End -> Feed { node: Sample::End },
+        Packet::Write(x, rest) -> push(x, push(x >> 5, push(x >> 10, receive(rest)))),
+    };
+}
+fn complete(xs: Feed, k: Int) -> Feed {
+    return match xs.node {
+        Sample::End -> if k == 1 { push(31, push(31, Feed { node: Sample::End })) }
+        else { if k == 2 { push(31, Feed { node: Sample::End }) }
+            else { Feed { node: Sample::End } } },
+        Sample::Next(x, rest) -> push(x, complete(rest, (k + 1) % 3)),
+    };
+}
+fn replay(xs: Feed) -> Feed { return receive(send(xs, 0, 0)); }
+fn expected(xs: Feed) -> Feed { return complete(xs, 0); }
+group logs = { replay };
+claims {
+    restored: require refines(all logs, expected);
+}
+
+// A second logger prepends an arbitrary existing log. Only the
+// incoming readings pass through the packet writer and reader.
+fn append(earlier: Feed, later: Feed) -> Feed {
+    return match earlier.node {
+        Sample::End -> later,
+        Sample::Next(x, rest) -> Feed { node: Sample::Next(x, append(rest, later)) },
+    };
+}
+fn recordMore(xs: Feed, earlier: Feed) -> Feed { return append(earlier, replay(xs)); }
+fn extended(xs: Feed, earlier: Feed) -> Feed { return append(earlier, expected(xs)); }
+group longer = { recordMore };
+claims {
+    retained: require refines(all longer, extended);
+}
+
+fn number(xs: Feed) -> Int {
+    return match xs.node {
+        Sample::End -> 0,
+        Sample::Next(b, rest) -> b + 100 * number(rest),
+    };
+}
+fn main() {
+    let before = push(8, Feed { });
+    let x = push(10, push(12, push(15, push(23, Feed { }))));
+    std::test::assert(number(replay(x)) == 313123151210, "last two idle slots");
+    std::test::assert(number(recordMore(x, before)) == 31312315121008, "earlier logger");
+}

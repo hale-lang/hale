@@ -1,0 +1,59 @@
+import "./deflate" as wire {
+    Octets,
+    Item,
+    Output,
+    Plan,
+    Action,
+    copies,
+    expand,
+    limit,
+    fused,
+    expected,
+    windowed,
+    windowSpec,
+    status,
+    totalBytes
+};
+
+// Literals carry low bytes. Distances are full words so both valid
+// large offsets and out-of-window requests survive unchanged.
+type Steps { node: Step = Step::Done; }
+type Step = enum { Done, Truncated, Emit(Int, Steps), Repeat(Int, Int, Steps) };
+fn prepare(xs: Steps) -> Plan {
+    return match xs.node {
+        Step::Done -> Plan { node: Action::End },
+        Step::Truncated -> Plan { node: Action::Short },
+        Step::Emit(x, t) -> Plan { node: Action::Literal(x & 255, prepare(t)) },
+        Step::Repeat(n, d, t) -> copies(n, d, prepare(t)),
+    };
+}
+
+fn rendered(xs: Steps, n: Int) -> Output {
+    return limit(expand(prepare(xs), Octets { node: Item::End }, 32768), n);
+}
+fn decodeSteps(xs: Steps, n: Int) -> Output {
+    return fused(prepare(xs), n);
+}
+
+group publicPlans = { windowed };
+group rawPlans = { fused };
+group instructions = { decodeSteps };
+claims {
+    advertised: require refines(all publicPlans, windowSpec);
+    unrestricted: require refines(all rawPlans, expected);
+    prepared: require refines(all instructions, rendered);
+}
+
+fn main() {
+    let short = Steps { node: Step::Truncated };
+    let repeat = Steps { node: Step::Repeat(3, 1, short) };
+    let start = Steps { node: Step::Emit(-1, repeat) };
+    std::test::assert(totalBytes(decodeSteps(start, 4)) == 1020, "overlap");
+    std::test::assert(status(decodeSteps(start, 4)) == 1, "malformed suffix");
+    std::test::assert(status(decodeSteps(start, 3)) == 5, "full first");
+    let bad = Steps { node: Step::Repeat(3, 32769, short) };
+    let invalid = Steps { node: Step::Emit(1, bad) };
+    std::test::assert(status(decodeSteps(invalid, 1)) == 4, "bad distance before full");
+    let raw = Plan { node: Action::Literal(511, Plan { }) };
+    std::test::assert(totalBytes(fused(raw, 1)) == 511, "unchecked plan preserves words");
+}

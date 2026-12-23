@@ -6,22 +6,29 @@ fn linked_bit_contracts_keep_positional_inputs_and_extra_binders() {
     let src =
         fs::read_to_string(repo().join("tests/lean/verification/positional_bits.hl")).unwrap();
     fs::write(dir.join("main.hl"), src).unwrap();
-    let (code, out, err) = run(
-        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
     let mut args = vec![
         "verify",
         "main.hl",
         "--target",
         "wasm32",
-        "--lean-artifact",
-        "app.wasm",
         "--lean",
         "pkg",
         "--lean-derive",
     ];
+    let link = std::process::Command::new("wasm-ld")
+        .arg("--version")
+        .output()
+        .is_ok();
+    if link {
+        let (code, out, err) = run(
+            &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        args.extend(["--lean-artifact", "app.wasm"]);
+    } else {
+        eprintln!("wasm-ld unavailable, checking the source proofs only");
+    }
     if lake().is_some() {
         args.extend(["--check-lean", "pkg"]);
     }
@@ -29,7 +36,7 @@ fn linked_bit_contracts_keep_positional_inputs_and_extra_binders() {
     assert_eq!(code, 0, "{out} {err}");
     let pkg = dir.join("pkg");
     let source = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
-    let linked = fs::read_to_string(pkg.join("Artifact.lean")).unwrap();
+    let linked = link.then(|| fs::read_to_string(pkg.join("Artifact.lean")).unwrap());
     for (i, params) in ["x0", "x0 x1"].iter().enumerate() {
         let law = source
             .lines()
@@ -39,11 +46,92 @@ fn linked_bit_contracts_keep_positional_inputs_and_extra_binders() {
             law.contains(&format!("∀ {params} : BitVec 64")) && law.contains("HaleIR.Bits.checked"),
             "{law}"
         );
-        assert!(
-            linked.contains(&format!("theorem c_{i}_bytes"))
-                && linked.contains(&format!("c_{i} {params}"))
-        );
+        if let Some(linked) = &linked {
+            assert!(
+                linked.contains(&format!("theorem c_{i}_bytes"))
+                    && linked.contains(&format!("c_{i} {params}"))
+            );
+        }
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn check_window(dir: &std::path::Path, src: &str, pass: bool) -> serde_json::Value {
+    fs::write(dir.join("main.hl"), src).unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if pass && lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, dir);
+    assert_eq!(code == 0, pass, "{out} {err}");
+    manifest(dir)
+}
+
+#[test]
+fn fixed_alphabet_checks_every_prefix_and_binds_the_consumed_length() {
+    let dir = scratch("fixed-alphabet");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/fixed_codes.hl")).unwrap();
+    let m = check_window(&dir, &src, true);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
+    let replay = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(replay.matches("@HaleIR.Bits.masked").count(), 3);
+    assert!(replay.contains("@HaleIR.Bits.checked"));
+    // A single reserved prefix, well away from the boundary samples.
+    let bad = src.replacen("if p >= 396", "if p > 396", 1);
+    let m = check_window(&dir, &bad, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 2, 3]));
+    let failed = &m["not_emitted"][0];
+    assert_eq!(failed["verdict"], "violated");
+    assert!(failed["reason"].as_str().unwrap().contains("[396]"));
+    // All prefixes below 512 still agree. The high bits now matter.
+    let high = src.replace(
+        "let p = x & 511;",
+        "if x == 12345 { return 0; } let p = x & 511;",
+    );
+    let m = check_window(&dir, &high, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 2, 3]));
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    // Preserve every symbol but report the wrong number of bits for a length.
+    let bad = src.replace("(7 << 9)", "(8 << 9)");
+    let m = check_window(&dir, &bad, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2]));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn masked_arithmetic_keeps_ordered_guards_in_contracts_and_multi_input_comparisons() {
+    let dir = scratch("masked-tariff");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/tariff.hl")).unwrap();
+    let m = check_window(&dir, &src, true);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1]));
+    let wider = src.replace("& 63", "& 2047");
+    let m = check_window(&dir, &wider, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([1]));
+    let proof = &m["not_emitted"][0]["proof"];
+    assert_eq!(proof["kind"], "exhausted");
+    let b = proof["budgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "window_values")
+        .unwrap();
+    assert_eq!(b["configured"], 1024);
+    assert_eq!(b["consumed"], 0);
+    assert_eq!(b["requested"], 2048);
+    let sparse = src
+        .replace("let d = (a - b) & 63;", "let d = a & 5;")
+        .replace("if d < 23", "if d == 2 { return 99; } if d < 23");
+    let m = check_window(&dir, &sparse, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([1]));
+    assert_eq!(m["not_emitted"][0]["verdict"], "uncertified");
+    let bad = src.replace("return v - 8;", "if v == 17 { return 100; } return v - 8;");
+    let m = check_window(&dir, &bad, false);
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert!(m["not_emitted"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("[17]"));
     fs::remove_dir_all(dir).unwrap();
 }
 

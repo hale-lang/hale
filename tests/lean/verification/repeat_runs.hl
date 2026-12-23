@@ -1,0 +1,77 @@
+import "./deflate" as wire { Octets, Item, Plan, Action, put, prepend, copies };
+
+// Success carries the entire original suffix. The reader inspects the
+// requested constructors, including their payloads, in sequence order.
+type Inspection { node: Seen = Seen::Wrong; }
+type Seen = enum { Wrong, Widths(Octets), Actions(Plan) };
+
+fn readWidths(xs: Octets, n: Int, width: Int) -> Inspection {
+    return match xs.node {
+        Item::End -> if n == 0 { Inspection { node: Seen::Widths(xs) } }
+        else { Inspection { node: Seen::Wrong } },
+        Item::More(w, t) -> if n == 0 { Inspection { node: Seen::Widths(xs) } }
+        else {
+            if w == width { readWidths(t, n - 1, width) } else { Inspection { node: Seen::Wrong } }
+        },
+    };
+}
+
+fn readCopies(p: Plan, n: Int, d: Int) -> Inspection {
+    return match p.node {
+        Action::End -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Short -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Header -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Reserved -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Length -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Trailing -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Boundary(rest) -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Literal(x, t) -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { Inspection { node: Seen::Wrong } },
+        Action::Copy(x, t) -> if n == 0 { Inspection { node: Seen::Actions(p) } }
+        else { if x == d { readCopies(t, n - 1, d) } else { Inspection { node: Seen::Wrong } } },
+    };
+}
+
+fn recoverWidths(xs: Octets, cmd: Int) -> Inspection {
+    return readWidths(prepend(xs, cmd), (cmd >> 4) & 255, cmd & 15);
+}
+fn originalWidths(xs: Octets, cmd: Int) -> Inspection {
+    return Inspection { node: Seen::Widths(xs) };
+}
+fn recoverCopies(p: Plan, n: Int, d: Int) -> Inspection {
+    return readCopies(copies(n, d, p), n & 511, d);
+}
+fn originalPlan(p: Plan, n: Int, d: Int) -> Inspection {
+    return Inspection { node: Seen::Actions(p) };
+}
+
+group widths = { recoverWidths };
+group matches = { recoverCopies };
+claims {
+    exactWidths: require refines(all widths, originalWidths);
+    exactCopies: require refines(all matches, originalPlan);
+}
+
+fn accepted(i: Inspection) -> Int {
+    return match i.node {
+        Seen::Wrong -> 0,
+        Seen::Widths(xs) -> 1,
+        Seen::Actions(p) -> 2,
+    };
+}
+
+fn main() {
+    let xs = put(7, Octets { });
+    let p = Plan { node: Action::Short };
+    std::test::assert(accepted(recoverWidths(xs, (138 << 4) | 4)) == 1, "long batch");
+    std::test::assert(accepted(recoverCopies(p, 258, 32768)) == 2, "longest match");
+    std::test::assert(accepted(readWidths(xs, 1, 8)) == 0, "wrong width");
+    std::test::assert(accepted(readCopies(copies(1, 3, p), 1, 4)) == 0, "wrong distance");
+}

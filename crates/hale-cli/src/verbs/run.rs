@@ -110,6 +110,7 @@ pub(crate) fn run_program(
     // fingerprinted into the execution identity below, so a
     // recording carries the options it was made under.
     options: hale_codegen::BuildOptions,
+    derive_theorems: bool,
     // GH #527 B3 / GH #887: `--observe` publishes the program's
     // observation segment. It is the CHILD's setting, so it rides
     // down to the `Command` that starts the child rather than being
@@ -133,7 +134,8 @@ pub(crate) fn run_program(
     // files as one seed and resolves the union of their imports (WS3.3:
     // `run` and `build` produce the same merged-and-resolved program;
     // `run` execs it instead of writing a binary).
-    let config = build_config(&options, &env_spec, false);
+    let mut config = build_config(&options, &env_spec, false);
+    config.derive_theorems = derive_theorems;
     let snap = match Snapshot::load(target, LoadMode::WholeSeed, &Disk, config) {
         Ok(s) => s,
         // `run` has no machine-readable channel: the located text.

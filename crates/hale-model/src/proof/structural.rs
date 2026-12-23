@@ -28,6 +28,13 @@ pub enum Op {
     Add,
     Sub,
     Mul,
+    /// Signed remainder with a strictly positive literal divisor.
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 /// Parameters have the first slots, then the bound payload fields.
@@ -36,6 +43,8 @@ pub enum Value {
     Slot(usize),
     Lit(i64),
     Binary(Op, Box<Value>, Box<Value>),
+    /// Compare two words in source order, then evaluate the selected arm.
+    Branch(super::Compare, Box<[Value; 2]>, Box<Value>, Box<Value>),
     Construct(usize, usize, Vec<Value>),
     Apply(usize, Vec<Value>),
 }
@@ -55,16 +64,32 @@ pub struct Function {
     pub inputs: Vec<Sort>,
     /// Successful return type.
     pub result: Sort,
-    /// Full typed definition, or the unsupported projection reason.
-    pub equations: Result<Equations, &'static str>,
+    /// Full typed definition, or the exact projection failure.
+    pub equations: Result<Equations, super::ProjectionIssue>,
+}
+
+/// Source observations of a free entry with pure structural inputs.
+/// All values are closed. Apply and Construct use the same indices as
+/// the containing program's equations. No assertion is assumed true.
+#[derive(Clone, Debug)]
+pub struct Command {
+    /// Equality operands in statement order. Stop at the first failure.
+    pub equalities: Vec<(Value, Value)>,
+    /// The argument of the final signed println, reached only on success.
+    pub printed: Value,
+    /// Validated transitive dependencies, with callees before callers.
+    pub order: Vec<usize>,
 }
 
 #[derive(Default, Clone, Debug)]
 pub struct Program {
-    /// Self-recursive or nonrecursive wrapper types.
+    /// Earlier families may occur as fields. A self-reference
+    /// denotes a recursive child of the current inductive family.
     pub families: Vec<Family>,
     /// Canonical declaration names mapped to function indices.
     pub symbols: BTreeMap<String, usize>,
     /// Calls index this table even in a partially supported program.
     pub functions: Vec<Function>,
+    /// A complete closed entry when every statement is supported.
+    pub command: Option<Command>,
 }
