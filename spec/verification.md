@@ -2230,7 +2230,8 @@ Then the coordinate order, requested bound, valid tape set and ordered
 outputs over every valid tape agree. Two commands can have the same
 refinement and range claims while printing different headers. This
 relation requires the separate camera proofs and interface equalities.
-Host failures and byte encodings remain outside the relation.
+This successful-output relation also supplies the premises for
+the ordered call comparison below.
 
 The host theorem is conditional. A fixed finite seed space may
 fail the multiplicity test even for one frame. For a nontrivial
@@ -2243,6 +2244,37 @@ The object at `sampling[].output.visibility.scene` records the inferred
 parameters or the reason reconstruction remained open. In particular
 a failed fit does not affect the ordered comparisons, the independently
 proved range or the statistical error law.
+
+For each projected sweep, `c_N_sampling_i_trace` gives a
+`HaleIR.Sampling.Host.Certified` contract. It uses the same update and
+argument mapping as the image theorem. The required sequence is defined
+by the header, ordered coordinates, bound, tape and specified signal.
+Each draw precedes its coordinate's line. The full schedule contains
+the header length plus the coordinate count times one plus the number
+of draws per coordinate. Filtering the successful schedule for writes
+recovers the command output. This proof uses no distributional or
+geometric assumptions.
+
+A backend supplies a `Host.Driver` over its own state and error types.
+On a draw the driver sees the exclusive upper bound. On a write it sees
+the requested text. A success commits the event, including the answer
+from the tape for a draw, and advances the state. A refusal has its own
+post-state and error. The `outcomes` field proves that running the
+projected schedule gives exactly `Host.Observed` on the required
+sequence. The `failure` field applies to every decomposition into a
+successful prefix, one refused request and an arbitrary suffix. Only
+the prefix is committed. A failed draw supplies no answer.
+
+The manifest records this conditional result in `sampling[].output.trace`.
+The host must bind successful draws to a valid tape, preserve call order,
+write complete lines atomically and stop on the first error. A partial
+run can use any valid tape extending the answers it observed. Byte
+encoding, actual device behavior, runtime error handling and linked
+execution remain open. For substitution, give the trace theorem's
+`substitute` field the `lines`, `order`, `requests`, `domain` and
+`output` fields from `Marginal.Agreement`, or prove them separately.
+The result preserves accepted tapes and every outcome for the same
+driver and initial state, including error states.
 
 For small finite spaces, discovery also proposes a reduced rational
 value for the sum of coordinate variances. With D possible draws and

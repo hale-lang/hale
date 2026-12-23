@@ -266,6 +266,19 @@ proof covers the actual nested loops and the position of each
 `println`. It requires no assumption about randomness for this
 pointwise statement.
 
+The trace in `c_0_sampling_0_trace` records 323 calls on a successful
+run. The command writes the three header lines, then draws four times
+and writes one line at each of the 64 pixels. If the first pixel write
+fails, the completed prefix contains three lines and four answers.
+The result records the attempted line, the error and the host state
+after that call. If a draw fails, its requested bound remains visible
+and there is no answer for that call.
+
+This rule requires a valid tape for successful draws, line writes
+that commit atomically and a host that stops on the first error.
+A refusal can change host state. Partial byte writes and the concrete
+error behavior of the runtime require separate evidence.
+
 For repeated images hold the scene fixed. Suppose each pixel receives
 independent uniform draws across all frames. Combine the printed totals
 in a wider type and normalize by four times the frame count. The

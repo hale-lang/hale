@@ -4,6 +4,9 @@ use super::{lake, repo, run, scratch};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+#[path = "sampling/failure.rs"]
+mod failure;
+
 const RESERVE: &str = include_str!("../fixtures/weighted/main.hl");
 
 fn emit(dir: &Path, src: &str, derive: bool, admit: bool) -> Value {
@@ -113,6 +116,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(row["capacity"]["max_chunk"], i64::MAX / 224);
     let image = &row["output"];
     assert_eq!(image["theorem"], "c_0_sampling_0_output");
+    assert_eq!(image["trace"]["theorem"], "c_0_sampling_0_trace");
+    assert_eq!(image["trace"]["status"], "conditional");
     assert_eq!(image["axes"], serde_json::json!([8, 8]));
     assert_eq!(image["draws"], 4);
     let visible = &image["visibility"];
