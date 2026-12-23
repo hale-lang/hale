@@ -41,6 +41,8 @@ const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -210,7 +212,9 @@ enum Property {
     Pair(usize),
     /// The reference function of a `refines` claim. Only its model body
     /// is read. It need not be linked at all.
-    Reference(usize),
+    /// The reference function, and where the model's theorem for the
+    /// ordinal states the group's agreement with it.
+    Reference(usize, String),
     Isolation,
     Secure,
     Steps(i64),
@@ -314,7 +318,22 @@ fn select(
                         let (Some(g), None) = (ids.next(), ids.next()) else {
                             continue;
                         };
-                        Property::Reference(g)
+                        // The model's theorem is a conjunction in the
+                        // order of its evidence. The group's agreement
+                        // with the reference is one conjunct of it.
+                        let Ok(evidence) = hale_types::proof::evaluate(table, model, q) else {
+                            continue;
+                        };
+                        let Some(at) = evidence.iter().position(|e| {
+                            matches!(e, hale_types::proof::Evidence::Refinement { .. })
+                        }) else {
+                            continue;
+                        };
+                        let mut law = format!("c_{}{}", t.ordinal, ".2".repeat(at));
+                        if at + 1 < evidence.len() {
+                            law.push_str(".1");
+                        }
+                        Property::Reference(g, law)
                     }
                     Predicate::ConstantTime(_) => Property::Secure,
                     Predicate::StepBound(limit) => Property::Steps(limit),
@@ -376,7 +395,7 @@ fn select(
         // free functions with supported bodies has a linked binding.
         // Any other keeps its model theorem, whole, and is no reason to
         // refuse the rest of the package.
-        if matches!(property, Property::Reference(_))
+        if matches!(property, Property::Reference(..))
             && (!p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)))
         {
             continue;
@@ -561,7 +580,7 @@ pub(super) fn emit(
             Property::Result(..)
             | Property::Contract(_)
             | Property::Named(_)
-            | Property::Reference(_)
+            | Property::Reference(..)
             | Property::Independent(_) => {
                 refined.insert(*function);
             }
@@ -570,7 +589,7 @@ pub(super) fn emit(
     }
     if selected
         .iter()
-        .any(|s| matches!(s.property, Property::Reference(_)))
+        .any(|s| matches!(s.property, Property::Reference(..)))
     {
         text.push_str(REFERENCE);
     }
@@ -663,7 +682,7 @@ pub(super) fn emit(
                                 | Property::Contract(_)
                                 | Property::Independent(_)
                                 | Property::Pair(_)
-                                | Property::Reference(_)
+                                | Property::Reference(..)
                                 | Property::Termination
                                 | Property::NoWait
                         )
@@ -686,7 +705,13 @@ pub(super) fn emit(
                 let decoder = if b.export { "exported" } else { "internal" };
                 format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
             };
-            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value")
+            // Structured branches can prove a returned value, but the
+            // trace-based theorems below still require a fixed-path entry.
+            let mut value = format!("entry_{f}.map HaleWord.Entry.value");
+            if !b.export && !b.scratch {
+                value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
+            }
+            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
         } else if b.export {
             // select() leaves these unbound on native targets.
             return Err(format!(
@@ -867,7 +892,7 @@ theorem {label}_bytes : ∀ {vars} other : W, run linked_{f} [{list}] = run link
             Property::Pair(g)=>writeln!(text,"
 theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}] :=
   {lambda}(refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars})).trans (refine_{g}.2 {vars}).symm)"),
-            Property::Reference(g) => {
+            Property::Reference(g, law) => {
                 // One evidence row covers the whole group, so the model's
                 // theorem is used whole, whichever member this is.
                 let reference = &model.entities.functions[g];
@@ -900,7 +925,7 @@ theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR
   HaleReference.computes (code := {code})
     (fun ρ => (show run linked_{f} (List.ofFn ρ) = run linked_{f} [{given}] from rfl).trans
       ((refine_{f}.2 {applied}).trans (congrArg some ({label}_model ρ))))
-    (fun ρ => HaleReference.member c_{n} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
+    (fun ρ => HaleReference.member {law} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
             }
             Property::Result(arg,mul) => {
                 let i = slot(&arg)?;
@@ -991,6 +1016,16 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .unwrap();
         bindings.push(record);
     }
+    // The record reader also consumes the session reader's event
+    // semantics. Include that interpreter only once in a mixed package.
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
     heap::emit(
         &states,
         model,
@@ -1008,14 +1043,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
     if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
         return Ok(None);
     }
-    session::emit(
-        &sessions,
-        target,
-        &bytes,
-        &mut text,
-        &mut entries,
-        &mut bindings,
-    )?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);

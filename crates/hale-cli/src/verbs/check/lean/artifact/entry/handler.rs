@@ -192,12 +192,12 @@ fn plan(model: &ApplicationModel, id: FunctionId, depth: usize) -> Result<Plan, 
     let (cells, shape) = match &a.child {
         Some(child) => {
             let pointer = |key: &str| key == child;
-            let at = record::slot(model, locus, child, &pointer)
+            let at = record::slot(model, locus, child, &pointer, 8)
                 .map_err(|_| "the child is not a word of the receiver")?;
             let mut cells = a
                 .frame
                 .iter()
-                .map(|kept| record::slot(model, locus, kept, &pointer).map(Cell::Direct))
+                .map(|kept| record::slot(model, locus, kept, &pointer, 8).map(Cell::Direct))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| "a kept field outside the receiver's own words")?;
             for c in &inner.cells {
