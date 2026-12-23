@@ -152,6 +152,7 @@ inductive Val where
   | add (a b : Val)
   | sub (a b : Val)
   | pick (rel : Rel) (a b t e : Val)
+  | given (r : Nat) (d : Int)
   deriving DecidableEq, Repr
 
 /-- What the word loaded at an event is: a record's address, or a value. -/
@@ -221,6 +222,12 @@ def Heap.meaning (h : Heap) (p : Pointer) (self : Nat) (scope : List Cell) (a : 
       | .behind _ _ => none
   | none => none
 
+/-- Two outcomes that leave every state word in scope with one value. -/
+def agreed (scope : List Cell) (y n : List (Cell × Val)) : Option (List (Cell × Val)) :=
+  if scope.all (fun k => (y.lookup k).getD (.cell k) == (n.lookup k).getD (.cell k)) then
+    some (scope.map fun k => (k, (y.lookup k).getD (.cell k)))
+  else none
+
 /-- The value each record word in scope holds when the method returns.
     `p` is the width of the receiver's pointers, `self` the register
     the receiver arrives in and `calls` the routines the method may
@@ -229,23 +236,26 @@ def Heap.meaning (h : Heap) (p : Pointer) (self : Nat) (scope : List Cell) (a : 
     A load that is neither a record pointer nor a record word in scope
     is not followed: its value has no meaning, and a test or a store
     that uses it is refused. Every store has to be a whole word, of a
-    followed value, to a record word in scope. Every test has to
-    compare two followed values as whole words. -/
+    followed value, to a record word in scope. A test either compares
+    two followed values as whole words, or is one whose two outcomes
+    leave every state word with the same value, so that it does not
+    matter what it compared. -/
 def update (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell) :
     Tree → Heap → Option (List (Cell × Val))
-  | .ret, h => some (scope.map fun c => (c, h.read c))
+  | .ret _, h => some (scope.map fun c => (c, h.read c))
   | .halt, _ => none
   | .stuck _, _ => none
   | .branch c yes no, h =>
-    match h.val c.a, h.val c.b, update p self calls scope yes h, update p self calls scope no h with
-    | some a, some b, some y, some n =>
-      if c.bytes == 8 then
+    match update p self calls scope yes h, update p self calls scope no h with
+    | some y, some n =>
+      match (if c.bytes == 8 then h.val c.a else none), h.val c.b with
+      | some a, some b =>
         some (scope.map fun k =>
           let yv := (y.lookup k).getD (.cell k)
           let nv := (n.lookup k).getD (.cell k)
           (k, if yv == nv then yv else .pick c.rel a b yv nv))
-      else none
-    | _, _, _, _ => none
+      | _, _ => agreed scope y n
+    | _, _ => none
   | .step e rest, h =>
     let next := {h with site := h.site+1}
     match e with
@@ -286,6 +296,7 @@ def Val.eval (p : Pointer) (e : Env) (self : W) (m : Mem) : Val → W
   | .pick rel a b t f =>
     if rel.holds (a.eval p e self m) (b.eval p e self m) then t.eval p e self m
     else f.eval p e self m
+  | .given r d => m.word (e.reg r + BitVec.ofInt 64 d)
 
 /-- Separation. The state words in scope share no byte with each
     other or with the receiver's pointers to the records among them. -/
@@ -555,21 +566,23 @@ theorem update_returns (p : Pointer) (self : Nat) (calls : List Int) (scope : Li
       update p self calls scope t h = some out → (t.run sp e site w).2 = .ret := by
   intro t
   induction t with
-  | ret => intros; rfl
+  | ret _ => intros; rfl
   | halt => intro h out site w hu; simp [update] at hu
   | stuck pc => intro h out site w hu; simp [update] at hu
   | branch c yes no ihy ihn =>
     intro h out site w hu
-    simp only [update] at hu
-    split at hu
-    · rename_i hy hn
-      simp only [Tree.run]
-      by_cases hh : c.holds sp w e = true
-      · simp only [hh, ↓reduceIte]
-        exact ihy h _ site w hy
-      · simp only [hh]
-        exact ihn h _ site w hn
-    · cases hu
+    cases hy : update p self calls scope yes h with
+    | none => simp [update, hy] at hu
+    | some y =>
+      cases hn : update p self calls scope no h with
+      | none => simp [update, hy, hn] at hu
+      | some n =>
+        simp only [Tree.run]
+        by_cases hh : c.holds sp w e = true
+        · simp only [hh, ↓reduceIte]
+          exact ihy h _ site w hy
+        · simp only [hh]
+          exact ihn h _ site w hn
   | step ev rest ih =>
     intro h out site w hu
     simp only [Tree.run]
@@ -604,7 +617,7 @@ theorem update_sound (p : Pointer) (self : Nat) (calls : List Int) (scope : List
   induction t with
   | halt => intro h out m w hu; simp [update] at hu
   | stuck pc => intro h out m w hu; simp [update] at hu
-  | ret =>
+  | ret _ =>
     intro h out m w hu tr m' rep c hin
     simp only [update, Option.some.injEq] at hu
     subst hu
@@ -613,28 +626,53 @@ theorem update_sound (p : Pointer) (self : Nat) (calls : List Int) (scope : List
     exact tr.cells c hin
   | branch t yes no ihy ihn =>
     intro h out m w hu tr m' rep c hin
-    simp only [update] at hu
-    split at hu
-    · rename_i a b y n ha hb hy hn
-      split at hu
-      · rename_i hbytes
-        have hbytes : t.bytes = 8 := by simpa using hbytes
-        simp only [Option.some.injEq] at hu
-        subst hu
-        rw [lookup_map_self _ scope c hin]
+    cases hy : update p self calls scope yes h with
+    | none => simp [update, hy] at hu
+    | some y =>
+      cases hn : update p self calls scope no h with
+      | none => simp [update, hy, hn] at hu
+      | some n =>
+        simp only [update, hy, hn] at hu
         simp only [Tree.run] at rep
-        have hrel := rel_holds (sp := sp) (w := w) (e := e) hbytes
-        rw [val_eval tr ha, val_eval tr hb] at hrel
-        simp only [Option.getD_some]
-        rw [join_eval, ← hrel]
-        by_cases hh : t.holds sp w e = true
-        · simp only [hh, ↓reduceIte] at rep ⊢
-          exact ihy h y m w hy tr m' rep c hin
-        · have hf : t.holds sp w e = false := by simpa using hh
-          simp only [hf, Bool.false_eq_true, ↓reduceIte] at rep ⊢
-          exact ihn h n m w hn tr m' rep c hin
-      · cases hu
-    · cases hu
+        split at hu
+        · rename_i a b ha hb
+          have hbytes : t.bytes = 8 := by
+            by_cases h8 : t.bytes = 8
+            · exact h8
+            · simp [h8] at ha
+          have ha : h.val t.a = some a := by simpa [hbytes] using ha
+          simp only [Option.some.injEq] at hu
+          subst hu
+          rw [lookup_map_self _ scope c hin]
+          have hrel := rel_holds (sp := sp) (w := w) (e := e) hbytes
+          rw [val_eval tr ha, val_eval tr hb] at hrel
+          simp only [Option.getD_some]
+          rw [join_eval, ← hrel]
+          by_cases hh : t.holds sp w e = true
+          · simp only [hh, ↓reduceIte] at rep ⊢
+            exact ihy h y m w hy tr m' rep c hin
+          · have hf : t.holds sp w e = false := by simpa using hh
+            simp only [hf, Bool.false_eq_true, ↓reduceIte] at rep ⊢
+            exact ihn h n m w hn tr m' rep c hin
+        · -- The test is not followed, and it does not matter: both
+          -- outcomes leave this word with the same value.
+          unfold agreed at hu
+          split at hu
+          · rename_i hall
+            simp only [Option.some.injEq] at hu
+            subst hu
+            rw [lookup_map_self _ scope c hin]
+            simp only [Option.getD_some]
+            have same : (y.lookup c).getD (.cell c) = (n.lookup c).getD (.cell c) :=
+              eq_of_beq (List.all_eq_true.mp hall c hin)
+            by_cases hh : t.holds sp w e = true
+            · simp only [hh, ↓reduceIte] at rep
+              exact ihy h y m w hy tr m' rep c hin
+            · have hf : t.holds sp w e = false := by simpa using hh
+              simp only [hf, Bool.false_eq_true, ↓reduceIte] at rep
+              rw [same]
+              exact ihn h n m w hn tr m' rep c hin
+          · cases hu
   | step ev rest ih =>
     intro h out m w hu tr m' rep c hin
     cases ev with
@@ -793,6 +831,7 @@ def Val.pos (scope : List Cell) (regs : List Nat) : Val → Option Pos
     match a.pos scope regs, b.pos scope regs, t.pos scope regs, f.pos scope regs with
     | some a, some b, some t, some f => some (.pick rel a b t f)
     | _, _, _, _ => none
+  | .given _ _ => none
 
 def Pos.eval (xs args : List W) : Pos → W
   | .state i => xs.getD i 0
@@ -907,6 +946,7 @@ theorem pos_eval {q : Pointer} {scope : List Cell} {regs : List Nat} {e : Env} {
       cases h
       simp only [Pos.eval, Val.eval, iha ha, ihb hb, iht ht, ihf hf]
     · cases h
+  | given r d => intro p h; simp only [Val.pos] at h; cases h
 
 theorem collect_map {α β γ : Type} (f : α → Option β) (g : β → γ) (k : α → γ)
     (hyp : ∀ a b, f a = some b → g b = k a) :
@@ -998,5 +1038,548 @@ theorem realizes_of_program {p : Pointer} {self : Nat} {calls : List Int} {scope
         some (f (state p (e.reg self) m0 m0 scope ++ regs.map e.reg))) :
     Realizes p self sp scope regs t f :=
   fun e m0 m' sep rep => program_runs sp e m0 m' sep rep (h e m0)
+
+end HaleTrace
+
+namespace HaleTrace
+
+/-! ### A method of a child locus, in its parent's words
+
+A parent holds a pointer to a child locus, and the child's signed
+words are state of the parent too. A method of the child runs with the
+child as its receiver and knows nothing of the parent. `update_frame`
+is what makes its proof usable there: a run the analysis accepts
+stores only to its own state words, so a word that shares no byte with
+them, and that the called routines keep, is as it was. -/
+
+/-- A run of an accepted method leaves alone every word that shares no
+    byte with its state words and that its calls keep. -/
+theorem update_frame (p : Pointer) (self : Nat) (calls : List Int) (scope : List Cell)
+    (sp : Nat) (e : Env) (m0 : Mem) (sep : Sep p (e.reg self) m0 scope)
+    (keep : Mem → Mem → Prop) (b : W)
+    (away : ∀ c ∈ scope, apartW (c.addr p (e.reg self) m0) b)
+    (kept : ∀ m₁ m₂, keep m₁ m₂ → Keeps p (e.reg self) m0 scope m₁ m₂ ∧ m₂.word b = m₁.word b) :
+    ∀ (t : Tree) (h : Heap) (out : List (Cell × Val)) (m : Mem) (w : Nat → Nat),
+      update p self calls scope t h = some out → Track p (e.reg self) scope e m0 m h w →
+      ∀ m', Replay keep m (t.run sp e h.site w).1 m' → m'.word b = m.word b := by
+  intro t
+  induction t with
+  | halt => intro h out m w hu; simp [update] at hu
+  | stuck pc => intro h out m w hu; simp [update] at hu
+  | ret _ =>
+    intro h out m w _ _ m' rep
+    cases rep
+    rfl
+  | branch t yes no ihy ihn =>
+    intro h out m w hu tr m' rep
+    cases hy : update p self calls scope yes h with
+    | none => simp [update, hy] at hu
+    | some y =>
+      cases hn : update p self calls scope no h with
+      | none => simp [update, hy, hn] at hu
+      | some n =>
+        simp only [Tree.run] at rep
+        by_cases hh : t.holds sp w e = true
+        · simp only [hh, ↓reduceIte] at rep
+          exact ihy h y m w hy tr m' rep
+        · have hf : t.holds sp w e = false := by simpa using hh
+          simp only [hf, Bool.false_eq_true, ↓reduceIte] at rep
+          exact ihn h n m w hn tr m' rep
+  | step ev rest ih =>
+    intro h out m w hu tr m' rep
+    cases ev with
+    | load a bytes =>
+      simp only [Tree.run, Event.did, Event.width] at rep
+      cases rep with
+      | load hval hrest =>
+        simp only [update] at hu
+        split at hu
+        · rename_i x hx
+          refine ih _ out m _ hu (tr.learn x bytes ?_ ?_) m' hrest
+          · intro f hf
+            subst hf
+            simp only [Heap.meaning] at hx
+            split at hx
+            · rename_i k hk
+              split at hx
+              · split at hx <;> cases hx
+              · split at hx
+                · split at hx
+                  · rename_i hcond
+                    cases hx
+                    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                    obtain ⟨hb, hany⟩ := hcond
+                    subst hb
+                    obtain ⟨d, hd, hdf⟩ := List.any_eq_true.mp hany
+                    have hdf : d.through = some f := by simpa using hdf
+                    refine ⟨rfl, ?_⟩
+                    rw [hval, cell_addr tr hk]
+                    exact tr.fields d hd f hdf
+                  · cases hx
+                · cases hx
+            · cases hx
+          · intro v hv
+            subst hv
+            simp only [Heap.meaning] at hx
+            split at hx
+            · rename_i k hk
+              split at hx
+              · rename_i hcon
+                split at hx
+                · rename_i hb
+                  have hb : bytes = 8 := by simpa using hb
+                  subst hb
+                  cases hx
+                  have hkin : k ∈ scope := by simpa using hcon
+                  rw [mask_eight, mask_eight] at hval
+                  refine ⟨rfl, ?_⟩
+                  rw [hval, cell_addr tr hk]
+                  exact tr.cells k hkin
+                · cases hx
+              · split at hx
+                · split at hx <;> cases hx
+                · cases hx
+            · cases hx
+        · exact ih _ out m _ hu (tr.next bytes) m' hrest
+    | store a bytes v =>
+      simp only [Tree.run, Event.did, Event.width] at rep
+      cases rep with
+      | store hrest =>
+        simp only [update] at hu
+        split at hu
+        · rename_i k x hk hx
+          split at hu
+          · rename_i hcond
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨hb, hcon⟩ := hcond
+            subst hb
+            have hkin : k ∈ scope := by simpa using hcon
+            rw [mask_eight, cell_addr tr hk, val_eval tr hx] at hrest
+            have base := tr.next 8
+            have tr' : Track p (e.reg self) scope e m0
+                (m.write (k.addr p (e.reg self) m0) 8 (x.eval p e (e.reg self) m0))
+                {h with site := h.site+1, cells := (k, x) :: h.cells}
+                (fun s => if s = h.site then 8 else w s) := by
+              refine ⟨base.early, base.pointer, base.value, ?_, ?_⟩
+              · intro d hd
+                by_cases hdk : d = k
+                · subst hdk
+                  rw [Mem.word_write]
+                  simp [Heap.read, List.lookup]
+                · rw [Mem.word_write_apart _ _ (sep.cells k hkin d hd (Ne.symm hdk))]
+                  have hbeq : (d == k) = false := by simpa using hdk
+                  simp only [Heap.read, List.lookup, hbeq]
+                  exact tr.cells d hd
+              · intro d hd f hf
+                rw [Mem.pointer_write_apart _ _ _ (sep.fields k hkin d hd f hf)]
+                exact tr.fields d hd f hf
+            rw [ih _ out _ _ hu tr' m' hrest, Mem.word_write_apart _ _ (away k hkin)]
+          · cases hu
+        · cases hu
+    | call target args passed =>
+      simp only [Tree.run, Event.did, Event.width] at rep
+      cases rep with
+      | call hkeep hrest =>
+        simp only [update] at hu
+        split at hu
+        · have both := kept _ _ hkeep
+          have step := ih _ out _ _ hu
+            ((tr.next 8).memory (fun d hd => (both.1 d hd).2) (fun d hd f hf => (both.1 d hd).1 f hf))
+            m' hrest
+          rw [step, both.2]
+        · cases hu
+
+/-- A replay under one contract is a replay under any contract it implies. -/
+theorem Replay.mono {keep keep' : Mem → Mem → Prop} (weaker : ∀ m m₁, keep m m₁ → keep' m m₁) :
+    ∀ {m m' : Mem} {ds : List Did}, Replay keep m ds m' → Replay keep' m ds m' := by
+  intro m m' ds rep
+  induction rep with
+  | done => exact .done _
+  | load v _ ih => exact .load v ih
+  | store _ ih => exact .store ih
+  | call k _ ih => exact .call (weaker _ _ k) ih
+
+/-- A child's own words as its parent sees them: the words at the same
+    offsets behind the parent's pointer to the child. A child's method
+    is read with the child as its receiver and its scope as words of
+    its own, `direct`. -/
+def scalar (scope : List Cell) : Prop := ∀ c ∈ scope, ∃ g, c = .direct g
+
+/-- The same as a decision on the scope. -/
+def direct (scope : List Cell) : Bool :=
+  scope.all fun c => match c with
+    | .direct _ => true
+    | .behind _ _ => false
+
+theorem scalar_of_direct {scope : List Cell} (h : direct scope = true) : scalar scope := by
+  intro c hc
+  have one := List.all_eq_true.mp h c hc
+  cases c with
+  | direct g => exact ⟨g, rfl⟩
+  | behind f i => simp at one
+
+/-- A method of a child locus, in its parent's words. The parent at `P`
+    points to the child at `field`, and the child arrives in `self`.
+    The parent's state `S` holds the child's words `C` behind that
+    pointer, and whatever else it has. Under the parent's separation,
+    and with calls that keep the parent's state, a run the analysis
+    accepts for the child returns, leaves the child's words as the
+    analysis gives them, and leaves the rest of the parent's state as
+    it was. -/
+theorem under_runs {p : Pointer} {self : Nat} {calls : List Int} {S C : List Cell} {t : Tree}
+    {out : List (Cell × Val)} {field : Int}
+    (hu : update p self calls C t {} = some out) (own : scalar C)
+    (inside : ∀ g, .direct g ∈ C → .behind field g ∈ S)
+    (sp : Nat) (e : Env) (P : W) (m0 m' : Mem)
+    (child : e.reg self = m0.pointer p (P + BitVec.ofInt 64 field))
+    (sep : Sep p P m0 S)
+    (rep : Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m') :
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    (∀ g, .direct g ∈ C → m'.word ((Cell.behind field g).addr p P m0) =
+      ((out.lookup (.direct g)).getD (.cell (.direct g))).eval p e (e.reg self) m0) ∧
+    (∀ d ∈ S, (∀ g, .direct g ∈ C → d ≠ .behind field g) →
+      m'.word (d.addr p P m0) = m0.word (d.addr p P m0)) := by
+  -- A child's word is where the parent's cell for it is.
+  have place : ∀ g, (Cell.direct g).addr p (e.reg self) m0 = (Cell.behind field g).addr p P m0 := by
+    intro g
+    simp only [Cell.addr, child]
+  have csep : Sep p (e.reg self) m0 C := by
+    refine ⟨?_, ?_⟩
+    · intro c hc d hd ne
+      obtain ⟨g, rfl⟩ := own c hc
+      obtain ⟨g', rfl⟩ := own d hd
+      rw [place, place]
+      exact sep.cells _ (inside g hc) _ (inside g' hd) (by
+        intro same
+        apply ne
+        cases same
+        rfl)
+    · intro c _ d hd f hf
+      obtain ⟨g', rfl⟩ := own d hd
+      simp [Cell.through] at hf
+  have ckeeps : ∀ m m₁, Keeps p P m0 S m m₁ → Keeps p (e.reg self) m0 C m m₁ := by
+    intro m m₁ k c hc
+    obtain ⟨g, rfl⟩ := own c hc
+    refine ⟨?_, ?_⟩
+    · intro f hf
+      simp [Cell.through] at hf
+    · rw [place]
+      exact (k _ (inside g hc)).2
+  obtain ⟨hret, hcells⟩ := update_runs hu sp e m0 m' csep (rep.mono ckeeps)
+  refine ⟨hret, ?_, ?_⟩
+  · intro g hg
+    rw [← place]
+    exact hcells _ hg
+  · intro d hd other
+    refine update_frame p self calls C sp e m0 csep (Keeps p P m0 S) (d.addr p P m0) ?_ ?_
+      t {} out m0 _ hu ?_ m' rep
+    · intro c hc
+      obtain ⟨g, rfl⟩ := own c hc
+      rw [place]
+      exact sep.cells _ (inside g hc) d hd (Ne.symm (other g hc))
+    · intro m₁ m₂ k
+      exact ⟨ckeeps _ _ k, (k d hd).2⟩
+    · refine ⟨?_, ?_, ?_, ?_, ?_⟩
+      · intro s x hs; simp [List.lookup] at hs
+      · intro s f hs; simp [List.lookup] at hs
+      · intro s v hs; simp [List.lookup] at hs
+      · intro c _; rfl
+      · intro c _ f _; rfl
+
+/-! ### The same, by position
+
+A claim over the parent states what a method does to the parent's
+state words in field order. `under` puts a child's program in that
+form: the child's word `i` is the parent's word `at_[i]`, and the
+parent's other words stay. `realizes_under_of_program` carries
+`under_runs` over to it. -/
+
+/-- A value over a child's words, over its parent's. -/
+def Pos.under (at_ : List Nat) : Pos → Pos
+  | .state i => match at_[i]? with
+    | some j => .state j
+    | none => .lit 0
+  | .arg i => .arg i
+  | .lit n => .lit n
+  | .off v d => .off (v.under at_) d
+  | .add a b => .add (a.under at_) (b.under at_)
+  | .sub a b => .sub (a.under at_) (b.under at_)
+  | .pick rel a b t f => .pick rel (a.under at_) (b.under at_) (t.under at_) (f.under at_)
+
+theorem Pos.under_eval (at_ : List Nat) (xs args : List W) :
+    ∀ q : Pos, (q.under at_).eval xs args = q.eval (at_.map fun j => xs.getD j 0) args := by
+  intro q
+  induction q with
+  | state i =>
+    simp only [Pos.under]
+    cases h : at_[i]? with
+    | none => simp [Pos.eval, List.getD, h]
+    | some j => simp [Pos.eval, List.getD, h]
+  | arg i => rfl
+  | lit n => rfl
+  | off v d ih => simp only [Pos.under, Pos.eval, ih]
+  | add a b iha ihb => simp only [Pos.under, Pos.eval, iha, ihb]
+  | sub a b iha ihb => simp only [Pos.under, Pos.eval, iha, ihb]
+  | pick rel a b t f iha ihb iht ihf => simp only [Pos.under, Pos.eval, iha, ihb, iht, ihf]
+
+/-- A child's program as a program over its parent's `d` words. -/
+def under (d : Nat) (at_ : List Nat) (code : Option (List Pos)) : Option (List Pos) :=
+  code.map fun ps => (List.range d).map fun j =>
+    if at_.contains j then (ps.getD (place j at_) (.lit 0)).under at_ else .state j
+
+/-- What a method of a child locus owes its parent. The parent at `P`
+    points to the child at `field`, and the child arrives in `self`.
+    On every run replayed on the memory it started with, under the
+    parent's separation and with calls that keep the parent's state,
+    the method returns and leaves the parent's state words as `F` gives
+    them. It names no instruction, like `Realizes`. -/
+def RealizesUnder (p : Pointer) (field : Int) (S : List Cell) (self sp : Nat) (regs : List Nat)
+    (t : Tree) (F : List W → List W) : Prop :=
+  ∀ (e : Env) (P : W) (m0 m' : Mem), e.reg self = m0.pointer p (P + BitVec.ofInt 64 field) →
+    Sep p P m0 S → Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state p P m0 m' S = F (state p P m0 m0 S ++ regs.map e.reg)
+
+theorem place_lt {α : Type} [DecidableEq α] (a : α) :
+    ∀ (l : List α), a ∈ l → place a l < l.length := by
+  intro l
+  induction l with
+  | nil => intro h; cases h
+  | cons x xs ih =>
+    intro h
+    by_cases hx : x = a
+    · simp [place, hx]
+    · have hin : a ∈ xs := by
+        cases h with
+        | head => exact absurd rfl hx
+        | tail _ h => exact h
+      simp only [place, hx, ↓reduceIte, List.length_cons]
+      exact Nat.succ_lt_succ (ih hin)
+
+theorem place_get {α : Type} [DecidableEq α] (a : α) :
+    ∀ (l : List α), a ∈ l → l[place a l]? = some a := by
+  intro l
+  induction l with
+  | nil => intro h; cases h
+  | cons x xs ih =>
+    intro h
+    by_cases hx : x = a
+    · simp [place, hx]
+    · have hin : a ∈ xs := by
+        cases h with
+        | head => exact absurd rfl hx
+        | tail _ h => exact h
+      simp only [place, hx, ↓reduceIte, List.getElem?_cons_succ]
+      exact ih hin
+
+theorem collect_get {α : Type} :
+    ∀ (l : List (Option α)) (bs : List α), collect l = some bs →
+      ∀ (i : Nat) (a : α), l[i]? = some (some a) → bs[i]? = some a := by
+  intro l
+  induction l with
+  | nil => intro bs _ i a h; simp at h
+  | cons x xs ih =>
+    intro bs h i a hi
+    cases x with
+    | none => simp [collect] at h
+    | some v =>
+      cases hc : collect xs with
+      | none => simp [collect, hc] at h
+      | some rest =>
+        simp only [collect, hc, Option.some.injEq] at h
+        subst h
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+          subst hi
+          simp
+        | succ k =>
+          simp only [List.getElem?_cons_succ] at hi ⊢
+          exact ih rest hc k a hi
+
+theorem collect_all {α : Type} :
+    ∀ (l : List (Option α)) (bs : List α), collect l = some bs →
+      ∀ (i : Nat) (x : Option α), l[i]? = some x → x.isSome = true := by
+  intro l
+  induction l with
+  | nil => intro bs _ i x h; simp at h
+  | cons y ys ih =>
+    intro bs h i x hi
+    cases y with
+    | none => simp [collect] at h
+    | some v =>
+      cases hc : collect ys with
+      | none => simp [collect, hc] at h
+      | some rest =>
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+          subst hi
+          rfl
+        | succ k =>
+          simp only [List.getElem?_cons_succ] at hi
+          exact ih rest hc k x hi
+
+/-- The parent's cell for a word of the child behind its pointer at `field`. -/
+def Cell.lifted (field : Int) : Cell → Option Cell
+  | .direct g => some (.behind field g)
+  | .behind _ _ => none
+
+theorem nodup_get {α : Type} : ∀ (l : List α), l.Nodup →
+    ∀ (i j : Nat) (a : α), l[i]? = some a → l[j]? = some a → i = j := by
+  intro l
+  induction l with
+  | nil => intro _ i j a h; simp at h
+  | cons x xs ih =>
+    intro nd i j a hi hj
+    rw [List.nodup_cons] at nd
+    cases i with
+    | zero =>
+      cases j with
+      | zero => rfl
+      | succ k =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+        simp only [List.getElem?_cons_succ] at hj
+        exact absurd (hi ▸ List.mem_of_getElem? hj) nd.1
+    | succ k =>
+      cases j with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hj
+        simp only [List.getElem?_cons_succ] at hi
+        exact absurd (hj ▸ List.mem_of_getElem? hi) nd.1
+      | succ k' =>
+        simp only [List.getElem?_cons_succ] at hi hj
+        rw [ih nd.2 k k' a hi hj]
+
+/-- A child's method that has a program, lifted to its parent's words,
+    meets the parent's obligation. `at_` gives the parent's position of
+    each of the child's words, which `fits` checks against the two
+    scopes, and the parent names each of its words once. -/
+theorem realizes_under_of_program {p : Pointer} {self : Nat} {calls : List Int} {S C : List Cell}
+    {regs : List Nat} {t : Tree} {field : Int} {at_ : List Nat} {F : List W → List W} (sp : Nat)
+    (own : scalar C)
+    (fits : C.map (Cell.lifted field) = at_.map fun j => S[j]?)
+    (once : S.Nodup)
+    (h : ∀ (e : Env) (P : W) (m0 : Mem),
+      run S.length (under S.length at_ (program p self calls C regs t))
+          (state p P m0 m0 S ++ regs.map e.reg) =
+        some (F (state p P m0 m0 S ++ regs.map e.reg))) :
+    RealizesUnder p field S self sp regs t F := by
+  intro e P m0 m' child sep rep
+  have hrun := h e P m0
+  -- The child's word `k` and the parent's word it is.
+  have pair : ∀ (k : Nat) (c : Cell), C[k]? = some c →
+      ∃ g j, c = .direct g ∧ at_[k]? = some j ∧ S[j]? = some (.behind field g) := by
+    intro k c hc
+    have at_k := congrArg (fun l => l[k]?) fits
+    simp only [List.getElem?_map, hc, Option.map_some] at at_k
+    obtain ⟨g, rfl⟩ := own c (List.mem_of_getElem? hc)
+    cases hj : at_[k]? with
+    | none => simp [hj] at at_k
+    | some j =>
+      simp only [hj, Option.map_some, Option.some.injEq, Cell.lifted] at at_k
+      exact ⟨g, j, rfl, rfl, at_k.symm⟩
+  have inside : ∀ g, .direct g ∈ C → .behind field g ∈ S := by
+    intro g hg
+    obtain ⟨k, hk⟩ := List.getElem?_of_mem hg
+    obtain ⟨g', j, eq, _, hs⟩ := pair k _ hk
+    cases eq
+    exact List.mem_of_getElem? hs
+  cases hprog : program p self calls C regs t with
+  | none => simp [hprog, under, run] at hrun
+  | some ps =>
+    have hcode := hprog
+    simp only [program] at hcode
+    split at hcode
+    · rename_i out hu
+      obtain ⟨hret, mine, rest⟩ := under_runs hu own inside sp e P m0 m' child sep rep
+      refine ⟨hret, ?_⟩
+      have place' : ∀ g, (Cell.direct g).addr p (e.reg self) m0 =
+          (Cell.behind field g).addr p P m0 := by
+        intro g
+        simp only [Cell.addr, child]
+      have hlen : (state p P m0 m0 S).length = S.length := by simp [state]
+      have htake : (state p P m0 m0 S ++ regs.map e.reg).take S.length =
+          state p P m0 m0 S := by
+        rw [← hlen]; exact List.take_left
+      have hdrop : (state p P m0 m0 S ++ regs.map e.reg).drop S.length =
+          regs.map e.reg := by
+        rw [← hlen]; exact List.drop_left
+      -- The child's state at entry is the parent's words at `at_`.
+      have childState :
+          (at_.map fun j => ((S.map fun c => m0.word (c.addr p P m0))[j]?).getD 0) =
+          C.map fun c => m0.word (c.addr p (e.reg self) m0) := by
+        have lens : at_.length = C.length := by
+          have := congrArg List.length fits
+          simpa using this.symm
+        apply List.ext_getElem?
+        intro k
+        cases hc : C[k]? with
+        | none =>
+          have : at_[k]? = none := by
+            rw [List.getElem?_eq_none_iff] at hc ⊢
+            omega
+          simp [hc, this]
+        | some c =>
+          obtain ⟨g, j, rfl, hj, hs⟩ := pair k c hc
+          simp [hc, hj, hs, place']
+      simp only [hprog, under, run, Option.map_some, Option.some.injEq, htake, hdrop] at hrun
+      rw [← hrun]
+      apply List.ext_getElem?
+      intro j
+      cases hs : S[j]? with
+      | none =>
+        have big : S.length ≤ j := List.getElem?_eq_none_iff.mp hs
+        simp [state, hs, List.getElem?_eq_none_iff, big]
+      | some d =>
+        have small : j < S.length := (List.getElem?_eq_some_iff.mp hs).1
+        simp only [state, List.getElem?_map, hs, Option.map_some, List.getElem?_range small]
+        by_cases hin : at_.contains j = true
+        · have jin : j ∈ at_ := by simpa using hin
+          have hget := place_get j at_ jin
+          have hlt := place_lt j at_ jin
+          have lens : at_.length = C.length := by
+            have := congrArg List.length fits
+            simpa using this.symm
+          have hck : (place j at_) < C.length := lens ▸ hlt
+          obtain ⟨g, j', eq, hj', hs'⟩ := pair (place j at_) C[place j at_]
+            (List.getElem?_eq_getElem hck)
+          have same : j' = j := by
+            rw [hget] at hj'
+            exact (Option.some.inj hj').symm
+          subst same
+          have hd : d = .behind field g := by
+            rw [hs] at hs'
+            exact Option.some.inj hs'
+          subst hd
+          have gin : Cell.direct g ∈ C := eq ▸ List.getElem_mem hck
+          rw [mine g gin]
+          -- The program's entry for this word.
+          have entry : (C.map fun c => ((out.lookup c).getD (.cell c)).pos C regs)[place j' at_]? =
+              some (((out.lookup (.direct g)).getD (.cell (.direct g))).pos C regs) := by
+            simp [List.getElem?_map, List.getElem?_eq_getElem hck, eq]
+          have some' := collect_all _ ps hcode _ _ entry
+          cases hq : ((out.lookup (.direct g)).getD (.cell (.direct g))).pos C regs with
+          | none => simp [hq] at some'
+          | some q =>
+            have got := collect_get _ ps hcode _ q (hq ▸ entry)
+            simp only [hin, ↓reduceIte, List.getD, got, Option.getD_some, Pos.under_eval]
+            rw [childState]
+            exact congrArg some (pos_eval hq).symm
+        · have hout : at_.contains j = false := by simpa using hin
+          have other : ∀ g, Cell.direct g ∈ C → d ≠ .behind field g := by
+            intro g hg eq
+            subst eq
+            obtain ⟨k, hk⟩ := List.getElem?_of_mem hg
+            obtain ⟨g', j', eq', hj', hs'⟩ := pair k _ hk
+            cases eq'
+            have same := nodup_get S once j' j _ hs' hs
+            subst same
+            have : j' ∈ at_ := List.mem_of_getElem? hj'
+            simp [this] at hout
+          rw [rest d (List.mem_of_getElem? hs) other]
+          simp only [hin, Bool.false_eq_true, ↓reduceIte, Pos.eval, List.getD, List.getElem?_map, hs,
+            Option.map_some, Option.getD_some]
+    · cases hcode
 
 end HaleTrace

@@ -135,9 +135,14 @@ fi
 # fold moves it. Exactly one such line, or the fold says so.
 readme=README.md
 stands=$(grep -c '^Hale is at \*\*v[0-9][0-9.]*\*\* ([0-9-]*) and pre-1.0' "$readme" || true)
-if [ "$stands" -ne 1 ]; then
-    echo "changelog-fold: expected exactly one 'Hale is at **vX.Y.Z** (date) and pre-1.0' line in $readme, found $stands" >&2
+if [ "$stands" -gt 1 ]; then
+    echo "changelog-fold: expected at most one 'Hale is at **vX.Y.Z** (date) and pre-1.0' line in $readme, found $stands" >&2
     exit 1
+fi
+# a README that names no release has nothing to go stale
+if [ "$stands" -eq 0 ]; then
+    echo "$readme names no release: nothing to set"
+    exit 0
 fi
 # a backup suffix glued to -i, so BSD sed (macOS) and GNU sed read it alike;
 # a bare `-i -E` on BSD takes `-E` as the suffix and edits nothing

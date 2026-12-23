@@ -1,0 +1,546 @@
+//! Hold a method that has a model step to that step on its linked
+//! body. The model gives each `@idempotent` method one step: the state
+//! after it and its reply, from the state before it and the request.
+//! It composes a step for a caller that adapts a request, makes one
+//! such call and adapts the reply. Lean follows the linked method's
+//! instructions, derives what every run leaves in the state words and
+//! returns, and proves that equal to the model's step. The premises
+//! are separation of the state words, that the routines the method
+//! calls keep them, and an allocator that returns memory nothing else
+//! occupies.
+//!
+//! A method outside the shapes read here keeps its model evidence and
+//! is listed as open: nothing is refused on its account.
+use super::*;
+use hale_model::proof::Method;
+use hale_model::FunctionId;
+use hale_types::proof::method::{repeated, Repetition};
+use record::Cell;
+
+const REPLY: &str = include_str!("../../../../../../../../lean/Verification/Reply.lean");
+
+/// Routines that return a fresh object, whose size is their second
+/// argument.
+const ALLOCS: [&str; 2] = ["lotus_arena_alloc", "lotus_arena_alloc_reusable"];
+/// A routine that answers a question about a pointer and writes nothing.
+const ASKS: &str = "lotus_arena_contains_ptr";
+
+/// How the model nests a step's state: a method's own fields, or the
+/// fields a caller keeps beside its child's state.
+#[derive(Clone)]
+enum Shape {
+    Leaf(usize),
+    Framed(usize, Box<Shape>),
+}
+
+fn tuple(items: &[String]) -> String {
+    let mut items = items.to_vec();
+    items.push("()".into());
+    format!("({})", items.join(", "))
+}
+
+impl Shape {
+    /// The model's state value over the listed words.
+    fn pack(&self, names: &[String]) -> String {
+        match self {
+            Shape::Leaf(_) => tuple(names),
+            Shape::Framed(k, inner) => {
+                format!("({}, {})", tuple(&names[..*k]), inner.pack(&names[*k..]))
+            }
+        }
+    }
+
+    /// Each word of the state value `r`, in the same order.
+    fn unpack(&self, r: &str) -> Vec<String> {
+        let words = |n: usize, r: &str| {
+            (0..n)
+                .map(|i| format!("{r}{}.1", ".2".repeat(i)))
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Shape::Leaf(n) => words(*n, r),
+            Shape::Framed(k, inner) => {
+                let mut out = words(*k, &format!("{r}.1"));
+                out.extend(inner.unpack(&format!("{r}.2")));
+                out
+            }
+        }
+    }
+
+    fn ty(&self) -> String {
+        let row = |n: usize| format!("{}Unit", "W × ".repeat(n));
+        match self {
+            Shape::Leaf(n) => row(*n),
+            Shape::Framed(k, inner) => format!("({}) × ({})", row(*k), inner.ty()),
+        }
+    }
+}
+
+/// What a step replies: nothing, a word, or a record of one word.
+#[derive(Clone, Copy, PartialEq)]
+enum Out {
+    Nothing,
+    Word,
+    Record,
+}
+
+/// One of the model's arguments: the word of an argument register, or
+/// a word of a record whose pointer arrives in one. The register is
+/// counted among the argument registers.
+#[derive(Clone, Copy)]
+enum Input {
+    Register(usize),
+    Given(usize, usize),
+}
+
+/// The model's arguments on the machine. Each parameter takes the next
+/// argument register. A record arrives as a pointer, and its fields
+/// are its words in order.
+fn inputs(arguments: &[String]) -> Result<Vec<Input>, &'static str> {
+    let mut params: Vec<&str> = vec![];
+    let mut out = vec![];
+    for (i, a) in arguments.iter().enumerate() {
+        match a.split_once('.') {
+            None => {
+                params.push(a);
+                out.push(Input::Register(params.len() - 1));
+            }
+            Some((param, field)) => {
+                if field.contains('.') {
+                    return Err("a record inside a record argument");
+                }
+                let reg = params.iter().position(|p| *p == param).unwrap_or_else(|| {
+                    params.push(param);
+                    params.len() - 1
+                });
+                let before = arguments[..i]
+                    .iter()
+                    .filter(|b| b.split_once('.').is_some_and(|(p, _)| p == param))
+                    .count();
+                out.push(Input::Given(reg, 8 * before));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What the linked check needs to hold one method to its step.
+struct Plan {
+    cells: Vec<Cell>,
+    shape: Shape,
+    inputs: Vec<Input>,
+    out: Out,
+    /// The model's definitions the step unfolds to.
+    unfold: Vec<String>,
+    /// The model's theorem that the step repeats, where it has one.
+    law: Option<String>,
+}
+
+fn leaf(model: &ApplicationModel, id: FunctionId, m: &Method) -> Result<Plan, &'static str> {
+    if !m.rejections.is_empty() {
+        return Err("a method that can fail writes its result through a pointer");
+    }
+    if m.reply_fields.is_some() {
+        return Err("a record reply");
+    }
+    let f = &model.entities.functions[id.index()];
+    let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
+    let cells = m
+        .fields
+        .iter()
+        .map(|field| heap::field_offset(model, locus, 64, field, 64).map(Cell::Direct))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "state outside the receiver's own words")?;
+    let id = id.index();
+    Ok(Plan {
+        cells,
+        shape: Shape::Leaf(m.fields.len()),
+        inputs: inputs(&m.arguments)?,
+        out: if m.reply.is_empty() {
+            Out::Nothing
+        } else {
+            Out::Word
+        },
+        unfold: vec![format!("method_{id}")],
+        law: matches!(repeated(m), Repetition::Proved { .. }).then(|| format!("idempotent_{id}")),
+    })
+}
+
+/// The plan of a method with a step of its own, or of a caller the
+/// model composes one for from its callee's.
+fn plan(model: &ApplicationModel, id: FunctionId, depth: usize) -> Result<Plan, &'static str> {
+    let facts = &model.analyses.proof_bodies;
+    if let Some(step) = facts.methods.get(&id) {
+        return leaf(model, id, step.as_ref().map_err(|_| "no model step")?);
+    }
+    let a = facts
+        .adapters
+        .iter()
+        .find(|(caller, _)| *caller == id)
+        .and_then(|(_, step)| step.as_ref().ok())
+        .ok_or("no model step")?;
+    if depth > 8 {
+        return Err("a chain of callers deeper than is read");
+    }
+    let inner = plan(model, a.target, depth + 1)?;
+    // The model defines a caller's step only where its callee's repeats.
+    if inner.law.is_none() {
+        return Err("the callee's step has no repetition proof, so the model composes none");
+    }
+    let f = &model.entities.functions[id.index()];
+    let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
+    let (cells, shape) = match &a.child {
+        Some(child) => {
+            let pointer = |key: &str| key == child;
+            let at = record::slot(model, locus, child, &pointer, 8)
+                .map_err(|_| "the child is not a word of the receiver")?;
+            let mut cells = a
+                .frame
+                .iter()
+                .map(|kept| record::slot(model, locus, kept, &pointer, 8).map(Cell::Direct))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "a kept field outside the receiver's own words")?;
+            for c in &inner.cells {
+                match c {
+                    Cell::Direct(o) => cells.push(Cell::Behind(at, *o)),
+                    Cell::Behind(..) => return Err("a child of a child"),
+                }
+            }
+            (
+                cells,
+                Shape::Framed(a.frame.len(), Box::new(inner.shape.clone())),
+            )
+        }
+        None => (inner.cells.clone(), inner.shape.clone()),
+    };
+    let id = id.index();
+    let mut unfold = inner.unfold.clone();
+    unfold.extend([
+        format!("method_{id}"),
+        format!("prepare_{id}"),
+        format!("reply_{id}"),
+    ]);
+    // The two ways the model composes a step. A package has them only
+    // where it has a composed step.
+    for rule in ["HaleCore.Retry.throughChild", "HaleCore.Retry.throughSelf"] {
+        if !unfold.iter().any(|u| u == rule) {
+            unfold.push(rule.to_owned());
+        }
+    }
+    Ok(Plan {
+        cells,
+        shape,
+        inputs: inputs(&a.arguments)?,
+        out: if a.result_field.is_some() {
+            Out::Record
+        } else {
+            Out::Word
+        },
+        unfold,
+        law: Some(format!("idempotent_{id}.1")),
+    })
+}
+
+/// A method the linked check reads, or why it does not.
+pub(super) struct Handler {
+    id: usize,
+    plan: Result<Plan, &'static str>,
+}
+
+/// Every method with a model step, on a target that has a reader.
+pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handler> {
+    if !record::followed(target) {
+        return vec![];
+    }
+    let facts = &model.analyses.proof_bodies;
+    let own = facts
+        .methods
+        .iter()
+        .filter(|(_, step)| step.is_ok())
+        .map(|(id, _)| *id);
+    let composed = facts
+        .adapters
+        .iter()
+        .filter(|(_, step)| step.is_ok())
+        .map(|(id, _)| *id);
+    own.chain(composed)
+        .map(|id| Handler {
+            id: id.index(),
+            plan: plan(model, id, 0),
+        })
+        .collect()
+}
+
+/// `_ | ⟨x0, _ | ⟨x1, _ | ⟨_, _⟩⟩⟩`: a list of exactly these names.
+fn exactly(names: &[String]) -> String {
+    let mut pattern = "_ | ⟨_, _⟩".to_owned();
+    for name in names.iter().rev() {
+        pattern = format!("_ | ⟨{name}, {pattern}⟩");
+    }
+    pattern
+}
+
+pub(super) fn emit(
+    handlers: &[Handler],
+    model: &ApplicationModel,
+    target: TargetSpec,
+    bytes: &[u8],
+    text: &mut String,
+    entries: &mut Vec<serde_json::Value>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut rows = vec![];
+    let Some((decode, receiver, stack, registers)) = record::reader(target) else {
+        return Ok(rows);
+    };
+    let mut ready = None;
+    for h in handlers {
+        let f = &model.entities.functions[h.id];
+        let symbol = f.name.replace("::", ".");
+        let open =
+            |why: &str| json!({"function":h.id,"method":f.display,"status":"open","reason":why});
+        let p = match &h.plan {
+            Ok(p) => p,
+            Err(why) => {
+                rows.push(open(why));
+                continue;
+            }
+        };
+        // The receiver takes the first register, and each parameter one
+        // of the rest.
+        let used = p
+            .inputs
+            .iter()
+            .map(|i| match i {
+                Input::Register(r) | Input::Given(r, _) => r + 1,
+            })
+            .max()
+            .unwrap_or(0);
+        if used > registers.len() {
+            rows.push(open("more arguments than arrive in registers"));
+            continue;
+        }
+        // An artifact built before methods were kept for this check
+        // does not have the method to read, and a seam the compiler
+        // folded into its caller has no body of its own. Only that is
+        // open. A file that is not a linked artifact of this target,
+        // or a method whose body cannot be taken from it, refuses the
+        // artifact proof.
+        if !native_window::defined(target, bytes, &symbol, false)? {
+            rows.push(open("the method is not in the linked file"));
+            continue;
+        }
+        let w = window_size(target, bytes, &symbol, false, 512)?;
+        if ready.is_none() {
+            record::base(text);
+            if !text.contains(REPLY) {
+                text.push_str(REPLY);
+            }
+            let (panic, mut calls) = record::routines(target, bytes)?;
+            let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
+            if let Ok(a) = address(ASKS) {
+                calls.insert(ASKS.to_owned(), a);
+            }
+            let mut allocs = BTreeMap::new();
+            for name in ALLOCS {
+                if let Ok(a) = address(name) {
+                    allocs.insert(name.to_owned(), a);
+                }
+            }
+            ready = Some((panic, calls, allocs));
+        }
+        let (panic, calls, allocs) = ready.as_ref().unwrap();
+        let listed =
+            |m: &BTreeMap<String, u64>| lean_list(&m.values().copied().collect::<Vec<_>>());
+        let quiet = lean_list(
+            &calls
+                .values()
+                .chain(allocs.values())
+                .copied()
+                .collect::<Vec<_>>(),
+        );
+        let (calls_l, allocs_l) = (listed(calls), listed(allocs));
+        let id = h.id;
+        let d = p.cells.len();
+        let n = p.inputs.len();
+        let state = (0..d).map(|i| format!("s{i}")).collect::<Vec<_>>();
+        let request = (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>();
+        // The machine's order of the inputs: the argument registers'
+        // words, then the words handed over by pointer.
+        let by = |given: bool| {
+            p.inputs
+                .iter()
+                .enumerate()
+                .filter(move |(_, i)| matches!(i, Input::Given(..)) == given)
+        };
+        let regs = lean_list(
+            &by(false)
+                .map(|(_, i)| match i {
+                    Input::Register(r) | Input::Given(r, _) => registers[*r],
+                })
+                .collect::<Vec<_>>(),
+        );
+        let givens = lean_list(
+            &by(true)
+                .map(|(_, i)| match i {
+                    Input::Given(r, off) => format!("({}, {off})", registers[*r]),
+                    Input::Register(_) => unreachable!(),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let arrive = by(false)
+            .chain(by(true))
+            .map(|(k, _)| request[k].clone())
+            .collect::<Vec<_>>();
+        let all = state.iter().chain(&arrive).cloned().collect::<Vec<_>>();
+        let vars = all.join(" ");
+        let list = lean_list(&all);
+        let holes = vec!["_"; d + n].join(" ");
+        let scope = lean_list(&p.cells.iter().map(|c| c.lean()).collect::<Vec<_>>());
+        let step = format!("method_{id} {} {}", p.shape.pack(&state), tuple(&request));
+        let after = lean_list(&p.shape.unpack("r"));
+        let unfold = p.unfold.join(", ");
+        // A unit method's return register holds nothing the model
+        // speaks of, so it owes the state alone. `code` is where the
+        // analysis's result stands in the left side of `hrun`, to
+        // compute that and nothing with a variable in it.
+        let (reply, run, code, lemma) = match p.out {
+            Out::Nothing => (
+                format!(
+                    "
+/-- `{symbol}` replies nothing. -/
+def hreply_{id} (_ : List W) : HaleTrace.Reply W := .other
+"
+                ),
+                format!(
+                    "(HaleTrace.reply {d} hcode_{id} {list}).map Prod.fst =
+      some (hstate_{id} {list})"
+                ),
+                "lhs; arg 2; arg 2",
+                "answers_state_of_program",
+            ),
+            out => {
+                let (what, form) = if out == Out::Word {
+                    ("the word it returns", "ofOption")
+                } else {
+                    ("a record of the one word", "ofRecord")
+                };
+                (
+                    format!(
+                        "
+/-- The model's reply of `{symbol}`: {what}. -/
+def hreply_{id} (all : List W) : HaleTrace.Reply W :=
+  match all with
+  | {list} => HaleTrace.Reply.{form} ({step}).2
+  | _ => .other
+"
+                    ),
+                    format!(
+                        "HaleTrace.reply {d} hcode_{id} {list} =
+      some (hstate_{id} {list}, hreply_{id} {list})"
+                    ),
+                    "lhs; arg 2",
+                    "answers_of_program",
+                )
+            }
+        };
+        writeln!(
+            text,
+            "
+/-- The words `{symbol}`'s model step is over, in the model's order. -/
+def hscope_{id} : List HaleTrace.Cell := {scope}
+def hbytes_{id} : List Nat := {}
+def htree_{id} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {quiet} hbytes_{id}
+def hcode_{id} : Option (List HaleTrace.Pos × HaleTrace.Reply HaleTrace.Pos) :=
+  HaleTrace.respond .eight {receiver} {calls_l} {allocs_l} hscope_{id} {regs} {givens} htree_{id}
+
+/-- The model's step of `{symbol}` on the state words: `method_{id}`,
+    which comes from the source alone, applied to the state words at
+    entry and the request. -/
+def hstate_{id} (all : List W) : List W :=
+  match all with
+  | {list} => let r := ({step}).1; {after}
+  | _ => []
+{reply}
+/-- What the linked method leaves in the state words and returns is
+    the model's step, for every state and every request. -/
+theorem hrun_{id} ({vars} : W) :
+    {run} := by
+  conv => {code}; cbv
+  simp [HaleTrace.reply, HaleTrace.Reply.map, HaleTrace.Reply.ofOption, HaleTrace.Reply.ofRecord,
+    hstate_{id}, hreply_{id}, {unfold},
+    HaleIR.eval, HaleTrace.Pos.eval, HaleTrace.Rel.holds, List.getD, BitVec.slt, BitVec.sle] <;>
+    (repeat' split) <;> (try simp_all) <;> first | (apply BitVec.eq_of_toInt_eq; omega) | grind
+
+/-- The linked method realizes the model's step. Every run of it,
+    replayed on the memory it started with, leaves the state words as
+    `method_{id}` gives them and delivers the reply `method_{id}` gives:
+    whatever the registers at entry and whatever each untracked load
+    and each call returns. The premises are in `HaleTrace.Answers`. The
+    statement names no instruction. -/
+theorem handles_{id} :
+    HaleTrace.Answers .eight {receiver} {stack} {allocs_l} hscope_{id} {regs} {givens} htree_{id}
+      hstate_{id} hreply_{id} :=
+  HaleTrace.{lemma} {stack} fun _ _ => hrun_{id} {holes}",
+            lean_list(w.bytes),
+            w.address,
+        )
+        .unwrap();
+        // Where the model proves the step repeats, the linked method
+        // inherits the law: run again at once with the same request, it
+        // leaves the state as the first run left it.
+        let repeats = p.law.as_ref();
+        if let Some(law) = repeats {
+            writeln!(
+                text,
+                "
+/-- The model's law for `{symbol}` on the state words as a list: the
+    step applied again to its own result, with the same request, gives
+    that result. It comes from the source alone. -/
+theorem hrepeat_{id} (s a : List W) (hs : s.length = {d}) (ha : a.length = {n}) :
+    hstate_{id} (hstate_{id} (s ++ a) ++ a) = hstate_{id} (s ++ a) := by
+  rcases s with {} <;>
+    first | (simp at hs; done) | (simp at hs; omega) | skip
+  rcases a with {} <;>
+    first | (simp at ha; done) | (simp at ha; omega) | skip
+  have law := {law} {} {}
+  simp only [hstate_{id}, List.cons_append, List.nil_append]
+  exact congrArg (fun r : {} => {after}) law
+
+/-- The linked method repeats. Run twice in a row on the same receiver
+    with the same request, the second run starting on the memory the
+    first left, it leaves every state word as the first run left it:
+    whatever else differs between the two runs. The premises are those
+    of `handles_{id}`, for both runs. -/
+theorem repeats_{id} :
+    HaleTrace.Repeats .eight {receiver} {stack} {allocs_l} hscope_{id} {regs} {givens} htree_{id} :=
+  HaleTrace.Answers.repeats handles_{id} hrepeat_{id}",
+                exactly(&state),
+                exactly(&arrive),
+                p.shape.pack(&state),
+                tuple(&request),
+                p.shape.ty(),
+            )
+            .unwrap();
+        }
+        let mut runtime = calls.clone();
+        runtime.extend(allocs.clone());
+        runtime.insert("lotus_root_panic".to_owned(), *panic);
+        let mut entry = json!({"function":id,"abi":"hale-method",
+            "evidence":"instruction-semantics","symbol":symbol,"arity":n,
+            "cells":p.cells.iter().map(|c| c.json()).collect::<Vec<_>>(),"pointer_bytes":8,
+            "model":format!("method_{id}"),"run":format!("hrun_{id}"),
+            "execution":format!("handles_{id}"),
+            "address":w.address,"offset":w.offset,"window":w.bytes.len(),
+            "runtime":{"targets":runtime},
+            "requires":"the state words share no byte with each other or with a word the caller hands over, the called routines leave both unchanged, and an allocation returns memory that nothing else occupies"});
+        let mut row = json!({"function":id,"method":f.display,"status":"linked",
+            "theorem":format!("handles_{id}"),"reply":p.out != Out::Nothing});
+        if repeats.is_some() {
+            entry["repetition"] = json!(format!("repeats_{id}"));
+            row["repetition"] = json!(format!("repeats_{id}"));
+        }
+        entries.push(entry);
+        rows.push(row);
+    }
+    Ok(rows)
+}

@@ -43,6 +43,17 @@ permissions:
   contents: read
 
 jobs:
+  # Test this exact main revision even on days without a new build.
+  # Reusable workflows inherit the scheduled event and commit.
+  linux:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+      packages: read
+
+  macos:
+    uses: ./.github/workflows/macos.yml
+
   plan:
     runs-on: ubuntu-24.04
     outputs:
@@ -62,7 +73,7 @@ jobs:
         run: scripts/nightly.sh plan
 
   binaries:
-    needs: plan
+    needs: [plan, linux, macos]
     if: needs.plan.outputs.build == 'true'
     uses: ./.github/workflows/build-binaries.yml
     permissions:
@@ -72,7 +83,7 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
 
   image:
-    needs: plan
+    needs: [plan, linux, macos]
     if: needs.plan.outputs.build == 'true'
     uses: ./.github/workflows/build-image.yml
     permissions:
