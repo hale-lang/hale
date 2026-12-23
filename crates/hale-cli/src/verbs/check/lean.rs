@@ -3273,6 +3273,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                         if let hale_types::proof::Evidence::Refinement { entries, .. } = ev {
                             algebraic |= entries.iter().any(|(_, _, p)| p.is_some());
+                            measured |= replay::quantity::refinement_uniform_quantity(entries).is_some();
                         }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });

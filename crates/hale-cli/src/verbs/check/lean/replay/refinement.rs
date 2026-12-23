@@ -212,8 +212,17 @@ pub(super) fn statement(
         .rfold("trivial".to_string(), |rest, p| {
             format!("And.intro ({p}) ({rest})")
         });
-    (
-        goal,
-        format!("HaleIR.checked (by decide +kernel) ({proof})"),
-    )
+    let refines_proof = format!("HaleIR.checked (by decide +kernel) ({proof})");
+    if let Some(info) = super::quantity::refinement_uniform_quantity(entries) {
+        let prefix = format!("measure_refines_{ordinal}");
+        super::quantity::define_unit_from_domain(definitions, &prefix, info);
+        (
+            format!("(HaleIR.Quantity.ExactArithmetic {prefix} ∧ {goal})"),
+            format!(
+                "⟨HaleIR.Quantity.arithmetic {prefix} (by decide +kernel), {refines_proof}⟩"
+            ),
+        )
+    } else {
+        (goal, refines_proof)
+    }
 }

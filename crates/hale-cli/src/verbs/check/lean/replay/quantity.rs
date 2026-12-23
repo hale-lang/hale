@@ -53,6 +53,32 @@ pub(in crate::verbs::check::lean) fn uniform_quantity_domain<'a>(
     })
 }
 
+pub(in crate::verbs::check::lean) fn refinement_uniform_quantity<'a>(
+    entries: &'a [(
+        FunctionId,
+        &hale_model::proof::Term,
+        Option<hale_model::proof::algebra::Proof>,
+    )],
+) -> Option<UnitInfo<'a>> {
+    let (_, _, Some(first_proof)) = entries.first()? else {
+        return None;
+    };
+    let first =
+        uniform_quantity_domain(&first_proof.domains, first_proof.result_domain.as_ref())?;
+    for (_, _, opt_p) in &entries[1..] {
+        let p = opt_p.as_ref()?;
+        let info = uniform_quantity_domain(&p.domains, p.result_domain.as_ref())?;
+        if info.declaration != first.declaration
+            || info.dimension != first.dimension
+            || info.unit != first.unit
+            || info.scale != first.scale
+        {
+            return None;
+        }
+    }
+    Some(first)
+}
+
 pub(super) fn define_unit_from_domain(definitions: &mut String, id: &str, info: UnitInfo<'_>) {
     let name = info.declaration.as_bytes();
     let dimension = info.dimension.as_bytes();

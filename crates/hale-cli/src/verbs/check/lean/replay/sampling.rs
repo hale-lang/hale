@@ -56,9 +56,15 @@ pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal
             .map(|(id, t, _)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
+        let refines_witness =
+            if super::quantity::refinement_uniform_quantity(entries).is_some() {
+                format!("c_{ordinal}.2")
+            } else {
+                format!("c_{ordinal}")
+            };
         let proof = format!("
 theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩ :=
-  HaleIR.Sampling.checked c_{ordinal} (by
+  HaleIR.Sampling.checked {refines_witness} (by
     intro ρ a
     simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
 ", group.index(), reference.0.index());

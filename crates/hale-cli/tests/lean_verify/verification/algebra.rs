@@ -296,3 +296,90 @@ fn invalid_algebraic_mutations_produce_counterexamples_or_domain_refusals() {
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     fs::remove_dir_all(tdir).unwrap();
 }
+
+#[test]
+fn isolated_uniform_quantity_refinement_checks_unit_group_and_sampling() {
+    let dir = fixture("escrow_settlement.hl", "algebra-quantity-refines");
+    let orig = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let c_start = orig.find("    claims {").expect("claims block");
+    let r_start = orig.find("    run {").expect("run block");
+    let isolated = format!(
+        "{}    claims {{\n        mask_invariant: require refines(all masked_settlement, settle_direct_escrow);\n    }}\n\n{}",
+        &orig[..c_start],
+        &orig[r_start..]
+    );
+    fs::write(dir.join("main.hl"), &isolated).unwrap();
+
+    // Without `--lean-derive`, the primitive Int evaluator declines `Money` signatures.
+    let (default_code, _, _) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(default_code, 0);
+
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 1);
+    assert!(m["not_emitted"].as_array().unwrap().is_empty());
+
+    let pr = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(
+        pr.contains("structure ExactArithmetic"),
+        "isolated Money refines package must bundle Measured.lean"
+    );
+    let law = pr
+        .lines()
+        .find(|s| s.starts_with("theorem c_0 :"))
+        .expect("theorem c_0");
+    assert!(
+        law.contains("(HaleIR.Quantity.ExactArithmetic measure_refines_0 ∧ (@HaleIR.Refines 4 model")
+            && law.contains("HaleIR.Quantity.arithmetic measure_refines_0 (by decide +kernel)")
+            && law.contains("HaleIR.checked (by decide +kernel)"),
+        "expected conjoined ExactArithmetic and HaleIR.Refines on c_0, got:\n{law}"
+    );
+    assert!(
+        pr.contains("theorem c_0_sampling_0 :")
+            && pr.contains("HaleIR.Sampling.checked c_0.2"),
+        "expected additive-slot sampling theorem projecting c_0.2, got:\n{pr}"
+    );
+
+    if let Some(lake) = lake() {
+        // Negative control A: corrupting the unit scale breaks `ExactArithmetic` in the kernel.
+        let unit_line = pr
+            .lines()
+            .find(|s| s.starts_with("def measure_refines_0 :"))
+            .expect("def measure_refines_0");
+        let bad_unit_def = unit_line
+            .replacen("def measure_refines_0", "def bad_measure_0", 1)
+            .replace(", 1, 1⟩", ", 0, 1⟩");
+        assert_ne!(bad_unit_def, unit_line);
+        let bad_unit_thm = law
+            .replacen("theorem c_0", "theorem bad_c_0", 1)
+            .replace("measure_refines_0", "bad_measure_0");
+        // Negative control B: dropping the group implementation entry breaks `HaleIR.checked` in the kernel.
+        let (before_list, _) = law.split_once(" [⟨").expect("entry list start");
+        let bad_empty_group = format!(
+            "{} [])) := ⟨HaleIR.Quantity.arithmetic measure_refines_0 (by decide +kernel), HaleIR.checked (by decide +kernel) (trivial)⟩",
+            before_list.replacen("theorem c_0", "theorem bad_c_0_empty", 1)
+        );
+
+        for (fname, snippet) in [
+            ("BadUnit.lean", format!("import Proofs\nopen HaleCore\n{bad_unit_def}\n{bad_unit_thm}\n")),
+            ("BadGroup.lean", format!("import Proofs\nopen HaleCore\n{bad_empty_group}\n")),
+        ] {
+            fs::write(dir.join(fname), &snippet).unwrap();
+            let done = Command::new(&lake)
+                .args(["env", "lean", &format!("../{fname}")])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            assert!(
+                !done.status.success(),
+                "expected Lean kernel to reject {fname}:\n{snippet}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
