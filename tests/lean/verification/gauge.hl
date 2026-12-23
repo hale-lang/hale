@@ -1,0 +1,38 @@
+// State in the receiver's own words and in a record it owns.
+type Mark { high: Int; last: Int; }
+
+locus Gauge {
+    params {
+        count: Int = 0;
+        row: Mark = Mark { high: 0, last: 0 };
+        limit: Int = 10;
+    }
+    fn note(x: Int) {
+        self.count = self.count + 1;
+        if x > self.row.high { self.row.high = x; }
+        self.row.last = x;
+    }
+    fn cap() {
+        if self.row.high > self.limit { self.row.high = self.limit; }
+    }
+    fn reset() { self.count = 0; self.row.last = 0; }
+}
+group gauges = { Gauge };
+main locus Panel {
+    params { live: Gauge = Gauge { }; }
+    claims {
+        steps: require preserves(
+            all gauges,
+            count == old(count) || count == old(count) + 1 || count == 0
+        );
+        fixed: require preserves(all gauges, limit == old(limit));
+        kept: require preserves(all gauges, row.high >= old(row.high) || row.high <= limit);
+    }
+    run() {
+        self.live.note(13);
+        self.live.cap();
+        std::test::assert(self.live.count == 1 && self.live.row.high == 10, "capped");
+        self.live.reset();
+    }
+}
+fn main() { Panel { }; }

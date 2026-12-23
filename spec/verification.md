@@ -4096,23 +4096,57 @@ sequence needs a checked interpretation before it can pass.
   remain assumptions. The contracts do not justify timing or isolation
   claims. A native target leaves such an entry unbound.
 
+### The parts of a linked proof
+
+The two linked proofs below, of record state and of a session handler,
+have four parts, and each is named apart from the others.
+
+* The **reference** is a term of the application model. It comes from
+  the source and is the same for every artifact built from it:
+  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
+  keyed handler.
+* The **obligation** is a statement that relates a run of the linked
+  code to the reference: `HaleTrace.Realizes` for a method, and
+  `HaleTrace.accepts` with `run_serves` for a handler. It names no
+  instruction, no analysis and no target, and it covers what a run
+  does that an observer can tell: the state it leaves, the calls it
+  makes with their arguments, their order, and whether it returns.
+* The **discharge** proves the obligation for one artifact. Today it
+  is an instruction reader and an analysis with a soundness theorem,
+  evaluated by the kernel on the linked bytes.
+* The **trusted base** is what the obligation takes without proof: the
+  reader's translation of each instruction, and the representation,
+  which says where the model's state and arguments are in the machine.
+
+Another compiler, another optimization or another target changes the
+bytes the discharge is run on and nothing else. Two artifacts that
+share no instruction meet one obligation or are refused, and the tests
+hold x86-64 and ARM64 builds of one method to one transition. Checking
+an artifact that some other tool produced needs its symbols and a
+representation for it. The compiler supplies the representation today,
+from its own layout and calling convention.
+
+What the obligations do not yet cover is failure in a method, since
+`Realizes` requires the run to return, and anything the model has no
+term for, such as a failed publication in `HaleSession`.
+
 ### Record state behind the receiver's pointers
 
-A locus whose signed slots are fields of value records keeps each
-record behind a pointer in its receiver, and the receiver decoder above
-reads only the receiver's own words. On Linux x86-64 and macOS ARM64
-the methods of such a locus are read by the instruction readers of the
-session proof below, and their entries have
-`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
-linked check refuses the claim there. A locus that mixes scalar and
-record slots is refused, and so is a `linearizable` law over record
-slots.
+A locus with a signed slot in a value record keeps each record behind
+a pointer in its receiver, and the receiver decoder above reads only
+the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+of such a locus are read by the instruction readers of the session
+proof below, and their entries have `"abi": "hale-record-receiver"`.
+Its other signed slots can be the receiver's own words. Wasm32 has no
+reader for these methods and the linked check refuses the claim there.
+A `linearizable` law over such a locus is refused as well.
 
-`cells` in the entry gives, for each slot in field order, the offset
-of the receiver's pointer to the record and the offset of the word in
-the record: the header word, then one pointer for each record in the
-receiver's physical order, and in a record one word for each field in
-declaration order. A method that keeps its records anywhere else fails
+`cells` in the entry gives the word of each slot in field order. A
+slot of the receiver itself is one offset. A slot in a record is the
+offset of the receiver's pointer to the record and the offset of the
+word in the record. The receiver's words follow its header word in its
+physical order, a pointer for each record among them, and a record has
+one word for each field in declaration order. A method that keeps its records anywhere else fails
 the check. Nothing else ties these offsets to the source names, so
 they are trusted in the way the receiver offsets are.
 
@@ -4120,14 +4154,18 @@ they are trusted in the way the receiver offsets are.
 method leaves in each record word in scope, over the words at entry
 and the method's arguments:
 
-* An eight-byte load of one of the receiver's record pointers is that
+* An eight-byte load of a state word of the receiver itself is that
+  word's current value, which is the stored value after a store.
+* A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value, which is the stored value after a store.
+  current value in the same way. A pointer is eight bytes on both
+  targets that are read today.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
-* A store has to be a whole word, of a followed value, to a record
-  word in scope. A store to the receiver, through an argument, or to
-  a word outside the scope is refused.
+* A store has to be a whole word, of a followed value, to a state
+  word in scope. A store to any other word of the receiver, a pointer
+  to a record among them, through an argument, or to a word outside
+  the scope is refused.
 * A test has to compare two followed values as whole words, for
   equality or signed order. The two sides are joined word by word.
 * A call has to be to `lotus_arena_create_subregion`,
@@ -4187,11 +4225,23 @@ one that loads, adds and stores, and a build for another processor
 each meet the same statement or are refused. `update` and `program`
 are one way to meet it.
 
-The representation is part of the statement: `cells`, and `registers`,
-where the arguments arrive. Today the compiler supplies both from its
-own layout and calling convention, and they are trusted. An artifact
-that keeps its records elsewhere would need its own, and nothing reads
-one from an artifact yet.
+The representation is part of the statement: the width of a pointer,
+`cells`, and `registers`, where the arguments arrive. Today the
+compiler supplies all three from its own layout and calling
+convention, and they are trusted. An artifact that keeps its records
+elsewhere would need its own, and nothing reads one from an artifact
+yet.
+
+The width of a pointer is the first argument of `Realizes`, and of
+`update`, `program`, `Sep` and `Keeps`: `.eight`, or `.four` for a
+target whose addresses are 32 bits. A state word is eight bytes at
+either width. A record's address is the pointer's bytes read as an
+unsigned number, a load is a pointer load only when it reads exactly
+those bytes, and separation is stated over them: a state word may
+begin where a four-byte pointer ends. The entry gives the width as
+`pointer_bytes`. Both native targets use `.eight`. The four-byte case
+is proved and exercised on trees written by hand, and no reader
+produces one from a linked file yet.
 
 The package then proves, for each method:
 
