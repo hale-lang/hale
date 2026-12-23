@@ -4,6 +4,7 @@
 use super::*;
 
 mod countdown;
+mod repeat;
 
 fn plain(x: &Value) -> bool {
     match x {
@@ -265,10 +266,15 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Measu
     } else {
         None
     };
+    let countdown = scan.bounds.map(|bounds| Countdown {
+        bounds,
+        factored,
+        repetition: repeat::discover(ir, &scan.steps, j, args, ir.functions[target].inputs.len()),
+    });
     Some(Measure {
         observer: *h,
         steps: scan.steps,
-        countdown: scan.bounds.map(|bounds| Countdown { bounds, factored }),
+        countdown,
         laws,
     })
 }

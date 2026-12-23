@@ -2242,9 +2242,29 @@ every replacement. For a sparse mask the interval can contain values
 outside the image of the mask. The finite comparison applies the mask again
 on the reference side and replay proves that this preserves the original
 value. A failed search leaves other structural comparisons available.
-The observation is the ordinary reader's result. To express an exact
-sequence law the reader must reject mismatches and return the entire
-remaining suffix.
+The observation of the declared claim is the ordinary reader's result.
+A reader can reject mismatches and return the entire remaining suffix.
+
+For these countdowns the compiler also tries to infer one repeated
+constructor from the builder itself. In a separate budget of 32768
+units it substitutes each helper's actual arguments and compares the
+complete constructor, including the tag, tail position and fields
+that the reader may ignore. A uniform prefix gets a theorem
+`HaleIR.EquationsN.ordered_I` relating the actual builder to
+`Nat.repeat` of that constructor on the original suffix. Its natural
+count is the unsigned value of the requested word, with all additions
+checked for overflow. The theorem does not rely on reader behavior.
+For the same builder at function index J, `run_J` proves execution of
+the typed request `rJ` on `source` with result `fJ` at those arguments.
+`Runs.projects` gives existence and uniqueness. Rewriting that result
+by `ordered_I` identifies the execution result with the repeated
+constructor sequence. These are model equations. Source extraction
+and the linked implementation still need their own justification.
+The claim proof uses this equation and proves that the actual reader
+consumes one such constructor at every nonzero count. If a uniform
+constructor cannot be inferred, the reader-specific proof remains
+available. Neither this auxiliary equation nor agreement of a reader
+with its specification proves that a parser chose a legal command.
 
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
