@@ -89,6 +89,7 @@ pub(super) fn transfer(
     id: usize,
     inputs: usize,
     update: &Assignment,
+    ordered: bool,
 ) -> Option<Value> {
     let observations = hale_types::proof::interval::written(update, inputs);
     let deltas = interval::written(out, id, inputs, &observations);
@@ -132,7 +133,7 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
   HaleIR.Buffer.Scatter.compose store_{id} bytes_{id} (by decide +kernel) {proofs}"
     )
     .unwrap();
-    Some(json!({
+    let mut row = json!({
         "origin":"buffer","function":id,"theorem":root,
         "scope":"written_components","components":rows,"complete":complete,
         "unresolved_slots":unresolved,"source":"proved",
@@ -152,5 +153,20 @@ theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {repor
             "observation":"decoded_destination_words",
             "ownership_requires":["layout","private_output","separate_input_allocations"],
             "fallback_requires":["layout","writes_exclude_input_allocations"]}
-    }))
+    });
+    if ordered {
+        writeln!(
+            out,
+            "theorem trajectory_{id} :
+    HaleIR.Buffer.Scatter.Trajectory source_{id} assign_{id} expanded_{id} {reports} {complete} :=
+  HaleIR.Buffer.Scatter.trajectory execution_{id} {root}"
+        )
+        .unwrap();
+        row["trajectory"] = json!({
+            "theorem": format!("trajectory_{id}"), "execution": format!("execution_{id}"),
+            "status": "conditional", "requires": [FITS],
+            "error_requires": ["layout","private_output","separate_input_allocations"]
+        });
+    }
+    Some(row)
 }

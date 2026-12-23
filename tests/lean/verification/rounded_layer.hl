@@ -42,6 +42,11 @@ fn main() {
     std::test::assert(apply([0], weights, dst) == 6144, "same inputs again");
     std::test::assert(apply([4294967295], weights, dst) == -6096, "positive activations");
     std::test::assert(dst[1] == -60960 && dst[3] == -56896, "updated outputs");
+    let other = [2103824397, 4043596793];
+    let data = [2567042311];
+    std::test::assert(apply(data, other, dst) == 1384, "distinct packed bytes");
+    std::test::assert(dst[1] == 25960 && dst[3] == -176, "both signs");
+    std::test::assert(other[1] == 4043596793 && data[0] == 2567042311, "separate arrays");
     std::test::assert(dst[0] == 5 && dst[2] == 7 && dst[4] == 11, "unchanged neighbours");
     std::test::assert(weights[0] == 67372036 && weights[1] == 134744072, "untouched filters");
 }
