@@ -2,6 +2,7 @@ import "./deflate" as wire {
     Octets, Item, put, Plan, Action, copies, expand, Output, normalized, limit, Tape, Bit,
     bit, seven, eight, nine, pack, parse, aligned, padded, unpacked, scalar, decode, expected,
     fused,
+    tokens, relative, restored, payload, frameScalar, exchange, observed,
     totalBytes,
     status,
     wrap,
@@ -50,8 +51,8 @@ fn plannedSpec(xs: Chunks, phase: Int, framed: Int) -> Plan { return planned(xs)
 fn parsed(xs: Chunks, phase: Int, framed: Int) -> Plan {
     return parse(aligned(wireBits(xs), phase), 1, 0, 0, 0, 1, framed, 1);
 }
-fn restored(xs: Chunks, h: Octets) -> Output { return expand(planned(xs), h, 32768); }
-fn payload(xs: Chunks, h: Octets) -> Output { return normalized(raw(xs)); }
+fn restoredChunks(xs: Chunks, h: Octets) -> Output { return expand(planned(xs), h, 32768); }
+fn chunkPayload(xs: Chunks, h: Octets) -> Output { return normalized(raw(xs)); }
 fn encode4(xs: Chunks) -> Octets { return pack(bit(1, bit(1, bit(0, wireBits(xs)))), 0, 0); }
 fn baseline4(xs: Chunks, n: Int) -> Output { return limit(normalized(raw(xs)), n); }
 fn scalar4(xs: Chunks, n: Int) -> Output { return scalar(encode4(xs), n); }
@@ -102,11 +103,15 @@ fn unchanged(xs: Octets) -> Octets { return xs; }
 fn compact(xs: Octets) -> Octets { return wrapped(chunks(xs)); }
 fn earlier(xs: Octets, n: Int) -> Output { return baseline(compact(xs), n); }
 fn later(xs: Octets, n: Int) -> Output { return inflate(compact(xs), n); }
-fn prefixSpec(xs: Octets, n: Int) -> Output { return limit(normalized(xs), n); }
 
 group insertions = { prepended };
 group collected = { flattened };
+// Separate groups keep either writer's proof when the other changes.
+// Both are checked against the same imported prefix and terminal status.
 group pipelines = { earlier, later };
+group literals = { tokens };
+group literalBodies = { restored };
+group plain = { frameScalar, exchange };
 
 group envelopes = { openFrame };
 group sums = { stamped };
@@ -116,7 +121,7 @@ group windows = { windowed };
 group frames = { fullFrame, streamingFrame };
 group octetReaders = { unpacked };
 group emitted = { parsed };
-group literalReaders = { restored };
+group literalReaders = { restoredChunks };
 group rawReaders = { scalar4 };
 group streamed = { fused4 };
 group expansions = { fused };
@@ -125,7 +130,7 @@ claims {
     lossless: require refines(all collected, unchanged);
     padding: require refines(all octetReaders, padded);
     valid: require refines(all emitted, plannedSpec);
-    content: require refines(all literalReaders, payload);
+    content: require refines(all literalReaders, chunkPayload);
     clipping: require refines(all expansions, expected);
     header: require refines(all envelopes, contents);
     stamp: require refines(all sums, original);
@@ -135,7 +140,10 @@ claims {
     rawRound: require refines(all rawReaders, baseline4);
     fusedRound: require refines(all streamed, baseline4);
     zlibRound: require refines(all frames, baseline4);
-    roundTrip: require refines(all pipelines, prefixSpec);
+    roundTrip: require refines(all pipelines, observed);
+    literalPlan: require refines(all literals, relative);
+    literalBytes: require refines(all literalBodies, payload);
+    literalTrip: require refines(all plain, observed);
 }
 fn main() {
     let end = Chunks { };
@@ -148,6 +156,8 @@ fn main() {
     let input = put(144, raw(xs));
     std::test::assert(totalBytes(earlier(input, 9)) == 1340, "coalesced stream");
     std::test::assert(status(later(input, 9)) == 0, "coalesced checksum");
+    std::test::assert(totalBytes(frameScalar(input, 9)) == 1340, "literal stream");
+    std::test::assert(status(exchange(input, 6)) == 5, "limited literal stream");
     let mixed = Chunks { node: Batch::One(144, xs) };
     std::test::assert(
         totalBytes(fullFrame(mixed, 9)) == 1340,

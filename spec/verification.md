@@ -2733,9 +2733,16 @@ pending words as literals. The grouping theorem preserves the **full
 input words**. Only the subsequent octet interpretation keeps the low
 eight bits. The parser proof handles both literal widths, the extra
 length and distance bits, the end marker and all terminal alignments.
-For every finite input and every signed capacity the scalar and fused
-readers each refine the same limit of the normalized input, including
-the terminal status. A capacity cut can fall inside an overlapping copy.
+The literal writer and the coalescing writer each feed the scalar and
+fused readers. Both groups refine the same imported `observed` function
+on every finite input and every room word. It retains the low byte of
+each input up to the unsigned capacity, including the terminal status.
+A capacity cut can fall inside an overlapping copy. Each group has
+its own projection, length bound and byte-range proof. Changing one
+writer's pipeline leaves the other group independently checkable.
+Changing the common capacity in `observed` invalidates both groups.
+These comparisons constrain the decoded results. The writers may
+choose different encodings.
 This is a fixed-code writer with a 32768-byte advertised window.
 It makes no optimality claim and places no bound on runtime resources.
 Use `hale run --lean-derive tests/lean/verification/distance_writer.hl`

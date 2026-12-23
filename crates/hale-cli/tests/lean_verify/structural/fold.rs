@@ -87,16 +87,41 @@ fn distance_writer_checks_every_stage_and_keeps_independent_guarantees() {
         let file = entry.unwrap();
         fs::copy(file.path(), dir.join("deflate").join(file.file_name())).unwrap();
     }
-    let all = (0..15).collect::<Vec<_>>();
+    let all = (0..18).collect::<Vec<_>>();
     let retained = |except: &[usize]| {
         all.iter()
             .copied()
             .filter(|i| !except.contains(i))
             .collect::<Vec<_>>()
     };
-    project(&dir, &src, false, 15, &retained(&[1, 14]));
-    project(&dir, &src, true, 15, &all);
-    project(&dir, &reversed(&src), true, 15, &all);
+    project(&dir, &src, false, all.len(), &retained(&[1, 14]));
+    let m = project(&dir, &src, true, all.len(), &all);
+    let reference = |ordinal: usize| {
+        let row = &m["structural_projections"][ordinal];
+        assert_eq!(row["ordinal"], ordinal);
+        let bound = m["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["ordinal"] == ordinal)
+            .unwrap();
+        assert_eq!(bound["argument"], 1);
+        assert_eq!(bound["interpretation"], "unsigned");
+        assert_eq!(
+            bound["word_fit"]["theorem"],
+            format!("c_{ordinal}_capacity_bytes")
+        );
+        row["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"].as_str().unwrap().ends_with("__observed"))
+            .unwrap()["index"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(reference(14), reference(17));
+    project(&dir, &reversed(&src), true, all.len(), &all);
     for (from, to, missing, violated) in [
         (
             "copies(3, 1,",
@@ -120,7 +145,7 @@ fn distance_writer_checks_every_stage_and_keeps_independent_guarantees() {
     ] {
         let changed = src.replace(from, to);
         assert_ne!(src, changed);
-        let m = project(&dir, &changed, true, 15, &retained(missing));
+        let m = project(&dir, &changed, true, all.len(), &retained(missing));
         assert!(
             m["not_emitted"]
                 .as_array()
@@ -129,6 +154,35 @@ fn distance_writer_checks_every_stage_and_keeps_independent_guarantees() {
                 .any(|r| r["ordinal"] == violated && r["verdict"] == "violated"),
             "{from}"
         );
+    }
+    // Moving a single reader's capacity affects only its group.
+    // Moving the common observation invalidates both groups, while
+    // leaving all intermediate claims intact.
+    for (file, from, to, missing) in [
+        (
+            "envelope.hl",
+            "inflate(compress(xs), n)",
+            "inflate(compress(xs), n + 1)",
+            &[17][..],
+        ),
+        (
+            "fixed.hl",
+            "limit(normalized(xs), n);",
+            "limit(normalized(xs), n - 1);",
+            &[14, 17][..],
+        ),
+    ] {
+        let path = dir.join("deflate").join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        assert_eq!(original.matches(from).count(), 1);
+        fs::write(&path, original.replace(from, to)).unwrap();
+        let m = project(&dir, &src, true, all.len(), &retained(missing));
+        assert!(m["not_emitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["verdict"] == "violated"));
+        fs::write(path, original).unwrap();
     }
     fs::remove_dir_all(dir).unwrap();
 }
