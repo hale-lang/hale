@@ -5197,11 +5197,23 @@ For ordinals in `term_proofs`, `Proofs.lean` states a conjunction over the
 selected members directly. The `Claim` and `Cert` lists enumerate graph
 rows. A value theorem uses the projected operations over `BitVec 64` and
 universally quantified inputs. Lean checks the identity independently of
-the compiler's affine normalization. A range theorem quantifies over
-the declared bit width. A progress theorem checks the expression's
-control projection in `lean/Verification/Control.lean`. Source extraction,
-group selection and faithful projection remain trusted. These statements
-do not imply correspondence of machine results.
+the compiler's affine normalization. With opt-in `--lean-derive`, the
+value and product engines also construct and replay typed algebraic
+certificates (`lean/Verification/Algebra.lean`) over resolved parameter
+and expression meanings (`Meanings`): multivariate polynomial identities
+and odd-unit ideal reductions in `Z/2^64Z`, stratified `SignedFits`
+no-overflow bounds, linear Farkas / Chvátal-Gomory refutations, guarded
+integral cancellations, enforced `Kind::Range` hypotheses, and uniform
+`Kind::Quantity` unit obligations (`HaleIR.Quantity.ExactArithmetic`).
+Distinct identities, incompatible unit dimensions or denomination scales,
+incompatible point origins, descriptive quantity ranges, and overflowing
+or lossy conversions are rejected or refuted with concrete counterexamples
+rather than coerced to raw words; default `hale check` and `hale verify`
+without `--lean-derive` incur zero algebraic search overhead. A range
+theorem quantifies over the declared bit width. A progress theorem checks
+the expression's control projection in `lean/Verification/Control.lean`.
+Source extraction, group selection and faithful projection remain trusted.
+These statements do not imply correspondence of machine results.
 
 ### The trusted base
 

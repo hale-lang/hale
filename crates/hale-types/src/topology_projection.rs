@@ -890,7 +890,15 @@ pub fn project_law_rows(
     // disappear between checking and artifact projection.
     Vec<(String, Option<(String, u32, u32)>)>,
 ) {
-    project_law_rows_with_search(false, bundle, model, table, evidence, source_bases, legacy_unmigrated)
+    project_law_rows_with_search(
+        false,
+        bundle,
+        model,
+        table,
+        evidence,
+        source_bases,
+        legacy_unmigrated,
+    )
 }
 
 pub(crate) fn project_law_rows_with_search(

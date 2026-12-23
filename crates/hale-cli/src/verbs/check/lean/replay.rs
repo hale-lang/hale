@@ -71,7 +71,7 @@ fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i6
 }
 
 mod position;
-mod quantity;
+pub(super) mod quantity;
 mod structural;
 mod invocation;
 mod interval;
@@ -89,6 +89,15 @@ pub(super) fn uses_interval(ev: &Evidence<'_>) -> bool {
     match ev {
         Evidence::Universal { interval: Some(_), .. } => true,
         Evidence::Buffer { scalar, .. } => uses_interval(scalar),
+        _ => false,
+    }
+}
+
+pub(super) fn uses_algebra(ev: &Evidence<'_>) -> bool {
+    match ev {
+        Evidence::Algebra(_) => true,
+        Evidence::Refinement { entries, .. } => entries.iter().any(|(_, _, p)| p.is_some()),
+        Evidence::Buffer { scalar, .. } => uses_algebra(scalar),
         _ => false,
     }
 }
@@ -248,7 +257,7 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
         Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
         Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
-            entries.iter().any(|(_,t)| certifies(t, reference.1)),
+            entries.iter().any(|(_, t, ap)| ap.is_none() && certifies(t, reference.1)),
         _ => false,
     }
 }
@@ -274,6 +283,31 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 adapters.extend(extra);
                 goals.push(goal);
                 proofs.push(proof);
+                continue;
+            }
+            Evidence::Algebra(proof) => {
+                let member = first + rows.len() - goals.len() - 1;
+                let helper = format!("algebra_{ordinal}_{member}");
+                let (stmt, body) =
+                    hale_types::proof::algebra::emit_lean_statement_and_proof(proof)
+                        .expect("checked Carrier::INT algebraic certificate");
+                definitions.push_str(&format!("\ntheorem {helper} : {stmt} := {body}\n"));
+                if let Some(info) = quantity::uniform_quantity_domain(
+                    &proof.domains,
+                    proof.result_domain.as_ref(),
+                ) {
+                    let prefix = format!("measure_{ordinal}_{member}");
+                    quantity::define_unit_from_domain(definitions, &prefix, info);
+                    goals.push(format!(
+                        "(HaleIR.Quantity.ExactArithmetic {prefix} ∧ {stmt})"
+                    ));
+                    proofs.push(format!(
+                        "⟨HaleIR.Quantity.arithmetic {prefix} (by decide +kernel), {helper}⟩"
+                    ));
+                } else {
+                    goals.push(stmt);
+                    proofs.push(helper);
+                }
                 continue;
             }
             Evidence::Measured { domain, inputs, goal } => {
@@ -326,7 +360,8 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 reference,
                 entries,
             } => {
-                let (goal, proof) = refinement::statement(*group, *inputs, *reference, entries);
+                let (goal, proof) =
+                    refinement::statement(definitions, ordinal, *group, *inputs, *reference, entries);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

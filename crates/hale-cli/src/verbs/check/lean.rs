@@ -3286,6 +3286,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut restarts = Vec::new();
     let mut keyed = false;
     let mut measured = false;
+    let mut algebraic = false;
     let mut obligations = Vec::new();
     let mut state_groups = BTreeSet::new();
     let mut strengthened = Vec::new();
@@ -3332,7 +3333,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         sample_bounds.record(&evidence, row.ordinal);
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
+                    algebraic |= evidence.iter().any(replay::uses_algebra);
                     for (member, ev) in evidence.iter().enumerate() {
+                        if let hale_types::proof::Evidence::Algebra(ap) = ev {
+                            measured |= replay::quantity::uniform_quantity_domain(&ap.domains, ap.result_domain.as_ref()).is_some();
+                        }
+                        if let hale_types::proof::Evidence::Refinement { entries, .. } = ev {
+                            measured |= replay::quantity::refinement_uniform_quantity(entries).is_some();
+                        }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= replay::uses_position(ev);
@@ -3977,6 +3985,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         if measured {
             pr.push_str(include_str!("../../../../../lean/Verification/Quantity.lean"));
             pr.push_str(include_str!("../../../../../lean/Verification/Measured.lean"));
+        }
+        if algebraic {
+            pr.push_str(include_str!("../../../../../lean/Verification/Algebra.lean"));
         }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
