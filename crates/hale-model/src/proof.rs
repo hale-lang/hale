@@ -3,6 +3,7 @@
 use crate::{GroupRef, TopicIrRef};
 pub mod index;
 pub mod logic;
+pub mod meaning;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
@@ -320,6 +321,8 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Resolved declarations, value domains and conversion evidence.
+    pub meanings: meaning::Meanings,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
