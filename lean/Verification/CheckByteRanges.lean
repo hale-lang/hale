@@ -1,38 +1,60 @@
-/- Run inside the compiled package, once per inventory. A declaration
-   cone records names but cannot by itself distinguish an implication
-   inside a conjunct from an unconditional application of Ready. -/
+/- Run in the imported package. Declaration names do not say which
+   parameter limits execution or whether the bound has extra premises. -/
 import Main
 import Lean
 
 open Lean Meta
 
--- Each conjunct ranges only over the arguments of the reference.
--- Keep the same applications, argument order and unsigned budget.
-private def checkRange (root ref source view : Name) (budget : Nat) (requests : List Name) :
-    MetaM Unit := do
-  let env ← getEnv
-  let refType := (← getConstInfo ref).type
+-- Rebuild each statement with the chosen binder from the function type.
+-- In particular, two word parameters need not have the same value.
+private def checkArguments (root fn : Name) (budget : Nat) (leaf : Expr)
+    (build : Array Expr → Expr → MetaM Expr) : MetaM Unit := do
+  let expected ← forallTelescope (← getConstInfo fn).type fun xs _ => do
+    for x in xs do
+      if ← isProof x then throwError "unexpected reference premise for {root}"
+    let some n := xs[budget]? | throwError "missing capacity argument for {root}"
+    let size ← mkAppM ``BitVec.toNat #[n]
+    mkForallFVars xs (← build xs size)
+  unless Kernel.isDefEqGuarded (← getEnv) {} leaf expected do
+    throwError "byte range type mismatch for {root} at argument {budget}"
+
+private def checkConjuncts (root : Name) (names : List Name)
+    (check : Expr → MetaM Name) : MetaM Unit := do
   let mut rest := (← getConstInfo root).type
   let mut seen := #[]
   repeat
     let pair := rest.isAppOfArity ``And 2
     let leaf := if pair then rest.appFn!.appArg! else rest
+    let name ← check leaf
+    unless names.contains name do throwError "unexpected entry for {root}"
+    seen := seen.push name
+    unless pair do break
+    rest := rest.appArg!
+  unless names.all (seen.contains ·) do throwError "missing entry for {root}"
+
+private def checkCapacity (root span : Name) (budget : Nat)
+    (entries : List (Name × Name)) : MetaM Unit := do
+  checkConjuncts root (entries.map Prod.fst) fun leaf => do
+    let some lhs := leaf.getForallBody.getAppArgs[2]?
+      | throwError "missing capacity comparison for {root}"
+    let some call := lhs.getAppArgs[0]? | throwError "missing span for {root}"
+    let some entry := call.getAppFn.constName? | throwError "missing entry for {root}"
+    let some fn := entries.lookup entry | throwError "unexpected capacity entry for {root}"
+    checkArguments root fn budget leaf fun xs size => do
+      let mut tuple := xs.back!
+      for x in xs.pop.reverse do tuple ← mkAppM ``Prod.mk #[x, tuple]
+      mkAppM ``LE.le #[mkApp (mkConst span) (mkApp (mkConst entry) tuple), size]
+    return entry
+
+private def checkOutput (kind root ref source view : Name) (budget : Nat)
+    (requests : List Name) : MetaM Unit := do
+  checkConjuncts root requests fun leaf => do
     let some call := leaf.getForallBody.getAppArgs[3]?
       | throwError "missing byte request for {root}"
     let some req := call.getAppFn.constName?
       | throwError "missing byte constructor for {root}"
     unless requests.contains req do throwError "unexpected byte request for {root}"
-    let expected ← forallTelescope refType fun xs _ => do
-      for x in xs do
-        if ← isProof x then throwError "unexpected reference premise for {root}"
-      let some n := xs[budget]? | throwError "missing capacity argument for {root}"
-      let size ← mkAppM ``BitVec.toNat #[n]
-      let ready ← mkAppM ``HaleIR.Structural.Output.Ready #[mkConst source,
-        mkAppN (mkConst req) xs, mkConst view, mkAppN (mkConst ref) xs, size]
-      mkForallFVars xs ready
-    unless Kernel.isDefEqGuarded env {} leaf expected do
-      throwError "byte range type mismatch for {root} at {req}"
-    seen := seen.push req
-    unless pair do break
-    rest := rest.appArg!
-  unless requests.all (seen.contains ·) do throwError "missing byte observation for {root}"
+    checkArguments root ref budget leaf fun xs size =>
+      mkAppM kind #[mkConst source, mkAppN (mkConst req) xs, mkConst view,
+        mkAppN (mkConst ref) xs, size]
+    return req

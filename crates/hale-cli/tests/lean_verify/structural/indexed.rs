@@ -120,7 +120,7 @@ fn word_fit_ingestion_rejects_a_promoted_input_condition_or_one_weakened_conjunc
         let (code, out, err) = ingest(dst);
         assert_ne!(code, 0, "{out} {err}");
         assert!(
-            err.contains("could not confirm unconditional byte range"),
+            err.contains("could not confirm capacity or byte range"),
             "{out} {err}"
         );
         assert!(
@@ -154,6 +154,78 @@ fn word_fit_ingestion_rejects_a_promoted_input_condition_or_one_weakened_conjunc
     fit["adapter"] = "c_0_capacity_buffer".into();
     inventory["sequence_bounds"][0]["word_fit"] = fit;
     reject(promoted, inventory, "promoted");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_renamed_capacity_cannot_substitute_distance_for_room() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("capacity-binder");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/history.hl")).unwrap();
+    let proof = check(&dir, &src);
+    let ingest = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = ingest("original");
+    assert_eq!(code, 0, "{out} {err}");
+    // Keep the elaborated propositions and proofs intact. On the ordinary
+    // overlapping copy in main, room is three and distance is one.
+    let file = dir.join("pkg/MANIFEST.json");
+    let rename = |s: &str| s.replace("c_0_capacity_arg2", "c_0_capacity_arg3");
+    let mut package: Value =
+        serde_json::from_str(&rename(&fs::read_to_string(&file).unwrap())).unwrap();
+    let changed = rename(&proof);
+    assert_eq!(
+        changed.matches("≤ x2.toNat").count(),
+        proof.matches("≤ x2.toNat").count()
+    );
+    assert!(changed.contains("theorem c_0_capacity_arg3_bytes :"));
+    package["sequence_bounds"][0]["argument"] = 3.into();
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    package["files"]["Proofs.lean"] = digest.into();
+    fs::write(dir.join("pkg/Proofs.lean"), changed).unwrap();
+    // Removing both optional observations must leave the length check active.
+    for dst in ["renamed", "length_only"] {
+        if dst == "length_only" {
+            let bound = package["sequence_bounds"][0].as_object_mut().unwrap();
+            bound.remove("byte_output").unwrap();
+            bound.remove("word_fit").unwrap();
+        }
+        fs::write(&file, package.to_string()).unwrap();
+        let (code, out, err) = ingest(dst);
+        assert_ne!(code, 0, "{out} {err}");
+        let log = format!("{out}{err}");
+        assert!(
+            log.contains("byte range type mismatch for c_0_capacity_arg3 at argument 3"),
+            "{log}"
+        );
+        if dst == "renamed" {
+            for suffix in ["buffer", "bytes"] {
+                assert!(
+                    log.contains(&format!(
+                        "byte range type mismatch for c_0_capacity_arg3_{suffix} at argument 3"
+                    )),
+                    "{log}"
+                );
+            }
+        }
+        assert!(!dir.join(dst).join("coverage.json").exists());
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -2386,9 +2386,15 @@ The bound quantifies over all finite inputs and interprets the selected
 word as an unsigned number of slots. Its entry in `sequence_bounds`
 identifies the zero-based argument, unit and interpretation. The root
 is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
-argument K. Ingestion rejects disagreement between name and position.
-Ingestion checks it as a separate root. An unbounded reference may
-still admit a refinement proof without this additional theorem.
+argument K. The importer checks each conjunct against the imported
+entry and the declared argument of its function type. It uses the
+same argument for the capacity, buffer and byte range theorems.
+Renaming the roots and changing the manifest together cannot substitute
+a different word. For instance, in `history.hl` the copy distance can
+be one when the room and actual output length are both three.
+Removing either optional byte report leaves the capacity check active.
+An unbounded reference may still admit a refinement proof without
+this additional theorem.
 
 A bounded result with a single recursive constructor carrying one word
 and one tail also admits a lossless byte-buffer view. The payload and
