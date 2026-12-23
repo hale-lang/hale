@@ -668,6 +668,16 @@ fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
             "--kernel",
             "--module",
             "Init",
+            // Each conversion fits its own budget. Together these used
+            // to exhaust a thread's allowance before the reflexive cases.
+            "Int8.mul_neg",
+            "Int8.neg_mul",
+            "Int16.mul_neg",
+            "Int16.neg_mul",
+            "Int32.mul_neg",
+            "Int32.neg_mul",
+            "Int64.mul_neg",
+            "Int64.neg_mul",
             "List.nil_append",
             "List.append_nil",
             "Nat.add_zero",
@@ -708,10 +718,22 @@ fn structural_plans_check_polymorphic_types_and_reject_changed_terms() {
             .collect::<Vec<_>>()
     };
     let checked = rows("results.jsonl");
-    assert_eq!(checked.len(), 5);
+    assert_eq!(checked.len(), 13);
+    let reversed = read(&dir, "plans.jsonl")
+        .lines()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(dir.join("reversed.jsonl"), reversed).unwrap();
+    let res = replay("reversed.jsonl");
+    assert!(res.status.success(), "{res:?}");
+    let mut backwards = rows("results.jsonl");
+    backwards.reverse();
+    assert_eq!(checked, backwards, "a verdict depended on request order");
     for r in &checked {
         assert_eq!(r["correspondence"], true);
         let name = r["name"].as_str().unwrap();
+        assert_ne!(r["recovery"]["status"], "exhausted heartbeats", "{name}");
         let holds = matches!(name, "List.nil_append" | "Nat.add_zero");
         assert_eq!(r["recovery"]["status"] == "holds", holds, "{r}");
     }

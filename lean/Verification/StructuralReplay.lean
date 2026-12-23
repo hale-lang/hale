@@ -161,7 +161,13 @@ private def check (env : Environment) (name : Name) (ty : Expr) (levels : List N
       name := `HaleStructural.candidate, levelParams := levels, type := ty, value := term }
     -- One independent, bounded kernel judgment with the original type as
     -- the expected type. Discard the extended environment immediately.
-    match env.checked.get.addDeclCore 200000 2048 proof none with
+    -- Lean 4.36 and 4.37 can charge previous checks on the same thread.
+    -- Run each attempt on a fresh thread on those older runtimes.
+    let runCheck := fun (_ : Unit) => env.checked.get.addDeclCore 200000 2048 proof none
+    let outcome := if Lean.version.major == 4 && Lean.version.minor < 38 then
+        (Task.spawn (prio := .dedicated) runCheck).get
+      else runCheck ()
+    match outcome with
     | .ok _ =>
       let thms := refs.filter fun n => (env.checked.get.find? n).any ConstantInfo.isTheorem
       return result "holds" (some step) ((thms.qsort Name.lt).map Name.toString)
