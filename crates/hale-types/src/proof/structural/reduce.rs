@@ -395,6 +395,16 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
 }
 
 fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
+    induct_using(ir, family, lemma, fuel, |_, _, _| Ok(None))
+}
+
+fn induct_using(
+    ir: &Program,
+    family: usize,
+    lemma: &mut Lemma,
+    fuel: &mut usize,
+    mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
+) -> Checked<bool> {
     let mut laws = Vec::new();
     let mut branches = Vec::new();
     let n = lemma.params.len() + 1;
@@ -410,7 +420,12 @@ fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> C
             .collect();
         let h = Hypothesis { lemma, children };
         let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
-        let (left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
+        let (mut left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
+        if left != right {
+            if let Some(value) = rewrite(&left, n + fields.len(), fuel)? {
+                left = reduce(ir, value, Some(&h), 96, fuel)?;
+            }
+        }
         let checkpoint = laws.len();
         if !equal(&left, &right, &mut laws) {
             laws.truncate(checkpoint);

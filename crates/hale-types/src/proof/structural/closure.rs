@@ -219,6 +219,12 @@ impl Selection<'_> {
         let Some(rule) = &fact.rule else {
             let proof = self.seed(row, order)?;
             // A rewrite seed also expands to a tree of auxiliary proofs.
+            if matches!(proof, Derivation::Fold { .. }) {
+                *used += 1;
+                if *used > MAX_USES {
+                    return None;
+                }
+            }
             if let Derivation::Rewrite(steps) = &proof {
                 *used += steps.len().min(MAX_USES + 1 - *used);
                 if *used > MAX_USES {

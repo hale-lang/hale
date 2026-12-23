@@ -222,7 +222,12 @@ fn compare_results(
             return None;
         }
         spend(fuel, nodes).ok()?;
-        crate::proof::bits::certifies(&indicator, &Term::Lit(1))
+        // A full-width equality can discharge a constructor comparison
+        // without a finite mask. Reuse the word checker on the complete
+        // indicator, with no assumptions outside this equation.
+        let goal = Condition::Compare(Compare::Eq, indicator.clone(), Term::Lit(1));
+        (crate::proof::bits::certifies(&indicator, &Term::Lit(1))
+            || crate::proof::decide::follows(&goal, &[], names.len()))
             .then_some((indicator, structure, names))
     })?;
     let mut used = BTreeSet::new();

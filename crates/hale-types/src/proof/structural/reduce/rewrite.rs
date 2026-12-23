@@ -3,6 +3,8 @@
 //! induction in the current program without using those rows as premises.
 use super::*;
 
+mod fold;
+
 const MAX_STEPS: usize = 8;
 const MAX_TRIALS: usize = 16;
 
@@ -137,6 +139,7 @@ pub(in crate::proof::structural) fn seed(
 ) -> Option<Derivation> {
     search(ir, target, spec, order, hints)
         .or_else(|| attempt(ir, target, spec, order, hints, true))
+        .or_else(|| fold::search(ir, target, spec, order, hints))
 }
 
 fn attempt(

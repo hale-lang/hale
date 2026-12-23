@@ -79,6 +79,9 @@ pub struct Rewrite {
 pub enum Derivation {
     Modular(Modular),
     Direct(Lemma),
+    /// A separately proved equation used while reducing the constructor
+    /// cases of a second induction. Neither induction assumes the claim.
+    Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
     Measure(Measure),
     Rewrite(Vec<Rewrite>),
     /// The last frontier used in this replayed equation.
@@ -98,6 +101,7 @@ impl Derivation {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {
             Self::Modular(_) => false,
+            Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),

@@ -37,8 +37,7 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         .collect::<Vec<_>>()
         .join(", ");
     let verdict =
-        super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1))
-            .expect("certified indicator");
+        super::super::refinement::bit_equality(law.names.len(), &law.indicator, &Term::Lit(1));
     let mapped = law
         .indicator
         .bind(&mut |i| Ok::<_, std::convert::Infallible>(Term::Arg(law.names[*i])))
@@ -50,16 +49,24 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
     } else {
         name.to_string()
     };
-    writeln!(
-        out,
-        "theorem {checked_name}{binders} : {lhs} = {rhs} := by
-  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
+    writeln!(out, "theorem {checked_name}{binders} : {lhs} = {rhs} := by").unwrap();
+    if let Some(verdict) = verdict {
+        writeln!(out, "  have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by
     simp only [HaleIR.subst] at checked
     simp only [HaleIR.Bits.Choice.if_eq, HaleIR.Bits.Choice.if_ne, HaleIR.Bits.Choice.if_lt, HaleIR.Bits.Choice.if_le] at checked
-    exact checked
-  apply HaleIR.Structural.Certified.checked valid
-  exact {tree}"
+    exact checked").unwrap();
+    } else {
+        writeln!(
+            out,
+            "  have valid : {signal} = 1#64 := {}",
+            super::super::SOLVE
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "  apply HaleIR.Structural.Certified.checked valid\n  exact {tree}"
     )
     .unwrap();
     if let Some((left, right, laws)) = &law.unmasked {

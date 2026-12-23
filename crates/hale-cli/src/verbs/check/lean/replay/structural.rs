@@ -395,6 +395,13 @@ end {ns}"
                 prefixes(out, i, reference, family, cases, &defs, guards);
                 format!("exact induction_{i} x0")
             }
+            Derivation::Fold { family: sub, helper, outer } => {
+                let name = format!("helper_{i}");
+                prove(out, &name, *sub, helper);
+                let rules = format!("{defs}, induction_{name}");
+                let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");
@@ -520,10 +527,32 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             }
         }
     }
+    // A nonrecursive match unfolds to a bare match even on a variable.
+    // Preserve its head until a constructor or a checked distribution
+    // rule can fire. This also lets helper equations match inside an IH.
+    fn calls(v: &Value, id: usize) -> bool {
+        let sub = |x: &Value| calls(x, id);
+        match v {
+            Value::Apply(i, xs) => *i == id || xs.iter().any(sub),
+            Value::Construct(_, _, xs) => xs.iter().any(sub),
+            Value::Binary(_, a, b) => sub(a) || sub(b),
+            Value::Branch(_, test, a, b) => test.iter().any(sub) || sub(a) || sub(b),
+            _ => false,
+        }
+    }
+    let rules = |i: usize| {
+        let f = &p.program.functions[i];
+        if let Ok(Equations::Cases(rows)) = &f.equations {
+            if matches!(f.result, Sort::Data(_)) && !rows.iter().any(|r| calls(r, i)) {
+                return (1..=rows.len()).map(|j| format!("f{i}.eq_{j}")).collect::<Vec<_>>().join(", ");
+            }
+        }
+        format!("f{i}")
+    };
     let defs = p
         .order
         .iter()
-        .map(|i| format!("f{i}"))
+        .map(|&i| rules(i))
         .collect::<Vec<_>>()
         .join(", ");
     // The recursive argument of a consumer can be conditional. Keep
@@ -561,7 +590,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         // Keep word-valued lookups opaque until the surrounding
         // producer and consumer have distributed over each guard.
         if matches!(f.result, Sort::Data(_)) {
-            cases.push(format!("f{i}"));
+            cases.push(rules(i));
             // A nonrecursive match unfolds even on a conditional
             // scrutinee. Use its equations so the head stays visible
             // to branch_i until a constructor is available.
