@@ -681,6 +681,12 @@ that no other table holds:
   can branch on a typed condition. Substitution closes named claim
   references over positional inputs. Each signed state machine carries
   the ordered fields, initial vectors and one post-state vector per write.
+  A projected method retains its typed frame or its one callee adapter.
+  A frame records the instruction intervals that implement individual
+  bounded-list operations. An adapter retains the resolved call's site
+  ordinal and target. Together with the enclosing function ID these join
+  directly to `relations.calls`. The request, reply, rejection handler
+  and owned-child offset remain separate from that identity.
   Checked Boolean functions supply positional predicates for named laws.
   The model stores the expression, so a reference to a name never
   suffices to establish the truth of a specification.

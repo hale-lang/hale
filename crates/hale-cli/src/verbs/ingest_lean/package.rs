@@ -648,6 +648,43 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
     lifecycle::dependencies(m, declarations)
 }
 
+// Share one invocation for inventory checks that need imported terms.
+fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut text = String::new();
+    inferred::batches::statements(m, &mut text)?;
+    let frame_end = text.len();
+    lifecycle::statements(m, &mut text)?;
+    let calls_end = text.len();
+    wasm::statements(m, &mut text)?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("FrameInventory.lean");
+    std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        let frames = "commit boundaries do not match the imported frame";
+        let calls = "lifecycle rows do not match the imported calls";
+        let mut reasons = Vec::new();
+        if frame_end > 0 {
+            reasons.push(frames);
+        }
+        if calls_end > frame_end {
+            reasons.push(calls);
+        }
+        if text.len() > calls_end {
+            reasons.push("Wasm caller layouts do not match the imported cursors");
+        }
+        return Err(reasons.join(" or "));
+    }
+    Ok(())
+}
+
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let (dir, artifact, out) = match args {
         [dir, flag, out] if flag == "-o" => (dir, None, out),
@@ -687,7 +724,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
-    wasm::check_cursors(&manifest, &lake, dir, &path)?;
+    check_inventory(&manifest, &lake, dir, &path)?;
     if !Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
