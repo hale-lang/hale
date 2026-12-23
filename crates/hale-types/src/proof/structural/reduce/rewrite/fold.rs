@@ -9,6 +9,21 @@ fn inputs(ir: &Program, f: usize) -> Option<usize> {
     Some(*i)
 }
 
+// Look at result positions only. Even a known test cannot justify
+// an induction hypothesis about the test's own operands.
+fn results(term: &Value, heads: &mut BTreeSet<usize>) {
+    match term {
+        Apply(head, _) => {
+            heads.insert(*head);
+        }
+        Branch(_, _, yes, no) => {
+            results(yes, heads);
+            results(no, heads);
+        }
+        _ => {}
+    }
+}
+
 // Rewrite only the result of a selected branch. Never use a test as
 // an extra hypothesis, and never substitute through the test itself.
 fn in_arms(
@@ -62,21 +77,23 @@ fn attempt(
     let mut outer = normal(ir, target, spec, &mut fuel).ok()?;
     let branches = matches!(outer.left, Branch(..));
     let mut heads = BTreeSet::new();
-    let mut pending = vec![&outer.left];
-    while let Some(v) = pending.pop() {
-        match v {
-            Apply(head, _) => {
-                heads.insert(*head);
-            }
-            Branch(_, _, yes, no) => {
-                pending.push(yes);
-                pending.push(no);
-            }
-            _ => {}
-        }
-    }
+    results(&outer.left, &mut heads);
     if heads.is_empty() {
         return None;
+    }
+    // A recursive definition can reveal a consumer only after the
+    // induction input takes a constructor. Inspect one layer of
+    // checked equations. These heads suggest candidates, never facts.
+    let mut in_cases = BTreeSet::new();
+    if !grouped {
+        for head in &heads {
+            if let Ok(Equations::Cases(arms)) = &ir.functions[*head].equations {
+                for arm in arms {
+                    spend(&mut fuel, size(arm)).ok()?;
+                    results(arm, &mut in_cases);
+                }
+            }
+        }
     }
     let mut attempts = 0;
     // Prefer an explicit call of the required function before
@@ -109,8 +126,11 @@ fn attempt(
         let candidate = normal(ir, entry, reference, &mut local);
         spend(&mut fuel, room - local).ok()?;
         let Ok(helper) = candidate else { continue };
-        if !matches!(&helper.left, Apply(f, _) if heads.contains(f)) || helper.left == helper.right
-        {
+        let Apply(head, _) = &helper.left else {
+            continue;
+        };
+        let under_case = !heads.contains(head);
+        if (under_case && !in_cases.contains(head)) || helper.left == helper.right {
             continue;
         }
         attempts += 1;
@@ -136,7 +156,7 @@ fn attempt(
             bind(&context, &slots, fuel).map(Some)
         };
         let mut rewrite = |term: &Value, hole, fuel: &mut usize| {
-            if branches || grouped {
+            if branches || grouped || under_case {
                 spend(fuel, size(term))?;
                 let mut result = term.clone();
                 in_arms(&mut result, hole, fuel, &mut use_equation)?;

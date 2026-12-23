@@ -981,6 +981,28 @@ accepts an empty suffix. These checks begin with a complete three-bit
 stored header. They do not establish how a preceding compressed block
 reached that position.
 
+To check the transition between blocks, run
+
+```sh
+hale verify tests/lean/verification/block_sequence.hl --lean blocks --lean-derive --check-lean blocks
+hale verify tests/lean/verification/print_queue.hl --lean queue --lean-derive --check-lean queue
+```
+
+The first comparison follows the actual loop. Its reference appends
+a list of actions when the current block reaches a successful boundary.
+It preserves earlier errors. Both traversals use the same single-block
+parser and suffix extractor. Try changing the extractor to return an
+empty tape at every boundary. Both traversals still agree, but the
+separate `cursor` claim loses its proof. That claim checks the returned
+plan against continuing directly on the tape stored in the boundary.
+
+The print queue uses the same induction rule with different input
+and output types. Each job supplies a stop flag and a report that can
+include pages or a jam. The compiler proves how a report combines
+with the remaining pages, then applies that equation inside the job
+case. Changing only the stop flag breaks the queue comparison while
+keeping the report equation.
+
 The same reasoning applies to the receiver in
 `tests/lean/verification/channel_pairs.hl`. Each sample feeds two
 channels. The receiver strips a marker when an odd number of words

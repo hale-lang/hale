@@ -2741,6 +2741,30 @@ functions reject copies beyond that distance even if earlier blocks
 supplied enough bytes. An invalid distance reports `Distance` before
 checking for room to emit the next byte. An earlier `Full` still wins.
 
+`tests/lean/verification/block_sequence.hl` compares the block loop at
+arbitrary fuel and unread tape with a traversal that appends action
+lists. It also checks the packed entry that supplies both arguments
+from the same octets. Earlier errors are terminal and both copy
+distances and literal values retain their order. The `ordering` lemma
+checks the implementation's join on arbitrary plans. The cursor law
+compares joining with a recursive call on the extracted suffix to
+calling the loop on the tape at the actual successful boundary.
+The `flag` law checks selection on an arbitrary encoded bit and tail.
+
+These comparisons share the single-block decoder. They do not
+establish its format rules or prove that the initial fuel is sufficient
+for every well-formed stream. The cursor observation is the complete
+returned plan. Eager evaluation of a later call can still occur when
+an earlier error discards its result.
+
+In opt-in composition, the search can inspect the result positions
+of one layer of constructor equations. A call there can suggest an
+auxiliary induction even when the original entry is recursive and
+its body remains folded until the constructor case. The compiler
+rechecks the helper on every input, then checks the outer induction
+at the original arguments. Neither a guard nor the goal supplies a
+premise for the helper.
+
 The `width` claim compares the exponent calculation with an independent
 table on all three-bit CINFO values. `carried` reconstructs the body,
 window and low 32 checksum bits for any octets and window. `distance`

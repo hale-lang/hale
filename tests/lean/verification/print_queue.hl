@@ -1,0 +1,57 @@
+// Each print job has a precomputed report and a user stop flag.
+// Failed reports discard the reports from later jobs.
+type Report { node: Event = Event::Ready; }
+type Event = enum { Ready, Jam, Page(Int, Report) };
+type Queue { node: Request = Request::Empty; }
+type Request = enum { Empty, Job(Int, Report, Queue) };
+fn deliver(p: Report, rest: Report, stop: Int) -> Report {
+    return match p.node {
+        Event::Ready -> if stop == 0 { rest } else { Report { node: Event::Ready } },
+        Event::Jam -> Report { node: Event::Jam },
+        Event::Page(x, t) -> Report { node: Event::Page(x, deliver(t, rest, stop)) },
+    };
+}
+fn followed(p: Report, rest: Report) -> Report { return deliver(p, rest, 0); }
+fn pages(p: Report, rest: Report) -> Report {
+    return match p.node {
+        Event::Page(x, t) -> Report { node: Event::Page(x, pages(t, rest)) },
+        Event::Jam -> Report { node: Event::Jam },
+        Event::Ready -> rest,
+    };
+}
+fn spool(q: Queue) -> Report {
+    return match q.node {
+        Request::Empty -> Report { node: Event::Ready },
+        Request::Job(stop, p, t) -> if stop == 1 { p } else { deliver(p, spool(t), 0) },
+    };
+}
+fn expected(q: Queue) -> Report {
+    return match q.node {
+        Request::Empty -> Report { node: Event::Ready },
+        Request::Job(stop, p, t) -> if stop == 1 { p } else { pages(p, expected(t)) },
+    };
+}
+group printers = { spool };
+group reports = { followed };
+claims {
+    history: require refines(all printers, expected);
+    order: require refines(all reports, pages);
+}
+fn first(p: Report) -> Int {
+    return match p.node {
+        Event::Ready -> 0,
+        Event::Jam -> -1,
+        Event::Page(x, t) -> x,
+    };
+}
+fn main() {
+    let p = Report { node: Event::Page(31, Report { }) };
+    let jam = Report { node: Event::Jam };
+    let t = Queue { node: Request::Job(0, p, Queue { }) };
+    std::test::assert(
+        first(spool(Queue { node: Request::Job(0, Report { }, t) })) == 31,
+        "continued",
+    );
+    std::test::assert(first(spool(Queue { node: Request::Job(1, Report { }, t) })) == 0, "stopped");
+    std::test::assert(first(spool(Queue { node: Request::Job(0, jam, t) })) == -1, "jam");
+}

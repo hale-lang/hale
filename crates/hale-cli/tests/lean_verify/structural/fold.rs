@@ -186,3 +186,111 @@ fn distance_writer_checks_every_stage_and_keeps_independent_guarantees() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn block_handoff_keeps_the_exact_cursor_and_earlier_failure() {
+    let dir = scratch("block-handoff");
+    let src = format!(
+        "{}\n{}",
+        super::deflate_library(),
+        super::deflate_entry("block_sequence")
+    );
+    project(&dir, &src, false, 5, &[2, 3, 4]);
+    let proof = check(&dir, &src);
+    assert_eq!(proof.matches("theorem induction_helper_").count(), 2);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    project(&dir, &reversed(&src), true, 5, &[0, 1, 2, 3, 4]);
+    for (a, b) in [
+        ("suffix(one(xs))", "xs"),
+        (
+            "joinBlocks(one(xs), blocks(t, suffix(one(xs))), 0)",
+            "joinBlocks(one(xs), blocks(t, suffix(one(xs))), 1)",
+        ),
+        ("if finalBit(xs) == 1", "if finalBit(xs) == 0"),
+        (
+            "refines(all combined, append)",
+            "refines(all combined, followed)",
+        ),
+    ] {
+        let changed = src.replacen(a, b, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 5, &[2, 3, 4]);
+    }
+    // Both readers consult the same suffix extractor and flag.
+    // Independent observations are needed to detect these mutations.
+    let changed = src.replacen(
+        "Action::Boundary(t) -> t,",
+        "Action::Boundary(t) -> Tape { node: Bit::End },",
+        1,
+    );
+    project(&dir, &changed, true, 5, &[0, 1, 2, 4]);
+    let (before, flag) = src.split_once("fn finalBit(").unwrap();
+    let wrong = flag.replacen("Bit::Next(x, t) -> x,", "Bit::Next(x, t) -> 0,", 1);
+    assert_ne!(flag, wrong);
+    let changed = format!("{before}fn finalBit({wrong}");
+    let m = project(&dir, &changed, true, 5, &[0, 1, 2, 3]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let changed = src.replacen(
+        "if last == 0 { next }",
+        "if last == 0 { Plan { node: Action::End } }",
+        1,
+    );
+    let m = project(&dir, &changed, true, 5, &[4]);
+    assert_eq!(m["not_emitted"][2]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn print_queue_reuses_only_the_independently_checked_report() {
+    let dir = scratch("print-queue");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/print_queue.hl")).unwrap();
+    project(&dir, &src, false, 2, &[1]);
+    let proof = check(&dir, &src);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    project(&dir, &reversed(&src), true, 2, &[0, 1]);
+    if let Some(lake) = lake() {
+        let helper = proof
+            .lines()
+            .find(|line| line.starts_with("theorem induction_helper_"))
+            .unwrap();
+        let bad = helper.replace("(0#64)", "(1#64)");
+        assert_ne!(bad, helper);
+        fs::write(dir.join("WrongStop.lean"), proof.replacen(helper, &bad, 1)).unwrap();
+        let result = Command::new(lake)
+            .args(["env", "lean", "../WrongStop.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && log.contains("error:"), "{log}");
+    }
+    for (a, b) in [
+        ("if stop == 1", "if stop == 0"),
+        ("deliver(p, spool(t), 0)", "deliver(p, spool(t), 1)"),
+        (
+            "refines(all reports, pages)",
+            "refines(all reports, followed)",
+        ),
+    ] {
+        let changed = src.replacen(a, b, 1);
+        assert_ne!(changed, src);
+        project(&dir, &changed, true, 2, &[1]);
+    }
+    for (a, b) in [
+        (
+            "Event::Jam -> Report { node: Event::Jam }",
+            "Event::Jam -> rest",
+        ),
+        (
+            "Event::Page(x, deliver(t, rest, stop))",
+            "Event::Page(x + 1, deliver(t, rest, stop))",
+        ),
+    ] {
+        let changed = src.replacen(a, b, 1);
+        let m = project(&dir, &changed, true, 2, &[]);
+        assert_eq!(m["not_emitted"][1]["verdict"], "violated");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
