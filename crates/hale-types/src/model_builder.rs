@@ -206,6 +206,8 @@ fn type_descriptor(ty: &TypeExpr) -> String {
 /// `demand_forms`, `demand_placement`, `demand_arrangement`) and hands
 /// them here; the model builds none of them.
 pub struct ModelInputs<'a> {
+    /// The same closed catalogue the type checker used for conversion rows.
+    pub units: &'a crate::units::UnitRows,
     pub top: &'a crate::resolve::TopScope,
     pub bus_graph: &'a crate::bus_graph::BusGraph,
     pub ownership: &'a crate::ownership_graph::OwnershipGraph,
@@ -4431,10 +4433,14 @@ pub fn derive_application_model_over(
         fs.sort();
     }
 
+    let proof_bodies = crate::proof::derive(&programs, &bundle.import_renames, &publication_spans,
+        inputs.typed_bodies, || crate::proof::meaning::derive(bundle, inputs, &e.topics,
+            |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+            |span| intern_span(&mut records, span)));
     prov.records = records;
     let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
-            proof_bodies: crate::proof::derive(&programs, &bundle.import_renames, &publication_spans, inputs.typed_bodies),
+            proof_bodies,
             dispatch_plan,
             stdlib_absorption,
             constructions,

@@ -8,6 +8,7 @@ mod execute;
 pub mod formula;
 pub mod index;
 mod history;
+pub(crate) mod meaning;
 pub mod method;
 mod progress;
 pub(crate) mod subject;
@@ -36,6 +37,7 @@ pub(crate) fn derive(
     renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
+    project_meanings: impl FnOnce() -> hale_model::proof::meaning::Meanings,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
@@ -62,6 +64,11 @@ pub(crate) fn derive(
             _ => false,
         });
     let mut facts = Facts::default();
+    if terms || programs.iter().flat_map(|p| &p.items).any(|d| {
+        matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
+    }) {
+        facts.meanings = project_meanings();
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         if let TopDecl::Fn(f) = item {
             if let Some(chain) = text::project(f) {
