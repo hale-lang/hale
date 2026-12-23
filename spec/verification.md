@@ -4917,16 +4917,19 @@ shadow stack, world and live allocation checks as the command proofs.
 It stops only on the active path at the first interval's start with an
 empty operand stack. The local values at that point supply the argument
 expressions. The request must be initialized and come from a local.
-At the join, the complete pointer and word loads in the allocation and
-stack logs must agree with the supplied byte memory. Both calls must
-honor the resulting caller-arena override.
+At the join, all known bytes and complete pointer and word loads from
+the allocation and stack logs must agree with the supplied byte memory.
+Both calls must honor the resulting caller-arena override. The proof
+derives agreement of intervening setter operands with this override
+from the interpreted events and the values of the entry locals.
 
 This prefix assumes enough memory growth for a monotone, 16-byte aligned
 schedule above the initial stack, including fresh opaque handle values
 and the effective fallback arena. Initialization and unwind registration
 must succeed without invoking teardown, revealing events or modifying
-application bytes. An unsupported prefix or a skipped pair provides no
-entry evidence. The general interval theorem remains available under
+application bytes. Runtime-private storage, including TLS, must be
+disjoint from application accesses. An unsupported prefix or a skipped
+pair provides no entry evidence. The general interval theorem remains available under
 an explicit reachability assumption with supplied locals.
 
 Both calls must return on the same live receiver. A caller-arena setter
