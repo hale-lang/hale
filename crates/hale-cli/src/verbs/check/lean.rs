@@ -3232,6 +3232,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut restarts = Vec::new();
     let mut keyed = false;
     let mut measured = false;
+    let mut algebraic = false;
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
@@ -3260,12 +3261,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate(&table, model, q) {
+            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
                     for (member, ev) in evidence.iter().enumerate() {
+                        if let hale_types::proof::Evidence::Algebra(ap) = ev {
+                            algebraic = true;
+                            measured |= replay::quantity::uniform_quantity_domain(&ap.domains, ap.result_domain.as_ref()).is_some();
+                        }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
                         keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
@@ -3834,6 +3839,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         if measured {
             pr.push_str(include_str!("../../../../../lean/Verification/Quantity.lean"));
             pr.push_str(include_str!("../../../../../lean/Verification/Measured.lean"));
+        }
+        if algebraic {
+            pr.push_str(include_str!("../../../../../lean/Verification/Algebra.lean"));
         }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));

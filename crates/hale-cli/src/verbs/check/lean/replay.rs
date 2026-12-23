@@ -53,7 +53,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
-mod quantity;
+pub(super) mod quantity;
 mod structural;
 
 // Retry without the global hint database when expansion of nonlinear
@@ -172,6 +172,31 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Algebra(proof) => {
+                let member = rows.len() - goals.len() - 1;
+                let helper = format!("algebra_{ordinal}_{member}");
+                let (stmt, body) =
+                    hale_types::proof::algebra::emit_lean_statement_and_proof(proof)
+                        .expect("checked Carrier::INT algebraic certificate");
+                definitions.push_str(&format!("\ntheorem {helper} : {stmt} := {body}\n"));
+                if let Some(info) = quantity::uniform_quantity_domain(
+                    &proof.domains,
+                    proof.result_domain.as_ref(),
+                ) {
+                    let prefix = format!("measure_{ordinal}_{member}");
+                    quantity::define_unit_from_domain(definitions, &prefix, info);
+                    goals.push(format!(
+                        "(HaleIR.Quantity.ExactArithmetic {prefix} ∧ {stmt})"
+                    ));
+                    proofs.push(format!(
+                        "⟨HaleIR.Quantity.arithmetic {prefix} (by decide +kernel), {helper}⟩"
+                    ));
+                } else {
+                    goals.push(stmt);
+                    proofs.push(helper);
+                }
+                continue;
+            }
             Evidence::Measured { domain, inputs, goal } => {
                 let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
                 let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);

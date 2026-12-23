@@ -64,6 +64,9 @@ use crate::effects::close;
 /// test entries) selects for itself through [`select_laws`].
 #[derive(Debug, Clone)]
 pub struct LawSelection {
+    /// Additional opt-in proof derivation requested for this judgment (`--lean-derive`).
+    /// Never alters executable lowering or default `hale check` / `hale verify`.
+    pub derive_theorems: bool,
     /// The clauses selected, in authored order: the world tier's, the
     /// adopted constitutions', then the library tier's.
     pub claims: Vec<ClaimDecl>,
@@ -1422,6 +1425,7 @@ fn claims_report_inner(
     let mut diags = diags;
     let nothing_to_resolve = group_decls.is_empty() && claims.is_empty();
     let selection = |claims, diags, groups| LawSelection {
+        derive_theorems: false,
         claims,
         origins,
         library,

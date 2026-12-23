@@ -1,0 +1,98 @@
+unit mm;
+type Millimeters = quantity Int in mm;
+type PositionMm = point Millimeters;
+
+fn segmented_hop(p0: PositionMm, p1: PositionMm, p2: PositionMm) -> Millimeters {
+    return (p1 - p0) + (p2 - p1);
+}
+
+fn direct_hop(p0: PositionMm, p1: PositionMm, p2: PositionMm) -> Millimeters {
+    return p2 - p0;
+}
+
+fn cartesian_energy(dx: Int, dy: Int) -> Int {
+    return (dx * dx) + (dy * dy);
+}
+
+fn rotated_energy(dx: Int, dy: Int, c: Int, s: Int) -> Int {
+    let rx = (c * dx) - (s * dy);
+    let ry = (s * dx) + (c * dy);
+    return (rx * rx) + (ry * ry);
+}
+
+fn scaled_energy(dx: Int, dy: Int, c: Int, s: Int) -> Int {
+    return ((c * c) + (s * s)) * ((dx * dx) + (dy * dy));
+}
+
+fn deadband_filter(reading: Int, deadband: Int, ceiling: Int) -> Int {
+    if reading <= deadband {
+        return 0;
+    }
+    let shifted = reading - deadband;
+    if shifted >= ceiling {
+        return ceiling;
+    }
+    return shifted;
+}
+
+fn sweep_offset(start: Int, ticks: Int, stride: Int) -> Int {
+    let mut pos = start;
+    for i in 0..ticks {
+        pos += stride;
+    }
+    return pos;
+}
+
+group segmented_hops = { segmented_hop };
+group direct_hops = { direct_hop };
+group cartesian_norms = { cartesian_energy };
+group rotated_norms = { rotated_energy };
+group scaled_norms = { scaled_energy };
+group deadband_filters = { deadband_filter };
+group sweep_accumulators = { sweep_offset };
+
+main locus TelemetryNode {
+    claims {
+        telescoping_hops: require equivalent(segmented_hops, direct_hops);
+        rotation_isometry: require equivalent(rotated_norms, scaled_norms);
+        bounded_distance_nonneg: require ensures(
+            all cartesian_norms,
+            implies(
+                    -1000000 <= dx && dx <= 1000000 && -1000000 <= dy && dy <= 1000000,
+                0 <= result && result <= 2000000000000
+            )
+        );
+        deadband_bounded: require ensures(
+            all deadband_filters,
+            implies(0 <= deadband && 0 <= ceiling, 0 <= result && result <= ceiling)
+        );
+        sweep_monotonic: require ensures(
+            all sweep_accumulators,
+            implies(
+                0 <= start
+                    && start <= 10000
+                    && 0 <= ticks
+                    && ticks <= 200
+                    && 0 <= stride
+                    && stride <= 50,
+                start <= result && result <= 20000
+            )
+        );
+    }
+
+    run {
+        let a = PositionMm(120mm);
+        let b = PositionMm(470mm);
+        let c = PositionMm(910mm);
+        println(segmented_hop(a, b, c));
+        println(direct_hop(a, b, c));
+        println(rotated_energy(3, 4, 5, 12));
+        println(scaled_energy(3, 4, 5, 12));
+        println(deadband_filter(85, 10, 60));
+        println(sweep_offset(100, 12, 25));
+    }
+}
+
+fn main() {
+    TelemetryNode { };
+}

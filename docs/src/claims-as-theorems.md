@@ -258,20 +258,52 @@ proofs.
 ## Understanding an open proof
 
 ```sh
-hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof --lean-derive
+hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof
 ```
 
-This command deliberately leaves one claim open. The clause comes from
-`Int64.sub_le`. Hale has both `0 <= p1` and `p1 <= p0` when it tries to
-prove `p0 - p1 <= p0`. It spends five of 1024 proof steps. The missing
-step is reasoning about signed order through wrapping subtraction.
-Giving the search more steps alone cannot supply that rule.
+Without `--lean-derive`, this command deliberately leaves one claim open.
+The clause comes from `Int64.sub_le`. Hale has both `0 <= p1` and
+`p1 <= p0` when it tries to prove `p0 - p1 <= p0`. The default fast
+check spends five of 1024 proof steps and stops because reasoning about
+signed order through wrapping subtraction requires an explicit
+no-underflow certificate.
 
 Inspect `proof.obligation`, `proof.assumptions` and `proof.budgets` on
 the JSON diagnostic. Group failures by `proof.kind` and use
 `proof.unsupported` to distinguish missing operations. The same object
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
+
+Passing `--lean-derive` opts into proof-producing algebraic normalization
+and guarded signed-word certificates (`HaleIR.Algebra`), discharging
+`Int64.sub_le` over the original goal and both hypotheses while still
+refuting unguarded wrapping inequalities (such as dropping `p1 <= p0`)
+with concrete counterexamples:
+
+```sh
+hale verify tests/lean/verification/diagnostics.hl --lean closed-proof --lean-derive --check-lean closed-proof
+```
+
+### Algebraic identities and guarded signed bounds over typed domains
+
+Run the escrow settlement and spatial telemetry examples from the
+repository root with `--lean-derive`:
+
+```sh
+hale verify tests/lean/verification/escrow_settlement.hl --lean escrow.lean --lean-derive --check-lean escrow.lean
+hale verify tests/lean/verification/spatial_telemetry.hl --lean telemetry.lean --lean-derive --check-lean telemetry.lean
+```
+
+`escrow_settlement.hl` cancels a wrapping 64-bit `nonce_mask` over
+`Money` (`quantity Int in cent`) before proving guarded signed solvency
+bounds (`0 <= result && result <= gross`), enforces `BasisPoints`
+(`Int { range: 0..10001; }`) range premises, and cancels an invertible
+odd multiplier (`3 * a - 3 * b == 0 => a * a == b * b`) in `BitVec 64`
+while refuting even zero-divisor mutations (`2 * a - 2 * b == 0`).
+`spatial_telemetry.hl` proves telescoping affine `PositionMm`
+displacements, four-variable rotational energy isometry, bounded
+two-dimensional squared-distance nonnegativity, piecewise deadband
+clamping, and bounded loop accumulation (`HaleControl.repeatAdd`).
 
 ## Exact lengths and positions
 

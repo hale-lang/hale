@@ -356,6 +356,7 @@ pub(crate) fn load_for_check(
     // the default: `hale verify` is the discipline gate and reports it,
     // `hale check --warn-hot-path` shows it. A `@hot` fn's findings are
     // errors either way.
+    config.derive_theorems = std::env::args().any(|a| a == "--lean-derive");
     config.hot_path_advisory = std::env::args().nth(1).as_deref() == Some("verify")
         || std::env::args().any(|a| a == "--warn-hot-path");
     // GH #1995 S5: the string-match advisory, only when asked for, on
