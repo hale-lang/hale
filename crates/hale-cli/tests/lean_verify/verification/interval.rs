@@ -558,6 +558,97 @@ fn each_decoded_output_has_its_own_signed_comparison_and_shared_frame() {
 }
 
 #[test]
+fn signed_masks_keep_the_bias_and_nonadjacent_discarded_bits() {
+    use serde_json::json;
+    let dir = scratch("biased-dither");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/dither.hl")).unwrap();
+    let result = package(&dir, &src, true);
+    assert_eq!(result["term_proofs"], json!([0, 1]));
+    let text = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    for name in ["highMask", "byOffset", "byMask"] {
+        assert!(text.contains(&format!("HaleIR.Range.{name}")));
+    }
+    check(&dir);
+    for (from, to) in [("-11", "-15"), ("<= 10", "<= 9"), (">= -3", ">= -2")] {
+        let changed = src.replacen(from, to, 1);
+        assert_ne!(changed, src);
+        let wrong = package(&dir, &changed, false);
+        assert_eq!(wrong["term_proofs"], json!([0]));
+        assert_eq!(wrong["not_emitted"][0]["ordinal"], 1);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn packed_rows_retain_signed_errors_after_repeated_writes() {
+    use serde_json::json;
+    let dir = scratch("rounded-scatter");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/rounded_layer.hl")).unwrap();
+    let m = package(&dir, &src, true);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    let row = &m["buffers"][0];
+    assert_eq!(row["execution"]["status"], "proved");
+    assert_eq!(row["loads"], 8);
+    let store = &row["store"];
+    assert_eq!(store["distinct"], "proved");
+    let bytes = &store["little_endian"];
+    assert_eq!(
+        bytes["frame"]["scope"],
+        "all_iterations_outside_written_words"
+    );
+    let t = &m["external_transfers"][0];
+    assert_eq!(t["function"], row["function"]);
+    assert_eq!(t["complete"], true);
+    assert_eq!(
+        t["components"],
+        json!([
+            {"slot":0,"index":1,"error":[-2032,2048]},
+            {"slot":1,"index":3,"error":[-4064,4096]},
+        ])
+    );
+    assert_eq!(t["repeated"]["scope"], "source");
+    assert_eq!(t["repeated"]["status"], "conditional");
+    assert_eq!(
+        t["repeated"]["requires"],
+        json!([
+            "each_declared_array_base_plus_8_times_length_le_2_pow_64",
+            "layout",
+            "private_output",
+            "separate_input_allocations"
+        ])
+    );
+    assert_eq!(
+        t["repeated"]["requires"],
+        bytes["repeated_inputs"]["requires"]
+    );
+    assert_eq!(t["failure"], "no_value_guarantee");
+    check(&dir);
+
+    // The per-word proofs and the complete transition survive a
+    // stronger aggregate claim even if a counterexample is not found.
+    for (from, to, keep) in [(">= -6096", ">= -6095", 1), ("<= 6144", "<= 6143", 0)] {
+        let bad = src.replacen(from, to, 1);
+        assert_ne!(src, bad);
+        let changed = package(&dir, &bad, false);
+        assert_eq!(changed["term_proofs"], json!([keep]));
+        assert_eq!(changed["buffers"][0], *row);
+        assert_eq!(changed["external_transfers"][0], *t);
+    }
+    for line in ["output[1] = b;", "output[5] = b;"] {
+        let bad = src.replacen("output[3] = b;", line, 1);
+        assert_ne!(src, bad);
+        let changed = package(&dir, &bad, false);
+        assert_eq!(
+            changed["not_emitted"][0]["proof"]["unsupported"],
+            json!(["array_store"])
+        );
+        assert!(changed.get("buffers").is_none());
+        assert!(changed.get("external_transfers").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn only_explicit_component_differences_receive_external_contracts() {
     use serde_json::json;
     let dir = scratch("strided-output");

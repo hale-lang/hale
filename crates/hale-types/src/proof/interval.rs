@@ -24,6 +24,9 @@ pub struct Bound {
 pub enum Rule {
     Literal(Term),
     Mask(Term, i64),
+    HighMask(Term, Bound),
+    ByMask(Term, Bound),
+    ByOffset(Term, Bound),
     Add(Bound, Bound),
     Sub(Bound, Bound),
     Mul(Bound, Bound),
@@ -159,6 +162,24 @@ fn mask(t: &Term) -> Option<(&Term, i64)> {
     None
 }
 
+// For a mask retaining the sign bit, the discarded contribution
+// is a nonnegative word. Keep the original mask term for replay.
+fn discarded(m: &Term) -> Option<i64> {
+    let signed = match m {
+        Term::Lit(n) => *n,
+        Term::Neg(x) => {
+            let Term::Lit(n) = **x else { return None };
+            n.checked_neg()?
+        }
+        Term::BitNot(x) => {
+            let Term::Lit(n) = **x else { return None };
+            !n
+        }
+        _ => return None,
+    };
+    (signed < 0).then_some(!signed)
+}
+
 fn bound(t: &Term) -> Option<Bound> {
     match t {
         Term::Lit(k) => Some(Bound::new(*k, *k, Rule::Literal(t.clone()))),
@@ -167,9 +188,17 @@ fn bound(t: &Term) -> Option<Bound> {
             let k = n.checked_neg()?;
             Some(Bound::new(k, k, Rule::Literal(t.clone())))
         }
-        Term::BitAnd(..) => {
-            let (x, k) = mask(t)?;
-            Some(Bound::new(0, k, Rule::Mask(x.clone(), k)))
+        Term::BitAnd(x, m) => {
+            if let Some((word, k)) = mask(t) {
+                return Some(Bound::new(0, k, Rule::Mask(word.clone(), k)));
+            }
+            let loss = discarded(m)?;
+            let input = bound(x)?;
+            Some(Bound::new(
+                input.lo.checked_sub(loss)?,
+                input.hi,
+                Rule::HighMask((**m).clone(), input),
+            ))
         }
         Term::Add(x, y) => sum(bound(x)?, bound(y)?),
         Term::Mul(x, y) => product(bound(x)?, bound(y)?),
@@ -198,7 +227,25 @@ fn difference(x: &Term, y: &Term) -> Option<Bound> {
     if x == y {
         return Some(Bound::new(0, 0, Rule::Same(x.clone())));
     }
+    if let Term::BitAnd(base, m) = y {
+        if let Some(loss) = discarded(m) {
+            let before = difference(x, base)?;
+            return Some(Bound::new(
+                before.lo,
+                before.hi.checked_add(loss)?,
+                Rule::ByMask((**m).clone(), before),
+            ));
+        }
+    }
     match (x, y) {
+        (_, Term::Add(base, offset)) if x == base.as_ref() => {
+            let delta = bound(offset)?;
+            Some(Bound::new(
+                delta.hi.checked_neg()?,
+                delta.lo.checked_neg()?,
+                Rule::ByOffset(x.clone(), delta),
+            ))
+        }
         (Term::BitAnd(..), Term::BitAnd(..)) => {
             let ((a, m), (b, n)) = (mask(x)?, mask(y)?);
             (a == b && m & n == n).then(|| Bound::new(0, m & !n, Rule::Lost(a.clone(), m, n)))
@@ -243,6 +290,48 @@ mod tests {
         assert!(bound(&Term::Sub(Lit(i64::MIN).into(), Lit(1).into())).is_none());
         assert!(bound(&Term::Mul(Lit(i64::MIN).into(), Lit(-1).into())).is_none());
         assert!(bound(&masked(-1)).is_none());
+    }
+
+    #[test]
+    fn biased_mask_bounds_follow_the_word_and_exclude_wrap() {
+        let x = Term::Sub(masked(31).into(), Lit(8).into());
+        let bias = Term::BitAnd(Arg(1).into(), Lit(3).into());
+        let cleared = Term::BitNot(Lit(10).into());
+        let rounded = Term::BitAnd(
+            Term::Add(x.clone().into(), bias.into()).into(),
+            cleared.into(),
+        );
+        let diff = Term::Sub(x.clone().into(), rounded.clone().into());
+        let got = bound(&diff).unwrap();
+        assert!(matches!(*got.rule, Rule::Exact { .. }));
+        assert_eq!((got.lo, got.hi), (-3, 10));
+        let mut values = Vec::new();
+        for src in 0..32 {
+            for offset in 0..4 {
+                let read = |j: &usize| [src, offset][*j];
+                let mathematical = x.eval(&read) - rounded.eval(&read);
+                assert_eq!(diff.eval(&read), mathematical);
+                values.push(mathematical);
+            }
+        }
+        assert_eq!(
+            values
+                .into_iter()
+                .fold((0, 0), |(lo, hi), v| (lo.min(v), hi.max(v))),
+            (-3, 10)
+        );
+
+        // The modular identity holds even when the bias would cross
+        // the sign bit. It cannot certify the mathematical difference.
+        let top = Lit(i64::MAX);
+        let overflow = Term::BitAnd(
+            Term::Add(top.clone().into(), Lit(1).into()).into(),
+            Lit(-8).into(),
+        );
+        assert!(difference(&top, &overflow).is_some());
+        assert!(bound(&Term::Sub(top.into(), overflow.into())).is_none());
+        assert!(difference(&Arg(2), &rounded).is_none());
+        assert!(bound(&Term::BitAnd(Lit(i64::MIN).into(), Lit(-2).into())).is_none());
     }
 
     #[test]

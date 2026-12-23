@@ -2141,6 +2141,15 @@ To bound a difference more tightly, the checker can pair sums or
 differences, factor out an identical multiplicand on either side,
 and cancel identical terms. For masks of the same word, a subset of
 the original mask loses exactly the bits in the set difference.
+For masks retaining the sign bit, the complement bounds the nonnegative
+discarded part. A bound on the original word then gives a signed bound
+on the kept part. In a comparison `x - (y & mask)` the compiler can add
+that discarded part to a separately checked bound on `x - y`. For
+`y = x + bias` the difference before masking is the negated bias.
+The bias itself can depend on other inputs. A power-of-two step and a
+half-step positive bias thus describe nearest rounding with ties toward
+positive infinity. The general rules also support nonadjacent bits.
+
 These are word identities. Before using the tighter bound the checker
 also establishes that subtracting the two independently bounded
 results cannot wrap. The generated `signed_C_M_D` lemma for a tightened
@@ -2346,6 +2355,18 @@ a frame. The source's `externalFrame` rule can discharge the latter
 for a private, separate output under the placement premises if all
 external writes stay within the destination spans. It works on partial
 writes and failure too.
+
+For a scatter, `Program.iterate` applies the same source update to the
+previous byte heap any finite number of times. With the same view,
+`Projected.repeatFrame` preserves every byte outside the written spans
+for all iteration counts. This conclusion needs no placement premise.
+`Projected.repeatInputs` also preserves the complete input bytes and
+the values used by the computation under the extent and placement
+premises. `Transfer.repeated` then identifies every reported word on the
+next call with its first value and checks its error against the original
+reference. These statements concern calls with the same scalar inputs
+and no intervening transitions. Repeated *external* calls still need
+the device and frame contracts on each invocation.
 
 The `transfer_buffer_F` root is attached to the function. It remains
 available if an aggregate return contract is unresolved or refuted.

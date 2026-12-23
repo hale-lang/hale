@@ -12,6 +12,21 @@ fn derive(b: &Bound) -> String {
     match b.rule.as_ref() {
         Rule::Literal(x) => format!("HaleIR.Range.literal {}", expr(x, None)),
         Rule::Mask(x, k) => format!("HaleIR.Range.mask {} {k} {CHECK}", expr(x, None)),
+        Rule::HighMask(m, x) => format!(
+            "HaleIR.Range.highMask {} {} {CHECK} {CHECK}",
+            expr(m, None),
+            part(x)
+        ),
+        Rule::ByMask(m, x) => format!(
+            "HaleIR.Range.byMask {} {} {CHECK} {CHECK}",
+            expr(m, None),
+            part(x)
+        ),
+        Rule::ByOffset(x, delta) => format!(
+            "HaleIR.Range.byOffset {} {} {CHECK}",
+            expr(x, None),
+            part(delta)
+        ),
         Rule::Add(x, y) => format!("HaleIR.Range.add {} {} {CHECK}", part(x), part(y)),
         Rule::Sub(x, y) => format!("HaleIR.Range.sub {} {} {CHECK}", part(x), part(y)),
         Rule::Mul(x, y) => format!(
