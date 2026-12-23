@@ -1,0 +1,12 @@
+fn balance(credit: Int, cost: Int) -> Int {
+    let mut net = 0;
+    for k in 0..5 { net += credit - cost; }
+    return net;
+}
+group deltas = { balance };
+main locus Ledger {
+    claims {
+        scaled: require ensures(all deltas, result == (credit - cost) * 5);
+    }
+}
+fn main() { Ledger { }; }

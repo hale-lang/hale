@@ -507,11 +507,12 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 digests and `lake build` accepts every");
     println!("                                 theorem; a refused certificate is a");
     println!("                                 soundness bug, named at the claim.");
-    println!("  --lean-derive                   enable proof-producing algebraic");
-    println!("                                 normalization; with --lean, state the");
+    println!("  --lean-derive                   search for standalone and algebraic");
+    println!("                                 theorem proofs. With --lean, state the");
     println!("                                 lower rows the model's relations derive");
     println!("                                 from and prove they derive to them");
-    println!("                                 (F.69, LN5). Off by default.");
+    println!("                                 (F.69, LN5). Off by default; the kernel");
+    println!("                                 sorts every edge, seconds per thousand.");
     println!("  --lean-derive-budget <n|none>   the most rows --lean-derive sorts in");
     println!("                                 the kernel (default 4096); over it the");
     println!("                                 derivation is not stated and the");

@@ -1321,6 +1321,10 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
     // imported seed is still this program's read.
     let (at_reads, at_manifest) = super::requirements::drift(target, snap);
     diags.extend(at_reads);
+    // A deferred theorem is informational. Every ordinary advisory
+    // and every failed proof still counts against the verify gate.
+    let unchecked = diags.iter().filter(|d| !d.is_error()
+        && d.proof.as_ref().is_some_and(|p| p.kind == "unchecked")).count();
     if !diags.is_empty() || !at_manifest.is_empty() {
         for d in &diags {
             if json_mode {
@@ -1337,13 +1341,12 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             }
         }
         // check: warnings print but don't fail; only errors do.
-        // verify: everything gates.
-        if gate_warnings {
+        if gate_warnings && diags.len() + at_manifest.len() > unchecked {
             if !json_mode {
                 eprintln!(
                     "verify: {} finding(s) — the discipline gate \
                      fails on advisories too",
-                    diags.len() + at_manifest.len()
+                    diags.len() + at_manifest.len() - unchecked
                 );
             }
             return 1;
@@ -1394,7 +1397,9 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         let n_files = own_files
             .len()
             .max(snap.programs().keys().filter(|p| !hale_frontend::snapshot::is_std_law_program(p)).count());
-        if gate_warnings {
+        if unchecked > 0 {
+            eprintln!("checked: {n_files} file(s), {unchecked} unchecked theorem(s)");
+        } else if gate_warnings {
             eprintln!("verified: {} file(s), 0 findings", n_files);
         } else {
             eprintln!("ok: {} file(s) typechecked", n_files);

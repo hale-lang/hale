@@ -151,8 +151,16 @@ pub(crate) fn term_is_total_wrapping_i64(
     match t {
         Term::Lit(_) => true,
         Term::Arg(i) => domains.get(*i).is_some_and(InputDomain::is_wrapping_i64),
-        Term::Neg(x) => term_is_total_wrapping_i64(x, domains, result_domain),
-        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+        Term::Neg(x) | Term::BitNot(x) => term_is_total_wrapping_i64(x, domains, result_domain),
+        Term::Shl(x, k) | Term::Shr(x, k) => {
+            *k < 64 && term_is_total_wrapping_i64(x, domains, result_domain)
+        }
+        Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y)
+        | Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y) => {
             term_is_total_wrapping_i64(x, domains, result_domain)
                 && term_is_total_wrapping_i64(y, domains, result_domain)
         }
@@ -248,7 +256,14 @@ impl AtomTable {
                 let rhs = self.term_to_poly(y, fuel)?;
                 p = poly_mul(fuel, &lhs, &rhs)?;
             }
-            Term::If(..) | Term::Repeat(..) => {
+            Term::If(..)
+            | Term::Repeat(..)
+            | Term::BitNot(..)
+            | Term::Shl(..)
+            | Term::Shr(..)
+            | Term::BitAnd(..)
+            | Term::BitOr(..)
+            | Term::BitXor(..) => {
                 let id = self.intern(RingAtom::Opaque(t.clone()));
                 poly_add_term(fuel, &mut p, vec![id], 1)?;
             }

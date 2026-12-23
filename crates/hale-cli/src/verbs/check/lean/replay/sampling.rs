@@ -1,13 +1,50 @@
 //! Additional laws of a certified pure refinement. Find an additive
 //! input of the reference, then ask Lean to check the operational
 //! equation itself. No result of search is trusted by the theorem.
+pub(in crate::verbs::check::lean) mod capacity;
+pub(in crate::verbs::check::lean) mod sweep;
 use super::refinement::word;
 use hale_model::proof::Term;
 use hale_types::proof::Evidence;
 
-pub(in crate::verbs::check::lean) struct Law {
-    pub proof: String,
+pub(in crate::verbs::check::lean) struct Law<'a> {
+    ordinal: u32,
+    slot: usize,
+    inputs: usize,
+    members: Vec<(usize, &'a Term)>,
+    reference: String,
+    refines_witness: String,
+    spec: &'a Term,
+    image: String,
+    proof: String,
     pub row: serde_json::Value,
+}
+
+impl Law<'_> {
+    /// Finalize only after all optional observations have been attached.
+    /// The public theorem depends directly on the labeled proof.
+    pub fn emit(&mut self, text: &mut String) {
+        crate::verbs::lean_evidence::sampling::describe(&mut self.row);
+        let label = crate::verbs::lean_evidence::label("sampling", &self.row);
+        let Self {
+            ordinal,
+            slot,
+            refines_witness,
+            image,
+            ..
+        } = self;
+        text.push_str(&format!(
+            "
+theorem {label} : {image} :=
+  HaleIR.Sampling.checked {refines_witness} (by
+    intro ρ a
+    simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
+
+theorem c_{ordinal}_sampling_{slot} : {image} := {label}
+"
+        ));
+        text.push_str(&self.proof);
+    }
 }
 
 // Return true for a running total, false for a term independent of
@@ -34,7 +71,10 @@ fn additive(t: &Term, slot: usize) -> Option<bool> {
     }
 }
 
-pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal: u32) -> Vec<Law> {
+pub(in crate::verbs::check::lean) fn discover<'a>(
+    evidence: &[Evidence<'a>],
+    ordinal: u32,
+) -> Vec<Law<'a>> {
     let [Evidence::Refinement {
         group,
         inputs,
@@ -62,25 +102,26 @@ pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal
             } else {
                 format!("c_{ordinal}")
             };
-        let proof = format!("
-theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩ :=
-  HaleIR.Sampling.checked {refines_witness} (by
-    intro ρ a
-    simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
-", group.index(), reference.0.index());
+        let image = format!(
+            "@HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩",
+            group.index(), reference.0.index()
+        );
         let row = serde_json::json!({
             "ordinal": ordinal, "theorem": name, "inputs": inputs, "slot": slot,
-            "reference": reference.0.index(), "group": group.index(),
-            "distribution": "finite_uniform_with_replacement", "samples": "positive",
-            "assumptions": ["independent_draws", "permutation_of_batch", "signed_chunk_totals",
-                "exact_recombination"],
-            "observations": ["unbiased", "mean_squared_error", "expected_absolute_error"],
-            "backend": {
-                "requires": "HaleIR.Sampling.Allowed", "proves": "mean_squared_error_bound",
-                "convergence_requires": "vanishing_absolute_tolerance"
-            }
+            "reference": reference.0.index(), "group": group.index()
         });
-        laws.push(Law { proof, row });
+        laws.push(Law {
+            ordinal,
+            slot,
+            inputs: *inputs,
+            members: entries.iter().map(|(id, t, _)| (id.index(), *t)).collect(),
+            spec: reference.1,
+            reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
+            refines_witness,
+            image,
+            proof: String::new(),
+            row,
+        });
     }
     laws
 }

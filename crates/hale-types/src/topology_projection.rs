@@ -916,6 +916,11 @@ pub(crate) fn project_law_rows_with_search(
     Vec<ProjectedClaimRow>,
     Vec<ProjectedLoweredRow>,
     Vec<ProjectedLawRow>,
+    // Round 9: the table-level LAW-SELECTION account — lowering
+    // issues (unknown/cyclic constitutions, illegal adoption,
+    // collisions) plus the judgment pre-pass (duplicate claim
+    // names), each with its source location. No claim error may
+    // disappear between checking and artifact projection.
     Vec<(String, Option<(String, u32, u32)>)>,
 ) {
     use hale_model::{ClaimIr, ClaimOrigin};

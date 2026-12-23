@@ -1,12 +1,14 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 pub mod algebra;
+pub mod bits;
 mod command;
 mod decide;
 pub mod diagnostic;
 mod execute;
 pub mod formula;
 pub mod index;
+pub mod proposition;
 mod history;
 pub(crate) mod meaning;
 pub mod method;
@@ -16,6 +18,7 @@ pub(crate) mod subject;
 mod saturate;
 mod state;
 pub mod structural;
+mod sweep;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -51,7 +54,7 @@ pub(crate) fn derive(
             match &c.form {
                 ClaimForm::RequireNoSilentLossTopic { .. }
                 | ClaimForm::RequireNoSilentLossGroup { .. } => routing = true,
-                ClaimForm::Proof { .. } => terms = true,
+                ClaimForm::Proof { proposition: None, .. } => terms = true,
                 ClaimForm::ForbidReaches {
                     dst: ClaimSet::Effects { name, .. },
                     ..
@@ -222,6 +225,7 @@ pub(crate) fn derive(
     }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
+        facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
 }
@@ -413,6 +417,7 @@ fn affine(term: &Term, n: usize) -> Result<Affine, Refusal> {
         coefficients: vec![0; n],
     };
     match term {
+        Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) => Err(Missing("bit operation outside affine arithmetic".into())),
         Term::If(..) | Term::Repeat(..) => Err(Missing("needs branch analysis".into())),
         Term::Lit(k) => Ok(literal(*k)),
         Term::Arg(i) => {
@@ -469,7 +474,7 @@ impl Engine {
             Equivalent | Noninterference(_) | Refines(_) => Self::Product,
             Terminates | DeadlockFree => Self::Progress,
             Budget { .. } | StepBound(_) | Deadline(_) | ConstantTime(_) => Self::Timing,
-            Theorem(_) => Self::Value,
+            Theorem(_) | Index(_) | InvalidIndex(_) => Self::Value,
         }
     }
     pub fn name(self) -> &'static str {
@@ -593,6 +598,7 @@ pub enum Evidence<'a> {
         reference: hale_model::FunctionId,
         implementations: Vec<hale_model::FunctionId>,
     },
+    Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
     Refinement {
@@ -678,8 +684,7 @@ pub fn evaluate<'a>(
     evaluate_with_search(false, table, m, q)
 }
 
-/// Search is an opt-in input to a judgment (`--lean-derive`), never to
-/// executable lowering or default checks.
+/// Search is an input to a judgment, never to executable lowering.
 pub fn evaluate_with_search<'a>(
     search: bool,
     table: &ClaimIrTable,
@@ -690,6 +695,12 @@ pub fn evaluate_with_search<'a>(
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
         return Err(Invalid("wrong proof arity".into()));
+    }
+    if let InvalidIndex(reason) = &q.predicate {
+        return Err(Invalid(reason.clone()));
+    }
+    if let Index(s) = &q.predicate {
+        return proposition::evaluate(s, search).map(|proof| vec![Evidence::Index(proof)]);
     }
     let groups = q
         .groups
@@ -755,7 +766,7 @@ pub fn evaluate_with_search<'a>(
     }
     let xs = &groups[0];
     match &q.predicate {
-        ExactlyOnce(_) | SessionOnce(_) => unreachable!("handled before group selection"),
+        ExactlyOnce(_) | SessionOnce(_) | InvalidIndex(_) | Index(_) => unreachable!("handled before group selection"),
         IllFormed(why) => return Err(Invalid(why.clone())),
         State(spec) | Preserves(spec) => {
             for x in xs {
@@ -1515,10 +1526,12 @@ pub(crate) fn judge_with_search(
                         Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();
-                    let mut d = Diag::ty(
-                        span_of(&table.provenance, bases, row.provenance),
-                        format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
-                    );
+                    let span = span_of(&table.provenance, bases, row.provenance);
+                    let mut d = if report.kind == "unchecked" {
+                        Diag::warn(span, format!("claim `{}` unchecked. {}", row.name, report.detail))
+                    } else {
+                        Diag::ty(span, format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()))
+                    };
                     if v == Verdict::Uncertified { d.proof = Some(Box::new(report)); }
                     (v, vec![d])
                 }

@@ -9,6 +9,28 @@ use hale_model::{
 use hale_syntax::ast::*;
 use Refusal::{Invalid, Missing, Violated};
 
+/// Eligibility of a complete sender step, independent of its caller
+/// and the compiled form. Resolve its publication by function id.
+pub(super) fn sender(l: &LocusDecl, f: &FnDecl) -> bool {
+    !l.export
+        && l.annotations.is_empty()
+        && l.generics.is_empty()
+        && !f.export
+        && f.decorators.is_empty()
+        && f.generics.is_empty()
+        && f.params.is_empty()
+        && f.ret.is_none()
+        && f.fallible.is_none()
+        && f.rpc.is_none()
+        && f.ffi.is_none()
+        && f.body.tail.is_none()
+        && matches!(f.body.stmts.as_slice(), [Stmt::Send {
+            value: Expr::Struct { inits, .. },
+            or_disposition: Some(OrDisposition::Raise(_)),
+            ..
+        }] if inits.len() == 1 && inits.iter().all(|i| matches!(i.value, Expr::Literal(Literal::Int(_), _))))
+}
+
 pub(super) fn ledger(l: &LocusDecl, sites: &Sites<'_>) -> Option<(String, Ledger)> {
     if l.export
         || !l.annotations.is_empty()

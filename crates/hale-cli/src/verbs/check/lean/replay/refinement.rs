@@ -10,6 +10,12 @@ pub(in crate::verbs::check::lean) fn word(t: &Term) -> String {
         Term::Arg(i) => format!("(.arg ⟨{i}, by decide⟩)"),
         Term::Lit(k) => format!("(.lit ({k} : BitVec 64))"),
         Term::Neg(x) => format!("(.neg {})", word(x)),
+        Term::BitNot(x) => format!("(.bxor {} (.lit (-1 : BitVec 64)))", word(x)),
+        Term::Shl(x,k) => format!("(.shl {} ⟨{k}, by decide⟩)", word(x)),
+        Term::Shr(x,k) => format!("(.shr {} ⟨{k}, by decide⟩)", word(x)),
+        Term::BitAnd(x,y) => format!("(.band {} {})",word(x),word(y)),
+        Term::BitOr(x,y) => format!("(.bor {} {})",word(x),word(y)),
+        Term::BitXor(x,y) => format!("(.bxor {} {})",word(x),word(y)),
         Term::Add(a, b) => format!("(.add {} {})", word(a), word(b)),
         Term::Sub(a, b) => format!("(.sub {} {})", word(a), word(b)),
         Term::Mul(a, b) => format!("(.mul {} {})", word(a), word(b)),
@@ -54,6 +60,16 @@ theorem algebra_sub_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2
     (a1 - b1) = (a2 - b2) := by subst ha; subst hb; rfl
 theorem algebra_mul_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
     (a1 * b1) = (a2 * b2) := by subst ha; subst hb; rfl
+theorem algebra_band_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
+    (a1 &&& b1) = (a2 &&& b2) := by subst ha; subst hb; rfl
+theorem algebra_bor_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
+    (a1 ||| b1) = (a2 ||| b2) := by subst ha; subst hb; rfl
+theorem algebra_bxor_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
+    (a1 ^^^ b1) = (a2 ^^^ b2) := by subst ha; subst hb; rfl
+theorem algebra_shl_congr {k : Nat} {a1 a2 : BitVec 64} (ha : a1 = a2) :
+    (a1 <<< k) = (a2 <<< k) := by subst ha; rfl
+theorem algebra_shr_congr {k : Nat} {a1 a2 : BitVec 64} (ha : a1 = a2) :
+    (a1 >>> k) = (a2 >>> k) := by subst ha; rfl
 theorem algebra_repeat_congr {k1 k2 x1 x2 s1 s2 : BitVec 64}
     (hk : k1 = k2) (hx : x1 = x2) (hs : s1 = s2) :
     HaleControl.repeatAdd k1 x1 s1 = HaleControl.repeatAdd k2 x2 s2 := by
@@ -89,8 +105,13 @@ theorem algebra_flag_imp {a b : Bool} {P Q : Prop} (ha : (a = true) ↔ P) (hb :
 fn term_has_if(t: &Term) -> bool {
     match t {
         Term::Lit(_) | Term::Arg(_) => false,
-        Term::Neg(x) => term_has_if(x),
-        Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) => term_has_if(a) || term_has_if(b),
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => term_has_if(x),
+        Term::Add(a, b)
+        | Term::Sub(a, b)
+        | Term::Mul(a, b)
+        | Term::BitAnd(a, b)
+        | Term::BitOr(a, b)
+        | Term::BitXor(a, b) => term_has_if(a) || term_has_if(b),
         Term::Repeat(k, x, s) => term_has_if(k) || term_has_if(x) || term_has_if(s),
         Term::If(..) => true,
     }
@@ -103,6 +124,18 @@ fn eval_word_eq(t: &Term) -> String {
     match t {
         Term::Lit(_) | Term::Arg(_) => "rfl".to_string(),
         Term::Neg(x) => format!("(algebra_neg_congr {})", eval_word_eq(x)),
+        Term::BitNot(x) => format!("(algebra_bxor_congr {} rfl)", eval_word_eq(x)),
+        Term::Shl(x, k) => format!("(algebra_shl_congr (k := {k}) {})", eval_word_eq(x)),
+        Term::Shr(x, k) => format!("(algebra_shr_congr (k := {k}) {})", eval_word_eq(x)),
+        Term::BitAnd(a, b) => {
+            format!("(algebra_band_congr {} {})", eval_word_eq(a), eval_word_eq(b))
+        }
+        Term::BitOr(a, b) => {
+            format!("(algebra_bor_congr {} {})", eval_word_eq(a), eval_word_eq(b))
+        }
+        Term::BitXor(a, b) => {
+            format!("(algebra_bxor_congr {} {})", eval_word_eq(a), eval_word_eq(b))
+        }
         Term::Add(a, b) => format!("(algebra_add_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
         Term::Sub(a, b) => format!("(algebra_sub_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
         Term::Mul(a, b) => format!("(algebra_mul_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
@@ -200,6 +233,8 @@ pub(super) fn statement(
             } else {
                 entry_proofs.push(format!("by intro {intro_binder}; exact {helper}{args}"));
             }
+        } else if hale_types::proof::bits::agrees(actual, reference.1) {
+            entry_proofs.push("HaleIR.Bits.checked (by decide +kernel)".to_owned());
         } else {
             entry_proofs.push(format!(
                 "by intro ρ; simp only [HaleIR.eval] <;> exact ({})",

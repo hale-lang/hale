@@ -64,8 +64,8 @@ use crate::effects::close;
 /// test entries) selects for itself through [`select_laws`].
 #[derive(Debug, Clone)]
 pub struct LawSelection {
-    /// Additional opt-in proof derivation requested for this judgment (`--lean-derive`).
-    /// Never alters executable lowering or default `hale check` / `hale verify`.
+    /// Additional proof search requested by this judgment. It is not
+    /// part of a proposition or of the application model.
     pub derive_theorems: bool,
     /// The clauses selected, in authored order: the world tier's, the
     /// adopted constitutions', then the library tier's.
@@ -1131,10 +1131,11 @@ fn render_form(f: &ClaimForm) -> String {
             *range,
             &g(group),
         ),
-        ClaimForm::Proof { predicate, groups, topics, operand, number, formula } => {
-            let p = match formula {
-                Some(e) => crate::proof::formula::lower(&predicate.name, e, *number),
-                None => hale_model::proof::Predicate::decode(
+        ClaimForm::Proof { predicate, groups, topics, operand, number, formula, proposition } => {
+            let p = match (proposition,formula) {
+                (Some(p),_) => crate::proof::proposition::lower(p),
+                (None,Some(e)) => crate::proof::formula::lower(&predicate.name, e, *number),
+                (None,None) => hale_model::proof::Predicate::decode(
                     &predicate.name, operand.as_ref().map(|x| x.name.as_str()), *number,
                 ).expect("parsed proof predicate"),
             };

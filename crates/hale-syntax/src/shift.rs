@@ -235,6 +235,19 @@ shift_struct!(GroupMember { segments, glob, role, head, span });
 shift_struct!(ClaimsBlock { entries, adopts, lib_tier, span });
 shift_struct!(ClaimDecl { name, form, span, doc });
 
+shift_struct!(ClaimBinder { name, sort, parameter });
+impl Shift for ClaimProposition {
+    fn shift(&mut self, d: Move) {
+        use ClaimProposition::*;
+        match self {
+            Forall(bs, body) | Exists(bs, body) => sh!(d; bs, body),
+            Implies(p, q) => sh!(d; p, q),
+            Not(p) => p.shift(d),
+            Atom(e) => e.shift(d),
+        }
+    }
+}
+
 impl Shift for ClaimForm {
     fn shift(&mut self, d: Move) {
         match self {
@@ -257,7 +270,7 @@ impl Shift for ClaimForm {
             ClaimForm::Cover { alias, group } => sh!(d; alias, group),
             ClaimForm::RouteCoverage { topic, range, group } => sh!(d; topic, range, group),
             ClaimForm::Count { publishers, topic, cmp, n } => sh!(d; publishers, topic, cmp, n),
-            ClaimForm::Proof { predicate, groups, topics, operand, formula, .. } => sh!(d; predicate, groups, topics, operand, formula),
+            ClaimForm::Proof { predicate, groups, topics, operand, formula, proposition, .. } => sh!(d; predicate, groups, topics, operand, formula, proposition),
             ClaimForm::Temporal { form, invariant } => sh!(d; form, invariant),
         }
     }

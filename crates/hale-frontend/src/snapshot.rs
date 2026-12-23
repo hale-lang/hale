@@ -241,7 +241,7 @@ pub struct Config {
     /// says once. Off by default for every verb, `hale verify`'s
     /// included; `--warn-string-match` turns it on.
     pub string_match_advisory: bool,
-    /// Opt-in proof-producing algebraic normalization (`--lean-derive`).
+    /// Explicit proof work for standalone mathematical and algebraic propositions.
     pub derive_theorems: bool,
     /// Whether the lowering view waits for a check with no error. On
     /// for every entry point; off only for the test harness's snapshot
@@ -2180,10 +2180,15 @@ impl Snapshot {
                     typed_bodies: self.demand_typed_bodies().map_err(Clone::clone)?,
                 };
                 self.count("model");
-                Ok(hale_types::model_builder::derive_application_model_over(
+                let model = hale_types::model_builder::derive_application_model_over(
                     &self.bundle(),
                     &inputs,
-                ))
+                );
+                // This is the boundary that enforces denotes_a_model.
+                // Projection tests also exercise the raw builder on
+                // deliberately ill-typed programs to check that gate.
+                debug_assert_eq!(model.validate(), Ok(()));
+                Ok(model)
             })
             .as_ref()
     }
