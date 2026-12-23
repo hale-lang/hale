@@ -13,6 +13,10 @@ crates/hale-cli/tests/claims_artifact_unknowns.rs#3	iso	forbid reaches(a_side, s
 crates/hale-cli/tests/doc.rs#1	never_block	forbid reaches(workers, effects(block))	Holds	None
 crates/hale-cli/tests/doc.rs#1	workers_quiet	forbid reaches(workers, effects(stdio))	Holds	Some("Law")
 crates/hale-cli/tests/fixtures/calibration/main.hl	range_check	require ensures(all readings, ((-85 < result) && (result < 232)))	Holds	None
+crates/hale-cli/tests/fixtures/corrections/main.hl	accumulation	require refines(all updates, reference)	Holds	None
+crates/hale-cli/tests/fixtures/corrections/main.hl	range_check	require ensures(all corrections, ((result <= 3) && (result >= -2)))	Holds	None
+crates/hale-cli/tests/fixtures/demand_thresholds/main.hl	limits	require ensures(all changes, ((result >= -3) && (result <= 5)))	Holds	None
+crates/hale-cli/tests/fixtures/demand_thresholds/main.hl	transfer	require refines(all updates, target)	Holds	None
 crates/hale-cli/tests/fixtures/folds/main.hl	direct	require refines(all singles, total)	Holds	None
 crates/hale-cli/tests/fixtures/folds/main.hl	same	require refines(all totals, total)	Holds	None
 crates/hale-cli/tests/fixtures/imported-main-adoption/proginline/main.hl	never_touches_store	forbid reaches(program, store)	Invalid	None
@@ -63,6 +67,8 @@ crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	let_never_quer
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	param_never_queries	forbid reaches(by_param, store)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	reader_never_queries	forbid reaches(by_reader, store)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	typed_let_never_queries	forbid reaches(by_typed_let, store)	Invalid	None
+crates/hale-cli/tests/fixtures/zero_signal/main.hl	bounds	require ensures(all values, ((result >= 0) && (result <= 0)))	Holds	None
+crates/hale-cli/tests/fixtures/zero_signal/main.hl	unchanged	require refines(all updates, original)	Holds	None
 crates/hale-cli/tests/fleet_cross_tier.rs#3	no_llm	forbid reaches(billing, effects(llm))	Invalid	Some("Core")
 crates/hale-cli/tests/fleet_cross_tier.rs#4	no_llm	forbid reaches(billing, effects(llm))	Holds	Some("Core")
 crates/hale-cli/tests/law_selection_reaches_the_artifact.rs#0	isolation	forbid reaches(probes, workers)	Invalid	None
