@@ -460,6 +460,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
         let id = entry["function"].as_u64().unwrap();
         assert_eq!(entry["execution"], format!("service_{id}_session"));
         assert_eq!(entry["commit"], format!("service_{id}_commit"));
+        assert_eq!(entry["routed"], format!("service_{id}_routed"));
         assert_eq!(
             entry["frame_transfer"]["source"],
             format!("frame_retry_{id}")

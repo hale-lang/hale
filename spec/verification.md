@@ -5543,6 +5543,20 @@ Bounds require a reachable initial state. Classification of a retry
 requires the same input throughout that history. This gives no routing
 guarantee for different receivers and assumes no durable store.
 
+When the frame names a store operation, `service_F_commit` uses the
+same invocation for the projected update and the word returned by the
+linked method. The additional `service_F_routed` theorem takes a
+provider attempt starting at that projection with the same request.
+It applies the source's `frame_session_F`, which requires `Implements`
+and `ReportsWith` for the resolved operation and `Routes` for the
+queue. A completed attempt gives the linked post-state at the routed
+key, the returned word or a loss notice, and the provider's ordered
+completion events. An attempt stopped before entry leaves that key
+unchanged and carries a refusal or loss and its own event sequence.
+Every other key keeps its projected state in both cases. A lost
+notice alone cannot distinguish these outcomes. These assumptions
+neither supply a physical provider nor cover restarts.
+
 With a derived caller proof, `caller_segments` names separate Wasm
 theorems for the hook's checked pairs. The caller must reach the pair on
 the specified child of the live owner. Given the hook mapping and

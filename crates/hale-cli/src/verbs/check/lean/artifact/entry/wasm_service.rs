@@ -464,6 +464,48 @@ theorem service_{id}_commit (e : Env) (m n : Mem)
                 )
                 .unwrap();
                 meta["commit"] = json!(format!("service_{id}_commit"));
+                // The reader excludes guarded leaves. The provider contract
+                // therefore has no application rejection case. A queue can
+                // still refuse the operation or lose its acknowledgement.
+                const PROVIDER: &str =
+                    include_str!("../../../../../../../../lean/Verification/WasmProvider.lean");
+                if !text.contains(PROVIDER) {
+                    text.push_str(PROVIDER);
+                }
+                let leaf = retry["session"]["operation"]
+                    .as_u64()
+                    .expect("emitted storage operation");
+                let session = retry["session"]["theorem"]
+                    .as_str()
+                    .expect("emitted session");
+                writeln!(text,"
+open WasmService{id} HaleWasm.Trace HaleCore.Retry HaleCore.Retry.Partition in
+theorem service_{id}_routed {{Store Event World Key : Type}} [DecidableEq Key]
+    (b : Backend Store execute_{leaf}) (h : Implements b {leaf} execute_{leaf})
+    (run : Attempt Store Event execute_{leaf}) (events stopped : Emission Event execute_{leaf})
+    (info : ReportsWith b {leaf} run execute_{leaf} events stopped (fun _ _ => False))
+    (read : Cells (action_{id} run) World Key)
+    (traffic : Traffic (action_{id} run) World Key)
+    (inner : Internal World Unit Event)
+    (routing : Routes (unpack_{id} ∘ (boundary_{id} b).observe) read traffic inner (action_{id} run))
+    (e : HaleTrace.Env) (m n : HaleTrace.Mem)
+    (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1)
+    (a z : World) (k : Key) (notice : Notice (Option (BitVec 64))) (es : List Event)
+    (before : unpack_{id} ((boundary_{id} b).observe (read a k)) = view e m)
+    (sent : traffic a () z ⟨k,({request},()),notice⟩ es) :
+    let project := fun w j => unpack_{id} ((boundary_{id} b).observe (read w j))
+    ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
+      method_{id} (pack_{id} (view e m)) ({request},()) = (pack_{id} (view e n),some {word}) ∧
+      (∀ j, j ≠ k → project z j = project a j) ∧
+      ((project z k = view e n ∧ (notice = .answer (some {word}) ∨ notice = .lost) ∧
+        es = events_{id} events (pack_{id} (view e m)) ({request},())) ∨
+       (project z k = view e m ∧ (notice = .refused ∨ notice = .lost) ∧
+        es = events_{id} stopped (pack_{id} (view e m)) ({request},()))) := by
+  obtain ⟨p,ret,call,commit⟩ := service_{id}_commit e m n ok
+  have session := {session} b h run events stopped info read traffic inner routing
+  exact ⟨p,ret,commit,routedAnswer session before call sent⟩
+").unwrap();
+                meta["routed"] = json!(format!("service_{id}_routed"));
             }
             meta["execution"] = json!(format!("service_{id}_session"));
             meta["frame_transfer"] = json!({

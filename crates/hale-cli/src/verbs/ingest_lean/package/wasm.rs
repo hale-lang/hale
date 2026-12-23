@@ -51,6 +51,15 @@ pub(super) fn dependencies(
             require(&commit, theorem(entry, "invocation")?)?;
             require(&commit, &format!("functional_retry_{id}"))?;
         }
+        let routed = format!("service_{id}_routed");
+        if entry.get("routed").is_some() || declarations.contains_key(&routed) {
+            if theorem(entry, "routed")? != routed || theorem(entry, "commit")? != commit {
+                return Err(format!("mismatched Wasm provider for method {id}"));
+            }
+            require(&routed, &commit)?;
+            require(&routed, theorem(&retry["session"], "theorem")?)?;
+            require(&routed, "HaleWasm.Trace.routedAnswer")?;
+        }
         retry.get("session")
     } else {
         None
@@ -107,7 +116,7 @@ mod tests {
                     "theorem":"frame_session_4"}}}
         ]}}]}});
         let entry = json!({"function":4,"execution":"service_4_session",
-            "commit":"service_4_commit","invocation":"service_4_invoke",
+            "routed":"service_4_routed","commit":"service_4_commit","invocation":"service_4_invoke",
             "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
             "caller_segments":[{"theorem":"pair","outcome":"pair_outcome","verified":"pair_verified",
                 "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
@@ -136,6 +145,17 @@ mod tests {
                     &["service_4_invoke", "functional_retry_4"],
                 ),
             ),
+            (
+                "service_4_routed".to_owned(),
+                decl(
+                    "service_4_routed",
+                    &[
+                        "service_4_commit",
+                        "frame_session_4",
+                        "HaleWasm.Trace.routedAnswer",
+                    ],
+                ),
+            ),
             ("pair".to_owned(), decl("pair", &[replay, "retry_view_4"])),
             (
                 "pair_verified".to_owned(),
@@ -149,6 +169,7 @@ mod tests {
         for (path, other) in [
             ("/frame_transfer/operation", json!(7)),
             ("/commit", json!("service_3_commit")),
+            ("/routed", json!("service_3_routed")),
             ("/invocation", json!("service_3_invoke")),
             ("/frame_transfer/source", json!("frame_retry_3")),
             ("/caller_segments/0/store/operation", json!(7)),
@@ -174,6 +195,9 @@ mod tests {
             ("pair_verified", "HaleWasm.Trace.Dispatch.verified"),
             ("service_4_commit", "service_4_invoke"),
             ("service_4_commit", "functional_retry_4"),
+            ("service_4_routed", "service_4_commit"),
+            ("service_4_routed", "frame_session_4"),
+            ("service_4_routed", "HaleWasm.Trace.routedAnswer"),
             ("pair", replay),
             ("pair", "retry_view_4"),
             ("service_4_session", "frame_retry_4"),
