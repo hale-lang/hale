@@ -259,3 +259,18 @@ def earlierConnections : Option (List (Nat × Nat) × Bool × Bool × Bool × Bo
 example : earlierConnections =
     some ([(18,0),(18,18),(2^64-9,18),(18,0)],true,false,false,false) := by
   decide +kernel
+
+-- A completed local call and the observation of a provider attempt are
+-- distinct. Even with the correct final state, swapping visible events
+-- or using the second receipt for the first completion is detectable.
+namespace HaleWasm.Trace.Dispatch
+private def observed (after : Nat) (notice : Note) (es : List Nat) : Prop :=
+  Compared (fun _ _ => [3,5]) (fun _ _ => [8]) (27,()) 18 27 18 after notice es
+
+example : observed 27 (.answer (some 18)) [3,5] := by simp [observed, Compared]
+example : ¬ observed 27 (.answer (some 27)) [3,5] := by simp [observed, Compared]
+example : ¬ observed 27 (.answer (some 18)) [5,3] := by simp [observed, Compared]
+example : observed 18 .refused [8] := by simp [observed, Compared]
+example : ¬ observed 27 .refused [8] := by simp [observed, Compared]
+example : observed 27 .lost [3,5] ∧ observed 18 .lost [8] := by simp [observed, Compared]
+end HaleWasm.Trace.Dispatch
