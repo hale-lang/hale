@@ -271,6 +271,93 @@ fn product_reference_in_its_own_group_survives_dependency_audit() {
 }
 
 #[test]
+fn a_model_outcome_cannot_claim_a_linked_scalar_entry() {
+    use serde_json::{json, Value};
+    if Command::new("wasm-ld").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = scratch("mixed-command-ownership");
+    let fixtures = repo().join("tests/lean/verification");
+    let scalar = fs::read_to_string(fixtures.join("positional_bits.hl")).unwrap();
+    let structural = fs::read_to_string(fixtures.join("expression.hl")).unwrap();
+    let (functions, claims) = scalar.split_once("claims {").unwrap();
+    let (laws, _) = claims.split_once('}').unwrap();
+    let src = structural.replacen("claims {", &format!("claims {{{laws}"), 1);
+    fs::write(dir.join("main.hl"), format!("{functions}{src}")).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(m["structural_projections"][0]["outcome"], "c_2_outcome");
+    let audit = |target| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                target,
+            ],
+            &dir,
+        )
+    };
+    if lake().is_some() {
+        let (code, out, err) = audit("valid");
+        assert_eq!(code, 0, "{out} {err}");
+        let graph: Value =
+            serde_json::from_slice(&fs::read(dir.join("valid/coverage.json")).unwrap()).unwrap();
+        assert_eq!(graph["package"]["linked_claims"], 2);
+        assert_eq!(graph["package"]["model_only_ordinals"], json!([2]));
+    }
+    // Keep every checked file and the Wasm image byte for byte. Only
+    // reassign the manifest's optional proof to a different role.
+    for role in ["binding", "command"] {
+        let mut altered = m.clone();
+        let root = altered["structural_projections"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("outcome")
+            .unwrap();
+        if role == "binding" {
+            altered["artifact"]["bindings"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"ordinal":2,"theorem":root}));
+        } else {
+            altered["artifact"]["command"] =
+                json!({"theorem":root,"evidence":"instruction-semantics"});
+        }
+        fs::write(&path, serde_json::to_vec(&altered).unwrap()).unwrap();
+        let (code, out, err) = audit(role);
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("model proof c_2_outcome"), "{err}");
+        assert!(!dir.join(role).join("coverage.json").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn signed_self_comparisons_replay_inside_the_induction() {
     let dir = scratch("self-guard");
     let source = fs::read_to_string(repo().join("tests/lean/verification/expression.hl")).unwrap();
