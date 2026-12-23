@@ -15,6 +15,8 @@ mod scalar;
 mod range;
 #[path = "structural/saturation.rs"]
 mod saturation;
+#[path = "structural/fold.rs"]
+mod fold;
 #[path = "structural/scan.rs"]
 mod scan;
 #[path = "structural/staged.rs"]

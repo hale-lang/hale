@@ -2601,6 +2601,35 @@ The proof still replays each substitution and the underlying inductions.
 A common application contributes no independent fact. The ordinary
 verification path skips this retry.
 
+If both direct rewriting and definitional reduction have stalled,
+the opt-in search can use an equation inside a constructor induction.
+It generalizes the pending state in the helper, finds a typed match
+within a case, substitutes the matched arguments, then checks the
+remaining equation with the induction hypothesis on a proper child.
+The helper must pass direct induction without the surrounding hints.
+It is emitted again in the consumer's proof. A helper cannot depend
+on the consumer, another open goal or the success of a previous run.
+This search has a separate 131072-node and sixteen-candidate bound.
+Both layers count toward the 64-use limit on expanded proofs.
+`journal_fold.hl` batches adjacent records and recovers their order
+before computing a charge at an arbitrary rate.
+
+In `tests/lean/verification/distance_writer.hl` a pending suffix of
+zero to three equal input words becomes one literal and a length-three
+copy at distance one on the fourth identical word. A mismatch flushes
+pending words as literals. The grouping theorem preserves the **full
+input words**. Only the subsequent octet interpretation keeps the low
+eight bits. The parser proof handles both literal widths, the extra
+length and distance bits, the end marker and all terminal alignments.
+For every finite input and every signed capacity the scalar and fused
+readers each refine the same limit of the normalized input, including
+the terminal status. A capacity cut can fall inside an overlapping copy.
+This is a fixed-code writer with a 32768-byte advertised window.
+It makes no optimality claim and places no bound on runtime resources.
+Use `hale run --lean-derive tests/lean/verification/distance_writer.hl`
+to run with discovery enabled. `scripts/check-fixed-block.py` also
+decodes emitted native and Wasm frames with the host zlib library.
+
 The recursive comparison may use congruence for the same resolved
 callee on pointwise equal arguments. In particular, the accumulator
 passed through a recursive call can use an equivalent bit expression.

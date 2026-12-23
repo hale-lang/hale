@@ -226,7 +226,11 @@ impl Selection<'_> {
                 }
             }
             if let Derivation::Rewrite(steps) = &proof {
-                *used += steps.len().min(MAX_USES + 1 - *used);
+                let auxiliaries = steps
+                    .iter()
+                    .filter(|step| matches!(step.proof, Derivation::Fold { .. }))
+                    .count();
+                *used += (steps.len() + auxiliaries).min(MAX_USES + 1 - *used);
                 if *used > MAX_USES {
                     return None;
                 }

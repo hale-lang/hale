@@ -17,7 +17,12 @@ struct Rule {
 // Expose wrapper calls before reducing constructor matches. This keeps
 // intermediate functions visible even when the producer has a known
 // first constructor.
-pub(in crate::proof::structural) fn expose(ir: &Program, v: Value, fuel: &mut usize, depth: u8) -> Checked<Value> {
+pub(in crate::proof::structural) fn expose(
+    ir: &Program,
+    v: Value,
+    fuel: &mut usize,
+    depth: u8,
+) -> Checked<Value> {
     let d = depth.checked_sub(1).ok_or("wrapper depth exceeded")?;
     spend(fuel, 1)?;
     let Apply(i, args) = v else { return Ok(v) };
@@ -69,7 +74,9 @@ fn holes(v: &mut Value, needle: &Value, hole: usize) {
 // Only look under the same contexts that holes can rewrite.
 fn shared(expected: &Value, needle: &Value, fuel: &mut usize) -> Checked<bool> {
     spend(fuel, 1)?;
-    let (Apply(_, xs) | Construct(_, _, xs)) = expected else { return Ok(false) };
+    let (Apply(_, xs) | Construct(_, _, xs)) = expected else {
+        return Ok(false);
+    };
     if matches!((expected, needle), (Apply(i, _), Apply(j, _)) if i == j) {
         spend(fuel, size(needle))?;
         if expected == needle {
@@ -187,8 +194,13 @@ fn attempt(
     let mut current = expose(ir, call(target), &mut fuel, 64).ok()?;
     let expected = expose(ir, call(spec), &mut fuel, 64).ok()?;
     let mut previous = Vec::new();
+    // Try a case equation only after direct equations and conversion
+    // have stalled. Rewriting a producer too early can destroy a shared
+    // argument of a larger equation. The auxiliary induction has no
+    // access to this worklist.
+    let mut allow_fold = false;
     while steps.len() < MAX_STEPS {
-        if previous.contains(&current) {
+        if !allow_fold && previous.contains(&current) {
             return None;
         }
         spend(&mut fuel, size(&current)).ok()?;
@@ -197,8 +209,14 @@ fn attempt(
         for rule in &rules {
             spend(&mut fuel, size(&current)).ok()?;
             let inputs = ir.functions[rule.entry].inputs.len();
-            let Some((matched, args)) =
-                site(&rule.pattern, &current, inputs, preserve.then_some(&expected), &mut fuel).ok()?
+            let Some((matched, args)) = site(
+                &rule.pattern,
+                &current,
+                inputs,
+                preserve.then_some(&expected),
+                &mut fuel,
+            )
+            .ok()?
             else {
                 continue;
             };
@@ -213,7 +231,12 @@ fn attempt(
             {
                 continue;
             }
-            let Ok(proof) = discover(ir, rule.entry, rule.spec, &mut next) else {
+            let proof = if allow_fold {
+                fold::search(ir, rule.entry, rule.spec, &mut next, hints)
+            } else {
+                discover(ir, rule.entry, rule.spec, &mut next).ok()
+            };
+            let Some(proof) = proof else {
                 continue;
             };
             let mut context = current.clone();
@@ -232,13 +255,18 @@ fn attempt(
                 args,
                 proof,
             });
+            allow_fold = false;
             found = true;
             break;
         }
         if !found {
             // A known constructor can reveal the next intermediate.
             // The kernel must convert the adjacent endpoints too.
+            if allow_fold {
+                return None;
+            }
             current = reduce_with(Reduction::Conversion, ir, current, None, 96, &mut fuel).ok()?;
+            allow_fold = preserve && previous.last() == Some(&current);
         }
         if current == expected && !steps.is_empty() {
             *order = deps;

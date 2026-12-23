@@ -245,6 +245,43 @@ def octets(data):
     return xs
 
 
+def check_writer(hale):
+    # Execute the same source with every law present. Add only a byte
+    # observer and calls to the public compressor to the existing entry.
+    src = (LIBRARY.parent / "distance_writer.hl").read_text()
+    observer = DRIVER[DRIVER.index("fn outputBytes"):DRIVER.index("fn checkBlock")]
+    messages = [b"", b"abc", b"aaaa" * 5, b"bbbba", b"abbbbc" * 2,
+                bytes([143, 144, 255, 0]) * 2, bytes(range(12))]
+    for b in [0, 143, 144, 255]:
+        messages.extend(bytes([b]) * n for n in range(1, 10))
+    calls = "\n".join(f"    outputBytes(compact({octets(m)}));" for m in messages)
+    if src.count("fn main() {") != 1:
+        raise ValueError("missing distance writer entry")
+    driver = src.replace("fn main() {", observer + "\nfn main() {\n" + calls)
+    with tempfile.TemporaryDirectory() as path:
+        shutil.copytree(LIBRARY, Path(path) / "deflate")
+        (Path(path) / "main.hl").write_text(driver)
+        subprocess.run([hale, "build", "--lean-derive", "main.hl", "--target", "wasm32",
+                        "-o", "main.wasm"], cwd=path, check=True)
+        for target, cmd in [("native", [hale, "run", "--lean-derive", "main.hl"]),
+                            ("wasm", ["node", "main.mjs"])]:
+            writes = subprocess.check_output(cmd, cwd=path, text=True).strip().split("-1")
+            if len(writes) != len(messages) + 1 or writes[-1].strip():
+                raise ValueError(f"{target} emitted an unexpected number of frames")
+            for text, message in zip(writes, messages):
+                frame = bytes(map(int, text.split()))
+                decoder = zlib.decompressobj()
+                if (decoder.decompress(frame) != message or not decoder.eof
+                        or decoder.unused_data or decoder.unconsumed_tail or frame[2] & 7 != 3):
+                    raise ValueError(f"{target} emitted an invalid run for {message!r}")
+                # Four equal octets require 8 or 9 literal bits, 7 length
+                # bits, 5 distance bits and 10 header/end bits. Four
+                # uncompressed literal codes cannot meet this bound.
+                if len(message) == 4 and len(frame) > 10:
+                    raise ValueError(f"{target} failed to compact {message!r}")
+            print(target, len(messages), "coalescing writer frames decoded by host zlib")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", type=Path, default=ROOT / "target/release/hale")
@@ -253,6 +290,7 @@ def main():
     # amount of terminal padding in the literal writer.
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
+    check_writer(hale)
     check(hale, vectors(), [*frames(), *mixed()], messages)
     # A fresh process bounds retained Wasm arena space for the long
     # cross-block copies. Exercise all cases on both targets.
