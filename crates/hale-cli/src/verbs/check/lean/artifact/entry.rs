@@ -1034,7 +1034,15 @@ theorem {label}_bytes : noHost linked_{f} ∧
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
     let (methods, held) =
         handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
-    handler::claims(&held, model, table, theorems, &mut text, &mut bindings);
+    handler::claims(
+        &held,
+        model,
+        table,
+        theorems,
+        stable,
+        &mut text,
+        &mut bindings,
+    );
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.

@@ -5979,12 +5979,14 @@ about the whole handler: the request adapted, the callee's step, the
 reply adapted.
 
 The model composes a caller's `method_N` only where its callee's step
-repeats. It has the caller's step in another form either way:
-`Functional.method_N`, over the same state words in one row, which is
-the form its claims about the caller are stated over. Where there is
-no `method_N`, a caller on a native target is held to
-`Functional.method_N` instead. Its entry names that definition under
-`model`, its `handles_N` is the same obligation, and it has no
+repeats, and it proves that a claim's invocation is `method_N` only
+for a method whose step it proved to repeat. It has a selected
+method's step in another form either way: `Functional.method_N`, over
+the same state words in one row, which is the form its claims are
+stated over. On a native target a caller with no `method_N`, and a
+method a claim selects whose step is not proved to repeat, are held
+to `Functional.method_N` instead. The entry names that definition
+under `model`, its `handles_N` is the same obligation, and it has no
 `repeats_N`, since nothing says the step repeats.
 
 Where the model proved the step idempotent, the linked method inherits
@@ -6097,9 +6099,10 @@ replies a record of one word, `method-commit` for one that replies
 nothing.
 
 An ordinal is bound only when every invocation its evidence speaks of
-is of a method whose row in `artifact.methods` is `linked`, and whose
+is of a method whose row in `artifact.methods` is `linked`, whose
 state words are the fields the model lists for it, in the model's
-order. Any other ordinal keeps its
+order, and for which the model has a theorem that ties the invocation
+to the step the method is held to. Any other ordinal keeps its
 model theorem, is listed in `coverage.model_only_ordinals`, and
 refuses nothing.
 

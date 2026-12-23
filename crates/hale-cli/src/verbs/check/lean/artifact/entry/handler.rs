@@ -179,8 +179,23 @@ fn leaf(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "state outside the receiver's own words")?;
+    let proved = matches!(repeated(m), Repetition::Proved { .. });
+    // The model ties a claim's invocation to `method_N` only for a
+    // method whose step it proved to repeat. For any other it has the
+    // step as `Functional.method_N` too, where a claim selects the
+    // method, and a native method is held to that form, so that a
+    // claim about it can be bound.
+    let functional = !proved
+        && width == 8
+        && model
+            .analyses
+            .proof_bodies
+            .subjects
+            .get(&id)
+            .and_then(|step| step.as_ref().ok())
+            .is_some_and(|step| step.fields == m.fields && step.arguments == m.arguments);
     let id = id.index();
-    Ok(Plan {
+    let plan = Plan {
         cells,
         shape: Shape::Leaf(m.fields.len()),
         inputs: inputs(&m.arguments)?,
@@ -189,10 +204,14 @@ fn leaf(
         } else {
             Out::Word
         },
-        unfold: vec![format!("method_{id}")],
-        law: matches!(repeated(m), Repetition::Proved { .. }).then(|| format!("idempotent_{id}")),
+        unfold: vec![],
+        law: proved.then(|| format!("idempotent_{id}")),
         names: m.fields.clone(),
-        functional: false,
+        functional,
+    };
+    Ok(Plan {
+        unfold: vec![plan.model(id)],
+        ..plan
     })
 }
 
@@ -753,15 +772,17 @@ theorem repeats_{id} :
 /// well that the reply is the reference's value on those words.
 ///
 /// An ordinal is bound only when every invocation it speaks of is of
-/// a method held to its step here, and the model lists that method's
+/// a method held to its step here, the model lists that method's
 /// state under the same fields, in the same order, as the words the
-/// step is over. Otherwise it keeps its model theorem and is listed
+/// step is over, and the model has a theorem that ties the invocation
+/// to that step. Otherwise it keeps its model theorem and is listed
 /// with the ordinals that have that alone.
 pub(super) fn claims(
     linked: &[Linked],
     model: &ApplicationModel,
     table: &ClaimIrTable,
     theorems: &[Theorem],
+    stable: &std::collections::BTreeSet<FunctionId>,
     text: &mut String,
     bindings: &mut Vec<serde_json::Value>,
 ) {
@@ -807,8 +828,15 @@ pub(super) fn claims(
                         Out::Word | Out::Record => 1,
                     };
                     match found {
+                        // The claim's invocation has to be tied to the
+                        // step the method is held to. The model proves
+                        // `functional_retry_N` for that only where the
+                        // step repeats: `stable` is its own list of
+                        // those methods. A method held to
+                        // `Functional.method_N` needs no such theorem.
                         Some(l)
-                            if method.fields == l.names
+                            if (l.functional || stable.contains(function))
+                                && method.fields == l.names
                                 && method.arguments.len() == l.arrive.len()
                                 && method.reply.len() == replies(l)
                                 && *inputs >= l.cells + l.arrive.len() =>

@@ -724,9 +724,12 @@ fn an_unannotated_service_is_held_to_its_step_and_its_claims_are_bound() {
 
 /// A claim about one invocation does not need the method to repeat.
 /// Here the dial adds, so its step does not repeat and the model
-/// composes no `method_N` for the caller. The caller is held to the
-/// model's `Functional.method_N` instead, which its claims are stated
-/// over, and both claims are bound. No repetition is claimed.
+/// composes no `method_N` for the caller. Both methods are held to
+/// the model's `Functional.method_N` instead, which the claims are
+/// stated over, and all three claims are bound: the two about the
+/// caller, and one about the dial's own method, for which the model
+/// has no theorem tying its invocation to `method_N`. No repetition
+/// is claimed.
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
@@ -745,6 +748,14 @@ fn claims_are_bound_where_the_callee_does_not_repeat() {
                 "dial.reading == old(dial.reading) + (shift.desired + 2)",
             ),
             ("next.before == 7", "next.before == 17"),
+            (
+                "group operations = { Relay::rotate };",
+                "group operations = { Relay::rotate };\ngroup choices = { Dial::choose };",
+            ),
+            (
+                "        ack: require",
+                "        prior: require ensures(all choices, result == old(reading));\n        ack: require",
+            ),
         ],
     );
     let (code, out, err) = check_linked(&dir);
@@ -775,15 +786,46 @@ fn claims_are_bound_where_the_callee_does_not_repeat() {
         .find(|e| e["function"] == rotate)
         .unwrap();
     assert_eq!(entry["model"], format!("Functional.method_{rotate}"), "{entry}");
+    let choose = rows.iter().find(|r| r["method"] == "Dial::choose").unwrap()["function"]
+        .as_u64()
+        .unwrap();
+    let leaf = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["function"] == choose)
+        .unwrap();
+    assert_eq!(leaf["model"], format!("Functional.method_{choose}"), "{leaf}");
     let bindings = a["bindings"].as_array().unwrap();
-    assert_eq!(bindings.len(), 2, "{a}");
-    for b in bindings {
-        assert_eq!(b["function"], rotate, "{b}");
-        assert_eq!(b["observation"], "method-commit-and-receipt", "{b}");
+    assert_eq!(bindings.len(), 3, "{a}");
+    let bound = |name: &str| {
+        let n = m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()["ordinal"]
+            .clone();
+        bindings
+            .iter()
+            .find(|b| b["ordinal"] == n)
+            .unwrap_or_else(|| panic!("`{name}` is not bound: {a}"))
+    };
+    for name in ["ack", "written"] {
+        assert_eq!(bound(name)["function"], rotate, "{a}");
+        assert_eq!(bound(name)["observation"], "method-commit-and-receipt", "{a}");
     }
+    // The dial's own method returns a word.
+    assert_eq!(bound("prior")["function"], choose, "{a}");
+    assert_eq!(bound("prior")["observation"], "method-commit-and-word", "{a}");
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
-    assert_eq!(artifact.matches("    HaleTrace.Upholds .eight ").count(), 2);
+    assert_eq!(artifact.matches("    HaleTrace.Upholds .eight ").count(), 3);
     assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 0);
+    // The model proves `functional_retry_N` only for a method whose
+    // step repeats. There is none here, and nothing cites one.
+    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proofs.contains("theorem functional_retry_"), "{proofs}");
+    assert!(!artifact.contains("functional_retry_"), "{artifact}");
 
     // An edit of the caller is refused: it adds two to the request
     // before the call, and is made to add three.
