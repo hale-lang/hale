@@ -344,6 +344,11 @@ See `tests/lean/verification/callee_binding.hl` for calls of different
 arities on both arms of a branch. This is a proof about a pure program
 in the model. The compiler still emits the original operations.
 
+With `--lean-derive`, `calls_` ties every nested call to a typed
+caller–callee pair and a call step in the full model. A missing
+typed pair or skipped derivation leaves the pure result evidence
+available on its own.
+
 An expression-level comparison can survive a gap in execution coverage.
 Look for both projections and the specific execution comparison before
 using it as a result guarantee for the two routines. Calls to the same

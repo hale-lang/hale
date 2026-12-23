@@ -41,16 +41,74 @@ fn resolved(p: &Projection<'_>, node: &Routine) -> String {
     }
 }
 
+const CALL_SITES: &str = include_str!("../../../../../../../lean/Verification/CallSites.lean");
+
+pub(crate) fn binds_calls(definitions: &str) -> bool {
+    definitions.contains(CALL_SITES)
+}
+
+// Only direct typed pairs qualify. A missing pair opens this extra
+// obligation for the caller and its users, leaving sibling roots intact.
+fn typed(
+    p: &Projection<'_>,
+    node: &Routine,
+    owner: usize,
+    sites: &[(usize, usize)],
+    ready: &std::collections::BTreeSet<usize>,
+) -> Option<(String, bool)> {
+    let next = |node| typed(p, node, owner, sites, ready);
+    Some(match node {
+        Routine::Result(_) => (".result".into(), false),
+        Routine::Save(_, tail) => {
+            let (proof, any) = next(tail)?;
+            (format!("(.save {proof})"), any)
+        }
+        Routine::Branch(_, yes, no) => {
+            let (left, a) = next(yes)?;
+            let (right, b) = next(no)?;
+            (format!("(.branch {left} {right})"), a || b)
+        }
+        Routine::Call(name, _, tail) => {
+            let id = p.ids[name.as_str()].index();
+            if !ready.contains(&id) || sites.binary_search(&(owner, id)).is_err() {
+                return None;
+            }
+            let (rest, _) = next(tail)?;
+            (
+                format!("(.call (by decide +kernel) calls_{id}.selected {rest})"),
+                true,
+            )
+        }
+    })
+}
+
 pub(super) fn statement(
     out: &mut String,
     ordinal: u32,
     p: &Projection<'_>,
     rows: &[hale_types::proof::Evidence<'_>],
+    sites: Option<&[(usize, usize)]>,
 ) -> (String, String) {
     // Only packages that actually carry sequenced routines need these rules.
     const RESOLUTION: &str = include_str!("../../../../../../../lean/Verification/Resolution.lean");
     if !out.contains(RESOLUTION) {
         out.push_str(RESOLUTION);
+    }
+    let mut typed_proofs = Vec::new();
+    if let Some(sites) = sites {
+        let mut ready = std::collections::BTreeSet::new();
+        for e in &p.order {
+            let id = e.id.index();
+            if let Some((proof, any)) = typed(p, e.routine, id, sites, &ready) {
+                ready.insert(id);
+                typed_proofs.push((id, proof, any));
+            }
+        }
+        if !typed_proofs.iter().any(|(_, _, any)| *any) {
+            typed_proofs.clear();
+        } else if !binds_calls(out) {
+            out.push_str(CALL_SITES);
+        }
     }
     let ns = format!("HaleIR.Routines{ordinal}");
     writeln!(out, "\nnamespace {ns}").unwrap();
@@ -100,6 +158,16 @@ pub(super) fn statement(
             "HaleIR.Substitutable {ns}.declarations {ns}.r{id} {ns}.b{id}"
         ));
         proofs.push(format!("{ns}.substitution_{id}"));
+    }
+    for (id, calls, _) in typed_proofs {
+        writeln!(
+            out,
+            "theorem calls_{id} : HaleIR.CallsChecked lower full r{id} :=
+  HaleIR.CallsChecked.checked {calls}"
+        )
+        .unwrap();
+        goals.push(format!("HaleIR.CallsChecked lower full {ns}.r{id}"));
+        proofs.push(format!("{ns}.calls_{id}"));
     }
     // Transport this exact comparison only when both routines have
     // checked projections. Other entries keep their model obligations.

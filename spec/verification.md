@@ -2208,6 +2208,19 @@ checks the member and reference declarations and applies the
 substitution theorem to the actual execution equality. Its `inCaller`
 field specializes this guarantee to any certified caller in the table.
 
+When the lower derivation fits its budget, `calls_<id>` also checks
+that every sequenced call has the exact owner and callee in
+`lower.callSites` and a direct call edge in `full`. A carried dispatch
+edge alone is insufficient. The proof covers all arms, retains the
+outer owner for continuations and changes owner inside a callee. It
+derives the corresponding call steps in the stated model and in every
+model checked against these lower rows. These tables are sets of
+resolved pairs. They do not distinguish two sites with the same pair
+or establish argument order. The separate routine projection checks
+the latter. An unavailable pair blocks this additional evidence for
+that caller and its users. An absent or skipped derivation leaves the
+pure substitution evidence intact.
+
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
 model's `Word` and `Condition`. A word argument is a position below the

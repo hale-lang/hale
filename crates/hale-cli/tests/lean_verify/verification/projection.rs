@@ -97,12 +97,51 @@ fn binding_preserves_nested_calls_of_different_arities_and_both_arms() {
     assert!(proof.contains("HaleIR.Routine 0"));
     assert!(proof.contains("HaleIR.Routine 2"));
     assert!(proof.contains("(.branch "));
-    if lake().is_some() {
+    assert_eq!(proof.matches("theorem calls_").count(), 6);
+    assert!(proof.contains("import Lower\n"));
+    assert!(proof.contains("HaleIR.CallsChecked lower full"));
+    if let Some(lake) = lake() {
         let (code, out, err) = run(
             &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
             &dir,
         );
         assert_eq!(code, 0, "{out} {err}");
+        for altered in [
+            "HaleIR.CallsChecked { lower with carried := lower.callSites, callSites := [] } full",
+            "HaleIR.CallsChecked lower { full with edges := [] }",
+        ] {
+            let changed = proof.replace("HaleIR.CallsChecked lower full", altered);
+            fs::write(dir.join("Unbound.lean"), changed).unwrap();
+            let output = std::process::Command::new(&lake)
+                .args(["env", "lean", "../Unbound.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !output.status.success() && log.contains("error") && log.contains("decide"),
+                "{altered}: {log}"
+            );
+        }
+    }
+    // Disabling or skipping the lower derivation leaves the complete
+    // sequenced projection and substitution proof available.
+    for (name, options) in [
+        ("plain", vec![]),
+        (
+            "limited",
+            vec!["--lean-derive", "--lean-derive-budget", "0"],
+        ),
+    ] {
+        let mut args = vec!["verify", "main.hl", "--lean", name];
+        args.extend(options);
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let smaller = fs::read_to_string(dir.join(name).join("Proofs.lean")).unwrap();
+        assert!(!smaller.contains("import Lower\n"));
+        assert!(!smaller.contains("theorem calls_"));
+        assert_eq!(smaller.matches("theorem substitution_").count(), 6);
+        assert_eq!(smaller.matches("theorem replaces_").count(), 2);
     }
     fs::remove_dir_all(dir).unwrap();
 }
