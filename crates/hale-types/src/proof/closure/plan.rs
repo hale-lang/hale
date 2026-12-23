@@ -264,6 +264,15 @@ impl<'a> Index<'a> {
                     continue;
                 }
             }
+            // A dependent application can omit type parameters and unused
+            // data slots from both endpoints. Under the same telescope a
+            // weakening by the identity is well-scoped. Every premise is
+            // still instantiated and checked in leaf.
+            if d.binders == g.binders {
+                for (i, slot) in args.iter_mut().enumerate() {
+                    slot.get_or_insert(Term::Var(i));
+                }
+            }
             let Some(args) = args.into_iter().collect::<Option<Vec<_>>>() else {
                 continue;
             };

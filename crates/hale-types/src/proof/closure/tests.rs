@@ -143,3 +143,25 @@ fn no_partial_round_or_budget_exhaustion_promotes_a_goal() {
     assert!(out.exhausted && out.work == 2);
     assert!(out.facts.values().all(|f| f.round == 0));
 }
+
+#[test]
+fn implicit_arguments_need_a_matching_telescope_and_all_assumptions() {
+    let p = app("Prop", "P", vec![Var(0)]);
+    let eq = Term::eq(call("f", Var(1)), call("g", Var(1)));
+    let donor = row(2, vec![p.clone()], eq.clone());
+    let target = row(2, vec![p.clone()], eq.clone());
+    let mut different = target.clone();
+    different.binders[0] = "Other".into();
+    different.assumptions.clear();
+    let table = Table::from([
+        ("donor".into(), donor),
+        ("weaken".into(), target),
+        ("missing".into(), row(2, vec![], eq)),
+        ("different".into(), different),
+    ]);
+    let check = |id: &str, r: Option<&Rule>| id == "donor" || r.is_some();
+    let out = saturate(&table, Limits::default(), check).unwrap();
+    assert_eq!(out.facts.len(), 2);
+    assert_eq!(out.facts["weaken"].round, 1);
+    replay(&table, &out.facts, check).unwrap();
+}
