@@ -26,8 +26,10 @@ fn imported(name: &str) -> Option<&'static str> {
 }
 
 pub(super) fn encode(
-    c: &Command,
+    mut roles: BTreeMap<String, String>,
+    formats: &[u64],
     layout: &str,
+    window: u64,
     target: TargetSpec,
     bytes: &[u8],
     text: &mut String,
@@ -37,10 +39,9 @@ pub(super) fn encode(
         (TargetArch::X86_64, TargetOs::Linux) => false,
         _ => return Err("unsupported command ABI".into()),
     };
-    let main = window_size(target, bytes, "main", true, 4096)?;
+    let main = window_size(target, bytes, "main", true, window)?;
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mut calls = imports::resolve(imported, &file, bytes)?;
-    let mut roles = symbols(c);
     roles.insert("lotus_bus_load_config".into(), "configure".into());
     for name in [
         "lotus_io_init",
@@ -104,12 +105,6 @@ pub(super) fn encode(
         .into_iter()
         .map(|(a, n)| format!("({a},{n})"))
         .collect::<Vec<_>>();
-    let fmt = match &c.output {
-        Print::Signed(_) => literal_addresses(bytes, b"%lld\n\0")?,
-        Print::Text { input, .. } => {
-            literal_addresses(bytes, format!("{input}\0").as_bytes())?
-        }
-    };
     let mut constants = Vec::new();
     if arm {
         // The initial runtime header is loaded as one vector.
@@ -153,7 +148,7 @@ pub(super) fn encode(
         lean_list(&services),
         lean_list(&guards),
         json!(globals),
-        json!(fmt),
+        json!(formats),
         json!(constants),
         wait,
         domain,
@@ -173,6 +168,15 @@ pub(super) fn encode(
     ))
 }
 
+/// Mapped readable and never writable.
+pub(super) fn immutable(segment: &object::Segment<'_, '_>) -> bool {
+    match segment.flags() {
+        object::SegmentFlags::Elf { p_flags } => p_flags & 6 == 4,
+        object::SegmentFlags::MachO { initprot, .. } => initprot & 3 == 1,
+        _ => false,
+    }
+}
+
 /// Every address of `literal` in an immutable mapped segment. The command
 /// replay accepts a format or input pointer only at one of these.
 pub(in super::super) fn literal_addresses(
@@ -182,12 +186,7 @@ pub(in super::super) fn literal_addresses(
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mut addresses = vec![];
     for segment in file.segments() {
-        let immutable = match segment.flags() {
-            object::SegmentFlags::Elf { p_flags } => p_flags & 6 == 4,
-            object::SegmentFlags::MachO { initprot, .. } => initprot & 3 == 1,
-            _ => false,
-        };
-        if !immutable {
+        if !immutable(&segment) {
             continue;
         }
         let data = segment.data().map_err(|e| e.to_string())?;
