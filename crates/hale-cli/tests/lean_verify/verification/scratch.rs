@@ -244,3 +244,85 @@ fn a_group_of_several_members_is_bound_member_by_member() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A `refines` group can hold a method beside a free function. The
+/// model proves each member its own way, and there is no linked
+/// binding for the method, so the claim keeps its model theorem whole.
+/// That is no reason to refuse the rest of the package: an unrelated
+/// claim over a free function is still bound.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_refines_group_with_a_method_is_left_to_the_model_and_the_rest_is_bound() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("methods.hl", "refinement-mixed");
+    let path = dir.join("main.hl");
+    let methods = fs::read_to_string(&path).unwrap();
+    // The fixture's method and its reference, a free function that
+    // agrees with both, and one independent claim over a free function.
+    let group = "group handlers = { Ledger::apply };\n";
+    let claims = "claims {\n";
+    assert!(methods.contains(group) && methods.contains(claims));
+    let mixed = methods
+        .replace(
+            group,
+            &format!(
+                "{group}fn prior(a: Int, b: Int, n: Int) -> Int {{ return a; }}\n\
+                 group mixed = {{ Ledger::apply, prior }};\n\
+                 fn quote(x: Int) -> Int {{ return x + x; }}\n\
+                 group quotes = {{ quote }};\n"
+            ),
+        )
+        .replace(
+            claims,
+            &format!(
+                "{claims}    together: require refines(all mixed, previous);\n    \
+                 doubled: require ensures(all quotes, result == x * 2);\n"
+            ),
+        );
+    fs::write(&path, mixed).unwrap();
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !cfg!(target_arch = "aarch64") {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let ordinal = |name: &str| {
+        m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("no theorem `{name}`: {m}"))["ordinal"]
+            .as_u64()
+            .unwrap()
+    };
+    let (together, doubled) = (ordinal("together"), ordinal("doubled"));
+    let a = &m["artifact"];
+    let open: Vec<u64> = a["coverage"]["model_only_ordinals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o.as_u64().unwrap())
+        .collect();
+    assert!(open.contains(&together), "{a}");
+    assert!(!open.contains(&doubled), "{a}");
+    let bindings = a["bindings"].as_array().unwrap();
+    // No member of the mixed group is bound, the free one included.
+    assert!(bindings.iter().all(|b| b["ordinal"] != together), "{a}");
+    assert!(bindings.iter().all(|b| b["symbol"] != "prior"), "{a}");
+    assert!(
+        bindings
+            .iter()
+            .any(|b| b["ordinal"] == doubled && b["symbol"] == "quote"),
+        "{a}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
