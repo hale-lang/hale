@@ -727,10 +727,9 @@ fn signed_record_paths_cover_all_constructors_and_writes() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn child_updates_support_inference_across_an_expanded_seam() {
-    let dir = scratch("child-induction");
-    let source = r#"locus Meter {
+/// A locus that holds another: the parent has a word of its own, a
+/// seam into the child's method and a method that calls it.
+const GAUGE: &str = r#"locus Meter {
     params { peak: Int = 0; }
     fn feed(value: Int) {
         if self.peak < value { self.peak = value; }
@@ -760,6 +759,104 @@ main locus Console {
 }
 fn main() { Console { }; }
 "#;
+
+/// The same parent with no word of its own: its only state is the child's.
+fn childs_words_only() -> String {
+    let only = GAUGE
+        .replace("observed: Int = 0; probe:", "probe:")
+        .replace("        self.observed = self.probe.peak;\n", "")
+        .replace("        ordered: require invariant(all gauges, observed <= probe.peak);\n", "")
+        .replace("        warm: require invariant(all gauges, observed >= 0);\n", "")
+        .replace("        std::test::assert(self.gauge.observed == 8, \"monotone\");\n", "");
+    assert!(!only.contains("observed"));
+    only
+}
+
+/// And with no method of its own either: the child's is called directly.
+fn childs_alone() -> String {
+    let alone = childs_words_only()
+        .replace("    seam forward(value: Int) { value -> self.probe.feed; }\n", "")
+        .replace("    fn record(value: Int) {\n        self.forward(value);\n    }\n", "")
+        .replace("self.gauge.record(", "self.gauge.probe.feed(");
+    assert!(!alone.contains("forward") && !alone.contains("record("));
+    alone
+}
+
+/// On a target whose linked check reads no child's method, a parent
+/// with no method of its own has nothing to bind: its claim keeps the
+/// model theorem and the rest of the package is bound. Counting a
+/// child's methods as the parent's transitions, which the native check
+/// does, must not turn that into a refused package.
+#[test]
+fn a_parent_with_only_a_childs_methods_keeps_its_model_theorem_on_wasm() {
+    if std::process::Command::new("wasm-ld")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("wasm-ld unavailable, skipping the real link");
+        return;
+    }
+    let dir = scratch("child-alone-wasm");
+    // The parent with nothing of its own, and one unrelated claim over
+    // a free function.
+    let source = childs_alone()
+        .replace(
+            "group gauges = { Gauge };",
+            "fn quote(x: Int) -> Int { return x + x; }\ngroup quotes = { quote };\ngroup gauges = { Gauge };",
+        )
+        .replace(
+            "        growing:",
+            "        doubled: require ensures(all quotes, result == x * 2);\n        growing:",
+        );
+    assert!(source.contains("doubled:") && source.contains("fn quote("));
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "a.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "a.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let ordinal = |name: &str| {
+        m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("no theorem `{name}`: {m}"))["ordinal"]
+            .clone()
+    };
+    let a = &m["artifact"];
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([ordinal("growing")]),
+        "{a}"
+    );
+    let bindings = a["bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 1, "{a}");
+    assert_eq!(bindings[0]["ordinal"], ordinal("doubled"), "{a}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn child_updates_support_inference_across_an_expanded_seam() {
+    let dir = scratch("child-induction");
+    let source = GAUGE;
     let verify = |src: &str, expected| {
         fs::write(dir.join("main.hl"), src).unwrap();
         let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
@@ -801,13 +898,11 @@ fn main() { Console { }; }
     // pointer to it. The parent's methods are followed with the child's
     // inlined in them, and the child's own method is a case of the
     // parent's claims too, in the parent's words.
-    let child_only = source
-        .replace("observed: Int = 0; probe:", "probe:")
-        .replace("        self.observed = self.probe.peak;\n", "")
-        .replace("        ordered: require invariant(all gauges, observed <= probe.peak);\n", "")
-        .replace("        warm: require invariant(all gauges, observed >= 0);\n", "")
-        .replace("        std::test::assert(self.gauge.observed == 8, \"monotone\");\n", "");
-    assert!(!child_only.contains("observed"));
+    let child_only = childs_words_only();
+    // A parent with no method of its own still has the child's: the
+    // claim has a transition to check, and the linked check must read
+    // it instead of finding the parent has nothing to bind.
+    let alone = childs_alone();
     if !READS_SCRATCH || lake().is_none() {
         let _ = fs::remove_dir_all(&dir);
         return;
@@ -838,9 +933,11 @@ fn main() { Console { }; }
             &dir,
         )
     };
-    for (src, theorems, cells) in [
-        (source.to_owned(), 3, serde_json::json!([[16], [8, 8]])),
-        (child_only, 1, serde_json::json!([[8, 8]])),
+    let path = dir.join("app");
+    for (src, theorems, cells, own) in [
+        (source.to_owned(), 3, serde_json::json!([[16], [8, 8]]), 2),
+        (child_only, 1, serde_json::json!([[8, 8]]), 2),
+        (alone, 1, serde_json::json!([[8, 8]]), 0),
     ] {
         linked(&src);
         let (code, out, err) = check();
@@ -850,14 +947,19 @@ fn main() { Console { }; }
         assert_eq!(a["bindings"].as_array().unwrap().len(), theorems);
         let entries = a["entries"].as_array().unwrap();
         let symbols: Vec<_> = entries.iter().map(|e| e["symbol"].as_str().unwrap()).collect();
-        assert_eq!(symbols, ["Gauge.forward", "Gauge.record", "Meter.feed"], "{a}");
+        let expected: &[&str] = if own == 0 {
+            &["Meter.feed"]
+        } else {
+            &["Gauge.forward", "Gauge.record", "Meter.feed"]
+        };
+        assert_eq!(symbols, expected, "{a}");
         for e in entries {
             assert_eq!(e["cells"], cells, "{e}");
         }
         // The parent's own methods owe `Realizes`. The child's owes the
         // parent's state the lifted update, and says whose child it is.
-        assert!(entries[0]["under"].is_null() && entries[1]["under"].is_null());
-        let feed = &entries[2];
+        assert!(entries[..own].iter().all(|e| e["under"].is_null()));
+        let feed = &entries[own];
         assert_eq!(feed["under"]["child"], "Meter");
         assert_eq!(feed["under"]["field"], 8);
         assert_eq!(feed["under"]["cells"], serde_json::json!([[8]]));
@@ -870,36 +972,29 @@ fn main() { Console { }; }
             artifact.contains("    HaleTrace.RealizesUnder .eight 8 scope_l1 "),
             "{artifact}"
         );
-        assert_eq!(artifact.matches("    HaleTrace.Realizes .eight ").count(), 2);
+        assert_eq!(artifact.matches("    HaleTrace.Realizes .eight ").count(), own);
+        if theorems != 1 {
+            continue;
+        }
+        // An edit of the child's linked method is refused: keep the
+        // smaller value in place of the larger.
+        let at = feed["offset"].as_u64().unwrap() as usize;
+        let mut bytes = fs::read(&path).unwrap();
+        if arm {
+            assert_eq!(&bytes[at + 8..at + 12], &0x5400004au32.to_le_bytes());
+            bytes[at + 8] = 0x4b;
+        } else {
+            // cmp [rdi+8],rsi ; jge
+            let jge = (at..at + 16)
+                .find(|i| bytes[*i] == 0x7d)
+                .expect("the comparison's branch");
+            bytes[jge] = 0x7c;
+        }
+        fs::write(&path, &bytes).unwrap();
+        let (code, out, err) = check();
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     }
-    // An edit of the child's linked method is refused: keep the smaller
-    // value in place of the larger.
-    let path = dir.join("app");
-    let original = fs::read(&path).unwrap();
-    let a = manifest(&dir)["artifact"].clone();
-    let feed = a["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["symbol"] == "Meter.feed")
-        .unwrap()
-        .clone();
-    let at = feed["offset"].as_u64().unwrap() as usize;
-    let mut bytes = original;
-    if arm {
-        assert_eq!(&bytes[at + 8..at + 12], &0x5400004au32.to_le_bytes());
-        bytes[at + 8] = 0x4b;
-    } else {
-        // cmp [rdi+8],rsi ; jge
-        let jge = (at..at + 16)
-            .find(|i| bytes[*i] == 0x7d)
-            .expect("the comparison's branch");
-        bytes[jge] = 0x7c;
-    }
-    fs::write(&path, &bytes).unwrap();
-    let (code, out, err) = check();
-    assert_ne!(code, 0, "{out} {err}");
-    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     let _ = fs::remove_dir_all(&dir);
 }
 

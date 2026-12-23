@@ -28,6 +28,15 @@ pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
 }
 
+/// Whether the target has a reader for methods that keep state behind
+/// a pointer: `emit` refuses every other.
+pub(super) fn followed(target: TargetSpec) -> bool {
+    matches!(
+        (target.arch, target.os),
+        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+    )
+}
+
 /// Where a signed field is: a word of the receiver itself, or a word
 /// of a record behind one of the receiver's pointers.
 #[derive(Clone, Copy, Debug, PartialEq)]
