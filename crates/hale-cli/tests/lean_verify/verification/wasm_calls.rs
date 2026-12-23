@@ -104,7 +104,9 @@ fn wasm_scratch_handle_follows_locals_and_the_actual_release_operand() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|e| e["symbol"] == "triple" && e["regions"]["theorem"].is_string()));
+        .any(|e| e["symbol"] == "triple"
+            && e["regions"]["theorem"].is_string()
+            && e["regions"]["execution"].is_string()));
 
     // The parent has the same type as the child. All arithmetic is unchanged.
     bytes[start + 10] = 0;
