@@ -62,13 +62,39 @@ fn holes(v: &mut Value, needle: &Value, hole: usize) {
     }
 }
 
+// An already shared application need not move on just one side of
+// the goal. Compare the whole application, including every argument.
+// Only look under the application contexts that holes can rewrite.
+fn shared(expected: &Value, needle: &Value, fuel: &mut usize) -> Checked<bool> {
+    spend(fuel, 1)?;
+    let Apply(i, xs) = expected else { return Ok(false) };
+    if matches!(needle, Apply(j, _) if i == j) {
+        spend(fuel, size(needle))?;
+        if expected == needle {
+            return Ok(true);
+        }
+    }
+    for arg in xs {
+        if shared(arg, needle, fuel)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn site<'a>(
     pattern: &Value,
     v: &'a Value,
     arity: usize,
+    protected: Option<&Value>,
     fuel: &mut usize,
 ) -> Checked<Option<(&'a Value, Vec<Value>)>> {
     spend(fuel, arity + 1)?;
+    if let Some(goal) = protected {
+        if shared(goal, v, fuel)? {
+            return Ok(None);
+        }
+    }
     let mut bindings = vec![None; arity];
     if matches(pattern, v, &mut bindings) {
         if let Some(xs) = bindings.into_iter().collect::<Option<Vec<_>>>() {
@@ -82,7 +108,7 @@ fn site<'a>(
     }
     if let Apply(_, xs) = v {
         for x in xs {
-            if let Some(found) = site(pattern, x, arity, fuel)? {
+            if let Some(found) = site(pattern, x, arity, protected, fuel)? {
                 return Ok(Some(found));
             }
         }
@@ -96,6 +122,30 @@ pub(in crate::proof::structural) fn search(
     spec: usize,
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    attempt(ir, target, spec, order, hints, false)
+}
+
+// Only the opt-in worklist retries a failed seed. The regular search
+// always runs first, so an existing derivation remains unchanged.
+pub(in crate::proof::structural) fn seed(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    search(ir, target, spec, order, hints)
+        .or_else(|| attempt(ir, target, spec, order, hints, true))
+}
+
+fn attempt(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+    preserve: bool,
 ) -> Option<Derivation> {
     let mut fuel = 131072;
     let mut rules = vec![];
@@ -144,7 +194,8 @@ pub(in crate::proof::structural) fn search(
         for rule in &rules {
             spend(&mut fuel, size(&current)).ok()?;
             let inputs = ir.functions[rule.entry].inputs.len();
-            let Some((matched, args)) = site(&rule.pattern, &current, inputs, &mut fuel).ok()?
+            let Some((matched, args)) =
+                site(&rule.pattern, &current, inputs, preserve.then_some(&expected), &mut fuel).ok()?
             else {
                 continue;
             };

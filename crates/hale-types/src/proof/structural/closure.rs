@@ -117,7 +117,7 @@ impl Selection<'_> {
         reduce::discover(self.ir, row.entry, row.reference, order)
             .ok()
             .or_else(|| {
-                reduce::rewrite::search(self.ir, row.entry, row.reference, order, &self.candidates)
+                reduce::rewrite::seed(self.ir, row.entry, row.reference, order, &self.candidates)
             })
     }
 

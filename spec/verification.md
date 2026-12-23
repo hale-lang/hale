@@ -2415,6 +2415,28 @@ success on an eight-bit range alone supplies no evidence that an arbitrary
 input was a byte. The same rules compare unrelated list filters with a
 shared day-of-week guard in `tests/lean/verification/tickets.hl`.
 
+For `tests/lean/verification/decoder.hl`, the scalar and streaming
+readers have separate claims against `frameSpec`. The reference uses
+the field-by-field header decisions, matches the envelope directly and
+limits the resulting sequence of bytes and terminal status. A bad
+capacity in one reader leaves the proof for the other reader intact.
+A different reference terminal can invalidate both comparisons while
+leaving the comparison between the two implementations intact.
+All three comparisons quantify over malformed inputs as well. They
+share the block parser, history lookup, trailer split and checksum
+primitives. The reference specifies this codec profile. An error common
+to all uses of a primitive needs an independent check on that primitive.
+
+For opt-in structural saturation, a failed seed can retry the existing
+rewrite search while keeping applications that occur identically in
+the required result. Identity requires the same resolved function and
+every argument. A call with different operands remains eligible for
+rewriting. The second attempt uses the same eight-step, sixteen-trial
+and 131072-node limits, including the checks for shared applications.
+The proof still replays each substitution and the underlying inductions.
+A common application contributes no independent fact. The ordinary
+verification path skips this retry.
+
 The recursive comparison may use congruence for the same resolved
 callee on pointwise equal arguments. In particular, the accumulator
 passed through a recursive call can use an equivalent bit expression.

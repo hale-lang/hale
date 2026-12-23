@@ -1,0 +1,68 @@
+import "./deflate" as wire {
+    Octets,
+    put,
+    status,
+    prefix,
+    fields,
+    allBytes,
+    baseline,
+    inflate,
+    Output,
+    Envelope,
+    Field,
+    ResultCode,
+    Item,
+    limit,
+    inspect,
+    expand,
+    framedBlock,
+    checkedPrefix,
+    restricted,
+    clippedDelivery,
+    delivery,
+    windowed,
+    windowSpec
+};
+
+// The observable outcome of a decoded envelope. Match all terminal
+// cases directly before evaluating any part of the block payload.
+fn payloadSpec(p: Envelope) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w, window) -> inspect(
+            expand(framedBlock(body), Octets { node: Item::End }, window), w, 1, 0
+        ),
+    };
+}
+fn frameSpec(xs: Octets, n: Int) -> Output {
+    return limit(payloadSpec(fields(xs, 0, 0)), n);
+}
+
+group scalarFrames = { baseline };
+group parsers = { prefix };
+group scalar = { allBytes };
+group clipped = { checkedPrefix };
+group boundedDelivery = { clippedDelivery };
+group expansions = { windowed };
+group streams = { inflate };
+
+claims {
+    scalarFrame: require refines(all scalarFrames, frameSpec);
+    streamedFrame: require refines(all streams, frameSpec);
+    header: require refines(all parsers, fields);
+    outcomes: require refines(all scalar, payloadSpec);
+    checked: require refines(all clipped, restricted);
+    failures: require refines(all boundedDelivery, delivery);
+    expansion: require refines(all expansions, windowSpec);
+    streamed: require refines(all streams, baseline);
+}
+
+fn main() {
+    let tail = Octets { };
+    std::test::assert(status(frameSpec(put(120, put(1, tail)), 2)) == 1, "short trailer");
+    std::test::assert(status(inflate(put(136, tail), 2)) == 2, "invalid window");
+    std::test::assert(status(baseline(put(120, put(32, tail)), 2)) == 7, "preset");
+}

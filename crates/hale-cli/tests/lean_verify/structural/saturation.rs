@@ -12,6 +12,131 @@ fn manifest(dir: &std::path::Path) -> Value {
 }
 
 #[test]
+fn keep_identical_calls_while_rewriting_two_other_arguments() {
+    let dir = scratch("keep-prefix");
+    let packets = example();
+    let (defs, _) = packets.split_once("fn afterSmall").unwrap();
+    let (_, tail) = packets.split_once("fn digits").unwrap();
+    let (digits, _) = tail.split_once("fn main()").unwrap();
+    let test = r#"fn logged(prefix: Feed, x: Feed, y: Feed) -> Feed {
+    return join(small(prefix), join(small(x), small(y)));
+}
+fn expected(prefix: Feed, x: Feed, y: Feed) -> Feed {
+    return join(small(prefix), join(readings(x), readings(y)));
+}
+group copies = { logged };
+group compact = { small };
+claims {
+    unpack: require refines(all compact, readings);
+    messages: require refines(all copies, expected);
+}
+fn main() {
+    let end = Feed { };
+    let stream = logged(add(1, end), add(2, end), add(3, end));
+    std::test::assert(digits(stream) == 30201, "readings after prefix");
+}
+"#;
+    let source = format!("{defs}\nfn digits{digits}\n{test}");
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (status, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(status, 1, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0]));
+    check(&dir, &source);
+    assert_eq!(manifest(&dir)["term_proofs"], json!([0, 1]));
+    for changed in [
+        source.replace("readings(x), readings(y)", "readings(y), readings(x)"),
+        source.replace("small(prefix), join(readings", "small(x), join(readings"),
+    ] {
+        assert_ne!(changed, source);
+        fs::write(dir.join("main.hl"), changed).unwrap();
+        let (status, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(status, 1, "{out} {err}");
+        assert_eq!(manifest(&dir)["term_proofs"], json!([0]));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn keep_decoder_proofs_independent_of_the_other_implementation_and_specification() {
+    let dir = scratch("frame-spec");
+    let base = repo().join("tests/lean/verification");
+    let source = fs::read_to_string(base.join("decoder.hl")).unwrap();
+    let lib = base.join("deflate");
+    let local = dir.join("deflate");
+    fs::create_dir_all(&local).unwrap();
+    for part in ["shared.hl", "streams.hl", "dynamic.hl", "fixed.hl"] {
+        fs::copy(lib.join(part), local.join(part)).unwrap();
+    }
+    let envelope = fs::read_to_string(lib.join("envelope.hl")).unwrap();
+    let project = |src: &str, library: &str, expected: Value| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        fs::write(local.join("envelope.hl"), library).unwrap();
+        let (status, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        let ok = expected.as_array().unwrap().len() == 8;
+        assert_eq!(status, if ok { 0 } else { 1 }, "{out} {err}");
+        let report = manifest(&dir);
+        assert_eq!(report["term_proofs"], expected);
+        report
+    };
+    let all = json!([0, 1, 2, 3, 4, 5, 6, 7]);
+    project(&source, &envelope, all.clone());
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    for ordinal in [0, 1] {
+        assert!(proof.contains(&format!("theorem c_{ordinal}_capacity :")));
+        assert!(proof.contains(&format!("theorem c_{ordinal}_projection :")));
+    }
+    let (head, body) = source.split_once("claims {\n").unwrap();
+    let (rows, tail) = body.split_once("}\n").unwrap();
+    let reversed = rows.lines().rev().collect::<Vec<_>>().join("\n");
+    project(
+        &format!("{head}claims {{\n{reversed}\n}}\n{tail}"),
+        &envelope,
+        all,
+    );
+    for (from, to, retained) in [
+        ("(x & 143) == 8", "(x & 127) == 8", json!([3, 4, 5, 6, 7])),
+        (
+            "readBytes(prefix(xs, 0, 0), n)",
+            "readBytes(prefix(xs, 0, 0), n + 1)",
+            json!([0, 2, 3, 4, 5, 6]),
+        ),
+        (
+            "allBytes(prefix(xs, 0, 0)), n",
+            "allBytes(prefix(xs, 0, 0)), n + 1",
+            json!([1, 2, 3, 4, 5, 6]),
+        ),
+    ] {
+        let altered = envelope.replacen(from, to, 1);
+        assert_ne!(envelope, altered);
+        project(&source, &altered, retained);
+    }
+    // A bad definition of the expected terminal cannot invalidate
+    // agreement of the two independent readers with each other.
+    for (from, to) in [
+        ("ResultCode::Dictionary", "ResultCode::Header"),
+        ("window), w, 1, 0", "window), w, 0, 0"),
+    ] {
+        let changed = source.replace(from, to);
+        assert_ne!(changed, source);
+        let report = project(&changed, &envelope, json!([2, 4, 5, 6, 7]));
+        if from == "ResultCode::Dictionary" {
+            assert!(report["not_emitted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["ordinal"] == 3 && r["verdict"] == "violated"));
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn packet_formats_use_transitivity_then_congruence_in_either_order() {
     let dir = scratch("packet-order");
     let source = example();
