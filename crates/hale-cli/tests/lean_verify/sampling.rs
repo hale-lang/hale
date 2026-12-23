@@ -118,6 +118,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(image["theorem"], "c_0_sampling_0_output");
     assert_eq!(image["trace"]["theorem"], "c_0_sampling_0_trace");
     assert_eq!(image["trace"]["status"], "conditional");
+    assert_eq!(image["frames"]["theorem"], "c_0_sampling_0_frames");
+    assert_eq!(image["frames"]["status"], "conditional");
     assert_eq!(image["axes"], serde_json::json!([8, 8]));
     assert_eq!(image["draws"], 4);
     let visible = &image["visibility"];
@@ -133,6 +135,8 @@ fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     assert_eq!(camera["theorem"], "c_0_sampling_0_scene");
     assert_eq!(camera["host"]["theorem"], "c_0_sampling_0_marginal");
     assert_eq!(camera["host"]["status"], "conditional");
+    assert_eq!(camera["recording"]["theorem"], "c_0_sampling_0_recorded");
+    assert_eq!(camera["recording"]["status"], "conditional");
     assert_eq!(camera["slab_half_width"], 5);
     assert_eq!(camera["steps"], serde_json::json!([2, 2]));
     assert_eq!(camera["background"], 16);

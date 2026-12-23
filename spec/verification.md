@@ -2276,6 +2276,31 @@ execution remain open. For substitution, give the trace theorem's
 The result preserves accepted tapes and every outcome for the same
 driver and initial state, including error states.
 
+For repeated invocations, `c_N_sampling_i_frames` checks the signed
+lines of each frame in the ordered trace. The host state carries across
+frame boundaries. A failed request ends the sequence and retains the
+last frame's completed prefix, refusal and post-state. The reader
+rejects histories with a failure or the wrong frame count. It checks
+the header and line count of every frame and parses the requested
+coordinate as a canonical signed decimal. The proof relates exact
+integer addition of these values and rational division by the total
+number of draws per coordinate to the normalized estimate. A valid
+tape supplies that many in-range values to each coordinate.
+
+When camera inference succeeds, `c_N_sampling_i_recorded` proves
+unbiasedness, the exact expected total squared error and convergence
+of the expected total absolute error for these decoded readings. It
+requires a positive frame count, the product law at each coordinate
+and completion for **every** seed in the population. No premise about
+the numeric value observed on a successful run is needed. One
+witness uses the product tape shared across all coordinates with an
+always-accepting driver. This witness does not discharge the random
+generator law or the host contract for a concrete runtime. A host
+using rounded values still owes the corresponding error bound.
+Two implementations with the same checked camera, header and draws
+per coordinate preserve entire histories under this driver interface,
+including failures. Their declared claims alone are insufficient.
+
 For small finite spaces, discovery also proposes a reduced rational
 value for the sum of coordinate variances. With D possible draws and
 signed signal values x, each coordinate contributes

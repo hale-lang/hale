@@ -9,6 +9,8 @@ fn a_refused_request_cannot_commit_an_event_or_hide_the_error_state() {
     let out = &m["sampling"][0]["output"];
     assert_eq!(out["trace"]["theorem"], "c_1_sampling_1_trace");
     assert_eq!(out["trace"]["status"], "conditional");
+    assert_eq!(out["frames"]["theorem"], "c_1_sampling_1_frames");
+    assert_eq!(out["frames"]["status"], "conditional");
     assert_eq!(out["visibility"]["scene"]["status"], "open");
     replay(&dir);
     if let Some(lake) = lake() {
@@ -49,6 +51,18 @@ fn a_refused_request_cannot_commit_an_event_or_hide_the_error_state() {
                 "⟨[], q, some (x.request, e)⟩",
                 "⟨[], s, some (x.request, e)⟩",
             ),
+        ] {
+            assert_eq!(clean.matches(from).count(), 1);
+            check(&clean.replace(from, to), false);
+        }
+        let rules = include_str!("../../../../../lean/Verification/ObservedFrames.lean")
+            .replace("HaleIR.Sampling.Recording", "HaleIR.Sampling.Readback");
+        let clean = format!("import Proofs\n{rules}");
+        check(&clean, true);
+        for (from, to) in [
+            ("f * draws", "f + draws"),
+            ("here + later", "here - later"),
+            ("r.failure.isNone", "true"),
         ] {
             assert_eq!(clean.matches(from).count(), 1);
             check(&clean.replace(from, to), false);

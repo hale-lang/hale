@@ -28,3 +28,33 @@ def batch : List Event := List.replicate 5 (.draw 7 1)
 #guard decide (observe 19 ones =
   ⟨title ++ batch ++ [.line "-15"] ++ batch ++ [.line "25"] ++ batch ++ [.line "25"],
     19, none⟩)
+
+open HaleIR.Sampling.Recording
+#guard parse "-15" == some (-15)
+#guard parse "0" == some 0
+#guard parse "-9223372036854775808" == some (-9223372036854775808)
+#guard parse "07" == none
+#guard parse "-0" == none
+#guard parse "+5" == none
+#guard parse "5a" == none
+
+-- A second invocation starts in the state left by the first. The
+-- first coordinate changes from -15 to 25, for mean (25 - 15)/10.
+def both : Tape := fun _ => ones ++ List.replicate 5 0
+def framesUntil (n : Nat) := record sweep_1_1 (stopAt n) 0 2 both
+def reading := decode ["Levels"] sweep_1_1.rows 5 2 (σ := Nat) (ε := String)
+
+#guard reading (framesUntil 38) [0] == some 1
+#guard reading (framesUntil 38) [1] == some 5
+#guard reading (framesUntil 38) [3] == none
+#guard reading ((framesUntil 38).take 1) [0] == none
+#guard decode ["Wrong"] sweep_1_1.rows 5 2 (framesUntil 38) [0] == none
+#guard (framesUntil 6).length == 1
+#guard decide ((framesUntil 19).drop 1 = [⟨[], 1019, some (.line "Levels","device")⟩])
+#guard reading (framesUntil 19) [0] == none
+-- A refusal on the last line also invalidates earlier coordinates.
+#guard reading (framesUntil 37) [0] == none
+#guard decode ["Levels"] sweep_1_1.rows 5 0 ([] : List (Outcome Nat String)) [0] == none
+#guard decode [] [[0]] 1 2
+  ([⟨[.line "9223372036854775807"],0,none⟩, ⟨[.line "3"],0,none⟩] :
+    List (Outcome Nat String)) [0] == some 4611686018427387905

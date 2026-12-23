@@ -279,6 +279,12 @@ that commit atomically and a host that stops on the first error.
 A refusal can change host state. Partial byte writes and the concrete
 error behavior of the runtime require separate evidence.
 
+The proof in `c_0_sampling_0_frames` reads the signed totals directly
+from the lines in the trace. Each new frame starts with the host state
+left by the preceding one. If any frame stops early, no pixel gets a
+reading, even a pixel written before the error. A complete history
+yields the exact rational average of the signed totals divided by four.
+
 For repeated images hold the scene fixed. Suppose each pixel receives
 independent uniform draws across all frames. Combine the printed totals
 in a wider type and normalize by four times the frame count. The
@@ -293,6 +299,9 @@ error expectations in `c_0_sampling_0_error`. The variances add up
 to 67,296. With four draws per pixel, one frame has expected total
 squared error 16,824 in squared intensity units. Averaging F frames
 under the same draw assumptions divides this value by F.
+For the decoded lines, `c_0_sampling_0_recorded` proves the same
+error formula and convergence in expectation. Every seed must produce
+all F frames. Discarding failed runs can bias the result.
 
 The compiler checks the projected geometry in `c_0_sampling_0_visibility`.
 All the coordinate calculations and squared distances for these rays

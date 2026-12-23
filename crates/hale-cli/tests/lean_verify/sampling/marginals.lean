@@ -20,3 +20,12 @@ def repeated (i : Nat) := [i % 2, i % 2]
 #guard !accepts none 0 99999
 #guard !accepts (some 4) 6 1
 #guard accepts (some 4) 6 2
+
+-- Read two complete invocations of the projected camera. The values
+-- are recovered from the lines observed by an accepting host.
+def observed := Recording.picture sweep_0_0 2 (fun _ _ => List.replicate 8 0)
+  Recording.accept (fun _ => ()) ()
+#guard observed [0,0] == some 16
+#guard observed [4,2] == some 224
+#guard observed [4,5] == some 96
+#guard observed [8,8] == none

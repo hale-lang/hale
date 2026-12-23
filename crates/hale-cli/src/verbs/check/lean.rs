@@ -3887,6 +3887,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             if replay::sampling::sweep::attach(model, &mut law) && !output {
                 pr.push_str(include_str!("../../../../../lean/Verification/Sweep.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/SampledTrace.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/ObservedFrames.lean"));
                 output = true;
             }
             if !visibility && law.row["output"]["visibility"]["status"] == "checked" {
@@ -3897,6 +3898,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             if !scene && law.row["output"]["visibility"]["scene"]["status"] == "checked" {
                 pr.push_str(include_str!("../../../../../lean/Verification/Orthographic.lean"));
                 pr.push_str(include_str!("../../../../../lean/Verification/Marginal.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/ObservedCamera.lean"));
                 scene = true;
             }
             pr.push_str(&law.proof);

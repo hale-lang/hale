@@ -153,6 +153,14 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                         return Err(format!("invalid sampled trace for claim {id}"));
                     }
                 }
+                if let Some(frames) = output.get("frames") {
+                    let t = theorem(frames, "theorem")?;
+                    if t != format!("{name}_frames") || frames["status"] != "conditional"
+                        || output.get("trace").is_none() || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled frames for claim {id}"));
+                    }
+                }
                 if let Some(v) = output.get("visibility") {
                     match v["status"].as_str() {
                         Some("checked") => {
@@ -197,9 +205,21 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                                                 return Err(format!("invalid marginal law for claim {id}"));
                                             }
                                         }
+                                        if let Some(recording) = scene.get("recording") {
+                                            let t = theorem(recording, "theorem")?;
+                                            if t != format!("{name}_recorded")
+                                                || !roots.insert(t)
+                                                || recording["status"] != "conditional"
+                                                || scene.get("host").is_none()
+                                                || output.get("frames").is_none()
+                                            {
+                                                return Err(format!("invalid recorded image for claim {id}"));
+                                            }
+                                        }
                                     }
                                     Some("open") if scene.get("theorem").is_none()
-                                        && scene.get("host").is_none() => {}
+                                        && scene.get("host").is_none()
+                                        && scene.get("recording").is_none() => {}
                                     _ => return Err(format!("invalid camera status for claim {id}")),
                                 }
                             }
@@ -552,6 +572,17 @@ mod tests {
         m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_0_trace");
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_1_trace");
+        m["sampling"][0]["output"]["frames"] =
+            json!({"theorem":"c_3_sampling_1_frames","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_frames"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_3_sampling_0_frames")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["frames"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
         m["sampling"][0]["output"]["visibility"] = json!({"status":"checked","theorem":"c_3_sampling_1_visibility","first":1,"later":0,"missed":0,"overlap":0,"boundary":0});
         assert!(inventory(&m)
             .unwrap()
@@ -569,6 +600,21 @@ mod tests {
         m["sampling"][0]["output"]["visibility"]["scene"]["host"] =
             json!({"theorem":"c_3_sampling_1_marginal","status":"conditional"});
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_marginal"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["recording"] =
+            json!({"theorem":"c_3_sampling_1_recorded","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_recorded"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_2_sampling_1_recorded")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["visibility"]["scene"]["recording"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("frames");
+        assert!(inventory(&missing).is_err());
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"]["visibility"]["scene"]
+            .as_object_mut().unwrap().remove("host");
+        assert!(inventory(&missing).is_err());
         m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("unconditional");
         assert!(inventory(&m).is_err());
         m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("conditional");

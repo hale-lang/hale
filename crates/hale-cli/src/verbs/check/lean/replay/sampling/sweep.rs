@@ -56,6 +56,9 @@ theorem {name}_output : HaleIR.Sampling.Rendered {command} {reference} :=
 
 theorem {name}_trace : HaleIR.Sampling.Host.Certified {command} {reference} :=
   HaleIR.Sampling.Host.certified {name}_output
+
+theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
+  HaleIR.Sampling.Recording.certified {name}_output {name}_trace
 "
     ));
     law.row["output"] = serde_json::json!({
@@ -75,6 +78,12 @@ theorem {name}_trace : HaleIR.Sampling.Host.Certified {command} {reference} :=
                 "atomic_line_writes","stop_on_first_error"],
             "observations":["bounded_draws_and_answers","completed_lines",
                 "failed_request","error","post_state"]
+        },
+        "frames":{
+            "theorem":format!("{name}_frames"), "status":"conditional",
+            "requires":["valid_multi_frame_tape","ordered_host_trace","positive_frame_count"],
+            "observations":["canonical_signed_lines","exact_widened_sum","normalized_rational",
+                "refused_or_incomplete_none","state_between_frames"]
         }
     });
     match variance::evaluate(d, law.spec) {
@@ -145,8 +154,19 @@ theorem {name}_scene : HaleIR.Sampling.Visibility.Orthographic.Certified {id} {c
 
 theorem {name}_marginal : HaleIR.Sampling.Marginal.Transfer {id} {command} {reference} :=
   HaleIR.Sampling.Marginal.certified {name}_scene {name}_output
+
+theorem {name}_recorded : HaleIR.Sampling.Recording.Image {id} {command} {reference} :=
+  HaleIR.Sampling.Recording.image {name}_frames {name}_scene {name}_marginal
 "));
-                    camera.report(&name)
+                    let mut scene = camera.report(&name);
+                    scene["recording"] = serde_json::json!({
+                        "theorem":format!("{name}_recorded"), "status":"conditional",
+                        "requires":["ordered_host_trace","positive_frame_count",
+                            "per_coordinate_product_law","all_seeds_complete"],
+                        "observations":["unbiased_decoded_values","exact_expected_squared_error",
+                            "vanishing_expected_absolute_error","equivalent_recordings"]
+                    });
+                    scene
                 }
                 Err(reason) => serde_json::json!({"status":"open","reason":reason}),
             };
