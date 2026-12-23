@@ -1,0 +1,78 @@
+type RequestId = distinct Int;
+type Lane = distinct Int;
+
+// A warehouse uses the serial for correlation. The routing lane is
+// intentionally independent. The private map also keeps the full order.
+type Order { alternate: RequestId; lane: Lane; serial: RequestId; }
+type Stamp { serial: RequestId; destination: Lane; }
+
+topic Orders {
+    payload: Order;
+    keyed_by serial;
+    on_unmatched: fallback;
+}
+
+topic Stamps {
+    payload: Stamp;
+    keyed_by serial;
+    on_unmatched: fallback;
+}
+
+@form(hashmap)
+locus OrdersBySerial {
+    capacity { pool rows of Order indexed_by serial; }
+}
+
+locus Warehouse {
+    params { fulfilled: OrdersBySerial = OrdersBySerial { }; }
+
+    bus {
+        subscribe Orders as process where key == _;
+        publish Stamps;
+    }
+
+    // One record per distinct serial for this live session.
+    @unbounded
+    fn process(item: Order) {
+        let ticket = item.serial;
+        if !self.fulfilled.has(ticket) {
+            Stamps <- Stamp { serial: ticket, destination: item.lane };
+            self.fulfilled.set(
+                Order { alternate: item.alternate, lane: item.lane, serial: ticket },
+            );
+        }
+    }
+}
+
+locus Counter {
+    bus { subscribe Stamps as print_stamp where key == _; }
+    fn print_stamp(stamp: Stamp) { println(Int(stamp.serial)); }
+}
+
+main locus Floor {
+    params {
+        counter: Counter = Counter { };
+        warehouse: Warehouse = Warehouse { };
+    }
+    bus { publish Orders; }
+
+    run() {
+        let raw = std::str::parse_int(std::env::arg(1)) or raise;
+        let next = std::str::parse_int(std::env::arg(2)) or raise;
+        let serial = RequestId(raw);
+        let second = RequestId(next);
+        let backup = RequestId(77);
+        Orders <- Order { alternate: backup, lane: Lane(2), serial: serial };
+        Orders <- Order { alternate: backup, lane: Lane(3), serial: second };
+        Orders <- Order { alternate: backup, lane: Lane(9), serial: serial };
+        Orders <- Order { alternate: backup, lane: Lane(3), serial: second };
+    }
+
+    claims {
+        stamped: require exactly_once(topic Orders, topic Stamps, serial, session);
+        accepted: require no_silent_loss(topic Orders);
+        recorded: require no_silent_loss(topic Stamps);
+    }
+}
+
+fn main() { Floor { }; }

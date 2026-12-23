@@ -118,10 +118,9 @@ impl Cell {
     }
 }
 
-/// The word a parameter has in a locus, after its header word, which
-/// is a pointer. A parameter with no size of its own is a pointer
-/// where `pointer` says so, and anything else unsized ends what can be
-/// laid out.
+/// The word a parameter has in a locus, after its header word. A
+/// parameter with no size of its own is a pointer where `pointer`
+/// says so, and anything else unsized ends what can be laid out.
 pub(super) fn slot(
     model: &ApplicationModel,
     locus: &str,

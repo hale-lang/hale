@@ -1,0 +1,24 @@
+unit spoke;
+unit turn = 12 spoke;
+type Position = quantity Int in spoke;
+type Revolutions = Position in turn;
+
+fn shifted(x: Position, delta: Position) -> Position {
+    return x + delta - delta;
+}
+
+fn turns(x: Position) -> Revolutions { return x.in(turn) or half_even; }
+fn revolutionCount(x: Position) -> Revolutions { return Revolutions(x) or half_even; }
+
+group moves = { shifted };
+group readers = { turns };
+claims {
+    reversible: require ensures(all moves, result == x);
+    same_scale: require refines(all readers, revolutionCount);
+}
+
+fn main() {
+    println(shifted(9spoke, 20spoke));
+    println(turns(18spoke));
+    println(revolutionCount(-6spoke));
+}

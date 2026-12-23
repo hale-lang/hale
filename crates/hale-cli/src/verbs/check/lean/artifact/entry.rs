@@ -700,8 +700,8 @@ pub(super) fn emit(
                 let decoder = if b.export { "exported" } else { "internal" };
                 format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
             };
-            // The fallback proves a word. Only the fixed path can also
-            // establish a trace, and neither path replaces a region proof.
+            // Structured branches can prove a returned value, but the
+            // trace-based theorems below still require a fixed-path entry.
             let mut value = format!("entry_{f}.map HaleWord.Entry.value");
             if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");

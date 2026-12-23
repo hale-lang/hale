@@ -15,7 +15,15 @@ pub(super) fn contract<'a>(
     b: &'a Body,
     spec: &Formula,
 ) -> Result<Evidence<'a>, Refusal> {
-    let term = value(name, b)?;
+    projected(name, b, value(name, b)?, spec)
+}
+
+pub(super) fn projected<'a>(
+    name: &str,
+    b: &Body,
+    term: &Term,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
     if b.inputs
         .iter()
         .any(|x| x == "result" || spec.binders.contains(x))
@@ -80,9 +88,28 @@ fn checked<'a>(
         ));
     }
     let mut search = Search::new(true);
-    if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
-        || proves(&goal, true, &mut vec![], inputs, &mut search)
-    {
+    let mut window_limit = None;
+    if let Goal::Compare(Compare::Eq, x, y) = &goal {
+        use super::bits::{self, Outcome};
+        if bits::agrees(x, y) {
+            return Ok(Evidence::Universal { inputs, goal });
+        }
+        match bits::search(x, y) {
+            Outcome::Certified(_) => return Ok(Evidence::Universal { inputs, goal }),
+            Outcome::Witness(i, value) => {
+                let mut xs = vec![0; inputs];
+                xs[i] = value;
+                if !goal.eval(&|i| xs[*i]) {
+                    return Err(Violated(format!(
+                        "`{name}` on {xs:?} falsifies the contract"
+                    )));
+                }
+            }
+            Outcome::Exhausted(limit) => window_limit = Some(limit),
+            Outcome::Unknown => {}
+        }
+    }
+    if proves(&goal, true, &mut vec![], inputs, &mut search) {
         return Ok(Evidence::Universal { inputs, goal });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
@@ -92,6 +119,9 @@ fn checked<'a>(
     }
     if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
         return Ok(Evidence::Position(Box::new(proof)));
+    }
+    if let Some(limit) = window_limit {
+        search.record_limit(limit);
     }
     Err(search.refusal(name, names))
 }
