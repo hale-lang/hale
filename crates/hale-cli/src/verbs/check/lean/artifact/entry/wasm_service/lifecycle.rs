@@ -93,19 +93,29 @@ open HaleWasm.Trace in
 def {theorem}_pairs (k : Nat) :=
   service_{id}_intervals.map (List.filter ({check}))
 
+open HaleWasm.Trace in
+def {theorem}_arrival (k : Nat) :=
+  service_{id}_intervals.bind (Dispatch.capture artifactBytes wasmServiceCalls
+    lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor k))
+
 open WasmService{id} HaleWasm.Trace in
 theorem {theorem} (k : Nat) (xs : List Interval)
     (found : service_{id}_intervals = some xs)
     (supported : xs.any ({check}) = true) :
     (∃ i ∈ xs, {check} i = true) ∧
     Dispatch.Preserves artifactBytes locations serviceTree view Functional.invoke_{id} Functional.method_{id}
-      lifecycleTrace_{hook} {source}_segment {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs :=
-  ⟨List.any_eq_true.mp supported,
-    Dispatch.preserve {source} {law} depends (service_{id}_dispatch xs found).2.1 _⟩
+      lifecycleTrace_{hook} {source}_segment {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs ∧
+    Dispatch.AtEntry artifactBytes wasmServiceCalls locations serviceTree view
+      Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
+      {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs := by
+  obtain ⟨_,dispatch,entry⟩ := service_{id}_dispatch xs found
+  have kept := Dispatch.preserve {source} {law} depends dispatch ({theorem}_cursor k)
+  exact ⟨List.any_eq_true.mp supported,kept,Dispatch.atEntry entry kept⟩
 ").unwrap();
         proofs.push(json!({
             "theorem":theorem, "source":source,
-            "pairs":format!("{theorem}_pairs"),
+            "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
+            "prefix":"for the first selected interval only when it heads the unfiltered list of decoded pairs, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and a live owner local",
             "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
             "sites":[row["first_site"],row["second_site"]],
             "receiver_offset":link,"journal":journal,

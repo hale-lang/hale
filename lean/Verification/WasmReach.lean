@@ -208,6 +208,7 @@ def FromEntry {S : Type} (l : Layout) (bytes : Bytes) (names : List (List Nat ×
     z.agrees s.mem → z.current (runtime bytes) body a b ds →
     Executed l (runtime bytes) body o i {env with reg := z.reg} a b s u v t p q r r' ds →
     arrive bytes names i = some z ∧ s.mem.word (a.reg 1) = x ∧
+    Run l (runtime bytes) body o i {env with reg := z.reg} a b s u v t p q r r' ds ∧
     Projects (runtime bytes) i {env with reg := z.reg} u.mem v.mem ∧
     Observed l (runtime bytes) body view step i o a b s u v t p q r r' ds
 
@@ -241,7 +242,7 @@ theorem connect {S : Type} {l : Layout} {body : Tree} {view : Env → Mem → S}
           change Did.call _ args passed result ∈ i.run {env with reg := pre.reg}
           rw [exec.trace]
           exact List.mem_cons_of_mem _ (List.mem_append_left _ mem)
-        refine ⟨rfl,?_,refined i (by simp) o _ _ _ _ _ _ _ _ _ _ _ _ run⟩
+        refine ⟨rfl,?_,run,refined i (by simp) o _ _ _ _ _ _ _ _ _ _ _ _ run⟩
         rw [run.input hk]
         have eq := init _ _ _ (by simp) h
         change _ &&& BitVec.allOnes 64 = _ at eq
