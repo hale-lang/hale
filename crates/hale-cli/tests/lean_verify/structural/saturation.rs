@@ -14,29 +14,7 @@ fn manifest(dir: &std::path::Path) -> Value {
 #[test]
 fn keep_identical_calls_while_rewriting_two_other_arguments() {
     let dir = scratch("keep-prefix");
-    let packets = example();
-    let (defs, _) = packets.split_once("fn afterSmall").unwrap();
-    let (_, tail) = packets.split_once("fn digits").unwrap();
-    let (digits, _) = tail.split_once("fn main()").unwrap();
-    let test = r#"fn logged(prefix: Feed, x: Feed, y: Feed) -> Feed {
-    return join(small(prefix), join(small(x), small(y)));
-}
-fn expected(prefix: Feed, x: Feed, y: Feed) -> Feed {
-    return join(small(prefix), join(readings(x), readings(y)));
-}
-group copies = { logged };
-group compact = { small };
-claims {
-    unpack: require refines(all compact, readings);
-    messages: require refines(all copies, expected);
-}
-fn main() {
-    let end = Feed { };
-    let stream = logged(add(1, end), add(2, end), add(3, end));
-    std::test::assert(digits(stream) == 30201, "readings after prefix");
-}
-"#;
-    let source = format!("{defs}\nfn digits{digits}\n{test}");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
     fs::write(dir.join("main.hl"), &source).unwrap();
     let (status, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(status, 1, "{out} {err}");
