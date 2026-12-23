@@ -2596,8 +2596,13 @@ Any missing slots appear in `unresolved_slots`. This measures coverage
 of the writes, independent of the aggregate claim and excluding gaps.
 If there are no such proofs the package omits that transfer. Ingestion
 checks that the observations and missing slots partition the listed
-writes. The kernel checks the actual bounds, coverage and memory
-transition. The binding of an external device to its post-call heap
+writes. Before reporting coverage, ingestion imports the built package
+and checks the type of the transfer and any attached trajectory against
+the actual observation list and completeness bit. Kernel reduction
+checks the full ordered list of destination indices and every reported
+slot and signed interval endpoint. Changing both manifest tables cannot
+substitute a different destination. A failed comparison stops ingestion
+before it publishes coverage. The binding of an external device to its post-call heap
 and the source extraction still need separate evidence.
 
 For an uncertified proof claim, the diagnostic records the first

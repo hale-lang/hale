@@ -714,6 +714,62 @@ fn only_explicit_component_differences_receive_external_contracts() {
             .unwrap();
         assert!(!result.status.success(), "false coverage replayed");
     }
+    if lake().is_some() {
+        // Only edit MANIFEST.json. The imports, theorem names, direct
+        // dependencies and file digests are identical in every run.
+        let path = dir.join("pkg/MANIFEST.json");
+        let original = fs::read(&path).unwrap();
+        let audit = |out: &str| {
+            run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    out,
+                ],
+                &dir,
+            )
+        };
+        let (code, out, err) = audit("good");
+        assert_eq!(code, 0, "{out} {err}");
+        let coverage: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("good/coverage.json")).unwrap()).unwrap();
+        assert_eq!(coverage["package"]["external_transfers"][0], *t);
+        let mut full = m.clone();
+        let claimed = &mut full["external_transfers"][0];
+        claimed["components"] = json!([
+            {"slot":0,"index":1,"error":[0,0]}, t["components"][0],
+            {"slot":2,"index":5,"error":[0,0]}
+        ]);
+        claimed["complete"] = json!(true);
+        claimed["unresolved_slots"] = json!([]);
+        let mut tight = m.clone();
+        tight["external_transfers"][0]["components"][0]["error"] = json!([0, 2]);
+        let mut offset = m.clone();
+        offset["external_transfers"][0]["components"][0]["index"] = json!(4);
+        offset["buffers"][0]["store"]["words"][1]["index"] = json!(4);
+        let mut moved = m.clone();
+        moved["external_transfers"][0]["components"][0] = json!({"slot":0,"index":1,"error":[0,3]});
+        moved["external_transfers"][0]["unresolved_slots"] = json!([1, 2]);
+        for (name, draft) in [
+            ("full", full),
+            ("tight", tight),
+            ("offset", offset),
+            ("moved", moved),
+        ] {
+            fs::write(&path, serde_json::to_vec(&draft).unwrap()).unwrap();
+            let (code, out, err) = audit(name);
+            assert_ne!(code, 0, "{name} {out} {err}");
+            assert!(
+                err.contains("confirm component coverage"),
+                "{name} {out} {err}"
+            );
+            assert!(!dir.join(name).join("coverage.json").exists());
+        }
+        fs::write(path, original).unwrap();
+    }
     // An unbounded second difference can refute the scalar claim.
     // It has no signed comparison certificate of its own. Keep the
     // proved middle component and report both other slots as open.
