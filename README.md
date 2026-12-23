@@ -42,41 +42,74 @@ flowchart TD
     results -.->|Optional proof check| lean["Lean kernel"]
 ```
 
-Hale checks claims against one [application model](./docs/src/the-model.md). You can ask what a function returns and which effects it can reach through other calls. Lean can independently check the proofs Hale finds.
+Hale checks claims against one [application model](./docs/src/the-model.md), from a function’s return value to the messages exchanged between services. Lean can independently check the proofs Hale finds.
 
-### Start in Hale
+### Can a retry publish two replies?
 
-In `pricing.hl`, a quote must double its input without making a system call, even indirectly.
+A gateway sends request `7` twice. One worker handles that key and remembers whether it has replied.
 
 ```hale
-fn quote(x: Int) -> Int { return x + x; }
-group quotes = { quote };
-
-main locus Pricing {
-    claims {
-        doubled: require ensures(all quotes, result == x * 2);
-        offline: forbid reaches(quotes, effects(syscall));
+locus Worker {
+    params { sent: Bool = false; }
+    bus { subscribe Requests as handle where key == 7; publish Replies; }
+    fn handle(msg: Message) {
+        if self.sent { return; }
+        Replies <- Message { id: 7 } or raise;
+        self.sent = true;
     }
 }
+```
 
-fn main() { Pricing { }; }
+Copy [the full program](./tests/lean/verification/retry.hl) to `worker.hl` and replace its `claims` block with these three rules.
+
+```hale
+claims {
+    routed: require no_silent_loss(topic Requests);
+    replies: require no_silent_loss(topic Replies);
+    once: require exactly_once(topic Requests, topic Replies, id, session);
+}
 ```
 
 ```sh
-hale verify pricing.hl
+hale run worker.hl       # prints 7 once
+hale verify worker.hl    # checks all three claims
 ```
 
-Change `x + x` to `x + 1` and run it again. Hale gives you a counterexample.
+The first two claims rule out routes configured to silently drop messages. The third covers **every finite event history in one worker session**. No delivery means no reply. One or more deliveries mean exactly one reply, even if the acknowledgment gets lost.
+
+**What if the worker restarts?** Remove `, session` and run `hale verify` again. Hale finds a counterexample.
 
 ```text
-claim `doubled` violated (value): `quote` on [0] returns 1, expected 0
+recovery counterexample for id=7: deliver, lose acknowledgement,
+restart with the private flag cleared, retry. Two replies are published
 ```
 
-Restore the original line. For an independent check of both proofs, you can now ask Lean.
+### Check the proof in Lean (optional)
+
+Restore `, session` and ask Hale to generate the proof package and check it with Lean.
 
 ```sh
-hale verify pricing.hl --lean pricing-proof --lean-derive --check-lean pricing-proof
+hale verify worker.hl --lean worker-proof --lean-derive --check-lean worker-proof
 ```
+
+Hale supplies the proof. Here’s the third theorem in `worker-proof/Proofs.lean`, with readable names and the definition of `once` expanded.
+
+```lean
+open HaleHistory
+
+def worker : Rule := { initial := false, suppress := true, mark := true, reply := 7 }
+
+theorem retry_guarantees :
+    (∀ history : List Event,
+      let s := session worker history
+      s.replies = (if Event.deliver ∈ history then [7] else []) ∧
+      (s.acked = true → s.replies = [7])) ∧
+    (∀ p : Storage, recoveryOnce 7 worker p ↔
+      p.retains = true ∧ p.atomicCommit = true) :=
+  ⟨deduplicated 7, recovery_iff 7⟩
+```
+
+The [session proof](./lean/Verification/Histories.lean#L68-L88) uses induction on the event history. The [recovery proof](./lean/Verification/Histories.lean#L132) pinpoints the storage requirement. In this model, the guarantee holds across restarts **if and only if** the sent marker survives a restart and the worker commits it atomically with the reply.
 
 ### Start in Lean (optional)
 
