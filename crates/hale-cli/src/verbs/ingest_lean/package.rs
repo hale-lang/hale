@@ -134,6 +134,32 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             {
                 return Err(format!("invalid structural projection for claim {id}"));
             }
+            if row.get("command").is_some() {
+                let command = theorem(row, "command")?;
+                if command != format!("c_{id}_command") || !roots.insert(command) {
+                    return Err(format!("invalid command projection for claim {id}"));
+                }
+            }
+            // Conditional observation transport is a model dependency.
+            // Only a separate artifact proof may add a linked binding.
+            if row.get("word_transfers").is_some() {
+                let transfers = rows(row, "word_transfers")?;
+                let reference = transfers.first().and_then(|t| t["reference"].as_u64())
+                    .ok_or("missing word transfer reference")?;
+                for transfer in transfers {
+                    let t = theorem(transfer, "theorem")?;
+                    let request = transfer["request"].as_u64().ok_or("missing word transfer request")?;
+                    if !indices.contains(&request) || !indices.contains(&reference)
+                        || transfer["reference"] != reference
+                        || t != format!("c_{id}_print_{request}_as_{reference}")
+                        || transfer["conditional"] != true
+                        || transfer["requires"] != json!(["member_execution", "prints_word"])
+                        || !roots.insert(t)
+                    {
+                        return Err(format!("invalid word transfer for claim {id}"));
+                    }
+                }
+            }
             claim["structural_projection"] = row.clone();
         }
     }
@@ -522,6 +548,14 @@ mod tests {
         assert_eq!(roots.len(), 2);
         assert!(roots.contains("c_4_projection"));
         assert_eq!(report["linked_claims"], 0);
+        m["structural_projections"][0]["command"] = json!("c_4_command");
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("c_4_command"));
+        assert_eq!(report["linked_claims"], 0);
+        assert_eq!(report["claim_rows"][1]["structural_projection"]["command"], "c_4_command");
+        let mut bad = m.clone();
+        bad["structural_projections"][0]["command"] = json!("c_1_command");
+        assert!(inventory(&bad).is_err());
         for (key, val) in [("ordinal",json!(1)),("theorem",json!("c_4")),("functions",json!([]))] {
             let mut bad = m.clone();
             bad["structural_projections"][0][key] = val;
@@ -529,6 +563,38 @@ mod tests {
         }
         m["structural_projections"][0]["functions"][1]["index"] = json!(1);
         assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn word_transfers_need_both_projected_requests_and_remain_conditional() {
+        let t = json!({"theorem":"c_4_print_1_as_5","request":1,"reference":5,
+            "conditional":true,"requires":["member_execution","prints_word"]});
+        let m = json!({"theorems":[{"ordinal":4,"theorem":"c_4"}],"not_emitted":[],
+            "structural_projections":[{"ordinal":4,"theorem":"c_4_projection",
+                "functions":[{"index":1,"name":"resolve"},{"index":5,"name":"target"}],
+                "word_transfers":[t]}]});
+        let (roots, report) = inventory(&m).unwrap();
+        assert_eq!(roots.len(), 3);
+        assert!(roots.contains("c_4_print_1_as_5"));
+        assert_eq!(report["model_theorems"], 1);
+        assert_eq!(report["linked_claims"], 0);
+        assert_eq!(report["claim_rows"][0]["structural_projection"]["word_transfers"][0], t);
+        for (key, value) in [
+            ("request", json!(6)), ("reference", json!(1)), ("conditional", json!(false)),
+            ("theorem", json!("c_4")), ("requires", json!(["member_execution"])),
+        ] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["word_transfers"][0][key] = value;
+            assert!(inventory(&bad).is_err());
+        }
+        let mut bad = m.clone();
+        bad["structural_projections"][0]["functions"][0]["index"] = json!(2);
+        assert!(inventory(&bad).is_err());
+        for entries in [json!([]), json!([t,t])] {
+            let mut bad = m.clone();
+            bad["structural_projections"][0]["word_transfers"] = entries;
+            assert!(inventory(&bad).is_err());
+        }
     }
 
     #[test]

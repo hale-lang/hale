@@ -68,6 +68,19 @@ pub struct Function {
     pub equations: Result<Equations, &'static str>,
 }
 
+/// Source observations of a free entry with pure structural inputs.
+/// All values are closed. Apply and Construct use the same indices as
+/// the containing program's equations. No assertion is assumed true.
+#[derive(Clone, Debug)]
+pub struct Command {
+    /// Equality operands in statement order. Stop at the first failure.
+    pub equalities: Vec<(Value, Value)>,
+    /// The argument of the final signed println, reached only on success.
+    pub printed: Value,
+    /// Validated transitive dependencies, with callees before callers.
+    pub order: Vec<usize>,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct Program {
     /// Earlier families may occur as fields. A self-reference
@@ -77,4 +90,6 @@ pub struct Program {
     pub symbols: BTreeMap<String, usize>,
     /// Calls index this table even in a partially supported program.
     pub functions: Vec<Function>,
+    /// A complete closed entry when every statement is supported.
+    pub command: Option<Command>,
 }

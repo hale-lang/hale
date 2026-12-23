@@ -10,6 +10,9 @@ mod scan;
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 
+#[path = "structural/command.rs"]
+mod command;
+
 // Each recursive source function also has an execution induction.
 // Check the generalizations on the comparison lemmas specifically.
 fn comparisons_generalizing(proof: &str, variables: &str) -> usize {
@@ -76,8 +79,49 @@ fn continuation_and_stack_are_generalized_over_all_constructors() {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     let row = &manifest["structural_projections"][0];
     assert_eq!(row["theorem"], "c_0_projection");
-    assert_eq!(row["functions"].as_array().unwrap().len(), 6);
+    let functions = row["functions"].as_array().unwrap();
+    assert_eq!(functions.len(), 6);
+    let transfers = row["word_transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 1);
+    let t = &transfers[0];
+    for (key, name) in [("request", "compiled"), ("reference", "interpret")] {
+        let function = functions.iter().find(|f| f["index"] == t[key]).unwrap();
+        assert_eq!(function["name"], name);
+    }
+    assert_eq!(t["conditional"], true);
+    assert_eq!(
+        t["requires"],
+        serde_json::json!(["member_execution", "prints_word"])
+    );
+    let theorem = t["theorem"].as_str().unwrap();
+    assert!(proof.contains(&format!("theorem {theorem} ")));
+    assert!(proof.contains("member.transfer"));
     if let Some(lake) = lake() {
+        // Keep the source execution and return equality. Transporting
+        // the command to a different observation must fail independently.
+        let goal = format!(
+            "HaleIR.PrintsWord stdout status pre run (fun h => f{} ",
+            t["reference"]
+        );
+        for bad in [
+            proof.replace(&goal, &goal.replace("stdout", "(fun _ => \"\")")),
+            proof.replace(&goal, &goal.replace("status", "(fun _ => none)")),
+            proof.replace(&goal, &goal.replace("status", "(fun _ => some 1)")),
+            proof.replace("(word h))\n    (printed", "(word h + 1))\n    (printed"),
+        ] {
+            assert_ne!(bad, proof);
+            fs::write(dir.join("Changed.lean"), bad).unwrap();
+            let done = Command::new(&lake)
+                .args(["env", "lean", "../Changed.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&done.stdout);
+            assert!(
+                !done.status.success() && log.contains("error: Type mismatch"),
+                "{log}"
+            );
+        }
         // Change only the ordered program. Equality of the unchanged
         // equations still holds, but the projection must now fail.
         let bad = proof.replacen(
@@ -134,6 +178,8 @@ fn ordinary_tree_folds_share_a_reference_but_need_individual_proofs() {
     assert!(proof.contains("theorem c_0_projection"));
     assert!(proof.contains("theorem c_1_projection"));
     assert_eq!(proof.matches("Projects.substitute (run_").count(), 3);
+    assert_eq!(proof.matches("theorem c_0_print_").count(), 2);
+    assert_eq!(proof.matches("theorem c_1_print_").count(), 1);
     assert!(proof.contains("BitVec.add_assoc"));
     for (old, new, verdict) in [
         ("n + carry", "n - carry", "violated"),
@@ -161,6 +207,13 @@ fn whole_sequences_preserve_every_payload_and_tail() {
     let source = fs::read_to_string(repo().join("tests/lean/verification/headers.hl")).unwrap();
     let dir = scratch("sequence-results");
     let proof = check(&dir, &source);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert!(manifest["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row.get("word_transfers").is_none()));
     assert_eq!(proof.matches(": HaleIR.SameResult ").count(), 3);
     assert!(proof.contains("HaleIR.Bits.checked"));
     if let Some(lake) = lake() {
@@ -906,6 +959,14 @@ fn shared_initial_values_do_not_identify_distinct_accumulators() {
     let source = source.as_str();
     let proof = check(&dir, source);
     assert!(proof.contains("generalizing x1 x2"));
+    // Expose two word arguments alongside the recursive input. The
+    // adapter must decode all three from the very same host state.
+    let general = source
+        .replace("{ second }", "{ changes }")
+        .replace("scans, first", "scans, runs");
+    let general_proof = check(&dir, &general);
+    assert!(general_proof.contains("theorem c_0_print_"));
+    assert!(general_proof.contains("(x1 : H → BitVec 64) (x2 : H → BitVec 64)"));
     for (from, to) in [
         ("changes(rest, n + 1, v)", "changes(rest, n + 1, old)"),
         ("if v != old", "if v == old"),

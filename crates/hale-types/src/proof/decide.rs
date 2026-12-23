@@ -105,6 +105,9 @@ fn checked<'a>(
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
+    if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
+        return Ok(Evidence::Position(Box::new(proof)));
+    }
     if let Some(limit) = window_limit {
         search.record_limit(limit);
     }
