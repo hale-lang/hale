@@ -42,6 +42,17 @@ impl<'a> Projection<'a> {
         if let Some(old) = self.ids.get(name) {
             return (*old == id).then_some(());
         }
+        // The root, like every transitive dependency, must uniquely
+        // name a free declaration in the canonical function table.
+        if model
+            .entities
+            .functions
+            .iter()
+            .enumerate()
+            .any(|(i, f)| i != id.index() && f.kind == FunctionKind::Free && f.name == name)
+        {
+            return None;
+        }
         let facts = &model.analyses.proof_bodies;
         let code = facts.routines.get(name)?;
         let body = facts.functions.get(name)?;
