@@ -191,6 +191,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::ThroughCases))
         .or_else(|| split::derive(ir, target, spec))
         .or_else(|| fold::prefixes(ir, target, spec, order, hints))
+        .or_else(|| guarded::entry(ir, target, spec))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -206,6 +207,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| attempt(ir, target, spec, order, hints, Pass::ThroughCases))
         .or_else(|| split::derive(ir, target, spec))
         .or_else(|| fold::prefixes(ir, target, spec, order, hints))
+        .or_else(|| guarded::entry(ir, target, spec))
 }
 
 fn attempt(

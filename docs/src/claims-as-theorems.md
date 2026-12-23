@@ -1119,6 +1119,33 @@ accepts an empty suffix. These checks begin with a complete three-bit
 stored header. They do not establish how a preceding compressed block
 reached that position.
 
+The dispatcher can choose between stored, fixed and dynamic blocks,
+or report the reserved type. Run
+
+```sh
+hale verify tests/lean/verification/block_choices.hl --lean choices --lean-derive --check-lean choices
+hale verify tests/lean/verification/report_policy.hl --lean reports --lean-derive --check-lean reports
+```
+
+In `block_choices.hl`, `reader` feeds the three low bits of a word to
+the actual dispatcher. The specification classifies the type with
+one mask. The remaining tape is arbitrary. The proof checks the
+selected reader, its starting arguments, final flag and exact suffix.
+Both sides call the same payload readers. Independent claims check
+all shorter headers and distinguish up to seven final padding bits
+from a trailing byte. Ordinary verification checks both of those
+claims without the extra search.
+
+With `--lean-derive`, the compiler can compare two conditional
+results before splitting the input tape into cases. It collects the
+bit positions read from a word, then tries the smallest low-bit
+window containing them. Replay checks the masked observations
+against the original operations over all 64 bits. Every value in
+the window must select equal results, including arguments passed to
+recursive functions. In `report_policy.hl`, the two settings use bits
+zero and two. The window includes bit one, even though changing that
+bit alone leaves the report unchanged.
+
 To check the transition between blocks, run
 
 ```sh

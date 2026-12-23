@@ -3,6 +3,46 @@
 //! guard of a branch the universal indicator proof rules out.
 use super::*;
 
+/// A wrapper can inspect a short header and forward an opaque suffix.
+/// Splitting the suffix first may unfold an unrelated recursive reader.
+/// Reserve slot zero as in an induction case, but never introduce an IH.
+pub(super) fn entry(ir: &Program, target: usize, spec: usize) -> Option<Derivation> {
+    let inputs = &ir.functions[target].inputs;
+    let params = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| (t, Slot(i + 1)))
+        .collect::<Vec<_>>();
+    let mut fuel = NORMALIZATION;
+    let mut endpoint = |f| {
+        let call = Apply(f, (1..=inputs.len()).map(Slot).collect());
+        reduce_with(Reduction::Conversion, ir, call, None, DEPTH, &mut fuel).ok()
+    };
+    let left = endpoint(target)?;
+    let right = endpoint(spec)?;
+    if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
+        return None;
+    }
+    if let Some(proof) = compare_results(&left, &right, &params, &[], &mut fuel, true) {
+        return Some(Derivation::Guard(Box::new(proof)));
+    }
+    for mask in masked::windows(&left, &right, &mut fuel)? {
+        let mut laws = vec![];
+        let mut adapt = |v| masked::project_fields(v, &mask, &mut laws, &mut fuel, true);
+        let Some((a, b)) = adapt(&left).zip(adapt(&right)) else {
+            continue;
+        };
+        if laws.is_empty() {
+            continue;
+        }
+        if let Some(mut proof) = compare_results(&a, &b, &params, &[], &mut fuel, true) {
+            proof.recovery = Some(Recovery::Mask(left, right, laws));
+            return Some(Derivation::Guard(Box::new(proof)));
+        }
+    }
+    None
+}
+
 fn compare(
     x: &Value,
     y: &Value,

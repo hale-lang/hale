@@ -294,3 +294,83 @@ fn print_queue_reuses_only_the_independently_checked_report() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// The header is concrete but the remaining tape is arbitrary. Unfolding
+// each recursive decoder on the tail before comparison exhausts the budget.
+#[test]
+fn packed_dispatch_keeps_the_exact_continuation_and_short_headers() {
+    let dir = scratch("packed-dispatch");
+    let src = format!(
+        "{}\n{}",
+        super::deflate_library(),
+        super::deflate_entry("block_choices")
+    );
+    project(&dir, &src, false, 3, &[1, 2]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem guarded_entry_"));
+    assert!(proof.contains("theorem route_guarded_entry_"));
+    for (old, new) in [
+        ("code >> 2", "code >> 1"),
+        ("bit(code >> 2, t)", "bit(code >> 2, bit(0, t))"),
+        ("(code & 6) == 2", "(code & 6) == 4"),
+        (
+            "parse(t, 1, 0, 0, 0, 1, 1, code & 1)",
+            "parse(t, 1, 0, 0, 0, 1, 1, 0)",
+        ),
+        (
+            "header(t, 3, 0, 8, 30), code",
+            "header(t, 3, 0, 8, 31), code",
+        ),
+        ("(code & 6) == 0", "(code & 1030) == 0"),
+    ] {
+        let changed = src.replacen(old, new, 1);
+        assert_ne!(src, changed);
+        project(&dir, &changed, true, 3, &[1, 2]);
+    }
+    let changed = src.replacen("one(fragment(t))", "one(bit(0, fragment(t)))", 1);
+    project(&dir, &changed, true, 3, &[0, 2]);
+    let changed = src.replacen("seen >= 7", "seen >= 8", 1);
+    project(&dir, &changed, true, 3, &[0, 1]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sparse_policy_rechecks_masks_and_every_result_argument() {
+    let dir = scratch("report-policy");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/report_policy.hl")).unwrap();
+    project(&dir, &src, false, 1, &[]);
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem guarded_entry_"));
+    if let Some(lake) = lake() {
+        // The table only ranges over low bits. Mutating the projection
+        // back to the original word must invalidate its certificate.
+        let route = proof
+            .lines()
+            .find(|s| s.starts_with("theorem route_guarded_entry_") && s.contains(">>> (2 : Nat)"))
+            .unwrap();
+        let forged = route.replacen("(7#64)", "(3#64)", 1);
+        assert_ne!(forged, route);
+        fs::write(dir.join("LostBit.lean"), proof.replacen(route, &forged, 1)).unwrap();
+        let result = Command::new(lake)
+            .args(["env", "lean", "../LostBit.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            !result.status.success() && log.contains("error:") && !log.contains("timeout"),
+            "{log}"
+        );
+    }
+    for (old, new) in [
+        ("mode >> 2", "mode >> 1"),
+        ("filter(xs, 37)", "filter(xs, 12)"),
+        ("(mode & 5) == 4", "(mode & 5) == 5"),
+        ("(mode & 1) == 0", "(mode & 3) == 0"),
+    ] {
+        let changed = src.replacen(old, new, 1);
+        assert_ne!(changed, src);
+        project(&dir, &changed, true, 1, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

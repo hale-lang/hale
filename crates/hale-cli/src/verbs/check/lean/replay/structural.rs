@@ -385,6 +385,16 @@ impl Replay<'_> {
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
+            Derivation::Guard(law) => {
+                let name = format!("guarded_entry_{i}");
+                guarded::emit(out, &name, law);
+                // Discovery reserved slot zero for the constructor subject.
+                // This equation still quantifies over the whole subject.
+                let args = law.slots.iter()
+                    .map(|(n, _)| format!(" x{}", n - 1))
+                    .collect::<String>();
+                format!("simpa only [{defs}{extra}] using {name}{args}")
+            }
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }

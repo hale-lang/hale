@@ -147,6 +147,9 @@ pub struct Rewrite {
 #[derive(Debug)]
 pub enum Derivation {
     Modular(Modular),
+    /// Compare the public equations before exposing the constructors of
+    /// an arbitrary argument. No induction hypothesis is available.
+    Guard(Box<Guarded>),
     Direct(Lemma),
     /// A fresh, exhaustive split inside each constructor case. The
     /// induction hypothesis remains universal over the word parameter.
@@ -189,6 +192,7 @@ impl Derivation {
         match self {
             Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
             Self::Prefixes(cs) => prefixes(cs),
+            Self::Guard(g) => !g.offsets.is_empty(),
             Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
@@ -205,6 +209,7 @@ impl Derivation {
         };
         match self {
             Self::Modular(_) => false,
+            Self::Guard(_) => true,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
                 uses(l)
