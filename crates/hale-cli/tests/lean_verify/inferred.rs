@@ -58,18 +58,25 @@ fn reject_forged_transfers(lake: &Path, pkg: &Path, proof: &str, hop: &Value) {
     let id = &hop["function"];
     let site = format!("[({id}, {}, {})]", hop["site"], hop["callee"]);
     let start = proof.find(&format!("def frame_sites_{id} ")).unwrap();
-    let body = proof[start..].split("\n\n").next().unwrap();
+    let body = proof[start..].split_once("\ntheorem c_").unwrap().0;
+    // Change only the argument used to rewrite the nested invocation.
+    // Keep later applications of the state lemma well typed even after
+    // Lean recovers from the failed rewrite.
     let prior = body
         .lines()
-        .find(|line| line.starts_with("  have prior :="))
+        .find_map(|line| line.strip_prefix("  have prior := "))
         .unwrap();
     let shifted = prior.replace(&format!("(request_{id} (()) a)"), "(a.1 + 1, ())");
+    assert_ne!(prior, shifted);
     let reply = format!("frame_recovery_{id} s a e, ()");
     let mut file = String::from("import Proofs\nopen HaleCore\n");
     let mut sections = vec![];
     for (name, bad) in [
         ("ForgeSite", body.replacen(&site, "[]", 1)),
-        ("ShiftRequest", body.replacen(prior, &shifted, 1)),
+        (
+            "ShiftRequest",
+            body.replacen("rw [prior.2.1]", &format!("rw [({shifted}).2.1]"), 1),
+        ),
         (
             "ChangeReceipt",
             body.replacen(&reply, &format!("frame_recovery_{id} s a e + 1, ()"), 1),
