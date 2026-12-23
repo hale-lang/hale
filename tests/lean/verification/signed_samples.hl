@@ -1,0 +1,45 @@
+// Five-bit biased readings become sign-interleaved values.
+// The result must recover signed readings with neither clipping nor wrap.
+type Readings { node: Sample = Sample::End; }
+type Sample = enum { End, Next(Int, Readings) };
+
+fn interleave(x: Int) -> Int {
+    return if x < 0 { (0 - x) * 2 - 1 } else { x << 1 };
+}
+fn signed(v: Int) -> Int {
+    return if (v & 1) == 0 { v >> 1 } else { 0 - ((v + 1) >> 1) };
+}
+fn send(xs: Readings) -> Readings {
+    return match xs.node {
+        Sample::End -> Readings { node: Sample::End },
+        Sample::Next(x, rest) -> Readings {
+            node: Sample::Next(interleave((x & 31) - 16), send(rest)),
+        },
+    };
+}
+fn receive(xs: Readings) -> Readings {
+    return match xs.node {
+        Sample::End -> Readings { node: Sample::End },
+        Sample::Next(x, rest) -> Readings { node: Sample::Next(signed(x), receive(rest)) },
+    };
+}
+fn unbiased(xs: Readings) -> Readings {
+    return match xs.node {
+        Sample::End -> Readings { node: Sample::End },
+        Sample::Next(x, rest) -> Readings { node: Sample::Next((x & 31) - 16, unbiased(rest)) },
+    };
+}
+fn channel(xs: Readings) -> Readings { return receive(send(xs)); }
+group channels = { channel };
+claims {
+    lossless: require refines(all channels, unbiased);
+}
+fn first(xs: Readings) -> Int {
+    return match xs.node { Sample::End -> 0, Sample::Next(x, rest) -> x, };
+}
+fn main() {
+    let a = Readings { node: Sample::Next(31, Readings { }) };
+    let b = Readings { node: Sample::Next(0, a) };
+    std::test::assert(first(channel(b)) == -16, "negative");
+    std::test::assert(first(channel(a)) == 15, "positive");
+}

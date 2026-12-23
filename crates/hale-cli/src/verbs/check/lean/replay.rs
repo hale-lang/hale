@@ -5,17 +5,22 @@ use hale_types::proof::Evidence;
 
 mod program;
 pub(super) use program::binds_calls;
+mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
-    let child = |x| expr(x, changed);
+    render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let child = |x| render_expr(x, changed, literal);
     match t {
         Term::Arg(i) if Some(*i) == changed => "other".into(),
         Term::Arg(i) => format!("x{i}"),
-        Term::Lit(k) => format!("({k} : BitVec 64)"),
+        Term::Lit(k) => literal(*k),
         Term::Neg(x) => format!("(-{})", child(x)),
-        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
         Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
         Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
         Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
@@ -25,7 +30,7 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
             "(if {} then {} else {})",
-            condition(p, changed),
+            render_condition(p, changed, literal),
             child(x),
             child(y)
         ),
@@ -40,12 +45,18 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
 }
 
 pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    let sub = |p| condition(p, changed);
+    render_condition(c, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+// Keep the word representation the same inside and outside guards.
+// Structural rewrites need exact literal syntax on both sides.
+fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let sub = |p| render_condition(p, changed, literal);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
         Condition::Compare(op, a, b) => {
-            let x = expr(a, changed);
-            let y = expr(b, changed);
+            let x = render_expr(a, changed, literal);
+            let y = render_expr(b, changed, literal);
             match op {
                 Compare::Eq => format!("({x} = {y})"),
                 Compare::Ne => format!("({x} ≠ {y})"),
@@ -60,6 +71,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
+mod quantity;
 mod structural;
 mod invocation;
 
@@ -212,11 +224,12 @@ fn table_cases(machine: &hale_model::proof::StateMachine) -> (String, Vec<String
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
-    use hale_types::proof::bits::agrees;
+    use hale_types::proof::bits::certifies;
     match ev {
-        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
-            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+            entries.iter().any(|(_,t)| certifies(t, reference.1)),
         _ => false,
     }
 }
@@ -230,6 +243,20 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Measured { domain, inputs, goal } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Conversion { source, target, d, reference, implementations } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::conversion(definitions, &prefix, source, target, *d, *reference, implementations);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Index(candidate) => {
                 goals.push(candidate.proposition.clone());
                 proofs.push(candidate.proof.clone());
@@ -287,12 +314,10 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
-                    if hale_types::proof::bits::agrees(x, y) {
+                    if let Some(theorem) = refinement::bit_equality(*inputs, x, y) {
                         let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
-                        let a = refinement::word(x);
-                        let b = refinement::word(y);
                         let args = names.join(", ");
-                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        proofs.push(format!("{intro}by have h := {theorem} (fun i => ([{args}] : List (BitVec 64)).get i); first | exact h | simpa [HaleIR.subst, HaleIR.eval] using h"));
                         continue;
                     }
                 }
@@ -353,18 +378,9 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 continue;
             }
             Evidence::KeyedSession { rule, key, .. } => {
-                use hale_model::proof::DeliveryWord;
-                // Each selector comes from its own operand. The compiler
-                // accepts only projections on the claimed incoming field.
-                let selector = |w: &DeliveryWord| match w {
-                    DeliveryWord::Field(f) if f == key => "(fun k => k)".to_string(),
-                    DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
-                    DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
-                };
-                let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
-                    selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
-                goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
-                proofs.push("HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)".into());
+                let (goal, proof) = records::statement(definitions, ordinal, rule, key);
+                goals.push(goal);
+                proofs.push(proof);
                 continue;
             }
             Evidence::Session { key, rule, reply } => {
@@ -424,7 +440,22 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     (goals.join(" ∧ "), proof)
 }
 
-pub(super) fn keyed_restart(ordinal: u32) -> String {
+pub(super) fn keyed_restart(ordinal: u32, key: &hale_model::proof::meaning::Meaning) -> String {
+    use hale_model::proof::meaning::Meaning;
+    if let Meaning::Scalar(name) = key {
+        let domain = super::lean_string(name);
+        return format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k : Keyed.Identity {domain}, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k.bits))).replies.map
+      (Keyed.Identity.mk (domain := {domain})) = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+");
+    }
     format!("
 open HaleHistory HaleHistory.Keyed in
 theorem counterexample_{ordinal} :

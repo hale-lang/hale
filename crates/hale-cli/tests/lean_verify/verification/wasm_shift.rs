@@ -53,6 +53,9 @@ fn wasm_logical_shift_checks_the_count_and_high_bit() {
             assert_eq!(code, 0, "{out} {err}");
             let package = manifest(&dir);
             assert_eq!(package["artifact"]["bindings"][0]["theorem"], "c_0_bytes");
+            if amount == 63 {
+                check_imported_module(&dir, &bytes, count);
+            }
             assert_eq!(
                 package["artifact"]["entries"][0]["evidence"],
                 "instruction-semantics"
@@ -62,4 +65,58 @@ fn wasm_logical_shift_checks_the_count_and_high_bit() {
             assert!(err.contains("artifact proof refused"), "{err}");
         }
     }
+}
+
+// Keep the proof and all its roots fixed. The other shift count has
+// exactly the same layout and a different result on a high-bit input.
+fn check_imported_module(dir: &Path, bytes: &[u8], count: usize) {
+    let audit = |file, out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                file,
+                "-o",
+                out,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("app.wasm", "original");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut other = bytes.to_vec();
+    other[count] = 62;
+    fs::write(dir.join("other.wasm"), &other).unwrap();
+    let (code, out, err) = audit("other.wasm", "wrong-file");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("linked file does not match the manifest"),
+        "{err}"
+    );
+
+    // A consistent file and digest still have to match the Lean input.
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let mut edited = manifest(dir);
+    let digest: String = openssl::sha::sha256(&other)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    edited["artifact"]["sha256"] = digest.into();
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("other.wasm", "wrong-input");
+    fs::write(&path, original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("supplied Wasm file to imported artifactBytes"),
+        "{err}"
+    );
+    assert!(
+        format!("{out}{err}").contains("WasmInput.lean"),
+        "{out} {err}"
+    );
+    assert!(!dir.join("wrong-input/coverage.json").exists());
 }

@@ -1,0 +1,35 @@
+type Samples { node: Sample = Sample::End; }
+type Sample = enum { End, Change(Int, Samples), Reset(Samples) };
+
+fn finish(count: Int, previous: Int) -> Int {
+    if previous != 0 { return count + 1; }
+    return count;
+}
+fn runs(xs: Samples, count: Int, previous: Int) -> Int {
+    return match xs.node {
+        Sample::End -> finish(count, previous),
+        Sample::Reset(rest) -> runs(rest, count, 0),
+        Sample::Change(x, rest) -> if x == previous {
+            runs(rest, count, previous)
+        } else { runs(rest, count + 1, x) },
+    };
+}
+fn changes(xs: Samples, n: Int, old: Int) -> Int {
+    return match xs.node {
+        Sample::Reset(rest) -> changes(rest, n, 0),
+        Sample::End -> if old == 0 { n } else { n + 1 },
+        Sample::Change(v, rest) -> if v != old {
+            changes(rest, n + 1, v)
+        } else { changes(rest, n, old) },
+    };
+}
+fn first(xs: Samples) -> Int { return runs(xs, 0, 0); }
+fn second(xs: Samples) -> Int { return changes(xs, 0, 0); }
+
+group scans = { second };
+claims { counts: require refines(all scans, first); }
+fn main() {
+    let end = Samples { };
+    let two = Samples { node: Sample::Change(3, Samples { node: Sample::Change(3, end) }) };
+    std::test::assert(second(two) == 2, "changes");
+}

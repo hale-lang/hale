@@ -2036,6 +2036,90 @@ is `violated`. `Proofs.lean` includes a separate `counterexample_N`
 showing both replies for the selected identity and refuting recovery.
 The failed ordinal stays in `not_emitted`. No `c_N` is generated.
 
+**Resolved arithmetic domains.** For an admitted scalar operation,
+`analyses.proof_bodies.meanings` provides its function signature,
+positional operands, operator, expression results and checked conversions.
+The physical carrier describes width, sign and overflow. A named scalar
+also retains its canonical identity, range, dimension, unit scale, origin,
+frame and rounding information where applicable. Scale factors are exact
+ratios. The model looks up product fields and collection elements without
+erasing their types. An unknown slot supplies no equality evidence.
+An exported function can have these rows even when there are no claims.
+Reading rows does not start proof search or invoke Lean.
+
+| Input | Evidence available in this profile |
+| --- | --- |
+| `Int` | Existing signed 64-bit word obligations, including wrapping arithmetic. |
+| Linear `quantity Int` | Same-denomination additive bodies and claims using parameters, zero, negation, addition, subtraction and comparisons. The proof retains the dimension and unit, relates the counts to rational readings, and characterizes when addition and subtraction are exact. |
+| Conversion between linear quantities | A checked narrowing by an exact factor `1/d`, with zero offset, `2 ≤ d < 2^63` and `half_even`. Both direct conversion and a change of unit followed by a checked count-preserving widening are supported. |
+| Unrestricted `distinct Int` | Session identity, routing and equality as described below. No arithmetic follows from this representation. |
+| Records, monomorphic enum variants and collection elements | Field and payload domains retain their nominal identity. A variant lookup is scoped to the declaration and the selected case. A recursive field refers to its declaration. The lookup alone proves neither which case is active nor how the target represents the tag. |
+| Points, frames, other carriers and range constraints | Metadata alone gives no new arithmetic proof. Existing independent claims retain their own rules. |
+
+`HaleIR.Quantity.Accepts` compares a source and a target reading in the
+same dimension. The absolute error is at most half a target unit. At
+either endpoint the target count must be even. `Converts` proves that
+the signed implementation is defined for every input and that this
+relation determines its result uniquely. The comparison is independent
+of which conversion spelling produced the operation. No claim follows
+about a different rounding rule or an unchecked cast.
+
+The projection trusts the resolved declarations, the typed expression
+and conversion rows, and their association with source and function IDs.
+It checks the operator, parameters, conversion paths, policies and domains
+before reusing projected arithmetic. Separate evidence must connect
+the source operations to linked instructions on each target.
+
+**Named session identities.** The per-key set and hashmap rules accept
+an unrestricted `distinct Int` when both topics, the request handler,
+the listener and the pool index resolve to the same key domain. Each
+publication must carry that domain in the application model. An untyped
+integer interval or set of integer literals supplies no nominal evidence.
+The lookup, reply and inserted index must each copy the incoming
+correlation field, possibly through an immutable local. A second field
+of the same type can carry a different key. Explicit relabeling in the
+handler leaves this rule open. A caller may construct an identity from
+outside input before publication. A subscription capturing a receiver
+field as its key must respect the resolved key domain. A field of another
+identity type cannot act as the key merely because it has the same width.
+
+`HaleHistory.Keyed.Identified` indexes the history by the canonical
+identity name. Its `raw` component checks the three selectors over all
+64-bit words. Its `faithful` component proves that comparing those words
+is equivalent to comparing the corresponding identities. The typed
+projection preserves the reply and acknowledgement observations for
+every finite interleaving of keys. A step on any other identity leaves
+the selected observation unchanged. The unqualified law still has a
+typed restart counterexample for every key.
+
+For every accepted per-key handler the compiler emits
+`record_handler_N` and proves `records_N` from the individual guard,
+published fields and inserted index. `HaleHistory.Keyed.Records.Projects`
+quantifies over arbitrary request fields, including fields with the
+same type as the key. Observing the full-reply store at its keys agrees
+with the existing key transition after each invocation and over every
+finite history. Filtering the replies by any key gives either no reply
+or the complete projected reply computed on the **first** delivered
+request for that key. A retry can change other request fields but
+cannot replace that reply. For example, switching lanes from 2 to 9
+on a repeated order leaves the destination at 2.
+
+The claim theorem depends on this projection and retains the existing
+`Checked` or `Identified` type. A program which computes a different
+destination may still meet exactly-once correlation. Its full reply
+projection changes. The proof observes fields by name, independently
+of record storage order. It observes the stored row only at its index.
+
+The source boundary includes resolved type declarations, publication
+domains, field reads, call targets and the private ledger projection.
+The theorem begins at request delivery. Parsing, host inputs, runtime
+collection implementations and machine-code correspondence require
+separate evidence. `tests/lean/verification/identity_session.hl` exercises
+a native map with a second request ID and an unrelated lane ID.
+`identity_wasm.hl` uses a set and a forwarding method. Its JS host
+supplies a signed high word and an unsigned low word, each 32 bits,
+for exact transport through the JS number interface.
+
 `linearizable` accepts a closed serialized locus with exactly one
 signed field and one unit method that updates it once with an `Int`
 argument. The reference function takes the previous state and argument
@@ -2481,8 +2565,12 @@ evidence. Extraction from checked syntax to the lexical command
 remains trusted. When `output.source` is open, the further projection
 to the sampled sweep also remains trusted.
 
-The structural fragment accepts one inductive argument and an `Int`
-result. A family is a monomorphic record wrapping one nonoptional enum
+The structural fragment accepts one inductive argument. The result is
+an `Int` or a value of a declared inductive family. The argument and
+result families may differ. Equality compares every constructor and
+payload recursively. For a sequence this fixes the order, length and
+contents, including any terminal error payload.
+A family is a monomorphic record wrapping one nonoptional enum
 field. A variant carries signed words or direct subtrees of that family.
 At least one variant has no recursive fields. Interpret values as finite
 trees. Each function returns a pure expression or matches the first
@@ -2491,7 +2579,9 @@ arm. Field bindings are positional. Constructors supply the payload
 explicitly. A call resolves to a single typed declaration and supplies all
 arguments. Self calls descend to immediate children of the first input.
 Other dependencies form an acyclic graph. Words wrap at 64 bits on
-addition, subtraction and multiplication. This semantics abstracts from
+addition, subtraction and multiplication. Bitwise operators have
+the same semantics as scalar word operations with literal logical
+shift counts from zero through 63. This semantics abstracts from
 sharing, allocation limits and the target call stack.
 
 An exact length obligation uses `hale_model::proof::index::Statement`.
@@ -2557,11 +2647,313 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+A reference can also be a member. A hypothesis that leaves a reduced
+child unchanged stops rewriting there. Every other member still needs
+its own proof against that reference.
+When wrappers unfold to a producer followed by a consumer, the
+induction hypothesis may relate the composed functions directly.
+After applying it to recursive children, the checker compares
+constructors positionally. A residual bit equality uses the same
+checked observation as a scalar claim. Each distinct word slot has
+its own input. At most 32 distinct bit comparisons per lemma are
+attempted. A mismatch in a constructor, field or tail needs its own
+resolution. Checking a prefix cannot establish the whole result.
+For a pair of recursive calls with equal initial word arguments, discovery
+can generalize the two copies of each such argument to one arbitrary word.
+The induction must reestablish that relation on the arguments actually
+passed to each child. For a test of equality or disequality the two
+programs can use opposite branches. The proof must justify agreement
+of their tests after accounting for polarity, then prove both outcomes.
+Even when both tests are false, both selected results remain observable.
+
+A composition can carry shared state at different argument positions.
+Discovery proposes a common tuple for two equal, nonoverlapping runs
+of closed arguments. Other arguments keep their initial values. Lean
+checks the specialization and requires every recursive step to produce
+the same new tuple on both sides. Matching initial values alone cannot
+discharge this obligation. There are at most 16 closed arguments in
+this search. The separate enumeration of linear contexts uses at most
+four. A signed remainder requires a positive literal divisor and uses
+`BitVec.srem`. An equality guard can be proved false by exhibiting one
+bit whose two symbolic circuits are complements for all inputs. Lean
+checks the bit position and both expressions. Syntactically different
+circuits alone do not imply a disequality.
+
+Structural comparisons quantify all inputs in a common product. A consumer applied to a conditional producer inspects only
+the selected value. In Lean each distribution step follows from a
+case split on the original test. For a specification returning a
+linear recursive type, discovery looks for a limiting traversal whose
+second argument is a public word input. Each constructor with a recursive field counts as one
+element. Each terminal constructor contributes zero. Families with
+multiple recursive fields are outside this observation.
+
+The bound may come from the reference or its final traversal.
+Discovery follows every branch. Emitting one element requires a
+nonzero count and a recursive call on a child with the count decreased
+by one. A traversal without emission may pass the same count. Lean
+proves the bound on the reference by induction and transfers it to
+each implementation using the proven equality of their results.
+The bound quantifies over all finite inputs and interprets the selected
+word as an unsigned number of slots. Its entry in `sequence_bounds`
+identifies the zero-based argument, unit and interpretation. The root
+is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
+argument K. Ingestion rejects disagreement between name and position.
+Ingestion checks it as a separate root. An unbounded reference may
+still admit a refinement proof without this additional theorem.
+
+`tests/lean/verification/stored.hl` instantiates these rules for a
+zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
+of low bytes followed by a status. The writer emits one block per
+payload byte and ends with an empty final block. For arbitrary finite
+inputs the reader recovers the normalized bytes and ends successfully.
+Flipping bit zero of the last checksum byte instead yields the same
+prefix followed by a checksum error. Neither result alone proves
+interoperability. The reader also accepts multi-byte stored blocks.
+Other compression modes, dictionaries, invalid lengths, trailing input
+and premature end have explicit outcomes. A third claim compares
+a streaming implementation with the limited scalar result on every
+input, including arbitrary malformed input. The limit is reached when
+another byte would be emitted. The reader still checks a final trailer
+when exactly enough space was supplied. The independent capacity root
+bounds the number of emitted bytes. It says nothing about the amount
+of memory allocated for constructors or machine memory accesses.
+
+An implementation may take additional inductive inputs of the same
+or different families, interspersed with word arguments. Refinement
+quantifies over their product in declaration order. The first argument
+remains the induction variable. Every other public input is generalized,
+so a recursive call can use the just-updated history or an advanced
+cursor. Its first argument must still be a proper constructor child.
+For counterexamples each input is constructed at its own declared type.
+Only evaluations of both original calls on the same closed tuple
+can refute the law.
+
+In `tests/lean/verification/history.hl` a span requests one byte per
+step from a newest-first history. Each read requires a distance from
+1 through 32768 and an existing byte. The byte becomes the newest
+history entry for the next step. The result includes the exact prefix
+and a terminal status. On a requested byte, an invalid distance takes
+precedence over a full output. The fused traversal must refine
+expansion followed by a limit for all spans, histories and word inputs.
+This covers the copy operation after parsing. Decoding the match length,
+negotiating a smaller window and refining a physical buffer are separate
+obligations.
+
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Signature resolution and extraction of constructor equations from the
-checked program remain trusted.
+
+Ordered guards in constructor equations compare signed 64-bit words
+after evaluating both operands in source order. The execution trace
+evaluates only the chosen arm. Constructor induction can discharge a
+residual word equality with the same masked-input proof as scalar
+refinement. The quantified payload variables include occurrences in
+guards. Replay proves the equality over the original typed expressions
+before using it to rewrite an induction case. The bound on table size
+does not restrict recursion depth or the length of a stream.
+
+The recursive comparison may use congruence for the same resolved
+callee on pointwise equal arguments. In particular, the accumulator
+passed through a recursive call can use an equivalent bit expression.
+Each such equality needs its own proof. The rule never infers equal
+behavior from matching signatures or common claims.
+`tests/lean/verification/literal_run.hl` compares a scalar fixed-code
+literal reader followed by a limit with a fused reader for arbitrary
+sequences of wire bits. The result is the literal prefix followed by
+truncation, end of block, a length symbol, rejection of a reserved code
+or buffer exhaustion. It assumes the initial cursor is at a code
+boundary and stops before length extensions and distances.
+
+A residual constructor equation may depend on guards that differ
+between the two sides. Discovery builds a word expression sufficient
+for equality. Identical terms yield one. Unequal constructor tags
+yield zero. Word comparisons, application congruence and the original
+branch predicates combine these indicators. An unknown comparison
+may contribute zero but cannot establish equality. Replay proves
+`HaleIR.Structural.Certified` for both complete terms and proves the
+indicator is one on every input. Both are required. This permits
+unreachable error arms without discarding them or assuming input
+validity. A failed sufficient condition does not refute the original
+claim. Refutation still requires a disagreement on actual inputs.
+
+For example, the second claim in `literal_run.hl` recovers the low
+eight bits of every input cell after variable-width encoding, followed
+by the end marker. Its proof needs to exclude the length, reserved
+and truncated outcomes on the writer's image. The bounded reader
+comparison covers all tapes independently of this round trip.
+
+**Induction over groups of constructors.** A unary function over a
+family with one recursive constructor and one or more terminal
+constructors may require a longer induction step. Discovery tries
+successive prefix lengths up to 16 with at most 32 cases in all.
+At each length it checks every shorter ending, including the empty
+prefix. Only the full prefix may use the equation on its remaining
+tail. Every payload position has its own binder. The replay package
+includes a lemma for each pattern and a structurally recursive
+comparison theorem. Lean checks coverage and strict descent. Failure
+to find a step leaves the claim open unless there is an actual
+counterexample. These limits never restrict the input sequence.
+
+**Composition of pure calls.** When the implementation
+and specification take the same intermediate input `p(x)` and pass
+the remaining arguments unchanged, the compiler first tries induction
+on an arbitrary value of the intermediate type. Replay specializes
+this stronger theorem to `p(x)`. A malformed producer does not make
+the comparison vacuous. Its calls still have to evaluate under the
+execution projection. Both consumers could agree on a wrong producer,
+so this rule alone establishes no independent property of `p`.
+
+For a comparison of `h(p(x), y)` with
+`k(q(x), y)`, the compiler may propose a unary function `m` whose input
+and result types connect the two intermediate values. The remaining
+arguments `y` are the same arbitrary inputs in positional order. Two
+independent inductions must establish
+
+- `h(z, y) = k(m(z), y)` for every intermediate value `z` and every `y`
+- `m(p(x)) = q(x)` for every input `x`
+
+Replay specializes the first theorem at `p(x)` and transports the
+second through `k` with the **same** `y`. The kernel checks the resulting
+equality against the ordinary entry points. Matching types only guide
+discovery. The compiler checks the entire dependency closure of each
+candidate and includes the successful candidate in the execution
+projection. No other claim becomes a premise. Direct induction runs
+first. When that fails, at most eight typed candidates are considered,
+starting with the functions already needed by the comparison.
+
+A capacity proof may follow nonrecursive forwarding functions as
+long as the same budget argument reaches the limiter. Replay applies
+the limiter bound to the specification entry with its original
+arguments. Arithmetic on that slot requires a separate proof.
+
+Structural returns have a separate execution projection.
+`HaleIR.Structural.Code` uses the resolved typed requests in this
+claim's dependency closure. A request carries actual argument values.
+The body matches the first argument when the source inspects its tag.
+Each `bind` evaluates its left operand before passing that result to
+its continuation. Calls evaluate arguments in positional order and
+require a derivation for the requested body. A guard evaluates just
+the selected branch. Word primitives use `HaleIR.eval` on their
+evaluated operands and positive-literal remainder uses signed
+`BitVec.srem`.
+
+`c_N_projection` proves that the terminating evaluations of each
+request have exactly one result and that this result exists for every
+input. The proof relates the evaluation to its separately emitted
+equation. Self calls use induction on an immediate recursive child.
+The theorem also transfers the proved equality between each member
+and the specification to all their possible returned values.
+`Projects.substitute` permits distinct request types and bodies.
+It requires equality of the observed values. No statement about
+allocation, termination under a stack limit, elapsed time or the
+command's output follows. The projection inventory is stored in
+`structural_projections`. It records the request indices within
+this package and the resolved function names.
+
+The structural program's optional `command` records the arguments of
+the equality assertions and the final signed print in an ordinary
+free `main`. Each `Value::Apply` uses the program's function table.
+A `Value::Construct` carries the family and the variant index in that
+family. Neither index is a position in a claim's dependency list.
+
+The command accepts immutable locals, `std::test::assert` on word
+equality or `std::test::assert_eq_int` with a literal message, and
+one final builtin `println` of a word. `equalities` preserves both
+operands in source order. The first false equality prevents the
+print. `printed` is the argument expression even when the command
+would fail. The projection never assumes a check passes.
+
+The same typed reader projects the operands and constructor fields.
+It substitutes every local with a closed value and validates all
+called definitions, including unused initializers. `order` gives
+the checked dependency indices with callees before callers. Closed
+expressions allow 96 levels and the entry allows 4096 nodes counting
+each expanded use and each initializer. The projection rejects
+additional effects, other statements and unresolved calls. An absent
+command leaves the independent return and projection theorems intact.
+
+When the entry calls a member or the reference, the claim's equations
+cover all its dependencies, and it has at most 64 equality checks,
+`c_N_command` proves `HaleIR.Structural.Command.Projects`. This root is
+listed under `command` in the `structural_projections` row.
+`HaleIR.EquationsN.command` contains the ordered checks and the
+signed print argument. `commandResult` expresses the expected
+outcome directly over the same closed inputs and equations.
+
+`Command.Executes` evaluates each operand with the same `Runs` relation
+as `c_N_projection`. It continues only on equality. A failed check
+gives `none` without evaluating the rest of the command. Reaching the
+printer gives `some w` for the argument word. The theorem shows that
+each possible outcome equals `commandResult` and that this result
+exists. It does not establish host rendering, status, allocation or
+the diagnostic emitted on failure. A Wasm entry's return value and
+the process status propagated by its host are separate observations.
+Reading the entry and substitution of immutable locals remain trusted.
+
+Where the command uses a proved member, `c_N_outcome` transports the
+same execution relation to `specifiedResult`. The compiler replaces
+member applications in the observation by the reference at the same
+arguments, using the universal member equations. It retains ordered
+checks except those whose operands become identical. The program and
+its execution evidence are unchanged. `Command.Projects.compare` requires
+equality of the complete optional results for two projected commands
+even when they use different request types. It gives equivalence of
+their sets of outcomes in this fragment. A shared claim alone supplies
+no such equality. Both roots remain separate from linked evidence.
+
+For a structural claim returning a word, `c_N_print_I_as_R` applies
+`HaleIR.PrintsWord.transfer` to each member request `I` and the
+specification request `R`. The adapter supplies one decoder per
+argument from the same host input. Its precondition must cover
+successful decoding and any target resource requirements. On that
+domain it must establish both
+
+- `member_execution`, a `Runs` derivation for request `I` on those
+  arguments with the adapter's word as the result, and
+- `prints_word`, a `HaleIR.PrintsWord` proof that the target command
+  prints that word and exits successfully on the same host input.
+
+The transfer uses uniqueness of ordered execution to identify the
+word with the member's return, then uses the proved return equality
+to conclude `PrintsWord` for the specification. Both observations
+and the precondition are unchanged. Raw command events alone leave
+their rendering and the behavior of the target adapter open.
+
+Each `structural_projections` row lists these conditional roots in
+`word_transfers`, with indices into its `functions` table. The field
+is absent for constructor-valued returns. `ingest-lean --package`
+checks the indices and premise labels. Before folding imports, it
+compares the full function index set with the projection's request
+types and direct execution proofs. A print transfer must use its
+stated request, reference and member equation. For a closed command,
+the request indices in its code must match the functions in its
+result and the execution proofs used directly. A transported outcome
+must use that command proof and the member equations for its
+replacements. Ingestion imports the compiled package and checks each
+reported command or outcome against its complete type without extra
+premises. It reconstructs each print transfer from the reference
+argument types and the member request. The same host input
+must drive the decoders and the same precondition must apply to both
+premises and the conclusion. An extra premise or a change to their
+order invalidates the reported contract. Lean checks the order, arguments
+and multiplicity of the supplied calls. Source names remain
+compiler-supplied labels. The target still owes both premises.
+
+The structural projection, command, outcome and conditional print
+transfer are model proofs. The inventory reserves those names even
+if an optional projection row or field was omitted. Linked evidence
+requires a separate artifact proof. A claim ordinal in a linked root
+name must agree with the ordinal on the binding. A command may cite
+a model outcome as a reference while supplying its own proof of the
+printed result.
+
+Parsing, typing, resolution, mapping the checked declarations to the
+request signatures and extracting their match arms and expressions
+remain trusted. The structural equations still come from that same
+extraction. Replaying the projection checks the translation from the
+ordered operations to total functions, including the result on every
+constructor. It cannot detect a front-end mistake common to both
+representations.
 
 `HaleIR.RefinesBy` relates two executions under one input predicate and
 an explicit observation relation. It allows different representations of
@@ -2570,9 +2962,10 @@ compose. Two implementations satisfying common predicates can still
 disagree on an outcome. A comparison of state, events or failures must
 specify which observations matter and justify that comparison separately.
 
-`HaleIR.SameWord` observes just the return on all inputs. Both
-`Refines.sameWord` and `ReturnsLike.member` expose this relation for a
-selected function in the model. The latter checks the ordered group
+`HaleIR.SameResult` observes just the complete return on all inputs.
+`ReturnsLike.member` provides this relation for a selected entry.
+`HaleIR.SameWord` specializes it to words, as used by `Refines.sameWord`.
+`ReturnsLike` checks the ordered group
 against the reified entries for the structural fragment. To transport
 an output proof, `PrintsWord.transfer` also requires a target execution
 under its own explicit precondition, decoded stdout equal to the signed
@@ -2700,7 +3093,7 @@ Bitwise `&`, `|`, `^` and `~` operate on all 64 bits. Both `<<` and
 zero and 63. A body with an unsupported shift leaves its consumers
 open. The verifier never reduces a shift count modulo the word size.
 
-For an equality of bit expressions with at most 256 nodes across
+For an equality of bit expressions with at most 512 nodes across
 both operands, the compiler traces each output bit to a Boolean
 expression on indexed input bits. It simplifies constant inputs to
 gates and cancels equal inputs to exclusive-or. Identical routes at
@@ -2710,6 +3103,24 @@ refute it. A counterexample still needs an actual input assignment.
 and checks every position by kernel reduction. This proof does not
 depend on a native computation oracle. The source projection, including
 the width of each operand, remains trusted.
+
+An equality can also factor both operands through one common subterm
+`source & mask`, where the mask is a nonnegative literal. Replacing
+every copy of that subterm, including occurrences in guards, must
+leave no free inputs besides the replacement variable. The source
+itself may depend on several words. `HaleIR.Bits.masked` uses the
+typed substitution theorem and the upper bound on bitwise AND.
+The kernel compares the two residual expressions on **every** word
+from zero through the mask, inclusive. This is sufficient even if
+some words in that interval cannot occur. A disagreement refutes a
+claim only with a concrete assignment that fails the original goal.
+
+Search considers at most eight candidate masks, at most 1024 values
+per table and 524288 node visits charged by the sizes of both
+residual terms per row. Refusing an oversized table consumes no
+rows of that table. An exhausted search records the limit if the
+other rules also fail. The bounds limit discovery only. They impose
+no restriction on the original inputs.
 
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
@@ -3592,6 +4003,50 @@ journal write fails the audit even if the proof dependencies match.
 These checks relate the report to the package. Independent source
 comparison still requires a fresh projection with `--check-lean`.
 
+### Saturation over selected laws
+
+A proof projection over a finished application model may supply a
+table of scoped first-order statements. Keys identify obligations
+by provenance. They never establish a proposition. Each ordered
+data binder has its own sort. Each variable is a data ordinal within
+one statement. The producer must preserve symbol identity, application
+order and sort identity, including distinctions such as wrapping versus
+unbounded arithmetic. A projection that cannot preserve a domain or
+binder dependency must decline it. Local assumptions occupy a separate
+ordered list. Their indices cannot denote data variables.
+
+Only an explicit proof request may run the shared worklist. The
+checker first tries each goal in isolation. Accepted seeds have round
+zero. Each later round sees only facts accepted in earlier rounds.
+A typed application supplies one argument per data binder and one
+justification per assumption. A justification uses a target assumption
+or an earlier checked fact with all its arguments and assumption
+indices. An equality step can follow one or two oriented links.
+An equality may use the identity argument for an otherwise undetermined
+slot when both ordered binder lists have identical sorts. Each premise
+still needs a justification after substitution.
+Congruence lifts one such link into one position of an otherwise
+identical application. Intermediate results become available together
+at the end of the round. The worklist revisits open goals when a
+conclusion or a rule premise can be affected. It does not synthesize
+new claims.
+
+The independent evidence validator checks scopes, signatures, exact
+substitution, argument and premise counts, path orientation and strict
+round descent before the producer-specific proof checker admits a
+step. Replaying a selected proof requires its complete earlier evidence
+and new seed checks. Producers must bind the table and checker to the
+same model. No serialized verdict, source proof or unchecked law may
+stand in for that check.
+
+The default search stops at 32 rounds or 1,000,000 work units. Seed
+checks, goal visits, candidate scans, assumption scans, pattern matches
+and substitution visits consume work. A statement has at most 4,096
+nodes including binders and assumption entries, with term depth at
+most 64. A limit leaves unfinished goals open. A fixed point means
+only that the implemented rules admitted no additional obligations.
+Ordinary checking and runtime compilation do not request this search.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
@@ -3938,6 +4393,18 @@ imports the union of the manifest's model, derivation, execution and
 linked theorem roots. It records the roots in `roots.txt`. A manifest
 with no theorem roots cannot be audited. If supplied, the linked file
 must match the manifest's byte length and SHA-256.
+For a supplied Wasm module Lean also checks that the entire byte
+sequence equals the imported `artifactBytes` used by the instruction
+reader. This includes custom sections and trailing zero bytes. Omitting
+`--artifact` leaves the external file unchecked.
+
+Before folding imports, each direct artifact proof must be a theorem
+or lemma with a body declared in the package's `Artifact` module.
+This includes roots already selected in another role. Its dependencies
+may include model and derivation proofs from other modules. Module
+ownership alone does not check the meaning of an artifact theorem
+or establish which executable supplied its bytes.
+
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
 their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists

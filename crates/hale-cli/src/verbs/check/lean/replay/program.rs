@@ -193,7 +193,9 @@ pub(super) fn statement(
             let i = f.index();
             let lhs = word(t);
             let rhs = word(reference.1);
-            let check = super::refinement::agreement(t, reference.1);
+            let check = super::refinement::bit_equality(*n, t, reference.1)
+                .map(|term| format!("by have h := {term}; exact h"))
+                .unwrap_or_else(||format!("by intro ρ; simp only [HaleIR.eval] <;> exact ({})", super::SOLVE));
             writeln!(out,"theorem execution_{i} : HaleIR.SameWord r{i}.code.run r{spec}.code.run := by
   have agree : ∀ ρ : HaleIR.Inputs {n}, (@HaleIR.eval {n} ρ .word {lhs}) = (@HaleIR.eval {n} ρ .word {rhs}) := {check}
   exact HaleIR.Projects.transfer projection_{i} projection_{spec} agree").unwrap();
