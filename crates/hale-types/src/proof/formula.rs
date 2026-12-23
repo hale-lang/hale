@@ -36,11 +36,54 @@ fn record_field(e: &Expr) -> Result<String, &'static str> {
     Err("expected a record field")
 }
 
+fn observation(e: &Expr, old: bool) -> Option<Reference> {
+    use hale_syntax::ast::OrDisposition;
+    let number = |x: &Expr| match x {
+        Expr::Literal(Literal::Int(i), _) => Some(*i),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            operand,
+            ..
+        } => match operand.as_ref() {
+            Expr::Literal(Literal::Int(i), _) => Some(i.wrapping_neg()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (call, fallback) = match e {
+        Expr::Or {
+            inner,
+            disposition: OrDisposition::Substitute(x),
+            ..
+        } => (inner.as_ref(), Some(number(x)?)),
+        _ => (e, None),
+    };
+    let Expr::Call { callee, args, .. } = call else {
+        return None;
+    };
+    let Expr::Field { receiver, name, .. } = callee.as_ref() else {
+        return None;
+    };
+    let Expr::Ident(field) = receiver.as_ref() else {
+        return None;
+    };
+    match (name.name.as_str(), args.as_slice(), fallback) {
+        ("count", [], None) => Some(Reference::Count(field.name.clone(), old)),
+        ("at" | "get", [i], Some(k)) => {
+            Some(Reference::Element(field.name.clone(), old, number(i)?, k))
+        }
+        _ => None,
+    }
+}
+
 fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
     let next = depth
         .checked_sub(1)
         .ok_or("formula exceeds the projection depth")?;
     let lower = |x| word(x, next).map(Box::new);
+    if let Some(r) = observation(e, false) {
+        return Ok(Word::Arg(r));
+    }
     Ok(match e {
         Expr::Unary {
             op: UnaryOp::BitNot,
@@ -89,6 +132,9 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
             }
             Some(("old", [field @ Expr::Field { .. }])) => {
                 Word::Arg(Reference::Old(record_field(field)?))
+            }
+            Some(("old", [x @ (Expr::Call { .. } | Expr::Or { .. })])) => {
+                Word::Arg(observation(x, true).ok_or("unsupported old observation")?)
             }
             Some(("choose", [cond, yes, no])) => {
                 Word::If(condition(cond, next)?.into(), lower(yes)?, lower(no)?)
