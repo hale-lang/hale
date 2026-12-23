@@ -534,6 +534,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     for row in manifest["structural_projections"].as_array().into_iter().flatten() {
         structural::check(row, &rows)?;
     }
+    structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
     byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;

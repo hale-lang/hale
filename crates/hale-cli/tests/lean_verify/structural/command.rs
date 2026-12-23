@@ -8,6 +8,9 @@ use hale_frontend::{
 use hale_model::proof::structural::{Op, Program, Value};
 use std::process::Command;
 
+#[path = "command/coverage.rs"]
+mod coverage;
+
 fn project(dir: &Path, text: &str) -> Program {
     let file = dir.join("main.hl");
     fs::write(&file, text).unwrap();

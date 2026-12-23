@@ -420,9 +420,10 @@ Its theorem takes an input decoder and two proofs under the same
 precondition. The decoded call must return the observed word. The
 command must print that word in signed decimal followed by a newline
 and exit with status zero. The theorem then gives that exact command
-behavior for the interpreter's result. Auditing this conditional
-theorem leaves the linked claim open until a target supplies the
-proofs.
+behavior for the interpreter's result. The package audit checks the
+types of the closed command proofs and both premises of the print
+transfer in order. The linked claim stays open until a target supplies
+those proofs.
 
 The program and equation both depend on the compiler reading the
 resolved source correctly. The proof covers pure calls and their
