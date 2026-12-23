@@ -5916,6 +5916,13 @@ linked check holds each of these methods' instructions to its step,
 whether or not a claim names its locus. The compiler keeps such a
 method in the linked file for the check to read.
 
+A method needs no annotation for this. Where a claim about one
+invocation selects a caller over a method, the model finds the step of
+the method the chain ends in and composes the callers' steps from it
+(see [Repetition through a method or callable seam](#repetition-through-a-method-or-callable-seam)), and those methods
+are held to their steps as annotated ones are.
+`tests/lean/regressions/wasm-dial.hl` is such a service.
+
 The method is read as a tree of events, as a record method is, and
 `HaleTrace.respond` gives what every run of it leaves in its state
 words and what it returns. Three things a handler does are followed
@@ -5970,6 +5977,15 @@ is the one the model's own theorems are about. For a composed caller
 `method_N` is the composition the model wrote, so its `handles_N` is
 about the whole handler: the request adapted, the callee's step, the
 reply adapted.
+
+The model composes a caller's `method_N` only where its callee's step
+repeats. It has the caller's step in another form either way:
+`Functional.method_N`, over the same state words in one row, which is
+the form its claims about the caller are stated over. Where there is
+no `method_N`, a caller on a native target is held to
+`Functional.method_N` instead. Its entry names that definition under
+`model`, its `handles_N` is the same obligation, and it has no
+`repeats_N`, since nothing says the step repeats.
 
 Where the model proved the step idempotent, the linked method inherits
 the law:

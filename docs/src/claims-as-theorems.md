@@ -1245,6 +1245,16 @@ theorem is about is one run of one method. It does not follow the
 claim through the method's callers or through the dispatch that
 reaches it.
 
+None of this needs an annotation. `tests/lean/regressions/wasm-dial.hl`
+has a handler over a child's method and no `@idempotent` anywhere. Its
+two `ensures` claims select the handler, the model finds the child
+method's step and composes the handler's from it, and both methods are
+held to their steps on the linked code, with both claims bound. If the
+child's method does not repeat (make it add to its field instead of
+setting it), the claims are still bound: the handler is held to the
+form of its step the claims are stated over, and the package simply
+has no `repeats_N` for it.
+
 `artifact.methods` in the manifest has a row for each method with a
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that

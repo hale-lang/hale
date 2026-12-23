@@ -616,3 +616,212 @@ fn claims_about_one_invocation_are_bound_to_the_linked_methods() {
     assert!(err.contains("claim `receipt` violated"), "{err}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The dial service, which has no repository and no annotation, built
+/// for the host. `tag` names the scratch directory.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn dial(tag: &str, edits: &[(&str, &str)]) -> (PathBuf, String) {
+    let dir = scratch(tag);
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-dial.hl")).unwrap();
+    let mut edited = source.clone();
+    for (from, to) in edits {
+        assert!(edited.contains(from), "{from}: {source}");
+        edited = edited.replace(from, to);
+    }
+    fs::write(dir.join("main.hl"), &edited).unwrap();
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !cfg!(target_arch = "aarch64") {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    (dir, source)
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn check_linked(dir: &Path) -> (i32, String, String) {
+    run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app",
+            "--check-lean",
+            "pkg",
+        ],
+        dir,
+    )
+}
+
+/// A service needs no annotation to be held to its step. The model
+/// finds the step of `Dial::choose` and composes `Relay::rotate`'s
+/// from it, as it does for the Wasm target, and the two claims about
+/// one invocation of `Relay::rotate` are bound to its linked body.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn an_unannotated_service_is_held_to_its_step_and_its_claims_are_bound() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, source) = dial("native-dial", &[]);
+    let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let rows = a["methods"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{a}");
+    for r in rows {
+        let f = r["function"].as_u64().unwrap();
+        assert_eq!(r["status"], "linked", "{r}");
+        assert_eq!(r["theorem"], format!("handles_{f}"), "{r}");
+        assert_eq!(r["repetition"], format!("repeats_{f}"), "{r}");
+    }
+    let rotate = rows.iter().find(|r| r["method"] == "Relay::rotate").unwrap()["function"].clone();
+    let bindings = a["bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 2, "{a}");
+    for b in bindings {
+        assert_eq!(b["function"], rotate, "{b}");
+        assert_eq!(b["symbol"], "Relay.rotate", "{b}");
+        assert_eq!(b["observation"], "method-commit-and-receipt", "{b}");
+    }
+    // The reachability claim is about no one method's run.
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]), "{a}");
+
+    // The same declarations over a different receipt: the artifact is
+    // built from a program that replies the earlier reading plus three,
+    // with claims to match. Against the source as it was, it is refused.
+    let (other, _) = dial(
+        "native-dial-relinked",
+        &[
+            ("prior + 1", "prior + 3"),
+            (
+                "first.before == 11 && next.before == 7",
+                "first.before == 13 && next.before == 9",
+            ),
+            ("old(dial.reading) + 1", "old(dial.reading) + 3"),
+        ],
+    );
+    fs::copy(other.join("app"), dir.join("app")).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("main.hl")).unwrap(), source);
+    let (code, out, err) = check_linked(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(other).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A claim about one invocation does not need the method to repeat.
+/// Here the dial adds, so its step does not repeat and the model
+/// composes no `method_N` for the caller. The caller is held to the
+/// model's `Functional.method_N` instead, which its claims are stated
+/// over, and both claims are bound. No repetition is claimed.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn claims_are_bound_where_the_callee_does_not_repeat() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, _) = dial(
+        "native-dial-add",
+        &[
+            ("self.reading = d", "self.reading += d"),
+            (
+                "dial.reading == shift.desired + 2",
+                "dial.reading == old(dial.reading) + (shift.desired + 2)",
+            ),
+            ("next.before == 7", "next.before == 17"),
+        ],
+    );
+    let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert!(
+        m["inferred_repetition"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["status"] == "refuted"),
+        "{m}"
+    );
+    let a = &m["artifact"];
+    let rows = a["methods"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{a}");
+    for r in rows {
+        assert_eq!(r["status"], "linked", "{r}");
+        assert!(r.get("repetition").is_none(), "{r}");
+    }
+    let rotate = rows.iter().find(|r| r["method"] == "Relay::rotate").unwrap()["function"]
+        .as_u64()
+        .unwrap();
+    let entry = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["function"] == rotate)
+        .unwrap();
+    assert_eq!(entry["model"], format!("Functional.method_{rotate}"), "{entry}");
+    let bindings = a["bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 2, "{a}");
+    for b in bindings {
+        assert_eq!(b["function"], rotate, "{b}");
+        assert_eq!(b["observation"], "method-commit-and-receipt", "{b}");
+    }
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(artifact.matches("    HaleTrace.Upholds .eight ").count(), 2);
+    assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 0);
+
+    // An edit of the caller is refused: it adds two to the request
+    // before the call, and is made to add three.
+    let at = entry["offset"].as_u64().unwrap() as usize;
+    let window = entry["window"].as_u64().unwrap() as usize;
+    let path = dir.join("app");
+    let mut bytes = fs::read(&path).unwrap();
+    let code = &mut bytes[at..at + window];
+    let edited = if cfg!(target_arch = "aarch64") {
+        // add x_, x_, #2
+        (0..window / 4).find_map(|i| {
+            let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
+            (word & 0xffff_fc00 == 0x9100_0800).then(|| {
+                let other = (word & !0x003f_fc00) | (3 << 10);
+                code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+            })
+        })
+    } else {
+        // add r_, 2, or lea r_, [r_ + 2]: an eight-bit immediate of two
+        // after an add or a displacement byte.
+        (1..window - 1).find_map(|i| {
+            let add = code[i - 1] == 0x83 && code[i] & 0xf8 == 0xc0 && code[i + 1] == 2;
+            let lea = i >= 2 && code[i - 2] == 0x8d && code[i - 1] & 0xc0 == 0x40 && code[i] == 2;
+            if add {
+                code[i + 1] = 3;
+                Some(())
+            } else if lea {
+                code[i] = 3;
+                Some(())
+            } else {
+                None
+            }
+        })
+    };
+    assert!(edited.is_some(), "no add of two in the caller: {entry}");
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = check_linked(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -140,6 +140,21 @@ struct Plan {
     /// list them: a caller's kept fields, all of them, before its
     /// child's. A claim is read on the linked body only then.
     aligned: bool,
+    /// Whether the step is the model's `Functional.method_N`, over the
+    /// state words in one row, and not its `method_N`. The model has
+    /// that form of a caller's step whether or not its callee repeats.
+    functional: bool,
+}
+
+impl Plan {
+    /// The model's definition the linked method is held to.
+    fn model(&self, id: usize) -> String {
+        if self.functional {
+            format!("Functional.method_{id}")
+        } else {
+            format!("method_{id}")
+        }
+    }
 }
 
 fn leaf(
@@ -177,6 +192,7 @@ fn leaf(
         unfold: vec![format!("method_{id}")],
         law: matches!(repeated(m), Repetition::Proved { .. }).then(|| format!("idempotent_{id}")),
         aligned: true,
+        functional: false,
     })
 }
 
@@ -209,10 +225,6 @@ fn plan(
         return Err("a chain of callers deeper than is read");
     }
     let inner = plan(model, inferred, a.target, depth + 1, width)?;
-    // The model defines a caller's step only where its callee's repeats.
-    if inner.law.is_none() {
-        return Err("the callee's step has no repetition proof, so the model composes none");
-    }
     let f = &model.entities.functions[id.index()];
     let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
     let (cells, shape) = match &a.child {
@@ -239,6 +251,36 @@ fn plan(
         }
         None => (inner.cells.clone(), inner.shape.clone()),
     };
+    let aligned = inner.aligned && (a.child.is_none() || a.offset == a.frame.len());
+    // The model composes a caller's `method_N` only where its callee's
+    // step repeats. Its `Functional.method_N`, which its claims about
+    // the caller are stated over, it has either way, and a native
+    // method is held to that one: the same words, in one row.
+    if inner.law.is_none() {
+        let none = "the callee's step has no repetition proof, so the model composes none";
+        let m = facts
+            .subjects
+            .get(&id)
+            .and_then(|step| step.as_ref().ok())
+            .filter(|m| width == 8 && aligned && m.fields.len() == cells.len())
+            .ok_or(none)?;
+        let out = match (m.reply.len(), m.reply_fields.is_some()) {
+            (0, _) => Out::Nothing,
+            (1, false) => Out::Word,
+            (1, true) => Out::Record,
+            _ => return Err("a reply of several words"),
+        };
+        return Ok(Plan {
+            shape: Shape::Leaf(cells.len()),
+            cells,
+            inputs: inputs(&m.arguments)?,
+            out,
+            unfold: vec![format!("Functional.method_{}", id.index())],
+            law: None,
+            aligned: true,
+            functional: true,
+        });
+    }
     let id = id.index();
     let mut unfold = inner.unfold.clone();
     unfold.extend([
@@ -272,7 +314,8 @@ fn plan(
         },
         unfold,
         law: Some(format!("idempotent_{id}.1")),
-        aligned: inner.aligned && (a.child.is_none() || a.offset == a.frame.len()),
+        aligned,
+        functional: false,
     })
 }
 
@@ -288,14 +331,10 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
         return vec![];
     }
     let facts = &model.analyses.proof_bodies;
-    // Wasm services can be selected through an invocation without
-    // any repository annotation. Use the model emitter's discovery
-    // for both the roots and the callees of composed steps.
-    let inferred = if target.arch == TargetArch::Wasm32 {
-        Discovery::collect(facts)
-    } else {
-        Discovery::default()
-    };
+    // A service can be selected through an invocation without any
+    // repository annotation. Use the model emitter's discovery for
+    // both the roots and the callees of composed steps.
+    let inferred = Discovery::collect(facts);
     let own = facts
         .methods
         .iter()
@@ -341,6 +380,7 @@ pub(super) struct Linked {
     cells: usize,
     arrive: Vec<usize>,
     aligned: bool,
+    functional: bool,
 }
 
 /// `_ | ⟨x0, _ | ⟨x1, _ | ⟨_, _⟩⟩⟩`: a list of exactly these names.
@@ -460,7 +500,7 @@ pub(super) fn emit(
         let mut entry = json!({"function":id,"abi":"hale-method",
             "evidence":"instruction-semantics","symbol":symbol,"arity":n,
             "cells":p.cells.iter().map(|c| c.json()).collect::<Vec<_>>(),"pointer_bytes":8,
-            "model":format!("method_{id}"),"run":format!("hrun_{id}"),
+            "model":p.model(id),"run":format!("hrun_{id}"),
             "execution":format!("handles_{id}"),
             "address":w.address,"offset":w.offset,"window":w.bytes.len(),
             "runtime":{"targets":runtime},
@@ -535,7 +575,8 @@ fn prove(text: &mut String, id: usize, symbol: &str, p: &Plan, decoded: Decoded<
     let list = lean_list(&all);
     let holes = vec!["_"; d + n].join(" ");
     let scope = lean_list(&p.cells.iter().map(|c| c.lean()).collect::<Vec<_>>());
-    let step = format!("method_{id} {} {}", p.shape.pack(&state), tuple(&request));
+    let model = p.model(id);
+    let step = format!("{model} {} {}", p.shape.pack(&state), tuple(&request));
     let after = lean_list(&p.shape.unpack("r"));
     let unfold = p.unfold.join(", ");
     // The Wasm reader resolves symbols and signatures from the module.
@@ -565,10 +606,22 @@ def hreply_{id} (_ : List W) : HaleTrace.Reply W := .other
             "answers_state_of_program",
         ),
         out => {
-            let (what, form) = if out == Out::Word {
-                ("the word it returns", "ofOption")
-            } else {
-                ("a record of the one word", "ofRecord")
+            // `method_N` replies an optional word, whatever the method
+            // returns it in. `Functional.method_N` replies a record as
+            // the row of its fields.
+            let (what, replied) = match (out, p.functional) {
+                (Out::Word, _) => (
+                    "the word it returns",
+                    format!("HaleTrace.Reply.ofOption ({step}).2"),
+                ),
+                (_, false) => (
+                    "a record of the one word",
+                    format!("HaleTrace.Reply.ofRecord ({step}).2"),
+                ),
+                (_, true) => (
+                    "a record of the one word",
+                    format!("HaleTrace.Reply.record [({step}).2.1]"),
+                ),
             };
             (
                 format!(
@@ -576,7 +629,7 @@ def hreply_{id} (_ : List W) : HaleTrace.Reply W := .other
 /-- The model's reply of `{symbol}`: {what}. -/
 def hreply_{id} (all : List W) : HaleTrace.Reply W :=
   match all with
-  | {list} => HaleTrace.Reply.{form} ({step}).2
+  | {list} => {replied}
   | _ => .other
 "
                 ),
@@ -598,7 +651,7 @@ def hscope_{id} : List HaleTrace.Cell := {scope}
 def hcode_{id} : Option (List HaleTrace.Pos × HaleTrace.Reply HaleTrace.Pos) :=
   HaleTrace.respond {width} {receiver} {calls_l} {allocs_l} hscope_{id} {regs} {givens} htree_{id}
 
-/-- The model's step of `{symbol}` on the state words: `method_{id}`,
+/-- The model's step of `{symbol}` on the state words: `{model}`,
     which comes from the source alone, applied to the state words at
     entry and the request. -/
 def hstate_{id} (all : List W) : List W :=
@@ -618,7 +671,7 @@ theorem hrun_{id} ({vars} : W) :
 
 /-- The linked method realizes the model's step. Every run of it,
     replayed on the memory it started with, leaves the state words as
-    `method_{id}` gives them and delivers the reply `method_{id}` gives:
+    `{model}` gives them and delivers the reply `{model}` gives:
     whatever the registers at entry and whatever each untracked load
     and each call returns. The premises are in `HaleTrace.Answers`. The
     statement names no instruction. -/
@@ -676,6 +729,7 @@ theorem repeats_{id} :
         cells: d,
         arrive: by(false).chain(by(true)).map(|(k, _)| k).collect(),
         aligned: p.aligned,
+        functional: p.functional,
     }
 }
 
@@ -814,9 +868,44 @@ pub(super) fn claims(
                 ),
                 Out::Record => (
                     format!(".record [{result}]"),
-                    format!("some {result}"),
+                    if l.functional {
+                        format!("({result}, ())")
+                    } else {
+                        format!("some {result}")
+                    },
                     "method-commit-and-receipt",
                 ),
+            };
+            // The model's theorem is about `Functional.invoke_N`. Where
+            // the method is held to `method_N`, `functional_retry_N` is
+            // the model's proof that the two are one function. Where it
+            // is held to `Functional.method_N`, the invocation is that
+            // step by `method_behavior_N`.
+            let behavior = if matches!(method.program, MethodSource::Call(_)) {
+                format!("method_behavior_{id}.1")
+            } else {
+                format!("method_behavior_{id}")
+            };
+            let (step_fn, bridge) = if l.functional {
+                (
+                    format!("Functional.method_{id}"),
+                    format!(
+                        "have h := call
+      rw [HaleIR.ReturnsStep.at_call {behavior}] at h
+      exact Option.some.inj h"
+                    ),
+                )
+            } else {
+                (
+                    format!("method_{id}"),
+                    format!(
+                        "have h := functional_retry_{id}.2 {} {}
+      rw [call] at h
+      exact (Option.some.inj h).symm",
+                        tuple(&before),
+                        tuple(&request)
+                    ),
+                )
             };
             let mut obtained = after.clone();
             if l.out != Out::Nothing {
@@ -833,11 +922,6 @@ pub(super) fn claims(
             let mut says = String::new();
             if let Some((_, reference, members, claim)) = &group {
                 let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
-                let behavior = if matches!(method.program, MethodSource::Call(_)) {
-                    format!("method_behavior_{id}.1")
-                } else {
-                    format!("method_behavior_{id}")
-                };
                 let code = replay::refinement::word(members[index].1);
                 let spec = replay::refinement::word(reference.1);
                 let words = before.iter().chain(&request).cloned().collect::<Vec<_>>();
@@ -893,10 +977,8 @@ theorem {label}{binders} :
     rcases a with {} <;>
       first | (simp at ha; done) | (simp at ha; omega) | skip
     obtain ⟨{}⟩ := {law} {}{extras}
-    have step : method_{id} {} {} = ({}, {model_reply}) := by
-      have h := functional_retry_{id}.2 {} {}
-      rw [call] at h
-      exact (Option.some.inj h).symm
+    have step : {step_fn} {} {} = ({}, {model_reply}) := by
+      {bridge}
     simp only [hstate_{id}, hreply_{id}, hclaim_{n}_{id}, List.cons_append, List.nil_append, step,
       HaleTrace.Reply.ofOption, HaleTrace.Reply.ofRecord]
     {close})",
@@ -910,8 +992,6 @@ theorem {label}{binders} :
                 l.shape.pack(&before),
                 tuple(&request),
                 l.shape.pack(&after),
-                tuple(&before),
-                tuple(&request),
             )
             .unwrap();
             bindings.push(json!({"ordinal":n,"function":id,"symbol":symbol,"theorem":label,
