@@ -2,9 +2,9 @@
 //! signed-word or string output. Keep its computation, layouts and method commits
 //! independent of the linked instruction stream.
 mod native;
-pub(super) use native::literal_addresses;
 use super::*;
 use hale_model::proof::{Command, Print};
+pub(super) use native::literal_addresses;
 const CORE: &str = include_str!("../../../../../../../../lean/Verification/Command.lean");
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmCommand.lean");
 
@@ -172,14 +172,16 @@ pub(super) fn emit(
         "\nset_option linter.unusedVariables false in\ndef sourceCommand : HaleCommand.Result :="
     )
     .unwrap();
+    let mut slots = String::new();
     let mut fold = "";
     for (i, t) in c.slots.iter().enumerate() {
         let x = replay::expr(t, None);
         if x.contains("HaleControl.repeatAdd") {
             fold = "\n  simp only [HaleControl.repeatAdd_eq]";
         }
-        writeln!(text, "  let x{i} : BitVec 64 := {x}").unwrap();
+        writeln!(slots, "  let x{i} : BitVec 64 := {x}").unwrap();
     }
+    text.push_str(&slots);
     writeln!(
         text,
         "  ⟨{answer},{}, {},0⟩
@@ -195,10 +197,32 @@ theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
     )
     .unwrap();
     checked.insert(index, "command_checked".into());
-    Ok(Some(
-        json!({"function": index,"symbol":"main","theorem":"command_checked","evidence":"instruction-semantics",
-        "observation":observation,
+    let mut command = json!({"function": index,"symbol":"main","theorem":"command_checked",
+        "evidence":"instruction-semantics","observation":observation,
         "requires":"quiescent runtime, valid stack, successful runtime contracts and host calls",
-        "receivers":c.owners, "offsets":offsets,"storage":storage,"commits":c.commits}),
-    ))
+        "receivers":c.owners, "offsets":offsets,"storage":storage,"commits":c.commits});
+    if let (TargetArch::Wasm32, Print::Signed(slot)) = (target.arch, &c.output) {
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmPrint.lean"
+        ));
+        writeln!(
+            text,
+            "
+set_option linter.unusedVariables false in
+def sourcePrinted : BitVec 64 :=
+{slots}  x{slot}
+
+theorem command_prints :
+    HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => True)
+      (fun _ => targetCommand) (fun _ => sourcePrinted) :=
+  HaleWasm.prints sourcePrinted command_checked rfl rfl
+"
+        )
+        .unwrap();
+        command["prints"] = json!("command_prints");
+        command["host"] = json!(
+            "successful signed decimal formatting with one trailing newline and no other output"
+        );
+    }
+    Ok(Some(command))
 }

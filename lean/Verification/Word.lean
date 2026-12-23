@@ -41,6 +41,7 @@ inductive Expr where
   | sub (x y : Expr)
   | mul (x y : Expr)
   | band (x y : Expr)
+  | shr (x : Expr) (amount : Nat)
   | host
 
 /-- Decoders introduce inputs only below the declared arity. Value proofs
@@ -53,12 +54,13 @@ def Expr.eval (arg : List W) : Expr → Option W
   | .sub p q => do return (← p.eval arg) - (← q.eval arg)
   | .mul p q => do return (← p.eval arg) * (← q.eval arg)
   | .band p q => do return (← p.eval arg) &&& (← q.eval arg)
+  | .shr p k => do return (← p.eval arg) >>> k
   | .pick op a b x y => do
     return op.select (← a.eval arg) (← b.eval arg) (← x.eval arg) (← y.eval arg)
   | .host => none
 
 def Expr.hostFree : Expr → Bool
-  | .clip e => e.hostFree
+  | .clip e | .shr e _ => e.hostFree
   | .input _ | .lit _ => true
   | .add p q | .sub p q | .mul p q | .band p q => p.hostFree && q.hostFree
   | .pick _ a b x y => a.hostFree && b.hostFree && x.hostFree && y.hostFree
@@ -76,6 +78,9 @@ theorem total (code : Option Expr) (h : noHost code) (x : List W) :
     change ∃ y, e.eval x = some y
     induction e with
     | input _ | lit _ | host => simp_all [Expr.eval, Expr.hostFree]
+    | shr e k ih =>
+      obtain ⟨w,hw⟩ := ih h
+      exact ⟨w >>> k, by simp [Expr.eval,hw]⟩
     | clip e ih =>
       obtain ⟨w,hw⟩ := ih h
       exact ⟨clearNegative w, by simp [Expr.eval,hw]⟩
