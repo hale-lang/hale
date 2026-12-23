@@ -77,6 +77,9 @@ structure Image (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
     Law d n seeds gen → Complete d n seeds gen host hstart → 0 < n →
     ∀ s ∈ seeds.values, ∀ p ∈ d.rows, picture d n gen host hstart s p =
       some (Marginal.normalized d n gen s p)
+  observed : ∀ {β σ ε : Type} {seeds : Population β} {gen hstart} {host : Driver σ ε} {n},
+    Law d n seeds gen → Complete d n seeds gen host hstart → 0 < n →
+    Reads c seeds gen (picture d n gen host hstart) 0
   unbiased : ∀ {β σ ε : Type} {seeds : Population β} {gen hstart} {host : Driver σ ε} {n},
     Law d n seeds gen → Complete d n seeds gen host hstart → 0 < n →
     ∀ p ∈ d.rows, mean seeds (fun s => read (picture d n gen host hstart) s p) = c.target p
@@ -94,6 +97,13 @@ theorem image (frames : Recording.Certified d) (cam : Orthographic.Certified c d
   · exact fun n => ⟨transfer.witness n, finishes⟩
   · intro β σ ε seeds gen start host n law ok pos s hs p hp
     exact complete_read frames law ok pos hs hp
+  · intro β σ ε seeds gen start host n law ok pos
+    refine ⟨Rat.le_refl, spatial cam.layout, ?_⟩
+    intro s hs p hp
+    have atRay := transfer.signalAt law hs hp
+    rw [cam.layout.1] at hp
+    rw [complete_read frames law ok pos hs hp, atRay]
+    simp [accepts, Rat.sub_self, Rat.abs_zero]
   · intro β σ ε seeds gen start host n law ok pos p hp
     rw [← transfer.unbiased law pos p hp]
     unfold mean

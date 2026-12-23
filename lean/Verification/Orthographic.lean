@@ -41,9 +41,23 @@ def Camera.signal (c : Camera) (p : Position) (r : Nat) : Rat :=
 def Camera.target (c : Camera) (p : Position) : Rat :=
   average (c.signal p) (List.range c.offsets.length)
 
+/-- Every image has a spatial axis and a positive extent on each axis.
+    A universal obligation over an empty grid cannot certify an image. -/
+abbrev Camera.Spatial (c : Camera) : Prop :=
+  c.axes ≠ [] ∧ ∀ n ∈ c.axes, 0 < n
+
+theorem origin_mem {axes : List Nat} (positive : ∀ n ∈ axes, 0 < n) :
+    List.replicate axes.length 0 ∈ positions axes := by
+  induction axes with
+  | nil => simp [positions]
+  | cons x xs ih =>
+    rw [positions, List.length_cons, List.replicate_succ, List.mem_flatMap]
+    exact ⟨0, List.mem_range.mpr (positive x (by simp)),
+      List.mem_map.mpr ⟨_, ih (fun n h => positive n (by simp [h])), rfl⟩⟩
+
 def Camera.matches (c : Camera) (header : List String) (t : Tape)
     (out : Option (List String)) : Prop :=
-  out = some (header ++ (positions c.axes).map fun p =>
+  c.Spatial ∧ out = some (header ++ (positions c.axes).map fun p =>
     toString (((t p).map fun r => (c.ray p r).result).sum))
 
 def Camera.AtFront (c : Camera) (p : Position) (r : Nat) : Prop :=
@@ -56,7 +70,9 @@ abbrev Layout (c : Camera) (d : Sweep k) (cap : Nat) : Prop :=
   c.axes = d.axes ∧ c.steps.length = c.axes.length ∧ (∀ n ∈ c.steps, 0 < n) ∧
     c.offsets.length = d.domain ∧ cap ≤ c.halfWidth * c.halfWidth ∧
     (∀ b ∈ c.objects, b.center.length = c.axes.length ∧
-      b.squaredRadius ≤ c.halfWidth * c.halfWidth)
+      b.squaredRadius ≤ c.halfWidth * c.halfWidth) ∧ c.Spatial
+
+theorem spatial (layout : Layout c d cap) : c.Spatial := layout.2.2.2.2.2.2
 
 /-- All layers and the background must agree, including occluded layers. -/
 def check (c : Camera) (d : Sweep k) (spec : Body k) : Bool :=
@@ -97,7 +113,7 @@ theorem target_eq (ok : Rays c d spec) (layout : Layout c d cap)
 
 theorem commands (ok : Rays c d spec) (layout : Layout c d cap) (run : Rendered d spec)
     {t : Tape} (valid : d.valid t) : c.matches d.prefixLines t (some (d.output t)) := by
-  unfold Camera.matches
+  refine ⟨spatial layout, ?_⟩
   rw [layout.1]
   unfold Sweep.output Sweep.lines
   congr 2
@@ -128,14 +144,13 @@ def Camera.squared (c : Camera) (base : Population Nat) (n : Nat)
 
 def Camera.Allowed (c : Camera) (base : Population Nat) (n : Nat)
     (view : Position → List Nat → Option Rat) (δ : Rat) : Prop :=
-  WithinImage (positions c.axes) base (fun p => average (c.signal p)) view n δ
+  c.Spatial ∧ WithinImage (positions c.axes) base (fun p => average (c.signal p)) view n δ
 
 theorem allowed (ok : Rays c d spec) (layout : Layout c d cap) {n : Nat}
     {view : Position → List Nat → Option Rat} {δ : Rat} :
     c.Allowed d.population n view δ ↔
     WithinImage d.rows d.population (fun p => average (d.target spec p)) view n δ := by
-  unfold Camera.Allowed
-  rw [layout.1]
+  rw [Camera.Allowed, and_iff_right (spatial layout), layout.1]
   have close (p) (hp : p ∈ d.rows) (xs) (mem : ∀ r ∈ xs, r ∈ d.population.values) :
       average (c.signal p) xs = average (d.target spec p) xs := by
     unfold average

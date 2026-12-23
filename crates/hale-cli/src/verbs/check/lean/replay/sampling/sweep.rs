@@ -84,7 +84,7 @@ theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
             "theorem":format!("{name}_frames"), "status":"conditional",
             "requires":["valid_multi_frame_tape","ordered_host_trace","positive_frame_count"],
             "observations":["canonical_signed_lines","exact_widened_sum","normalized_rational",
-                "refused_or_incomplete_none","state_between_frames"]
+                "refused_or_incomplete_none","malformed_frame_none","state_between_frames"]
         }
     });
     law.row["output"]["source"] = match &d.source {
@@ -177,7 +177,8 @@ theorem {name}_recorded : HaleIR.Sampling.Recording.Image {id} {command} {refere
                         "theorem":format!("{name}_recorded"), "status":"conditional",
                         "requires":["ordered_host_trace","positive_frame_count",
                             "per_coordinate_product_law","all_seeds_complete"],
-                        "observations":["unbiased_decoded_values","exact_expected_squared_error",
+                        "observations":["nonempty_grid","exact_reading_per_seed_and_coordinate",
+                            "unbiased_decoded_values","exact_expected_squared_error",
                             "vanishing_expected_absolute_error","equivalent_recordings"]
                     });
                     scene

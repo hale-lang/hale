@@ -2224,6 +2224,9 @@ Its `Camera` contains the extents, strides, centers, squared radii, tie
 rules, layer values, background and a slab half-width w. The compiler
 chooses the smallest integer w covering every radius. The theorem
 checks coverage and supplies center depths w + 1, 3w + 2 and so on.
+The camera layout and image relations require at least one spatial
+axis with every extent positive. A header without pixels cannot
+satisfy these relations by ranging over an empty grid.
 At every supported position and draw the reconstructed contact scores
 and values agree with the full list of alternatives. The theorem
 certifies the frontmost intersection or miss, the ordered output
@@ -2310,8 +2313,10 @@ lines of each frame in the ordered trace. The host state carries across
 frame boundaries. A failed request ends the sequence and retains the
 last frame's completed prefix, refusal and post-state. The reader
 rejects histories with a failure or the wrong frame count. It checks
-the header and line count of every frame and parses the requested
-coordinate as a canonical signed decimal. The proof relates exact
+the header and line count of every frame and verifies that every
+data line is a canonical signed decimal before reading a coordinate.
+A malformed line invalidates every reading from that history, even
+at other coordinates. The proof relates exact
 integer addition of these values and rational division by the total
 number of draws per coordinate to the normalized estimate. A valid
 tape supplies that many in-range values to each coordinate.
@@ -2321,7 +2326,10 @@ unbiasedness, the exact expected total squared error and convergence
 of the expected total absolute error for these decoded readings. It
 requires a positive frame count, the product law at each coordinate
 and completion for **every** seed in the population. No premise about
-the numeric value observed on a successful run is needed. One
+the numeric value observed on a successful run is needed. The
+`observed` field proves the decoded values satisfy `Marginal.Reads`
+for this camera with zero tolerance. Every seed supplies a reading at
+the all-zero coordinate and at every other position in the grid. One
 witness uses the product tape shared across all coordinates with an
 always-accepting driver. This witness does not discharge the random
 generator law or the host contract for a concrete runtime. A host
