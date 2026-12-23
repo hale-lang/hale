@@ -2323,6 +2323,15 @@ generalizing the remaining arguments. Only a reference whose bound
 has no outstanding input premise receives a `_bytes` root. Result
 equality transfers that bound to each implementation.
 
+A projected scalar helper may produce a byte on every path or a byte
+or one fixed out-of-range literal. Its proof covers every input,
+including every recursive lookup. The latter summary can supply a byte
+only where a branch excludes that literal for the same resolved call
+and all its operands. Either operand order is allowed. Nested branches
+retain those facts within their own scope. A second unhandled marker,
+a wider mask or a check at a different index leaves the bound open.
+The proof observes the original word before any narrowing.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies
@@ -2343,6 +2352,17 @@ Arbitrary malformed input is a separate decoder obligation. In
 `ledger_bytes.hl`, two implementations refine a reference that skips
 input cells, masks a transformed signal and may report exhaustion.
 Its budget is argument 2 and its terminal payload can exceed 255.
+
+In `history.hl`, recursive `at` and checked `load` return bytes or
+256. Only the successful lookup is emitted. The resulting
+`c_0_capacity_arg2_bytes` covers overlapping copies, short history,
+bad distances and exhaustion. In `stored.hl`, `low` yields bytes
+unconditionally, so `c_2_capacity_bytes` covers the decoded prefix
+on arbitrary input, even when the last status is an error.
+`c_3_capacity_bytes` covers its round trip. This does not discharge
+the raw literal payload bound for every plan in the shared packed
+decoder. Such a result still requires a proof about which payloads its
+parser can produce.
 
 `tests/lean/verification/stored.hl` instantiates these rules for a
 zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence

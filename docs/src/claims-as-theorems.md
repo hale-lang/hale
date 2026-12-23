@@ -815,6 +815,15 @@ proofs. The input can now produce 506, so the conditional
 search. In `zlib.hl` the stronger theorem is `c_9_capacity_bytes` for
 the writer and reader round trip.
 
+A reader can also return an error code outside the byte range.
+In `history.hl` the compiler proves that `load(h, d)` returns a byte
+or 256. The check for 256 stops the copy on error. The success path
+can therefore emit that same lookup. Checking `load(h, d + 1)` would
+leave the byte proof open. In `sensor_readings.hl`, the compiler
+uses a reversed comparison, `4097 != bucket(x, bias)`, even inside
+a nested saturation check. Both examples retain their terminal status
+when a reading fails.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete
