@@ -53,6 +53,9 @@ def {command} : HaleIR.Sampling.Sweep {k} where
 theorem {name}_output : HaleIR.Sampling.Rendered {command} {reference} :=
   HaleIR.Sampling.Sweep.certified (d := {command}) {name} {name}_capacity
     (by decide +kernel) rfl (by decide +kernel)
+
+theorem {name}_trace : HaleIR.Sampling.Host.Certified {command} {reference} :=
+  HaleIR.Sampling.Host.certified {name}_output
 "
     ));
     law.row["output"] = serde_json::json!({
@@ -65,7 +68,14 @@ theorem {name}_output : HaleIR.Sampling.Rendered {command} {reference} :=
             "sum_squared_error","expected_absolute_image_error","bounded_display_error"],
         "requires":["successful_draws","successful_output","independent_uniform_draws_per_coordinate",
             "exact_widening_and_normalization"],
-        "convergence":"repeated_frames"
+        "convergence":"repeated_frames",
+        "trace":{
+            "theorem":format!("{name}_trace"), "status":"conditional",
+            "requires":["valid_tape","successful_draws_match_tape","ordered_calls",
+                "atomic_line_writes","stop_on_first_error"],
+            "observations":["bounded_draws_and_answers","completed_lines",
+                "failed_request","error","post_state"]
+        }
     });
     match variance::evaluate(d, law.spec) {
         Ok((num, den)) => {

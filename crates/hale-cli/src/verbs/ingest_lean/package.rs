@@ -145,6 +145,14 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid sampled output for claim {id}"));
                 }
+                if let Some(trace) = output.get("trace") {
+                    let t = theorem(trace, "theorem")?;
+                    if t != format!("{name}_trace") || trace["status"] != "conditional"
+                        || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled trace for claim {id}"));
+                    }
+                }
                 if let Some(v) = output.get("visibility") {
                     match v["status"].as_str() {
                         Some("checked") => {
@@ -535,6 +543,15 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["sampling"][0]["capacity"]["max_chunk"] = json!(4);
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_output"));
+        m["sampling"][0]["output"]["trace"] =
+            json!({"theorem":"c_3_sampling_1_trace","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_trace"));
+        m["sampling"][0]["output"]["trace"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["status"] = json!("conditional");
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_0_trace");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_1_trace");
         m["sampling"][0]["output"]["visibility"] = json!({"status":"checked","theorem":"c_3_sampling_1_visibility","first":1,"later":0,"missed":0,"overlap":0,"boundary":0});
         assert!(inventory(&m)
             .unwrap()

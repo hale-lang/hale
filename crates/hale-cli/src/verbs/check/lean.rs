@@ -3886,6 +3886,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
             }
             if replay::sampling::sweep::attach(model, &mut law) && !output {
                 pr.push_str(include_str!("../../../../../lean/Verification/Sweep.lean"));
+                pr.push_str(include_str!("../../../../../lean/Verification/SampledTrace.lean"));
                 output = true;
             }
             if !visibility && law.row["output"]["visibility"]["status"] == "checked" {
