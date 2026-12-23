@@ -101,6 +101,15 @@ pub(super) struct Item {
 }
 
 impl Declaration {
+    // Every interned node belongs to the type or the value. Proof bodies
+    // are deliberately absent from the executable dependency graph.
+    pub(super) fn uses(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().filter_map(|node| match node {
+            Node::Const { name } => Some(name.as_str()),
+            _ => None,
+        })
+    }
+
     fn node(&self, id: usize) -> Result<&Node> {
         self.nodes
             .get(id)
