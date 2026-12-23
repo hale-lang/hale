@@ -142,18 +142,55 @@ def Arrival.load (z : Arrival) (p : W) (k : Nat) : Option W := do
     pure z.frame.world.memory
   return BitVec.ofNat 64 (← HaleCommand.load p.toNat k cells)
 
--- Unknown memory remains unconstrained. Both complete i32 pointer and
--- i64 word reads agree with the same little-endian byte memory.
+-- Unknown memory remains unconstrained. Known bytes and complete
+-- pointer and word reads agree with the same little-endian byte memory.
 def Arrival.agrees (z : Arrival) (m : Mem) : Prop :=
-  ∀ p k v, k ∈ [4,8] → z.load p k = some v → m.word p &&& mask k = v
+  ∀ p k v, k ∈ [1,4,8] → z.load p k = some v → m.word p &&& mask k = v
 
 def Arrival.request (z : Arrival) (i : Interval) : Option W := do
   z.load (z.reg (← i.events.head?.bind arg)) 8
+
+-- For the command join, check every intervening setter against the
+-- caller override at entry. The condition is on the actual operand,
+-- independently of the request local and of the reply notice.
+private def sameOwner (z : Arrival) (setter : Int) : Event → Bool
+  | .call f xs _ =>
+    if f == setter then
+      match xs with
+      | [.arg k] => z.reg k == BitVec.ofNat 64 z.heap.caller
+      | _ => false
+    else true
+  | _ => true
+
+private theorem owner (z : Arrival) (setter : Int) (env : Env) (n stop : Nat) (w : Nat → Nat)
+    (es : List Event) (ok : es.all (sameOwner z setter) = true)
+    {xs passed result} (mem : Did.call setter xs passed result ∈
+      acts stop {env with reg := z.reg} es n w) :
+    xs = [BitVec.ofNat 64 z.heap.caller] := by
+  induction es generalizing n w with
+  | nil => contradiction
+  | cons ev es ih =>
+    simp only [List.all_cons,Bool.and_eq_true] at ok
+    obtain ⟨head,tail⟩ := ok
+    change Did.call setter xs passed result ∈ ev.did 128 w {env with reg := z.reg} n ::
+      acts stop {env with reg := z.reg} es (n+1) (fun j => if j = n then ev.width else w j) at mem
+    rcases List.mem_cons.mp mem with eq|mem
+    · cases ev with
+      | load | store => contradiction
+      | call f args vs =>
+        simp only [Event.did,Did.call.injEq] at eq
+        obtain ⟨rfl,rfl,rfl,rfl⟩ := eq
+        simp only [sameOwner,beq_self_eq_true,↓reduceIte] at head
+        split at head
+        · exact congrArg (fun v => [v]) (eq_of_beq head)
+        · contradiction
+    · exact ih _ _ tail mem
 
 def enter (b : Bytes) (names : List (List Nat × HaleCommand.Service)) (xs : List Interval) :
     Option (Arrival × W) := do
   let i ← xs.head?
   let z ← arrive b names i
+  guard (i.events.all (sameOwner z (runtime b).set))
   return (z,← z.request i)
 
 -- Connect the arena override on entering the pair to both executions,
@@ -161,7 +198,6 @@ def enter (b : Bytes) (names : List (List Nat × HaleCommand.Service)) (xs : Lis
 def Arrival.current (z : Arrival) (rt : Runtime) (body : Tree) (a b : Env) (ds : List Did) : Prop :=
   let owner := BitVec.ofNat 64 z.heap.caller
   owner ≠ 0 ∧ owner.toNat < 2^32 ∧
-  (∀ f xs passed result, Did.call f xs passed result ∈ ds → xs = [owner]) ∧
   truthful rt (some owner) ((body.run 128 a 0 (fun _ => 8)).1 ++ ds ++
     (body.run 128 b 0 (fun _ => 8)).1)
 
@@ -180,19 +216,30 @@ theorem connect {S : Type} {l : Layout} {body : Tree} {view : Env → Mem → S}
     FromEntry l bytes names body view step xs := by
   intro i z x head reached E o env a b s u v t p q r r' ds init tls exec
   obtain ⟨tail,rfl⟩ := List.head?_eq_some_iff.mp head
-  have run : Run l (runtime bytes) body o i {env with reg := z.reg} a b s u v t p q r r' ds :=
-    ⟨exec, BitVec.ofNat 64 z.heap.caller, tls⟩
   cases hz : arrive bytes names i with
   | none => simp [enter,hz] at reached
   | some pre =>
+    have joined : i.events.all (sameOwner pre (runtime bytes).set) = true := by
+      cases ok : i.events.all (sameOwner pre (runtime bytes).set) with
+      | true => rfl
+      | false => simp [enter,hz,ok,guard,failure,-List.all_eq_true] at reached
     cases hk : i.events.head?.bind arg with
     | none => simp [enter,hz,Arrival.request,hk] at reached
     | some k =>
       cases h : pre.load (pre.reg k) 8 with
-      | none => simp [enter,hz,Arrival.request,hk,h] at reached
+      | none => simp [enter,hz,joined,guard,-List.all_eq_true,Arrival.request,hk,h] at reached
       | some w =>
-        simp [enter,hz,Arrival.request,hk,h] at reached
+        simp [enter,hz,joined,guard,-List.all_eq_true,Arrival.request,hk,h] at reached
         obtain ⟨rfl,rfl⟩ := reached
+        have run : Run l (runtime bytes) body o i {env with reg := pre.reg} a b s u v t p q r r' ds := by
+          refine ⟨exec, BitVec.ofNat 64 pre.heap.caller, tls.1,tls.2.1,?_,tls.2.2⟩
+          intro f args passed result mem
+          have target := (exec.gap.setup f args passed result mem).1
+          subst f
+          apply owner pre _ env 0 i.last (fun _ => 8) i.events joined
+          change Did.call _ args passed result ∈ i.run {env with reg := pre.reg}
+          rw [exec.trace]
+          exact List.mem_cons_of_mem _ (List.mem_append_left _ mem)
         refine ⟨rfl,?_,refined i (by simp) o _ _ _ _ _ _ _ _ _ _ _ _ run⟩
         rw [run.input hk]
         have eq := init _ _ _ (by simp) h

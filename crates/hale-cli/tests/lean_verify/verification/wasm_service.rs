@@ -179,7 +179,7 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
     check_examples(&dir, "wasm-service");
-    let [_, branches] = dispatches(&dir, &[true, false, true], Some(18));
+    let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
     // The body still contains the same pairs. Flip the guard that
@@ -195,6 +195,16 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert_eq!(code, 0, "{out} {err}");
     dispatches(&dir, &[true, false, true], None);
     bytes[branch - 1] = 0x52;
+    // Keep the calls and the request unchanged, but restore the
+    // saved fallback arena in place of the live caller before retry.
+    let owner = sites[0] - 11;
+    assert_eq!(&bytes[owner - 1..=owner + 1], &[0x20, 1, 0x10]);
+    bytes[owner] = 5;
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[true, false, true], None);
+    bytes[owner] = 1;
     // Use the child link instead of the arena word as input to the
     // first subregion creation. Every observed field is unchanged.
     let prefix = [0x20, 0, 0x28, 2, 0, 0x10];
