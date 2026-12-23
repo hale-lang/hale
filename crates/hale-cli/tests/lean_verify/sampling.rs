@@ -101,6 +101,92 @@ fn each_sampled_pixel_is_a_possible_exposure() {
 }
 
 #[test]
+fn package_audit_checks_sampling_records_against_the_compiled_proofs() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("sampling-inventory");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/rays.hl")).unwrap();
+    let mut manifest = emit(&dir, &src, true, true);
+    let audit = |m: &Value, dest: &str, expected: Option<&str>| {
+        fs::write(
+            dir.join("pkg/MANIFEST.json"),
+            serde_json::to_vec_pretty(m).unwrap(),
+        )
+        .unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                dest,
+            ],
+            &dir,
+        );
+        let coverage = dir.join(dest).join("coverage.json");
+        if let Some(reason) = expected {
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains(reason), "{out} {err}");
+            assert!(!coverage.exists());
+        } else {
+            assert_eq!(code, 0, "{out} {err}");
+            let report: Value = serde_json::from_slice(&fs::read(coverage).unwrap()).unwrap();
+            assert_eq!(report["package"]["sampling"], m["sampling"]);
+            assert!(report["flagged"].as_array().unwrap().is_empty());
+        }
+    };
+    audit(&manifest, "original", None);
+    for (dest, pointer, replacement) in [
+        (
+            "assumptions",
+            "/visibility/scene/recording/requires",
+            serde_json::json!([]),
+        ),
+        (
+            "geometry",
+            "/visibility/scene/objects/0/squared_radius",
+            Value::from(15),
+        ),
+        ("error", "/variance/numerator", Value::from(0)),
+    ] {
+        let mut altered = manifest.clone();
+        *altered["sampling"][0]["output"]
+            .pointer_mut(pointer)
+            .unwrap() = replacement;
+        assert_ne!(altered, manifest);
+        audit(&altered, dest, Some("sampling evidence mismatch"));
+    }
+    // Inline the very same frames proof. The theorem still checks, and
+    // the named frames theorem still exists, but that edge has gone.
+    let path = dir.join("pkg/Proofs.lean");
+    let proof = fs::read_to_string(&path).unwrap();
+    let frames = proof
+        .lines()
+        .find(|line| line.starts_with("  HaleIR.Sampling.Recording.certified c_"))
+        .unwrap();
+    let altered = proof.replacen(
+        "Recording.image c_0_sampling_0_frames ",
+        &format!("Recording.image ({frames}) "),
+        1,
+    );
+    assert_ne!(altered, proof);
+    fs::write(path, &altered).unwrap();
+    let digest: String = openssl::sha::sha256(altered.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    manifest["files"]["Proofs.lean"] = Value::from(digest);
+    audit(
+        &manifest,
+        "inlined",
+        Some("sampling dependency mismatch for c_0_sampling_0_recorded"),
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_exact_ray_fold_is_distinct_from_a_display_error_assumption() {
     let src = fs::read_to_string(repo().join("tests/lean/verification/rays.hl")).unwrap();
     let dir = scratch("sampling");

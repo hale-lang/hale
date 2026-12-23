@@ -1,6 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
+mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
 use std::{
@@ -554,6 +555,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
     check_callees(&manifest, &rows)?;
+    sampling::check(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),

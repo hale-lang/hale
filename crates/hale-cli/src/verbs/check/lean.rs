@@ -3935,7 +3935,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
                 pr.push_str(include_str!("../../../../../lean/Verification/ObservedCamera.lean"));
                 scene = true;
             }
-            pr.push_str(&law.proof);
+            law.emit(&mut pr);
             rows.push(law.row);
         }
         extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));

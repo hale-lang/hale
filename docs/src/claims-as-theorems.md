@@ -293,6 +293,16 @@ exact combination of signed chunk sums, the expected estimate equals
 the target. Its mean squared error is the population variance divided
 by the number of rays. Expected absolute error converges to zero.
 
+When you run `hale ingest-lean --package`, Hale checks each sampling
+row against the compiled proof before reporting coverage. The proof
+name includes a digest of the complete row, including scene geometry,
+numerical bounds and assumptions. Hale also checks how the generated
+theorems depend on each other. This catches drift in a trusted generated
+package. The compiler remains responsible for describing the theorem
+accurately. For an older package without these labels, regenerate it
+from the original program with `hale verify main.hl --lean pkg --lean-derive`
+before auditing it.
+
 Here the compiler can discharge the signed-sum condition from
 `exposure`. Look for `c_0_sampling_0_capacity` in the package. It
 connects the intensity expression to the member selected by the

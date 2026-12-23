@@ -14,8 +14,34 @@ pub(in crate::verbs::check::lean) struct Law<'a> {
     members: Vec<(usize, &'a Term)>,
     reference: String,
     spec: &'a Term,
-    pub proof: String,
+    image: String,
+    proof: String,
     pub row: serde_json::Value,
+}
+
+impl Law<'_> {
+    /// Finalize only after all optional observations have been attached.
+    /// The public theorem depends directly on the labeled proof.
+    pub fn emit(&self, text: &mut String) {
+        let label = crate::verbs::lean_evidence::label("sampling", &self.row);
+        let Self {
+            ordinal,
+            slot,
+            image,
+            ..
+        } = self;
+        text.push_str(&format!(
+            "
+theorem {label} : {image} :=
+  HaleIR.Sampling.checked c_{ordinal} (by
+    intro ρ a
+    simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
+
+theorem c_{ordinal}_sampling_{slot} : {image} := {label}
+"
+        ));
+        text.push_str(&self.proof);
+    }
 }
 
 // Return true for a running total, false for a term independent of
@@ -67,12 +93,10 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
             .map(|(id, t)| format!("⟨{}, {}⟩", id.index(), word(t)))
             .collect::<Vec<_>>()
             .join(", ");
-        let proof = format!("
-theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩ :=
-  HaleIR.Sampling.checked c_{ordinal} (by
-    intro ρ a
-    simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
-", group.index(), reference.0.index());
+        let image = format!(
+            "@HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩",
+            group.index(), reference.0.index()
+        );
         let row = serde_json::json!({
             "ordinal": ordinal, "theorem": name, "inputs": inputs, "slot": slot,
             "reference": reference.0.index(), "group": group.index(),
@@ -92,7 +116,8 @@ theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code
             members: entries.iter().map(|(id, t)| (id.index(), *t)).collect(),
             spec: reference.1,
             reference: format!("⟨{}, {reference_code}⟩", reference.0.index()),
-            proof,
+            image,
+            proof: String::new(),
             row,
         });
     }

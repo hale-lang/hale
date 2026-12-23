@@ -2061,6 +2061,19 @@ For each discovered position, `Proofs.lean` includes
 These additional roots are included in `ingest-lean` coverage without
 increasing the number of claims or the linked count.
 
+For each listed row, package ingestion requires a direct dependency
+from `c_N_sampling_i` to `sampling_evidence_<digest>`, the theorem
+that applies `HaleIR.Sampling.checked` to the refinement. The digest
+is lowercase SHA-256 of the UTF-8 prefix `hale:sampling:v1:` followed
+by the complete compact JSON row with object keys sorted recursively.
+Array order matters. Before folding imports, the importer checks the
+claim and range dependencies, the supporting theorems supplied to
+each reported observation and the corresponding sweep, source and
+camera definitions where applicable. Mismatches fail the audit.
+Regenerate older sampling packages with `--lean-derive`. The label
+detects drift in a generated package. The compiler still supplies the
+mapping from proof to metadata and the manifest selects the roots.
+
 * An observation is one complete input vector. The evaluator overwrites
   the running total at every call. The signal is the signed result of the
   reference at zero. Folding any group member over any finite batch from
