@@ -13,7 +13,7 @@ fn main() {
 
 ## `std::io::fs` and `std::io::file` Reference
 
-All functions below are `fallible(IoError)` except `file_exists(path)` and `f.read_line()`:
+All functions below are `fallible(IoError)` except `file_exists(path)`, `is_dir(path)`, `is_file(path)` and `f.read_line()`:
 
 | Function / Method | Signature | Description |
 |---|---|---|
@@ -24,12 +24,14 @@ All functions below are `fallible(IoError)` except `file_exists(path)` and `f.re
 | `std::io::fs::write_file_append(path, text)` | `(String, String) -> () fallible(IoError)` | Appends `text` to `path` (creating it if absent) |
 | `std::io::fs::file_size(path)` | `(String) -> Int fallible(IoError)` | Returns file size in bytes |
 | `std::io::fs::file_exists(path)` | `(String) -> Bool` | Infallible test for path existence |
+| `std::io::fs::is_dir(path)` | `(String) -> Bool` | Whether `path` names a directory, through links; `false` when it is not there |
+| `std::io::fs::is_file(path)` | `(String) -> Bool` | Whether `path` names a regular file, through links; `false` when it is not there |
 | `std::io::fs::mkdir(path)` | `(String) -> () fallible(IoError)` | Creates directory `path` |
 | `std::io::fs::rename(from, to)` | `(String, String) -> () fallible(IoError)` | Moves or renames a file or directory |
 | `std::io::fs::unlink(path)` | `(String) -> () fallible(IoError)` | Deletes a file |
 | `std::io::fs::mktemp(prefix, suffix)` | `(String, String) -> String fallible(IoError)` | Creates a unique temporary file (mode 0600) and returns its path, always absolute: a prefix with no directory names a file under the current directory, so a child run with another `cwd` finds it; the caller removes the file |
-| `std::io::fs::list_dir_count(path)` | `(String) -> Int fallible(IoError)` | Returns number of entries in directory `path` |
-| `std::io::fs::list_dir_at(path, i)` | `(String, Int) -> String fallible(IoError)` | Returns the name of the `i`th directory entry |
+| `std::io::fs::list_dir_count(path)` | `(String) -> Int fallible(IoError)` | Returns number of entries in directory `path`; fails `not_dir` on a regular file, `permission_denied` on a directory it cannot read |
+| `std::io::fs::list_dir_at(path, i)` | `(String, Int) -> String fallible(IoError)` | Returns the name of the `i`th directory entry (`""` past the last); fails as `list_dir_count` does |
 | `std::io::file::open(path, mode)` | `(String, String) -> File fallible(IoError)` | Opens a streaming `File` locus (`"r"`, `"w"`, `"a"`) |
 | `f.read_line()` | `() -> String` | Reads the next line from `File` `f` (`""` at EOF) |
 

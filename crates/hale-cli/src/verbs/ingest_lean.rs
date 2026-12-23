@@ -2,6 +2,7 @@
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
 mod audit;
+mod kernel;
 mod lower;
 mod package;
 mod roundtrip;
@@ -22,6 +23,10 @@ pub(crate) const USAGE: &str =
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
 hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
+hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
+hale ingest-lean --check-kernel DIR --module MODULE ROOT [ROOT ...]
+  --kernel projects scoped expression graphs as ordinary Hale data.
+  --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
   --check-translation regenerates the selection and compares all six files.
   --package builds a trusted emitted Lake package and follows every manifest theorem.
@@ -330,7 +335,7 @@ fn project(
 fn ingest(args: &[String]) -> Result<(), String> {
     if matches!(
         args.first().map(String::as_str),
-        Some("--translate" | "--check-translation")
+        Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")
     ) {
         return translate::run(args);
     }
