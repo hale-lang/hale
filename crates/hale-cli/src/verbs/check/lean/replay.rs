@@ -3,6 +3,7 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -58,6 +59,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
+mod quantity;
 mod structural;
 
 // Retry without the global hint database when expansion of nonlinear
@@ -188,6 +190,20 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Measured { domain, inputs, goal } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Conversion { source, target, d, reference, implementations } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::conversion(definitions, &prefix, source, target, *d, *reference, implementations);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Index(candidate) => {
                 goals.push(candidate.proposition.clone());
                 proofs.push(candidate.proof.clone());
@@ -298,6 +314,12 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 proofs.push(proof);
                 continue;
             }
+            Evidence::KeyedSession { rule, key, .. } => {
+                let (goal, proof) = records::statement(definitions, ordinal, rule, key);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Session { key, rule, reply } => {
                 let rule = format!(
                     "⟨{},{},{},({reply} : BitVec 64)⟩",
@@ -353,6 +375,34 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
         .unwrap();
     goals.reverse();
     (goals.join(" ∧ "), proof)
+}
+
+pub(super) fn keyed_restart(ordinal: u32, key: &hale_model::proof::meaning::Meaning) -> String {
+    use hale_model::proof::meaning::Meaning;
+    if let Meaning::Scalar(name) = key {
+        let domain = super::lean_string(name);
+        return format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k : Keyed.Identity {domain}, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k.bits))).replies.map
+      (Keyed.Identity.mk (domain := {domain})) = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+");
+    }
+    format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k))).replies = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+")
 }
 
 pub(super) fn restart(ordinal: u32, key: i64) -> String {
