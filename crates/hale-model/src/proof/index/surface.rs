@@ -21,7 +21,12 @@ impl Proposition {
             Self::Eq(x, y) => format!("{x} == {y}"),
             Self::Le(x, y) => format!("{x} <= {y}"),
             Self::Lt(x, y) => format!("{x} < {y}"),
-            Self::Not(p) => format!("!({})", p.surface(next)),
+            // A source comparison can fill the last proposition level.
+            // Re-expanding != into !(... == ...) would require one more.
+            Self::Not(p) => match p.as_ref() {
+                Self::Eq(x, y) => format!("{x} != {y}"),
+                _ => format!("!({})", p.surface(next)),
+            },
             Self::ExistsNat(_) | Self::Odd(_) => {
                 // A binder list consumes one proposition depth in the
                 // parser, including an innermost abbreviated odd witness.
