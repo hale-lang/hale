@@ -12,6 +12,8 @@ mod commands;
 mod identity_session;
 #[path = "verification/quantity.rs"]
 mod quantity;
+#[path = "verification/wasm_quantity.rs"]
+mod wasm_quantity;
 #[path = "verification/record.rs"]
 mod record;
 #[path = "verification/session.rs"]

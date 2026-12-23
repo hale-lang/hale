@@ -1,0 +1,30 @@
+unit cent;
+unit dollar = 100 cent;
+type Price = quantity Int in cent;
+type Estimate = Price in dollar;
+
+@export fn owed(incoming: Price, cost: Price, tax: Price) -> Price {
+    return incoming - (cost + tax);
+}
+@export fn balance(incoming: Price, cost: Price, tax: Price) -> Price {
+    return incoming - cost - tax;
+}
+@export fn usd(credits: Price) -> Estimate {
+    return Estimate(credits) or half_even;
+}
+@export fn bill(credits: Price) -> Estimate {
+    return Estimate(credits) or half_even;
+}
+fn count(credits: Price) -> Estimate {
+    return Estimate(credits) or half_even;
+}
+group totals = { owed, balance };
+group sizes = { usd, bill };
+main locus Demo {
+    run() { }
+    claims {
+        costed: require ensures(all totals, result == incoming - cost - tax);
+        rounded: require refines(all sizes, count);
+    }
+}
+fn main() { Demo { }; }
