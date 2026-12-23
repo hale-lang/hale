@@ -1,7 +1,7 @@
 //! Reuse unconditional equations between fully projected functions.
 //! The worklist never receives a verdict as a proof. It can propose
 //! earlier facts, whose proofs are reconstructed in the current program.
-use super::{reduce, visit, Derivation, Program, Rewrite, Sort, Value};
+use super::{reduce, visit, Derivation, Op, Program, Rewrite, Sort, Value};
 use crate::proof::diagnostic::limit;
 use hale_syntax::error::ProofBudget;
 
@@ -37,7 +37,18 @@ fn term(ir: &Program, v: &Value) -> Option<Term> {
         Value::Binary(op, x, y) => {
             return Some(Term::App {
                 sort: sort(Sort::Word),
-                symbol: format!("hale:binary:{op:?}"),
+                symbol: match op {
+                    Op::Add => "hale:binary:Add",
+                    Op::Sub => "hale:binary:Sub",
+                    Op::Mul => "hale:binary:Mul",
+                    Op::Rem => "hale:binary:Rem",
+                    Op::BitAnd => "hale:binary:BitAnd",
+                    Op::BitOr => "hale:binary:BitOr",
+                    Op::BitXor => "hale:binary:BitXor",
+                    Op::Shl => "hale:binary:Shl",
+                    Op::Shr => "hale:binary:Shr",
+                }
+                .into(),
                 args: vec![term(ir, x)?, term(ir, y)?],
             })
         }
