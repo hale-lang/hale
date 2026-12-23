@@ -1,5 +1,6 @@
 //! Discovery of structural refinement lemmas for ordinary recursive data.
 mod observation;
+pub mod range;
 pub use observation::Observation;
 mod project;
 pub(super) use project::project;
@@ -163,6 +164,7 @@ pub struct Proof<'a> {
     pub entries: Vec<(FunctionId, usize, Derivation)>,
     pub order: Vec<usize>,
     pub capacity: Option<Capacity>,
+    pub bytes: Option<Vec<range::Summary>>,
 }
 
 /// A position in the result type contributing one element to its
@@ -489,6 +491,7 @@ pub(super) fn try_refinement<'a>(
         entries: vec![],
         order: vec![],
         capacity: None,
+        bytes: None,
     };
     Some((|| {
         use Refusal::{Invalid, Missing};
@@ -543,6 +546,9 @@ pub(super) fn try_refinement<'a>(
             proof.entries.push((id, f, lemma));
         }
         proof.capacity = Capacity::discover(ir, spec);
+        if batch.search {
+            proof.bytes = range::discover(&proof);
+        }
         Ok(Evidence::Structural(Box::new(proof)))
     })())
 }

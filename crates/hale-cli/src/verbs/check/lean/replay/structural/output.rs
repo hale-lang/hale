@@ -1,5 +1,6 @@
 //! Project a lossless word stream only when every nonterminal is a
 //! single word with a tail. Other families retain their length proof.
+mod range;
 use super::Proof;
 use std::fmt::Write;
 
@@ -67,4 +68,5 @@ end {ns}"
         "open {ns} in\ntheorem {root}_buffer :\n  {goal} :=\n  {proof}"
     )
     .unwrap();
+    range::emit(out, p, ns, cell.tail, &root);
 }

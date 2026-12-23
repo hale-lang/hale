@@ -720,6 +720,33 @@ condition matters for general logs where a reading might be 256.
 Invalid requests have no update. There is no implicit narrowing or
 shortening.
 
+### Proving that the output words fit
+
+```sh
+hale verify tests/lean/verification/ledger_bytes.hl --lean ledger --lean-derive --check-lean ledger
+hale ingest-lean --fold-imports --package ledger -o ledger-audit
+hale verify ledger-audit/main.hl
+```
+
+In this example `record` skips some events and emits `(x ^ key) & 255`
+for each signal. `bound` clips the output to the available room. The
+compiler proves that `record` produces bytes and that `bound` preserves
+this property. The terminal code 8193 survives as metadata. Only the
+emitted signals occupy bytes.
+
+Open `c_0_capacity_arg2_bytes` in `ledger/Proofs.lean`. It covers the
+reference and both implementations for every finite input, key and
+unsigned room count. Its `Ready` result supplies the `Exact` proof to
+`Ready.write`. The caller still supplies a fitting destination. The
+`word_fit` field next to `byte_output` names the additional theorem.
+
+Changing all three masks to 511 preserves the equality and capacity
+proofs. The input can now produce 506, so the conditional
+`c_0_capacity_arg2_buffer` remains and `word_fit` is absent. Plain
+`--lean` also keeps the conditional contract without running the range
+search. In `zlib.hl` the stronger theorem is `c_9_capacity_bytes` for
+the writer and reader round trip.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

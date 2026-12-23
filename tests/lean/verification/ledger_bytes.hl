@@ -1,0 +1,72 @@
+// Independent byte-stream refinement with a skipped input variant.
+// A terminal carries a full word of metadata, outside the byte sequence.
+type Tape { item: Pulse = Pulse::Stop(0); }
+type Pulse = enum { Stop(Int), Skip(Tape), Signal(Int, Tape) };
+type Ledger { item: Code = Code::Closed(0); }
+type Code = enum { Closed(Int), Append(Ledger, Int), Insufficient };
+
+fn record(t: Tape, key: Int) -> Ledger {
+    return match t.item {
+        Pulse::Stop(c) -> Ledger { item: Code::Closed(c) },
+        Pulse::Skip(r) -> record(r, key),
+        Pulse::Signal(x, r) -> Ledger { item: Code::Append(record(r, key), (x ^ key) & 255) },
+    };
+}
+
+fn bound(s: Ledger, n: Int) -> Ledger {
+    return match s.item {
+        Code::Closed(c) -> Ledger { item: Code::Closed(c) },
+        Code::Insufficient -> Ledger { item: Code::Insufficient },
+        Code::Append(r, x) -> if n == 0 { Ledger { item: Code::Insufficient } }
+            else { Ledger { item: Code::Append(bound(r, n - 1), x) } },
+    };
+}
+fn intended(t: Tape, key: Int, n: Int) -> Ledger {
+    return bound(record(t, key), n);
+}
+
+fn direct(t: Tape, key: Int, n: Int) -> Ledger {
+    return match t.item {
+        Pulse::Stop(c) -> Ledger { item: Code::Closed(c) },
+        Pulse::Skip(r) -> direct(r, key, n),
+        Pulse::Signal(x, r) -> if n == 0 { Ledger { item: Code::Insufficient } }
+            else { Ledger { item: Code::Append(direct(r, key, n - 1), (x ^ key) & 255) } },
+    };
+}
+
+fn alternative(t: Tape, key: Int, n: Int) -> Ledger {
+    return match t.item {
+        Pulse::Stop(c) -> Ledger { item: Code::Closed(c) },
+        Pulse::Skip(r) -> alternative(r, key, n),
+        Pulse::Signal(x, r) -> if n != 0 {
+            Ledger { item: Code::Append(alternative(r, key, n - 1), (x ^ key) & 255) }
+        } else { Ledger { item: Code::Insufficient } },
+    };
+}
+
+group stores = { direct, alternative };
+claims { archives: require refines(all stores, intended); }
+
+fn inspect(log: Ledger, index: Int) -> Int {
+    return match log.item {
+        Code::Insufficient -> -1,
+        Code::Closed(c) -> c,
+        Code::Append(r, x) -> if index == 0 { x } else { inspect(r, index - 1) },
+    };
+}
+
+fn main() {
+    let stop = Tape { item: Pulse::Stop(8193) };
+    let last = Tape { item: Pulse::Signal(257, stop) };
+    let skipped = Tape { item: Pulse::Skip(last) };
+    let data = Tape { item: Pulse::Signal(-1, skipped) };
+    let full = direct(data, 5, 2);
+    std::test::assert(inspect(full, 0) == 250, "signed payload");
+    std::test::assert(inspect(full, 1) == 4, "wide payload and skipped input");
+    std::test::assert(inspect(full, 2) == 8193, "full terminal word");
+    let short = alternative(data, 5, 1);
+    std::test::assert(inspect(short, 0) == 250, "first byte retained");
+    std::test::assert(inspect(short, 1) == -1, "late exhaustion");
+    std::test::assert(inspect(intended(data, 5, 0), 0) == -1, "no room");
+    std::test::assert(inspect(direct(stop, 5, 0), 0) == 8193, "terminal needs no room");
+}
