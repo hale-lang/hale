@@ -103,13 +103,23 @@ impl Derivation {
     }
 }
 
-/// Additive change of a recursive word observation through helper calls.
+/// Additive change or countdown through a sequence of helper calls.
 /// Each helper is proved once for an arbitrary input accumulator.
 #[derive(Debug)]
 pub struct Measure {
     pub observer: usize,
     pub steps: Vec<Increment>,
+    /// For countdowns, a no-wrap bound for every helper in dependency order.
+    pub countdown: Option<Countdown>,
     pub laws: Vec<BitLaw>,
+}
+
+#[derive(Debug)]
+pub struct Countdown {
+    pub bounds: Vec<u64>,
+    /// An optional common projection, with independent route proofs for
+    /// the original tests and the final shared-window equality.
+    pub factored: Option<(Value, Value)>,
 }
 
 #[derive(Debug)]

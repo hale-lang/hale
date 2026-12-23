@@ -3,6 +3,8 @@
 //! equation has to mention the same observer and the same original tail.
 use super::*;
 
+mod countdown;
+
 fn plain(x: &Value) -> bool {
     match x {
         Slot(_) | Lit(_) => true,
@@ -45,6 +47,7 @@ struct Scan<'a> {
     family: usize,
     steps: Vec<Increment>,
     fuel: usize,
+    bounds: Option<Vec<u64>>,
 }
 
 impl Scan<'_> {
@@ -91,6 +94,9 @@ impl Scan<'_> {
         if size(&delta) > 1024 {
             return None;
         }
+        if let Some(bounds) = &mut self.bounds {
+            bounds.push(countdown::bound(&delta)?);
+        }
         let index = self.steps.len();
         self.steps.push(Increment {
             function: f,
@@ -101,12 +107,34 @@ impl Scan<'_> {
         Some(index)
     }
 
+    fn combine(&self, prior: Value, extra: Value) -> Option<Value> {
+        if self.bounds.is_some() {
+            countdown::combine(prior, extra)
+        } else {
+            Some(plus(prior, extra))
+        }
+    }
+
     fn change(&mut self, v: &Value, source: usize, query: &[Value], depth: u8) -> Option<Value> {
         spend(&mut self.fuel, 1).ok()?;
         let d = depth.checked_sub(1)?;
         match v {
             Slot(i) if *i == source => Some(Lit(0)),
             Construct(k, tag, fields) if *k == self.family => {
+                if self.bounds.is_some() {
+                    spend(&mut self.fuel, size(v)).ok()?;
+                    let tail = countdown::advance(
+                        self.ir,
+                        self.observer,
+                        self.family,
+                        *tag,
+                        fields,
+                        query,
+                        &mut self.fuel,
+                    )?;
+                    let prior = self.change(&fields[tail], source, query, d)?;
+                    return self.combine(prior, Lit(1));
+                }
                 let Equations::Cases(rows) =
                     self.ir.functions[self.observer].equations.as_ref().ok()?
                 else {
@@ -159,7 +187,7 @@ impl Scan<'_> {
                     &mut self.fuel,
                 )
                 .ok()?;
-                Some(plus(prior, extra))
+                self.combine(prior, extra)
             }
             _ => None,
         }
@@ -180,23 +208,39 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Measu
     let [Sort::Data(family), types @ ..] = ir.functions[*h].inputs.as_slice() else {
         return None;
     };
-    let Binary(Op::Add, base, expected) = def(spec)? else {
-        return None;
-    };
     if !types.iter().all(|t| *t == Sort::Word) || !query.iter().all(plain) {
         return None;
     }
     let mut original = vec![Slot(0)];
     original.extend_from_slice(query);
-    if **base != Apply(*h, original) || !plain(expected) {
-        return None;
-    }
+    let mut fuel = 32768;
+    let (query, expected, bounds) = match def(spec)? {
+        Binary(Op::Add, base, expected) if **base == Apply(*h, original) && plain(expected) => {
+            (query, &**expected, None)
+        }
+        spec => {
+            let [count, params @ ..] = query else {
+                return None;
+            };
+            countdown::stops(
+                ir,
+                *h,
+                *family,
+                params,
+                ir.functions[target].inputs.len(),
+                spec,
+                &mut fuel,
+            )?;
+            (params, count, Some(vec![]))
+        }
+    };
     let mut scan = Scan {
         ir,
         observer: *h,
         family: *family,
         steps: vec![],
-        fuel: 32768,
+        fuel,
+        bounds,
     };
     let j = scan.helper(*root, args, query, 64)?;
     let step = &scan.steps[j];
@@ -210,12 +254,21 @@ pub(super) fn discover(ir: &Program, target: usize, spec: usize) -> Option<Measu
     }
     let actual = bind_with(Reduction::Conversion, &step.delta, args, &mut scan.fuel).ok()?;
     let mut laws = vec![];
-    if actual != **expected && !bit_law(&actual, expected, false, &mut laws) {
-        return None;
-    }
+    let factored = if actual != *expected && !bit_law(&actual, expected, false, &mut laws) {
+        scan.bounds.as_ref()?;
+        Some(countdown::factor(
+            &actual,
+            expected,
+            &mut laws,
+            &mut scan.fuel,
+        )?)
+    } else {
+        None
+    };
     Some(Measure {
         observer: *h,
         steps: scan.steps,
+        countdown: scan.bounds.map(|bounds| Countdown { bounds, factored }),
         laws,
     })
 }

@@ -2,6 +2,8 @@
 //! In particular a prior transformation is never replaced by a trusted
 //! offset or by the mere name of its specification.
 use super::*;
+
+mod countdown;
 use hale_model::proof::structural::Program;
 use hale_types::proof::structural::Measure;
 
@@ -24,6 +26,9 @@ pub(super) fn emit(
     extra: &str,
     guards: &str,
 ) -> String {
+    if let Some(bounds) = &m.countdown {
+        return countdown::emit(out, ir, target, reference, m, bounds, (extra, guards));
+    }
     let h = m.observer;
     // Put the observed child first before simplifying that child.
     // Commuting every addition would also reorder the payload sums

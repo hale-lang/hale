@@ -2215,6 +2215,32 @@ The search uses at most 64 nested expansion steps, a work budget of
 Failure to find such an increment leaves the ordinary comparison
 strategies available.
 
+A recursive reader can also check the exact prefix produced by the
+builder. Its second argument counts the remaining constructors. A
+nonzero count on an inserted constructor must reduce to a call on its
+immediate tail with the count decremented by one and every remaining
+parameter unchanged. Payload comparisons must follow from the actual
+constructor fields. With a zero count, the reader must return the
+reference value on every possible original constructor. Within a match
+arm the original argument denotes the constructor rebuilt from its typed
+field slots. Only a recursive field slot can justify descent.
+
+For every helper the compiler derives a count and a natural upper
+bound. The transfer equation holds at every residual count whose sum
+with this bound fits an unsigned 64-bit word. Sequential steps add
+their bounds and choices use their maximum. An overflowing sum cannot
+be a certificate. Replay checks the guard on each unit step, the
+intermediate count on each substitution and the final comparison
+between the derived count and the original request. Independent masked
+conditions can share the requested projection when bit routing justifies
+every replacement. For a sparse mask the interval can contain values
+outside the image of the mask. The finite comparison applies the mask again
+on the reference side and replay proves that this preserves the original
+value. A failed search leaves other structural comparisons available.
+The observation is the ordinary reader's result. To express an exact
+sequence law the reader must reject mismatches and return the entire
+remaining suffix.
+
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares
