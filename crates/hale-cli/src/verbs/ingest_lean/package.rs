@@ -10,6 +10,9 @@ use std::{
     process::Command,
 };
 
+mod inferred;
+mod lifecycle;
+
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
         .as_object()
@@ -626,6 +629,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    inferred::inventory(m, &mut roots)?;
+    lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
     }
@@ -638,7 +643,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             model_only.push(id)
         }
     }
-    let summary = json!({
+    let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
         "buffers":m["buffers"],"external_transfers":m["external_transfers"],
@@ -652,6 +657,9 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
+    if let Some(pairs) = m.get("lifecycle_pairs") {
+        summary["lifecycle_pairs"] = pairs.clone();
+    }
     Ok((roots, summary))
 }
 
@@ -774,7 +782,8 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
-    Ok(())
+    inferred::dependencies(m, declarations)?;
+    lifecycle::dependencies(m, declarations)
 }
 
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {

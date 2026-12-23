@@ -2834,6 +2834,63 @@ Exhausting the 16,384 transition checks discards the unfinished basis.
 facts, limits and strengthened claim members under `saturation`. A fixed
 point concerns this finite search domain only.
 
+For a composed receiver selected by a proof claim's resolved group,
+`--lean` and `--lean-derive` also emit `inferred_state_L`, where L is the
+locus index. Selection includes a method's canonical owner. This proof
+states the whole nonempty fixed point as one conjunction over reachable
+states, even when the source requests only a method postcondition or
+a separate preservation law. It uses the same constructor and write
+obligations as an explicit invariant. Unsupported receivers, empty bases
+and interrupted elimination passes have no such theorem. Independent
+receivers and explicit claim judgments keep their own evidence.
+
+The optional `saturation.states[].induction` entry gives the root, locus
+index, positional field paths and `extracted_transition_table` boundary.
+Its status `emitted` records a proof to replay. `inferred` alone describes
+search results. Neither grants a claim verdict or linked coverage.
+`--check-lean` compares the fresh source emission and checks the package.
+`ingest-lean --package` audits this root separately from the authored
+claim ordinals. Replay checks the initial vectors and each write in
+the stated table. Source extraction of these vectors, visible write
+prefixes, guards and child offsets remains trusted. In particular the
+table is extracted separately from the executable method frames. Their
+projection theorems do not prove that this table captures every possible
+source transition. The result assumes serialized calls and no outside
+mutation, and supplies no storage or runtime contract.
+
+For a direct owned-child call into a scalar method frame, the optional
+`induction.prefixes` entries give a stronger connection to execution.
+They identify the caller, callee and child slot offset, and list a
+zero-based transition index for each frame instruction. A private local
+has a null index and must leave the observed receiver unchanged. The
+compiler matches the resolved callee to candidate rows, supplies the
+original request and earlier field values as witnesses, and emits
+three separately auditable results for caller F.
+
+* `frame_checked_F` proves `HaleIR.Covers` for every initial receiver
+  and child request. Each observed store must equal the nominated
+  update on the previous observation. Closure of that update uses its
+  conjunct in the same constructor and transition table. The observation
+  keeps all outer fields and checks admission on the entry state.
+  Rejection observes the unchanged parent at every prefix.
+* `frame_prefix_F` applies `Covers.prefix` to an arbitrary instruction
+  count. Every prefix reached from a reachable state is reachable.
+* `frame_result_F` instantiates the actual request adapter, checks the
+  full child frame against the direct invocation's final receiver, and
+  applies the inferred bounds to that receiver. The caller's existing
+  method proof still checks the full result and call edge separately.
+
+For example, `lease.hl` matches a saved local and three stores in
+`Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
+the eight-write receiver table. This transfer covers only that call.
+Other table entries, extraction of the typed frame and constructor
+vectors, and the source ownership model remain trusted. A bounded list
+may take several private puts per logical write. Such frames, or a
+mismatch in the number of entry witnesses, omit the prefix transfer.
+The induction over the extracted table and method proofs remain
+separately available. No result here identifies native storage offsets
+or establishes persistence.
+
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
 facts are needed, the compiler emits a joint invariant consisting of P
@@ -3200,6 +3257,52 @@ This result does not prove that a particular runtime
 identifies all attempts correctly, that a private write never aliases
 observed storage, or that a store committed merely because a request
 lost its acknowledgement.
+
+### A reached pair in a run hook
+
+With `--lean-derive`, a `lifecycle_pairs` row selects a contiguous
+interval in an explicit run hook. The row records the hook and owning
+locus, the start statement, the ordinal in the hook's ordered typed
+calls, both source site identifiers, the handler and receiver path,
+the request binding and signed word, reply destinations and optional
+private increment. A binding number is local to this trace. A null
+destination means that the source discards this result. A site number
+can skip because calls outside this relation also receive site numbers.
+
+The extractor joins direct calls by source provenance and resolved
+declaration. It checks each receiver field against typed parameter
+accesses. Record literals must name all their fields. Unknown operations,
+aliases, control flow and assertions form barriers. An unsupported
+statement can separate two independently checkable intervals. A write
+through a local field invalidates previously recorded record bindings.
+The original method projection can still refuse the entire method when
+it cannot rule out writes through borrowed fields.
+
+`lifecycle_H_P_F` checks the chosen interval against `lifecycleTrace_H`,
+the exact successive sites and the edge from H to F in both
+`lower.callSites` and `full.edges`. This first execution rule supports
+one immutable literal word or single-word record, two calls on the same
+receiver using that binding and an optional addition to a disjoint
+sibling word. The caller interpreter reads that slot, executes the
+resolved invocation twice, saves just the requested replies and applies
+the actual wrapping increment. For every entry state and selected event
+function it preserves both ordered outcomes, including a discarded
+result. The final receiver state equals the first post-state. The
+theorem uses `method_behavior_F`, `invocations_F` and `lost_retry_F`
+directly. The last proof also supplies a possible delivery with the
+first acknowledgement lost when the caller discards it, performs the
+private write and saves the next result.
+
+In `tests/lean/verification/settings.hl`, the calls with level 18 and
+the later pair with level 27 each qualify. The reset and late write
+have different inputs. Dropping a reply alone cannot establish a
+transport failure. The caller must reach this segment with serialized
+access to the receiver. Hiding the private write in a delivery history
+requires that its state and events are outside the declared observation.
+The execution result still records the write. Source extraction, the
+mapping of binding and site identifiers, and the association of the
+selected state with a concrete receiver remain trusted until bound by
+a target proof. No lifecycle row increases claim or linked coverage.
 
 ## Claims as theorems: the generated Lean package (F.69)
 

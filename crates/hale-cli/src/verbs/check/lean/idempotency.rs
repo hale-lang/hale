@@ -15,8 +15,10 @@ use hale_model::{
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
+pub(super) mod prefix;
 mod projection;
 mod storage;
+mod lifecycle;
 mod view;
 
 fn lists(row: &mut serde_json::Value, layout: &std::collections::BTreeMap<String, (usize, usize)>) {

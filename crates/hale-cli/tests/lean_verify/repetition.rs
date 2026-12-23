@@ -291,6 +291,172 @@ fn proof_selection_uses_each_resolved_receiver_and_checks_discarded_calls() {
 }
 
 #[test]
+fn lifecycle_segments_follow_typed_calls_and_keep_the_private_write() {
+    let dir = scratch("lifecycle-pairs");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/settings.hl")).unwrap();
+    let project = |source: &str, derive: bool| {
+        fs::write(dir.join("main.hl"), source).unwrap();
+        let mut args = vec!["verify", "main.hl", "--lean", "pkg"];
+        if derive {
+            args.push("--lean-derive");
+        }
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        serde_json::from_slice::<Value>(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let base = project(&source, false);
+    assert!(base.get("lifecycle_pairs").is_none());
+    let m = project(&source, true);
+    let pairs = m["lifecycle_pairs"].as_array().unwrap();
+    assert_eq!(pairs.len(), 2);
+    let handler = &row(&m, "Panel::apply")["function"];
+    for (pair, site, request, ordinal) in [(&pairs[0], 0, 18, 0), (&pairs[1], 9, 27, 5)] {
+        assert_eq!(pair["function"], *handler);
+        assert_eq!(pair["first_site"], site);
+        assert_eq!(pair["second_site"], site + 1);
+        assert_eq!(pair["ordinal"], ordinal);
+        assert_eq!(pair["request"], request);
+        assert_eq!(pair["receiver"], serde_json::json!(["panel"]));
+        assert!(pair["second_reply"].is_u64());
+    }
+    assert!(pairs[0]["first_reply"].is_u64());
+    assert!(pairs[0]["increment"].is_null());
+    assert!(pairs[1]["first_reply"].is_null());
+    assert_eq!(
+        pairs[1]["increment"],
+        serde_json::json!({"path":["journal_cursor"],"by":1})
+    );
+    assert_ne!(pairs[0]["slot"], pairs[1]["slot"]);
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        // Keep the method and its two call edges intact. Only the
+        // projection of the reached caller segment changes.
+        let pkg = dir.join("pkg");
+        let proofs = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let name = pairs[1]["theorem"].as_str().unwrap();
+        let trace = format!("lifecycleTrace_{}", pairs[1]["hook"]);
+        let (_, rest) = proofs.split_once(&format!("def {trace} :")).unwrap();
+        let (definition, _) = rest
+            .split_once("\nopen HaleCore.Retry.Lifecycle in")
+            .unwrap();
+        let (_, rest) = proofs.split_once(&format!("theorem {name} :")).unwrap();
+        let theorem = rest.lines().take(5).collect::<Vec<_>>().join("\n");
+        let mut bad = String::from("import Proofs\nopen HaleCore HaleCore.Retry.Lifecycle\n");
+        let mut lines = vec![];
+        for (i, (before, after)) in [
+            ("(27 : BitVec 64)", "(18 : BitVec 64)"),
+            ("[\"journal_cursor\"]", "[\"panel\"]"),
+            (".discard, none", "(.bind 1), none"),
+            ("⟨10, ", "⟨11, "),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let altered = definition.replacen(before, after, 1);
+            assert_ne!(definition, altered);
+            let changed = format!("altered{i}");
+            bad.push_str(&format!("def {changed} :{altered}\n"));
+            lines.push(bad.lines().count() + 4);
+            bad.push_str(&format!("example :{}\n", theorem.replace(&trace, &changed)));
+        }
+        fs::write(dir.join("Forged.lean"), bad).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "../Forged.lean"])
+            .current_dir(pkg)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let log = String::from_utf8_lossy(&result.stdout);
+        for line in lines {
+            assert!(
+                log.lines()
+                    .any(|l| l.contains("error:") && l.contains(&format!("Forged.lean:{line}:"))),
+                "{log}"
+            );
+        }
+    }
+    for changed in [
+        source.replace(
+            "receipt = self.panel.apply(update)",
+            "receipt = self.panel.apply(request)",
+        ),
+        source.replace(
+            "self.journal_cursor = self.journal_cursor + 1;",
+            "std::test::assert(true, \"barrier\");",
+        ),
+        source.replace(
+            "self.journal_cursor = self.journal_cursor + 1;",
+            "self.panel.store.level = 0;",
+        ),
+    ] {
+        assert_ne!(source, changed);
+        let altered = project(&changed, true);
+        assert_eq!(altered["lifecycle_pairs"].as_array().unwrap().len(), 1);
+        assert_eq!(altered["lifecycle_pairs"][0]["request"], 18);
+        assert_eq!(altered["term_proofs"], m["term_proofs"]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lifecycle_uses_a_restricted_scalar_callers_own_repetition_proof() {
+    let dir = scratch("lifecycle-scalar");
+    let holder = fs::read_to_string(repo().join("tests/lean/verification/holder.hl")).unwrap();
+    let (holder, _) = holder.split_once("fn main()").unwrap();
+    let (definitions, claims) = holder.split_once("claims {").unwrap();
+    let driver = r#"
+main locus Reader {
+    claims {CLAIMS
+    params { cell: Holder = Holder { }; }
+    run() {
+        let arg = -7;
+        let a = self.cell.read(arg);
+        let b = self.cell.read(arg);
+        std::test::assert(a == 4096 && b == 4096, "substitutions");
+    }
+}
+fn main() { Reader { }; }
+"#;
+    let original = format!("{definitions}{}", driver.replace("CLAIMS", claims));
+    let restricted = original
+        .replace("self.take(q) or 2", "self.take(q - q) or 4096")
+        .replace("choose(q == 0, 2, old(number) + q)", "4096")
+        .replace("number == old(number) + q", "number == old(number)");
+    for (src, proven) in [(original, false), (restricted, true)] {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let m: Value =
+            serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+        assert_eq!(m.get("lifecycle_pairs").is_some(), proven, "{m}");
+        if proven {
+            assert_eq!(m["lifecycle_pairs"][0]["request"], -7);
+            assert_eq!(
+                m["lifecycle_pairs"][0]["receiver"],
+                serde_json::json!(["cell"])
+            );
+            let (code, out, err) = run(&["run", "main.hl"], &dir);
+            assert_eq!(code, 0, "{out} {err}");
+            if lake().is_some() {
+                let (code, out, err) = run(
+                    &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+                    &dir,
+                );
+                assert_eq!(code, 0, "{out} {err}");
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
     let dir = scratch("forwarded-request");
     let source = fs::read_to_string(repo().join("tests/lean/verification/settings.hl")).unwrap();

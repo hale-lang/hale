@@ -33,14 +33,19 @@ pub(crate) fn derive<'a>(
         .collect();
     // State discovery runs before resolved function identities are
     // available. Revisit only selected receivers where a pure caller
-    // needs the application model's checked call relation.
-    let mut parents: BTreeSet<_> = m
+    // needs the application model's checked call relation. A returning
+    // method can be the only selected subject, without a locus law.
+    let parents: BTreeSet<_> = m
         .relations
         .group_members
         .iter()
         .filter_map(|member| {
-            let EntityRef::LocusDecl(id) = member.member else {
-                return None;
+            let id = match member.member {
+                EntityRef::LocusDecl(id) => id,
+                EntityRef::Function(id) if selected.contains(&id) => {
+                    m.entities.functions[id.index()].owner?
+                }
+                _ => return None,
             };
             let name = &m.entities.loci[id.index()].name;
             m.analyses
@@ -63,13 +68,6 @@ pub(crate) fn derive<'a>(
             let LocusMember::Fn(f) = member else { continue };
             let Some(id) = function(f.id) else { continue };
             decls.insert(id, (l, f));
-            if selected.contains(&id)
-                && f.ret.is_none()
-                && f.fallible.is_none()
-                && facts.states.get(&l.name.name).is_some_and(Result::is_err)
-            {
-                parents.insert(l.name.name.as_str());
-            }
         }
     }
     for (&id, &(l, f)) in &decls {
