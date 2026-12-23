@@ -1,0 +1,22 @@
+type Depth { cm: Int; }
+topic Tide { payload: Depth; subject: "buoy.north"; }
+
+locus Sensor {
+    bus { publish Tide; }
+    fn sample() { Tide <- Depth { cm: 17 }; }
+}
+@effects(depends: { "buoy.**" })
+locus Watch {
+    params { last: Int = 0; }
+    bus { subscribe "buoy.**" as observe of type Depth; }
+    fn observe(d: Depth) { self.last = d.cm; }
+}
+
+main locus Harbor {
+    params { gauge: Sensor = Sensor { }; watch: Watch = Watch { }; }
+    claims {
+        routed: require no_silent_loss(topic Tide);
+    }
+    run() { self.gauge.sample(); }
+}
+fn main() { Harbor { }; }

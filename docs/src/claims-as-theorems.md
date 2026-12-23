@@ -114,8 +114,12 @@ hale verify audit/main.hl --lean graph --lean-derive --check-lean graph
 
 The first command checks the original model theorems. The second builds
 the package and turns dependencies of its manifest roots into a Hale
-program. The third checks five claims about that program. A successful
-audit establishes the absence of known holes, admissions, extra axioms,
+program. The third checks its architecture and five trust policies.
+Each sealed locus owns methods for its declarations. The entry passes
+one instance of a shared dependency to each parent. `ProofLaw` checks
+that calls respect the layers and paths to missing declarations go
+through the horizon. A correctly isolated hole still fails `no_hole`.
+A successful audit establishes the absence of known holes, admissions, extra axioms,
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
 
@@ -136,6 +140,17 @@ Repeat with `Example.unsound` in a new directory. Its statement is simply
 `True`, but `hale verify` on the generated program rejects the extra axiom
 `Example.onlyInProof`. Look for the edge in `proof_uses`, separate from
 `type_uses` in the report.
+
+Follow `locus` and `layer` on a declaration to its owner in `loci`.
+For a theorem, `hypotheses` lists proof arguments by binder position.
+A `bindings` entry on the parent identifies a theorem it used to
+supply one such argument to another theorem. In `Nat.le_of_succ_le`
+from the pinned Lean library, `Nat.le_succ` supplies slot 3 of
+`Nat.le_trans`. The latter remains independent of that particular
+choice. The original argument types live in Lean, where positions
+include implicit parameters. A preview can be truncated. On large
+shared terms, `signature_omitted` means the display was skipped to
+avoid expanding the term into a tree. Both edge lists are still read.
 
 Both Lake modes execute project code. To work from supplied rows without
 running Lean, use
@@ -171,6 +186,50 @@ was faithful.
 A compiler with linked proof support can also run the sweep with
 `--linked` on native and Wasm32. The counts cover only the manifests
 in the sweep.
+
+## Understanding an open proof
+
+```sh
+hale verify tests/lean/verification/diagnostics.hl --json --lean open-proof --lean-derive
+```
+
+This command deliberately leaves one claim open. The clause comes from
+`Int64.sub_le`. Hale has both `0 <= p1` and `p1 <= p0` when it tries to
+prove `p0 - p1 <= p0`. It spends five of 1024 proof steps. The missing
+step is reasoning about signed order through wrapping subtraction.
+Giving the search more steps alone cannot supply that rule.
+
+Inspect `proof.obligation`, `proof.assumptions` and `proof.budgets` on
+the JSON diagnostic. Group failures by `proof.kind` and use
+`proof.unsupported` to distinguish missing operations. The same object
+is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
+The other claim still gets its own theorem.
+
+## Exact lengths and positions
+
+For proofs about a buffer, its mathematical length can exceed any
+fixed machine representation. A position `i` in a buffer of length
+`n` has type `Fin n`. For example, the mirrored position has value
+`n - (i.val + 1)`. Two positions that coincide with their respective
+mirrors must agree, and such a position requires an odd length.
+These are facts about indexing. Applying them to a machine address
+requires a separate proof relating that address to the buffer.
+
+The shared index checker returns a proposed closed proposition and
+a proof separately. Replay checks the proposition over the full
+natural domain. It does not read a source theorem body.
+
+```sh
+hale verify tests/lean/verification/positions.hl --lean offsets --lean-derive --check-lean offsets
+```
+
+Here the number of four-byte records is only a proof parameter.
+Both ordinary functions compute a byte position. Under the declared
+bounds on record, lane and count the result lies in the buffer, and
+the capacity itself fits a signed word. The checker proves the bounds
+of intermediate operations before using the final inequality. The
+stride example under `crates/hale-cli/tests/fixtures` applies the
+same rule to interleaved channels after a header.
 
 ## Value and control proofs
 
@@ -956,6 +1015,27 @@ whose known effects belong to the allowed set. These readings assume
 faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
+
+### Following a message
+
+```sh
+hale verify tests/lean/verification/watch.hl --lean watch-proof --lean-derive --check-lean watch-proof
+```
+
+The gauge publishes on `buoy.north`. The receiving locus declares a
+dependency on `buoy.**`. The kernel checks the concrete subject against
+the declared pattern. It also checks every incoming path to a method of
+the locus, including calls through helpers. The same check on
+`tests/lean/pilot/annotations.hl` follows the archive's input back to
+the earlier planning message. A supervision failure starts a new chain.
+
+The gauge also asks for `no_silent_loss`. The manifest distinguishes
+two results. The source sites exclude swallowing, shedding and
+discarding on the selected route. Counting what happens at runtime
+also needs `Execution.Journal.honors`. Under that contract two
+identical publications can leave one copy pending and one reported
+failure. An unexplained removal violates the contract. A pending
+copy can stay pending indefinitely.
 
 ## The transition system
 

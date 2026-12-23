@@ -1,0 +1,18 @@
+// Interleaved rows with a five-word header.
+fn channel(j: Int) -> Int {
+    let start = 5 + j * 3;
+    return start + 2;
+}
+group rows = { channel };
+claims {
+    channel_bound: require ensures(
+        all rows,
+        forall(height, implies(
+            0 <= j && j < height && height <= 1000000000,
+            5 <= result && result < 5 + height * 3
+        ))
+    );
+}
+fn main() {
+    std::test::assert(channel(0) == 7 && channel(23) == 76, "row");
+}
