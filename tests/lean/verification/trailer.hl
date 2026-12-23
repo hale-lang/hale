@@ -1,0 +1,54 @@
+import "./deflate" as wire {
+    Octets, Output, put, totalBytes, status,
+    wrap, encode,
+    unpacked, padded, tokens, relative, restored, payload, openFrame, contents,
+    limit, baseline, inflate, checkedPrefix, restricted, windowed, windowSpec
+};
+import "./checksum" as sums { messageSpec };
+
+// Supply arbitrary trailer bits to the shared writer. Both readers
+// must observe the same prefix and terminal as the independent sums.
+fn withTrailer(xs: Octets, w: Int, n: Int) -> Output {
+    return baseline(wrap(encode(xs), w), n);
+}
+fn fastTrailer(xs: Octets, w: Int, n: Int) -> Output {
+    return inflate(wrap(encode(xs), w), n);
+}
+fn expectedReceipt(xs: Octets, w: Int, n: Int) -> Output {
+    return limit(messageSpec(xs, w & 4294967295), n);
+}
+group octetReaders = { unpacked };
+group emitted = { tokens };
+group literalReaders = { restored };
+group frameReaders = { openFrame };
+group clipped = { checkedPrefix };
+group expansions = { windowed };
+group scalarDecoders = { withTrailer };
+group fusedDecoders = { fastTrailer };
+claims {
+    padding: require refines(all octetReaders, padded);
+    valid: require refines(all emitted, relative);
+    content: require refines(all literalReaders, payload);
+    envelope: require refines(all frameReaders, contents);
+    checked: require refines(all clipped, restricted);
+    expansion: require refines(all expansions, windowSpec);
+    readFrame: require refines(all scalarDecoders, expectedReceipt);
+    streamFrame: require refines(all fusedDecoders, expectedReceipt);
+}
+
+fn main() {
+    let end = Octets { };
+    let xs = put(255, put(0, put(2, end)));
+    std::test::assert(status(withTrailer(end, 0, 0)) == 6, "empty checksum");
+    std::test::assert(status(withTrailer(put(255, end), 16777472, 1)) == 0, "one octet");
+    std::test::assert(status(withTrailer(xs, 50462978, 3)) == 0, "exact fit");
+    std::test::assert(status(withTrailer(xs, 50462977, 3)) == 6, "late failure");
+    let short = withTrailer(xs, 50462977, 1);
+    std::test::assert(status(short) == 5, "full comes first");
+    std::test::assert(totalBytes(short) == 255, "prefix");
+    std::test::assert(status(fastTrailer(end, 0, 0)) == 6, "empty fused failure");
+    std::test::assert(status(fastTrailer(xs, 50462978, 3)) == 0, "fused exact fit");
+    std::test::assert(status(fastTrailer(xs, 50462977, 3)) == 6, "fused late failure");
+    std::test::assert(status(fastTrailer(xs, 50462977, 2)) == 5, "fused full");
+    std::test::assert(status(fastTrailer(xs, 4345430274, 3)) == 0, "low 32 bits");
+}

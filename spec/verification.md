@@ -2237,6 +2237,18 @@ and writer agreement while losing both independent comparisons.
 `points_ledger.hl` uses the same induction with one accumulator,
 several constructor shapes, products and modulus 97.
 
+`tests/lean/verification/trailer.hl` composes those equations with
+the actual writer and both readers. Its input frame has an arbitrary
+payload encoded by the fixed literal writer and an arbitrary 32-bit
+trailer supplied as the low bits of a word. The scalar and fused
+comparisons separately establish the normalized output prefix, byte
+limit and terminal outcome. The checksum comparison happens after
+the complete payload. If the limit stops emission sooner, the result
+carries `Full` instead. The payload proof covers the fixed writer's
+image. Other bitstreams need separate laws. With `--lean-derive` both
+comparisons also prove that each output word fits in one byte. Physical
+buffer publication still requires the adapter and ownership obligations.
+
 A recursive word observation can also expose the effect of a builder
 on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
