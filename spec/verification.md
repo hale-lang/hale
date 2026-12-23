@@ -5193,6 +5193,109 @@ arena operations and the local dispatch contract. It does not prove
 queue implementation, worker scheduling, eventual completion or
 survival across crashes.
 
+### Wasm32 session entries with runtime keys
+
+For a private collection under `HaleHistory.Keyed.Checked`, the Wasm
+binding takes flat requests and replies, unbounded local topics
+with exhaustive routing, one called sender and one serialized worker.
+The sender has a receiver in local zero and one to 32 signed
+64-bit arguments. The worker has a receiver and a pointer
+to a queue-owned copy. See `tests/lean/regressions/wasm-runtime-keys.hl`.
+The driver supplies examples. No proof depends on their values or order.
+
+* `c_N_submit` interprets the retained sender. It checks the subject,
+  every payload word at the dispatch pointer, the byte count, both
+  key halves and the drain. `c_N_queue`
+  traces the queue arguments of both dispatches and the drain back to
+  a common four-byte load slot.
+* `c_N_runs` interprets the worker. The live receiver has an intact
+  child link and zero quarantine and drain words. Membership uses the
+  stack copy of the input ID. A hit returns without publishing or
+  inserting. A miss publishes that ID and inserts a record with that
+  index into the same table. A store outside the private frame, a stop or
+  reclamation cannot be hidden on either path.
+* `c_N_paired` relates these two runs to the source delivery step.
+  It checks the copied request and every published reply field and
+  preserves every other key. `c_N_bytes` relates a finite series
+  of matched invocations to the shared history, including the ordered
+  list of actual reply key operands. Both lists are newest first.
+  An absent operand has its own observation. Each key has exactly one
+  publication if delivered and none otherwise.
+* `c_N_arguments` witnesses a matching delivery for any prior state
+  and any assignment to the sender arguments. The source history
+  records just the key of each submission. `c_N_possible` constructs
+  matching runs for every finite history.
+  A traversal proposes host replies at the actual loads and calls.
+  The existing tree interpreter checks the resulting environments,
+  including queue operands, payload copies and membership outcomes.
+  The witness uses disjoint addresses. The refinement theorem still
+  quantifies over all addresses and runs satisfying its assumptions.
+  Existence in the abstract interface proves no real scheduler,
+  allocator, transport or set implementation correct.
+
+For a distinct request ID, the checked source rule carries the
+identity of the topic fields and collection index. The argument
+supplying the published key must have that same declared type. `c_N_identity`
+uses the source rule's `Identity` domain on histories and replies,
+and relates the actual ordered key operands to the underlying words.
+The host still supplies the typed input and the initial queue state.
+See `tests/lean/verification/identity_wasm.hl`. Its two imported
+32-bit pieces per ID and the host's choice of values remain outside
+the sender proof.
+
+For a single unconditional method send, the source projection
+records argument positions and integer constants by function and
+publication site in declaration order. The Wasm reader checks the
+corresponding locals after the receiver. For example, in
+`tests/lean/regressions/wasm-warehouse.hl` two arguments have the
+same distinct type. The three stored words must come from locals
+2, 1 and 3, and the dispatch key must come from local 3. The queue
+contract relates the entire dispatched frame to the delivered copy.
+Calls of the sender from the run hook remain outside this proof.
+
+A missing or differently typed publisher leaves the session claim
+at the model. A checked worker can still supply `c_N_runs` and
+`c_N_receives`. The latter starts with a delivered message and
+relates the worker's actual calls to a single delivery and its reply
+operands, without establishing where that message came from.
+
+For both the sender and the reply, the proof reads successive
+eight-byte words from the frame starting at the pointer passed to
+dispatch. The most recent word at each address determines its value.
+An earlier matching store cannot justify an overwritten reply.
+
+The worker proof also covers multiword requests. A set or a hash
+map can receive the original message or a stack copy. In both cases
+the key pointer must select the index within the passed value.
+A flat payload can include several fields of the same nominal type. The payload contract supplies declaration
+order. Each field must resolve in the checked record and have the
+signed 64-bit carrier. For a reply from a request field the declared
+domains must agree. An integer literal requires an ordinary Int slot.
+
+`c_N_runs` checks the lookup, every published word in declaration
+order and the arguments to insertion. For a copied value it requires
+a write to every word of the exposed row and reads the inserted key
+at the index offset in that frame. Only the key of the stored record
+is observed. `c_N_receives` includes the fields of every actual
+publication. `c_N_accepts` witnesses the abstract host predicates for
+each prior state, ID and assignment of the other input words. A real
+host still needs to establish these predicates for its addresses.
+The map examples in `stamps.hl` and `identity_session.hl` use several
+publications in the run hook. Their worker proofs give no sender
+binding, and the session claim remains at the model.
+
+The host supplies a validated module with defined accesses, a
+disjoint shadow stack, stable subject data, a nonzero stable queue,
+faithful local routing and copying without remote fanout, and a
+private initially empty collection with
+successful lookup and insertion by word contents. Each hidden load
+or arena call must preserve the observed state. Publication must
+succeed and insertion must complete without interruption or reentry.
+Transport events, including refusals before publication and lost
+acknowledgements, require their own transition witnesses. The proof
+does not establish which invocations are scheduled, receipt by the
+listener, survival across restart or either graph claim about loss.
+
 ## The transition system (F.69, LN4; F.41)
 
 The temporal tier of the claims (RFC #2332, Tier 2) reads a program as a

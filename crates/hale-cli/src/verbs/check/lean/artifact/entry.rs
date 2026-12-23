@@ -22,6 +22,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_keyed;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -481,11 +482,13 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems)?;
     let sessions = session::select(model, table, theorems, target)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
     if selected.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && keyed.is_empty()
         && strings.is_empty()
     {
         return Ok(None);
@@ -1008,6 +1011,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
@@ -1027,7 +1031,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
