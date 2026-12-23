@@ -136,6 +136,24 @@ private def localOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation 
   guard (v.i32 == old.i32)
   return {s with pc := q, stack := (if op == 0x21 then rest else s.stack), locals := s.locals.set i v}
 
+-- Keep large negative coefficients small in the word identities
+-- supplied to the arithmetic prover. This changes neither the single
+-- i64.mul instruction in the trace nor the wrapping product.
+private def product (x y : Expr) : Expr :=
+  match y with
+  | .lit k => if k.msb then .sub (.lit 0) (.mul x (.lit (-k))) else .mul x y
+  | _ => .mul x y
+
+private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
+    (product x y).eval args = (Expr.mul x y).eval args := by
+  unfold product
+  split
+  · split
+    · simp only [Expr.eval]
+      cases x.eval args <;> simp [BitVec.mul_neg]
+    · rfl
+  · rfl
+
 private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
   if [0x20,0x21,0x22].contains op then return ← localOp b op s
   let p := s.pc+1
@@ -157,7 +175,7 @@ private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation :
   let z ← match op with
     | 0x7c => some (Expr.add x y)
     | 0x7d => some (Expr.sub x y)
-    | 0x7e => some (Expr.mul x y)
+    | 0x7e => some (product x y)
     | 0x83 => some (Expr.band x y)
     | 0x86 => do
       let .lit shift := y | none

@@ -3678,7 +3678,11 @@ fixture across a list of target CPUs.
   the distinction between words, comparisons and arena handles. Each
   frame admits up to 64 extra locals in at most 64 groups. The whole
   straight-line path has a 4096-instruction decoding limit including
-  nested calls and returns. Progress assumes sufficient engine call
+  nested calls and returns. For an `i64.mul` with a negative literal
+  on top of the stack, `product_eval` proves that subtracting the
+  product of the negated coefficient from zero gives the same wrapping
+  result. This keeps coefficients small during arithmetic replay and
+  still charges one instruction. Progress assumes sufficient engine call
   stack for those activations. The public wrapper's optional leading void
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
