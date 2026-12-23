@@ -70,7 +70,7 @@ structure Wrapper where
   rt : HaleTrace.Runtime
   tree : Tree
 
-private def readWrapper (b : Bytes) (name subject args : List Nat)
+private def readDispatch (fallible : Bool) (b : Bytes) (name subject args : List Nat)
     (extra : List (List Nat × List Nat × Bool)) : Option Wrapper := do
   let m ← openModule b
   -- There are no global imports. Global 0 must be a mutable i32.
@@ -79,24 +79,27 @@ private def readWrapper (b : Bytes) (name subject args : List Nat)
   guard (count > 0 && byte b p == 127 && byte b (p+1) == 1)
   let f ← privateIndex b name
   let body ← entryBody m f ([96,args.length] ++ args ++ [0])
-  let dispatch := symbol "lotus_bus_dispatch_keyed_fallible_flat"
+  let dispatch := symbol (if fallible then "lotus_bus_dispatch_keyed_fallible_flat"
+    else "lotus_bus_dispatch_keyed_flat")
   let panic := symbol "lotus_root_panic"
   let pub ← privateIndex b dispatch
-  let fail ← privateIndex b panic
-  guard (pub != fail)
+  let fail := privateIndex b panic
+  guard ((!fallible || fail.isSome) && fail != some pub)
   let targets ← calls m (arenaCalls ++ [
-    (dispatch, [127,127,127,126,127,126,126], true),
+    (dispatch, [127,127,127,126,127,126,126], fallible),
     (panic, [127,126,127], false)] ++ extra)
-  let others := (targets.map Prod.fst).filter (fun i => i != pub && i != fail)
+  let others := (targets.map Prod.fst).filter (fun i => i != pub && some i != fail)
   let initial ← start b body args
   let tree := follow b body.hi targets 512 initial
   let literal := subject ++ [0]
   let addrs := (← subjects pub tree).eraseDups
   let size ← memorySize b
   for p in addrs do
-    guard (0 ≤ p && p.toNat + literal.length ≤ size)
+    guard (0 < p && p.toNat + literal.length ≤ size)
     literalData b p.toNat literal
-  return ⟨⟨pub,fail,others.map Int.ofNat,addrs⟩,tree⟩
+  return ⟨⟨pub,(fail.map Int.ofNat).getD (-1),others.map Int.ofNat,addrs⟩,tree⟩
+
+private def readWrapper := readDispatch true
 
 def session (b : Bytes) (name reclaim subject : List Nat) : Wrapper :=
   (readWrapper b name subject [127,127] [
