@@ -499,7 +499,7 @@ pub(super) fn emit(
         && sessions.is_empty()
         && services.is_empty()
         && strings.is_empty()
-        && handlers.is_empty()
+        && (wasm || handlers.is_empty())
     {
         return Ok(None);
     }
@@ -1022,9 +1022,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
+    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
     let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);

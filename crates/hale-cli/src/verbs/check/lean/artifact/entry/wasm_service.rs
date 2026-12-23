@@ -357,7 +357,7 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
 "
         )
         .unwrap();
-        let mut meta = json!({"function":id,"symbol":symbol,"abi":"hale-receiver","profile":profile,"locus":locus,"arity":1,"fields":fields,
+        let mut meta = json!({"function":id,"symbol":symbol,"abi":"hale-receiver","profile":profile,"parameter":if *scalar {"word"} else {"record"},"locus":locus,"arity":1,"fields":fields,
           "offsets":offsets,"child_offset":link,"invocation":format!("service_{id}_invoke"),
           "update":format!("service_{id}_answers"),"storage":format!("service_{id}_history"),
           "runtime":{"theorem":format!("service_{id}_runs")},
