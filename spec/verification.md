@@ -1904,6 +1904,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 | `require constant_time(all G, secret)` | Varying that parameter must preserve the observations of a target leakage model. This requires paired machine traces. |
 | `require step_bound(all G, n)` | At most `n` source steps per invocation of each selected function. Linked replay independently checks the same bound on decoded instructions. |
 | `require deadline(all G, n ns)` | Each invocation must finish within a positive literal number of nanoseconds. This requires target costs and scheduling bounds. |
+| `require theorem(P)` | A standalone mathematical proposition, checked on request with `--lean-derive`. |
 | `require theorem(all G, Lemma)` | The compiler proves that the named Boolean Hale function holds on the inputs and return of each member. |
 
 `theorem` resolves a non-fallible free Hale function with a single pure
@@ -2038,6 +2039,28 @@ and 4096 row operations. The generated candidate states the original
 proposition using Lean natural numbers and finite indices. The kernel
 must check it independently. A client using the candidate on another
 statement must also establish their correspondence.
+
+The standalone form `require theorem(P)` shares the index statement
+and arithmetic search with imported declarations. A typed `forall`
+introduces a list of binders. Implications can separate binder groups.
+A `Fin<s>` requires an earlier `s: Nat`. Unknown, duplicate or wrongly
+indexed variables are type errors. The explicit command-line opt-in
+`--lean-derive` requests discovery. Ordinary checks report a deferred
+standalone claim as unchecked. It contributes no fact. The topology
+keeps an uncertified row even when the command succeeds. A malformed
+proposition or an existing failed law still blocks the command.
+
+A natural literal can range through the unsigned 64-bit maximum. The
+computed values have unbounded natural semantics. `Odd(n)` abbreviates
+`exists(k: Nat, n == 2 * k + 1)` only when `k` is fresh for `n`.
+General existential goals retain their bodies. Search tries witnesses
+from in-scope natural arguments, finite values, constants and sums.
+Replay supplies each witness and proves the instantiated obligation.
+A missed witness leaves the row open. Arbitrary existential assumptions
+and quantifier alternation require additional reasoning. Source parsing
+and correspondence of the generated proposition to the typed statement
+remain compiler trust boundaries. No executable behavior follows from a
+standalone mathematical theorem alone.
 
 For a guarded position contract, discovery can use this judgment for
 a conjunction of signed strict or nonstrict inequalities. Its guard
