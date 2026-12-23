@@ -3319,6 +3319,49 @@ most 64. A limit leaves unfinished goals open. A fixed point means
 only that the implemented rules admitted no additional obligations.
 Ordinary checking and runtime compilation do not request this search.
 
+### Bounded backward search and intermediate lemma synthesis
+
+An opt-in proof request may also run bounded backward decomposition
+(`hale_types::proof::closure::search`) over the same immutable law
+table. When forward saturation reaches a local fixed point with open
+source goals remaining, the engine expands open goals and subgoals
+backward one layer at a time:
+
+- **Congruence decomposition** peels a single differing argument of a
+  common application into an equality subgoal, or splits a
+  multi-argument difference one position at a time through an
+  intermediate application term.
+- **Bidirectional equality peeling** steps one verified equality edge
+  from either endpoint of an equality goal, leaving the residual
+  equality as a subgoal.
+- **Backward rule application** matches the conclusion of a published
+  conditional fact, completes any rule binders absent from the
+  conclusion by matching premises against local assumptions or
+  published facts without guessing arbitrary inhabitants, and emits
+  each undischarged instantiated premise as a scoped subgoal.
+
+Every synthesized subgoal keeps its parent goal's ordered local
+assumptions and projects its data binders to the variables referenced
+by those assumptions or its conclusion in their original relative
+order, so identical intermediate propositions share one canonical
+lemma. Synthesized candidates live in a separate `lemmas` table
+disjoint from the source `table`, must use only sorts and symbol
+signatures present in `table`, and never enter round zero: the
+independent checker is called with `None` only for source seeds.
+During checking and replay (`replay_search`), the published lemma
+table supplied to the checker contains only lemmas accepted in
+strictly earlier rounds (`round < current_round`), ruling out
+same-round support and cycles. Deduplication against both source rows
+and previously generated candidates prevents backward cycles, and
+unreached synthesized lemmas are pruned from the returned evidence.
+
+Default backward search limits are 32 rounds, 1,000,000 work units,
+decomposition depth 4, and 256 synthesized candidates. Exhausting any
+limit leaves unresolved goals open without promoting partial rounds.
+`replay_search` re-validates the source table, every synthesized
+lemma, every round boundary and every rule application independently
+before calling the producer checker.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
