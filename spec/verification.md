@@ -2323,6 +2323,26 @@ programs can use opposite branches. The proof must justify agreement
 of their tests after accounting for polarity, then prove both outcomes.
 Even when both tests are false, both selected results remain observable.
 
+When direct induction cannot compare a producer followed by a consumer
+against a unary reference, the compiler may split a recursive case
+at a common nested expression. Each arm may have one recursive child.
+Both producers must return typed data. The two stages quantify over an
+arbitrary intermediate suffix and result, with a premise that consuming
+that suffix at **all** parameter values gives that result. The inner
+stage uses the induction hypothesis on the strict child. The outer
+stage uses the inner stage instantiated at the actual arguments. A
+terminal arm has no such premise. Every step uses the existing equation
+reducer, bit certificates and branch checks. Replay can share an
+identical step only when its field types and both sides agree.
+
+The search follows the first recursive path on each side, taking up
+to eight nested calls or constructors as candidates and choosing the
+innermost proper expression shared by the recursive alternatives.
+It attempts one split per recursive arm. Each reduction retains the
+96-level limit. Two ordinary induction budgets (262144 work units
+total) cover all arms and both steps. The proof has no input length
+bound. If either step is unresolved, the split provides no conclusion.
+
 A composition can carry shared state at different argument positions.
 Discovery proposes a common tuple for two equal, nonoverlapping runs
 of closed arguments. Other arguments keep their initial values. Lean

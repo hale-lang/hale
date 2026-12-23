@@ -10,6 +10,7 @@ mod guarded;
 mod modular;
 mod measure;
 mod output;
+mod staged;
 
 fn sort(s: Sort) -> String {
     match s {
@@ -402,6 +403,7 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
+            Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");

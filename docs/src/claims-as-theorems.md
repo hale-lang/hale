@@ -607,6 +607,24 @@ Changing the initial checksum breaks just the framed result. Corrupting
 the common writer can affect both. The tests also check that changing
 the fused reader leaves both scalar projections intact.
 
+### Reading a long emission in stages
+
+In `tests/lean/verification/staged_stream.hl`, each sample produces 32
+ticks. Some samples add 32 quiet ticks. The reader records the low five
+bits of each tick. The reference constructs the requested trace
+directly, including the pauses.
+
+```sh
+hale verify tests/lean/verification/staged_stream.hl --lean trace --lean-derive --check-lean trace
+```
+
+The compiler proves one step for the quiet interval and another for
+the held sample. Each step works for an arbitrary remaining stream
+whose reading is known. Induction gives the reading of the recursive
+tail. The generated proof of the quiet interval supplies the suffix for
+the sample step. Changing the quiet duration or swapping the stages
+can invalidate the claim.
+
 ### Checking ordered prefixes
 
 `tests/lean/verification/repeat_runs.hl` checks two ordinary readers.

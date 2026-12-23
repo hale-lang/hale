@@ -17,6 +17,8 @@ mod range;
 mod saturation;
 #[path = "structural/scan.rs"]
 mod scan;
+#[path = "structural/staged.rs"]
+mod staged;
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 

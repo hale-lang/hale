@@ -14,10 +14,7 @@ fn check(
     tail: Option<usize>,
     fuel: &mut usize,
 ) -> Checked<Option<Prefix>> {
-    let h = Hypothesis {
-        lemma,
-        children: tail.into_iter().collect(),
-    };
+    let h = Hypothesis::induction(lemma, tail.into_iter().collect());
     let mut eval = |v| {
         reduce(
             ir,
