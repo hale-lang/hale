@@ -356,6 +356,7 @@ pub(crate) fn load_for_check(
     // the default: `hale verify` is the discipline gate and reports it,
     // `hale check --warn-hot-path` shows it. A `@hot` fn's findings are
     // errors either way.
+    config.derive_theorems = std::env::args().any(|a| a == "--lean-derive");
     config.hot_path_advisory = std::env::args().nth(1).as_deref() == Some("verify")
         || std::env::args().any(|a| a == "--warn-hot-path");
     // GH #1995 S5: the string-match advisory, only when asked for, on
@@ -784,42 +785,42 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 return 2;
             }
             let label = if em.idempotency.is_some() { "claim " } else { "" };
-            println!(
+            super::lean::status(format_args!(
                 "wrote the Lean package to {}: {} {label}theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
                 dir, em.theorems, em.not_emitted
-            );
+            ));
             if artifact.is_some() {
-                println!("Artifact.lean contains candidate byte proofs. --check-lean checks them against the supplied module.");
+                super::lean::status(format_args!("Artifact.lean contains candidate byte proofs. --check-lean checks them against the supplied module."));
             }
             match &em.derivation {
                 super::lean::Derivation::Off => {}
-                super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
+                super::lean::Derivation::Skipped(reason) => super::lean::status(format_args!("derivation not stated: {}", reason)),
                 super::lean::Derivation::Emitted { rows, mismatches, runs, runs_skipped } if mismatches.is_empty() => {
-                    println!(
+                    super::lean::status(format_args!(
                         "derivation stated over {} rows; `derivation_checked` is the kernel's to prove; {} graph theorem(s) read over the executions{}",
                         rows,
                         runs.len(),
                         if runs_skipped.is_empty() { String::new() } else { format!(", {} not ({})", runs_skipped.len(), runs_skipped[0].1) }
-                    )
+                    ))
                 }
                 super::lean::Derivation::Emitted { rows, mismatches, .. } => {
-                    println!(
+                    super::lean::status(format_args!(
                         "derivation stated over {} rows, and the compiler's own comparison finds {} mismatch(es) the kernel will refuse — a soundness bug in the derivation or the projection:",
                         rows,
                         mismatches.len()
-                    );
+                    ));
                     for m in mismatches {
-                        println!("  {}", m);
+                        super::lean::status(format_args!("  {}", m));
                     }
                 }
             }
             if let Some(summary) = &em.idempotency {
-                println!("Emitted model results for {summary}. Use `--check-lean` to check their roots.");
+                super::lean::status(format_args!("Emitted model results for {summary}. Use `--check-lean` to check their roots."));
             }
         }
         if let Some(dir) = &lean_check_dir {
             match super::lean::check_emission(&em, Path::new(dir)) {
-                Ok(()) => println!("ok: {} is a fresh emission of `{}`", dir, target.display()),
+                Ok(()) => super::lean::status(format_args!("ok: {} is a fresh emission of `{}`", dir, target.display())),
                 Err(problems) => {
                     eprintln!(
                         "--lean-check: {} is not a fresh emission of `{}` — a generated package is regenerated, never edited:",
@@ -1320,6 +1321,10 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
     // imported seed is still this program's read.
     let (at_reads, at_manifest) = super::requirements::drift(target, snap);
     diags.extend(at_reads);
+    // A deferred theorem is informational. Every ordinary advisory
+    // and every failed proof still counts against the verify gate.
+    let unchecked = diags.iter().filter(|d| !d.is_error()
+        && d.proof.as_ref().is_some_and(|p| p.kind == "unchecked")).count();
     if !diags.is_empty() || !at_manifest.is_empty() {
         for d in &diags {
             if json_mode {
@@ -1336,13 +1341,12 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             }
         }
         // check: warnings print but don't fail; only errors do.
-        // verify: everything gates.
-        if gate_warnings {
+        if gate_warnings && diags.len() + at_manifest.len() > unchecked {
             if !json_mode {
                 eprintln!(
                     "verify: {} finding(s) — the discipline gate \
                      fails on advisories too",
-                    diags.len() + at_manifest.len()
+                    diags.len() + at_manifest.len() - unchecked
                 );
             }
             return 1;
@@ -1393,7 +1397,9 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         let n_files = own_files
             .len()
             .max(snap.programs().keys().filter(|p| !hale_frontend::snapshot::is_std_law_program(p)).count());
-        if gate_warnings {
+        if unchecked > 0 {
+            eprintln!("checked: {n_files} file(s), {unchecked} unchecked theorem(s)");
+        } else if gate_warnings {
             eprintln!("verified: {} file(s), 0 findings", n_files);
         } else {
             eprintln!("ok: {} file(s) typechecked", n_files);

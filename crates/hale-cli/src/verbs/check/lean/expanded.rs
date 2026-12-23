@@ -335,7 +335,7 @@ theorem c_{n}_runs : Execution.Observes prog full claim_{n} :=
     }
 }
 
-fn observations(out: &mut String, loaded: &mut bool) {
+pub(super) fn observations(out: &mut String, loaded: &mut bool) {
     if !*loaded {
         out.push_str(
             include_str!("../../../../../../lean/HaleCore/Language/Observation.lean")

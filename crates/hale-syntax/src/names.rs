@@ -148,7 +148,7 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
                 name(b, f);
             }
             for m in members.iter().chain(except.iter()) {
-                let GroupMember { segments, glob: _, role: _, span: _ } = m;
+                let GroupMember { segments, glob: _, role: _, head: _, span: _ } = m;
                 names(segments, f);
             }
         }
@@ -282,6 +282,23 @@ fn claims_block<'a>(cb: &'a ClaimsBlock, f: &mut Visit<'_, 'a>) {
     names(adopts, f);
 }
 
+fn proposition_names<'a>(p: &'a ClaimProposition, f: &mut Visit<'_, 'a>) {
+    use ClaimProposition::*;
+    match p {
+        Forall(bs, body) | Exists(bs, body) => {
+            for ClaimBinder { name: id, sort, parameter } in bs {
+                name(id, f);
+                name(sort, f);
+                opt_name(parameter, f);
+            }
+            proposition_names(body, f)
+        }
+        Implies(p, q) => { proposition_names(p, f); proposition_names(q, f); }
+        Not(p) => proposition_names(p, f),
+        Atom(e) => expr(e, f),
+    }
+}
+
 fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
     let ClaimDecl { name: n, form, span: _, doc: _ } = c;
     name(n, f);
@@ -336,7 +353,8 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             name(alias, f);
             name(group, f);
         }
-        ClaimForm::Proof { predicate, groups, topics, operand, formula, .. } => {
+        ClaimForm::Proof { predicate, groups, topics, operand, formula, proposition, .. } => {
+            if let Some(p) = proposition { proposition_names(p, f); }
             if let Some(e) = formula { expr(e, f); }
             name(predicate, f);
             for g in groups { name(g, f); }

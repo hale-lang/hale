@@ -1,5 +1,11 @@
+#[path = "verification/bounded.rs"]
+mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/bits.rs"]
+mod bits;
+#[path = "verification/diagnostics.rs"]
+mod diagnostics;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/record.rs"]
@@ -10,8 +16,12 @@ mod session;
 mod wasm_session;
 #[path = "verification/setter.rs"]
 mod setter;
+#[path = "verification/subjects.rs"]
+mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_calls.rs"]
+mod wasm_calls;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -346,6 +356,7 @@ fn linked_ordinary(wasm: bool) {
     // The source costs three abstract steps. The Wasm shift uses four
     // instructions including the end opcode.
     if wasm && lake().is_some() {
+        check_examples(&dir, "wasm-calls");
         fs::write(
             dir.join("tight.hl"),
             original.replace("500 ns, cost(2, 10)", "3 ns, cost(1, 0)"),
@@ -413,6 +424,11 @@ fn refinement_references_cannot_be_supplied_by_an_importer() {
         let m = manifest(&dir);
         let open = m["not_emitted"].as_array().unwrap();
         assert_eq!(open.len(), 3, "{m}");
+        for (row, name) in open.iter().zip(["twice", "next_balance", "doubled_law"]) {
+            let report = &row["proof"];
+            assert!(!report.to_string().contains("__unbound$"), "{report}");
+            assert!(report["obligation"].as_str().unwrap().ends_with(name), "{report}");
+        }
         assert!(
             open.iter().all(|row| row["verdict"] == "uncertified"),
             "{m}"
@@ -751,6 +767,36 @@ fn main() { Console { }; }
     assert!(err.contains("Gauge initialization"), "{err}");
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     assert_eq!(m["theorems"][0]["name"], "growing");
+
+    // A child's field is named like a record's, and it is not laid out
+    // like one: the child's own header comes first. The linked check has
+    // no layout for it, with the parent's own word beside it or without,
+    // and refuses before it assigns an offset.
+    let child_only = source
+        .replace("observed: Int = 0; probe:", "probe:")
+        .replace("        self.observed = self.probe.peak;\n", "")
+        .replace("        ordered: require invariant(all gauges, observed <= probe.peak);\n", "")
+        .replace("        warm: require invariant(all gauges, observed >= 0);\n", "")
+        .replace("        std::test::assert(self.gauge.observed == 8, \"monotone\");\n", "");
+    assert!(!child_only.contains("observed"));
+    for (src, theorems) in [(source.to_owned(), 3), (child_only, 1)] {
+        fs::write(dir.join("main.hl"), &src).unwrap();
+        let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--lean-artifact", "app"],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            err.contains("child receiver offsets require a linked storage proof"),
+            "{err}"
+        );
+        // The model's theorems are not what was refused.
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        assert_eq!(manifest(&dir)["theorems"].as_array().unwrap().len(), theorems);
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
