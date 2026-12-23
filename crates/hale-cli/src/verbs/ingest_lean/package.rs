@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+mod inferred;
 mod lifecycle;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
@@ -573,6 +574,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
@@ -724,6 +726,7 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
             }
         }
     }
+    inferred::dependencies(m, declarations)?;
     lifecycle::dependencies(m, declarations)
 }
 
@@ -766,6 +769,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
+    inferred::batches::check(&manifest, &lake, dir, &path)?;
     if !Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])

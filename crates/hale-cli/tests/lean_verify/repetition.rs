@@ -127,59 +127,8 @@ fn immediate_repetition_compares_every_field_and_allows_different_replies() {
 #[test]
 fn guarded_methods_keep_failure_evidence_even_when_repetition_fails() {
     let dir = scratch("guarded-retry");
-    let fixture = fs::read_to_string(repo().join("tests/lean/regressions/repetition.hl")).unwrap();
-    let (prefix, _) = fixture.split_once("    fn replace").unwrap();
-    let prefix = prefix
-        .rsplit_once("    @effects")
-        .unwrap()
-        .0
-        .replace("locus Slot", "locus Shelf");
-    let driver = r#"    @effects(is: { mutates(Item) }) @idempotent
-    fn revise(pair: Item) -> Item fallible(Fault) {
-        if pair.id < 0 { fail Fault::Missing; }
-        if pair.value == 0 { fail Fault::Taken; }
-        let prior = self.amount;
-        self.key = pair.id;
-        self.amount = pair.value * 2;
-        return Item { value: prior, id: self.key };
-    }
-
-    @effects(is: { mutates(Item) }) @idempotent
-    fn drift(x: Int) -> Int fallible(Fault) {
-        if x == 0 { fail Fault::Missing; }
-        self.amount = self.amount + x;
-        return self.amount;
-    }
-
-    @effects(is: { mutates(Item) }) @idempotent
-    fn close_once(x: Int) fallible(Fault) {
-        if self.occupied != 0 { fail Fault::Taken; }
-        self.occupied = 1;
-        self.amount = self.amount + x;
-    }
-
-    @effects(is: { mutates(Item) }) @idempotent
-    fn late(x: Int) -> Int fallible(Fault) {
-        if x < 0 { fail Fault::Missing; }
-        self.amount = x;
-        if x == 0 { fail Fault::Taken; }
-        return x;
-    }
-}
-
-fn main() {
-    let shelf = Shelf { };
-    let first = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
-    let repeat = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
-    let denied = shelf.revise(Item { id: -1, value: 0 }) or Item { id: -1, value: 1 };
-    std::test::assert(first.value == 0 && repeat.value == 16, "different replies");
-    std::test::assert(denied.id == -1 && shelf.amount == 16 && shelf.key == 2, "rejection");
-    let one = shelf.drift(1) or 0;
-    let two = shelf.drift(1) or 0;
-    std::test::assert(one == 17 && two == 18, "non-idempotent update");
-}
-"#;
-    fs::write(dir.join("main.hl"), format!("{prefix}{driver}")).unwrap();
+    let fixture = repo().join("tests/lean/regressions/guarded_repetition.hl");
+    fs::copy(fixture, dir.join("main.hl")).unwrap();
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     let m = emit(&dir);
@@ -408,20 +357,21 @@ fn lifecycle_uses_a_restricted_scalar_callers_own_repetition_proof() {
     let holder = fs::read_to_string(repo().join("tests/lean/verification/holder.hl")).unwrap();
     let (holder, _) = holder.split_once("fn main()").unwrap();
     let (definitions, claims) = holder.split_once("claims {").unwrap();
-    let driver = r#"
-main locus Reader {
-    claims {CLAIMS
-    params { cell: Holder = Holder { }; }
-    run() {
+    let original = format!(
+        r#"{definitions}
+main locus Reader {{
+    claims {{{claims}
+    params {{ cell: Holder = Holder {{ }}; }}
+    run() {{
         let arg = -7;
         let a = self.cell.read(arg);
         let b = self.cell.read(arg);
         std::test::assert(a == 4096 && b == 4096, "substitutions");
-    }
-}
-fn main() { Reader { }; }
-"#;
-    let original = format!("{definitions}{}", driver.replace("CLAIMS", claims));
+    }}
+}}
+fn main() {{ Reader {{ }}; }}
+"#
+    );
     let restricted = original
         .replace("self.take(q) or 2", "self.take(q - q) or 4096")
         .replace("choose(q == 0, 2, old(number) + q)", "4096")
@@ -476,7 +426,25 @@ fn handler_repetition_follows_the_derived_edges_and_needs_the_leaf_proof() {
     assert_eq!(apply["arguments"], serde_json::json!(["change.level"]));
     assert_eq!(apply["reply_field"], "previous");
     assert_eq!(commit["child"], "store");
+    let transfers = m["saturation"]["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|state| state["locus"] == "Panel")
+        .unwrap()["induction"]["transfers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(transfers.len(), 2);
     for caller in [apply, commit] {
+        let hop = transfers
+            .iter()
+            .find(|hop| hop["function"] == caller["function"])
+            .unwrap();
+        assert!(hop.get("rejections").is_none());
+        let session = &hop["retry"]["session"];
+        assert_eq!(session["operation"], install["function"]);
+        assert_eq!(session["status"], "conditional");
+        assert_eq!(session["provider"], caller["storage"]["history"]["reports"]);
         assert_eq!(caller["status"], "proved", "{caller}");
         assert_eq!(
             caller["fields"],

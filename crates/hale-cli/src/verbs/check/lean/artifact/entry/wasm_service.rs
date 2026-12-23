@@ -139,6 +139,7 @@ pub(super) fn emit(
     services: &[Service],
     model: &ApplicationModel,
     lifecycle: &[serde_json::Value],
+    states: &[serde_json::Value],
     text: &mut String,
     entries: &mut Vec<serde_json::Value>,
 ) {
@@ -363,6 +364,12 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
           "evidence":"instruction-semantics",
           "observes":"ordered invocation observations from pre-state, request, post-state and receipt, or stopped observations, with distinct answer, refusal and loss notices",
           "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
+        let retry = states
+            .iter()
+            .filter_map(|s| s["induction"]["transfers"].as_array())
+            .flatten()
+            .filter(|hop| hop["function"] == *id)
+            .find_map(|hop| hop.get("retry"));
         if !*scalar {
             writeln!(
                 text,
@@ -382,12 +389,12 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
 "
             )
             .unwrap();
-            lifecycle::emit(model, service, lifecycle, text, &mut meta);
+            lifecycle::emit(model, service, lifecycle, retry, text, &mut meta);
             meta["dispatch"] = json!(format!("service_{id}_dispatch"));
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),
                 "entry":format!("service_{id}_entry"),
-                "prefix":"entry selects the first pair. Each lifecycle arrival selects its own pair. Both require successful replay from fresh main(0,0) with sufficient growth, aligned monotone allocation, opaque fresh handles, silent setup and normal teardown registration. Earlier calls to this method require initialized reads, correctly reported arena membership, fresh allocations, balanced releases and restored caller. Test state begins clear. Successful assertion calls record their actual pass notifications in order. Known memory and the active caller arena must agree at the join. Runtime-private TLS and metadata are disjoint from application memory. Intervening setter operands are checked against the entry owner",
+                "prefix":"entry selects the first pair. Each lifecycle arrival selects its own pair. Both require successful replay from fresh main(0,0) with sufficient growth, aligned monotone allocation, opaque fresh handles, silent setup and normal teardown registration. Earlier calls to this method require initialized reads, correctly reported arena membership, fresh allocations, balanced releases and restored caller. Test state begins clear. Successful assertion calls record their actual pass notifications in order. Known memory and the active caller arena must agree at the join. Runtime-private TLS and metadata are disjoint from application memory and the recorded static startup slots for the root, queue and stack pointer. Intervening setter operands are checked against the entry owner",
                 "requires":"a nonempty decoded interval list, control reaches the interval, both calls return on the same live receiver, the supplied caller arena remains live and setters affect only TLS, intervening stores are disjoint from observed state and held receipts",
                 "observes":"ordered calls, projected post-states, actual receipts and private steps, with independent record projections between calls. The same request word enables retry history. Transport selects loss or delivery. No source call site or enclosing command coverage"
             });
@@ -401,6 +408,41 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
         }
         if law.is_some() {
             meta["refinement"] = json!(format!("service_{id}_retry"));
+        }
+        // Only an emitted induction transfer can supply this frame.
+        // Ordinary invocation and repetition remain independent.
+        if let Some(retry) = retry {
+            const PARTITION: &str =
+                include_str!("../../../../../../../../lean/Verification/WasmPartition.lean");
+            if !text.contains(PARTITION) {
+                text.push_str(PARTITION);
+            }
+            let projection = retry["projection"]
+                .as_str()
+                .expect("emitted frame projection");
+            let checked = retry["theorem"].as_str().expect("emitted retry proof");
+            let (encode, faithful) = if *scalar {
+                ("id", "fun _ _ h => h")
+            } else {
+                (
+                    "(fun (r : BitVec 64 × Unit) => some r.1)",
+                    "fun _ _ h => Prod.ext (Option.some.inj h) rfl",
+                )
+            };
+            writeln!(text, "
+open WasmService{id} HaleWasm.Trace HaleTrace in
+theorem service_{id}_session (a : Env) {{Event : Type}} (o : Observer ({state}) Event) :
+    HaleCore.Retry.Partition.Session {projection} {encode} (o.events observe) o.stopped
+      (fun t _ => seen view a t) (serial ({action})) (HaleWasm.Trace.internal (inner locations a o)) :=
+  serviceSession (project := seen view a) {checked}.1 (answered.simulates depends a o)
+    ({faithful}) (quiet reads a o)
+").unwrap();
+            meta["execution"] = json!(format!("service_{id}_session"));
+            meta["frame_transfer"] = json!({
+                "projection": projection, "source": checked,
+                "operation": retry["session"]["operation"],
+                "scope":"one serialized live receiver, reachable entry for bounds, faithful delivery notices and ordered observations. Retry classification requires a repeated input. No durable storage or independent receiver routing is inferred."
+            });
         }
         entries.push(meta);
     }

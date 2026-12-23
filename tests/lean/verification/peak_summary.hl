@@ -1,0 +1,32 @@
+// A dashboard refreshes its cached reading through a seam. The parent
+// requests only that the display scale survives all updates.
+locus Station {
+    params { highest: Int = 0; }
+    fn sample(n: Int) {
+        if self.highest < n { self.highest = n; }
+    }
+}
+
+locus Dashboard {
+    params { scale: Int = 8; source: Station = Station { }; cached: Int = 0; }
+    seam forward(n: Int) {
+        n
+            -> self.source.sample;
+    }
+    fn refresh(n: Int) {
+        self.forward(n);
+        self.cached = self.source.highest;
+    }
+}
+
+group displays = { Dashboard };
+claims {
+    calibrated: require preserves(all displays, scale == old(scale));
+}
+
+fn main() {
+    let panel = Dashboard { };
+    panel.refresh(12);
+    panel.refresh(5);
+    std::test::assert(panel.cached == 12, "peak");
+}

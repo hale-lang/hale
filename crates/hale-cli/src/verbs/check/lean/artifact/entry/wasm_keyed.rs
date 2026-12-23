@@ -270,8 +270,9 @@ theorem c_{n}_publisher : Submits layout_{n} sender_{n} ∧ CanSubmit layout_{n}
 {submit}
 theorem c_{n}_submit : Submits layout_{n} sender_{n} := c_{n}_publisher.1
 
-theorem c_{n}_arguments : Realizable layout_{n} sender_{n} worker_{n} 0x20000 0x22000 0x24000 :=
-  realize c_{n}_publisher.2 c_{n}_handler.2.2 c_{n}_runs c_{n}_handler.2.1
+theorem c_{n}_arguments : Submits layout_{n} sender_{n} ∧
+    Realizable layout_{n} sender_{n} worker_{n} 0x20000 0x22000 0x24000 :=
+  ⟨c_{n}_submit, realize c_{n}_publisher.2 c_{n}_handler.2.2 c_{n}_runs c_{n}_handler.2.1⟩
 
 theorem c_{n}_possible (h : HaleHistory.Keyed.History) :
     ∃ owner child queue actual, Matched layout_{n} sender_{n} worker_{n} owner child queue

@@ -62,11 +62,27 @@ pub(super) fn emit(
     model: &ApplicationModel,
     svc: &Service,
     rows: &[Value],
+    retry: Option<&Value>,
     text: &mut String,
     meta: &mut Value,
 ) {
     let Some(law) = &svc.law else { return };
     let id = svc.id;
+    // A composed store view exists only with the checked adapter chain.
+    // A standalone method still exposes both steps of its own model.
+    let session = retry.and_then(|row| row.get("session"));
+    let (store, project) = if let Some(session) = session {
+        let agreement = session["agreement"].as_str().expect("emitted retry view");
+        (
+            format!("pack_{id} method_{id}"),
+            format!("{agreement}.step"),
+        )
+    } else {
+        (
+            format!("id (Dispatch.wrap Functional.method_{id})"),
+            "(fun _ _ => rfl)".to_owned(),
+        )
+    };
     let mut proofs = vec![];
     for row in rows.iter().filter(|row| row["function"] == id) {
         let Some((link, journal)) = location(model, svc, row) else {
@@ -85,6 +101,12 @@ pub(super) fn emit(
             include_str!("../../../../../../../../../lean/Verification/WasmLifecycle.lean");
         if !text.contains(BRIDGE) {
             text.push_str(BRIDGE);
+            text.push_str(include_str!(
+                "../../../../../../../../../lean/Verification/WasmPlayback.lean"
+            ));
+            text.push_str(include_str!(
+                "../../../../../../../../../lean/Verification/WasmPair.lean"
+            ));
         }
         writeln!(text,"
 open HaleWasm.Trace in
@@ -98,10 +120,26 @@ def {theorem}_arrival (k : Nat) :=
   service_{id}_intervals.bind (Dispatch.capture artifactBytes wasmServiceCalls
     lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor k))
 
+open HaleWasm.Trace in
+def {theorem}_registered :=
+  service_{id}_intervals.bind (Dispatch.discover artifactBytes wasmServiceCalls
+    lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor 0))
+
 open WasmService{id} HaleWasm.Trace in
-theorem {theorem} (k : Nat) (xs : List Interval)
-    (found : service_{id}_intervals = some xs)
-    (supported : xs.any ({check}) = true) :
+def {theorem}_outcome :=
+  service_{id}_intervals.bind (Dispatch.replayPair artifactBytes wasmServiceCalls
+    locations serviceTree lifecycleTrace_{hook} {source}_segment
+    (({word} : BitVec 64), ()) ({theorem}_cursor 0))
+
+open WasmService{id} HaleWasm.Trace in
+theorem {theorem} (xs : List Interval) (found : service_{id}_intervals = some xs) :
+    Dispatch.Automatic artifactBytes wasmServiceCalls locations serviceTree view
+      Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
+      {id} (({word} : BitVec 64), ()) ({theorem}_cursor 0) xs ∧
+    Dispatch.Replayed artifactBytes wasmServiceCalls locations serviceTree view
+      Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
+      {id} (({word} : BitVec 64), ()) ({theorem}_cursor 0) xs {store} ∧
+    ∀ k, xs.any ({check}) = true →
     (∃ i ∈ xs, {check} i = true) ∧
     Dispatch.Preserves artifactBytes locations serviceTree view Functional.invoke_{id} Functional.method_{id}
       lifecycleTrace_{hook} {source}_segment {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs ∧
@@ -109,13 +147,25 @@ theorem {theorem} (k : Nat) (xs : List Interval)
       Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
       {id} (({word} : BitVec 64), ()) ({theorem}_cursor k) xs := by
   obtain ⟨_,dispatch,entry⟩ := service_{id}_dispatch xs found
-  have kept := Dispatch.preserve {source} {law} depends dispatch ({theorem}_cursor k)
-  exact ⟨List.any_eq_true.mp supported,kept,Dispatch.atEntry entry kept⟩
+  have kept := Dispatch.preserve {source} {law} depends dispatch
+  refine ⟨Dispatch.automatic entry kept,
+    Dispatch.Automatic.replayed (Dispatch.automatic entry kept) {project}, ?_⟩
+  intro k supported
+  have atLocal := kept ({theorem}_cursor k)
+  exact ⟨List.any_eq_true.mp supported,atLocal,Dispatch.atEntry entry atLocal⟩
 ").unwrap();
         proofs.push(json!({
             "theorem":theorem, "source":source,
             "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
-            "prefix":"for the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and a live owner local",
+            "registered":format!("{theorem}_registered"),
+            "outcome":format!("{theorem}_outcome"),
+            "store":session.map(|s| json!({
+                "operation":s["operation"], "agreement":s["agreement"],
+                "provider":s["provider"], "session":s["theorem"],
+                "scope":"both logical updates and returned words via the checked adapter chain. A physical provider requires Implements and ReportsWith for this operation, and Routes for its queue. No restart guarantee"
+            })),
+            "replay":"a successful outcome checks caller and method events against one evolving byte memory, both receipts, the repository words before and after each call, and the final private journal. Assumes initialized prefix memory, successful fresh subregions and aligned allocations, truthful TLS and membership queries, and a quiescent startup queue. Runtime metadata is disjoint from application bytes. Transport supplies loss or delivery separately",
+            "prefix":"automatic discovery checks the unique registered stack owner, its i32 frame local, live arena and exact child allocation. For the interval selected by both source sites, successful replay from main checks the source request, the receiver from its child slot and any initial journal word. Requires the dispatch prefix premises and faithful startup registration",
             "hook":hook,"position":row["position"],"ordinal":row["ordinal"],
             "sites":[row["first_site"],row["second_site"]],
             "receiver_offset":link,"journal":journal,

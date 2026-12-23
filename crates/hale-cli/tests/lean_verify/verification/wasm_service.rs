@@ -107,6 +107,14 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
     {
         assert_eq!(row["source"], base["theorem"]);
         assert_eq!(row["receiver_offset"], 4);
+        assert_eq!(
+            row["registered"],
+            format!("{}_registered", row["theorem"].as_str().unwrap())
+        );
+        assert_eq!(
+            row["outcome"],
+            format!("{}_outcome", row["theorem"].as_str().unwrap())
+        );
         let pairs = row["pairs"].as_str().unwrap();
         assert_eq!(
             row["arrival"],
@@ -162,6 +170,18 @@ fn check_journal(dir: &Path, bytes: &[u8], end: usize) {
         .position(|w| w == [0x29, 3, 0, 0x42, 18, 0x51, 0x21])
         .unwrap()
         + 5;
+    // The helper calls fail on one arm and pass on the other. Redirect
+    // the latter to the former, keeping the Boolean and signature intact.
+    let mut arms = bytes.windows(16).enumerate().filter(|(_, w)| {
+        w[0] == 0x10
+            && w[2..10] == [128, 128, 128, 0, 12, 1, 11, 16]
+            && w[11..16] == [128, 128, 128, 0, 11]
+    });
+    let (at, calls) = arms.next().unwrap();
+    assert!(arms.next().is_none());
+    let pass = at + 10;
+    let flip = calls[1] ^ calls[10];
+    assert_ne!(flip, 0);
     let inc = bytes[..end]
         .windows(4)
         .rposition(|w| w == [0x42, 1, 0x7c, 0x37])
@@ -186,12 +206,35 @@ def earlier (b : Bytes) :=
     (Dispatch.capture b wasmServiceCalls lifecycleTrace_0 lifecycle_0_10_1_segment
       (27,()) (wasm_lifecycle_0_10_1_cursor 2) xs).map fun row =>
       (row.1.prior.reverse.map (fun call => (call.request,call.receipt)),row.1.passes.reverse,row.2)
-example : (wasm_lifecycle_0_10_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : wasm_lifecycle_0_10_1_registered.map (fun (c,_,j) => (c.localId,c.link,c.offset,j)) =
+    some (2,4,8,some 0) := by decide +kernel
+example : wasm_lifecycle_0_0_1_registered.map (fun (c,_,j) => (c.link,j)) =
+    some (4,none) := by decide +kernel
+def staleRegistration := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
+  anchored artifactBytes {{z with slots := []}} (wasm_lifecycle_0_0_1_cursor 0) false
+example : staleRegistration.isNone = true := by decide +kernel
+def missingBus := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
+  anchored artifactBytes {{z with slots := z.slots.filter fun row => z.bus != some row.2}}
+    (wasm_lifecycle_0_0_1_cursor 0) false
+example : missingBus.isNone = true := by decide +kernel
 example : earlier artifactBytes =
     some ([(18,0),(18,18),(2^64-9,18),(18,0)],[2,2,4,4],some 0) := by decide +kernel
 def switched : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{cmp}))}}
 example : byte switched {cmp} = 0x52 := by decide +kernel
 example : earlier switched = none := by decide +kernel
+open WasmService1 in
+def latePair (b : Bytes) :=
+  (Dispatch.linked b {:?}).bind (Dispatch.replayPair b wasmServiceCalls
+    locations (HaleWasm.Trace.service b {:?}) lifecycleTrace_0 lifecycle_0_10_1_segment
+    (27,()) (wasm_lifecycle_0_10_1_cursor 0))
+example : latePair changed = none := by decide +kernel
+example : latePair switched = none := by decide +kernel
+def wrongNotice : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ ({flip} <<< (8*{pass}))}}
+example : earlier wrongNotice = none := by decide +kernel
+example : latePair wrongNotice = none := by decide +kernel
+example : ((Dispatch.linked wrongNotice {:?}).bind fun xs =>
+    (Dispatch.capture wrongNotice wasmServiceCalls lifecycleTrace_0 lifecycle_0_0_1_segment
+      (18,()) (wasm_lifecycle_0_0_1_cursor 2) xs).map Prod.snd) = some none := by decide +kernel
 example : selection switched lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
     some [false,false,true] := by decide +kernel
 example : selection artifactBytes lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
@@ -205,7 +248,7 @@ example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor
 example : journalEffects changed =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
 ",
-        b"Panel.apply", b"Panel.apply", b"Panel.apply"
+        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
     );
     check_interval_lean(dir, &check);
 }
@@ -274,6 +317,8 @@ import Artifact
 set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
+example : wasm_lifecycle_0_0_1_registered.isNone = true := by decide +kernel
+example : wasm_lifecycle_0_0_1_outcome = none := by decide +kernel
 ",
     );
 }
@@ -354,6 +399,36 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert_eq!(write["profile"], "wasm-direct");
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
+    // Frame transfers cover the two adapters over this storage
+    // operation. The directly callable leaf keeps its own guarantees.
+    for name in ["Panel.apply", "Panel.commit"] {
+        let entry = service["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["symbol"] == name)
+            .unwrap();
+        let id = entry["function"].as_u64().unwrap();
+        assert_eq!(entry["execution"], format!("service_{id}_session"));
+        assert_eq!(
+            entry["frame_transfer"]["source"],
+            format!("frame_retry_{id}")
+        );
+        assert_eq!(entry["frame_transfer"]["operation"], write["function"]);
+    }
+    let panel = service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Panel.apply")
+        .unwrap();
+    for row in panel["caller_segments"].as_array().unwrap() {
+        assert_eq!(row["store"]["operation"], write["function"]);
+        assert_eq!(row["store"]["agreement"], "retry_view_1");
+        assert_eq!(row["store"]["provider"], "reports_1");
+        assert_eq!(row["store"]["session"], "frame_session_1");
+    }
+    assert!(write["frame_transfer"].is_null());
     check_examples(&dir, "wasm-service");
     let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
@@ -402,6 +477,18 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
     let [sites, _] = dispatches(&dir, &[true], Some(4));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : wasm_lifecycle_2_0_1_registered.map (fun (c,_,j) => (c.localId,c.link,j)) =
+    some (2,28,none) := by decide +kernel
+example : wasm_lifecycle_2_0_1_outcome =
+    some ⟨11,7,none,[10],[6],[6]⟩ := by decide +kernel
+",
+    );
     // Redirect just the second request from the original pointer to
     // the first receipt in local 3. Both are i32 and point to one word.
     // The method still checks but the two request operands now differ.

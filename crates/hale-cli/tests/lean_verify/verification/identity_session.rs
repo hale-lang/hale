@@ -26,6 +26,62 @@ fn verify(dir: &Path) -> String {
 }
 
 #[test]
+fn the_full_receipt_depends_on_the_first_message_and_not_only_its_id() {
+    let dir = fixture("identity_session.hl", "typed-receipts");
+    let src = dir.join("main.hl");
+    let source = fs::read_to_string(&src).unwrap();
+    let visible = source.replace(
+        "println(Int(stamp.serial))",
+        "println(Int(stamp.destination))",
+    );
+    assert_ne!(source, visible);
+    fs::write(&src, visible).unwrap();
+    let proof = verify(&dir);
+    assert!(
+        proof.contains("theorem records_0 : HaleHistory.Keyed.Records.Projects record_handler_0")
+    );
+    assert!(proof.contains("HaleHistory.Keyed.identified _ records_0.keys"));
+    assert!(proof.contains(r#"("destination", (.field "lane"))"#));
+    let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    // lane 9 on the repeated request must never replace lane 2.
+    for (other, want) in [("0", "2\n"), ("8", "2\n3\n")] {
+        let observed = Command::new(dir.join("app"))
+            .args(["0", other])
+            .output()
+            .unwrap();
+        assert!(observed.status.success());
+        assert_eq!(String::from_utf8(observed.stdout).unwrap(), want);
+    }
+    let Some(lake) = lake() else { return };
+    let pkg = dir.join("pkg");
+    // Keep the key theorem and all field types intact. An independently
+    // altered correlation selector must invalidate its proof dependency.
+    let changed = proof.replace(
+        r#"(.field "serial"), [("destination""#,
+        r#"(.field "alternate"), [("destination""#,
+    );
+    assert_ne!(changed, proof);
+    fs::write(pkg.join("Proofs.lean"), changed).unwrap();
+    let checked = Command::new(lake)
+        .args(["env", "lean", "Proofs.lean"])
+        .current_dir(&pkg)
+        .output()
+        .unwrap();
+    let msg = format!(
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        !checked.status.success()
+            && msg.contains("record_handler_0.correlation.read")
+            && msg.contains("record_handler_0.key"),
+        "{msg}"
+    );
+}
+
+#[test]
 fn nominal_map_proof_and_negative_witness_use_the_declared_domain() {
     let dir = fixture("identity_session.hl", "typed-map");
     let proof = verify(&dir);

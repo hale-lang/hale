@@ -2058,6 +2058,7 @@ mod artifact;
 mod expanded;
 mod delivery;
 mod idempotency;
+mod inferred;
 mod replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
 
@@ -3274,6 +3275,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut keyed = false;
     let mut measured = false;
     let mut obligations = Vec::new();
+    let mut state_groups = BTreeSet::new();
     let mut strengthened = Vec::new();
     let functional = model.analyses.proof_bodies.subjects.values().any(Result::is_ok);
     let method_programs = functional || model.analyses.proof_bodies.methods.values().any(Result::is_ok);
@@ -3302,6 +3304,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             _ => None,
         }) {
             let engine = hale_types::proof::Engine::for_predicate(&q.predicate);
+            state_groups.extend(q.groups.iter().filter_map(|g| g.group));
             obligations.push(format!(
                 "{{\"ordinal\": {}, \"engine\": {}, \"verdict\": {}, \"law\": {}}}",
                 row.ordinal, json_str(engine.name()), json_str(verdict),
@@ -3898,7 +3901,12 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("import Lower\n");
     }
     pr.push_str("open HaleCore\n\n");
-    if has_terms || !restarts.is_empty() || adapters {
+    let (mut states, inferred) = if obligations.is_empty() {
+        Default::default()
+    } else {
+        inferred::emit(model, &state_groups, with_derivation.then_some(&p.lower.call_sites))
+    };
+    if has_terms || !restarts.is_empty() || adapters || !inferred.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
         c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
@@ -3910,6 +3918,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         }
         if keyed {
             pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedRecords.lean"));
         }
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
@@ -3946,7 +3955,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         && snap.demand_target().is_ok_and(|t| t.is_wasm32())
         && !crate::shared::wasm_service::invocations(model, &table).is_empty();
     let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation, linked_history);
-    let (methods, lifecycle) = idempotency::functional::emit(
+    let (methods, lifecycle, direct) = idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
     );
     extra.push_str(&methods);
@@ -3959,6 +3968,8 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
+    pr.push_str(&inferred);
+    idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -4033,18 +4044,6 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         ),
     );
     if !obligations.is_empty() {
-        let states: Vec<_> = model.analyses.proof_bodies.states.iter().filter_map(|(name, state)| {
-            let s = state.as_ref().ok()?;
-            let fixed = &s.saturation;
-            let facts: Vec<_> = fixed.basis.iter().map(|p| {
-                p.bind(&mut |i| Ok::<_, ()>(hale_model::proof::Word::Arg(s.fields[*i].clone())))
-                    .unwrap().to_string()
-            }).collect();
-            Some(serde_json::json!({"locus":name, "initial_vectors":s.initial.len(),
-                "writes":s.writes.len(), "commits":s.updates.len(), "candidates":fixed.candidates,
-                "removed_per_round":fixed.removed_per_round, "limited":fixed.limited,
-                "fixed_point":fixed.removed_per_round.last()==Some(&0), "inferred":facts}))
-        }).collect();
         if !states.is_empty() {
             let summary = serde_json::json!({"states":states, "strengthened":strengthened});
             extra.push_str(&format!("  \"saturation\": {summary},\n"));
@@ -4062,7 +4061,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle)?;
+        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);

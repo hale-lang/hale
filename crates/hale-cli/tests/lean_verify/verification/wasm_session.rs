@@ -621,3 +621,58 @@ fn wasm_sender_checks_the_complete_request_by_argument_position() {
     // Leave every payload word intact but route by the other RequestId.
     reject(&[0x6a, 0x20, 3, 0x42, 0, 0x10], 2, &[2]);
 }
+
+#[test]
+fn wasm_sender_permits_a_different_key_position_and_a_literal() {
+    if !available() {
+        return;
+    }
+    // Reorder both the signature and initializers. The key is now
+    // argument one and field three. The last word has no argument.
+    let dir = scratch("wasm-literal-argument");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(repo().join("tests/lean/regressions/wasm-warehouse.hl"))
+        .unwrap()
+        .replace(
+            "lane: Lane; serial: RequestId;",
+            "lane: Lane; serial: RequestId; region: Int;",
+        )
+        .replace(
+            "lane: item.lane, serial: ticket",
+            "lane: item.lane, serial: ticket, region: item.region",
+        )
+        .replace(
+            "alternate: backup, lane: route, serial: ticket",
+            "serial: ticket, region: 7, lane: route, alternate: backup",
+        )
+        .replace(
+            "route: Lane, backup: RequestId, ticket: RequestId",
+            "ticket: RequestId, backup: RequestId, route: Lane",
+        )
+        .replace("Lane(2), backup, serial", "serial, backup, Lane(2)")
+        .replace("Lane(3), backup, second", "second, backup, Lane(3)")
+        .replace("Lane(9), backup, serial", "serial, backup, Lane(9)");
+    fs::write(&path, &src).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["entries"][0]["key_local"], 1);
+    assert_eq!(
+        a["entries"][0]["words"],
+        serde_json::json!([{"local":2},{"local":3},{"local":1},{"int":7}])
+    );
+    assert_eq!(a["entries"][1]["ledger"]["key_offset"], 16);
+    assert_eq!(a["entries"][1]["ledger"]["value_bytes"], 32);
+    assert_eq!(a["bindings"][0]["theorem"], "c_0_identity");
+
+    // The worker does not reply with the region. Its publication
+    // must still be checked against the original linked store.
+    fs::write(path, src.replace("region: 7", "region: 8")).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
