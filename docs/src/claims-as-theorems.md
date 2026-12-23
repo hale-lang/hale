@@ -1215,7 +1215,7 @@ words and replies a word it computes from the callee's.
 A claim about one invocation of such a method follows it to the linked
 code. `settings.hl` makes four. Three are about the handler:
 
-```hale
+```hale,fragment
 receipt: require ensures(all changes, result.previous == old(store.level));
 stored: require ensures(all changes, store.key == 7 && store.present == 1);
 value: require ensures(
