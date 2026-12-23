@@ -3230,6 +3230,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut structural_definitions = String::new();
     let mut positions = false;
     let mut restarts = Vec::new();
+    let mut keyed = false;
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
     let method_programs = model.analyses.proof_bodies.methods.values().any(Result::is_ok);
@@ -3271,6 +3272,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
                     for (member, ev) in evidence.iter().enumerate() {
+                        keyed |= matches!(ev, hale_types::proof::Evidence::KeyedSession { .. });
                         positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
@@ -3285,7 +3287,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     continue;
                 }
                 Err(hale_types::proof::Refusal::Restart { key, reason }) if verdict == "violated" => {
-                    restarts.push((row.ordinal, key));
+                    restarts.push(replay::restart(row.ordinal, key));
+                    reason
+                }
+                Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
+                    keyed = true;
+                    restarts.push(replay::keyed_restart(row.ordinal));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -3827,6 +3834,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
+        if keyed {
+            pr.push_str(include_str!("../../../../../lean/Verification/KeyedHistory.lean"));
+        }
         if has_refinement || adapters || has_bits {
             pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
         }
@@ -3843,8 +3853,8 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     // A negative witness can be replayed even when no positive law
     // was admitted. Keep the failed ordinal out of the theorem list.
-    for (ordinal, key) in restarts {
-        pr.push_str(&replay::restart(ordinal, key));
+    for witness in restarts {
+        pr.push_str(&witness);
     }
     if prove_absence {
         pr.push_str("-- Globally absent effects are proved directly from the label rows.\n");
