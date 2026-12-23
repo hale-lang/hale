@@ -19,36 +19,22 @@
   <a href="./docs/src/tutorial/job-queue.md">Build a job queue</a> ·
   <a href="https://hale-lang.org/docs">Guide</a> ·
   <a href="./crates/hale-codegen/tests/fixtures/examples/">Examples</a> ·
-  <a href="#features">Features</a>
+  <a href="#features">Features</a> ·
+  <a href="#status-and-limits">Status and limits</a> ·
+  <a href="#lean-optional">Lean</a>
 </p>
 
 Hale is a general-purpose programming language for everything from small scripts to distributed systems. It compiles to native code and WebAssembly.
 
-*“The gateway can retry a request. The worker should reply exactly once.”*
+You choose which component owns each piece of state, how components exchange typed messages, where they run and which effects they can have, all without a garbage collector or a borrow checker.
 
-That’s how you might describe a service to another engineer. It’s also how you write it in Hale. The gateway and worker each own their state. Requests and replies are typed messages. And **“exactly once” is a claim the compiler can check.**
+[Long-form tour: chat rooms, placement, effects, and fleets](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md)
 
-**Lean is entirely optional.** You can build, run, test and verify your programs with Hale alone. For a tour starting with a chat room, see [Hale as a general-purpose language](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md).
+## Retry the request, not the reply.
 
-## Start with the code or the claim
+**One reply per key, per worker session, if the request is delivered.** That’s how you might describe the service to another engineer. In Hale, you can ask the compiler to check that promise.
 
-Write a function in Hale or bring in a theorem from Lean. Change the implementation, keep the claim and ask Hale to prove it again.
-
-```mermaid
-flowchart TD
-    input["Supported Lean definitions and theorems"] -.->|Optional import| hale["Hale code + claims"]
-    hale -->|hale build| native["Native code"]
-    hale -->|hale verify| model["Application model"]
-    hale -->|hale build| wasm["WebAssembly"]
-    model --> results["Claim results"]
-    results -.->|Optional proof check| lean["Lean kernel"]
-```
-
-Hale checks claims against one [application model](./docs/src/the-model.md), from a function’s return value to the messages exchanged between services. Lean can independently check the proofs Hale finds.
-
-### Can a retry publish two replies?
-
-The gateway sends request `7` twice. The worker should publish one reply. Save this expanded version of [Hale’s retry test](./tests/lean/verification/retry.hl) as `worker.hl`.
+Hale calls a component a `locus`. Here the gateway sends request `7` twice and the worker remembers whether it has replied. Save this expanded version of [Hale’s retry test](./tests/lean/verification/retry.hl) as `worker.hl`.
 
 ```hale
 type Message { id: Int = 0; }
@@ -122,7 +108,7 @@ hale run worker.hl       # prints 7 once
 hale verify worker.hl    # checks all three claims
 ```
 
-The first two claims rule out routes configured to silently drop messages. The third covers **every finite event history in one worker session**. No delivery means no reply. One or more deliveries mean exactly one reply, even if the acknowledgment gets lost.
+Hale checks all three claims against one [application model](./docs/src/the-model.md). The first two rule out routes configured to silently drop messages. The third covers **every finite event history in one worker session**. No delivery means no reply. One or more deliveries mean exactly one reply, even if the acknowledgment gets lost.
 
 **What if the worker restarts?** Remove `, session` and run `hale verify` again. Hale finds a counterexample.
 
@@ -131,9 +117,50 @@ recovery counterexample for id=7: deliver, lose acknowledgement,
 restart with the private flag cleared, retry. Two replies are published
 ```
 
-### Check the proof in Lean (optional)
+## Features
 
-Restore `, session` and ask Hale to generate the proof package and check it with Lean.
+- **Language** · [Values and types](./docs/src/basics/values.md) · [functions](./docs/src/basics/functions.md) · [pattern matching](./docs/src/basics/control-flow.md) · [records, enums and sets](./docs/src/everyday/records.md) · [generics](./docs/src/everyday/generics.md) · [fallible calls](./docs/src/basics/fallible.md)
+- **Data** · [Strings and bytes](./docs/src/basics/strings.md) · [numbers, money and time](./docs/src/basics/math.md) · [units of measure](./docs/src/units.md) · [collection forms](./docs/src/everyday/collections.md) · [repositories](./docs/src/services/repositories.md)
+- **Ownership** · [Loci](./docs/src/services/lifecycle.md) · [parents and children](./docs/src/services/parents-children.md) · [arenas without GC or a borrow checker](./docs/src/systems/memory.md) · [supervision and recovery](./docs/src/services/failure.md)
+- **Concurrency** · [Typed topics](./docs/src/services/bus.md) · [requests and replies](./docs/src/services/requests.md) · [thread placement](./docs/src/services/concurrency.md) · [zero-copy messaging](./docs/src/systems/zero-copy-bus.md)
+- **Composition** · [Interfaces](./docs/src/services/interfaces.md) · [seams and pipelines](./docs/src/services/seams.md) · [service patterns](./docs/src/services/patterns.md) · [packages and seeds](./docs/src/libraries.md) · [pond libraries](https://github.com/hale-lang/pond)
+- **I/O** · [CLI and environment](./docs/src/everyday/cli-config.md) · [files](./docs/src/everyday/files.md) · [JSON](./docs/src/everyday/json.md) · [HTTP](./docs/src/everyday/http.md) · [sockets and TLS](./docs/src/everyday/sockets.md) · [cryptography](./docs/src/everyday/crypto.md)
+- **APIs** · [CLI, REST, RPC, MCP and gRPC](./docs/src/services/api.md) · [wire compatibility](./docs/src/services/api-messages.md) · [typed API tutorial](./docs/src/services/build-an-api.md)
+- **Architecture** · [Model inspection and diffs](./docs/src/the-model.md) · [effects and budgets](./docs/src/effects.md) · [claims and topology](./docs/src/claims.md) · [constitutions](./docs/src/constitutions.md) · [sealed code and secrets](./spec/semantics.md#sealed-and-a-revealed-secret)
+- **Proofs** · [Lean import](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) · [dependency audits](./docs/src/claims-as-theorems.md#auditing-proof-dependencies) · [proof export](./docs/src/claims-as-theorems.md) · [invariant inference](./docs/src/claims-as-theorems.md#inferring-supporting-invariants) · [proofs for selected native and Wasm code](./docs/src/claims-as-theorems.md#what-is-covered-today) · [runtime model checking](./docs/src/verification.md)
+- **Systems** · [Native builds](./docs/src/getting-started/install.md) · [WebAssembly](./docs/src/systems/webassembly.md) · [C interop](./docs/src/systems/binding-c.md) · [zero-allocation paths](./docs/src/systems/performance.md) · [runtime closure checks](./spec/semantics.md#inline-closure-violation)
+- **Deployment** · [Fleets and placement](./docs/src/services/multi-binary.md) · [Compose and Kubernetes](./docs/src/reference.md#topology-fleets-observability--editor-servers) · [runtime controls](./docs/src/systems/operations.md) · [Habitat](./docs/src/habitat.md)
+- **Observability** · [Logging](./docs/src/everyday/logging.md) · [metrics](./docs/src/everyday/metrics.md) · [probes](./docs/src/everyday/observing.md) · [Iris live inspector](./docs/src/systems/iris.md) · [record and replay](./docs/src/systems/replay.md)
+- **DNA** · [Governed applications](./docs/src/dna/index.md) · [workflows](./docs/src/dna/workflow.md) · [schedules](./docs/src/dna/schedules.md) · [sandboxed agents](./docs/src/dna/legs.md) · [review UI](./docs/src/dna/head.md) · [permissions](./docs/src/dna/shaping.md)
+- **Tooling** · [Formatter, docs, LSP and MCP](./docs/src/reference.md) · [tests and benchmarks](./docs/src/everyday/testing.md) · [Tree-sitter](https://github.com/hale-lang/tree-sitter-hale) · [coding agent guide](./AGENTS.md)
+
+## Built with Hale
+
+[Depot](https://github.com/hale-lang/depot) for distributed object storage · [Wand](https://github.com/hale-lang/wand) for coding agents · [Voice](https://github.com/hale-lang/voice) for inference
+
+## Status and limits
+
+- **Stability** · Hale is [pre-1.0](./STABILITY.md). Any release can break language or standard library compatibility without a deprecation period. The [changelog](./CHANGELOG.md) lists migrations.
+- **Verification** · A proof covers a [specific claim](./docs/src/claims-as-theorems.md#what-is-covered-today) under its assumptions. Lean [relies on Hale](./docs/src/claims-as-theorems.md#who-is-trusted) to extract the model from source. Only selected claims extend to linked native and Wasm code.
+- **Performance** · In the [v0.22.0 Linux benchmarks](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md#where-the-language-stands), Hale beat Go on message dispatch but took 1.5× as long for function calls and 9.9× as long for locus creation. [Rerun the benchmarks](https://github.com/hale-lang/bench#reproducing-the-comparative-grid) on your hardware.
+
+## Lean (optional)
+
+Hale can build, run, test and verify your program on its own. You can ask Lean to check the proofs independently or start with a supported Lean definition or theorem and bring it into Hale.
+
+```mermaid
+flowchart TD
+    input["Supported Lean definitions and theorems"] -.->|Optional import| hale["Hale code + claims"]
+    hale -->|hale build| native["Native code"]
+    hale -->|hale verify| model["Application model"]
+    hale -->|hale build| wasm["WebAssembly"]
+    model --> results["Claim results"]
+    results -.->|Optional proof check| lean["Lean kernel"]
+```
+
+### Check the retry proof
+
+In `worker.hl`, restore `, session` if you removed it. Ask Hale to generate the proof package and check it with Lean.
 
 ```sh
 hale verify worker.hl --lean worker-proof --lean-derive --check-lean worker-proof
@@ -158,7 +185,7 @@ theorem retry_guarantees :
 
 The [session proof](./lean/Verification/Histories.lean#L68-L88) uses induction on the event history. The [recovery proof](./lean/Verification/Histories.lean#L132) pinpoints the storage requirement. In this model, the guarantee holds across restarts **if and only if** the sent marker survives a restart and the worker commits it atomically with the reply.
 
-### Start in Lean (optional)
+### Start in Lean
 
 In [`addition/main.hl`](./assets/readme/addition/main.hl), Hale translates `Int64.add` into a function and `Int64.add_comm` into a claim that swapping the operands leaves the sum unchanged.
 
@@ -170,27 +197,6 @@ hale verify addition/main.hl --lean addition-proof --lean-derive --check-lean ad
 ```
 
 Hale proves this claim from scratch. Lean checks the new proof.
-
-## Features
-
-- **Language** · [Values and types](./docs/src/basics/values.md) · [functions](./docs/src/basics/functions.md) · [pattern matching](./docs/src/basics/control-flow.md) · [records, enums and sets](./docs/src/everyday/records.md) · [generics](./docs/src/everyday/generics.md) · [fallible calls](./docs/src/basics/fallible.md)
-- **Data** · [Strings and bytes](./docs/src/basics/strings.md) · [numbers, money and time](./docs/src/basics/math.md) · [units of measure](./docs/src/units.md) · [collection forms](./docs/src/everyday/collections.md) · [repositories](./docs/src/services/repositories.md)
-- **Ownership** · [Loci](./docs/src/services/lifecycle.md) · [parents and children](./docs/src/services/parents-children.md) · [arenas without GC or a borrow checker](./docs/src/systems/memory.md) · [supervision and recovery](./docs/src/services/failure.md)
-- **Concurrency** · [Typed topics](./docs/src/services/bus.md) · [requests and replies](./docs/src/services/requests.md) · [thread placement](./docs/src/services/concurrency.md) · [zero-copy messaging](./docs/src/systems/zero-copy-bus.md)
-- **Composition** · [Interfaces](./docs/src/services/interfaces.md) · [seams and pipelines](./docs/src/services/seams.md) · [service patterns](./docs/src/services/patterns.md) · [packages and seeds](./docs/src/libraries.md) · [pond libraries](https://github.com/hale-lang/pond)
-- **I/O** · [CLI and environment](./docs/src/everyday/cli-config.md) · [files](./docs/src/everyday/files.md) · [JSON](./docs/src/everyday/json.md) · [HTTP](./docs/src/everyday/http.md) · [sockets and TLS](./docs/src/everyday/sockets.md) · [cryptography](./docs/src/everyday/crypto.md)
-- **APIs** · [CLI, REST, RPC, MCP and gRPC](./docs/src/services/api.md) · [wire compatibility](./docs/src/services/api-messages.md) · [typed API tutorial](./docs/src/services/build-an-api.md)
-- **Architecture** · [Model inspection and diffs](./docs/src/the-model.md) · [effects and budgets](./docs/src/effects.md) · [claims and topology](./docs/src/claims.md) · [constitutions](./docs/src/constitutions.md) · [sealed code and secrets](./spec/semantics.md#sealed-and-a-revealed-secret)
-- **Proofs** · [Lean import](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) · [dependency audits](./docs/src/claims-as-theorems.md#auditing-proof-dependencies) · [proof export](./docs/src/claims-as-theorems.md) · [invariant inference](./docs/src/claims-as-theorems.md#inferring-supporting-invariants) · [proofs for selected native and Wasm code](./docs/src/claims-as-theorems.md#what-is-covered-today) · [runtime model checking](./docs/src/verification.md)
-- **Systems** · [Native builds](./docs/src/getting-started/install.md) · [WebAssembly](./docs/src/systems/webassembly.md) · [C interop](./docs/src/systems/binding-c.md) · [zero-allocation paths](./docs/src/systems/performance.md) · [runtime closure checks](./spec/semantics.md#inline-closure-violation)
-- **Deployment** · [Fleets and placement](./docs/src/services/multi-binary.md) · [Compose and Kubernetes](./docs/src/reference.md#topology-fleets-observability--editor-servers) · [runtime controls](./docs/src/systems/operations.md) · [Habitat](./docs/src/habitat.md)
-- **Observability** · [Logging](./docs/src/everyday/logging.md) · [metrics](./docs/src/everyday/metrics.md) · [probes](./docs/src/everyday/observing.md) · [Iris live inspector](./docs/src/systems/iris.md) · [record and replay](./docs/src/systems/replay.md)
-- **DNA** · [Governed applications](./docs/src/dna/index.md) · [workflows](./docs/src/dna/workflow.md) · [schedules](./docs/src/dna/schedules.md) · [sandboxed agents](./docs/src/dna/legs.md) · [review UI](./docs/src/dna/head.md) · [permissions](./docs/src/dna/shaping.md)
-- **Tooling** · [Formatter, docs, LSP and MCP](./docs/src/reference.md) · [tests and benchmarks](./docs/src/everyday/testing.md) · [Tree-sitter](https://github.com/hale-lang/tree-sitter-hale) · [coding agent guide](./AGENTS.md)
-
-## Built with Hale
-
-[Depot](https://github.com/hale-lang/depot) for distributed object storage · [Wand](https://github.com/hale-lang/wand) for coding agents · [Voice](https://github.com/hale-lang/voice) for inference
 
 ---
 
