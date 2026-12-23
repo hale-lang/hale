@@ -7,6 +7,10 @@ use std::fmt::{self, Display};
 pub enum Reference {
     Current(String),
     Old(String),
+    /// Inline list and whether to read the pre-state.
+    Count(String, bool),
+    /// Inline list, pre-state flag, signed index and fallback value.
+    Element(String, bool, i64, i64),
     Result,
 }
 
@@ -18,6 +22,14 @@ pub enum Word<V> {
     Add(Box<Self>, Box<Self>),
     Sub(Box<Self>, Box<Self>),
     Mul(Box<Self>, Box<Self>),
+    BitAnd(Box<Self>, Box<Self>),
+    BitOr(Box<Self>, Box<Self>),
+    BitXor(Box<Self>, Box<Self>),
+    BitNot(Box<Self>),
+    /// Logical left shift by a checked count in 0 through 63.
+    Shl(Box<Self>, u8),
+    /// Logical right shift by a checked count in 0 through 63.
+    Shr(Box<Self>, u8),
     /// Count, invariant increment and initial accumulator of a finite recurrence.
     Repeat(Box<Self>, Box<Self>, Box<Self>),
     If(Box<Condition<V>>, Box<Self>, Box<Self>),
@@ -100,7 +112,9 @@ impl<V> Word<V> {
     pub fn nodes(&self) -> usize {
         1 + match self {
             Self::Arg(_) | Self::Lit(_) => 0,
-            Self::Neg(x) => x.nodes(),
+            Self::Neg(x) | Self::BitNot(x) => x.nodes(),
+            Self::Shl(x, _) | Self::Shr(x, _) => x.nodes() + 1,
+            Self::BitAnd(x, y) | Self::BitOr(x, y) | Self::BitXor(x, y) => x.nodes() + y.nodes(),
             Self::Add(x, y) | Self::Sub(x, y) | Self::Mul(x, y) => x.nodes() + y.nodes(),
             Self::Repeat(n, x, s) => n.nodes() + x.nodes() + s.nodes(),
             Self::If(p, x, y) => p.nodes() + x.nodes() + y.nodes(),
@@ -111,6 +125,12 @@ impl<V> Word<V> {
             Self::Arg(v) => return f(v),
             Self::Lit(n) => Word::Lit(*n),
             Self::Neg(x) => Word::Neg(x.bind(f)?.into()),
+            Self::BitNot(x) => Word::BitNot(x.bind(f)?.into()),
+            Self::Shl(x, k) => Word::Shl(x.bind(f)?.into(), *k),
+            Self::Shr(x, k) => Word::Shr(x.bind(f)?.into(), *k),
+            Self::BitAnd(x, y) => Word::BitAnd(x.bind(f)?.into(), y.bind(f)?.into()),
+            Self::BitOr(x, y) => Word::BitOr(x.bind(f)?.into(), y.bind(f)?.into()),
+            Self::BitXor(x, y) => Word::BitXor(x.bind(f)?.into(), y.bind(f)?.into()),
             Self::Add(x, y) => Word::Add(x.bind(f)?.into(), y.bind(f)?.into()),
             Self::Sub(x, y) => Word::Sub(x.bind(f)?.into(), y.bind(f)?.into()),
             Self::Repeat(x, y, s) => {
@@ -126,6 +146,12 @@ impl<V> Word<V> {
             Self::Arg(v) => get(v),
             Self::Lit(n) => *n,
             Self::Neg(x) => x.eval(get).wrapping_neg(),
+            Self::BitNot(x) => !x.eval(get),
+            Self::Shl(x, k) => x.eval(get).checked_shl(*k as u32).unwrap_or(0),
+            Self::Shr(x, k) => (x.eval(get) as u64).checked_shr(*k as u32).unwrap_or(0) as i64,
+            Self::BitAnd(x, y) => x.eval(get) & y.eval(get),
+            Self::BitOr(x, y) => x.eval(get) | y.eval(get),
+            Self::BitXor(x, y) => x.eval(get) ^ y.eval(get),
             Self::Add(x, y) => x.eval(get).wrapping_add(y.eval(get)),
             Self::Sub(x, y) => x.eval(get).wrapping_sub(y.eval(get)),
             Self::Repeat(x, y, s) => s
@@ -183,6 +209,10 @@ impl Display for Reference {
         match self {
             Self::Current(name) => write!(f, "{name}"),
             Self::Old(name) => write!(f, "old({name})"),
+            Self::Count(name, false) => write!(f, "{name}.count()"),
+            Self::Count(name, true) => write!(f, "old({name}.count())"),
+            Self::Element(name, false, i, k) => write!(f, "({name}.at({i}) or {k})"),
+            Self::Element(name, true, i, k) => write!(f, "old({name}.at({i}) or {k})"),
             Self::Result => write!(f, "result"),
         }
     }
@@ -194,6 +224,12 @@ impl<V: Display> Display for Word<V> {
             Self::Lit(n) => write!(f, "{n}"),
             Self::Arg(x) => write!(f, "{x}"),
             Self::Neg(x) => write!(f, "(-{x})"),
+            Self::BitNot(x) => write!(f, "(~{x})"),
+            Self::Shl(x, k) => write!(f, "({x} << {k})"),
+            Self::Shr(x, k) => write!(f, "({x} >> {k})"),
+            Self::BitAnd(x, y) => write!(f, "({x} & {y})"),
+            Self::BitOr(x, y) => write!(f, "({x} | {y})"),
+            Self::BitXor(x, y) => write!(f, "({x} ^ {y})"),
             Self::Add(x, y) => write!(f, "({x} + {y})"),
             Self::Sub(x, y) => write!(f, "({x} - {y})"),
             Self::Repeat(x, y, s) => write!(f, "repeat_add({x}, {y}, {s})"),

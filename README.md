@@ -15,604 +15,199 @@
 <h3 align="center">Less language. More compiler.</h3>
 
 <p align="center">
-  One language from a five-line script to a dynamic distributed system.
-</p>
-
-<p align="center">
-  <a href="https://hale-lang.org"><b>hale-lang.org</b></a> ·
+  <a href="./docs/src/getting-started/install.md"><b>Install Hale</b></a> ·
+  <a href="./docs/src/tutorial/job-queue.md">Build a job queue</a> ·
   <a href="https://hale-lang.org/docs">Guide</a> ·
-  <a href="https://hale-lang.org/playground">Playground</a> ·
-  <a href="https://hale-lang.org/packages">Packages</a> ·
-  <a href="https://hale-lang.org/features">Features</a> ·
-  <a href="https://hale-lang.org/glossary">Glossary</a> ·
-  <a href="https://discord.gg/tDKZM8s3Qm">Discord</a>
+  <a href="./crates/hale-codegen/tests/fixtures/examples/">Examples</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#status-and-limits">Status and limits</a> ·
+  <a href="#lean-optional">Lean</a>
 </p>
 
-Hale is a compiled, general-purpose language. Every piece of state has one
-owner, and the parts of a program talk only over declared, typed message
-channels. That shape lets the compiler check a program's architecture the
-way it checks its types. It runs natively with no garbage collector and no
-borrow checker. Single ownership and message passing let ordinary code
-avoid explicit locking.
+Hale is a general-purpose programming language for everything from small scripts to distributed systems. It compiles to native code and WebAssembly.
 
-You know the feeling: you describe a service out loud, *"a chat room takes
-each message posted to it and relays it out to everyone in the room"*, and
-the code you actually write bears no resemblance to the sentence. A
-connection registry. A member list, and a lock around it. A broadcast loop.
-Async plumbing. By the time it works, the idea you started with is buried.
-**Hale is a bet that the gap doesn't have to be there.**
+You choose which component owns each piece of state, how components exchange typed messages, where they run and which effects they can have, all without a garbage collector or a borrow checker.
 
-## A chat room, in Hale
+[Long-form tour: chat rooms, placement, effects, and fleets](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md)
+
+## Retry the request, not the reply.
+
+**One reply per key, per worker session, if the request is delivered.** That’s how you might describe the service to another engineer. In Hale, you can ask the compiler to check that promise.
+
+Hale calls a component a `locus`. In this [runnable example](./tests/lean/verification/session_keys.hl), the program reads two request IDs from the command line and the gateway sends both twice. The worker keeps a private set of IDs it has answered. Save the following as `worker.hl`.
 
 ```hale
-type Msg { room: String; user: String; text: String; }
+type Message { id: Int = 0; }
 
-topic Posted    { payload: Msg; keyed_by room; }   // routed by room name
-topic Broadcast { payload: Msg; }
+// Each subscriber accepts every Int ID.
+topic Requests {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
 
-locus Room {
-    params { name: String = "lobby"; }
+topic Replies {
+    payload: Message;
+    keyed_by id;
+    on_unmatched: fallback;
+}
+
+locus Gateway {
+    bus { publish Requests; }
+    fn send(id: Int) { Requests <- Message { id: id }; }
+}
+
+@form(set)
+locus Sent {
+    capacity { pool items of Message indexed_by id; }
+}
+
+locus Worker {
+    params { sent: Sent = Sent { }; }
+
     bus {
-        subscribe Posted as on_post where key == self.name;
-        publish   Broadcast;               // fan it out to everyone here
+        subscribe Requests as handle where key == _;
+        publish Replies;
     }
 
-    fn on_post(m: Msg) {
-        Broadcast <- m;                    //  <-  sends on the bus
+    fn handle(msg: Message) {
+        if self.sent.contains(msg.id) { return; }
+
+        Replies <- Message { id: msg.id };
+        self.sent.insert(msg);
     }
 }
-```
 
-Every phrase from the description has a home, in the order you thought it:
+locus Receiver {
+    bus { subscribe Replies as complete where key == _; }
+    fn complete(msg: Message) { println(msg.id); }
+}
 
-- *"a chat room"* → `locus Room`
-- *"each message posted to it"* → `subscribe Posted as on_post`
-- *"in the room"* (only this room's traffic) → `keyed_by room` +
-  `where key == self.name`, the bus itself is the routing table, so a
-  message for `"lobby"` is delivered only to the lobby `Room`, and the
-  handler body never filters
-- *"relays it out to everyone"* → `publish Broadcast` / `Broadcast <- m`,
-  and the bus fans it out to every subscriber
-
-No connection registry, no member list to lock, no broadcast loop, no
-`async`/`await`, no lifecycle wiring, and no dispatch code either: with
-ten rooms, a posted message costs one delivery, not ten filtered ones.
-You wrote down the idea; the idea is the program.
-
-Topics are declared, and stay declared: a lobby with a thousand rooms is
-one `Posted` topic keyed by room, not a thousand subjects. Dynamism lives
-in the routing key and in payload variants, which is what keeps the graph
-exact enough to certify.
-
-> GitHub can't syntax-highlight Hale yet, so the snippets here render in a
-> single color. For highlighted, runnable Hale, open the
-> [example gallery](https://hale-lang.org/play/).
-
-## Six scales, one model
-
-Going down, a locus contains loci, a service contains a cache contains a
-parser, until you reach primitive operations. Going up, loci compose into
-an application, and `main locus` is simply the outermost one. The recursion
-does not stop at the process boundary: a fleet plan carries instances,
-routes, groups and claims, so it plays the role of a `main locus` one scale
-further out — composing certified artifacts rather than source-level loci.
-
-| Scale | You write… | What the compiler checks there |
-|---|---|---|
-| **value & behavior** | `type`, `fn` | effect classes, budgets, phase contracts, across the whole call graph |
-| **component** | `locus` | an owned region, a structural lifetime, confinement |
-| **service** | `topic`, `bus`, `placement` | bus topology, causal reach, dependency sets |
-| **application** | `main locus` + `claims` | named law over the assembled graph, answered with a countermodel |
-| **environment** | `constitution` × entrypoint | one authored claimset, proven in every world that adopts it |
-| **fleet** | a fleet seed: instances, bindings, claims | law across separately compiled binaries, signed |
-
-Each closure emits evidence the next one composes, and the direction of
-uncertainty is fixed at every scale: it may add a path, never erase one.
-
-Scale is not altitude: the six rows are how large the composed system is,
-and separately the [docs](https://hale-lang.org/docs) descend four
-altitudes of control, from a scripting language down to Rust-class
-systems work. A locus takes part at every scale whichever altitude it was
-written at.
-
-## Deploy the same system anywhere, by editing `main`
-
-The loci describe *what your system is*. A single **`main` locus** describes
-*where it runs and how its messages travel*, and nothing else in the
-program mentions a thread or a transport:
-
-```hale
-main locus App {
+main locus Demo {
     params {
-        region_us: GameRegion     = GameRegion { name: "us-east" };
-        region_eu: GameRegion     = GameRegion { name: "eu-west" };
-        sessions:  SessionWorkers = SessionWorkers { };
-        metrics:   MetricsServer  = MetricsServer { port: 9100 };
+        receiver: Receiver = Receiver { };
+        worker: Worker = Worker { };
+        gateway: Gateway = Gateway { };
     }
 
-    placement {
-        region_us: pinned(node = 0);                       // thread + memory on NUMA node 0
-        region_eu: pinned(node = 1);                       // a sibling, on the other node
-        sessions:  cooperative(pool = ws) where async_io;  // 1 thread, thousands of players
-        metrics:   cooperative(pool = io);                 // shares the io pool
+    run() {
+        let a = std::str::parse_int(std::env::arg(1)) or raise;
+        let b = std::str::parse_int(std::env::arg(2)) or raise;
+        self.gateway.send(a);
+        self.gateway.send(b);
+        self.gateway.send(a);
+        self.gateway.send(b);
     }
 
-    bindings {
-        MatchReady:    unix("/run/match.sock");                       // AF_UNIX, role inferred
-        WorldSnapshot: shm_ring("/world", slot_count: 1024, on_overflow: drop)
-                      where intra_machine, zero_copy;                 // shared memory, no copy
-        ChatRelay:     NatsAdapter { url: "nats://chat:4222" };       // a locus you wrote
-        Replay:        unix("/run/replay.sock") codec(JsonCodec { }); // JSON on the wire
-    }
-}
-```
-
-Not one line of `GameRegion`, `SessionWorkers`, or `MetricsServer` changes
-whether `MatchReady` is an in-process queue or a Unix socket, or whether
-`region_us` owns a NUMA node or shares the main thread. You design the
-system once and redeploy it as a test, a single binary, or many hosts, by
-editing `main`.
-
-It all comes from one idea, **you declare intent and the compiler picks
-the mechanism**, applied on every axis where other languages make you
-hand-pick:
-
-| You write… | …the compiler picks |
-|---|---|
-| `topic` + `bus { subscribe / publish }` | in-process queue, socket, shared-memory ring, or a broker adapter |
-| `placement { }` / `topology { }` | a shared pool, a dedicated thread, a pinned core, a NUMA node |
-| `@form(vec / hashmap / ring_buffer / lru_cache)` | a tight, type-specialized container |
-
-The choices easy to get wrong (which lock, which container, which
-transport) stop being choices you make at the call site.
-
-## What you don't write
-
-A lot of the appeal is what *isn't* there to trip over, or to make a
-coding model hallucinate:
-
-- **No `class`, `module`, `package`**, the **locus** is all of them. Apps,
-  services, caches, handlers, libraries: all loci.
-- **No `Vec<T>` / `Map<K,V>` ceremony**, declare a collection with `@form`
-  on a locus and get `push` / `get` / `len` synthesized, type-specialized to
-  your element.
-- **No `async` / `await`**, concurrency lives on the typed bus and the locus
-  lifecycle. No function-coloring problem, because there are no async
-  functions to color.
-- **No GC, and no borrow checker**: the locus hierarchy is explicit, so
-  cleanup is deterministic when a locus dissolves. You never write `free`,
-  and you never fight a lifetime annotation.
-- **No exceptions, no `panic` / `assert`**: a call that can fail says so in
-  its type, and you address it right at the call site. Nothing propagates
-  invisibly.
-
-## Say what a function may *do*
-
-A signature tells you the types and nothing else, not whether a function
-touches the filesystem, blocks on a socket, reads the clock, or allocates.
-Hale lets you say so, and holds you to it:
-
-```hale
-@no_syscall @deterministic
-fn price(book: OrderBook, qty: Int) -> Decimal { ... }
-```
-
-That's a contract, not a hint. The compiler proves it across everything
-reachable, through helpers, through methods called on a handle, into
-imported libraries, into the standard library, and a violation names the
-path that gets there, not just the function:
-
-```
-effect assertion violated: `price` must not reach `syscall`, but reaches
-  price -> Book::reload [std::io::fs::read_file — a syscall-class operation].
-```
-
-The classes are `syscall`, `block`, `time`, `entropy`, `env`, `ffi`,
-`publish`, `spawn`, `recursion` and `alloc`. They compose into a one-line
-hot-path certificate: nothing that waits, nothing that reaches the kernel,
-nothing non-deterministic, no allocation:
-
-```hale
-@no_block @no_syscall @deterministic @no_recursion @hot
-@budget(alloc_per_call = 0)
-fn on_tick(a: Int, b: Int) -> Int { ... }
-```
-
-It's entirely opt-in: a program with no annotations behaves exactly as
-before. Because the compiler already infers what every function does, it
-will also *report* that, so a handler that quietly starts doing filesystem
-I/O is a one-line diff in review, even though nothing annotated changed.
-[Effects & contracts →](https://hale-lang.org/docs/effects)
-
-## State your architecture as law
-
-Effects bind one function at a time. Architecture is a property of the
-*whole* graph: "billing must never reach research", "exactly one thing
-writes settlements", and saying that with per-function contracts means
-scattering them across every position and hoping you got them all.
-
-A **claim** is one named sentence about the program graph, declared in
-`main` and checked by `hale check` as an error:
-
-```hale
-import "../pay" as pay;
-import "../research" as research;
-
-group billing  = { pay::* };
-group research_wing = { research::Sandbox };
-
-main locus Org {
-    params { ledger: pay::Ledger = pay::Ledger { }; }
     claims {
-        tenant_iso: forbid reaches(billing, research_wing);
-        one_writer: count publishers(topic pay::Settled) == 1;
+        routed: require no_silent_loss(topic Requests);
+        replies: require no_silent_loss(topic Replies);
+
+        // Check every delivery history within a single worker session.
+        once: require exactly_once(topic Requests, topic Replies, id, session);
     }
 }
-```
 
-Violate one and you get a minimal countermodel in your own spelling: never a mangled symbol, never a rule number:
-
-```
-claim `tenant_iso` violated: `billing` reaches `research_wing` — witness:
-  `pay::Ledger::on_close` -(publishes "pay::Audit")-> `research::Sandbox::on_audit`
-```
-
-…followed by the three places you'd actually edit: the publish that
-crosses the boundary, the subscription that receives it, and the
-declaration of the destination.
-
-Eleven sentence forms cover the shapes worth stating, and every one is
-checked over the closed graph, never a sample: `forbid reaches(A, B)`
-for absence, narrowed `via { calls }` or `via { bus }` or `avoiding G`;
-`forbid flows(F, sinks)` for data a field must never reach; `require
-subscribes` / `sealed` / `attributed` for existence, encapsulation and
-purpose; `count publishers(topic T) <= 1` for cardinality; `cover topic`
-and `cover keys` so a new topic or routing key cannot be quietly
-orphaned; `only edges A -> B { publish T; }` for a reviewable boundary
-inventory; `bound llm <= N on paths from G` for cost over a declared
-effect; `require separate_domains` and `require no_silent_loss` for the
-data plane; and the temporal tier, `require always`, `require before`,
-`forbid concurrent`, `require eventually` and `require conserves`,
-evaluated over the program's transition system. Groups quantify over
-the whole closed world (`all G`, `some G`), so code written next month
-is covered without editing the claim.
-
-**Secrets** are the worked example. `@sealed` on a locus makes its
-`params` reachable only from inside it: loci are otherwise not
-field-encapsulated, so `self.signer.key` typechecks from anywhere
-holding one. `std::secret::Signer` ships that shape and takes the
-*name* of a source rather than the bytes, so no line of your code
-holds the key. Its one privileged method carries `secret_use`, and
-your claims say who may reach it. That is confinement, not
-information flow: a signature derived from the key is not tracked.
-
-Three things make this hold up in practice:
-
-- **Groups are vocabulary, not patterns.** A misspelt member is an
-  error with a did-you-mean, and an empty group is a vacuity error
-  unless it says `may_be_empty`: a `forbid` satisfied by an empty
-  set is a fail-open wearing formal clothing.
-- **Unknown means violation.** An indirect call the compiler can't
-  resolve refuses to certify rather than proving absence it can't see.
-- **Libraries carry their own laws.** A seed states claims about what
-  it can see, and they travel into every application that imports it,   so an app that wires a second subscriber onto a library topic breaks
-  the *library's* `count` claim, attributed to the library's own line.
-
-Claims cost nothing at runtime, they compile to no code. The graph
-they were evaluated against is also exportable, so review and CI can gate on
-it directly:
-
-```sh
-hale check .                              # claims are errors
-hale check . --dump-topology=topo.json    # the model, as JSON
-hale check . --check-topology-shape topo.json   # fail if the graph moved
-```
-
-[Claims →](https://hale-lang.org/docs/claims)
-
-## The law keeps going past the executable
-
-A claim is evaluated in a closed world, which is why it lives in `main`, but that constrains *evaluation*, not *authorship*. A **constitution** is a
-claimset written once and adopted per entrypoint:
-
-```hale
-constitution Core {
-    tenant_isolation:     forbid reaches(billing, research);
-    one_settlement_writer: count publishers(topic Settled) == 1;
-}
-
-main locus Api {
-    claims { adopt Core; }
-}
-```
-
-One text, N entrypoints, N independent evaluations, authoring is shared,
-proof is not. Composition is **union only**: `extends` may add a clause and
-can never replace one, so weakening isn't rejected, it's unexpressible.
-`[environments]` in `hale.toml` binds a constitution per deployment target,
-and `hale check --matrix` proves every (entrypoint × environment) pair: where an entrypoint listed in *no* environment is an error, not a skip.
-
-One scale further out, a **fleet** is a deployed arrangement of separately
-compiled binaries. A fleet seed declares one as a `fleet locus`: its
-instances (other seeds' mains), where each runs by default, the topics that
-wire them and the law across them. `hale fleet check` cuts each instance's
-byte-reproducible topology artifact from its seed, derives the routes, and
-composes the artifacts, never merged source, to prove law no single binary
-can state:
-
-```hale
-fleet locus Prod {
-    params { prober: pr::Prober; oms: om::Oms; gw: g::Gateway; }
-    bindings { t::OrderIntent: unix("/run/intent.sock"); t::OrderRequest: unix("/run/orders.sock"); }
-    claims { orders_pass_oms: forbid reaches(prober, gw) avoiding oms; }
-}
+fn main() { Demo { }; }
 ```
 
 ```sh
-hale fleet check fleets/prod --trust ops.pub.pem
+hale run worker.hl 83 -7     # prints 83 and -7, each once
+hale run worker.hl 43 43     # prints 43 once
+hale verify worker.hl        # checks all three claims
 ```
+
+Hale checks the claims against one [application model](./docs/src/the-model.md). The two `no_silent_loss` claims rule out routes configured to drop messages silently. The last claim covers **every finite interleaving of Int IDs in one worker session**. Each ID gets zero reply publications before delivery and exactly one after a completed delivery. A lost acknowledgment can trigger a retry. Another ID cannot change that count.
+
+This proof assumes live registered routes, serialized handling without reentry, and a private set with enough storage for one entry per distinct ID. A refused attempt has no effect. A successful publication and the following insertion must complete without interruption. The proof counts publications. It does not guarantee that a subscriber prints them or that a request will eventually arrive.
+
+**What if the worker restarts?** Remove `, session` and run `hale verify worker.hl` again. Hale finds a counterexample.
 
 ```text
-fleet claim `orders_pass_oms` violated — witness:
-  prober-0::Probe::submit  [prober/main.hl]
-  -(route `t::OrderRequest`)->
-  gw-0::Gateway::on_order  [gw/main.hl]
+recovery counterexample for any id: deliver, lose acknowledgement,
+restart with the private ledger cleared, retry. Two replies are published
 ```
 
-Both components check clean alone; only the deployment is wrong. Matching
-topic declarations connect nothing, **only a fleet's binding creates a
-fleet edge**, because an unbound topic is in-process by default, and
-merging source would invent edges no deployment has.
+## Features
 
-Signing carries the certificate the rest of the way. `hale fleet keygen |
-sign` produce ML-DSA-65 signatures (ES256 on request) over the fleet's
-deployment rows (each instance's seed, host and component shape, the
-routes, the claims), which re-derive byte for byte from the source, and a
-Hale program verifies them with `std::crypto`; declaring trust roots is strict,
-so unsigned or changed rows are refused rather than admitted. It
-certifies provenance and integrity, never behavior, but it means the
-fleet that runs is the fleet that was certified.
+- **Language** · [Values and types](./docs/src/basics/values.md) · [functions](./docs/src/basics/functions.md) · [pattern matching](./docs/src/basics/control-flow.md) · [records, enums and sets](./docs/src/everyday/records.md) · [generics](./docs/src/everyday/generics.md) · [fallible calls](./docs/src/basics/fallible.md)
+- **Data** · [Strings and bytes](./docs/src/basics/strings.md) · [numbers, money and time](./docs/src/basics/math.md) · [units of measure](./docs/src/units.md) · [collection forms](./docs/src/everyday/collections.md) · [repositories](./docs/src/services/repositories.md)
+- **Ownership** · [Loci](./docs/src/services/lifecycle.md) · [parents and children](./docs/src/services/parents-children.md) · [arenas without GC or a borrow checker](./docs/src/systems/memory.md) · [supervision and recovery](./docs/src/services/failure.md)
+- **Concurrency** · [Typed topics](./docs/src/services/bus.md) · [requests and replies](./docs/src/services/requests.md) · [thread placement](./docs/src/services/concurrency.md) · [zero-copy messaging](./docs/src/systems/zero-copy-bus.md)
+- **Composition** · [Interfaces](./docs/src/services/interfaces.md) · [seams and pipelines](./docs/src/services/seams.md) · [service patterns](./docs/src/services/patterns.md) · [packages and seeds](./docs/src/libraries.md) · [pond libraries](https://github.com/hale-lang/pond)
+- **I/O** · [CLI and environment](./docs/src/everyday/cli-config.md) · [files](./docs/src/everyday/files.md) · [JSON](./docs/src/everyday/json.md) · [HTTP](./docs/src/everyday/http.md) · [sockets and TLS](./docs/src/everyday/sockets.md) · [cryptography](./docs/src/everyday/crypto.md)
+- **APIs** · [CLI, REST, RPC, MCP and gRPC](./docs/src/services/api.md) · [wire compatibility](./docs/src/services/api-messages.md) · [typed API tutorial](./docs/src/services/build-an-api.md)
+- **Architecture** · [Model inspection and diffs](./docs/src/the-model.md) · [effects and budgets](./docs/src/effects.md) · [claims and topology](./docs/src/claims.md) · [constitutions](./docs/src/constitutions.md) · [sealed code and secrets](./spec/semantics.md#sealed-and-a-revealed-secret)
+- **Proofs** · [Lean import](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) · [dependency audits](./docs/src/claims-as-theorems.md#auditing-proof-dependencies) · [proof export](./docs/src/claims-as-theorems.md) · [invariant inference](./docs/src/claims-as-theorems.md#inferring-supporting-invariants) · [proofs for selected native and Wasm code](./docs/src/claims-as-theorems.md#what-is-covered-today) · [runtime model checking](./docs/src/verification.md)
+- **Systems** · [Native builds](./docs/src/getting-started/install.md) · [WebAssembly](./docs/src/systems/webassembly.md) · [C interop](./docs/src/systems/binding-c.md) · [zero-allocation paths](./docs/src/systems/performance.md) · [runtime closure checks](./spec/semantics.md#inline-closure-violation)
+- **Deployment** · [Fleets and placement](./docs/src/services/multi-binary.md) · [Compose and Kubernetes](./docs/src/reference.md#topology-fleets-observability--editor-servers) · [runtime controls](./docs/src/systems/operations.md) · [Habitat](./docs/src/habitat.md)
+- **Observability** · [Logging](./docs/src/everyday/logging.md) · [metrics](./docs/src/everyday/metrics.md) · [probes](./docs/src/everyday/observing.md) · [Iris live inspector](./docs/src/systems/iris.md) · [record and replay](./docs/src/systems/replay.md)
+- **DNA** · [Governed applications](./docs/src/dna/index.md) · [workflows](./docs/src/dna/workflow.md) · [schedules](./docs/src/dna/schedules.md) · [sandboxed agents](./docs/src/dna/legs.md) · [review UI](./docs/src/dna/head.md) · [permissions](./docs/src/dna/shaping.md)
+- **Tooling** · [Formatter, docs, LSP and MCP](./docs/src/reference.md) · [tests and benchmarks](./docs/src/everyday/testing.md) · [Tree-sitter](https://github.com/hale-lang/tree-sitter-hale) · [coding agent guide](./AGENTS.md)
 
-[Constitutions →](https://hale-lang.org/articles/constitutions-in-hale) ·
-[Fleets →](https://hale-lang.org/articles/fleets-in-hale)
+## Built with Hale
 
-## Verified where it counts
+[Depot](https://github.com/hale-lang/depot) for distributed object storage · [Wand](https://github.com/hale-lang/wand) for coding agents · [Voice](https://github.com/hale-lang/voice) for inference
 
-The substrate you stand on is checked, not hoped. The synchronization cores
-of the runtime's concurrent primitives, the lock-free map, the pinned
-mailbox, the bus queue, the arena's subregion lock, are transcribed as C11
-models and **model-checked under every interleaving the memory model
-permits** ([GenMC](https://github.com/MPI-SWS/genmc)) as a standing CI gate.
-Each model ships with a negative control: delete the synchronization and
-GenMC reports the exact bug, which is how you know the check has teeth.
-The models mirror the shipping primitives rather than being compiled from
-them, nothing mechanically checks that the two still agree, and
-[`verification/`](./verification/) is the audit of record — including a
-dated list of the surfaces that have drifted and one model that verifies
-under sequential consistency but not yet under the release-acquire model
-matching the runtime's orderings. Read it before trusting a result.
+## Status and limits
 
-**A claim's verdict is a theorem.** `hale verify --lean <dir>` writes the
-judgment out as a Lean 4 package: the program's model as a definition, a
-theorem for every certified claim the Lean model can state, and every
-proof a certificate the compiler emits and a verified checker re-checks,
-so the law is confirmed by a kernel that shares nothing with the
-compiler. A certified claim the model cannot yet carry is named in the
-package's `MANIFEST.json` under `not_emitted`, with its verdict, rather
-than proven elsewhere; no Lean is written by hand, and the package is
-regenerated from the source on every emission.
-[Claims as theorems →](https://hale-lang.org/docs/claims-as-theorems)
+- **Stability** · Hale is [pre-1.0](./STABILITY.md). Any release can break language or standard library compatibility without a deprecation period. The [changelog](./CHANGELOG.md) lists migrations.
+- **Verification** · A proof covers a [specific claim](./docs/src/claims-as-theorems.md#what-is-covered-today) under its assumptions. Lean [relies on Hale](./docs/src/claims-as-theorems.md#who-is-trusted) to extract the model from source. Only selected claims extend to linked native and Wasm code.
+- **Performance** · In the [v0.22.0 Linux benchmarks](https://github.com/hale-lang/hale/blob/a9e65e8e8571ecfd19c706a3e6afdfb482fb2a8f/README.md#where-the-language-stands), Hale beat Go on message dispatch but took 1.5× as long for function calls and 9.9× as long for locus creation. [Rerun the benchmarks](https://github.com/hale-lang/bench#reproducing-the-comparative-grid) on your hardware.
 
-The [`k_max` accounting rule](./spec/types.md#k_max-as-a-typing-rule)
-gives an example of the boundary of a proof. With a fixed budget and
-a positive charge that covers each child, Lean checks how many whole
-charges fit in exact arithmetic. The locus field returns a floating-point
-quotient. Hale does not enforce it at `accept` or predict the capacity
-of a deployment.
+## Lean (optional)
 
-Above the substrate, the compiler walks your bus topology as a typed graph
-at build time. `hale check` **rejects** payload type-mismatches and
-unconditional intra-locus re-entry; it reports orphaned topics, cross-locus
-cycles, and statically unbounded backpressure as **advisories**. `hale
-verify` promotes every advisory into a failing gate, so a project picks its
-own strictness without the language pretending unsoundness and taste are
-the same finding.
+Hale can build, run, test and verify your program on its own. You can ask Lean to check the proofs independently or start with a supported Lean definition or theorem and bring it into Hale.
 
-**What does ownership guarantee?** Lean checks that loans down a live
-ownership chain keep the source arena alive. It also checks that ordinary
-accesses are race-free when each instance runs in one serial domain,
-mutable data has a single owner and handoffs are synchronized. Proving
-those conditions for a particular build still requires evidence about
-its accesses, message copies and runtime.
-[Verification →](https://hale-lang.org/docs/verification)
+```mermaid
+flowchart TD
+    input["Supported Lean definitions and theorems"] -.->|Optional import| hale["Hale code + claims"]
+    hale -->|hale build| native["Native code"]
+    hale -->|hale verify| model["Application model"]
+    hale -->|hale build| wasm["WebAssembly"]
+    model --> results["Claim results"]
+    results -.->|Optional proof check| lean["Lean kernel"]
+```
 
-## Built for humans and models
+### Check the retry proof
 
-The small surface and the missing footguns aren't only pleasant to read, they're what make Hale unusually easy for a coding model to *write*. There
-are no async functions to mis-color, no lifetimes to get wrong, no lock to
-pick; the shapes a model tends to hallucinate simply aren't in the language.
-
-You can feel the fit before installing anything: drop this repo's
-[`AGENTS.md`](./AGENTS.md) into your coding assistant and ask it to re-read a
-module from your own codebase **as loci, contracts, and bus topics**. What
-comes back is usually a decomposition that matches your mental model: because it's reasoning in the same vocabulary you already use about your
-system.
-
-## Try it
-
-**No install, [run Hale examples in your browser](https://hale-lang.org/play/).**
-The example gallery walks curated programs, each precompiled from real
-Hale to WebAssembly and run fully client-side (the gallery UI is itself a
-Hale `@export locus`, the same `.hl` source runs native or in the
-browser). It runs the examples as written; editing your own source in the
-browser waits on the compile service, which is offline for now.
-
-**Prebuilt Linux and macOS binaries** are on the
-[releases page](https://github.com/hale-lang/hale/releases), download,
-extract, put `hale` on your `PATH`. Or build from source:
+In `worker.hl`, restore `, session` if you removed it. Ask Hale to generate the proof package and check it with Lean.
 
 ```sh
-git clone https://github.com/hale-lang/hale
-cd hale
-cargo build --release   # needs Rust 1.95+, LLVM 18, clang, git
+hale verify worker.hl --lean worker-proof --lean-derive --check-lean worker-proof
 ```
 
-```hale
-// hello.hl
-fn main() { println("Hello from Hale."); }
+Hale generates the third theorem in `worker-proof/Proofs.lean`. The three functions select the ID for the lookup, the reply and the insertion, in that order.
+
+```lean
+theorem c_2 : HaleHistory.Keyed.Checked
+    (⟨(fun k => k), (fun k => k), (fun k => k)⟩ : HaleHistory.Keyed.Rule) :=
+  HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
 ```
+
+In the [checked history](./lean/Verification/KeyedHistory.lean), `c_2.once` counts replies by filtering the shared publication stream. `c_2.other` proves that a step on one key leaves every other key’s observation unchanged. `c_2.recovery` shows precisely what recovery would require in this model. The marker must survive replacement and commit atomically with publication. The example’s in-memory set provides no such durability.
+
+### Start in Lean
+
+In [`addition/main.hl`](./assets/readme/addition/main.hl), Hale translates `Int64.add` into a function and `Int64.add_comm` into a claim that swapping the operands leaves the sum unchanged.
+
+To run the [translation](./docs/src/claims-as-theorems.md#translating-arithmetic-and-claims-from-lean) yourself, use a [source build](./docs/src/getting-started/install.md#3-build-from-source) in a trusted Lake project you’ve already built.
 
 ```sh
-hale run   hello.hl          # compile + run
-hale build hello.hl && ./hello
+hale ingest-lean --translate --module Init Int64.add Int64.add_comm -o addition
+hale verify addition/main.hl --lean addition-proof --lean-derive --check-lean addition-proof
 ```
 
-**Editor & agent integration** is one command:
+Hale proves this claim from scratch. Lean checks the new proof.
 
-```sh
-hale fmt                     # canonical formatter (zero config; --check for CI)
-hale verify                  # check + FAIL on any advisory — the CI discipline gate
-hale doc                     # API reference from /// doc comments (--json for agents)
-hale bench                   # run *_bench.hl benchmarks — ns/op + allocs/op
-hale fleet check             # compose deployed artifacts and prove cross-binary law
-hale lsp                     # stdio Language Server — live diagnostics
-hale mcp                     # stdio MCP server — the same tools for shell-less agent hosts
-```
+---
 
-Point an LSP-speaking editor or agent harness at `hale lsp` and the whole
-`hale check` surface arrives as you type, in about 10 ms a keystroke with
-no indexing step: type errors, the unbounded-allocation survey, the
-hot-path allocation lint, placement warnings, hover with a symbol's
-contracts, completion over `self.`, `std::` and the seed, go-to-definition,
-references and format-on-save. Three custom methods answer what agents
-otherwise grep for: `hale/busGraph`, `hale/placement` and
-`hale/allocSummary`. A host without a shell gets the same toolchain over
-`hale mcp` (`claude mcp add hale -- hale mcp`), and scripts take
-`hale check app.hl --json`, one object per diagnostic.
-
-Platform-specific setup (Linux, macOS/Apple Silicon) is in
-[the install guide](./docs/src/getting-started/install.md).
-
-## Where the language stands
-
-Hale is at **v0.56.0** (2026-12-22) and pre-1.0. What a release may
-change is written down in [`STABILITY.md`](./STABILITY.md): before 1.0
-any release may change the language or the stdlib, with no deprecation
-window. A break migrates the project's own Hale code in the same
-change, and every release's CHANGELOG opens with a *Breaking* heading
-listing each break with a one-line migration (or `None.`).
-[`spec/stability.toml`](./spec/stability.toml) marks what is settled
-(**stable**: the core language and the everyday stdlib) and what is
-still moving (**experimental**: the unit dialect, the api binding,
-`U256`, observability, DNA's surfaces among others); at 1.0 the stable
-tier becomes the compatibility promise. The keyword list is pinned
-behind a golden, and changing it takes a decision entry. 1.0 waits on the exit
-gates in `STABILITY.md`, among them three consecutive minor releases
-with no breaking change.
-
-The **proven core**, all of it self-hosted by the native compiler: the
-typed topic bus; `placement`, `bindings` and NUMA-aware `topology`
-with `replicas`; `@form` collections; structural `interface`s; `@ffi`
-C bindings; the `fallible(T)` error model; the unit dialect
-(quantities, points and denominations); effects and budgets;
-claims, constitutions and fleet composition; the canonical model
-(`hale model`, its diff and its verification); record and replay; and
-the api binding, which turns any program into a CLI, an MCP host and
-a generated admin surface with role gating from one line in `main`.
-The observer (iris) watches a running program's loci and messages
-live. Targets: Linux x86_64 and arm64, macOS arm64, and the browser
-through WebAssembly; the LSP ships inside the `hale` binary.
-
-**DNA** is the largest thing written in Hale, and it is not a program:
-it is a library from which programs emerge. An application seeds it
-and grows an **organism**, a governed software organization whose
-memory, nerves, heart, senses, skin, legs, schedules and head are
-each a subsystem you can read in [`dna/`](./dna/) and that the book
-describes [part by part](https://hale-lang.org/docs). Every organism
-is its own program, built from the same building block; the compiler
-and the library are developed against each other.
-
-The **frontier**, in the order it lands: the compiler restructured as
-layers over one graph ([RFC #1212](https://github.com/hale-lang/hale/issues/1212),
-shipped), the habitat organisms are born into ([#602](https://github.com/hale-lang/hale/issues/602),
-shipped: `hale habitat`), post-quantum signing and key exchange through
-the toolchain ([#2298](https://github.com/hale-lang/hale/issues/2298),
-shipped), organizations as a chart, a board and hats ([#2274](https://github.com/hale-lang/hale/issues/2274),
-shipped), and claims as theorems ([RFC #2332](https://github.com/hale-lang/hale/issues/2332),
-shipped in v0.42.0). Next: a cheaper call and spawn path, and copy
-elision for by-value records.
-
-**Performance, scoped honestly:** Hale is faster than Go at message
-dispatch, JSON parsing and `@form` collections, and slower at raw
-function-call and spawn overhead. From the cross-language grid at
-v0.22.0 (2026-09-29, AMD Ryzen 7 9800X3D / x86_64 / Linux, the same
-workload shape in each language):
-
-| Bench | Hale | Go | vs Go |
-|---|---:|---:|---|
-| `bus_dispatch` (100k typed messages) | 178 µs | 458 µs | **2.6× faster** |
-| `json_parse` (200k 7-field parses) | 61.8 ms | 143.6 ms | **2.3× faster** |
-| `form_vec_push` (500k) | 671 µs | 2.63 ms | **3.9× faster** |
-| `form_vec_get` (500k) | 11.8 µs | 39.1 µs | **3.3× faster** |
-| `loop_overhead` (100M xor-reduce) | 1.79 ms | 19.8 ms | **11.0× faster**\* |
-| `fn_call` (10M free-fn calls) | 11.5 ms | 7.7 ms | 1.5× slower |
-| `locus_instantiation` (100k) | 1.52 ms | 153 µs | 9.9× slower |
-| `coord_with_churn` (2000 children) | 35.0 µs | 2.0 µs | 17.5× slower |
-
-\* Not dead code on either side (both xor-accumulate and print the
-result), but LLVM autovectorizes the reduction to AVX-512 while Go
-compiles it scalar, so it measures vectorization on reducible loops,
-not general loop speed.
-
-The split is the design showing through: every locus owns an arena, so
-calls and spawns pay region setup that dispatch and collections
-amortize away. The full grid, including the losses, plus C and Rust
-comparators and reproduction instructions, lives in
-[hale-lang/bench](https://github.com/hale-lang/bench).
-
-## Opinionated by design
-
-There's no permissive escape hatch, and that's the feature. **One form per
-locus**: you compose at the locus level, not inside it. **Failures travel
-only vertically**, a parent decides recovery for its children; nothing fails
-sideways. **An invariant you care about is a `closure` the runtime audits**,
-not a comment you hope someone reads. If your problem decomposes cleanly into
-loci + bus, you move fast. If it doesn't, the language tells you so, early,
-at compile time.
-
-## The names
-
-They mean things, and they fit together:
-
-- **hale**, the language. From the Old English *hāl*: "whole, sound,
-  uninjured." Same root as *whole*, *heal*, *health*.
-- **lotus**, the runtime substrate. C-runtime symbols are `lotus_*`.
-- **pond**: the contributed library catalog (web, databases, observability,
-  AI clients), much of it thin `@ffi` bindings to C libraries and `interface`
-  seams you swap. *Many lotus grow in a pond.*
-- **heron**, the tree-sitter grammar, now at
-  [tree-sitter-hale](https://github.com/hale-lang/tree-sitter-hale);
-  editor highlighting drinks from it (the LSP ships in the `hale`
-  binary itself).
-
-## Where to go next
-
-- **[Docs site](https://hale-lang.org/docs)**, the level-by-level
-  tour. Start here.
-- **[`spec/`](./spec/)**: the canonical reference; the compiler enforces
-  what it describes.
-- **[`AGENTS.md`](./AGENTS.md)**: the load-bearing prompt for coding models
-  writing `.hl` (and a tight read for humans).
-- **[Examples](./crates/hale-codegen/tests/fixtures/examples/)**: 92
-  working example programs (101 `.hl` files), compiled and run in CI.
-- **[pond](https://github.com/hale-lang/pond)** · contributed libraries.
-  **[CONTRIBUTING](./CONTRIBUTING.md)** · how to build + send a change.
-  **[Issues](https://github.com/hale-lang/hale/issues)** · questions, ideas,
-  bugs.
-
-Why one shape carries across native, browser, human, and model is written up
-in [hale-lang/papers](https://github.com/hale-lang/papers).
-
-## License
-
-[Apache License 2.0](./LICENSE). Third-party notices in [`NOTICE`](./NOTICE).
+<p align="center">
+  <a href="./spec/">Specification</a> ·
+  <a href="./STABILITY.md">Stability</a> ·
+  <a href="https://github.com/hale-lang/papers">Papers</a> ·
+  <a href="./CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://discord.gg/tDKZM8s3Qm">Discord</a> ·
+  <a href="./LICENSE">Apache 2.0</a> ·
+  <a href="./NOTICE">Notices</a>
+</p>

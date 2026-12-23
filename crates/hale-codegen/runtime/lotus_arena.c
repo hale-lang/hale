@@ -27400,7 +27400,7 @@ enum {
     LOTUS_FS_SLURP, LOTUS_FS_READ_BYTES, LOTUS_FS_LIST_DIR, LOTUS_FS_WRITE,
     LOTUS_FS_WRITE_PRIVATE, LOTUS_FS_APPEND, LOTUS_FS_MKDIR, LOTUS_FS_RENAME,
     LOTUS_FS_UNLINK, LOTUS_FS_SIZE, LOTUS_FS_EXISTS, LOTUS_FS_MKSTEMPS,
-    LOTUS_FS_OPEN, LOTUS_FS_WRITE_ALL
+    LOTUS_FS_OPEN, LOTUS_FS_WRITE_ALL, LOTUS_FS_IS_DIR, LOTUS_FS_IS_FILE
 };
 
 static void lotus_fs_call_run(void *arg);
@@ -27470,7 +27470,8 @@ static int64_t lotus_fs_call_path(int op, const char *path, const char *other,
     memset(&c, 0, sizeof c);
     c.op = op;
     c.ret = -1;
-    c.fails = op != LOTUS_FS_EXISTS;
+    /* a predicate answers no; it makes no IoError */
+    c.fails = op != LOTUS_FS_EXISTS && op != LOTUS_FS_IS_DIR && op != LOTUS_FS_IS_FILE;
     c.path = strdup(path);
     c.len = len;
     int ok = c.path != NULL;
@@ -27664,25 +27665,36 @@ static void *lotus_fs_bytes_malloc(const char *path, size_t *len) {
  * and chooses the simpler shape.
  */
 static char *lotus_fs_names(lotus_arena_t *a, const char *path, size_t *len);
-const char *lotus_fs_list_dir(lotus_arena_t *a, const char *path) {
-    static const char empty[1] = { 0 };
+/* The names in `a`, or NULL with errno set when the directory cannot be
+ * read: missing (ENOENT), not a directory (ENOTDIR), unreadable (EACCES).
+ * An empty directory is "", never NULL: list_dir_count and list_dir_at tell
+ * the two apart through it (they answered an unreadable path as an empty
+ * directory, so a regular file counted 0 entries). */
+static const char *lotus_fs_list_dir_or_null(lotus_arena_t *a, const char *path) {
     if (!a || !path) {
-        return empty;
+        errno = EINVAL;
+        return NULL;
     }
     size_t len = 0;
-    if (!lotus_offload_here()) {
-        char *names = lotus_fs_names(a, path, &len);
-        return names ? names : empty;
-    }
+    if (!lotus_offload_here()) return lotus_fs_names(a, path, &len);
     lotus_fs_call c;
     memset(&c, 0, sizeof c);
     c.op = LOTUS_FS_LIST_DIR;
+    c.ret = -1;
+    c.fails = 1;
     c.path = strdup(path);
-    if (lotus_fs_call_go(&c, c.path != NULL) != 0 || !c.out) return empty;
+    if (lotus_fs_call_go(&c, c.path != NULL) != 0 || !c.out) return NULL;
     char *out = (char *)lotus_arena_alloc(a, c.out_len + 1, 1);
     if (out) memcpy(out, c.out, c.out_len + 1);
     free(c.out);
-    return out ? out : empty;
+    if (!out) errno = ENOMEM;
+    return out;
+}
+
+const char *lotus_fs_list_dir(lotus_arena_t *a, const char *path) {
+    static const char empty[1] = { 0 };
+    const char *names = lotus_fs_list_dir_or_null(a, path);
+    return names ? names : empty;
 }
 
 /* list_dir's text in `a`, or malloc's (`lotus_fs_block`); NULL when the
@@ -28088,6 +28100,31 @@ int lotus_fs_file_exists(const char *path) {
     return lotus_fs_file_exists_now(path);
 }
 
+/* std::io::fs::is_dir / is_file: 1 when `path` names a directory, or a
+ * regular file, through links (stat(2), as file_exists); 0 for anything
+ * else, a path that is not there or cannot be looked at included. */
+static int lotus_fs_is_kind_now(const char *path, int dir) {
+    if (!path) {
+        errno = EINVAL;
+        return 0;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    return dir ? (S_ISDIR(st.st_mode) ? 1 : 0) : (S_ISREG(st.st_mode) ? 1 : 0);
+}
+int lotus_fs_is_dir(const char *path) {
+    if (path && lotus_offload_here()) {
+        return lotus_fs_call_path(LOTUS_FS_IS_DIR, path, NULL, NULL, 0) == 1;
+    }
+    return lotus_fs_is_kind_now(path, 1);
+}
+int lotus_fs_is_file(const char *path) {
+    if (path && lotus_offload_here()) {
+        return lotus_fs_call_path(LOTUS_FS_IS_FILE, path, NULL, NULL, 0) == 1;
+    }
+    return lotus_fs_is_kind_now(path, 0);
+}
+
 /*
  * Held-open file substrate (std::io::file::File).
  *
@@ -28295,6 +28332,8 @@ static void lotus_fs_call_run(void *arg) {
     case LOTUS_FS_UNLINK:     c->ret = lotus_fs_unlink_now(c->path); break;
     case LOTUS_FS_SIZE:       c->ret = lotus_fs_file_size_now(c->path); break;
     case LOTUS_FS_EXISTS:     c->ret = lotus_fs_file_exists_now(c->path); break;
+    case LOTUS_FS_IS_DIR:     c->ret = lotus_fs_is_kind_now(c->path, 1); break;
+    case LOTUS_FS_IS_FILE:    c->ret = lotus_fs_is_kind_now(c->path, 0); break;
     case LOTUS_FS_OPEN:       c->ret = lotus_file_open_now(c->path, c->other); break;
     case LOTUS_FS_WRITE_ALL:  c->ret = lotus_file_write_all_now(c->fd, c->buf, c->len); break;
     case LOTUS_FS_MKSTEMPS:
@@ -35108,7 +35147,6 @@ int64_t lotus_process_pipe_write(int32_t fd, const char *s) {
  * plumbing.
  */
 const char *lotus_fs_list_dir_global(const char *path) {
-    static const char empty[1] = { 0 };
     const char *result = lotus_fs_list_dir(lotus_caller_arena_or_global(), path);
     return result;
 }
@@ -37022,9 +37060,11 @@ int64_t lotus_time_now_ns(void) {
  * the simpler newline-joined cache).
  */
 int64_t lotus_fs_list_dir_count(const char *path) {
-    if (!path) return 0;
-    const char *blob = lotus_fs_list_dir_global(path);
-    if (!blob || !*blob) return 0;
+    /* -1, errno set, when the directory cannot be read: the lowering's
+     * IoError (a regular file is `not_dir`, never an empty directory) */
+    const char *blob = lotus_fs_list_dir_or_null(lotus_caller_arena_or_global(), path);
+    if (!blob) return -1;
+    if (!*blob) return 0;
     /* The cache shape is `entry\nentry\n...\n`. Count the newlines;
      * the last entry always carries a trailing newline (see
      * lotus_fs_list_dir's emit loop). */
@@ -37037,9 +37077,11 @@ int64_t lotus_fs_list_dir_count(const char *path) {
 
 const char *lotus_fs_list_dir_at(const char *path, int64_t idx) {
     static const char empty[1] = { 0 };
-    if (!path || idx < 0) return empty;
-    const char *blob = lotus_fs_list_dir_global(path);
-    if (!blob || !*blob) return empty;
+    /* NULL, errno set, when the directory cannot be read (the lowering's
+     * IoError); an index past the last entry answers "" as it did */
+    const char *blob = lotus_fs_list_dir_or_null(lotus_caller_arena_or_global(), path);
+    if (!blob) return NULL;
+    if (idx < 0 || !*blob) return empty;
     /* Walk to the start of the idx-th entry. */
     const char *p = blob;
     for (int64_t k = 0; k < idx; k++) {
