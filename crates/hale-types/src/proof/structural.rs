@@ -195,6 +195,31 @@ pub enum Derivation {
 }
 
 impl Derivation {
+    /// Number of additional structural proofs reconstructed when this
+    /// seed is used once. Count every occurrence in a rewritten tree,
+    /// including auxiliary equations hidden behind a single application.
+    fn extra_inductions(&self) -> usize {
+        match self {
+            Self::Fold { .. } | Self::FoldPrefixes { .. } | Self::Compose(_) => 1,
+            Self::Transport(plan) => plan.helpers.len(),
+            // The step summaries, extension and empty-cursor equation
+            // precede the induction comparing the two allowances.
+            Self::Supply(plan) => plan.summaries.len() + 2,
+            Self::Staged(plan) => plan.lemmas.len(),
+            Self::Measure(plan) => plan.steps.len(),
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => steps
+                .iter()
+                .map(|step| 1 + step.proof.extra_inductions())
+                .sum(),
+            Self::Direct(_)
+            | Self::Guard(_)
+            | Self::Modular(_)
+            | Self::Prefixes(_)
+            | Self::Split { .. }
+            | Self::Precompose { .. } => 0,
+        }
+    }
+
     /// Only opt-in inductions and their consumers use these rules.
     pub fn uses_offsets(&self) -> bool {
         let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());

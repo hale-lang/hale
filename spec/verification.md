@@ -3405,7 +3405,12 @@ rediscovers the proposed helper proofs without access to the worklist.
 Its equations are candidates, never unproved premises. The selected
 proof tree is rebuilt against the same typed definitions. Both the
 worklist uses and the helper proofs in these substitutions consume the
-64-use expansion budget. A binary word operation retains its operator
+64-use expansion budget. The same ceiling applies to a conditional
+comparison. Each occurrence costs one, plus the auxiliary equations
+for its folds, compositions, stages, builder summaries and iteration
+bounds. A repeated substitution pays for each copy. The checker
+reports the first excess use and leaves the comparison open.
+A binary word operation retains its operator
 and both operands as a typed application during matching. No arithmetic
 law follows from its symbol. A change of operator or operand requires
 fresh evidence. Conditional terms outside the supported projection

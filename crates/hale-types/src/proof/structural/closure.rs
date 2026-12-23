@@ -242,30 +242,9 @@ impl Selection<'_> {
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
             let proof = self.seed(row, order)?;
-            // A rewrite seed also expands to a tree of auxiliary proofs.
-            if matches!(
-                proof,
-                Derivation::Fold { .. } | Derivation::FoldPrefixes { .. }
-            ) {
-                *used += 1;
-                if *used > MAX_USES {
-                    return None;
-                }
-            }
-            if let Derivation::Rewrite { steps, .. } = &proof {
-                let auxiliaries = steps
-                    .iter()
-                    .filter(|step| {
-                        matches!(
-                            step.proof,
-                            Derivation::Fold { .. } | Derivation::FoldPrefixes { .. }
-                        )
-                    })
-                    .count();
-                *used += (steps.len() + auxiliaries).min(MAX_USES + 1 - *used);
-                if *used > MAX_USES {
-                    return None;
-                }
+            *used += proof.extra_inductions().min(MAX_USES + 1 - *used);
+            if *used > MAX_USES {
+                return None;
             }
             return Some(proof);
         };
@@ -367,13 +346,20 @@ impl<'a> Plan<'a> {
                 if self.last_selected.is_some_and(|last| (target, spec) > last) {
                     return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
                 }
-                return Ok(reduce::rewrite::conditional(
+                let result = reduce::rewrite::conditional(
                     ir,
                     target,
                     spec,
                     order,
                     &self.selection.candidates,
-                ));
+                );
+                if result
+                    .as_ref()
+                    .is_some_and(|p| p.extra_inductions() >= MAX_USES)
+                {
+                    return Err(limit("closure_replay_uses", MAX_USES, MAX_USES + 1));
+                }
+                return Ok(result);
             }
             return Ok(None);
         }

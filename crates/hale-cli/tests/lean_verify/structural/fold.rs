@@ -542,3 +542,40 @@ fn a_run_counter_may_skip_inputs_but_cannot_reuse_its_cursor() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn replay_counts_auxiliary_equations_even_inside_one_fold() {
+    let dir = scratch("fold-work");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/trace_budget.hl")).unwrap();
+    let wrapped = |count| {
+        let mut body = "xs".to_owned();
+        let mut helpers = String::new();
+        for i in 0..count {
+            helpers.push_str(&format!(
+                "fn forward{i}(xs: Trace) -> Trace {{ return xs; }}\n"
+            ));
+            body = format!("forward{i}({body})");
+        }
+        let changed = src.replacen("else { xs }", &format!("else {{ {body} }}"), 1);
+        format!("{changed}\n{helpers}")
+    };
+    // One comparison, the extension, the empty case, the bound on
+    // skip and sixty independently proved non-increasing functions.
+    let proof = check(&dir, &wrapped(60));
+    assert_eq!(proof.matches("private theorem bound").count(), 61);
+    let m = project(&dir, &wrapped(61), true, 1, &[]);
+    let refusal = &m["not_emitted"][0];
+    assert_eq!(refusal["verdict"], "uncertified");
+    assert_eq!(refusal["proof"]["kind"], "exhausted");
+    assert!(
+        refusal["proof"]["budgets"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({
+                "name":"closure_replay_uses","configured":64,"consumed":64,
+                "requested":65,"exhausted":true
+            })),
+        "{refusal}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
