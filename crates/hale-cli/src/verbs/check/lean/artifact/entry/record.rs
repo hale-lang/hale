@@ -70,6 +70,7 @@ pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
+    pointer_bytes: usize,
 ) -> Result<Vec<Cell>, String> {
     if machine.composed {
         return Err("child receiver offsets require a linked storage proof".into());
@@ -89,21 +90,29 @@ pub(super) fn cells(
     // The receiver's word for a parameter: a signed word of its own, or
     // its pointer to a record.
     let slot = |param: &str| -> Result<usize, String> {
-        let mut cursor = 8usize;
+        let mut cursor = pointer_bytes;
         for (key, size) in layout {
             let n = match size {
                 Some(n) => *n as usize,
-                None if rows.contains(&Some(key.as_str())) => 8,
+                None if rows.contains(&Some(key.as_str())) => pointer_bytes,
                 None => return Err(format!("unsupported storage before {name}.{param}")),
             };
-            cursor = cursor.next_multiple_of(n);
+            cursor = cursor
+                .checked_next_multiple_of(n)
+                .ok_or("oversized receiver")?;
             if key == param {
-                if n != 8 {
-                    return Err(format!("{name}.{param} is not a whole word"));
+                // A four-byte scalar can never stand in for a pointer.
+                let expected = if rows.contains(&Some(param)) {
+                    None
+                } else {
+                    Some(8)
+                };
+                if *size != expected {
+                    return Err(format!("{name}.{param} has an inconsistent record layout"));
                 }
                 return Ok(cursor);
             }
-            cursor += n;
+            cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
         }
         Err(format!("missing receiver field {name}.{param}"))
     };
@@ -134,20 +143,27 @@ pub(super) fn emit(
     cells: &[Cell],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
-    // The decoder, the register the receiver arrives in, the stack
-    // pointer's number and the registers the arguments arrive in. Both
-    // targets have eight-byte pointers, which is the `.eight` below. The
-    // proof itself also takes four-byte ones.
-    let (decode, receiver, stack, registers): (&str, u32, u32, &[u32]) =
+    // The Wasm receiver and signed arguments are numbered locals.
+    // Index 128 cannot be a local in the accepted method profile.
+    let locals = (1..=32).collect::<Vec<u32>>();
+    let (decode, receiver, stack, registers): (Option<&str>, u32, u32, &[u32]) =
         match (target.arch, target.os) {
-            (TargetArch::X86_64, TargetOs::Linux) => ("decodeSysV", 7, 4, &[6, 2, 1, 8, 9]),
-            (TargetArch::Aarch64, TargetOs::MacOs) => ("decodeARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7]),
+            (TargetArch::X86_64, TargetOs::Linux) => (Some("decodeSysV"), 7, 4, &[6, 2, 1, 8, 9]),
+            (TargetArch::Aarch64, TargetOs::MacOs) => {
+                (Some("decodeARM"), 0, 31, &[1, 2, 3, 4, 5, 6, 7])
+            }
+            (TargetArch::Wasm32, _) => (None, 0, 128, &locals),
             _ => {
                 return Err(format!(
-                    "`{name}` keeps its state in records, which has a linked proof on Linux x86-64 and macOS ARM64 only"
+                    "no linked record reader for `{name}` on this target"
                 ))
             }
         };
+    let (width, pointer_bytes) = if decode.is_some() {
+        (".eight", 8)
+    } else {
+        (".four", 4)
+    };
     session::readers(text);
     if !text.contains(RECORD) {
         text.push_str(RECORD);
@@ -156,18 +172,36 @@ pub(super) fn emit(
         // Artifact imports Proofs, which already imports HaleCore.
         text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
         text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
-        text.push_str(include_str!("../../../../../../../../lean/Verification/Owned.lean"));
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/Owned.lean"
+        ));
     }
-    let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
-    let panic = address(PANIC)?;
-    let mut targets = BTreeMap::new();
-    for c in CALLS {
-        // A routine the link left out cannot be called.
-        if let Ok(a) = address(c) {
-            targets.insert(c.to_owned(), a);
+    let native = if let Some(decode) = decode {
+        let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
+        let panic = address(PANIC)?;
+        let mut targets = BTreeMap::new();
+        for c in CALLS {
+            if let Ok(a) = address(c) {
+                targets.insert(c.to_owned(), a);
+            }
         }
-    }
-    let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
+        let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
+        targets.insert(PANIC.to_owned(), panic);
+        Some((decode, panic, calls, targets))
+    } else {
+        let reader = include_str!("../../../../../../../../lean/Verification/WasmTrace.lean");
+        if !text.contains(reader) {
+            text.push_str(reader);
+        }
+        let record = include_str!("../../../../../../../../lean/Verification/WasmRecord.lean");
+        if !text.contains(record) {
+            text.push_str(record);
+            text.push_str(include_str!(
+                "../../../../../../../../lean/Verification/WasmOwned.lean"
+            ));
+        }
+        None
+    };
     let scope = cells.iter().map(|c| c.lean()).collect::<Vec<_>>();
     let places = cells.iter().map(|c| c.json()).collect::<Vec<_>>();
     writeln!(
@@ -195,7 +229,6 @@ def scope_l{l} : List HaleTrace.Cell := {}",
             .iter()
             .position(|f| f.name == method_name)
             .ok_or_else(|| format!("missing model method `{method_name}`"))?;
-        let w = window_size(target, bytes, &symbol, false, 512)?;
         let k = heap::key(l, i);
         let args = arguments(d + arity);
         let vars = args.join(" ");
@@ -203,13 +236,51 @@ def scope_l{l} : List HaleTrace.Cell := {}",
         let expected = heap::words(&u.after);
         let regs = lean_list(&registers[..arity]);
         let holes = vec!["_"; d + arity].join(" ");
+        let (ownership, derive) = if native.is_some() {
+            (
+                format!("HaleTrace.Owned .eight {receiver} {stack}"),
+                "HaleTrace.Realizes.owned",
+            )
+        } else {
+            ("HaleWasm.Trace.Owned".to_string(), "HaleWasm.Trace.owned")
+        };
+        let (calls, source) = if let Some((decode, panic, calls, targets)) = &native {
+            let w = window_size(target, bytes, &symbol, false, 512)?;
+            writeln!(
+                text,
+                "
+def method_{k} : List Nat := {}
+def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ method_{k}",
+                lean_list(w.bytes),
+                w.address
+            )
+            .unwrap();
+            (
+                calls.clone(),
+                json!({"address":w.address,"offset":w.offset,"window":w.bytes.len(),
+                "runtime":{"targets":targets}}),
+            )
+        } else {
+            writeln!(
+                text,
+                "
+def method_{k} := HaleWasm.Trace.record artifactBytes {} {arity}
+def tree_{k} : HaleTrace.Tree := method_{k}.1",
+                lean_list(symbol.as_bytes())
+            )
+            .unwrap();
+            (
+                format!("method_{k}.2"),
+                json!({
+                    "runtime":{"roles":CALLS},
+                    "module_requires":"validated single-memory Wasm32, defined accesses and normal returns from the named arena calls"
+                }),
+            )
+        };
         writeln!(
             text,
-            "
-def method_{k} : List Nat := {}
-def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ method_{k}
-def code_{k} : Option (List HaleTrace.Pos) :=
-  HaleTrace.program .eight {receiver} {calls} scope_l{l} {regs} tree_{k}
+            "def code_{k} : Option (List HaleTrace.Pos) :=
+  HaleTrace.program {width} {receiver} {calls} scope_l{l} {regs} tree_{k}
 
 /-- The projected transition of `{symbol}`: the state words after it,
     from the state words at entry followed by the arguments. It comes
@@ -235,30 +306,28 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
     receiver's pointers to them share no byte, and the called routines
     leave them unchanged. The statement names no instruction. -/
 theorem commit_{k} :
-    HaleTrace.Realizes .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+    HaleTrace.Realizes {width} {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
   HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}
 
 /-- The same transition given the allocation map and a bound on the
     bytes that may change during each call. -/
 theorem owned_{k} :
-    HaleTrace.Owned .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
-  HaleTrace.Realizes.owned commit_{k} (by decide)",
-            lean_list(w.bytes),
-            w.address,
+    {ownership} scope_l{l} {regs} tree_{k} transition_{k} :=
+  {derive} commit_{k} (by decide)",
         )
         .unwrap();
-        targets.insert(PANIC.to_owned(), panic);
-        entries.push(json!({"function":id,"abi":"hale-record-receiver",
+        let mut info = json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
-            "fields":s.fields,"cells":places,"pointer_bytes":8,"registers":&registers[..arity],
+            "fields":s.fields,"cells":places,"pointer_bytes":pointer_bytes,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
             "ownership":format!("owned_{k}"),
             "ownership_requires":"live receiver, allocation map covering each pointer and record byte, and called routines confined to other allocations",
-            "address":w.address,"offset":w.offset,"window":w.bytes.len(),
-            "runtime":{"targets":targets},
-            "requires":"the record words and the receiver's pointers to them share no byte, and the called routines leave them unchanged"}));
-        targets.remove(PANIC);
+            "requires":"the record words and the receiver's pointers to them share no byte, and the called routines leave them unchanged"});
+        info.as_object_mut()
+            .unwrap()
+            .extend(source.as_object().unwrap().clone());
+        entries.push(info);
     }
     Ok(())
 }

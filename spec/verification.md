@@ -4630,12 +4630,11 @@ term for, such as a failed publication in `HaleSession`.
 
 A locus with a signed slot in a value record keeps each record behind
 a pointer in its receiver, and the receiver decoder above reads only
-the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+the receiver's own words. On Linux x86-64, macOS ARM64 and Wasm32 the methods
 of such a locus are read by the instruction readers of the session
 proof below, and their entries have `"abi": "hale-record-receiver"`.
-Its other signed slots can be the receiver's own words. Wasm32 has no
-reader for these methods and the linked check refuses the claim there.
-A `linearizable` law over such a locus is refused as well.
+Its other signed slots can be the receiver's own words. A
+`linearizable` law over such a locus remains outside this proof.
 
 `cells` in the entry gives the word of each slot in field order. A
 slot of the receiver itself is one offset. A slot in a record is the
@@ -4654,8 +4653,8 @@ and the method's arguments:
   word's current value, which is the stored value after a store.
 * A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value in the same way. A pointer is eight bytes on both
-  targets that are read today.
+  current value in the same way. A pointer is eight bytes on the two native
+  targets and four bytes on Wasm32.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
 * A store has to be a whole word, of a followed value, to a state
@@ -4673,9 +4672,9 @@ and the method's arguments:
 A value is a record word at entry, an argument, a literal, a sum or a
 difference of two values, a value plus a literal, or a choice between
 two values by a whole-word comparison. Sums and differences wrap, as
-the projected transition's do. The readers have no multiplication,
-division or shift, so a method that needs one is refused and its claim
-has no linked proof.
+the projected transition's do. The Wasm reader also interprets a
+left shift by one as a wrapping sum. The record analysis does not
+admit general multiplication or division.
 
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
@@ -4735,9 +4734,19 @@ either width. A record's address is the pointer's bytes read as an
 unsigned number, a load is a pointer load only when it reads exactly
 those bytes, and separation is stated over them: a state word may
 begin where a four-byte pointer ends. The entry gives the width as
-`pointer_bytes`. Both native targets use `.eight`. The four-byte case
-is proved and exercised on trees written by hand, and no reader
-produces one from a linked file yet.
+`pointer_bytes`. Both native targets use `.eight`. Wasm32 uses `.four`.
+
+`WasmRecord.lean` resolves the body and its arena callees in the
+linked module. The receiver is the first i32 local and the arguments
+are the following i64 locals. The manifest records these local indices
+in `registers`. The reader checks the function types, interprets local
+and stack operations, follows both successors of conditional branches
+and reads memory through the shared event tree. This profile admits
+up to 32 signed arguments, 128 locals including parameters and 512
+instructions on an acyclic path. It refuses global access, including
+any use of the shadow stack. The module must validate, its accesses
+must be defined in one Wasm32 memory, and the arena routines must
+return normally.
 
 The package then proves, for each method:
 
@@ -4751,12 +4760,22 @@ The package then proves, for each method:
 `HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
 and numbers them by their index within it. An address has at most one
 allocation and byte index at a time. The allocation identity includes
-the arena generation. The layout labels the receiver allocation zero
+the arena generation. The native layout labels the receiver allocation zero
 and each record by its pointer slot plus one. It ties each offset to a
 whole word. Two distinct slots cannot overlap, even across modular
 address wrap. This yields both fields of `HaleTrace.Sep`.
 
-`HaleTrace.Frame` bounds each call's changed bytes by allocations
+On Wasm32 two pointers may share an eight-byte slot.
+`HaleWasm.Trace.Mapped` uses the four actual bytes at the pointer's
+offset and names the record by that byte offset plus one. It uses
+`WordAt` for the eight-byte state words. `clear` checks that logical
+word slots are distinct and direct words avoid every pointer range.
+The uniqueness of the allocation and byte index at an address then
+implies `Sep .four`. `CallsOutside` bounds runtime writes to other
+allocations. The proof uses this bound on the four pointer bytes
+and all eight bytes of every state word to derive `Keeps .four`.
+
+On native targets `HaleTrace.Frame` bounds each call's changed bytes by allocations
 outside the protected set. `Layout.keeps` derives the two equalities
 of `Keeps` from this bound and the same layout. A different instance
 confined to bytes it has permission to reach also satisfies `Keeps`
@@ -4773,7 +4792,7 @@ run to return. The analysis refuses a path that halts.
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'
 translation of each instruction and the offsets in `cells`. The
-readers keep a method's stack words to themselves: a store through a
+native readers keep a method's stack words to themselves: a store through a
 record's address is taken not to write them, and a store to the stack
 is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,

@@ -12,6 +12,8 @@ mod commands;
 mod projection;
 #[path = "verification/record.rs"]
 mod record;
+#[path = "verification/wasm_record.rs"]
+mod wasm_record;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/wasm_session.rs"]
