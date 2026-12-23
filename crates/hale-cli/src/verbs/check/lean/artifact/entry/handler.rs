@@ -321,11 +321,15 @@ pub(super) fn emit(
         }
         // An artifact built before methods were kept for this check
         // does not have the method to read, and a seam the compiler
-        // folded into its caller has no body of its own.
-        let Ok(w) = window_size(target, bytes, &symbol, false, 512) else {
+        // folded into its caller has no body of its own. Only that is
+        // open. A file that is not a linked artifact of this target,
+        // or a method whose body cannot be taken from it, refuses the
+        // artifact proof.
+        if !native_window::defined(target, bytes, &symbol, false)? {
             rows.push(open("the method is not in the linked file"));
             continue;
-        };
+        }
+        let w = window_size(target, bytes, &symbol, false, 512)?;
         if ready.is_none() {
             record::base(text);
             if !text.contains(REPLY) {

@@ -1002,6 +1002,12 @@ theorem {label}_bytes : noHost linked_{f} ∧
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    // Methods that are all open leave nothing to check on the linked
+    // file. With no bound claim either, there is no artifact proof to
+    // write, as when the program has no such method at all.
+    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+        return Ok(None);
+    }
     session::emit(
         &sessions,
         target,
