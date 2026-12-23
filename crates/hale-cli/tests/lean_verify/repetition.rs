@@ -351,6 +351,75 @@ fn lifecycle_segments_follow_typed_calls_and_keep_the_private_write() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+fn audit_calls(dir: &Path, output: &str) -> (i32, String, String) {
+    run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "-o",
+            output,
+        ],
+        dir,
+    )
+}
+
+#[test]
+fn reported_calls_must_describe_the_imported_segment() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("reported-segment");
+    fs::copy(
+        repo().join("tests/lean/verification/settings.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let manifest = dir.join("pkg/MANIFEST.json");
+    let m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let (code, out, err) = audit_calls(&dir, "good");
+    assert_eq!(code, 0, "{out} {err}");
+    let report: Value =
+        serde_json::from_slice(&fs::read(dir.join("good/coverage.json")).unwrap()).unwrap();
+    assert_eq!(report["package"]["lifecycle_pairs"], m["lifecycle_pairs"]);
+
+    // The two real calls and all import roots stay intact. Each change
+    // in isolation passes the structural inventory.
+    use serde_json::json;
+    for (i, (key, value)) in [
+        ("/request", json!(28)),
+        ("/ordinal", json!(0)),
+        ("/first_reply", json!(900)),
+        ("/receiver", json!(["other"])),
+        ("/increment/by", json!(-1)),
+        ("/increment/path", json!(["not_the_cursor"])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut edited = m.clone();
+        let old = edited["lifecycle_pairs"][1].pointer_mut(key).unwrap();
+        assert_ne!(*old, value);
+        *old = value;
+        fs::write(&manifest, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let output = format!("bad{i}");
+        let (code, out, err) = audit_calls(&dir, &output);
+        assert_ne!(code, 0, "{key}: {out} {err}");
+        assert!(
+            err.contains("lifecycle rows do not match the imported calls"),
+            "{key}: {err}"
+        );
+        assert!(!dir.join(output).join("coverage.json").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn lifecycle_uses_a_restricted_scalar_callers_own_repetition_proof() {
     let dir = scratch("lifecycle-scalar");
@@ -399,6 +468,8 @@ fn main() {{ Reader {{ }}; }}
                     &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
                     &dir,
                 );
+                assert_eq!(code, 0, "{out} {err}");
+                let (code, out, err) = audit_calls(&dir, "scalar");
                 assert_eq!(code, 0, "{out} {err}");
             }
         }

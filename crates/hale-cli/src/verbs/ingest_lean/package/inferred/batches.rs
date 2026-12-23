@@ -1,6 +1,6 @@
 //! Check each reported prefix against the imported instruction witness.
 //! A missing list inventory must still supply a scalar proof.
-use super::super::{rows, Command, Path, Value};
+use super::super::{rows, Value};
 use std::fmt::Write;
 
 fn index(v: &Value) -> Result<usize, String> {
@@ -107,32 +107,15 @@ example : ∀ s b, (frame_steps_{id} s b).map Prod.fst = {widths:?} := by
     Ok(())
 }
 
-pub(in crate::verbs::ingest_lean::package) fn check(
+pub(in crate::verbs::ingest_lean::package) fn statements(
     m: &Value,
-    lake: &Path,
-    dir: &Path,
-    out: &Path,
+    text: &mut String,
 ) -> Result<(), String> {
-    let mut text = String::new();
     for state in m["saturation"]["states"].as_array().into_iter().flatten() {
         let proof = &state["induction"];
         for link in proof["prefixes"].as_array().into_iter().flatten() {
-            compare(m, proof, link, &mut text)?;
+            compare(m, proof, link, text)?;
         }
-    }
-    if text.is_empty() {
-        return Ok(());
-    }
-    let helper = out.join("FrameInventory.lean");
-    std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
-    let status = Command::new(lake)
-        .current_dir(dir)
-        .args(["env", "lean"])
-        .arg(&helper)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("commit boundaries do not match the imported frame".into());
     }
     Ok(())
 }
