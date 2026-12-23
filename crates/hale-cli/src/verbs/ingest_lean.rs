@@ -1,6 +1,11 @@
 //! Translate compiled declarations or audit a theorem's dependency cone. Keep
 //! statement and proof edges separate and expose unresolved references
 //! to the same reachability checker as every other effect.
+// Closed, unfolded architecture verification.
+mod frontend;
+mod packed;
+mod verify_tower;
+
 mod audit;
 mod kernel;
 mod lower;
@@ -21,6 +26,8 @@ use std::{
 pub(crate) const USAGE: &str =
     "hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
+hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR
+hale ingest-lean --check-architecture PROOF_DIR APP ROOT
 hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
 hale ingest-lean --kernel [--prove] --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
@@ -30,6 +37,8 @@ hale ingest-lean --check-kernel DIR [--prove] --module MODULE ROOT [ROOT ...]
   --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
   --check-translation regenerates the selection and compares all six files.
+  --verify-architecture checks the complete canonical closed single-root audit.
+  --check-architecture regenerates the proof inputs and checks them with Lean.
   --package builds a trusted emitted Lake package and follows every manifest theorem.
   --artifact also checks the linked file digest against that package.
   --fold-imports groups foreign declarations by top-level module and unions all edges and effects.
@@ -332,6 +341,15 @@ fn ingest(args: &[String]) -> Result<(), String> {
         Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")
     ) {
         return translate::run(args);
+    }
+    match args {
+        [flag, app, root, out, dir] if flag == "--verify-architecture" && out == "-o" => {
+            return verify_tower::run(app, root, dir, false)
+        }
+        [flag, dir, app, root] if flag == "--check-architecture" => {
+            return verify_tower::run(app, root, dir, true)
+        }
+        _ => (),
     }
     let fold = args.first().is_some_and(|s| s == "--fold-imports");
     let args = &args[usize::from(fold)..];
