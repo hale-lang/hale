@@ -101,6 +101,8 @@ struct Program {
     holds: Vec<Vec<usize>>,
     /// locus → the topics it declares publishing
     publishes: Vec<BTreeSet<usize>>,
+    /// Topics received on the wire without a named endpoint.
+    literal: BTreeSet<usize>,
     /// locus → the topics it subscribes
     subscribes: Vec<BTreeSet<usize>>,
     /// (locus, function name) → acts; `m` and `on_<t>`
@@ -222,7 +224,7 @@ fn generate(seed: u64) -> Program {
     if claims.is_empty() {
         claims.push(Claim::CountPublishers { topic: 0, n: (0..loci).filter(|l| publishes[*l].contains(&0)).count() });
     }
-    Program { loci, topics, holds, publishes, subscribes, bodies, claims }
+    Program { loci, topics, holds, publishes, subscribes, bodies, claims, literal: BTreeSet::new() }
 }
 
 impl Program {
@@ -233,7 +235,8 @@ impl Program {
             s.push_str(&format!("type P{} {{ v: Int = 0; }}\n", t));
         }
         for t in 0..self.topics {
-            s.push_str(&format!("topic T{t} {{ payload: P{t}; subject: \"d.t{t}\"; }}\n"));
+            let suffix = if self.literal.contains(&t) { ".item" } else { "" };
+            s.push_str(&format!("topic T{t} {{ payload: P{t}; subject: \"d.t{t}{suffix}\"; }}\n"));
         }
         s.push('\n');
         // Loci in reverse index order, so a holder follows what it holds.
@@ -249,7 +252,12 @@ impl Program {
                     s.push_str(&format!(" publish T{};", t));
                 }
                 for &t in &self.subscribes[l] {
-                    s.push_str(&format!(" subscribe T{t} as on_t{t};"));
+                    if self.literal.contains(&t) {
+                        let suffix = if l % 2 == 0 { "**" } else { "item" };
+                        s.push_str(&format!(" subscribe \"d.t{t}.{suffix}\" as on_t{t} of type P{t};"));
+                    } else {
+                        s.push_str(&format!(" subscribe T{t} as on_t{t};"));
+                    }
                 }
                 s.push_str(" }\n");
             }
@@ -326,10 +334,10 @@ impl Program {
                 }
                 !seen.iter().any(|f| f.0 == *dst)
             }
-            Claim::RequireSubscribes { group, topic } => self.subscribes[*group].contains(topic),
+            Claim::RequireSubscribes { group, topic } => !self.literal.contains(topic) && self.subscribes[*group].contains(topic),
             Claim::RequirePublishes { group, topic } => self.publishes[*group].contains(topic),
             Claim::CountPublishers { topic, n } => (0..self.loci).filter(|l| self.publishes[*l].contains(topic)).count() == *n,
-            Claim::CountSubscribers { topic, n } => (0..self.loci).filter(|l| self.subscribes[*l].contains(topic)).count() == *n,
+            Claim::CountSubscribers { topic, n } => (0..self.loci).filter(|l| !self.literal.contains(topic) && self.subscribes[*l].contains(topic)).count() == *n,
         }
     }
 }
@@ -351,8 +359,25 @@ fn generated_programs_agree_with_the_compiler_and_the_kernel() {
     let dir = scratch("cells");
     let mut checked_in_lean = 0usize;
     let mut verdicts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for seed in 0..cells {
-        let program = generate(seed);
+    // Keep the named-endpoint matrix and add two independent graphs.
+    // A wire receiver still participates in the graph oracle, but is
+    // absent from the declaration count. Require a real crossing even
+    // when the random body did not use its publish permission.
+    for seed in (0..cells).chain([96, 97]) {
+        let mut program = generate(seed);
+        if seed >= 96 {
+            let topic = 0;
+            program.literal.insert(topic);
+            let src = program.publishes.iter().position(|ts| ts.contains(&topic)).unwrap();
+            program.bodies.get_mut(&(src, "m".to_string())).unwrap().push(Act::Publish(topic));
+            for (dst, ts) in program.subscribes.iter().enumerate() {
+                if ts.contains(&topic) {
+                    program.claims.push(Claim::ForbidReaches { src, dst });
+                    program.claims.push(Claim::RequireSubscribes { group: dst, topic });
+                }
+            }
+            program.claims.push(Claim::CountSubscribers { topic, n: 0 });
+        }
         let text = program.render();
         let src = dir.join(format!("cell_{}.hl", seed));
         std::fs::write(&src, &text).unwrap();
@@ -414,7 +439,7 @@ fn generated_programs_agree_with_the_compiler_and_the_kernel() {
     }
     eprintln!(
         "lean_differential: {} cell(s), verdicts {:?}, {} package(s) checked by the kernel",
-        cells, verdicts, checked_in_lean
+        cells + 2, verdicts, checked_in_lean
     );
     assert!(verdicts.get("holds").copied().unwrap_or(0) > 0 && verdicts.get("violated").copied().unwrap_or(0) > 0, "the sample must exercise both verdicts: {verdicts:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -429,6 +454,7 @@ fn the_oracle_reads_a_known_graph() {
         topics: 1,
         holds: vec![vec![1], vec![], vec![]],
         publishes: vec![BTreeSet::new(), BTreeSet::from([0]), BTreeSet::new()],
+        literal: BTreeSet::new(),
         subscribes: vec![BTreeSet::new(), BTreeSet::new(), BTreeSet::from([0])],
         bodies: BTreeMap::from([
             ((0, "m".to_string()), vec![Act::Call(1)]),

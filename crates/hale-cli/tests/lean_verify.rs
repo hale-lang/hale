@@ -268,7 +268,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -705,7 +705,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -758,7 +758,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -808,7 +808,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -859,7 +859,7 @@ fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["no_prompt_in_the_stream", "no_credential_in_logs", "no_prompt_in_a_tag", "no_credential_in_the_stream"] {
@@ -913,7 +913,7 @@ fn the_protocol_pilot_proves_its_safety_claims_through_their_invariants() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["answered", "ordered", "replied", "apart"] {
@@ -1001,7 +1001,7 @@ fn the_progress_pilot_proves_its_progress_and_conservation_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["drained", "finished", "kept"] {
@@ -1136,7 +1136,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 14);
+    assert_eq!(m["schema"], 15);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {
@@ -1382,6 +1382,10 @@ fn delivery_wildcard_carries_the_concrete_subject() {
         assert_eq!(code == 0, clean, "{out} {err}");
         let pkg = dir.join("pkg");
         let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
+        for n in [1, 2] {
+            assert!(proof.contains(&format!("theorem c_{n}_visible : ∀ c, Exec prog c → ∀ fr, Execution.Visible c fr →")));
+            assert!(proof.contains(&format!("c_{n}_visible c he fr (.inl active)")));
+        }
         assert!(proof.contains("Execution.topic_accounting"));
         assert_eq!(proof.contains("Execution.depends_semantics"), clean, "{proof}");
     };
@@ -1389,6 +1393,58 @@ fn delivery_wildcard_carries_the_concrete_subject() {
     let undeclared = src.replace("depends: { \"buoy.**\" }", "depends: {}");
     assert_ne!(src, undeclared);
     check(&undeclared, false);
+    // Removing the calls-only restriction admits a real delivery.
+    // Keep both independent results and withhold both execution
+    // readings of the violated exclusion.
+    let crossing = src.replace(" via { calls }", "");
+    std::fs::write(dir.join("main.hl"), crossing).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "cross", "--lean-derive"], &dir);
+    assert_eq!(code, 1, "{out} {err}");
+    let pkg = dir.join("cross");
+    let m = manifest(&pkg);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated", "{m}");
+    assert_eq!(m["not_emitted"][0]["name"], "indirect", "{m}");
+    let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
+    assert!(!proof.contains("c_1_visible") && !proof.contains("c_1_runs"));
+    assert!(proof.contains("c_2_visible") && proof.contains("Execution.topic_accounting"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wire_delivery_and_named_endpoint_identity_are_independent() {
+    let dir = scratch("wire_names");
+    let src = std::fs::read_to_string(pilot().join("annotations.hl")).unwrap();
+    // Change the spelling at both ends, leaving the wire, downstream
+    // charge and loss policy unchanged. Neither end now declares Plan.
+    let literals = src.replace("publish Plan;", "publish \"ann.plan\" of type Cmd;")
+        .replace("Plan <-", "\"ann.plan\" <-")
+        .replace("subscribe Plan as on_plan;", "subscribe \"ann.plan\" as on_plan of type Cmd;")
+        .replace("depends: { Plan,", "depends: { \"ann.plan\",")
+        .replace("claims {", "claims {
+            writers: count publishers(topic Plan) == 0;
+            readers: count subscribers(topic Plan) == 0;
+            outbound: require no_silent_loss(all planners);
+            inbound: require no_silent_loss(all workers);");
+    std::fs::write(dir.join("main.hl"), &literals).unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() { args.extend(["--check-lean", "pkg"]); }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir.join("pkg"));
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 8, "{m}");
+    assert_eq!(m["derivation"]["mismatches"], serde_json::json!([]));
+    let model = std::fs::read_to_string(dir.join("pkg/Model.lean")).unwrap();
+    assert!(model.contains("literalPublishers") && model.contains("literalSubscribers"));
+
+    // A declared publisher, literal receiver and a cost of one. The
+    // certificate must include the actual subscriber in the walked row.
+    let mixed = src.replace("subscribe Plan as on_plan;", "subscribe \"ann.plan\" as on_plan of type Cmd;");
+    std::fs::write(dir.join("main.hl"), &mixed).unwrap();
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let walk = std::fs::read_to_string(dir.join("pkg/Model.lean")).unwrap();
+    assert!(walk.lines().any(|line| line.contains("(Planner::kick)") &&
+        line.contains(".publish [") && !line.contains(".publish []")), "{walk}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1454,6 +1510,7 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     let isolated = m["theorems"].as_array().unwrap().iter().find(|t| t["name"] == "isolated").unwrap()["ordinal"].as_u64().unwrap();
     assert!(derivation.contains(&format!("theorem c_{isolated}_full : claim_{isolated}.holds full")), "{derivation}");
     assert!(derivation.contains(&format!("theorem c_{isolated}_runs : ∀ c, Exec prog c →")), "{derivation}");
+    assert!(derivation.contains(&format!("theorem c_{isolated}_visible : ∀ c, Exec prog c →")));
     assert!(derivation.contains("¬ InScope"), "{derivation}");
     // Inferring P from P.lower can unfold thousands of rows on a large entry.
     assert!(derivation.contains("forbidReaches_semantics (P := prog) (m := full)"), "{derivation}");
@@ -1481,6 +1538,7 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     assert_eq!(skipped, runs);
     assert!(!std::fs::read_to_string(unread.join("Derivation.lean")).unwrap().contains("Journal.honors"));
     assert!(!std::fs::read_to_string(unread.join("Derivation.lean")).unwrap().contains("_runs"));
+    assert!(!std::fs::read_to_string(unread.join("Derivation.lean")).unwrap().contains("_visible"));
     assert!(std::fs::read_to_string(derived.join("Main.lean")).unwrap().contains("import Derivation"));
     assert!(std::fs::read_to_string(derived.join("lakefile.toml")).unwrap().contains("\"Lower\", \"Derivation\""));
     // The fresh-emission gate reads the derivation too.
