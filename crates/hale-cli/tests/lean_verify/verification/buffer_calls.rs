@@ -55,6 +55,19 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
             &dir,
         );
         assert_eq!(code, 0, "{out} {err}");
+        // Reuse the checked prelude and the other functions. Replay just
+        // the affected source, its execution and the typed binding so
+        // an error in an unrelated declaration cannot satisfy a control.
+        let block = |name: &str, end: &str| {
+            let start = proof.find(name).unwrap();
+            proof[start..].split_once(end).unwrap().0
+        };
+        let source = block(&format!("def source_{root} :"), "\n\n");
+        let binding = block(&format!("theorem buffer_calls_{root} :"), "\ntheorem c_");
+        let proof = format!("import Proofs\nopen HaleCore\n{source}\n{binding}\n")
+            .replace("source_", "candidate_")
+            .replace("execution_", "candidate_execution_")
+            .replace("buffer_calls_", "candidate_calls_");
         let forged = proof.replacen(
             &format!("(.call (k := 1) {g} "),
             "(.call (k := 1) 99999 ",
@@ -69,8 +82,8 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
         );
         // Forging the stated list as well still needs an actual typed site.
         let both = forged.replacen(
-            &format!("⟨{f}, {g}⟩] source_"),
-            &format!("⟨{f}, 99999⟩] source_"),
+            &format!("⟨{f}, {g}⟩] candidate_"),
+            &format!("⟨{f}, 99999⟩] candidate_"),
             1,
         );
         assert_ne!(both, forged);
@@ -98,7 +111,9 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
                 .unwrap();
             let log = String::from_utf8_lossy(&output.stdout);
             assert!(
-                !output.status.success() && log.contains("error") && log.contains(marker),
+                !output.status.success()
+                    && log.matches("error").count() == 1
+                    && log.contains(marker),
                 "{marker}: {log}"
             );
         }
