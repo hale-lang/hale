@@ -11,9 +11,10 @@ fn services(m: &Value) -> impl Iterator<Item = &Value> {
             matches!(
                 entry["profile"].as_str(),
                 Some("wasm-service" | "wasm-scalar" | "wasm-direct")
-            ) || ["storage", "update", "invocation"]
-                .iter()
-                .any(|&k| entry[k].as_str().is_some_and(|s| s.starts_with("service_")))
+            ) || entry.get("method_step").is_some()
+                || ["storage", "update", "invocation"]
+                    .iter()
+                    .any(|&k| entry[k].as_str().is_some_and(|s| s.starts_with("service_")))
         })
 }
 
@@ -118,6 +119,28 @@ example : WasmService{id}.locations = ⟨{child},{offsets:?}⟩ := rfl
 example : WasmService{id}.serviceTree = HaleWasm.Trace.{reader} artifactBytes {symbol:?} := rfl"
     )
     .unwrap();
+    if entry.get("method_step").is_some() {
+        let inputs = if record { "[] [(1,0)]" } else { "[1] []" };
+        let cells = offsets
+            .iter()
+            .map(|n| {
+                if child == 0 {
+                    format!(".direct {n}")
+                } else {
+                    format!(".behind {child} {n}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            text,
+            "
+example : HaleTrace.Answers .four 0 128 (HaleWasm.Trace.allocationTargets artifactBytes)
+    [{cells}] {inputs} (HaleWasm.Trace.{reader} artifactBytes {symbol:?})
+    hstate_{id} hreply_{id} := @handles_{id}"
+        )
+        .unwrap();
+    }
     Ok(())
 }
 

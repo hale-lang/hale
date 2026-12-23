@@ -5394,6 +5394,27 @@ For records the return theorem requires a pointer on every path. A separate proo
 uses the actual returned address to read the receipt after the last
 store, including the path that copies it into the caller's arena.
 
+For each supported model step, `handles_F` also proves the shared
+`HaleTrace.Answers` relation on this same instruction tree.
+`HaleTrace.respond` uses four-byte pointers, receiver local 0 and
+either the word in local 1 or the word at offset zero from that pointer.
+The proof compares the state in source field order and the actual reply
+to the two projections of one `method_F` application. It requires
+separate receiver cells (`Sep`), disjoint request memory (`Apart`)
+and runtime effects and fresh allocations satisfying `Lives`.
+Where the model proves idempotence, `repeats_F` uses that law for
+successive executions with the same receiver and input. It proves
+equality of final state words. The replies can differ.
+
+Package replay selects these roots through `method_step` and
+`repetition`. Ingestion checks their proof dependencies, method identity,
+request and reply shapes, field order and physical cells against the
+service entry and source projection. A method outside the supported
+calling conventions, including a fallible method returning through an
+extra pointer, remains open. A failed state or reply equation fails
+the linked check. The method proofs alone establish no claim about
+caller reachability, repository effects or queue delivery.
+
 For a record method, the conditional `dispatch` theorem also uses
 the exported entry's actual forwarding wrapper. It scans instruction
 boundaries in the forwarded command and interprets straight-line

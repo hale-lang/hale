@@ -392,6 +392,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "refinement",
                 "execution",
                 "ownership",
+                "method_step",
                 "repetition",
             ] {
                 if entry.get(key).is_some() {
@@ -813,7 +814,6 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     let frame_end = text.len();
     lifecycle::statements(m, &mut text)?;
     let calls_end = text.len();
-    text.push_str(&wasm_receiver::statements(m)?);
     wasm::statements(m, &mut text)?;
     if text.is_empty() {
         return Ok(());
@@ -837,7 +837,7 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
             reasons.push(calls);
         }
         if text.len() > calls_end {
-            reasons.push("Wasm caller layouts do not match the imported cursors or Wasm receiver layouts do not match the imported methods");
+            reasons.push("Wasm method layouts do not match the imported steps or Wasm receiver layouts do not match the imported methods");
         }
         return Err(reasons.join(" or "));
     }

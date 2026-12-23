@@ -25,6 +25,9 @@ pub(super) fn dependencies(
         entry["profile"].as_str(),
         Some("wasm-service" | "wasm-scalar" | "wasm-direct")
     );
+    if method || entry.get("method_step").is_some() {
+        check_step(m, entry, require)?;
+    }
     let transfer = || {
         let id = entry["function"].as_u64()?;
         m["saturation"]["states"]
@@ -188,10 +191,153 @@ fn caller_cursor(pair: &Value, text: &mut String) -> Result<(), String> {
 }
 
 pub(super) fn statements(m: &Value, text: &mut String) -> Result<(), String> {
-    for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+    text.push_str(&super::wasm_receiver::statements(m)?);
+    let artifact = &m["artifact"];
+    if artifact["target"] != "wasm32-unknown-unknown" {
+        return Ok(());
+    }
+    for entry in artifact["entries"].as_array().into_iter().flatten() {
         for pair in entry["caller_segments"].as_array().into_iter().flatten() {
             caller_cursor(pair, text)?;
         }
+    }
+    for step in artifact["methods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["status"] == "linked")
+    {
+        let id = step["function"]
+            .as_u64()
+            .ok_or("missing linked Wasm method")?;
+        let mut entries = artifact["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["function"] == id && e.get("method_step").is_some());
+        let entry = entries
+            .next()
+            .ok_or_else(|| format!("missing Wasm method step {id}"))?;
+        if entries.next().is_some() {
+            return Err(format!("ambiguous Wasm method step {id}"));
+        }
+        if entry["method_step"] != format!("handles_{id}") {
+            return Err(format!("wrong linked Wasm step {id}"));
+        }
+    }
+    Ok(())
+}
+
+// A method step is independent of the session theorem. Check its
+// positions against the source projection as well as the edges between
+// its own proof, the shared program and the actual Wasm reader.
+fn check_step(
+    m: &Value,
+    entry: &Value,
+    require: impl Fn(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let rows = m["artifact"]["methods"].as_array();
+    let id = entry["function"].as_u64().ok_or("missing Wasm function")?;
+    let mut matches = rows.into_iter().flatten().filter(|r| r["function"] == id);
+    let row = matches.next();
+    if matches.next().is_some() {
+        return Err(format!("ambiguous Wasm method {id}"));
+    }
+    let Some(step) = row.filter(|r| r["status"] == "linked") else {
+        if entry.get("method_step").is_some() || entry.get("repetition").is_some() {
+            return Err(format!("missing checked Wasm method {id}"));
+        }
+        return Ok(());
+    };
+    let source = m["method_projections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["function"] == id)
+        .ok_or_else(|| format!("missing Wasm source method {id}"))?;
+    let handles = format!("handles_{id}");
+    let tree = format!("htree_{id}");
+    let service = format!("WasmService{id}.serviceTree");
+    let run = format!("hrun_{id}");
+    let code = format!("hcode_{id}");
+    let model = format!("method_{id}");
+    let record = match entry["parameter"].as_str() {
+        Some("word") => false,
+        Some("record") => true,
+        _ => {
+            return Err(format!(
+                "missing Wasm argument representation for method {id}"
+            ))
+        }
+    };
+    let args = source["arguments"]
+        .as_array()
+        .ok_or("missing Wasm arguments")?;
+    let returns = &source["reply_fields"];
+    let offsets = entry["offsets"]
+        .as_array()
+        .ok_or("missing Wasm receiver offsets")?;
+    let cells = offsets
+        .iter()
+        .map(|offset| match entry["child_offset"].as_u64() {
+            Some(child) => serde_json::json!([child, offset]),
+            None => serde_json::json!([offset]),
+        })
+        .collect::<Vec<_>>();
+    if args.len() != 1
+        || !args[0]
+            .as_str()
+            .is_some_and(|name| name.contains('.') == record)
+        || (if record {
+            !returns.as_array().is_some_and(|xs| xs.len() == 1)
+        } else {
+            !returns.is_null()
+        })
+        || entry["method_step"] != handles
+        || step["theorem"] != handles
+        || step["tree"] != service
+        || step["model"] != model
+        || step["run"] != run
+        || step["method"] != source["method"]
+        || step["reply"] != true
+        || step["pointer_bytes"] != 4
+        || step["cells"] != Value::Array(cells)
+        || source["fields"] != entry["fields"]
+        || entry["arity"] != 1
+        || entry["invocation"] != format!("service_{id}_invoke")
+    {
+        return Err(format!("mismatched Wasm method step {id}"));
+    }
+    require(&handles, "HaleTrace.answers_of_program")?;
+    require(&handles, &run)?;
+    require(&run, &code)?;
+    require(&code, "HaleTrace.respond")?;
+    require(&code, "HaleTrace.Pointer.four")?;
+    require(&code, &tree)?;
+    require(&tree, &service)?;
+    for name in [format!("hstate_{id}"), format!("hreply_{id}")] {
+        require(&run, &name)?;
+        require(&name, &model)?;
+    }
+    // Neither copy of the repetition root can witness its own
+    // omission. A linked step owes exactly the law proved for this
+    // function in the source inventory, whether explicit or inferred.
+    let proved = super::repetition_rows(m)?
+        .iter()
+        .any(|r| r["function"] == id && r["status"] == "proved");
+    if entry.get("repetition").is_some() != proved || step.get("repetition").is_some() != proved {
+        return Err(format!("missing or unexpected Wasm method repetition {id}"));
+    }
+    if proved {
+        let repeats = format!("repeats_{id}");
+        let law = format!("hrepeat_{id}");
+        if entry["repetition"] != repeats || step["repetition"] != repeats {
+            return Err(format!("mismatched Wasm method repetition {id}"));
+        }
+        require(&repeats, &handles)?;
+        require(&repeats, "HaleTrace.Answers.repeats")?;
+        require(&repeats, &law)?;
+        require(&law, &format!("idempotent_{id}"))?;
     }
     Ok(())
 }
@@ -233,6 +379,115 @@ mod tests {
         }
         pair.as_object_mut().unwrap().remove("journal");
         assert!(render(&pair).is_err());
+    }
+
+    #[test]
+    fn imported_step_checks_numeric_layout_and_typed_locals() {
+        let mut m = json!({"method_projections":[{"function":8,"method":"A::f","arguments":["x"],
+            "reply_fields":null,"fields":["i","j"]}],"artifact":{"target":"wasm32-unknown-unknown",
+            "methods":[{"status":"linked","function":8},{"status":"open","function":10}],
+            "entries":[{"function":8,"method_step":"handles_8","parameter":"word",
+                "symbol":"A.f","offsets":[16,8],"child_offset":null,"fields":["i","j"],
+                "abi":"hale-receiver","arity":1,"profile":"wasm-direct","invocation":"service_8_invoke",
+                "runtime":{"theorem":"service_8_runs"},"storage":"service_8_history","update":"service_8_answers"}]}});
+        let mut out = String::new();
+        statements(&m, &mut out).unwrap();
+        assert!(out.contains("WasmService8.locations = ⟨0,[16, 8]⟩"));
+        assert!(out.contains("[.direct 16, .direct 8] [1] []"));
+        assert!(out.contains("Scalar.readMethod artifactBytes [65, 46, 102]"));
+        assert!(!out.contains("handles_10"));
+        m["artifact"]["entries"][0]["parameter"] = json!("record");
+        m["artifact"]["entries"][0]["child_offset"] = json!(4);
+        m["artifact"]["entries"][0]["profile"] = json!("wasm-service");
+        m["method_projections"][0]["arguments"] = json!(["request.x"]);
+        m["method_projections"][0]["reply_fields"] = json!(["value"]);
+        out.clear();
+        statements(&m, &mut out).unwrap();
+        assert!(out.contains("[.behind 4 16, .behind 4 8] [] [(1,0)]"));
+        assert!(out.contains("HaleWasm.Trace.service artifactBytes"));
+        m["artifact"]["entries"][0]["offsets"][1] = json!("8");
+        assert!(statements(&m, &mut out).is_err());
+        m["artifact"]["entries"] = json!([]);
+        assert!(statements(&m, &mut out).is_err());
+    }
+
+    #[test]
+    fn wasm_step_requires_the_actual_tree_input_order_and_return_shape() {
+        let m = json!({"idempotency":[{"function":7,"status":"proved","theorem":"idempotent_7"}],
+            "method_projections":[{"function":7,"method":"A::request",
+            "arguments":["request.x"], "fields":["child.x","child.y"], "reply_fields":["prior"]}],
+            "artifact":{"methods":[{"function":7,"method":"A::request","status":"linked",
+                "theorem":"handles_7","run":"hrun_7","model":"method_7","reply":true,
+                "pointer_bytes":4,"tree":"WasmService7.serviceTree","repetition":"repeats_7",
+                "cells":[[4,16],[4,8]]}]}});
+        let e = json!({"function":7,"parameter":"record","method_step":"handles_7",
+            "invocation":"service_7_invoke","offsets":[16,8],"child_offset":4,
+            "arity":1,"fields":["child.x","child.y"],"repetition":"repeats_7"});
+        let allow = |_: &str, _: &str| Ok(());
+        check_step(&m, &e, allow).unwrap();
+        let mut inferred = m.clone();
+        inferred["inferred_repetition"] = inferred
+            .as_object_mut()
+            .unwrap()
+            .remove("idempotency")
+            .unwrap();
+        check_step(&inferred, &e, allow).unwrap();
+        let mut single = e.clone();
+        single.as_object_mut().unwrap().remove("repetition");
+        inferred["artifact"]["methods"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("repetition");
+        assert!(check_step(&inferred, &single, allow).is_err());
+        inferred["inferred_repetition"][0] =
+            json!({"function":7,"status":"refuted","theorem":"not_idempotent_7"});
+        check_step(&inferred, &single, allow).unwrap();
+        inferred["artifact"]["methods"][0]["repetition"] = json!("repeats_7");
+        assert!(check_step(&inferred, &e, allow).is_err());
+        for (key, value) in [
+            ("parameter", json!("word")),
+            ("method_step", json!("handles_8")),
+            ("repetition", json!("repeats_8")),
+            ("child_offset", json!(8)),
+            ("offsets", json!([8, 16])),
+            ("fields", json!(["child.y", "child.x"])),
+        ] {
+            let mut edited = e.clone();
+            edited[key] = value;
+            assert!(check_step(&m, &edited, allow).is_err(), "{key}");
+        }
+        for (pointer, value) in [
+            ("/method_projections/0/reply_fields", Value::Null),
+            ("/method_projections/0/arguments", json!(["x"])),
+            ("/artifact/methods/0/reply", json!(false)),
+            (
+                "/artifact/methods/0/tree",
+                json!("WasmService8.serviceTree"),
+            ),
+            ("/artifact/methods/0/pointer_bytes", json!(8)),
+        ] {
+            let mut edited = m.clone();
+            *edited.pointer_mut(pointer).unwrap() = value;
+            assert!(check_step(&edited, &e, allow).is_err(), "{pointer}");
+        }
+        for (root, dep) in [
+            ("handles_7", "hrun_7"),
+            ("hcode_7", "HaleTrace.Pointer.four"),
+            ("htree_7", "WasmService7.serviceTree"),
+            ("hreply_7", "method_7"),
+            ("repeats_7", "handles_7"),
+            ("hrepeat_7", "idempotent_7"),
+        ] {
+            assert!(
+                check_step(&m, &e, |src, dst| if (src, dst) == (root, dep) {
+                    Err("missing".into())
+                } else {
+                    Ok(())
+                })
+                .is_err(),
+                "{root} -> {dep}"
+            );
+        }
     }
 
     #[test]

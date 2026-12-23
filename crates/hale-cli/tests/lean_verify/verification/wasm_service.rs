@@ -288,6 +288,13 @@ fn reject(dir: &Path) {
                     .any(|prefix| s.starts_with(prefix))
             })
             .last();
+        // The same changed word can also refute the shared method
+        // equation. Require the independent service proof to fail too.
+        if enclosing.is_some_and(|s| s.starts_with("theorem hrun_"))
+            && (message.contains("`grind` failed") || message.contains("unsolved goals"))
+        {
+            continue;
+        }
         assert!(
             enclosing.is_some_and(|s| s.starts_with("theorem answered :"))
                 && message.contains("`grind` failed"),
@@ -533,7 +540,7 @@ fn check_caller_layout(dir: &Path) {
     let (code, out, err) = audit("swapped-caller");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
-    assert!(err.contains("Wasm caller layouts do not match"), "{err}");
+    assert!(err.contains("Wasm method layouts do not match"), "{err}");
     assert!(!dir.join("swapped-caller/coverage.json").exists());
 
     // The direct leaf has no frame. Reusing the adapter's session
@@ -570,6 +577,16 @@ fn check_caller_layout(dir: &Path) {
     let offsets = receiver["offsets"].as_array_mut().unwrap();
     assert_ne!(offsets[1], offsets[2]);
     offsets.swap(1, 2);
+    // Mirror both positions in the shared step. The two inventory
+    // copies agree, but the imported method still has the old layout.
+    let function = receiver["function"].clone();
+    let step = edited["artifact"]["methods"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["function"] == function)
+        .unwrap();
+    step["cells"].as_array_mut().unwrap().swap(1, 2);
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
     let (code, out, err) = audit("swapped-receiver");
     fs::write(&path, &original).unwrap();
@@ -579,6 +596,28 @@ fn check_caller_layout(dir: &Path) {
         "{err}"
     );
     assert!(!dir.join("swapped-receiver/coverage.json").exists());
+
+    // Both copies can drop the same repetition theorem. The source
+    // law still requires that root for the linked step.
+    let mut edited = manifest(dir);
+    for table in ["entries", "methods"] {
+        let row = edited["artifact"][table]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["function"] == function && row["repetition"].is_string())
+            .unwrap();
+        row.as_object_mut().unwrap().remove("repetition");
+    }
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("omitted-repetition");
+    fs::write(&path, &original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("missing or unexpected Wasm method repetition"),
+        "{err}"
+    );
+    assert!(!dir.join("omitted-repetition/coverage.json").exists());
 
     // The hooks, endpoints, source names, proofs and layouts stay fixed.
     // Exchange occurrences in *both* inventories. Agreement between
@@ -637,6 +676,39 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     check_receiver_history(&dir);
     let package = manifest(&dir);
     let service = &package["artifact"];
+    let methods = service["methods"].as_array().unwrap();
+    let linked = methods.iter().filter(|m| m["status"] == "linked");
+    assert_eq!(linked.clone().count(), 3);
+    for m in linked {
+        let id = m["function"].as_u64().unwrap();
+        let e = service["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["function"] == id && e["invocation"].is_string())
+            .unwrap();
+        assert_eq!(m["theorem"], format!("handles_{id}"));
+        assert_eq!(e["method_step"], m["theorem"]);
+        assert_eq!(m["reply"], true);
+        assert_eq!(m["pointer_bytes"], 4);
+        assert_eq!(m["run"], format!("hrun_{id}"));
+        assert_eq!(m["tree"], format!("WasmService{id}.serviceTree"));
+        assert_eq!(m["repetition"], format!("repeats_{id}"));
+        assert_eq!(e["repetition"], m["repetition"]);
+        if e["symbol"] == "Register.install" {
+            assert_eq!(m["cells"], serde_json::json!([[8], [24], [16]]));
+        } else {
+            assert_eq!(m["cells"], serde_json::json!([[4, 8], [4, 24], [4, 16]]));
+        }
+        assert_eq!(
+            e["parameter"],
+            if e["symbol"] == "Panel.apply" {
+                "record"
+            } else {
+                "word"
+            }
+        );
+    }
     assert!(service["bindings"]
         .as_array()
         .unwrap()

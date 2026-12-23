@@ -500,7 +500,7 @@ pub(super) fn emit(
         && sessions.is_empty()
         && services.is_empty()
         && strings.is_empty()
-        && handlers.is_empty()
+        && (wasm || handlers.is_empty())
     {
         return Ok(None);
     }
