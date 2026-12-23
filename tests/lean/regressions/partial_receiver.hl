@@ -1,0 +1,5 @@
+locus Partial {
+    params { label: String = "none"; id: Int = 0; }
+    fn change(n: Int) { self.id = n; }
+}
+group partial = { Partial };
