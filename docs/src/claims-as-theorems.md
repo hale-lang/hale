@@ -333,6 +333,17 @@ value, updates a local and checks an early return. In `Proofs.lean`,
 Each `projection_` theorem checks the return for every input. Each
 `execution_` theorem compares the two routines on that observation.
 
+The projected declaration table checks each callee's identity, arity
+and body even when a caller ignores its reply. Each `substitution_`
+theorem covers changes to a resolved dependency that preserve its
+result on every input. The `replaces_` theorem uses the execution
+comparison to justify replacing calls to that member by calls to
+the reference. Its `inCaller` field takes the caller's `substitution_`
+proof and returns the same result projection for the changed caller.
+See `tests/lean/verification/callee_binding.hl` for calls of different
+arities on both arms of a branch. This is a proof about a pure program
+in the model. The compiler still emits the original operations.
+
 An expression-level comparison can survive a gap in execution coverage.
 Look for both projections and the specific execution comparison before
 using it as a result guarantee for the two routines. Calls to the same

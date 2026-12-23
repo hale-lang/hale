@@ -13,12 +13,29 @@ fn checked_program_substitution_preserves_calls_guards_and_saved_values() {
     assert_eq!(proof.matches("theorem execution_").count(), 3);
     assert_eq!(proof.matches("theorem projection_").count(), 9);
     assert!(proof.contains("HaleIR.Projects.transfer"));
+    assert_eq!(proof.matches("theorem substitution_").count(), 9);
+    assert_eq!(proof.matches("theorem replaces_").count(), 3);
+    assert_eq!(proof.matches("theorem unique_declarations").count(), 2);
+    assert!(proof.contains("HaleIR.Substitutable.replaces"));
     if let Some(lake) = lake() {
         let (code, out, err) = run(
             &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
             &dir,
         );
         assert_eq!(code, 0, "{out} {err}");
+        let rejects = |changed: String, reason: &str| {
+            fs::write(dir.join("Changed.lean"), changed).unwrap();
+            let output = std::process::Command::new(&lake)
+                .args(["env", "lean", "../Changed.lean"])
+                .current_dir(&pkg)
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !output.status.success() && log.contains("error") && log.contains(reason),
+                "expected a failed {reason} check, got {log}"
+            );
+        };
         for (from, to) in [
             (
                 "[(.arg ⟨1, by decide⟩), (.arg ⟨0, by decide⟩)]",
@@ -32,18 +49,60 @@ fn checked_program_substitution_preserves_calls_guards_and_saved_values() {
         ] {
             let changed = proof.replacen(from, to, 1);
             assert_ne!(changed, proof, "{from}");
-            fs::write(dir.join("Changed.lean"), changed).unwrap();
-            let output = std::process::Command::new(&lake)
-                .args(["env", "lean", "../Changed.lean"])
-                .current_dir(&pkg)
-                .output()
-                .unwrap();
-            let log = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                !output.status.success() && log.contains("error") && log.contains("rfl"),
-                "{log}"
-            );
+            rejects(changed, "rfl");
         }
+        // apply_pair ignores its first reply. Changing the target, the
+        // embedded body, or both preserves the old return projection.
+        // The derivation of the selected binding must reject each.
+        let ignored = proof
+            .lines()
+            .find(|line| {
+                line.starts_with("def r")
+                    && line.matches("(.call ").count() == 2
+                    && !line.contains("(.branch")
+            })
+            .unwrap();
+        let mut sites = ignored
+            .split("(.call ")
+            .skip(1)
+            .map(|s| s.split_once(" (fun i").unwrap().0);
+        let first = sites.next().unwrap();
+        let second = sites.next().unwrap();
+        let (target, body) = first.split_once(' ').unwrap();
+        let (_, other) = second.split_once(' ').unwrap();
+        for forged in [
+            format!("999999 {body}"),
+            format!("{target} {other}"),
+            second.to_owned(),
+        ] {
+            let changed = proof.replacen(ignored, &ignored.replacen(first, &forged, 1), 1);
+            assert_ne!(changed, proof, "{forged}");
+            rejects(changed, "Resolved");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn binding_preserves_nested_calls_of_different_arities_and_both_arms() {
+    let dir = fixture("callee_binding.hl", "resolved-callees");
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(proof.matches("theorem substitution_").count(), 6);
+    assert_eq!(proof.matches("theorem replaces_").count(), 2);
+    assert!(proof.contains("HaleIR.Routine 0"));
+    assert!(proof.contains("HaleIR.Routine 2"));
+    assert!(proof.contains("(.branch "));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
     }
     fs::remove_dir_all(dir).unwrap();
 }

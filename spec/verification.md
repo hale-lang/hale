@@ -2189,6 +2189,25 @@ Parsing, typing, the mapping to resolved IDs and extraction of the
 sequenced program remain trusted. The checked substitution step makes
 no assertion about target effects, allocation or finite stack depth.
 
+`lean/Verification/Resolution.lean` checks bindings independently
+of the return projection. The `declarations` table is local
+to a claim. It maps each distinct function index to its arity and
+ordered program. `Program.Resolved` checks the binding at every call
+in that program, including nested calls, calls whose return is ignored,
+and both branches. A changed target can leave the projected value
+unchanged while invalidating that evidence.
+
+`substitution_<id>` proves that replacing calls to a resolved dependency
+preserves the caller's projection whenever the replacement returns the
+same word for all arguments. `Program.redirect` traverses saved locals,
+branches, callees and continuations. A matching call keeps its argument
+expressions and uses the supplied replacement as a whole. The proof
+uses `Program.run` on both programs. It does not infer equivalence from
+common postconditions. For each executed comparison, `replaces_<id>`
+checks the member and reference declarations and applies the
+substitution theorem to the actual execution equality. Its `inCaller`
+field specializes this guarantee to any certified caller in the table.
+
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
 model's `Word` and `Condition`. A word argument is a position below the
