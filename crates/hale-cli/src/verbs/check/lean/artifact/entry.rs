@@ -33,6 +33,7 @@ const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
 const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
+mod wasm_count;
 const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
@@ -485,8 +486,10 @@ pub(super) fn emit(
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
     if selected.is_empty()
+        && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
@@ -1017,6 +1020,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
