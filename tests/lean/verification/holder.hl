@@ -1,0 +1,22 @@
+type Fault = enum { Absent };
+locus Holder {
+    params { number: Int = 4; }
+    fn take(q: Int) -> Int fallible(Fault) {
+        if q == 0 { fail Fault::Absent; }
+        self.number = self.number + q;
+        return self.number;
+    }
+    fn read(q: Int) -> Int { return self.take(q) or 2; }
+}
+group safe = { Holder::read };
+group bare = { Holder::take };
+claims {
+    fallback: require ensures(all safe, result == choose(q == 0, 2, old(number) + q));
+    state: require ensures(all safe, number == old(number) + q);
+}
+fn main() {
+    let h = Holder { };
+    let z = h.read(0);
+    let x = h.read(3);
+    std::test::assert(z == 2 && x == 7 && h.number == 7, "substitute");
+}

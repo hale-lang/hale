@@ -30,6 +30,7 @@ pub(super) fn contract<'a>(
         Reference::Count(..) | Reference::Element(..) => {
             Err(Invalid("list observations require receiver state".into()))
         }
+        Reference::Reply(_) => Err(Invalid("requires a method returning a record".into())),
         Reference::Result => {
             fuel = fuel.checked_sub(term.nodes()).ok_or_else(|| {
                 let mut b = limit("substitution_nodes", NODES, NODES - fuel + term.nodes());
@@ -79,6 +80,27 @@ fn checked<'a>(
         ));
     }
     let mut search = Search::new(true);
+    let mut window_limit = None;
+    if let Goal::Compare(Compare::Eq, x, y) = &goal {
+        use super::bits::{self, Outcome};
+        if bits::agrees(x, y) {
+            return Ok(Evidence::Universal { inputs, goal });
+        }
+        match bits::search(x, y) {
+            Outcome::Certified(_) => return Ok(Evidence::Universal { inputs, goal }),
+            Outcome::Witness(i, value) => {
+                let mut xs = vec![0; inputs];
+                xs[i] = value;
+                if !goal.eval(&|i| xs[*i]) {
+                    return Err(Violated(format!(
+                        "`{name}` on {xs:?} falsifies the contract"
+                    )));
+                }
+            }
+            Outcome::Exhausted(limit) => window_limit = Some(limit),
+            Outcome::Unknown => {}
+        }
+    }
     if proves(&goal, true, &mut vec![], inputs, &mut search) {
         return Ok(Evidence::Universal { inputs, goal });
     }
@@ -86,6 +108,9 @@ fn checked<'a>(
         return Err(Violated(format!(
             "`{name}` on {xs:?} falsifies the contract"
         )));
+    }
+    if let Some(limit) = window_limit {
+        search.record_limit(limit);
     }
     if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
         return Ok(Evidence::Position(Box::new(proof)));
@@ -302,9 +327,28 @@ fn simple(
 
 fn split(t: &Term) -> Option<Goal> {
     match t {
-        Term::If(p, ..) => Some(*p.clone()),
+        Term::If(p, x, y) => {
+            // A comparison and its result can read different words
+            // selected by the same earlier decision. Split that test
+            // first so that the premise and value use the same path.
+            if let Goal::Compare(_, a, b) = p.as_ref() {
+                for t in [a, b] {
+                    let Term::If(test, ..) = t else { continue };
+                    if [x.as_ref(), y.as_ref()]
+                        .iter()
+                        .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
+                    {
+                        return Some(*test.clone());
+                    }
+                }
+            }
+            Some(*p.clone())
+        }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
-        Term::Neg(x) => split(x),
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
+            split(x).or_else(|| split(y))
+        }
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => split(x).or_else(|| split(y)),
         _ => None,
     }
@@ -314,6 +358,15 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
     let sub = |x| Box::new(select(x, guard, yes));
     match t {
         Term::If(p, x, y) if p.as_ref() == guard => select(if yes { x } else { y }, guard, yes),
+        Term::If(p, x, y) => {
+            let p = match p.as_ref() {
+                Goal::Compare(op, a, b) => {
+                    Goal::Compare(*op, select(a, guard, yes), select(b, guard, yes)).into()
+                }
+                _ => p.clone(),
+            };
+            Term::If(p, sub(x), sub(y))
+        }
         Term::Repeat(n, x, start) if matches!(guard,Goal::Compare(Compare::Gt,a,Term::Lit(0)) if a==n.as_ref()) => {
             if yes {
                 Term::Add(start.clone(), Term::Mul(n.clone(), x.clone()).into())
@@ -323,6 +376,12 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
         }
         Term::Repeat(n, x, start) => Term::Repeat(sub(n), sub(x), sub(start)),
         Term::Neg(x) => Term::Neg(sub(x)),
+        Term::BitNot(x) => Term::BitNot(sub(x)),
+        Term::Shl(x, k) => Term::Shl(sub(x), *k),
+        Term::Shr(x, k) => Term::Shr(sub(x), *k),
+        Term::BitAnd(x, y) => Term::BitAnd(sub(x), sub(y)),
+        Term::BitOr(x, y) => Term::BitOr(sub(x), sub(y)),
+        Term::BitXor(x, y) => Term::BitXor(sub(x), sub(y)),
         Term::Add(x, y) => Term::Add(sub(x), sub(y)),
         Term::Sub(x, y) => Term::Sub(sub(x), sub(y)),
         Term::Mul(x, y) => Term::Mul(sub(x), sub(y)),

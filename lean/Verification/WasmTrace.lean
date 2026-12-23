@@ -1,4 +1,4 @@
-/- Symbolic execution of Wasm32 receiver methods. Entry locals are
+/- Symbolic execution of Wasm32 receiver methods and word entries. Entry locals are
    numbered from zero in the shared environment. An event number names
    one load or call result on a path. Only a validated, ordinary
    single-memory module with defined accesses is in scope. -/
@@ -7,7 +7,8 @@ open HaleTrace
 
 private structure Call where
   args : List Nat
-  result : Bool  -- the admitted results are void or i32
+  result : Bool
+  wide : Bool := false
 
 private abbrev Calls := List (Nat × Call)
 
@@ -19,7 +20,7 @@ private def calls (m : Module) (names : List (List Nat × List Nat × Bool)) :
       let ty := [0x60,args.length] ++ args ++ (if result then [1,127] else [0])
       let _ ← entryBody m f ty
       guard (!(targets.any fun t => t.1 == f))
-      targets := (f,⟨args,result⟩) :: targets
+      targets := (f,⟨args,result,false⟩) :: targets
   return targets
 
 private def symbol (s : String) := s.toList.map Char.toNat
@@ -43,8 +44,17 @@ private def Value.term : Value → Option Term
   | .word t | .ptr t => some t
   | .flag .. => none
 
+private inductive Result where
+  | unit
+  | ptr
+  | word
+  deriving DecidableEq
+
 private structure Machine where
   pc : Nat
+  result : Result := .unit
+  structural : Bool := false
+  receiver : Bool := false
   locals : List Value
   stack : List Value := []
   labels : List Nat := []
@@ -69,18 +79,31 @@ private def start (b : Bytes) (body : Span) (args : List Nat) : Option Machine :
 
 -- Read immediates the same way during execution and when finding
 -- branch destinations. In particular, an 0x0b inside a LEB is data.
+private def jumpTable (b : Bytes) (p : Nat) : Option (List Nat × Nat × Nat) := do
+  let (n,q) ← read b p
+  guard (n ≤ 64)
+  let mut at_ := q
+  let mut arms := []
+  for _ in [0:n] do
+    let (d,next) ← read b at_
+    arms := d :: arms
+    at_ := next
+  let (last,next) ← read b at_
+  return (arms.reverse,last,next)
+
 private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
+  if op == 0x0e then return (0,(← jumpTable b p).2.2)
   if [0x02,0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x24].contains op then return ← read b p
   if op == 0x42 || op == 0x41 then
     let bits := if op == 0x42 then 64 else 32
     let (v,q) ← leb b p (if bits == 32 then 5 else 10)
     let sign := if byte b (q-1) < 64 then 0 else (2^(7*(q-p))) % (2^bits)
     return ((v+2^bits-sign) % (2^bits),q)
-  if [0x28,0x29,0x37,0x2d,0x3a].contains op then
+  if [0x28,0x29,0x36,0x37,0x2d,0x3a].contains op then
     let (align,q) ← read b p
-    guard (align ≤ (if op == 0x28 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
+    guard (align ≤ (if op == 0x28 || op == 0x36 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
     return ← read b q
-  guard ([0x00,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x86].contains op)
+  guard ([0x00,0x0f,0x47,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e,0x86].contains op)
   return (0,p)
 
 private def blockEnd (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
@@ -109,7 +132,8 @@ private inductive Next where
   | go (s : Machine)
   | emit (ev : Event) (s : Machine)
   | fork (c : Test) (yes no : Machine)
-  | ret
+  | table (index : Term) (arms : List Machine) (fallback : Machine)
+  | ret (value : Term)
   | halt
 
 private def asTest (s : Machine) : Value → Option (Test × Bool)
@@ -133,18 +157,65 @@ private def address (base : Term) (k : Nat) (sub : Bool) : Option Term := do
   | .image p => return .image ((p+d) % (2^32))
   | _ => none
 
+private def jump (s : Machine) (d : Nat) : Option Machine := do
+  let dst ← s.labels[d]?
+  return {s with pc := dst, labels := s.labels.drop (d+1), stack := []}
+
+-- i32.add produces a zero-extended word, including the -1 used by
+-- constructor dispatch. The sum of two zero-extended operands fits i64.
+private def add32 (x y : Term) : Term :=
+  let z := Term.add x y
+  .pick 8 .lt z (.lit (2^32)) z (.sub z (.lit (2^32)))
+
+private def typed (m : Module) (f : Nat) : Option Call := do
+  guard (f ≥ m.imported && f - m.imported < m.bodies.length)
+  let n ← nthIndex m.bytes m.indexStart (f-m.imported)
+  guard (n < m.typeCount)
+  let p ← typeAt m.bytes m.types n
+  guard (byte m.bytes p == 0x60)
+  let inputs ← sized m.bytes (p+1)
+  guard (inputs.hi - inputs.lo ≤ 32)
+  let args := (List.range (inputs.hi-inputs.lo)).map fun k => byte m.bytes (inputs.lo+k)
+  guard (args.all fun t => t == 127 || t == 126)
+  let results ← sized m.bytes inputs.hi
+  if results.hi == results.lo then return ⟨args,false,false⟩
+  guard (results.hi == results.lo+1)
+  let ty := byte m.bytes results.lo
+  guard (ty == 127 || ty == 126)
+  return ⟨args,true,ty == 126⟩
+
 private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Option Next := do
   guard (s.pc < stop)
   let op := byte b s.pc
+  -- A scratch entry must report every effect. Reject mutable globals,
+  -- private frame traffic and memory accesses in this profile.
+  -- An answer replay must include every store. No global can provide
+  -- a supposedly private frame base in either receiver profile.
+  if s.structural || s.receiver || s.result == .ptr then guard (op != 0x23 && op != 0x24)
+  if !s.structural && !s.receiver && s.result == .word then
+    guard (![0x23,0x24,0x28,0x29,0x2d,0x37,0x3a].contains op)
   let (a,q) ← immediate b op (s.pc+1)
   let t := {s with pc := q}
   if op == 0x00 then return .halt
+  if s.structural && op == 0x0e then
+    let [.ptr index] := s.stack | none
+    let (arms,last,_) ← jumpTable b (s.pc+1)
+    return .table index (← arms.mapM (jump s)) (← jump s last)
+  if s.structural && op == 0x0f then
+    match s.result, s.stack with
+    | .word, [.word v] | .ptr, [.ptr v] => return .ret v
+    | .unit, [] => return .ret (.lit 0)
+    | _, _ => none
   if op == 0x01 then return .go t
   if op == 0x0b then
-    guard s.stack.isEmpty
     if s.labels.isEmpty then
       guard (q == stop && s.sp == 0)
-      return .ret
+      match s.result, s.stack with
+      | .word, [.word v] | .ptr, [.ptr v] => return .ret v
+      -- No word is observed at a void return.
+      | .unit, [] => return .ret (.lit 0)
+      | _, _ => none
+    guard s.stack.isEmpty
     guard (s.labels.head? == some q)
     return .go {t with labels := s.labels.tail}
   if op == 2 then
@@ -162,11 +233,12 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
     let cont := {t with stack := []}
     return if inv then .fork c cont taken else .fork c taken cont
   if op == 0x10 then
-    let k ← targets.lookup a
+    let k ← if s.structural then typed (← openModule b) a else targets.lookup a
     let args := (s.stack.take k.args.length).reverse
     guard (args.map Value.ty == k.args)
     let xs := s.stack.drop k.args.length
-    let stack := if k.result then .ptr (.result s.site) :: xs else xs
+    let result := if k.wide then Value.word (.result s.site) else .ptr (.result s.site)
+    let stack := if k.result then result :: xs else xs
     let ts ← args.mapM Value.term
     let exposed := ts.any fun v => match v with | .frame _ => true | _ => false
     let passed := if exposed then s.frame else []
@@ -187,6 +259,12 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x45 then
     let (c,inv) ← asTest s y
     return .go {t with stack := .flag c (!inv) :: ys}
+  if s.structural && (op == 0x6a || op == 0x47 || op == 0x36) then
+    let .ptr v := y | none
+    let .ptr x :: tail := ys | none
+    if op == 0x36 then return .emit (.store (x.offset a) 4 v) {t with site := s.site+1, stack := tail}
+    if op == 0x47 then return .go {t with stack := .flag ⟨4,x,v,.eq⟩ true :: tail}
+    return .go {t with stack := .ptr (add32 x v) :: tail}
   if op == 0x6a || op == 0x6b then
     let .ptr (.lit k) := y | none
     let .ptr base :: tail := ys | none
@@ -229,8 +307,10 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   let z ← match op with
     | 0x7c => some (Value.word (.add u v))
     | 0x7d => some (.word (.sub u v))
+    | 0x7e => some (.word (.mul u v))
     | 0x86 => do
       let .lit n := v | none
+      if s.result == .word then return .go {t with stack := .word (.mul u (.lit (2^(n%64)))) :: rest}
       guard (n%64 == 1)
       pure (Value.word (.add u u))
     | _ => comparison op u v
@@ -241,10 +321,22 @@ private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine 
   | fuel+1, s =>
     match step b stop targets s with
     | none => .stuck s.pc
-    | some .ret => .ret
+    | some (.ret v) => .ret v
     | some .halt => .halt
     | some (.go t) => follow b stop targets fuel t
     | some (.emit ev t) => .step ev (follow b stop targets fuel t)
+    | some (.table v arms fallback) =>
+      arms.zipIdx.foldr (fun (s,i) other =>
+        .branch ⟨4,v,.lit i,.eq⟩ (follow b stop targets fuel s) other)
+        (follow b stop targets fuel fallback)
     | some (.fork c y n) => .branch c (follow b stop targets fuel y) (follow b stop targets fuel n)
+
+def structuralBody (b : Bytes) (f : Nat) : Option Tree := do
+  let m ← openModule b
+  let call ← typed m f
+  let body ← m.bodies[f-m.imported]?
+  let initial ← start b body call.args
+  let result := if call.wide then Result.word else if call.result then .ptr else .unit
+  return follow b body.hi [] 512 {initial with result, structural := true}
 
 end HaleWasm.Trace

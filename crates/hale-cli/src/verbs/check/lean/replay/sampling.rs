@@ -35,12 +35,19 @@ fn additive(t: &Term, slot: usize) -> Option<bool> {
 }
 
 pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal: u32) -> Vec<Law> {
-    let [Evidence::Refinement {
+    // A checked execution projection precedes the refinement when present.
+    // Use the equation, including its actual position in the conjunction.
+    let (row, refinement) = match evidence {
+        [row] => (row, format!("c_{ordinal}")),
+        [Evidence::Projection(_), row] => (row, format!("c_{ordinal}.2")),
+        _ => return vec![],
+    };
+    let Evidence::Refinement {
         group,
         inputs,
         reference,
         entries,
-    }] = evidence
+    } = row
     else {
         return vec![];
     };
@@ -58,7 +65,7 @@ pub(in crate::verbs::check::lean) fn discover(evidence: &[Evidence<'_>], ordinal
             .join(", ");
         let proof = format!("
 theorem {name} : @HaleIR.Sampling.Image {inputs} model {} ⟨{}, {reference_code}⟩ [{members}] ⟨{slot}, by decide⟩ :=
-  HaleIR.Sampling.checked c_{ordinal} (by
+  HaleIR.Sampling.checked {refinement} (by
     intro ρ a
     simp [HaleIR.Sampling.sample, HaleIR.eval, HaleIR.Sampling.put] <;> grind)
 ", group.index(), reference.0.index());

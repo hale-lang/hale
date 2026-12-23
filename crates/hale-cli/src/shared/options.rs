@@ -727,12 +727,16 @@ pub(crate) fn identity_options(
             || !facts.ledgers.is_empty()
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
+            || (!facts.subjects.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
         {
             if let Ok(laws) = snap.demand_law_selection() {
                 let table = hale_types::claim_lowering::lower_claims_over(&snap.bundle(), model, laws);
                 o.proof_roots = hale_types::proof::entry_roots(model, &table);
                 if !facts.senders.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
                     super::wasm_sender::retain(&mut o.proof_roots, model, &table);
+                }
+                if !facts.subjects.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()) {
+                    super::wasm_service::retain(&mut o.proof_roots, model, &table);
                 }
             }
         }

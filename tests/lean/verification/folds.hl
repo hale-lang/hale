@@ -1,0 +1,48 @@
+// Counted loops against closed forms. Each loop body runs in a scratch
+// subregion, which the linked function opens and releases around it.
+fn fivefold(v: Int) -> Int {
+    let mut total = 0;
+    for i in 0..5 { total += v; }
+    return total;
+}
+fn five(v: Int) -> Int { return v * 5; }
+
+fn spread(a: Int, b: Int) -> Int {
+    let mut total = a;
+    for i in 0..2 { total += b; }
+    return total;
+}
+fn lean_to(a: Int, b: Int) -> Int { return a + b + b; }
+
+fn gap(a: Int, b: Int) -> Int {
+    let mut total = 0;
+    for i in 0..3 { total += a - b; }
+    return total;
+}
+fn thrice_apart(a: Int, b: Int) -> Int { return (a - b) * 3; }
+
+fn floor_sum(x: Int, low: Int) -> Int {
+    let mut base = x;
+    if x < low { base = low; }
+    let mut total = 0;
+    for i in 0..2 { total += base; }
+    return total;
+}
+fn doubled_floor(x: Int, low: Int) -> Int {
+    if x < low { return low + low; }
+    return x + x;
+}
+
+group fives = { fivefold };
+group spreads = { spread };
+group gaps = { gap };
+group floors = { floor_sum };
+main locus Sums {
+    claims {
+        five_times: require refines(all fives, five);
+        leaning: require refines(all spreads, lean_to);
+        apart: require refines(all gaps, thrice_apart);
+        floored: require refines(all floors, doubled_floor);
+    }
+}
+fn main() { Sums { }; }

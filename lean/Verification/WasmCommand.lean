@@ -95,7 +95,7 @@ private def decodeArg (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
     guard (a ≤ align)
     read b q
   else if [2,12,13,16,32,33,34,35,36].contains op then read b p
-  else if [11,26,69,80,81,82,106,107,132].contains op then return (0,p)
+  else if [11,26,69,80,81,82,106,107,124,125,132].contains op then return (0,p)
   else none
 
 private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
@@ -156,6 +156,8 @@ private def nextFrame (d : Driver) (s : Frame) (op a : Nat) : Option Frame := do
     | 82 => some (if u == v then 0 else 1)
     | 106 => some ((u+v) % 2^32)
     | 107 => some ((u+2^32-v) % 2^32)
+    | 124 => some ((u+v) % 2^64)
+    | 125 => some ((u+2^64-v) % 2^64)
     | 132 => some (u ||| v)
     | _ => none
   return {s with stack := z::tail}
@@ -192,9 +194,9 @@ private def staticLimit (b : Bytes) : Option Nat := do
   guard (cursor == data.hi)
   return bound
 
-def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+private def prepared (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
     (literal : Option HaleText.Text) :
-    Option HaleCommand.Result := do
+    Option (Driver × Nat × Nat × Frame) := do
   let m ← openModule b
   let i ← findSection b 2 8 64
   let sig := [96,2,127,127,1,127]
@@ -203,25 +205,9 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   guard (m.imported == 1 && matchesAt b i.lo ([1,3,101,110,118] ++ host))
   let (ty,ip) ← read b (i.lo+5+host.length)
   guard (ip == i.hi && matchesAt b (← typeAt b m.types ty) hostSig)
-  let e ← findSection b 7 8 64
-  let (count,start) ← read b e.lo
-  -- The host invokes main on a fresh instance. An exported _hale_start
-  -- is inert until called, unlike a start section.
-  guard (findSection b 8 8 64).isNone
-  let entry ← findExport b [109,97,105,110] start count
-  let wrapper ← entryBody m entry sig
-  let p ← expect b wrapper.lo [0,16]
-  let (ctor,q) ← read b p
-  let init ← initEntry m ctor
+  let (boot,body) ← forwarded m
   let size ← memorySize b
-  let boot ← initCode m size init.lo init.hi [] 256
-  let q ← expect b q [32,0,32,1,16]
-  let (main,r) ← read b q
-  guard (byte b r == 11 && r+1 == wrapper.hi)
-  let body ← entryBody m main sig
-  let p ← expect b body.lo [1]
-  let (n,p) ← read b p
-  guard (n ≤ 64 && byte b p == 127)
+  let (n,p) ← commandLocals b body false
   let g ← findSection b 6 8 64
   let (_,p0) ← read b g.lo
   let p1 ← expect b p0 [127,1,65]
@@ -232,6 +218,11 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let calls ← resolveCalls m literal.isSome names
   let d := Driver.mk m top limit layout calls boot.writes
   let world : World := {literal}
-  runCommand d (p+1) body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
+  return (d,p,body.hi,⟨world,top,List.replicate (n+2) 0,[],0,0⟩)
+
+def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+    (literal : Option HaleText.Text) : Option HaleCommand.Result := do
+  let (d,p,stop,initial) ← prepared b layout names literal
+  runCommand d p stop initial 2048
 
 end HaleWasm

@@ -1,0 +1,31 @@
+fn delta(left: Int, right: Int) -> Int { return left - right; }
+fn combine(a: Int, b: Int) -> Int {
+    let gap = delta(b, a);
+    let mut total = gap;
+    total += gap;
+    return total;
+}
+fn expected(x: Int, y: Int) -> Int { return (y - x) * 2; }
+fn apply_pair(x: Int, y: Int) -> Int {
+    let ignored = delta(x, y);
+    return combine(x, y);
+}
+fn clipped(x: Int, y: Int) -> Int {
+    let offset = delta(y, x);
+    if offset < 0 { return 0; }
+    return combine(x, y);
+}
+fn limit(x: Int, y: Int) -> Int {
+    if y - x < 0 { return 0; }
+    return expected(x, y);
+}
+group pairs = { combine, apply_pair };
+group bounded = { clipped };
+claims {
+    scaled: require refines(all pairs, expected);
+    clipped_reply: require refines(all bounded, limit);
+}
+fn main() {
+    std::test::assert(apply_pair(5, 3) == -4, "argument order");
+    std::test::assert(clipped(2, 7) == 10 && clipped(7, 2) == 0, "guard");
+}

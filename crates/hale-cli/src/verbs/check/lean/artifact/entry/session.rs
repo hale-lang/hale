@@ -9,6 +9,9 @@ use super::*;
 use hale_types::proof::{evaluate, Evidence};
 
 const SPEC: &str = include_str!("../../../../../../../../lean/Verification/Session.lean");
+const EVENTS: &str = include_str!("../../../../../../../../lean/Verification/Events.lean");
+const NATIVE_EVENTS: &str =
+    include_str!("../../../../../../../../lean/Verification/NativeEvents.lean");
 const TRACE: &str = include_str!("../../../../../../../../lean/Verification/Trace.lean");
 
 pub(super) struct Law {
@@ -105,9 +108,19 @@ pub(super) fn select(
     Ok(laws)
 }
 
-/// The session model and the instruction readers, once in a package.
-/// The record proofs read methods with the same readers.
+/// The event tree and the two native instruction readers, once in a
+/// package. Every proof that follows linked code reads it with these.
+pub(super) fn events(text: &mut String) {
+    if !text.contains(EVENTS) {
+        text.push_str(EVENTS);
+        text.push_str(NATIVE_EVENTS);
+    }
+}
+
+/// The session model and its check on a wrapper's tree, once in a
+/// package. The record proofs name a method's tree through it.
 pub(super) fn readers(text: &mut String) {
+    events(text);
     if !text.contains(TRACE) {
         text.push_str(SPEC);
         text.push_str(TRACE);

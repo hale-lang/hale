@@ -93,7 +93,7 @@ private def payloadOK (rt : HaleTrace.Runtime) (h : Expect) (args : List Term)
   | _ => false
 
 private def verifies (rt : HaleTrace.Runtime) (h : Expect) (drain : Int) : Tree → Nat → Stage → Bool
-  | .ret, _, stage => stage == .drained
+  | .ret _, _, stage => stage == .drained
   | .halt, _, _ | .stuck _, _, _ => false
   | .branch c y n, i, st =>
     match st with
