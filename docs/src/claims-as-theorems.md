@@ -408,6 +408,29 @@ framed Hale output for every possible padding length and checks the
 big-endian Adler-32 bytes. These tests cannot prove conformance to the
 standard.
 
+### Checking ordered prefixes
+
+`tests/lean/verification/repeat_runs.hl` checks two ordinary readers.
+One consumes the requested code widths from a dynamic header. The other
+consumes the copy instructions for a back-reference. Both reject a
+short prefix or a different field value and return the **entire**
+remaining sequence on success.
+
+```sh
+hale verify tests/lean/verification/repeat_runs.hl --lean repeats --check-lean repeats
+hale ingest-lean --fold-imports --package repeats -o repeats-audit
+```
+
+For every original suffix, the first builder must prepend exactly the
+eight-bit count of widths in its instruction. The second must prepend
+the low nine bits of the requested length as copies of the given
+distance. These claims check the builders for arbitrary command words.
+The wire decoder still has to obtain a legal command and enforce the
+history limit. In `tests/lean/verification/shelf_restock.hl` the same
+proof checks pairs and triples of packages with two attributes and
+an arbitrary original shelf. It also verifies separate order bits for
+single packages and cartons. The intervening bit can have either value.
+
 ### A buffered zlib frame
 
 ```sh

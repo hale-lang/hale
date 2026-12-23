@@ -6,7 +6,7 @@ use hale_syntax::ast::*;
 use std::collections::BTreeMap;
 
 type Result<T> = std::result::Result<T, &'static str>;
-type Scope = BTreeMap<String, (usize, Sort)>;
+type Scope = BTreeMap<String, (Value, Sort)>;
 
 fn named<'a>(sites: &'a Sites<'_>, t: &'a TypeExpr) -> Option<&'a str> {
     let TypeExpr::Named {
@@ -207,7 +207,7 @@ impl Reader<'_, '_> {
         let mut scope = Scope::new();
         for (i, p) in f.params.iter().enumerate() {
             if scope
-                .insert(p.name.name.clone(), (i, fun.inputs[i]))
+                .insert(p.name.name.clone(), (Value::Slot(i), fun.inputs[i]))
                 .is_some()
             {
                 return Err("duplicate argument");
@@ -261,12 +261,26 @@ impl Reader<'_, '_> {
                     return Err("expected a field binding");
                 };
                 if locals
-                    .insert(b.name.clone(), (fun.inputs.len() + i, fields[i]))
+                    .insert(
+                        b.name.clone(),
+                        (Value::Slot(fun.inputs.len() + i), fields[i]),
+                    )
                     .is_some()
                 {
                     return Err("shadowed pattern slot");
                 }
             }
+            // The original scrutinee remains a value in this branch.
+            // Rebuild it from this arm's exact fields, unless a binder
+            // shadows it. A reconstructed value is never a strict child.
+            locals
+                .entry(f.params[0].name.name.clone())
+                .or_insert_with(|| {
+                    let fields = (0..fields.len())
+                        .map(|i| Value::Slot(fun.inputs.len() + i))
+                        .collect();
+                    (Value::Construct(data, index, fields), Sort::Data(data))
+                });
             cases[index] = Some(self.expr(body, fun.result, &locals, 96)?);
         }
         Ok(Equations::Cases(
@@ -331,7 +345,7 @@ impl Reader<'_, '_> {
             Expr::Ident(x) => scope
                 .get(&x.name)
                 .filter(|(_, t)| *t == ty)
-                .map(|(i, _)| Value::Slot(*i))
+                .map(|(v, _)| v.clone())
                 .ok_or("unbound or mistyped slot"),
             Expr::Unary {
                 op: UnaryOp::BitNot,

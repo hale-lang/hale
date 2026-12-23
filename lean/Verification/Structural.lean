@@ -119,4 +119,58 @@ theorem checked {x y : A} {a : BitVec 64} (one : a = 1#64) (proof : Certified x 
 
 end Certified
 
+/-- A producer preserves a reader's state for any residual count that
+fits. The explicit upper bound is on the natural size of the prefix.
+Composition passes the previous residual to each successive step. -/
+structure Advances {B : Type} (read : A → BitVec 64 → B)
+    (before after : A) (count : BitVec 64) (limit : Nat) : Prop where
+  size : count.toNat ≤ limit
+  run (k : BitVec 64) : k.toNat + limit < 2^64 →
+    read after (k + count) = read before k
+
+namespace Advances
+
+variable {B : Type} {read : A → BitVec 64 → B}
+  {x y z : A} {n m : BitVec 64} {b c : Nat}
+
+theorem stop (read : A → BitVec 64 → B) (x : A) :
+    Advances read x x 0#64 0 where
+  size := by decide
+  run k _ := by rw [BitVec.add_zero]
+
+theorem single (read : A → BitVec 64 → B) (x y : A)
+    (step : ∀ k : BitVec 64, k + 1#64 ≠ 0#64 → read y (k + 1#64) = read x k) :
+    Advances read x y 1#64 1 where
+  size := by decide
+  run k room := by
+    apply step
+    intro bad
+    have eq := congrArg BitVec.toNat bad
+    rw [BitVec.toNat_add] at eq
+    change (k.toNat + 1) % 2^64 = 0 at eq
+    rw [Nat.mod_eq_of_lt room] at eq
+    omega
+
+theorem chain (left : Advances read x y n b) (right : Advances read y z m c) :
+    Advances read x z (n + m) (b + c) where
+  size := by
+    rw [BitVec.toNat_add]
+    exact Nat.le_trans (Nat.mod_le _ _) (Nat.add_le_add left.size right.size)
+  run k room := by
+    have le : (k + n).toNat ≤ k.toNat + b := by
+      rw [BitVec.toNat_add]
+      exact Nat.le_trans (Nat.mod_le _ _) (Nat.add_le_add_left left.size _)
+    rw [← BitVec.add_assoc, right.run (k + n) (by omega), left.run k (by omega)]
+
+theorem widen (h : Advances read x y n b) (limit : Nat) (le : b ≤ limit) :
+    Advances read x y n limit where
+  size := Nat.le_trans h.size le
+  run k room := h.run k (by omega)
+
+theorem complete (h : Advances read x y n b) (small : b < 2^64) :
+    read y n = read x 0#64 := by
+  simpa only [BitVec.zero_add] using h.run 0#64 (by simpa using small)
+
+end Advances
+
 end HaleIR.Structural
