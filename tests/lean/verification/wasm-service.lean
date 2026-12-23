@@ -235,3 +235,14 @@ example : ∃ (e : Env) (m n : Mem), e.reg 1 = -4 ∧
     Scalar.Ready WasmService5.locations (runtime artifactBytes) e m n
       (WasmService5.serviceTree.run 128 e 0 (fun _ => 8)).1 :=
   Scalar.sample (by decide +kernel)
+
+-- Derive the arguments of the last interval from the same forwarded
+-- command. The actual earlier receipts and successful assertions
+-- have to cross the prefix in order, even when a result was dropped.
+open HaleWasm.Trace in
+example : (service_1_intervals.bind fun xs => do
+    let i ← xs.getLast?
+    let (z,x) ← Dispatch.enter artifactBytes wasmServiceCalls [i]
+    return (x.toNat,z.prior.reverse.map (fun p => (p.request,p.receipt)),z.passes.reverse)) =
+    some (27,[(18,0),(18,18),(2^64-9,18),(18,0)],[2,2,4,4]) := by
+  decide +kernel

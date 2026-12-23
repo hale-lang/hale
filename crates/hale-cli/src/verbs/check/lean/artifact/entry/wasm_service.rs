@@ -163,9 +163,18 @@ pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<se
         "../../../../../../../../lean/Verification/WasmHistory.lean"
     ));
     if services.iter().any(|s| !s.scalar) {
+        let names = command::wasm_heap(text);
         text.push_str(include_str!(
             "../../../../../../../../lean/Verification/WasmDispatch.lean"
         ));
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmReach.lean"
+        ));
+        writeln!(
+            text,
+            "\ndef wasmServiceCalls : List (List Nat × HaleCommand.Service) := {names}"
+        )
+        .unwrap();
     }
     if services.iter().any(|s| s.scalar) {
         text.push_str(include_str!(
@@ -354,16 +363,23 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
 open HaleWasm.Trace in
 def service_{id}_intervals := Dispatch.linked artifactBytes {args}
 
+open HaleWasm.Trace in
+def service_{id}_entry := service_{id}_intervals.bind (Dispatch.enter artifactBytes wasmServiceCalls)
+
 open WasmService{id} HaleWasm.Trace in
 theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_intervals = some xs) :
-    xs ≠ [] ∧ Dispatch.Refines locations (runtime artifactBytes) serviceTree view observe xs :=
-  Dispatch.certify (name := {args}) answered depends reads xs found
+    xs ≠ [] ∧ Dispatch.Refines locations (runtime artifactBytes) serviceTree view observe xs ∧
+    Dispatch.FromEntry locations artifactBytes wasmServiceCalls serviceTree view observe xs := by
+  obtain ⟨ne,h⟩ := Dispatch.certify (name := {args}) answered depends reads xs found
+  exact ⟨ne,h,Dispatch.connect _ h⟩
 "
             )
             .unwrap();
             meta["dispatch"] = json!(format!("service_{id}_dispatch"));
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),
+                "entry":format!("service_{id}_entry"),
+                "prefix":"entry selects the first pair. Requires successful replay from fresh main(0,0) with sufficient growth, aligned monotone allocation, opaque fresh handles, a quiescent installed queue, silent setup and normal teardown registration. Earlier calls to this method require initialized reads, correctly reported arena membership, fresh allocations, balanced releases and restored caller. Test state begins clear. Successful assertion calls record their actual pass notifications in order. Known memory and the active caller arena must agree at the join. Runtime-private TLS and metadata are disjoint from application memory and the recorded static startup slots for the root, queue and stack pointer. Intervening setter operands are checked against the entry owner",
                 "requires":"a nonempty decoded interval list, control reaches the interval, both calls return on the same live receiver, the supplied caller arena remains live and setters affect only TLS, intervening stores are disjoint from observed state and held receipts",
                 "observes":"ordered calls, projected post-states, actual receipts and private steps. The same request word enables retry history. Transport selects loss or delivery. No source call site or enclosing command coverage"
             });

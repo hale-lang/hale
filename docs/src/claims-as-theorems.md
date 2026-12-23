@@ -786,6 +786,15 @@ install key 7 and store the requested level clamped below at zero.
 The receipt can be wrong even when both attempts leave identical
 storage. Changing the reply leaves the state and effect laws available.
 
+For a linked Wasm record handler, look up `dispatch_scope.entry` on
+its artifact entry. That computation follows the exported command
+through startup to the first decoded pair of calls. In `settings.hl`
+the request at this boundary is 18. If a branch skips the pair, the
+computation yields `none` and the individual method proofs remain
+available. The prefix assumes a quiescent queue, successful allocations
+and the stated runtime contracts. It does not prove that a reply was
+lost or that the whole command completed.
+
 In `tests/lean/verification/station.hl` the method on a child increments
 a tag on every call. It has no retry marker. The same checks apply
 with parent fields on both sides of the child, request fields in a

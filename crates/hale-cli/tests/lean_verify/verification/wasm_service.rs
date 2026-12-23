@@ -76,7 +76,7 @@ fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool
 
 // Reduce the linked reader in the kernel. The conditional dispatch
 // theorem is useful only with a nonempty list of interpreted calls.
-fn dispatches(dir: &Path, expected: &[bool]) -> Vec<usize> {
+fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize>; 3] {
     let pkg = manifest(dir);
     let entry = pkg["artifact"]["entries"]
         .as_array()
@@ -90,6 +90,11 @@ fn dispatches(dir: &Path, expected: &[bool]) -> Vec<usize> {
         entry["dispatch_scope"]["intervals"],
         format!("service_{id}_intervals")
     );
+    assert_eq!(
+        entry["dispatch_scope"]["entry"],
+        format!("service_{id}_entry")
+    );
+    let request = request.map_or_else(|| "none".to_owned(), |word| format!("some {word}"));
     let check = format!(
         "import Artifact
 open HaleWasm.Trace
@@ -97,7 +102,16 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:?} := by
   decide +kernel
-#eval (service_{id}_intervals.getD []).map Interval.last
+example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
+  decide +kernel
+
+#eval [(service_{id}_intervals.getD []).map Interval.last,
+       (service_{id}_entry.map (fun row => row.1.branches)).getD [],
+       ((service_{id}_intervals.getD []).head?.bind fun i => do
+         let body ← serviceSpan artifactBytes i.target
+         let (n,p) ← HaleWasm.read artifactBytes body.lo
+         let pc ← HaleWasm.localsEnd artifactBytes p n
+         return [pc,body.hi]).getD []]
 "
     );
     fs::write(dir.join("Intervals.lean"), check).unwrap();
@@ -119,7 +133,7 @@ fn reject(dir: &Path) {
     let (code, out, err) = prove(dir);
     assert_ne!(code, 0, "{out} {err}");
     assert!(
-        format!("{out}{err}").contains("Artifact.lean"),
+        format!("{out}{err}").contains("Artifact.lean:"),
         "{out} {err}"
     );
 }
@@ -167,17 +181,39 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
     check_examples(&dir, "wasm-service");
-    dispatches(&dir, &[true, false, true]);
+    let [sites, branches, span] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
+    // The body still contains the same pairs. Flip the guard that
+    // controls whether the run hook is entered. A scan alone cannot
+    // prove the first pair reachable. The method proofs still stand.
+    let [branch] = branches.as_slice() else {
+        panic!("one conditional branch on the path to the pair")
+    };
+    assert_eq!(&bytes[branch - 1..=*branch], &[0x52, 0x0d]);
+    bytes[branch - 1] = 0x51;
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[true, false, true], None);
+    bytes[branch - 1] = 0x52;
+    // Keep the calls and the request unchanged, but restore the
+    // saved fallback arena in place of the live caller before retry.
+    let owner = sites[0] - 11;
+    assert_eq!(&bytes[owner - 1..=owner + 1], &[0x20, 1, 0x10]);
+    bytes[owner] = 5;
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[true, false, true], None);
+    bytes[owner] = 1;
     // Use the child link instead of the arena word as input to the
     // first subregion creation. Every observed field is unchanged.
-    let prefix = [0x20, 0, 0x28, 2, 0, 0x10];
-    let i = bytes
-        .windows(prefix.len())
-        .position(|v| v == prefix)
-        .unwrap();
-    bytes[i + 4] = 4;
+    // Start at the first instruction of the actual callee, after its locals.
+    let [pc, end]: [usize; 2] = span.try_into().unwrap();
+    assert!(pc + 5 < end);
+    assert_eq!(&bytes[pc..=pc + 4], &[0x20, 0, 0x28, 2, 0]);
+    bytes[pc + 4] = 4;
     fs::write(path, bytes).unwrap();
     reject(&dir);
 }
@@ -189,7 +225,7 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     }
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
-    let sites = dispatches(&dir, &[true]);
+    let [sites, _, _] = dispatches(&dir, &[true], Some(4));
     // Redirect just the second request from the original pointer to
     // the first receipt in local 3. Both are i32 and point to one word.
     // The method still checks but the two request operands now differ.
@@ -203,7 +239,7 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     fs::write(module, bytes).unwrap();
     let (code, out, err) = prove(&dir);
     assert_eq!(code, 0, "{out} {err}");
-    dispatches(&dir, &[false]);
+    dispatches(&dir, &[false], Some(4));
     let path = dir.join("main.hl");
     let src = fs::read_to_string(&path).unwrap();
     let new = src

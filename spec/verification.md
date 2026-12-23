@@ -4781,8 +4781,44 @@ indirect call or other service may intervene. The manifest names the
 interval computation. A missing or empty result provides no dispatch
 evidence and leaves the separate method theorems available.
 
-Control must reach the decoded start with the supplied locals. Both
-calls must return on the same live receiver. A caller-arena setter
+The optional entry replay starts from a fresh exported call with
+arguments (0, 0). It follows up to 4095 command instructions, including
+the branches before the selected pair. It uses the same command frames,
+shadow stack, world and live allocation checks as the command proofs.
+It stops only on the active path at the selected interval's start with an
+empty operand stack. The local values at that point supply the argument
+expressions. The request must be initialized and come from a local.
+At the join, initialized pointer, word and byte loads from the
+allocation and stack logs must agree with the supplied byte memory.
+Both calls must honor the resulting caller-arena override. The proof
+derives agreement of intervening setter operands with this override
+from the interpreted events and the values of the entry locals.
+The joined caller arena must be live. Below the active stack, replay
+records only distinct aligned registrations of the initial root handle,
+queue or frame pointer. The host must identify these slots as reserved
+and disjoint from runtime-private state.
+
+This prefix assumes enough memory growth for a monotone, 16-byte aligned
+schedule above the initial stack, including fresh opaque handle values
+and the effective fallback arena. The installed queue must stay idle.
+Initialization and unwind registration must succeed without invoking
+teardown, revealing events or modifying application bytes. Runtime-private
+storage, including TLS, must be disjoint from application accesses.
+An unsupported prefix or a skipped pair provides no entry evidence.
+The general interval theorem remains
+available under an explicit reachability assumption with supplied locals.
+
+The manifest's entry computation selects the first decoded interval.
+Replaying to a later interval executes earlier calls to the same linked
+method against the evolving allocation log. It records their arguments,
+return addresses and receipt words, including discarded results. This
+requires initialized reads, truthful arena membership, balanced releases
+and a restored caller arena. A linked assertion must take the success
+path and record exactly one pass at its position among the calls. The test
+state must start clear and the host must honor the pass and status calls.
+The prefix alone gives no retry or transport evidence for earlier calls.
+
+Both calls must return on the same live receiver. A caller-arena setter
 may update only the runtime override, with the same live handle, and
 must be silent for this observer. A separate byte replay checks loads
 and stores between the calls. The private-step proof requires each
@@ -4794,7 +4830,7 @@ that word. Equal requests yield one ordered retry history including
 both receipts. Each visible row also records the projected state at
 the return of that call, even on loss. Dropping a result does
 not establish transport loss. These intervals leave source-site
-matching, enclosing control flow and command completion open.
+matching and command completion open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
