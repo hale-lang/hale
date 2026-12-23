@@ -139,6 +139,30 @@ the raw graph remains available with a `kernel_error` and status
 The verification command checks the structural claims. It cannot
 establish any of the propositions represented by those records.
 
+### Checking independent index proofs
+
+Pass `--prove` when you want to try the compiler's exact index
+verifier on the returned data. Run the following inside a trusted
+Lake project with a compatible Lean toolchain.
+
+```sh
+hale ingest-lean --kernel --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add -o indices
+hale ingest-lean --check-kernel indices --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add
+```
+
+Inspect `coverage.json` for three different results. The graph can
+be typed even if projection fails. The verifier can leave a projected
+statement uncertified. A successful proof also needs a kernel check
+that the generated proposition matches the original. For example,
+`Nat.mul_add` needs nonlinear multiplication. Its graph survives, but
+this projection cannot submit that theorem to the linear fragment.
+
+`HaleKernelProofs.lean` contains the compiler's candidates with
+positional names. It imports only Lean. Its compilation excludes
+the source project. `correspondence.json` identifies the original
+statement checked against each candidate and lists the axioms used.
+The source theorem's proof is never an input to discovery.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
@@ -160,6 +184,13 @@ through the horizon. A correctly isolated hole still fails `no_hole`.
 A successful audit establishes the absence of known holes, admissions, extra axioms,
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
+
+Large dependency graphs can have hundreds of edges in one reachability
+proof. For slices over 256 edges, Hale asks Lean to check membership
+and closure in blocks of at most 64 edges, then prove that the blocks
+cover the original lists. The execution budget still applies to the
+whole claim. Check `derivation.runs_skipped` in `graph/MANIFEST.json`
+for any execution reading left open.
 
 Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
 `open_ordinals` lists claims with no model theorem. `model_only_ordinals`
@@ -255,6 +286,37 @@ Removing that obstacle can expose others. Only translated claims enter
 Use `hale verify` with `--check-lean` for a kernel check of the emitted
 proofs.
 
+### Verifying a closed, unfolded tower
+
+For a large single-theorem audit, run these commands where the pinned
+HaleCore Lean toolchain is installed. Use the original root and the
+directory containing `main.hl` and `declarations.jsonl`.
+
+```sh
+hale ingest-lean --verify-architecture app My.theorem -o certificate
+hale ingest-lean --check-architecture certificate app My.theorem
+python3 scripts/check-lean-tower.py app My.theorem certificate
+```
+
+The first command checks the exact canonical source one top-level
+item at a time and writes a source-only Lean package. Its data
+includes all statement and proof calls, even across theory boundaries
+and within cycles. The second rebuilds the inputs, compares their
+digests and checks the proofs in a fresh directory. Neither command
+runs sources from the supplied package. The Python 3.10+ command
+independently reconstructs both the Hale text and the packed graph.
+It checks correspondence only. Use the Lean check as well.
+
+`MANIFEST.json` records every claim, its execution theorem when
+applicable, and the derivation. An effect anywhere in this reachable
+graph would violate a headline prohibition. The verifier therefore
+refuses flagged graphs. It also refuses folded graphs with changed
+topology, missing rows, unreachable extras and hand-edited source.
+General Hale applications and negative audit findings still use
+`hale verify`. These proofs cover architecture relative to the supplied
+dump. They cannot establish a mathematical theorem or authenticate
+that dump.
+
 ## Understanding an open proof
 
 ```sh
@@ -322,6 +384,14 @@ implementation as a typed expression. The kernel checks that the list
 covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
+
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
 
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
@@ -549,9 +619,48 @@ specializes the equality to the original empty context.
 Look for `HaleIR.ReturnsLike` and the generated `induction_` theorem in
 `Proofs.lean`. The equality holds for all finite trees of the declared
 type. Swapping the subtraction operands gives a counterexample on two
-literal leaves. This check trusts extraction of the constructor
-equations. Proving that the linked command prints the result and exits
-successfully also requires an entry and output proof.
+literal leaves.
+
+For recursive results, look for a second root `c_N_projection`.
+It names a program of typed calls and shows that each call evaluates
+to the result used in the proof, for every input. In the expression
+compiler this covers all six functions. In particular, the nested call
+that constructs a continuation must supply the correct argument to the
+outer call. A changed subtraction in the execution alone invalidates
+the projection even when the original equations still agree.
+
+The entry in this example makes an assertion before printing.
+The structural command projection keeps both sides of that check
+and the expression passed to `println`. A different literal in
+`main` can make the assertion fail while the compiler and interpreter
+still agree on every tree. `c_0_command` checks the entry against
+`HaleIR.Equations0.commandResult`. It yields `some 17` for this
+example. A failed assertion gives `none`, so the print is never
+reached. This describes the source program.
+
+The manifest's `outcome` field names a second theorem, `c_0_outcome`.
+Its `specifiedResult` uses the interpreter in place of calls to the
+compiler. The proof uses universal equality on every argument, including
+calls inside guards. This makes the original check reflexive. An extra
+assertion that the answer equals 18 still fails. Its failure remains
+visible even if two implementations satisfy the same refinement claim.
+
+To connect the expression compiler to a command, look up `compiled`
+and `interpret` in `structural_projections[0].functions` in
+`MANIFEST.json`. Their indices identify the `word_transfers` entry.
+Its theorem takes an input decoder and two proofs under the same
+precondition. The decoded call must return the observed word. The
+command must print that word in signed decimal followed by a newline
+and exit with status zero. The theorem then gives that exact command
+behavior for the interpreter's result. The package audit checks the
+types of the closed command proofs and both premises of the print
+transfer in order. The linked claim stays open until a target supplies
+those proofs.
+
+The program and equation both depend on the compiler reading the
+resolved source correctly. The proof covers pure calls and their
+return values. Linkage, storage and the actual output command have
+separate obligations.
 
 ## Checking packed bit fields
 
@@ -569,6 +678,211 @@ breaks the writer comparison and the check on the generated pair.
 The other writer's recovery law and the reader comparison still hold.
 The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
+
+## Checking a decoder with a finite input field
+
+In [the fixed Huffman alphabet](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6),
+a decoder may need up to nine bits. Shorter codes leave bits belonging
+to the next symbol. `tests/lean/verification/fixed_codes.hl` compares
+the readers for every prefix, including all possible suffix bits.
+A successful physical read reports both the symbol and how many bits
+it consumed. Reserved codes yield a negative result. The example
+separately checks the canonical code round trip and reversal of the
+nine wire bits. These are component results for the fixed alphabet.
+They assume a full lookahead and leave stream truncation, length and
+distance expansion and dynamic trees to the enclosing codec.
+
+Run `hale verify tests/lean/verification/tariff.hl --lean tariff --lean-derive --check-lean tariff`
+to see the same proof on a capped charge. Both implementations use
+`(a - b) & 63`. The generated `HaleIR.Bits.masked` proof checks
+64 possible field values and substitutes the original subtraction
+back into both expressions. The comparison covers every pair of
+64-bit inputs, including those where subtraction wraps.
+
+## Checking coded streams
+
+`tests/lean/verification/fixed_stream.hl` compares readers on arbitrary
+finite sequences of aligned nine-bit lookaheads. Each result contains
+the decoded token and the number of bits it consumes. In this stream
+representation, 512 with width zero marks a reserved prefix. A second
+claim passes every finite literal sequence through the encoder and both
+readers, including the end marker. Establishing alignment from a raw
+bitstream is a separate step.
+
+`tests/lean/verification/signed_samples.hl` uses the same induction and
+finite field comparison for biased sensor readings. The sign test runs
+on the recovered signed value. The proof checks the complete stream,
+including the recursive tail.
+
+The fixed-code literal reader in `tests/lean/verification/literal_run.hl`
+starts at the first code of a block and takes one bit from each input
+cell. It handles adjacent 8- and 9-bit literals without byte alignment.
+The scalar reader stops at the end marker, a length code, a reserved
+code or a truncated prefix. The streaming reader also enforces the
+output budget. Its proof covers the exact returned bytes and status for
+every tape, including malformed input. The separate capacity root counts
+bytes. This reader returns the first length symbol to the caller. It
+does not consume the extra length bits or a distance.
+
+The second claim starts with arbitrary octets, writes their 8- or
+9-bit codes and a seven-bit end marker, and reads the resulting tape
+back. The proof recovers every low byte in order, including the suffix
+after a change in code width. It does not assume padding after the end
+marker. Run both checks with
+
+```sh
+hale verify tests/lean/verification/literal_run.hl --lean run-proof --lean-derive --check-lean run-proof
+```
+
+The third claim asks what an optimized reader returns after encoding
+the input, for any output capacity. One induction proves the reader
+agrees with decoding followed by limiting on every tape. Another proves
+that decoding an encoded input recovers all its low bytes. Substitution
+through the limit gives the exact prefix and terminal status. There is
+a separate bound on the length of that prefix.
+
+For another use of this reasoning, see
+`tests/lean/verification/telemetry.hl`. Two packet formats carry
+different parts of a sample range. The reader can reject malformed
+payloads. The round trip must show that neither rejection is possible
+for the packets the writer actually produces. A second claim uses
+the same composition to check a lookup that consumes packets directly.
+It ranges over every position, including positions after the last
+sample. Replacing the upper
+range test with a stricter one loses that guarantee.
+
+## Checking packed fixed blocks
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean block --lean-derive --check-lean block
+python3 scripts/check-fixed-block.py
+```
+
+The example reads one final fixed-Huffman block from octets, starting
+at the header and stopping at the end marker. It reads each code most
+significant bit first and each length or distance extension least
+significant bit first. A match becomes one copy action per requested
+byte. The distance is relative to the current output, so a later byte
+can read a byte just produced by the same match.
+
+The scalar reader expands first and then limits the output. The fused
+reader checks space during expansion. The proof compares the whole
+prefix and its terminal status on every action sequence, then applies
+that result to the common parser on every input. It includes shortages,
+invalid headers, reserved codes and unavailable history. The capacity
+root concerns returned bytes. It gives no bound on the temporary
+action sequence, memory use or stack depth.
+
+The example also writes a final block of literal codes. Two more
+claims check the packing operations independently. Unpacking a sequence
+of octets and packing it again recovers every low byte. Packing an
+arbitrary bit sequence and reading it back recovers each low bit plus
+exactly the zero padding needed to reach the next byte boundary. To
+check the second claim, the compiler discovers a step of eight cells.
+It proves every earlier ending and then the step with an arbitrary
+remaining tape.
+
+`tests/lean/verification/triples.hl` uses the same induction for a
+logger that sends three readings per packet. Each is five bits wide,
+and the idle value 31 fills missing slots. Omitting even one early
+ending makes the generated case split incomplete.
+
+The shared parser has an execution projection. Changing it in both
+readers can preserve their agreement. The script checks the wire format
+separately against host zlib, including truncated prefixes and reserved
+symbols, on native and Wasm. It also asks zlib to decompress Hale's
+output for every possible padding length. Those tests cannot prove conformance to
+the standard. Multiple blocks, dynamic code trees, the zlib wrapper
+and trailing data after the marker are outside this example.
+
+## Checking complete recursive results
+
+```sh
+hale verify tests/lean/verification/headers.hl --lean header-proof --lean-derive --check-lean header-proof
+```
+
+Here each input item supplies a length in its low 16 bits. The reference
+produces four bytes per item, in order. The implementation splits a
+packed word. The claims compare all four bytes in every group, recover
+the low 16 bits of every input, and check that every writer discrepancy
+is zero. This is an arbitrary finite sequence of aligned fields. It
+leaves framing, truncated byte streams and storage capacity open.
+
+The checker unfolds the composition in `roundtrip` and discovers the
+induction hypothesis for its tail. A separate, checked word equality
+justifies each payload comparison. Dropping the tail breaks the
+recovery law even when the first length is correct. The constructor
+and its arguments are observable, so replacing a terminal error with
+an ordinary end also changes the result.
+
+In `tests/lean/verification/length_stream.hl`, the readers receive
+individual bytes. A reader can finish between fields, run out of bytes
+partway through a field, or reject a bad complement. Both readers
+preserve the same prefix and report the same terminal result. The
+checker discovers that the phase and three pending bytes agree between
+the readers, then checks their updates at recursive calls. It also
+checks that each reader recovers the original low 16 bits from every
+encoded sequence. These checks cover the length fields alone. They
+leave block framing, payload processing and buffer capacity open.
+
+The change counter in `tests/lean/verification/samples.hl`
+uses the same reasoning with a previous value and a running count.
+
+The stored-block example adds a zlib header, payload processing and a
+four-byte Adler-32 trailer. Its four claims check checksum
+rejection, a complete round trip, bounded decoding of arbitrary input
+and the result of bounded decoding after encoding. Each comparison
+includes the terminal status. The compiler discovers that the
+two running sums must agree at a block boundary. For the damaged stream
+it proves the final comparison fails by identifying an inverted bit.
+The register tape in `tests/lean/verification/readouts.hl`
+uses the same discovery with three shared arguments and a different bit.
+
+```sh
+hale verify tests/lean/verification/stored.hl --lean stored --lean-derive --check-lean stored
+python3 scripts/check-stored-stream.py
+```
+
+The script tests the emitted octets against the host zlib on native and
+Wasm, including a checksum wrap and a block with a nonzero high length
+byte. These are interoperability tests. The proofs quantify over every
+finite payload in the constructor model. They leave fixed and dynamic
+Huffman coding, physical buffers and target execution open.
+
+The bounded reader in the same example accepts an output capacity
+as its second argument. The reference limits the result after decoding.
+The streaming version checks space before emitting each byte, so it
+can stop early. Both must return the same prefix and status on **every**
+input, including malformed or incomplete streams. A failure before the
+next payload byte takes precedence over a full buffer. The final checksum
+is still checked when the last payload byte uses the last slot.
+
+The generated `c_2_capacity` also proves that neither result contains
+more elements than the unsigned slot count. A slot holds one byte here.
+The measurement log in `crates/hale-cli/tests/fixtures/measurements`
+instead counts emitted readings and skips resets. A shared mistake in
+the two implementations can leave equality intact while losing this
+independent length bound. Physical allocation and stores require
+separate evidence.
+
+## Checking overlapping copies
+
+In `tests/lean/verification/history.hl`, copying three bytes at a distance
+of two from the history `AB` produces `ABA`. The third read uses the
+first byte emitted by this same copy. With only two available slots the
+result is `AB` followed by `Full`. A missing source byte or a distance
+outside 1 through 32768 gives `BadDistance`.
+
+The reference expands the match and then limits the result. The fused
+copy stops early. The proof compares the entire prefix and the final
+status for every history and requested span. The capacity argument
+has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
+This operation assumes a parsed match and a 32 KiB window.
+
+The same rule checks `tests/lean/verification/playlist.hl`. Its two
+independent inputs are a stream of actions and an album. Pausing keeps
+the next track in place. Advancing on pause gives a concrete failing
+request sequence and album.
 
 ## Checking the result and effects of the same function
 
@@ -659,18 +973,31 @@ the physical call under a live arena premise. An optimized helper can
 be inlined into the checked instructions. If a direct call remains on
 Wasm, Lean follows its arguments into a fresh set of locals and puts
 the returned word back on the caller's stack. The step count includes
-the callee. Both bodies have to decode in full. For scratch regions
+the callee. Both bodies have to decode in full. A private word
+calculation can also branch. Lean checks both paths, including any
+caller that resumes after a return. The resulting value proof supplies
+no fixed instruction count or constant-time guarantee. For scratch regions
 Lean also checks that the handle passed to the release routine is the
 one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -977,6 +1304,54 @@ derives the same result given a live mapping of those bytes and a
 bound on writes by the arena routines. Construction, the allocator
 implementation and the callers remain outside this check.
 
+A locus can hold a child locus, and a claim over the parent can speak
+of the child's fields: `preserves(all gauges, probe.peak >=
+old(probe.peak))`. The linked check places the child's word behind the
+parent's pointer to the child, at the offset the child's own layout
+gives it, and follows the parent's methods with the child's inlined in
+them. The child's method can also be called on its own, so it is a
+case of the parent's claim as well: `commit_lL_mM` for it is
+`HaleTrace.RealizesUnder`, which says what a run of the child's linked
+method does to the parent's state words when the child is the one the
+parent points to. Its entry has an `under` object with the child's
+locus and the parent's pointer. A parent's method that calls the
+child's as a separate routine is refused for now.
+
+An `@idempotent` method of a repository has one more linked theorem,
+and it needs no claim. The model gives such a method a step,
+`method_N`: the state after it and its reply, from the state before it
+and the request. `handles_N` says the linked method does that step on
+every run: it leaves its state words as `method_N` gives them and
+delivers the reply `method_N` gives. Where the model proved the step
+idempotent, `repeats_N` says the linked method repeats: run again at
+once on the same receiver with the same request, it leaves the state
+as the first run left it. `repeats_N` is not a second proof of
+idempotence on the instructions. The linked method does the step, and
+the step repeats.
+
+The same holds one level up. The model composes a step for a caller
+that adapts a request, makes one call to such a method and adapts the
+reply, and the linked check holds the caller to it. In
+`tests/lean/verification/settings.hl`, `Register::install` is the
+method, `Panel::commit` a seam into it, and `Panel::apply` the API
+handler over the seam: it takes a `Change` record and replies a
+`Receipt`. All three have `handles_N` and `repeats_N`. The handler's
+linked body reads the request record through the pointer it arrives
+as, changes the child's state behind its own pointer to the child, and
+returns a record it has just made, and its theorem is about the
+composed step: that request, that state, that reply.
+`tests/lean/verification/desk.hl` has a caller of another shape, which
+keeps a field of its own beside the child, takes a request of two
+words and replies a word it computes from the callee's.
+
+`artifact.methods` in the manifest has a row for each method with a
+step. `"status": "linked"` names the theorems. `"status": "open"`
+gives a reason, and means the linked check says nothing of that
+method: it keeps what the model proved, and the rest of the package is
+checked as usual. Open today are a method that can fail and a method
+of its own that replies a record. `tests/lean/verification/store.hl`
+has five methods that are linked and three that are open.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -1035,8 +1410,10 @@ For Wasm, use `--target wasm32` on both commands and pass
 treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
 to be zero or one. `c_0_serves` relates the publications of a returning
 wrapper to the model worker under the live receiver and ledger
-premises. A failed dispatch that ends in panic is a separate path.
-Nothing here guarantees that a remote observer received a reply.
+premises. For a dispatch failure ending in panic, `c_0_abort` proves
+that the worker tried to publish once and left the marker unset.
+A reply can still have reached an observer unless the dispatch contract
+rules that out. This terminal result supplies no successor worker.
 
 In `retry.hl` the Wasm package also checks the method that submits
 the request. Look for `keyed-sender` in the manifest. It proves one
@@ -1415,7 +1792,7 @@ For example, a function in both groups violates the law even with
 `via { bus }` and no messages. The check starts at each function left
 after phase selection and masking. It tests that function before
 following any outgoing edge. Regenerate older packages with
-`hale verify --lean` to get this schema 14 statement. A package emitted with
+`hale verify --lean` to get this statement introduced in schema 14. A package emitted with
 `--lean-derive` states each such claim's reading over its own executions
 (`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
 with a check the kernel decides. What the theorem does not say is said
@@ -1470,6 +1847,20 @@ the declared pattern. It also checks every incoming path to a method of
 the locus, including calls through helpers. The same check on
 `tests/lean/pilot/annotations.hl` follows the archive's input back to
 the earlier planning message. A supervision failure starts a new chain.
+
+The `indirect` claim rules out calls from the sensor to the watch.
+Remove `via { calls }` and Hale reports a path through the bus.
+It matches the wire `buoy.north` against the subscription, even
+though the publisher wrote `Tide`. The declaration controls which
+grant can cover that edge. A literal publication on the same wire
+would still reach the watch and would need a named topic to be granted.
+
+Regenerate older packages to use schema 15. In `Derivation.lean`,
+`c_1_visible` covers running frames and queued
+senders. It still applies after the sender finishes. The effect
+exclusion `public_data` gets the same treatment in `c_2_visible`.
+The two `_runs` roots use those proofs. Neither promises that the
+watch will run.
 
 The gauge also asks for `no_silent_loss`. The manifest distinguishes
 two results. The source sites exclude swallowing, shedding and

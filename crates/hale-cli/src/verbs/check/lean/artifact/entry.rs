@@ -17,12 +17,12 @@ use std::{
 };
 
 mod command;
+mod handler;
 mod heap;
 mod imports;
 mod record;
 mod session;
 mod text;
-mod wasm_count;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -35,10 +35,15 @@ const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Cou
 const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lean");
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
+const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
+const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
+mod wasm_count;
 const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -206,6 +211,9 @@ enum Property {
     Named(String),
     Independent(String),
     Pair(usize),
+    /// The reference function of a `refines` claim. Only its model body
+    /// is read. It need not be linked at all.
+    Reference { function: usize, theorem: String },
     Isolation,
     Secure,
     Steps(i64),
@@ -216,15 +224,30 @@ enum Property {
 
 struct Binding {
     ordinal: u32,
+    /// The function's place among its group's functions in id order,
+    /// which is the order of the entries in a `refines` theorem.
+    listed: usize,
     member: Option<(usize, usize)>,
     function: usize,
     property: Property,
 }
 
+/// How an entry that works in a scratch subregion is read on a native
+/// target: the reader, the register the caller's arena arrives in, the
+/// stack pointer's number and the registers the arguments arrive in.
+/// The other native targets have no reader for one yet.
+fn scratch_reader(target: TargetSpec) -> Option<(&'static str, u32, u32, &'static [u32])> {
+    match (target.arch, target.os) {
+        (TargetArch::X86_64, TargetOs::Linux) => Some(("readSysV", 7, 4, &[6, 2, 1, 8, 9])),
+        (TargetArch::Aarch64, TargetOs::MacOs) => Some(("readARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7])),
+        _ => None,
+    }
+}
+
 /// Decide support before emitting any member of a claim. The hidden
 /// arena consumes the first native argument register. A caller beyond
 /// that limit still counts as a call site, without an enclosing proof.
-fn supported_entry(model: &ApplicationModel, f: usize, arch: TargetArch) -> bool {
+fn supported_entry(model: &ApplicationModel, f: usize, target: TargetSpec) -> bool {
     let Some(body) = model
         .analyses
         .proof_bodies
@@ -233,10 +256,11 @@ fn supported_entry(model: &ApplicationModel, f: usize, arch: TargetArch) -> bool
     else {
         return false;
     };
-    match arch {
+    let scratch = !body.scratch || scratch_reader(target).is_some();
+    match target.arch {
         TargetArch::Wasm32 => body.inputs.len() <= 32 && !(body.scratch && body.export),
-        TargetArch::Aarch64 => !body.export && !body.scratch && body.inputs.len() <= 7,
-        TargetArch::X86_64 => !body.export && !body.scratch && body.inputs.len() <= 5,
+        TargetArch::Aarch64 => !body.export && scratch && body.inputs.len() <= 7,
+        TargetArch::X86_64 => !body.export && scratch && body.inputs.len() <= 5,
     }
 }
 
@@ -245,7 +269,7 @@ fn select(
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
-    arch: TargetArch,
+    target: TargetSpec,
 ) -> Result<Vec<Binding>, String> {
     let mut out = Vec::new();
     for t in theorems {
@@ -270,6 +294,34 @@ fn select(
                             return Err("expected a singleton reference function".into());
                         };
                         Property::Pair(*g)
+                    }
+                    Predicate::Refines(_) => {
+                        // The obligation is the same on every target. Wasm32
+                        // keeps the model theorem until its own tests hold
+                        // the binding there.
+                        if target.arch == TargetArch::Wasm32 {
+                            continue;
+                        }
+                        // One reference law covers the group. Its position in
+                        // the evidence can follow a checked source projection
+                        // and is independent of the member's function id.
+                        use hale_types::proof::{evaluate, Evidence};
+                        let Ok(rows) = evaluate(table, model, q) else {
+                            continue;
+                        };
+                        let Some((i, function)) = rows.iter().enumerate().find_map(|(i, row)| {
+                            match row {
+                                Evidence::Refinement { reference, .. } => Some((i, reference.0.index())),
+                                _ => None,
+                            }
+                        }) else {
+                            continue;
+                        };
+                        let mut theorem = format!("c_{}{}", t.ordinal, ".2".repeat(i));
+                        if i + 1 < rows.len() {
+                            theorem.push_str(".1");
+                        }
+                        Property::Reference { function, theorem }
                     }
                     Predicate::ConstantTime(_) => Property::Secure,
                     Predicate::StepBound(limit) => Property::Steps(limit),
@@ -326,6 +378,16 @@ fn select(
         if !roots.iter().any(|f| eligible(*f)) {
             continue;
         }
+        // A `refines` group may hold methods beside free functions, and
+        // the model proves each member in its own way. Only a group of
+        // free functions with supported bodies has a linked binding.
+        // Any other keeps its model theorem, whole, and is no reason to
+        // refuse the rest of the package.
+        if matches!(property, Property::Reference { .. })
+            && (!p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)))
+        {
+            continue;
+        }
         if !p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)) {
             return Err(format!(
                 "`{}` includes members outside the integer ABI",
@@ -355,12 +417,16 @@ fn select(
             Property::Pair(g) => Some(g),
             _ => None,
         };
-        if !order.iter().copied().chain(pair).all(|f| supported_entry(model, f, arch)) {
+        if !order.iter().copied().chain(pair).all(|f| supported_entry(model, f, target)) {
             continue;
         }
+        let mut by_id = roots.to_vec();
+        by_id.sort_unstable();
+        by_id.dedup();
         for (i, f) in order.into_iter().enumerate() {
             out.push(Binding {
                 ordinal: t.ordinal,
+                listed: by_id.iter().position(|g| *g == f).unwrap_or(0),
                 function: f,
                 member: (roots.len() > 1).then_some((i, roots.len())),
                 property: property.clone(),
@@ -420,17 +486,19 @@ pub(super) fn emit(
     model_of: &BTreeMap<u32, String>,
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
-    let selected = select(model, table, p, theorems, target.arch)?;
-    let (states, reads) = heap::select(model, table, theorems)?;
+    let selected = select(model, table, p, theorems, target)?;
+    let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
+    let handlers = handler::select(model, target);
     if selected.is_empty()
         && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
         && strings.is_empty()
+        && handlers.is_empty()
     {
         return Ok(None);
     }
@@ -502,11 +570,18 @@ pub(super) fn emit(
             Property::Result(..)
             | Property::Contract(_)
             | Property::Named(_)
+            | Property::Reference { .. }
             | Property::Independent(_) => {
                 refined.insert(*function);
             }
             _ => {}
         }
+    }
+    if selected
+        .iter()
+        .any(|s| matches!(s.property, Property::Reference { .. }))
+    {
+        text.push_str(REFERENCE);
     }
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
@@ -526,7 +601,7 @@ pub(super) fn emit(
         else {
             continue;
         };
-        if !supported_entry(model, f, target.arch) {
+        if !supported_entry(model, f, target) {
             continue;
         }
         functions.insert(f);
@@ -587,7 +662,7 @@ pub(super) fn emit(
         const RELEASE: &str = "lotus_arena_destroy";
         if b.scratch {
             if b.export
-                || (!wasm && !matches!(arity, 1 | 2))
+                || (!wasm && scratch_reader(target).is_none_or(|r| arity > r.3.len()))
                 || selected.iter().any(|s| {
                     s.function == f
                         && !matches!(
@@ -597,19 +672,20 @@ pub(super) fn emit(
                                 | Property::Contract(_)
                                 | Property::Independent(_)
                                 | Property::Pair(_)
+                                | Property::Reference { .. }
                                 | Property::Termination
                                 | Property::NoWait
                         )
                 })
             {
-                return Err(format!("`{}` uses a scratch subregion. Linked replay supports value and progress claims on private functions with one or two native Int arguments or Wasm arguments",entry.name));
+                return Err(format!("`{}` uses a scratch subregion. Linked replay supports value and progress claims on private functions whose arguments arrive in registers",entry.name));
             }
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
-        let code = if wasm {
+        let definitions = if wasm {
             let name = lean_list(entry.name.as_bytes());
-            if b.scratch {
+            let code = if b.scratch {
                 format!(
                     "HaleWasm.region artifactBytes {} {} {name} {arity}",
                     lean_list(CREATE.as_bytes()),
@@ -618,25 +694,74 @@ pub(super) fn emit(
             } else {
                 let decoder = if b.export { "exported" } else { "internal" };
                 format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
+            };
+            // Structured branches can prove a returned value, but the
+            // trace-based theorems below still require a fixed-path entry.
+            let mut value = format!("entry_{f}.map HaleWord.Entry.value");
+            if !b.export && !b.scratch {
+                value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
             }
+            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
+        } else if b.export {
+            // select() leaves these unbound on native targets.
+            return Err(format!(
+                "`{}`: a native callback has no interpreted linked proof",
+                entry.name
+            ));
+        } else if b.scratch {
+            // Read as a tree of events, with the two region calls in it.
+            let Some((read, arena, stack, registers)) = scratch_reader(target) else {
+                return Err(format!(
+                    "`{}`: a scratch subregion has a linked proof on Linux x86-64 and macOS ARM64 only",
+                    entry.name
+                ));
+            };
+            let w = window_size(target, &bytes, &entry.name, false, 512)?;
+            info["address"] = json!(w.address);
+            info["offset"] = json!(w.offset);
+            info["window"] = json!(w.bytes.len());
+            let address = |s: &str| window(target, &bytes, s, true).map(|w| w.address);
+            let (create, release) = (address(CREATE)?, address(RELEASE)?);
+            info["regions"]["execution"] = json!(format!("scratch_{f}"));
+            info["regions"]["targets"] = json!({CREATE: create, RELEASE: release});
+            info["registers"] = json!(&registers[..arity]);
+            session::events(&mut text);
+            if !text.contains(SCRATCH) {
+                text.push_str(SCRATCH);
+            }
+            let regs = lean_list(&registers[..arity]);
+            format!(
+                "def window_{f} : List Nat := {}
+def tree_{f} : HaleTrace.Tree := HaleTrace.{read} {} [] window_{f}
+def linked_{f} : Option HaleWord.Expr :=
+  HaleTrace.bracket {create} {release} {arena} {regs} tree_{f}
+def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
+
+/-- Every run of the linked entry makes two calls and no other event:
+    it opens a subregion of the arena it was given and releases the
+    subregion that call returned. Then it returns, and the word it
+    returns is `linked_{f}` of its arguments, whatever the registers at
+    entry and whatever the two calls return. -/
+theorem scratch_{f} :
+    HaleTrace.Scratch {create} {release} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
+  HaleTrace.bracket_checked (by decide +kernel) {stack}",
+                lean_list(w.bytes),
+                w.address,
+            )
         } else {
             let w = window(target, &bytes, &entry.name, b.export)?;
             info["address"] = json!(w.address);
             info["offset"] = json!(w.offset);
             info["window"] = json!(w.bytes.len());
             let arm = target.arch == TargetArch::Aarch64;
-            if b.export || b.scratch {
-                // select() leaves these unbound on native targets.
-                return Err(format!(
-                    "`{}`: a native callback or scratch subregion has no interpreted linked proof",
-                    entry.name
-                ));
-            }
             let decoder = if arm { "haleARM" } else { "haleSysV" };
-            format!("HaleWord.{decoder} {arity} {}", lean_list(w.bytes))
+            format!(
+                "def entry_{f} : Option HaleWord.Entry := HaleWord.{decoder} {arity} {}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value",
+                lean_list(w.bytes)
+            )
         };
         entries.push(info);
-        writeln!(text, "\ndef entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value").unwrap();
+        writeln!(text, "\n{definitions}").unwrap();
         if refined.contains(&f) {
             let source = if let Some(value) = &b.ranked_value {
                 ranked_source(b, value)?
@@ -706,6 +831,7 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt)
     }
     for Binding {
         ordinal: n,
+        listed: at_entry,
         function: f,
         property,
         member,
@@ -756,6 +882,39 @@ theorem {label}_bytes : ∀ {vars} other : W, run linked_{f} [{list}] = run link
             Property::Pair(g)=>writeln!(text,"
 theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}] :=
   {lambda}(refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars})).trans (refine_{g}.2 {vars}).symm)"),
+            Property::Reference { function: g, theorem } => {
+                let reference = &model.entities.functions[g];
+                record["reference_function"] = json!(g);
+                record["reference_symbol"] = json!(reference.name);
+                let word = |name: &str| {
+                    model.analyses.proof_bodies.functions[name]
+                        .term
+                        .as_ref()
+                        .map(replay::refinement::word)
+                        .map_err(|why| format!("`{name}` {why}"))
+                };
+                let (code, spec) = (word(&entry.name)?, word(&reference.name)?);
+                // The model's theorem lists the group's entries by
+                // function id, each once: `at_entry` is this member's.
+                let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
+                let (given, applied) = (at.join(", "), at.join(" "));
+                let source = replay::expr(b.term.as_ref().map_err(|s| s.to_string())?, None);
+                let body = if arity == 0 {
+                    source
+                } else {
+                    format!("(fun {vars} : W => {source}) {applied}")
+                };
+                writeln!(text,"
+theorem {label}_model (ρ : HaleIR.Inputs {arity}) :
+    {body} = HaleIR.eval ρ ({code} : HaleIR.Expr {arity} .word) := by
+  simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]
+
+theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR.Expr {arity} .word) :=
+  HaleReference.computes (code := {code})
+    (fun ρ => (show run linked_{f} (List.ofFn ρ) = run linked_{f} [{given}] from rfl).trans
+      ((refine_{f}.2 {applied}).trans (congrArg some ({label}_model ρ))))
+    (fun ρ => HaleReference.member {theorem} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
+            }
             Property::Result(arg,mul) => {
                 let i = slot(&arg)?;
                 writeln!(text,"
@@ -866,6 +1025,13 @@ theorem {label}_bytes : noHost linked_{f} ∧
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
+    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    // Methods that are all open leave nothing to check on the linked
+    // file. With no bound claim either, there is no artifact proof to
+    // write, as when the program has no such method at all.
+    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+        return Ok(None);
+    }
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
@@ -936,6 +1102,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
+    }
+    if !methods.is_empty() {
+        meta["methods"] = json!(methods);
     }
     Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
 }

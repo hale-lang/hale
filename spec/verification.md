@@ -342,7 +342,10 @@ main locus Org {
   construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included, and with the `send`
-  of the adapter the main locus binds its subject to). A publish inside a
+  of the adapter the main locus binds its subject to). The walk compares
+  wire patterns. For example, publishing a topic named `Tide` on
+  `buoy.north` reaches a `buoy.**` subscription. A literal subscription
+  to `"Tide"` alone does not receive that publication. A publish inside a
   stdlib body composes the same way, with the program's subscribers and
   with every stdlib subscriber the program instantiates (2026-10-19:
   `Logger.info` → `log.**` → `StdoutSink::on_event` → `println` is a
@@ -583,7 +586,9 @@ The remaining verbs (#382 phases 2–5):
   reported (the grant list is the review surface, so the full diff
   matters). `publish T` and `subscribe T` admit the same bus edge —
   the verb names which end's declaration is the reviewable line.
-  Call edges are never grantable: a direct call across the boundary
+  A grant requires the sender's declared topic identity. A literal
+  publication has no grant even when its address equals the topic's
+  name or wire. Call edges are never grantable: a direct call across the boundary
   is always an un-granted edge. Transitive paths through third
   parties are `forbid reaches` territory; a subscriber outside B
   (the `log.**` sink shape) is not an A→B edge and needs no grant.
@@ -597,7 +602,9 @@ The remaining verbs (#382 phases 2–5):
   or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
   recursion the walk meets on the way, the api runtime's
   `Router::handle` among them, decides nothing by itself (GH #2264).
-  The witness carries the count and a representative chain. Built-ins
+  The walk counts each matching subscription, including multiple
+  registrations of one handler. The witness carries the count and a
+  representative chain. Built-ins
   keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
@@ -1343,7 +1350,7 @@ not resolve, a duplicate or vacuous group, a set difference over a
 refused base or exclusion) retains the refusal as its row evidence —
 the group, its selection status and the operand's location — so
 admission never meets a bare `invalid`. The evidence engine's
-`ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
+`ANALYSIS_SEMANTICS_VERSION` is 10. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic
 implicit-phase certificates and report-less subjects judging
@@ -1357,7 +1364,10 @@ fans to every conformer, so a constructor override can no longer
 hide a carrier; v8 is GH #540, where that fan-out narrows to the impls the
 program stores into the slot (see *Interface dispatch fans out* in
 the claims chapter) and stays at every conformer when a write is
-one the pre-pass cannot name. Evidence produced under an earlier version cannot
+one the pre-pass cannot name. Version 9 adds instance-domain separation
+(GH #1327). Version 10 matches bus deliveries by wire, checks grants by
+declared topic and separates literal routes from named endpoints
+(GH #2555). Evidence produced under an earlier version cannot
 share an `inputs_digest` with this one. Both digests are RECOMPUTED at
 admission: `law_digest` is the canonical-JSON fingerprint over
 the law rows (serde-canonical rendering, fnv1a64 — a row edit
@@ -2555,8 +2565,12 @@ evidence. Extraction from checked syntax to the lexical command
 remains trusted. When `output.source` is open, the further projection
 to the sampled sweep also remains trusted.
 
-The structural fragment accepts one inductive argument and an `Int`
-result. A family is a monomorphic record wrapping one nonoptional enum
+The structural fragment accepts one inductive argument. The result is
+an `Int` or a value of a declared inductive family. The argument and
+result families may differ. Equality compares every constructor and
+payload recursively. For a sequence this fixes the order, length and
+contents, including any terminal error payload.
+A family is a monomorphic record wrapping one nonoptional enum
 field. A variant carries signed words or direct subtrees of that family.
 At least one variant has no recursive fields. Interpret values as finite
 trees. Each function returns a pure expression or matches the first
@@ -2565,7 +2579,9 @@ arm. Field bindings are positional. Constructors supply the payload
 explicitly. A call resolves to a single typed declaration and supplies all
 arguments. Self calls descend to immediate children of the first input.
 Other dependencies form an acyclic graph. Words wrap at 64 bits on
-addition, subtraction and multiplication. This semantics abstracts from
+addition, subtraction and multiplication. Bitwise operators have
+the same semantics as scalar word operations with literal logical
+shift counts from zero through 63. This semantics abstracts from
 sharing, allocation limits and the target call stack.
 
 An exact length obligation uses `hale_model::proof::index::Statement`.
@@ -2631,11 +2647,313 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+A reference can also be a member. A hypothesis that leaves a reduced
+child unchanged stops rewriting there. Every other member still needs
+its own proof against that reference.
+When wrappers unfold to a producer followed by a consumer, the
+induction hypothesis may relate the composed functions directly.
+After applying it to recursive children, the checker compares
+constructors positionally. A residual bit equality uses the same
+checked observation as a scalar claim. Each distinct word slot has
+its own input. At most 32 distinct bit comparisons per lemma are
+attempted. A mismatch in a constructor, field or tail needs its own
+resolution. Checking a prefix cannot establish the whole result.
+For a pair of recursive calls with equal initial word arguments, discovery
+can generalize the two copies of each such argument to one arbitrary word.
+The induction must reestablish that relation on the arguments actually
+passed to each child. For a test of equality or disequality the two
+programs can use opposite branches. The proof must justify agreement
+of their tests after accounting for polarity, then prove both outcomes.
+Even when both tests are false, both selected results remain observable.
+
+A composition can carry shared state at different argument positions.
+Discovery proposes a common tuple for two equal, nonoverlapping runs
+of closed arguments. Other arguments keep their initial values. Lean
+checks the specialization and requires every recursive step to produce
+the same new tuple on both sides. Matching initial values alone cannot
+discharge this obligation. There are at most 16 closed arguments in
+this search. The separate enumeration of linear contexts uses at most
+four. A signed remainder requires a positive literal divisor and uses
+`BitVec.srem`. An equality guard can be proved false by exhibiting one
+bit whose two symbolic circuits are complements for all inputs. Lean
+checks the bit position and both expressions. Syntactically different
+circuits alone do not imply a disequality.
+
+Structural comparisons quantify all inputs in a common product. A consumer applied to a conditional producer inspects only
+the selected value. In Lean each distribution step follows from a
+case split on the original test. For a specification returning a
+linear recursive type, discovery looks for a limiting traversal whose
+second argument is a public word input. Each constructor with a recursive field counts as one
+element. Each terminal constructor contributes zero. Families with
+multiple recursive fields are outside this observation.
+
+The bound may come from the reference or its final traversal.
+Discovery follows every branch. Emitting one element requires a
+nonzero count and a recursive call on a child with the count decreased
+by one. A traversal without emission may pass the same count. Lean
+proves the bound on the reference by induction and transfers it to
+each implementation using the proven equality of their results.
+The bound quantifies over all finite inputs and interprets the selected
+word as an unsigned number of slots. Its entry in `sequence_bounds`
+identifies the zero-based argument, unit and interpretation. The root
+is `c_N_capacity` for argument 1 and `c_N_capacity_argK` for a later
+argument K. Ingestion rejects disagreement between name and position.
+Ingestion checks it as a separate root. An unbounded reference may
+still admit a refinement proof without this additional theorem.
+
+`tests/lean/verification/stored.hl` instantiates these rules for a
+zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
+of low bytes followed by a status. The writer emits one block per
+payload byte and ends with an empty final block. For arbitrary finite
+inputs the reader recovers the normalized bytes and ends successfully.
+Flipping bit zero of the last checksum byte instead yields the same
+prefix followed by a checksum error. Neither result alone proves
+interoperability. The reader also accepts multi-byte stored blocks.
+Other compression modes, dictionaries, invalid lengths, trailing input
+and premature end have explicit outcomes. A third claim compares
+a streaming implementation with the limited scalar result on every
+input, including arbitrary malformed input. The limit is reached when
+another byte would be emitted. The reader still checks a final trailer
+when exactly enough space was supplied. The independent capacity root
+bounds the number of emitted bytes. It says nothing about the amount
+of memory allocated for constructors or machine memory accesses.
+
+An implementation may take additional inductive inputs of the same
+or different families, interspersed with word arguments. Refinement
+quantifies over their product in declaration order. The first argument
+remains the induction variable. Every other public input is generalized,
+so a recursive call can use the just-updated history or an advanced
+cursor. Its first argument must still be a proper constructor child.
+For counterexamples each input is constructed at its own declared type.
+Only evaluations of both original calls on the same closed tuple
+can refute the law.
+
+In `tests/lean/verification/history.hl` a span requests one byte per
+step from a newest-first history. Each read requires a distance from
+1 through 32768 and an existing byte. The byte becomes the newest
+history entry for the next step. The result includes the exact prefix
+and a terminal status. On a requested byte, an invalid distance takes
+precedence over a full output. The fused traversal must refine
+expansion followed by a limit for all spans, histories and word inputs.
+This covers the copy operation after parsing. Decoding the match length,
+negotiating a smaller window and refining a physical buffer are separate
+obligations.
+
 The search budget limits expressions and candidate lemmas, never the trees
 quantified over by an accepted law. Two unequal evaluations on a closed
 tree refute the claim. Lack of a lemma or unsupported code leaves it open.
-Signature resolution and extraction of constructor equations from the
-checked program remain trusted.
+
+Ordered guards in constructor equations compare signed 64-bit words
+after evaluating both operands in source order. The execution trace
+evaluates only the chosen arm. Constructor induction can discharge a
+residual word equality with the same masked-input proof as scalar
+refinement. The quantified payload variables include occurrences in
+guards. Replay proves the equality over the original typed expressions
+before using it to rewrite an induction case. The bound on table size
+does not restrict recursion depth or the length of a stream.
+
+The recursive comparison may use congruence for the same resolved
+callee on pointwise equal arguments. In particular, the accumulator
+passed through a recursive call can use an equivalent bit expression.
+Each such equality needs its own proof. The rule never infers equal
+behavior from matching signatures or common claims.
+`tests/lean/verification/literal_run.hl` compares a scalar fixed-code
+literal reader followed by a limit with a fused reader for arbitrary
+sequences of wire bits. The result is the literal prefix followed by
+truncation, end of block, a length symbol, rejection of a reserved code
+or buffer exhaustion. It assumes the initial cursor is at a code
+boundary and stops before length extensions and distances.
+
+A residual constructor equation may depend on guards that differ
+between the two sides. Discovery builds a word expression sufficient
+for equality. Identical terms yield one. Unequal constructor tags
+yield zero. Word comparisons, application congruence and the original
+branch predicates combine these indicators. An unknown comparison
+may contribute zero but cannot establish equality. Replay proves
+`HaleIR.Structural.Certified` for both complete terms and proves the
+indicator is one on every input. Both are required. This permits
+unreachable error arms without discarding them or assuming input
+validity. A failed sufficient condition does not refute the original
+claim. Refutation still requires a disagreement on actual inputs.
+
+For example, the second claim in `literal_run.hl` recovers the low
+eight bits of every input cell after variable-width encoding, followed
+by the end marker. Its proof needs to exclude the length, reserved
+and truncated outcomes on the writer's image. The bounded reader
+comparison covers all tapes independently of this round trip.
+
+**Induction over groups of constructors.** A unary function over a
+family with one recursive constructor and one or more terminal
+constructors may require a longer induction step. Discovery tries
+successive prefix lengths up to 16 with at most 32 cases in all.
+At each length it checks every shorter ending, including the empty
+prefix. Only the full prefix may use the equation on its remaining
+tail. Every payload position has its own binder. The replay package
+includes a lemma for each pattern and a structurally recursive
+comparison theorem. Lean checks coverage and strict descent. Failure
+to find a step leaves the claim open unless there is an actual
+counterexample. These limits never restrict the input sequence.
+
+**Composition of pure calls.** When the implementation
+and specification take the same intermediate input `p(x)` and pass
+the remaining arguments unchanged, the compiler first tries induction
+on an arbitrary value of the intermediate type. Replay specializes
+this stronger theorem to `p(x)`. A malformed producer does not make
+the comparison vacuous. Its calls still have to evaluate under the
+execution projection. Both consumers could agree on a wrong producer,
+so this rule alone establishes no independent property of `p`.
+
+For a comparison of `h(p(x), y)` with
+`k(q(x), y)`, the compiler may propose a unary function `m` whose input
+and result types connect the two intermediate values. The remaining
+arguments `y` are the same arbitrary inputs in positional order. Two
+independent inductions must establish
+
+- `h(z, y) = k(m(z), y)` for every intermediate value `z` and every `y`
+- `m(p(x)) = q(x)` for every input `x`
+
+Replay specializes the first theorem at `p(x)` and transports the
+second through `k` with the **same** `y`. The kernel checks the resulting
+equality against the ordinary entry points. Matching types only guide
+discovery. The compiler checks the entire dependency closure of each
+candidate and includes the successful candidate in the execution
+projection. No other claim becomes a premise. Direct induction runs
+first. When that fails, at most eight typed candidates are considered,
+starting with the functions already needed by the comparison.
+
+A capacity proof may follow nonrecursive forwarding functions as
+long as the same budget argument reaches the limiter. Replay applies
+the limiter bound to the specification entry with its original
+arguments. Arithmetic on that slot requires a separate proof.
+
+Structural returns have a separate execution projection.
+`HaleIR.Structural.Code` uses the resolved typed requests in this
+claim's dependency closure. A request carries actual argument values.
+The body matches the first argument when the source inspects its tag.
+Each `bind` evaluates its left operand before passing that result to
+its continuation. Calls evaluate arguments in positional order and
+require a derivation for the requested body. A guard evaluates just
+the selected branch. Word primitives use `HaleIR.eval` on their
+evaluated operands and positive-literal remainder uses signed
+`BitVec.srem`.
+
+`c_N_projection` proves that the terminating evaluations of each
+request have exactly one result and that this result exists for every
+input. The proof relates the evaluation to its separately emitted
+equation. Self calls use induction on an immediate recursive child.
+The theorem also transfers the proved equality between each member
+and the specification to all their possible returned values.
+`Projects.substitute` permits distinct request types and bodies.
+It requires equality of the observed values. No statement about
+allocation, termination under a stack limit, elapsed time or the
+command's output follows. The projection inventory is stored in
+`structural_projections`. It records the request indices within
+this package and the resolved function names.
+
+The structural program's optional `command` records the arguments of
+the equality assertions and the final signed print in an ordinary
+free `main`. Each `Value::Apply` uses the program's function table.
+A `Value::Construct` carries the family and the variant index in that
+family. Neither index is a position in a claim's dependency list.
+
+The command accepts immutable locals, `std::test::assert` on word
+equality or `std::test::assert_eq_int` with a literal message, and
+one final builtin `println` of a word. `equalities` preserves both
+operands in source order. The first false equality prevents the
+print. `printed` is the argument expression even when the command
+would fail. The projection never assumes a check passes.
+
+The same typed reader projects the operands and constructor fields.
+It substitutes every local with a closed value and validates all
+called definitions, including unused initializers. `order` gives
+the checked dependency indices with callees before callers. Closed
+expressions allow 96 levels and the entry allows 4096 nodes counting
+each expanded use and each initializer. The projection rejects
+additional effects, other statements and unresolved calls. An absent
+command leaves the independent return and projection theorems intact.
+
+When the entry calls a member or the reference, the claim's equations
+cover all its dependencies, and it has at most 64 equality checks,
+`c_N_command` proves `HaleIR.Structural.Command.Projects`. This root is
+listed under `command` in the `structural_projections` row.
+`HaleIR.EquationsN.command` contains the ordered checks and the
+signed print argument. `commandResult` expresses the expected
+outcome directly over the same closed inputs and equations.
+
+`Command.Executes` evaluates each operand with the same `Runs` relation
+as `c_N_projection`. It continues only on equality. A failed check
+gives `none` without evaluating the rest of the command. Reaching the
+printer gives `some w` for the argument word. The theorem shows that
+each possible outcome equals `commandResult` and that this result
+exists. It does not establish host rendering, status, allocation or
+the diagnostic emitted on failure. A Wasm entry's return value and
+the process status propagated by its host are separate observations.
+Reading the entry and substitution of immutable locals remain trusted.
+
+Where the command uses a proved member, `c_N_outcome` transports the
+same execution relation to `specifiedResult`. The compiler replaces
+member applications in the observation by the reference at the same
+arguments, using the universal member equations. It retains ordered
+checks except those whose operands become identical. The program and
+its execution evidence are unchanged. `Command.Projects.compare` requires
+equality of the complete optional results for two projected commands
+even when they use different request types. It gives equivalence of
+their sets of outcomes in this fragment. A shared claim alone supplies
+no such equality. Both roots remain separate from linked evidence.
+
+For a structural claim returning a word, `c_N_print_I_as_R` applies
+`HaleIR.PrintsWord.transfer` to each member request `I` and the
+specification request `R`. The adapter supplies one decoder per
+argument from the same host input. Its precondition must cover
+successful decoding and any target resource requirements. On that
+domain it must establish both
+
+- `member_execution`, a `Runs` derivation for request `I` on those
+  arguments with the adapter's word as the result, and
+- `prints_word`, a `HaleIR.PrintsWord` proof that the target command
+  prints that word and exits successfully on the same host input.
+
+The transfer uses uniqueness of ordered execution to identify the
+word with the member's return, then uses the proved return equality
+to conclude `PrintsWord` for the specification. Both observations
+and the precondition are unchanged. Raw command events alone leave
+their rendering and the behavior of the target adapter open.
+
+Each `structural_projections` row lists these conditional roots in
+`word_transfers`, with indices into its `functions` table. The field
+is absent for constructor-valued returns. `ingest-lean --package`
+checks the indices and premise labels. Before folding imports, it
+compares the full function index set with the projection's request
+types and direct execution proofs. A print transfer must use its
+stated request, reference and member equation. For a closed command,
+the request indices in its code must match the functions in its
+result and the execution proofs used directly. A transported outcome
+must use that command proof and the member equations for its
+replacements. Ingestion imports the compiled package and checks each
+reported command or outcome against its complete type without extra
+premises. It reconstructs each print transfer from the reference
+argument types and the member request. The same host input
+must drive the decoders and the same precondition must apply to both
+premises and the conclusion. An extra premise or a change to their
+order invalidates the reported contract. Lean checks the order, arguments
+and multiplicity of the supplied calls. Source names remain
+compiler-supplied labels. The target still owes both premises.
+
+The structural projection, command, outcome and conditional print
+transfer are model proofs. The inventory reserves those names even
+if an optional projection row or field was omitted. Linked evidence
+requires a separate artifact proof. A claim ordinal in a linked root
+name must agree with the ordinal on the binding. A command may cite
+a model outcome as a reference while supplying its own proof of the
+printed result.
+
+Parsing, typing, resolution, mapping the checked declarations to the
+request signatures and extracting their match arms and expressions
+remain trusted. The structural equations still come from that same
+extraction. Replaying the projection checks the translation from the
+ordered operations to total functions, including the result on every
+constructor. It cannot detect a front-end mistake common to both
+representations.
 
 `HaleIR.RefinesBy` relates two executions under one input predicate and
 an explicit observation relation. It allows different representations of
@@ -2644,9 +2962,10 @@ compose. Two implementations satisfying common predicates can still
 disagree on an outcome. A comparison of state, events or failures must
 specify which observations matter and justify that comparison separately.
 
-`HaleIR.SameWord` observes just the return on all inputs. Both
-`Refines.sameWord` and `ReturnsLike.member` expose this relation for a
-selected function in the model. The latter checks the ordered group
+`HaleIR.SameResult` observes just the complete return on all inputs.
+`ReturnsLike.member` provides this relation for a selected entry.
+`HaleIR.SameWord` specializes it to words, as used by `Refines.sameWord`.
+`ReturnsLike` checks the ordered group
 against the reified entries for the structural fragment. To transport
 an output proof, `PrintsWord.transfer` also requires a target execution
 under its own explicit precondition, decoded stdout equal to the signed
@@ -2713,7 +3032,7 @@ Bitwise `&`, `|`, `^` and `~` operate on all 64 bits. Both `<<` and
 zero and 63. A body with an unsupported shift leaves its consumers
 open. The verifier never reduces a shift count modulo the word size.
 
-For an equality of bit expressions with at most 256 nodes across
+For an equality of bit expressions with at most 512 nodes across
 both operands, the compiler traces each output bit to a Boolean
 expression on indexed input bits. It simplifies constant inputs to
 gates and cancels equal inputs to exclusive-or. Identical routes at
@@ -2723,6 +3042,24 @@ refute it. A counterexample still needs an actual input assignment.
 and checks every position by kernel reduction. This proof does not
 depend on a native computation oracle. The source projection, including
 the width of each operand, remains trusted.
+
+An equality can also factor both operands through one common subterm
+`source & mask`, where the mask is a nonnegative literal. Replacing
+every copy of that subterm, including occurrences in guards, must
+leave no free inputs besides the replacement variable. The source
+itself may depend on several words. `HaleIR.Bits.masked` uses the
+typed substitution theorem and the upper bound on bitwise AND.
+The kernel compares the two residual expressions on **every** word
+from zero through the mask, inclusive. This is sufficient even if
+some words in that interval cannot occur. A disagreement refutes a
+claim only with a concrete assignment that fails the original goal.
+
+Search considers at most eight candidate masks, at most 1024 values
+per table and 524288 node visits charged by the sizes of both
+residual terms per row. Refusing an oversized table consumes no
+rows of that table. An exhausted search records the limit if the
+other rules also fail. The bounds limit discovery only. They impose
+no restriction on the original inputs.
 
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
@@ -3054,6 +3391,50 @@ The checked body, its projection and the mapping of
 logical fields to runtime storage remain inputs. Neither a linked
 dispatch proof nor an external commit follows from the model.
 
+### Saturation over selected laws
+
+A proof projection over a finished application model may supply a
+table of scoped first-order statements. Keys identify obligations
+by provenance. They never establish a proposition. Each ordered
+data binder has its own sort. Each variable is a data ordinal within
+one statement. The producer must preserve symbol identity, application
+order and sort identity, including distinctions such as wrapping versus
+unbounded arithmetic. A projection that cannot preserve a domain or
+binder dependency must decline it. Local assumptions occupy a separate
+ordered list. Their indices cannot denote data variables.
+
+Only an explicit proof request may run the shared worklist. The
+checker first tries each goal in isolation. Accepted seeds have round
+zero. Each later round sees only facts accepted in earlier rounds.
+A typed application supplies one argument per data binder and one
+justification per assumption. A justification uses a target assumption
+or an earlier checked fact with all its arguments and assumption
+indices. An equality step can follow one or two oriented links.
+An equality may use the identity argument for an otherwise undetermined
+slot when both ordered binder lists have identical sorts. Each premise
+still needs a justification after substitution.
+Congruence lifts one such link into one position of an otherwise
+identical application. Intermediate results become available together
+at the end of the round. The worklist revisits open goals when a
+conclusion or a rule premise can be affected. It does not synthesize
+new claims.
+
+The independent evidence validator checks scopes, signatures, exact
+substitution, argument and premise counts, path orientation and strict
+round descent before the producer-specific proof checker admits a
+step. Replaying a selected proof requires its complete earlier evidence
+and new seed checks. Producers must bind the table and checker to the
+same model. No serialized verdict, source proof or unchecked law may
+stand in for that check.
+
+The default search stops at 32 rounds or 1,000,000 work units. Seed
+checks, goal visits, candidate scans, assumption scans, pattern matches
+and substitution visits consume work. A statement has at most 4,096
+nodes including binders and assumption entries, with term depth at
+most 64. A limit leaves unfinished goals open. A fixed point means
+only that the implemented rules admitted no additional obligations.
+Ordinary checking and runtime compilation do not request this search.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
@@ -3310,6 +3691,44 @@ exact equality with the extracted row. This checks structural
 correspondence relative to the extractor. No claim of mathematical
 validity, executability or absence of axioms follows from the graph.
 
+### Proof recovery from scoped data
+
+The opt-in `--kernel --prove` pass consumes the records recovered from
+the Hale frontend. It does not change the record layout or the generated
+structural laws. Only closed, safe, monomorphic theorem statements with
+complete occurrence types are eligible. The projection maps an ordered
+telescope into the shared exact index statement. A proof binder keeps
+its slot in the de Bruijn environment and its position among the other
+binders. It never becomes a data argument. Each finite domain refers to
+an earlier natural argument. Natural sizes are unbounded even at zero,
+where a dependent finite domain is empty.
+
+The projection checks constructor identities, universes, argument
+sorts and supported instances, including the particular natural
+semiring for oddness. It stops expansion at the input limit published
+by the verifier. Unsupported structure is a projection failure.
+A projected statement is passed to the shared discovery entry point
+without the source name, proof or proof dependencies. Failure there
+carries the producer's reason, including unresolved search, unsupported
+reasoning or an exhausted budget. None implies a counterexample.
+
+The generated `HaleKernelProofs.lean` imports only Lean and is
+compiled separately with the project toolchain outside the project's
+search path. In a fresh environment the bridge checks each candidate's
+owner, imports and axiom inventory. A second environment loads the
+selected source module. It uses the kernel to typecheck the candidate
+statement and compare it by definitional equality with the original
+closed theorem type. A mismatch is a correspondence failure. Only a
+successful comparison of an independently checked proof earns a
+`holds` verdict. A compiler or replay failure aborts the command.
+The checked graph remains available with an incomplete proof run.
+The original theorem proof remains outside this process.
+
+`--check-kernel DIR --prove` regenerates the four graph files,
+`HaleKernelProofs.lean`, `KernelReplay.lean` and
+`correspondence.json`. Replay recompiles the fresh candidates. It
+does not load proof objects from the directory being checked.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
@@ -3400,6 +3819,18 @@ imports the union of the manifest's model, derivation, execution and
 linked theorem roots. It records the roots in `roots.txt`. A manifest
 with no theorem roots cannot be audited. If supplied, the linked file
 must match the manifest's byte length and SHA-256.
+For a supplied Wasm module Lean also checks that the entire byte
+sequence equals the imported `artifactBytes` used by the instruction
+reader. This includes custom sections and trailing zero bytes. Omitting
+`--artifact` leaves the external file unchecked.
+
+Before folding imports, each direct artifact proof must be a theorem
+or lemma with a body declared in the package's `Artifact` module.
+This includes roots already selected in another role. Its dependencies
+may include model and derivation proofs from other modules. Module
+ownership alone does not check the meaning of an artifact theorem
+or establish which executable supplied its bytes.
+
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
 their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists
@@ -3425,6 +3856,57 @@ Manifest contents determine the coverage denominator. Ingestion does
 not check the manifest against source. Run `hale verify` with
 `--lean-check` for freshness and `--check-lean` for kernel checking of
 the original package.
+
+### Streaming verification of closed audit projections
+
+`--verify-architecture APP ROOT -o DIR` accepts only the canonical
+unfolded, single-root audit fragment. Both passes over the dump must
+match by digest. Every declaration must be reachable, all declaration
+references resolved, the binding witnesses valid and all five trust
+effects absent. Compute the same ownership quotient as ingestion.
+Compare the source bytes with canonical emission in order and parse
+the actual bytes with the Hale parser and one shared effect table.
+Check every typed method shape, branch, argument, statement and proof
+receiver, owner, parameter initializer, group, law and entry point.
+A discrepancy prevents certification. This is a closed grammar with
+direct calls and no bus, adapters or carried dispatch. Whole-seed
+elaboration of arbitrary programs is outside this mode.
+
+The package contains the compiler's embedded HaleCore and the
+complete lower rows read by these laws. Method ordinals are `3*d`,
+`3*d+1`, `3*d+2` for declaration, statement and proof methods of
+declaration `d`. Empty relations have no method. Free ordinals are
+`3*n` for the headline and `3*n+1` for main. The source-to-model map
+renumbers functions injectively by ordinal and owner layer. A
+membership carries both. Free functions have rank one above the
+maximum. Direct sites include the two entry calls, each nonempty
+relation's dispatch and every distinct use in each relation.
+The target layer and the nonnegative source minus target layer
+accompany each endpoint pair. Cross-owner calls must strictly descend
+between theories. No site is removed by the rank check. The only direct
+effect label in an accepted source is main's allocation.
+
+`Data.lean` holds ordered lists of base64url digits. Each natural
+uses five payload bits per character in little-endian order, with bit
+five marking continuation. Each block ends after 8192 complete rows or
+at table end. The three tables carry (locus, layer), (method, owner,
+layer) and (caller, callee, target layer, layer difference). File
+comparison enforces the exact encoding, including block boundaries.
+Lean decodes every block and proves the complete direct-call derivation
+using HaleCore. A path induction establishes non-increasing rank for
+arbitrary path lengths, including paths crossing blocks or cycles.
+The package checks all upward exclusions, all trust exclusions, the
+horizon mask and sealing, with execution consequences for every
+reachability exclusion over programs with this lower relation.
+No independent list of selected proof roots, reachability slice,
+execution-size cutoff or native decision oracle is used.
+
+`--check-architecture DIR APP ROOT` regenerates these sources, checks
+every expected file and the manifest, and compiles the fresh sources
+only. Extra files do not participate. The source correspondence check
+and kernel checks are separate obligations. The claim concerns the
+architecture of a supplied graph. The validity of Lean declarations
+and the extraction provenance require independent evidence.
 
 ### Determinism
 
@@ -3474,7 +3956,8 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256); for a computed publish inside a stdlib body, bounded by its locus's declared patterns, a `bus` hop from the entering function to every subscription a pattern overlaps and every adapter bound to a subject a pattern admits |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
 | `groupDefs` | `⟨group, base, exFns, exLoci⟩` | F.69 set algebra: each group declared `base except { … }`, with its `group_exclusions` rows expanded as members are; the package proves `groups_defined : groupDefsOk model = true` — every such group's `fns` and `loci` are its base's less the exclusions — so the difference is the kernel's to re-check, not the compiler's to assert |
-| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
+| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | Named `declares_publish` rows and named `subscribes` rows through the handler's locus (`member_of`). |
+| `literalPublishers` / `literalSubscribers` | `⟨topic, locus⟩` | Route membership of literal ends whose wire has a declared topic. These contribute to `routesOf` alone. A literal address supplies no named endpoint, seed coverage or topic count. |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
@@ -3759,7 +4242,8 @@ projection table above describes them, and `derivationOk` compares:
   statement of `subjects_can_overlap`: two `**` patterns when one root
   is a prefix of the other, a `**` pattern and a literal when the
   literal lies under it, two literals when equal — carrying
-  `topicOf`, the named topic or the first declared on the wire; a hop
+  the sender's optional declared topic, with `none` for a literal.
+  The derivation also includes a hop
   from each send and each absorbed send to the `send` of each binding
   that **takes** it, `Binding.takes` as `BoundSend::takes` reads it;
   and, for a computed publish, a hop to every subscription a pattern
@@ -3767,9 +4251,12 @@ projection table above describes them, and `derivationOk` compares:
   put in the compiler's order (`canonEdges`: the call sites and the
   carried calls are stated sorted and merged in linear time, the bus
   hops sorted) and compared with `full.edges` for equality.
-- `fnPublishes`, `subscribersAt`, `locusSubjects`: as sets, each side
+- `fnPublishes`, `subscribersAt`, `literalSubscribers`, `locusSubjects` as sets, each side
   sorted (`setEq`, a fuelled merge sort the kernel can unfold;
   `List.mergeSort` is well-founded and `decide` cannot).
+  Route accounting uses `topicOf` for a send site or literal subscriber,
+  falling back to the first topic declared on an equal wire. The
+  publisher declaration tables remain compiler inputs to the model.
 - `routes`: row for row, one per topic in topic order, the shedding
   subscribers and discarding sends canonical.
 
@@ -3822,9 +4309,11 @@ handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
-derivation. A sample of ten cells runs in CI's `lean` job; the full
-matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
-workflow. A violated claim has no refutation certificate yet: the
+derivation. CI checks ten generated graphs with named endpoints
+and two more with literal or wildcard receivers. In the latter graphs
+the oracle retains the delivery path and expects zero named subscribers
+for the selected topic. The nightly `lean-corpus` workflow checks all
+98 graphs with `HALE_MATRIX=full`. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
 
 ### The semantics
@@ -3902,7 +4391,7 @@ them, and the theorem says so.
 the lower rows' derivation (`derivationOk`, which the package proves),
 `(forbidReaches s d v avoid during).holds m` gives that in every
 reachable configuration, no running frame of a function of `d` lies
-in scope of a root of `s`. In package schema 14, `InScope` requires an
+in scope of a root of `s`. Since package schema 14, `InScope` requires an
 unmasked root and either that very function or a chain from it.
 `inScope_reach` maps the former to `Reach.refl` and the latter through
 `carries_reach`. Regenerate earlier packages to get this statement.
@@ -3945,12 +4434,30 @@ destination, `effects_full` and `effects_runs` in
 `lean/Verification/Effects.lean` cover a non-avoided root at zero distance
 and every running frame carrying a selected positive path from a root.
 The frame's function carries none of the selected atoms.
-`sliceOk` costs the kernel the
-stated edges times the roots and closure; `--lean-runs-budget <n>`
-(default 1,000,000) leaves a theorem over it unread and the manifest's
-`derivation.runs_skipped` says so; `derivation.runs` names the theorems
-read. The generic theorem is checked when HaleCore builds, whatever a
-package states.
+
+In schema 15, for either destination, `c_<ordinal>_visible` states the exclusion for
+a running frame or a sender still in the queue. The public
+`c_<ordinal>_runs` theorem specializes it to the running frames, so
+replaying this root checks the queue argument too. The induction in
+`Execution.visible_of_running` uses the frame at publication. The
+sender can finish while the message remains pending. This lift applies
+only to a property of the frame itself. It gives no guarantee about
+the current receiver state, delivery time or acknowledgement.
+
+For slices spanning more than one edge table chunk, the kernel checks
+each of the three `sliceOk` conditions in blocks of at most 64 edges.
+`lean/Verification/Slice.lean` joins each prefix to its entire remainder
+and joins the chunks in table order. The result has the original
+`sliceOk` type, including the same roots, avoidance set and closure.
+The blocks bound the size of each decision. The total work still
+includes scanning the opposite table for membership.
+
+The execution budget multiplies the full edge count by the number of
+roots and closure members combined (with a minimum multiplier of one).
+If the cost exceeds `--lean-runs-budget <n>` (default 1,000,000), the
+manifest records the skipped theorem in `derivation.runs_skipped`.
+`derivation.runs` names the theorems read. HaleCore checks the generic
+theorem whenever it builds, independently of the package.
 
 ### Which claims describe executions?
 
@@ -4224,14 +4731,19 @@ a time. `CMP` and `TEST` record the two compared values. `MOV` and
 it. Where a target CPU's scheduling places a move relative to a
 comparison does not change the decoded expression.
 
-A native `@export` callback and a native function that uses a scratch
-subregion have no linked proof. Their frames could only be recognized
-as fixed instruction sequences, and such a sequence changes with the
-target CPU, the C compiler that builds the runtime and the linker. A
-claim any of whose subjects is such a function is left unbound on a
-native target. The manifest lists it under
+A native `@export` callback has no linked proof. Its frame could only
+be recognized as a fixed instruction sequence, and such a sequence
+changes with the target CPU, the C compiler that builds the runtime and
+the linker. A claim any of whose subjects is such a function is left
+unbound on a native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
-proof are unaffected. Wasm32 decodes both kinds of entry.
+proof are unaffected. Wasm32 decodes that kind of entry.
+
+A native function that uses a scratch subregion is not matched against
+a sequence either. Linux x86-64 and macOS ARM64 follow it one
+instruction at a time into a tree of events, as "Entries in a scratch
+subregion" describes. The other native targets leave a claim over such
+a function unbound, in the same way.
 
 An integer subject outside the target's argument limit also leaves
 its entire claim unbound, including both sides of an equivalence.
@@ -4328,6 +4840,14 @@ fixture across a list of target CPUs.
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
+* For the value of a private Wasm word function without a scratch
+  region, `WasmBranch.lean` also interprets empty blocks, `br` and
+  `br_if`. Branch depths count active blocks in the current function.
+  Each arm runs to completion with its own locals, operands and caller
+  frames. The shared word comparison selects the returned value.
+  Each path allows up to 512 instructions and six conditional branches.
+  Both arms must check. A value derived this way supplies no fixed
+  instruction trace for constant-time, step or deadline proofs.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -4335,8 +4855,9 @@ fixture across a list of target CPUs.
   `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
   effects(syscall))` binding checks host freedom directly. A function
   returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
+  `terminates` and `deadlock_free` use totality of the decoded word
+  expression. This includes private Wasm entries where both arms of a
+  structured branch have a checked result.
 * A linked `noninterference` law produces a theorem comparing the results
   of the linked function when only the named argument varies. An `equivalent`
   law requires two eligible functions in the same linked file. Both symbols
@@ -4603,6 +5124,17 @@ and a branch over a store. ARM64 also accepts a pair store with two
 valid destinations. These are bounded decoders. A new instruction
 sequence needs a checked interpretation before it can pass.
 
+On Wasm32 an integer method starts with its receiver in local zero.
+The typed local and operand stacks retain the receiver's identity across
+moves. An untouched i32 temporary cannot address a field. Empty blocks
+can nest, and a branch selects a continuation by its label depth. For
+each conditional branch the reader executes both continuations through
+the method return, then selects each resulting field with the decoded
+test. Later stores and loads see the earlier writes along their own
+path. The reader permits six conditional branches per path, with the
+body length bounding the number of instruction steps. This checks the
+whole vector of field updates even for a claim about one field.
+
 * `update_lL_mM` equates the resulting vector with the composed source
   assignments for all input words. `commit_lL_mM` applies it to a live,
   aligned receiver of adequate capacity in the target address space.
@@ -4649,29 +5181,61 @@ sequence needs a checked interpretation before it can pass.
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
   remain assumptions. The contracts do not justify timing or isolation
-  claims. A native target leaves such an entry unbound.
+  claims. Linux x86-64 and macOS ARM64 follow such an entry as a tree
+  of events and state `scope_F` for it too. The other native targets
+  leave it unbound.
 
 ### The parts of a linked proof
 
-The two linked proofs below, of record state and of a session handler,
-have four parts, and each is named apart from the others.
+The linked proofs below, of a `refines` claim, of an entry in a scratch
+subregion, of record state, of a method's model step and of a session
+handler, have four parts, and each is named apart from the others.
 
 * The **reference** is a term of the application model. It comes from
-  the source and is the same for every artifact built from it:
-  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
-  keyed handler.
+  the source and is the same for every artifact built from it: the
+  reference function's typed body for a `refines` claim,
+  `transition_lL_mM` for a method under a state claim, `method_N` for
+  a method with a model step, and `HaleSession`'s worker for a keyed
+  handler.
 * The **obligation** is a statement that relates a run of the linked
-  code to the reference: `HaleTrace.Realizes` for a method, and
-  `HaleTrace.accepts` with `run_serves` for a handler. It names no
-  instruction, no analysis and no target, and it covers what a run
-  does that an observer can tell: the state it leaves, the calls it
-  makes with their arguments, their order, and whether it returns.
+  code to the reference: `HaleReference.Computes` for a `refines`
+  claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
+  `HaleTrace.Realizes` for a method under a state claim,
+  `HaleTrace.Answers` for a method with a model step, and
+  `HaleTrace.accepts` with `run_serves` for a keyed handler. It names no instruction, no analysis and
+  no target, and it covers what a run does that an observer can tell:
+  the word it returns, the state it leaves, the calls it makes with
+  their arguments, their order, and whether it returns.
 * The **discharge** proves the obligation for one artifact. Today it
   is an instruction reader and an analysis with a soundness theorem,
   evaluated by the kernel on the linked bytes.
-* The **trusted base** is what the obligation takes without proof: the
-  reader's translation of each instruction, and the representation,
-  which says where the model's state and arguments are in the machine.
+* The **trusted base** is what the obligation takes without proof. The
+  reader's translation of each instruction is one part. The
+  representation is another: it says where the model's state and
+  arguments are in the machine. The third is the platform's calling
+  convention for every routine the code calls: the routine returns to
+  its caller, and it leaves the callee-saved registers, the registers
+  the caller saved on its stack and the return address as they were.
+  A record method's reader is also told which routines the method may
+  call, the arena routines, and takes it that each has its arguments
+  in registers: across a call to one of them a word the method keeps
+  in its frame is still there, unless an address in the frame was
+  handed to a call or stored to memory before. An x86-64 method spills
+  to its frame across these calls where an ARM64 one has a register to
+  spare, so without this the first is not followed.
+
+The trees are defined in three files. `Events.lean` has the tree, its
+terms and `Tree.run`, which is what a tree means: the events of one
+execution and how it ended, for one state of the registers at entry
+and one answer to every load and call. `Tree.value` is the word a
+returning run leaves in the return register. Nothing in that file
+reads an instruction, and every obligation above that mentions a tree
+is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
+has the x86-64 and ARM64 readers that build a tree from linked bytes.
+`Trace.lean` has the session protocol and its check. `Record.lean` and
+`Reply.lean` have the analyses of a method's tree and what they owe,
+and need nothing of the session protocol. A reader for another target
+has to produce a tree and nothing else.
 
 Another compiler, another optimization or another target changes the
 bytes the discharge is run on and nothing else. Two artifacts that
@@ -4684,6 +5248,113 @@ from its own layout and calling convention.
 What the obligations do not yet cover is failure in a method, since
 `Realizes` requires the run to return, and anything the model has no
 term for, such as a failed publication in `HaleSession`.
+
+### A `refines` claim on linked entries
+
+`require refines(all G, f)` is bound to the linked entry of each member
+of `G`. The reference is the typed body of `f` that `HaleIR.Refines`
+already names. `f` itself does not have to be linked, and often is not:
+the optimizer inlines it or drops it. The obligation is
+
+```lean
+def HaleReference.Computes {n : Nat}
+    (run : List (BitVec 64) → Option (BitVec 64)) (spec : HaleIR.Expr n .word) : Prop :=
+  ∀ ρ : HaleIR.Inputs n, run (List.ofFn ρ) = some (HaleIR.eval ρ spec)
+```
+
+`c_N_bytes`, or `c_N_fF_bytes` for a group of several, states it with
+`run linked_F` and the reference's body: on every list of arguments the
+linked entry returns the word that body evaluates to, under the typed
+model's own evaluator. `HaleIR.Inputs`, `HaleIR.Expr` and `HaleIR.eval`
+are the definitions the model's theorem uses, not copies of them.
+
+The proof has three steps and none of them is specific to the program.
+`refine_F` relates the entry to the member's own model term.
+`c_N_model` states that the rendering of that term in `refine_F` is
+`HaleIR.eval` of the member's typed body. The model's theorem `c_N`
+gives the member's agreement with the reference. `HaleReference.member`
+reads it out for one member by its place in the theorem's list, where
+each function is named once, which the package decides. A change to a member's linked code
+fails the first step, and a change to the reference fails the model's
+theorem.
+
+A claim is bound for every member or for none. The binding names the
+reference in `reference_function` and `reference_symbol`. A member that
+uses a scratch subregion is bound where such an entry can be read, and
+the claim is left to its model theorem elsewhere. The statement says
+nothing about a member's callers.
+
+`tests/lean/verification/refinement.hl` has two members under one
+reference and a third under another, and `folds.hl` has four counted
+loops against closed forms.
+
+### Entries in a scratch subregion
+
+A free function with a counted loop lowers to arithmetic between two
+runtime calls: `lotus_arena_create_subregion` on the caller's arena,
+and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
+macOS ARM64 the instruction readers follow such an entry into a tree,
+and the obligation is on the tree's runs:
+
+```lean
+def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
+    (t : Tree) (f : List W → Option W) : Prop :=
+  ∀ e : Env, ∃ more₁ more₂,
+    (t.run sp e 0 fun _ => 8) =
+      ([.call create (e.reg arena :: more₁) [] (e.oracle 0),
+        .call release (e.oracle 0 :: more₂) [] (e.oracle 1)], .ret) ∧
+    (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
+```
+
+For every state of the registers at entry and whatever the two calls
+return, a run makes those two calls and no other call, load or store.
+The first is given the arena the caller passed and the second the word
+the first returned. Neither is handed an address in the function's
+frame. The run returns, and the word it returns is `f` of the words in
+the argument registers. `scratch_F` proves it with `run linked_F` for
+`f`, and `refine_F` proves that `run linked_F` is the model's value, as
+for any other entry. The entry names the theorem in
+`regions.execution`, beside the two routines' addresses in
+`regions.targets`, and `hale ingest-lean` takes it as a root of the
+replay inventory.
+
+`HaleTrace.bracket` is the check that discharges it and
+`bracket_checked` is its soundness. The check accepts any code whose
+tree has this shape. It takes the returned word as an expression over
+the argument registers, and refuses a word that a load or a call
+returned, an address, a register the function lost across a call, and
+a choice made on less than a whole word.
+
+`Scratch.balanced` connects a run to the subregion contract
+`HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
+on the contract: a creation has to be of a fresh child of the parent,
+and a release of the newest child. Where the arena the caller passed
+is the contract's parent and the child the creation returned is fresh,
+the replay of a `Scratch` run ends with the regions as it found them.
+The subregion the entry opened is released before it returns, and
+nothing else was released. `scope_F` states the same balance on the
+decoded expression, as on Wasm32.
+
+Proved, for one artifact: the obligation and the balance above.
+Assumed: the reading of each instruction, where the arena and the
+arguments arrive, the calling convention of the two routines, and the
+subregion contract, which covers neither the allocator's internals nor
+a failed creation. Not followed, and so left to the model theorem: an
+entry that allocates in its subregion or makes any other call, a
+branch between the two calls, more arguments than arrive in registers,
+and the other native targets. Such a claim was left to its model
+theorem before as well. What is new is that an entry of this kind
+whose instructions the readers do not know is refused with the rest of
+the artifact proof, as any other linked entry is. A runtime that
+linked without either routine cannot have such an entry.
+
+The readers gained the forms these entries use: on x86-64 `LEA` with
+an index register scaled by one to eight and no displacement or an
+8-bit one, and `IMUL` of two registers. On ARM64, `ADD` and `SUB` of a
+register shifted left by up to three bits, `LSL` by one to three, and
+`MUL`. A term of the tree can be a wrapping product. The record
+analysis of the next section still refuses a product stored to a state
+word.
 
 ### Record state behind the receiver's pointers
 
@@ -4720,8 +5391,11 @@ and the method's arguments:
   word in scope. A store to any other word of the receiver, a pointer
   to a record among them, through an argument, or to a word outside
   the scope is refused.
-* A test has to compare two followed values as whole words, for
-  equality or signed order. The two sides are joined word by word.
+* A test that compares two followed values as whole words, for
+  equality or signed order, joins its two sides word by word. Any
+  other test, of a word the analysis does not follow or of less than a
+  whole word, is accepted only where its two sides leave every state
+  word with the same value, so that what it compared does not matter.
 * A call has to be to `lotus_arena_create_subregion`,
   `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
   `lotus_set_caller_arena`.
@@ -4857,6 +5531,195 @@ is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
 since the initial vectors are the model's, and so are the callers,
 concurrent observers and an interruption in the middle of a method.
+
+### A child locus's state
+
+A locus can hold another locus as a parameter. The child's signed
+words are state of the parent too, named through the parameter
+(`probe.peak`), and the projection lifts each of the child's methods
+into the parent's state. On Linux x86-64 and macOS ARM64 the linked
+check follows both.
+
+`cells` gives a child's word as the offset of the parent's pointer to
+the child and the offset of the word in the child. The second is read
+from the child's own layout: a child locus begins with its own header
+word, so its first signed word is not at its start, as a record's is.
+The compiler keeps the methods of a locus with a child, and the
+child's, in the linked file for the check to read.
+
+The parent's own methods owe `Realizes`, as before. Where the compiler
+inlined a child's method into a parent's, the parent's tree stores to
+the child's word through the pointer and the analysis follows that. A
+parent's method that calls a child's method as a routine of its own is
+refused: the call is not to an arena routine, and nothing yet carries
+a callee's proved effect into its caller.
+
+A child can be called on its own, so a claim over the parent has to
+hold across the child's methods as well. Each is an entry of the
+parent with an `under` object, which names the child's locus, the
+parent's pointer to it, the child's own cells and the parent's
+position of each. The child's method is read with the child as its
+receiver, over its own words. `HaleTrace.under d at code` puts its
+program in the parent's positions: the child's word `i` is the
+parent's word `at[i]`, and the parent's other words stay. What it owes
+is
+
+```lean
+def HaleTrace.RealizesUnder (p : Pointer) (field : Int) (S : List Cell) (self sp : Nat)
+    (regs : List Nat) (t : Tree) (F : List W → List W) : Prop :=
+  ∀ (e : Env) (P : W) (m0 m' : Mem), e.reg self = m0.pointer p (P + BitVec.ofInt 64 field) →
+    Sep p P m0 S → Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state p P m0 m' S = F (state p P m0 m0 S ++ regs.map e.reg)
+```
+
+For a parent at `P` whose pointer at `field` is the child the method
+is run on: under the parent's separation, and with calls that keep the
+parent's state, every run returns and leaves the parent's state words
+as `F` gives them, where `F` is the lifted transition from the source.
+`commit_lL_mM` proves it from `realizes_under_of_program`, which rests
+on two facts about a method the analysis accepts. `under_runs`: it
+leaves the child's words as the analysis says. `update_frame`: it
+stores to nothing but its own state words, so a word that shares no
+byte with them, and that its calls keep, is as it was. That second
+fact is what leaves the rest of the parent's state alone. The package
+decides the side conditions on the two scopes: the child's cells are
+words of its own, each is the parent's cell at the stated position,
+and the parent names each word once.
+
+`c_N_lL_bytes` then runs over the parent's updates and the lifted
+ones.
+
+Assumed, beyond the two premises of the record proof, which are now
+about the parent's state: that the child a method runs on is the one
+this parent points to. A child reached from two parents, and a method
+run on another instance of the child's locus, are outside the
+statement. Not covered: a child that keeps records or children of its
+own, a `linearizable` law, a parent's call to a child's method that
+was not inlined, callers of either, and Wasm32.
+
+### A method's model step on its linked body
+
+The model gives each `@idempotent` method one step, `method_N`: the
+state after it and its reply, from the state before it and the request
+(see [Immediate repetition of a repository method](#immediate-repetition-of-a-repository-method)).
+It composes a step for a caller that adapts a request, makes one call
+to such a method and adapts the reply: a seam into a child's method,
+or an API handler over that seam. On Linux x86-64 and macOS ARM64 the
+linked check holds each of these methods' instructions to its step,
+whether or not a claim names its locus. The compiler keeps such a
+method in the linked file for the check to read.
+
+The method is read as a tree of events, as a record method is, and
+`HaleTrace.respond` gives what every run of it leaves in its state
+words and what it returns. Three things a handler does are followed
+beyond what a record method does.
+
+- It reads a request record. A record argument arrives as a pointer,
+  and its fields are *given words*: the register the pointer arrives
+  in, and an offset. A whole-word load of a given word is that word as
+  it was at entry. The method stores to none of them.
+- It makes a reply record. A call to an allocating arena routine
+  returns a fresh object, whose size is the call's second argument. A
+  store through that pointer is recorded, and returning the pointer
+  replies the record's words. Every word of the record has to have
+  been stored.
+- Its state can be its child's. A caller's state words are its
+  callee's: behind the caller's pointer to the child where the call
+  goes through one, with the fields the caller keeps beside them.
+
+What the method owes is
+
+```lean
+def HaleTrace.Answers (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) (F : List W → List W)
+    (G : List W → Reply W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)).delivered m'
+      (t.value sp e 0 fun _ => 8)
+```
+
+On every run replayed on the memory it started with, the method leaves
+the state words as `F` gives them, leaves the receiver's pointers to
+them as they were, and delivers the reply `G` gives. `F` and `G` are
+over the state words at entry followed by the method's inputs: the
+words its argument registers hold, then the given words. A `Reply` is
+a word, the words of a fresh record, or `other`, which says only that
+the run returned. A record is delivered where the run returns an
+address and the words at that address are the record's.
+
+`handles_N` is `Answers` with `F` and `G` taken from `method_N` itself:
+`hstate_N` is the state half of `method_N` on the listed words, and
+`hreply_N` its reply. A method that returns nothing owes its state
+alone. The statement names no instruction, and the model's definition
+is the one the model's own theorems are about. For a composed caller
+`method_N` is the composition the model wrote, so its `handles_N` is
+about the whole handler: the request adapted, the callee's step, the
+reply adapted.
+
+Where the model proved the step idempotent, the linked method inherits
+the law:
+
+```lean
+def HaleTrace.Repeats (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) : Prop :=
+  ∀ (e e' : Env) (m0 m1 m2 : Mem), e'.reg self = e.reg self →
+    inputs e' m1 regs givens = inputs e m0 regs givens → Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Apart p (e.reg self) m1 scope e' givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m1 →
+    Lives p (e.reg self) m1 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
+      (t.run sp e' 0 fun _ => 8).1 m2 →
+    state p (e.reg self) m1 m2 scope = state p (e.reg self) m1 m1 scope
+```
+
+Two runs in a row on the same receiver with the same inputs, the
+second starting on the memory the first left: the second leaves every
+state word as the first left it. The two runs may differ in everything
+else, where the request record is among them. `repeats_N` is
+`HaleTrace.Answers.repeats` applied to `handles_N` and to
+`idempotent_N`, the model's theorem. Nothing about idempotence is
+proved a second time on the instructions: the linked method owes the
+step, the step repeats, and the first run left the pointers to the
+state where the second run finds them.
+
+`artifact.methods` has a row for every method with a model step. A row
+with `"status": "linked"` names `handles_N`, and `repeats_N` under
+`repetition` where there is one. A row with `"status": "open"` gives a
+reason: the method keeps its model evidence, the linked check says
+nothing of it, and nothing is refused on its account. Read today: a
+method with no rejection whose reply is nothing or one integer, on a
+receiver whose signed fields are its own words, and a caller the model
+composes a step for over such a method. Open: a method that can fail,
+which writes its result through a pointer, a method of its own that
+replies a record, a record inside a request record, a child of a
+child, and a seam the compiler folded into its caller, which has no
+body of its own to read.
+
+A method in a read shape whose instructions the readers do not follow,
+or whose linked body does not agree with its step, refuses the
+artifact proof, as every linked entry does.
+
+Assumed: the premises of `Answers`. `Sep`: the state words share no
+byte with each other or with the receiver's pointers to them. `Apart`:
+no given word shares a byte with either. `Lives`: the routines the
+method calls leave the state, the pointers and the given words
+unchanged, and an allocation returns memory that shares no byte with
+any of them or with an earlier allocation, which later calls leave
+unchanged. That last is the allocator's contract and is not proved
+here. A given word is taken to be a word of the record the model
+names: that the pointer in the register is the request the caller
+meant is the caller's. Not covered: the method's callers, the dispatch
+that reaches it, a second request that arrives while the first is
+running, and Wasm32.
 
 ### Linked session handlers
 
@@ -5003,9 +5866,11 @@ whether the marker equals one. `WasmSession.lean` uses a normalized tree
 for the check and proves that its run agrees with the original under
 `Canonical`, which requires the bytes actually tested as Booleans to be
 zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
-`run_serves` to each normal return under that same premise. The dispatch
-implementation, transport and any observation after a terminal panic
-remain outside this result.
+`run_serves` to each normal return under that same premise. For a
+terminal run, `c_N_abort` uses the original tree and the same canonical
+byte premise to establish `HaleTrace.Stops`. Both outcomes use the
+shared protocol. The dispatch implementation and the transport remain
+outside the proof.
 
 On Wasm32 a request sender is an independent entry. The projection
 records the resolved function id of a local, parameterless unit method

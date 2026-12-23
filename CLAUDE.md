@@ -92,29 +92,11 @@ so two shapes are invisible to it and land on whoever types
   `ignore` only for real Rust that cannot stand alone, with the
   reason beside it.
 
-**A pull request runs the compiler suites; the merge queue runs
-everything.** `scripts/ci-scope.sh <base> <head>` prints `prose=`,
-`dna=`, `cli=`, `assets=` and `face=`. `dna` is true for a change under `dna/`
-(but the face's browser parts, below) or `iris/`,
-the host code that runs them (`hale-dna`, `hale-iris`, hale-cli's dna,
-iris, fleet and mcp verbs, the generated API clients and its `dna_*`
-tests), the DNA suite and its
-support code, the workflows, `.config`, `scripts/` or the API contract
-programs. `cli` is true when `dna` is, or for a change to hale-cli and
-the crates only it builds, `tests/hale` or the workspace manifests. `face` is true
-when `dna` is, or for a change only to the face's browser app, browser
-tests, notes or npm manifests (`dna/face/web`, `dna/face/tests`,
-`dna/face/*.md`, `dna/face/package*.json`); the face's head code
-(`dna/face/service`, `standard`, `examples`, `start.sh`) stays a DNA
-path. All three are true when the base is unknown or the diff empty. A
-PR runs the `dna` job only when `dna` is true, the `face` jobs only when
-`face` is, the `cli` jobs only when `cli` is, and never `parity` or `cross`: a compiler PR's checks are
-`quick`, `codegen`, the sanitizers and the `hale fmt --check` gate in
-the codegen build. The merge queue runs the full suite on the merge
-group before anything reaches `main`, and `main`'s own push run is the
-full suite as well, so a DNA or cli failure a compiler change causes
-stops it in the queue. `scripts/ci-scope-test.sh` pins the scope on
-synthetic diffs.
+**CI follows the diff on main.** See [the test matrix and promotion
+procedure](CONTRIBUTING.md#which-checks-run). Preview a PR with
+`bash scripts/ci-scope.sh origin/main HEAD`. The main queue includes
+pending ancestors. Both nightly and promotion from `main` to `releases`
+run all suites. Test scope changes with `bash scripts/ci-scope-test.sh`.
 
 **Releases are milestones; nightlies run daily** (`nightly.yml`, through the `build-binaries.yml`/`build-image.yml` a `v*` tag uses, publishing a `nightly-YYYY-MM-DD` pre-release and `:nightly`).
 

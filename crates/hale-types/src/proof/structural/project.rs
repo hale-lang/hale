@@ -1,5 +1,6 @@
 //! Resolve every constructor and every call before accepting structural
 //! equations. No matching by spelling of operations or induction examples.
+mod command;
 use crate::{proof::state::Sites, typed_bodies::TypedBodies};
 use hale_model::proof::structural::{Equations, Family, Function, Op, Program as Ir, Sort, Value};
 use hale_syntax::ast::*;
@@ -159,6 +160,17 @@ pub(in crate::proof) fn project(
         };
         ir.functions[index].equations = reader.read(f);
     }
+    // The entry has no structural signature and cannot be a self call.
+    ir.command = command::project(
+        programs,
+        &Reader {
+            ir: &ir,
+            sites,
+            typed,
+            index: decls.len(),
+            decls: &decls,
+        },
+    );
     ir
 }
 
@@ -185,11 +197,6 @@ impl Reader<'_, '_> {
     }
 
     fn read(&self, f: &FnDecl) -> Result<Equations> {
-        let expr = match (&f.body.stmts[..], &f.body.tail) {
-            ([Stmt::Return(Some(e), _)], None) => e,
-            ([], Some(e)) => e.as_ref(),
-            _ => return Err("needs a single pure return"),
-        };
         let fun = &self.ir.functions[self.index];
         let mut scope = Scope::new();
         for (i, p) in f.params.iter().enumerate() {
@@ -200,6 +207,21 @@ impl Reader<'_, '_> {
                 return Err("duplicate argument");
             }
         }
+        let expr = match (&f.body.stmts[..], &f.body.tail) {
+            ([Stmt::Return(Some(e), _)], None) => e,
+            ([], Some(e)) => e.as_ref(),
+            ([Stmt::If(i), Stmt::Return(Some(other), _)], None) if i.else_block.is_none() => {
+                let ([Stmt::Return(Some(yes), _)], None) =
+                    (&i.then_block.stmts[..], &i.then_block.tail)
+                else {
+                    return Err("a guarded arm must explicitly return its value");
+                };
+                return self
+                    .choose(&i.cond, yes, other, fun.result, &scope, 96)
+                    .map(Equations::Return);
+            }
+            _ => return Err("needs a single pure return"),
+        };
         let Expr::Match(m) = expr else {
             return self
                 .expr(expr, fun.result, &scope, 96)
@@ -249,17 +271,80 @@ impl Reader<'_, '_> {
         ))
     }
 
+    fn choose(
+        &self,
+        test: &Expr,
+        yes: &Expr,
+        no: &Expr,
+        ty: Sort,
+        scope: &Scope,
+        d: u8,
+    ) -> Result<Value> {
+        let Expr::Binary {
+            op, left, right, ..
+        } = test
+        else {
+            return Err("expected a word comparison");
+        };
+        use hale_model::proof::Compare;
+        let (op, same, different) = match crate::proof::formula::comparison(*op)? {
+            Compare::Ne => (Compare::Eq, no, yes),
+            other => (other, yes, no),
+        };
+        Ok(Value::Branch(
+            op,
+            Box::new([
+                self.expr(left, Sort::Word, scope, d)?,
+                self.expr(right, Sort::Word, scope, d)?,
+            ]),
+            self.expr(same, ty, scope, d)?.into(),
+            self.expr(different, ty, scope, d)?.into(),
+        ))
+    }
+
     fn expr(&self, e: &Expr, ty: Sort, scope: &Scope, depth: u8) -> Result<Value> {
         let d = depth
             .checked_sub(1)
             .ok_or("structural term exceeds depth limit")?;
         match e {
+            Expr::If(i) => {
+                let Some(ElseBranch::Else(other)) = i.else_block.as_deref() else {
+                    return Err("conditional expression needs two pure arms");
+                };
+                let ([], Some(yes), [], Some(no)) = (
+                    &i.then_block.stmts[..],
+                    &i.then_block.tail,
+                    &other.stmts[..],
+                    &other.tail,
+                ) else {
+                    return Err("conditional expression arms must contain just a value");
+                };
+                self.choose(&i.cond, yes, no, ty, scope, d)
+            }
             Expr::Literal(Literal::Int(x), _) if ty == Sort::Word => Ok(Value::Lit(*x)),
             Expr::Ident(x) => scope
                 .get(&x.name)
                 .filter(|(_, t)| *t == ty)
                 .map(|(i, _)| Value::Slot(*i))
                 .ok_or("unbound or mistyped slot"),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } if ty == Sort::Word => Ok(Value::Binary(
+                Op::Sub,
+                Value::Lit(0).into(),
+                self.expr(operand, ty, scope, d)?.into(),
+            )),
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } if ty == Sort::Word => Ok(Value::Binary(
+                Op::BitXor,
+                self.expr(operand, ty, scope, d)?.into(),
+                Value::Lit(-1).into(),
+            )),
             Expr::Binary {
                 op, left, right, ..
             } if ty == Sort::Word => {
@@ -267,6 +352,21 @@ impl Reader<'_, '_> {
                     BinOp::Add => Op::Add,
                     BinOp::Sub => Op::Sub,
                     BinOp::Mul => Op::Mul,
+                    BinOp::Mod if matches!(right.as_ref(), Expr::Literal(Literal::Int(1..), _)) => {
+                        Op::Rem
+                    }
+                    BinOp::BitAnd => Op::BitAnd,
+                    BinOp::BitOr => Op::BitOr,
+                    BinOp::BitXor => Op::BitXor,
+                    BinOp::Shl | BinOp::Shr
+                        if matches!(right.as_ref(), Expr::Literal(Literal::Int(0..=63), _)) =>
+                    {
+                        if matches!(op, BinOp::Shl) {
+                            Op::Shl
+                        } else {
+                            Op::Shr
+                        }
+                    }
                     _ => return Err("unsupported binary instruction"),
                 };
                 Ok(Value::Binary(

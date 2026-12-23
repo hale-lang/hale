@@ -1,0 +1,83 @@
+// Reading a playlist consumes a track only on Play requests.
+// A silent read at the end emits nothing. Capture the whole play log.
+type Requests { node: Action = Action::Stop; }
+type Action = enum { Stop, Play(Requests), Pause(Requests) };
+type Album { node: Songs = Songs::End; }
+type Songs = enum { End, Track(Int, Album) };
+type Played { node: Event = Event::End; }
+type Event = enum { End, Song(Int, Played), Overflow };
+
+fn available(a: Album) -> Int {
+    return match a.node {
+        Songs::End -> 0,
+        Songs::Track(id, rest) -> 1,
+    };
+}
+fn current(a: Album) -> Int {
+    return match a.node {
+        Songs::End -> 0,
+        Songs::Track(id, rest) -> id,
+    };
+}
+fn advance(a: Album) -> Album {
+    return match a.node {
+        Songs::End -> Album { node: Songs::End },
+        Songs::Track(id, rest) -> rest,
+    };
+}
+fn stream(xs: Requests, a: Album) -> Played {
+    return match xs.node {
+        Action::Stop -> Played { node: Event::End },
+        Action::Pause(rest) -> stream(rest, a),
+        Action::Play(rest) -> if available(a) == 0 {
+            Played { node: Event::End }
+        } else {
+            Played { node: Event::Song(current(a), stream(rest, advance(a))) }
+        },
+    };
+}
+fn take(xs: Played, n: Int) -> Played {
+    return match xs.node {
+        Event::End -> Played { node: Event::End },
+        Event::Overflow -> Played { node: Event::Overflow },
+        Event::Song(id, rest) -> if n == 0 {
+            Played { node: Event::Overflow }
+        } else { Played { node: Event::Song(id, take(rest, n - 1)) } },
+    };
+}
+fn record(xs: Requests, n: Int, a: Album) -> Played {
+    return take(stream(xs, a), n);
+}
+fn play(xs: Requests, n: Int, a: Album) -> Played {
+    return match xs.node {
+        Action::Stop -> Played { node: Event::End },
+        Action::Pause(rest) -> play(rest, n, a),
+        Action::Play(rest) -> if available(a) == 0 {
+            Played { node: Event::End }
+        } else { if n == 0 {
+            Played { node: Event::Overflow }
+        } else {
+            Played { node: Event::Song(current(a), play(rest, n - 1, advance(a))) }
+        } },
+    };
+}
+group players = { play };
+claims {
+    log: require refines(all players, record);
+}
+
+fn first(xs: Played) -> Int {
+    return match xs.node {
+        Event::End -> 0,
+        Event::Overflow -> -1,
+        Event::Song(id, rest) -> id,
+    };
+}
+fn main() {
+    let end = Requests { };
+    let next = Requests { node: Action::Play(end) };
+    let requests = Requests { node: Action::Pause(next) };
+    let a = Album { node: Songs::Track(71, Album { }) };
+    std::test::assert(first(play(requests, 1, a)) == 71, "played");
+    std::test::assert(first(play(requests, 0, a)) == -1, "full");
+}
