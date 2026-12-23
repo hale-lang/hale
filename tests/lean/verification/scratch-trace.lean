@@ -151,6 +151,46 @@ example : returns (readARM 0 [] [0x20,0x0c,0x02,0x9b,0xc0,0x03,0x5f,0xd6]) = non
 example : returns (readSysV 0 [] [0x48,0x0f,0xaf,0xc6,0xc3]) =
     some (.mul (.arg 0) (.arg 6)) := by decide +kernel
 
+-- bic x0,x1,x1,asr #63; ret: the argument where it is not negative,
+-- zero where it is. With two different registers it is not followed.
+example : returns (readARM 0 [] [0x20,0xfc,0xa1,0x8a,0xc0,0x03,0x5f,0xd6]) =
+    some (.pick 8 .lt (.arg 1) (.lit 0) (.lit 0) (.arg 1)) := by decide +kernel
+example : returns (readARM 0 [] [0x20,0xfc,0xa2,0x8a,0xc0,0x03,0x5f,0xd6]) = none := by
+  decide +kernel
+-- The same on x86-64, in two steps: mov rax,rsi; sar rax,63;
+-- andn rax,rax,rsi; ret. The shift alone is the sign mask, and ANDN
+-- is followed only with that mask of its own third operand.
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc4,0xe2,0xf8,0xf2,0xc6, 0xc3]) =
+    some (.pick 8 .lt (.arg 6) (.lit 0) (.lit 0) (.arg 6)) := by decide +kernel
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc3]) =
+    some (.pick 8 .lt (.arg 6) (.lit 0) (.lit (2^64-1)) (.lit 0)) := by decide +kernel
+-- ANDN with the mask of another register, and a shift by 62.
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3f, 0xc4,0xe2,0xf8,0xf2,0xc2, 0xc3]) =
+    none := by decide +kernel
+example : returns (readSysV 0 [] [0x48,0x89,0xf0, 0x48,0xc1,0xf8,0x3e, 0xc3]) = none := by
+  decide +kernel
+-- That term is the word with its negative values cleared.
+example (x : W) : (Term.pick 8 .lt (.arg 1) (.lit 0) (.lit 0) (.arg 1)).eval 31 (fun _ => 8)
+    ⟨fun _ => x, fun _ => 0, fun _ => 0⟩ = HaleWord.clearNegative x := by
+  simp only [Term.eval, Rel.test, HaleWord.clearNegative, BitVec.slt]
+  by_cases neg : x.toInt < 0
+  · have ones : x.sshiftRight 63 = BitVec.allOnes 64 := by
+      apply BitVec.eq_of_toInt_eq
+      rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
+      have lo := BitVec.le_toInt x
+      simp at lo ⊢
+      omega
+    simp [neg, ones]
+  · have zero : x.sshiftRight 63 = 0 := by
+      apply BitVec.eq_of_toInt_eq
+      rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
+      have hi := BitVec.toInt_lt (x := x)
+      simp at hi ⊢
+      omega
+    simp [neg, zero]
+    rw [show (18446744073709551615#64 : BitVec 64) = BitVec.allOnes 64 by decide,
+      BitVec.and_allOnes]
+
 /-! What has an expression over the arguments. -/
 
 example : (Term.add (.arg 6) (.lit 2)).expr [6] = some (.add (.input 0) (.lit 2)) := by decide

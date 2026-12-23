@@ -1,0 +1,22 @@
+type Events { node: Event = Event::Done; }
+type Event = enum { Done, Interrupted(Int), Pair(Int, Int, Events) };
+fn split(xs: Events) -> Events {
+    return match xs.node {
+        Event::Done -> Events { node: Event::Done },
+        Event::Interrupted(code) -> Events { node: Event::Interrupted(code) },
+        Event::Pair(a, b, rest) ->
+            Events { node: Event::Pair(a & 15, b & 7, split(rest)) },
+    };
+}
+fn joined(a: Int, b: Int) -> Int { return ((a << 3) & 120) ^ (b & 7); }
+fn mapped(xs: Events) -> Events {
+    return match xs.node {
+        Event::Pair(a, b, rest) ->
+            Events { node: Event::Pair(joined(a, b) >> 3, joined(a, b) & 7, mapped(rest)) },
+        Event::Interrupted(code) -> Events { node: Event::Interrupted(code) },
+        Event::Done -> Events { node: Event::Done },
+    };
+}
+group outputs = { mapped };
+claims { preserves: require refines(all outputs, split); }
+fn main() { }

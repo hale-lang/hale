@@ -8,13 +8,17 @@ pub(super) mod refinement;
 pub(super) mod sampling;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
-    let child = |x| expr(x, changed);
+    render_expr(t, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+fn render_expr(t: &Term, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let child = |x| render_expr(x, changed, literal);
     match t {
         Term::Arg(i) if Some(*i) == changed => "other".into(),
         Term::Arg(i) => format!("x{i}"),
-        Term::Lit(k) => format!("({k} : BitVec 64)"),
+        Term::Lit(k) => literal(*k),
         Term::Neg(x) => format!("(-{})", child(x)),
-        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::BitNot(x) => format!("({} ^^^ {})",child(x),literal(-1)),
         Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
         Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
         Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
@@ -24,7 +28,7 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
             "(if {} then {} else {})",
-            condition(p, changed),
+            render_condition(p, changed, literal),
             child(x),
             child(y)
         ),
@@ -39,12 +43,18 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
 }
 
 pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
-    let sub = |p| condition(p, changed);
+    render_condition(c, changed, |k| format!("({k} : BitVec 64)"))
+}
+
+// Keep the word representation the same inside and outside guards.
+// Structural rewrites need exact literal syntax on both sides.
+fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i64) -> String) -> String {
+    let sub = |p| render_condition(p, changed, literal);
     match c {
         Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
         Condition::Compare(op, a, b) => {
-            let x = expr(a, changed);
-            let y = expr(b, changed);
+            let x = render_expr(a, changed, literal);
+            let y = render_expr(b, changed, literal);
             match op {
                 Compare::Eq => format!("({x} = {y})"),
                 Compare::Ne => format!("({x} ≠ {y})"),
@@ -173,11 +183,12 @@ fn induction(
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
-    use hale_types::proof::bits::agrees;
+    use hale_types::proof::bits::certifies;
     match ev {
-        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
-            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+            entries.iter().any(|(_,t)| certifies(t, reference.1)),
         _ => false,
     }
 }
@@ -249,12 +260,10 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 // words. Keep the typed environment internal to the proof.
                 goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
                 if let Condition::Compare(Compare::Eq, x, y) = goal {
-                    if hale_types::proof::bits::agrees(x, y) {
+                    if let Some(theorem) = refinement::bit_equality(*inputs, x, y) {
                         let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
-                        let a = refinement::word(x);
-                        let b = refinement::word(y);
                         let args = names.join(", ");
-                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        proofs.push(format!("{intro}by have h := {theorem} (fun i => ([{args}] : List (BitVec 64)).get i); first | exact h | simpa [HaleIR.subst, HaleIR.eval] using h"));
                         continue;
                     }
                 }
