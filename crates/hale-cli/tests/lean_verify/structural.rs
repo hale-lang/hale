@@ -1137,6 +1137,45 @@ fn caller_buffer_retains_every_word_and_terminal_or_refuses_the_request() {
 }
 
 #[test]
+fn linked_scalar_and_bounded_sequence_share_one_heap() {
+    let dir = scratch("shared-byte-memory");
+    let path = repo().join("tests/lean/verification");
+    let measurements = fs::read_to_string(path.join("measurements.hl")).unwrap();
+    let ordinary = fs::read_to_string(path.join("ordinary.hl")).unwrap();
+    let (decls, bounds) = measurements.split_once("claims {").unwrap();
+    let law = bounds.split_once('}').unwrap().0;
+    let entry = ordinary.replace("claims {", &format!("claims {{ {law}"));
+    fs::write(dir.join("main.hl"), format!("{decls}\n{entry}")).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let mut flags = vec![
+        "verify",
+        "main.hl",
+        "--target",
+        "wasm32",
+        "--lean",
+        "pkg",
+        "--lean-artifact",
+        "app.wasm",
+        "--lean-derive",
+    ];
+    if lake().is_some() {
+        flags.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&flags, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proofs.contains("theorem c_0_capacity_buffer :"));
+    assert_eq!(proofs.matches("abbrev Bytes := Nat → BitVec 8").count(), 1);
+    assert!(!artifact.contains("abbrev Bytes := Nat → BitVec 8"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn equal_but_unbounded_projections_do_not_establish_capacity() {
     let dir = scratch("output-capacity");
     let source =

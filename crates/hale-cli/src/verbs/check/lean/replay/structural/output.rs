@@ -3,7 +3,6 @@
 use super::{Proof, Sort};
 use std::fmt::Write;
 
-const SPANS: &str = include_str!("../../../../../../../../lean/Verification/Spans.lean");
 const OUTPUT: &str = include_str!("../../../../../../../../lean/Verification/Output.lean");
 
 pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
@@ -24,7 +23,6 @@ pub(super) fn emit(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
         _ => return,
     };
     if !out.contains(OUTPUT) {
-        out.push_str(SPANS);
         out.push_str(OUTPUT);
     }
     writeln!(

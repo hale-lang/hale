@@ -3923,6 +3923,11 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
+    // Artifact imports Proofs. A caller buffer and a linked heap
+    // must refer to the same byte span and replacement operation.
+    if !sequence_bounds.is_empty() || opts.artifact.is_some() {
+        pr.push_str(include_str!("../../../../../lean/Verification/Spans.lean"));
+    }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
         if has_structural_command {
