@@ -202,6 +202,42 @@ def mixed():
             raise ValueError("host accepted a damaged dynamic continuation")
 
 
+def windows():
+    # Two fixed blocks. The first emits X and then a run of Y via
+    # length-255 overlapping copies. The second copies three bytes
+    # across the boundary. Moving the source by one changes the result.
+    for history_size, distance, encoded in [
+        (257, 256, "8a881ce10030a0ff01"),
+        (257, 257, "8a881ce1003060000000"),
+        (513, 512, "8a888c1ce1608403c080f10f00"),
+        (513, 513, "8a888c1ce1608403c080090000"),
+    ]:
+        history = b"X" + b"Y" * (history_size - 1)
+        message = history + history[-distance:][:3]
+        raw = bytes.fromhex(encoded)
+        if zlib.decompress(raw, -15) != message:
+            raise ValueError("host rejected the cross-block copy")
+        for cinfo in range(8):
+            cmf = (cinfo << 4) | 8
+            header = bytes([cmf, (-cmf * 256) % 31])
+            stream = header + raw + zlib.adler32(message).to_bytes(4, "big")
+            # Host zlib's strict distance check is optional. Use the
+            # advertised bound itself for rejected wrappers.
+            if distance > (256 << cinfo):
+                yield stream, history_size - 1, history[:-1], 5
+                yield stream, history_size, history, 4
+                yield stream, len(message), history, 4
+                damaged = stream[:-1] + bytes([stream[-1] ^ 1])
+                yield damaged, len(message), history, 4
+            else:
+                if zlib.decompress(stream) != message:
+                    raise ValueError("host rejected an in-window copy")
+                yield stream, len(message), message, 0
+                if cinfo <= 2:
+                    yield stream, history_size, history, 5
+                    yield stream, len(message) - 1, message[:-1], 5
+
+
 def octets(data):
     xs = "Octets { }"
     for b in reversed(data):
@@ -213,21 +249,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", type=Path, default=ROOT / "target/release/hale")
     hale = parser.parse_args().hale.resolve()
-    calls = []
-    expected = []
-    for block, room, prefix, status in vectors():
-        calls.append(f"    checkBlock({octets(block)}, {room});")
-        expected.extend([*prefix, 256 + status] * 2)
-    num_reads = len(calls)
-    for frame, room, prefix, status in [*frames(), *mixed()]:
-        calls.append(f"    checkFrame({octets(frame)}, {room});")
-        expected.extend([*prefix, 256 + status] * 2)
-    num_frames = len(calls) - num_reads
-    calls.append("    println(-1);")
     # Zero through seven nine-bit symbols exercise every possible
     # amount of terminal padding in the literal writer.
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
+    check(hale, vectors(), [*frames(), *mixed()], messages)
+    # A fresh process bounds retained Wasm arena space for the long
+    # cross-block copies. Exercise all cases on both targets.
+    long_copies = list(windows())
+    for i in range(0, len(long_copies), 8):
+        check(hale, [], long_copies[i:i + 8], [])
+
+
+def check(hale, blocks, wrappers, messages):
+    calls = []
+    expected = []
+    for block, room, prefix, status in blocks:
+        calls.append(f"    checkBlock({octets(block)}, {room});")
+        expected.extend([*prefix, 256 + status] * 2)
+    num_reads = len(calls)
+    for frame, room, prefix, status in wrappers:
+        calls.append(f"    checkFrame({octets(frame)}, {room});")
+        expected.extend([*prefix, 256 + status] * 2)
+    num_frames = len(calls) - num_reads
+    calls.append("    println(-1);")
     calls.extend(f"    outputBytes(encode({octets(m)}));" for m in messages)
     calls.extend(f"    outputBytes(compress({octets(m)}));" for m in messages)
     with tempfile.TemporaryDirectory() as path:

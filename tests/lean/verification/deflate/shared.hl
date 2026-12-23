@@ -140,7 +140,7 @@ fn at(h: Octets, d: Int) -> Int {
 fn load(h: Octets, d: Int) -> Int {
     return if ((d - 1) & 32767) == d - 1 { at(h, d) } else { 256 };
 }
-fn expand(s: Plan, h: Octets) -> Output {
+fn expand(s: Plan, h: Octets, window: Int) -> Output {
     return match s.node {
         Action::Length -> Output { node: ResultCode::Length },
         Action::Boundary(t) -> Output { node: ResultCode::End },
@@ -149,12 +149,14 @@ fn expand(s: Plan, h: Octets) -> Output {
         Action::Header -> Output { node: ResultCode::Header },
         Action::Reserved -> Output { node: ResultCode::Reserved },
         Action::Trailing -> Output { node: ResultCode::Trailing },
-        Action::Literal(x, t) -> Output { node: ResultCode::Byte(x, expand(t, put(x, h))) },
-        Action::Copy(d, t) -> if load(h, d) == 256 {
+        Action::Literal(x, t) -> Output { node: ResultCode::Byte(x, expand(t, put(x, h), window)) },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else { if load(h, d) == 256 {
             Output { node: ResultCode::Distance }
         } else {
-            Output { node: ResultCode::Byte(load(h, d), expand(t, put(load(h, d), h))) }
-        },
+            Output { node: ResultCode::Byte(load(h, d), expand(t, put(load(h, d), h), window)) }
+        } },
     };
 }
 fn limit(xs: Output, room: Int) -> Output {
@@ -176,7 +178,7 @@ fn limit(xs: Output, room: Int) -> Output {
 
 // Fuse the output check into expansion, updating the history on
 // success only. A bad distance must be reported before a full buffer.
-fn stream(s: Plan, room: Int, h: Octets) -> Output {
+fn stream(s: Plan, room: Int, h: Octets, window: Int) -> Output {
     return match s.node {
         Action::Length -> Output { node: ResultCode::Length },
         Action::Boundary(t) -> Output { node: ResultCode::End },
@@ -186,16 +188,44 @@ fn stream(s: Plan, room: Int, h: Octets) -> Output {
         Action::Reserved -> Output { node: ResultCode::Reserved },
         Action::Trailing -> Output { node: ResultCode::Trailing },
         Action::Literal(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
-        else { Output { node: ResultCode::Byte(x, stream(t, room - 1, put(x, h))) } },
-        Action::Copy(d, t) -> if load(h, d) == 256 {
+        else { Output { node: ResultCode::Byte(x, stream(t, room - 1, put(x, h), window)) } },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else { if load(h, d) == 256 {
             Output { node: ResultCode::Distance }
         } else { if room == 0 { Output { node: ResultCode::Full } }
             else { Output { node: ResultCode::Byte(load(h, d),
-                stream(t, room - 1, put(load(h, d), h))) } } },
+                stream(t, room - 1, put(load(h, d), h), window)) } } } },
     };
 }
-fn expected(s: Plan, n: Int) -> Output { return limit(expand(s, Octets { node: Item::End }), n); }
-fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }); }
+fn windowSpec(s: Plan, n: Int, window: Int) -> Output {
+    return limit(expand(s, Octets { node: Item::End }, window), n);
+}
+fn windowed(s: Plan, n: Int, window: Int) -> Output {
+    return stream(s, n, Octets { node: Item::End }, window);
+}
+// Raw DEFLATE has no wrapper advertising a smaller history.
+fn expected(s: Plan, n: Int) -> Output {
+    return limit(expand(s, Octets { node: Item::End }, 32768), n);
+}
+fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }, 32768); }
+
+// One step with an arbitrary history. The expected status is
+// independent of both expansion functions and the limiter.
+fn oneCopy(d: Int) -> Plan { return Plan { node: Action::Copy(d, Plan { node: Action::End }) }; }
+fn fullCopy(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    return limit(expand(oneCopy(d), h, window), n);
+}
+fn fusedCopy(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    return stream(oneCopy(d), n, h, window);
+}
+fn copyOutcome(h: Octets, d: Int, window: Int, n: Int) -> Output {
+    if d > window { return Output { node: ResultCode::Distance }; }
+    return if load(h, d) == 256 { Output { node: ResultCode::Distance } }
+    else { if n == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(load(h, d), Output { node: ResultCode::End }) } } };
+}
+
 fn status(xs: Output) -> Int {
     return match xs.node {
         ResultCode::End -> 0,

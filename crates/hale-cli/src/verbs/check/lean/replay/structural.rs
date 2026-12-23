@@ -298,6 +298,7 @@ struct Replay<'a> {
     stage: &'a str,
     defs: &'a str,
     guards: &'a str,
+    distribution: Option<&'a str>,
 }
 
 impl Replay<'_> {
@@ -373,7 +374,17 @@ end {ns}"
             }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
-                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+                let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");
+                // At the public equation a data producer may still be
+                // hidden behind a constructor helper. Unfolding a lookup
+                // in its guard first can prevent branch_i from matching.
+                // In that case distribute while word helpers are opaque.
+                match self.distribution {
+                    Some(data) => {
+                        format!("first | {check} | (simp only [{data}{extra}] <;> {check})")
+                    }
+                    None => check,
+                }
             }
             Derivation::Precompose { producer, outer } => {
                 let Sort::Data(mid) = self.program.functions[*producer].result else {
@@ -496,12 +507,16 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // the rewrite at that argument only. Splitting arbitrary parameters
     // would duplicate unrelated state on both branches.
     let mut cases = Vec::new();
+    let mut distribution = Vec::new();
     let mut branches = String::new();
     for &i in &p.order {
         let f = &p.program.functions[i];
-        if !matches!(f.equations, Ok(Equations::Cases(_))) {
+        let Ok(Equations::Cases(rows)) = &f.equations else {
+            if matches!(f.result, Sort::Data(_)) {
+                distribution.push(format!("f{i}"));
+            }
             continue;
-        }
+        };
         let ty = sort(f.inputs[0]);
         let vars = f
             .inputs
@@ -524,6 +539,10 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         // producer and consumer have distributed over each guard.
         if matches!(f.result, Sort::Data(_)) {
             cases.push(format!("f{i}"));
+            // A nonrecursive match unfolds even on a conditional
+            // scrutinee. Use its equations so the head stays visible
+            // to branch_i until a constructor is available.
+            distribution.extend((1..=rows.len()).map(|j| format!("f{i}.eq_{j}")));
         }
         write!(branches, ", branch_{i}").unwrap();
     }
@@ -584,6 +603,8 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     } else {
         String::new()
     };
+    let distribution = (!branches.is_empty() && !distribution.is_empty())
+        .then(|| format!("{}{branches}", distribution.join(", ")));
     let spec_run = run(reference);
     let (relation, result) = match p.program.functions[reference].result {
         Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
@@ -609,6 +630,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             stage: &stage,
             defs: &defs,
             guards,
+            distribution: distribution.as_deref(),
         };
         let evidence = replay.evidence(out, *i, reference, derivation, &extra);
         writeln!(
