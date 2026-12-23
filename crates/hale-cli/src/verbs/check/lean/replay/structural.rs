@@ -134,7 +134,7 @@ fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
     )
 }
 
-fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish: &str) -> String {
+fn route_rules(out: &mut String, i: &str, laws: &[BitLaw], finish: &str) -> Vec<(usize, String)> {
     let mut rules = Vec::new();
     for (k, law) in laws.iter().enumerate() {
         let width = law.inputs;
@@ -178,6 +178,11 @@ fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish:
             rules.push((law.left.nodes(), name));
         }
     }
+    rules
+}
+
+fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish: &str) -> String {
+    let mut rules = route_rules(out, i, laws, finish);
     // First expose the case equations. Then try the whole word
     // before its children. A route for a payload may otherwise
     // rewrite part of the guard before the guard's own rule fires.

@@ -139,6 +139,68 @@ pub(super) fn guarded(
     if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
         return None;
     }
+    if let Some(evidence) = compare_results(&left, &right, params, fields, fuel) {
+        return Some(evidence);
+    }
+
+    // Reuse a small mask already present in the program. Charge each
+    // insertion to the induction budget and require a word equality
+    // recovering the original operand at every adjusted occurrence.
+    use crate::proof::bits::{CANDIDATES, VALUES};
+    let mut pending = vec![&left, &right];
+    let mut candidates = vec![];
+    while let Some(term) = pending.pop() {
+        spend(fuel, 1).ok()?;
+        match term {
+            Binary(op, a, b) => {
+                if let (Op::BitAnd, Lit(n)) = (op, b.as_ref()) {
+                    if (0..VALUES as i64).contains(n) && !candidates.iter().any(|(_, v)| *v == term)
+                    {
+                        candidates.push((*n, term));
+                        if candidates.len() == CANDIDATES {
+                            break;
+                        }
+                    }
+                }
+                pending.push(a);
+                pending.push(b);
+            }
+            Branch(_, test, a, b) => {
+                pending.push(a);
+                pending.push(b);
+                pending.extend(test.iter());
+            }
+            Construct(_, _, xs) | Apply(_, xs) => pending.extend(xs),
+            Slot(_) | Lit(_) => {}
+        }
+    }
+    candidates.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    for (_, candidate) in candidates {
+        let mut proofs = vec![];
+        let Some(a) = masked::project(&left, candidate, &mut proofs, fuel) else {
+            continue;
+        };
+        let Some(b) = masked::project(&right, candidate, &mut proofs, fuel) else {
+            continue;
+        };
+        if proofs.is_empty() {
+            continue;
+        }
+        if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel) {
+            evidence.unmasked = Some((left, right, proofs));
+            return Some(evidence);
+        }
+    }
+    None
+}
+
+fn compare_results(
+    left: &Value,
+    right: &Value,
+    params: &[(Sort, Value)],
+    fields: &[Sort],
+    fuel: &mut usize,
+) -> Option<Guarded> {
     let sort = |i: usize| {
         let pos = i.checked_sub(1)?;
         if pos < params.len() {
@@ -152,7 +214,7 @@ pub(super) fn guarded(
     let (indicator, structure, names) = [false, true].into_iter().find_map(|paired| {
         let mut names = vec![];
         let mut room = crate::proof::diagnostic::NODES.min(*fuel);
-        let (indicator, structure) = compare(&left, &right, &mut names, paired, &mut room)?;
+        let (indicator, structure) = compare(left, right, &mut names, paired, &mut room)?;
         let nodes = indicator.nodes();
         if nodes > crate::proof::diagnostic::NODES
             || names.iter().any(|&i| sort(i) != Some(Sort::Word))
@@ -164,16 +226,17 @@ pub(super) fn guarded(
             .then_some((indicator, structure, names))
     })?;
     let mut used = BTreeSet::new();
-    collect(&left, &mut used);
-    collect(&right, &mut used);
+    collect(left, &mut used);
+    collect(right, &mut used);
     let slots = used
         .into_iter()
         .map(|i| Some((i, sort(i)?)))
         .collect::<Option<_>>()?;
     Some(Guarded {
         slots,
-        left,
-        right,
+        left: left.clone(),
+        right: right.clone(),
+        unmasked: None,
         names,
         indicator,
         structure,

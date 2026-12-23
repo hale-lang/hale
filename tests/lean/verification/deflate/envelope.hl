@@ -33,10 +33,10 @@ fn prefix(xs: Octets, phase: Int, cmf: Int) -> Envelope {
     return match xs.node {
         Item::End -> Envelope { node: Field::Missing },
         Item::More(x, t) -> if phase == 0 {
-            if ((x & 255) & 143) == 8 { prefix(t, 1, x & 255) }
+            if (x & 143) == 8 { prefix(t, 1, x & 255) }
             else { Envelope { node: Field::Invalid } }
         } else { if (cmf * 256 + (x & 255)) % 31 == 0 {
-            if ((x & 255) & 32) == 0 {
+            if (x & 32) == 0 {
                 split(t, distanceLimit(cmf))
             } else {
                 Envelope { node: Field::Preset }

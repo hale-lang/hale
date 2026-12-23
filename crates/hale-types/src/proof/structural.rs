@@ -34,6 +34,8 @@ pub struct Guarded {
     pub names: Vec<usize>,
     pub indicator: Term,
     pub structure: Comparison,
+    /// Original terms and the checked equations removing a shared mask.
+    pub unmasked: Option<(Value, Value, Vec<BitLaw>)>,
 }
 
 #[derive(Debug)]

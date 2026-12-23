@@ -406,13 +406,15 @@ fn loses_comparison(dir: &Path, source: &str, rest: &[u32]) {
     fs::write(dir.join("main.hl"), source).unwrap();
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], dir);
     assert_eq!(code, 1, "{out} {err}");
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &fs::read(dir.join("pkg/MANIFEST.json")).unwrap()
-    ).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     let missing = manifest["not_emitted"].as_array().unwrap();
     assert_eq!(missing.len(), 1, "{manifest}");
     assert_eq!(missing[0]["ordinal"], 0);
-    assert!(matches!(missing[0]["verdict"].as_str(), Some("violated" | "uncertified")), "{manifest}");
+    assert!(
+        matches!(missing[0]["verdict"].as_str(), Some("violated" | "uncertified")),
+        "{manifest}"
+    );
     if rest.is_empty() {
         assert!(manifest.get("term_proofs").is_none(), "{manifest}");
     } else {
@@ -426,6 +428,12 @@ fn common_tests_keep_both_field_decisions_and_the_actual_remainder() {
     let source = format!("{}\n{}", deflate_library(), deflate_entry("header"));
     let proof = check(&dir, &source);
     assert!(proof.contains("(.shared "));
+    assert!(proof.contains("route_guarded_"));
+    // A valid method nibble is eight. Dropping its low bit preserves
+    // the header, while losing bit four changes some valid windows.
+    let equivalent = source.replace("fields(t, 1, x & 255)", "fields(t, 1, x & 254)");
+    assert_ne!(source, equivalent);
+    check(&dir, &equivalent);
     assert!(proof.contains("theorem c_0_projection"));
     for (from, to) in [
         ("& 143) == 8", "& 127) == 8"),
@@ -433,7 +441,7 @@ fn common_tests_keep_both_field_decisions_and_the_actual_remainder() {
         (">> 4) > 7", ">> 4) > 8"),
         ("% 31 == 0", "% 29 == 0"),
         (">> 5) & 1) == 1", ">> 6) & 1) == 1"),
-        ("fields(t, 1, x & 255)", "fields(t, 1, x & 254)"),
+        ("fields(t, 1, x & 255)", "fields(t, 1, x & 239)"),
     ] {
         let (start, end) = source.split_once("fn prefix(xs: Octets").unwrap();
         let changed = format!("{start}fn prefix(xs: Octets{}", end.replacen(from, to, 1));
@@ -451,7 +459,7 @@ fn common_tests_do_not_hide_a_different_tail_or_calendar_rule() {
     assert!(proof.contains("(.shared "));
     for (from, to) in [
         ("day % 7", "day % 5"),
-        ("id & 15) & 4", "id & 15) & 8"),
+        ("id & 4", "id & 8"),
         ("Line::Next(id, selected(", "Line::Next(id + 1, selected("),
         ("id & 15) < 8", "id & 15) < 7"),
         ("eligible(xs, day + 1)", "eligible(xs, day + 2)"),

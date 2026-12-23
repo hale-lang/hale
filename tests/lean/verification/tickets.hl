@@ -7,7 +7,7 @@ fn selected(items: Tickets, day: Int) -> Tickets {
     return match items.node {
         Line::Done -> Tickets { node: Line::Done },
         Line::Next(id, xs) -> if day % 7 == 0 {
-            if ((id & 15) & 4) != 0 {
+            if (id & 4) != 0 {
                 Tickets { node: Line::Next(id, selected(xs, day + 1)) }
             } else { selected(xs, day + 1) }
         } else {

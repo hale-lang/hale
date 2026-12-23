@@ -45,9 +45,14 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         .unwrap();
     let signal = super::super::render_expr(&mapped, None, literal);
     let (lhs, rhs, tree) = (term(&law.left), term(&law.right), proof(&law.structure));
+    let checked_name = if law.unmasked.is_some() {
+        format!("{name}_projected")
+    } else {
+        name.to_string()
+    };
     writeln!(
         out,
-        "theorem {name}{binders} : {lhs} = {rhs} := by
+        "theorem {checked_name}{binders} : {lhs} = {rhs} := by
   have checked := {verdict} (fun i => ([{args}] : List (BitVec 64)).get i)
   have valid : {signal} = 1#64 := by
     simp only [HaleIR.subst] at checked
@@ -57,4 +62,30 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
   exact {tree}"
     )
     .unwrap();
+    if let Some((left, right, laws)) = &law.unmasked {
+        let rules = super::route_rules(
+            out,
+            name,
+            laws,
+            "first | exact result | simpa [HaleIR.eval] using result",
+        )
+        .into_iter()
+        .map(|(_, n)| format!("↓{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+        let values = law
+            .slots
+            .iter()
+            .map(|(i, _)| format!(" x{i}"))
+            .collect::<String>();
+        let (x, y) = (term(left), term(right));
+        writeln!(
+            out,
+            "theorem {name}{binders} : {x} = {y} := by
+  have h := {checked_name}{values}
+  simp only [{rules}] at h ⊢
+  exact h"
+        )
+        .unwrap();
+    }
 }

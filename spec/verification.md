@@ -2369,6 +2369,25 @@ guards. Replay proves the equality over the original typed expressions
 before using it to rewrite an induction case. The bound on table size
 does not restrict recursion depth or the length of a stream.
 
+If both sides use the same typed test, the compiler may compare both
+continuations separately. Each branch must agree. This works even when
+the scalar solver cannot decide the shared condition. For example,
+`tests/lean/verification/header.hl` compares the actual zlib prefix reader
+with a field-by-field definition over arbitrary streams and parser states.
+Both use the same remainder check. The proof compares their outcomes on
+both sides of this check and preserves the error, remaining stream and
+window information. It does not independently validate the shared
+remainder operation.
+
+If ordinary comparison fails, the compiler can factor out a small mask
+already present in either expression. It considers at most eight masks
+with values from 0 through 1023, using the induction budget.
+Each insertion requires its own equality on all input words. Replay
+recovers the original expressions with these equalities. In particular,
+success on an eight-bit range alone supplies no evidence that an arbitrary
+input was a byte. The same rules compare unrelated list filters with a
+shared day-of-week guard in `tests/lean/verification/tickets.hl`.
+
 The recursive comparison may use congruence for the same resolved
 callee on pointwise equal arguments. In particular, the accumulator
 passed through a recursive call can use an equivalent bit expression.
