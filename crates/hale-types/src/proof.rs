@@ -11,6 +11,7 @@ mod history;
 pub(crate) mod meaning;
 pub mod method;
 mod progress;
+mod quantity;
 pub(crate) mod subject;
 mod saturate;
 mod state;
@@ -190,6 +191,9 @@ pub(crate) fn derive(
             }
             _ => {}
         }
+    }
+    if terms && !facts.meanings.scalars.is_empty() {
+        quantity::project(&mut facts, &mut evaluator);
     }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
@@ -551,6 +555,18 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 /// the normalized result used to decide the verdict here.
 #[derive(Debug)]
 pub enum Evidence<'a> {
+    Measured {
+        domain: &'a hale_model::proof::meaning::Scalar,
+        goal: Condition<usize>,
+        inputs: usize,
+    },
+    Conversion {
+        source: &'a hale_model::proof::meaning::Scalar,
+        target: &'a hale_model::proof::meaning::Scalar,
+        d: u64,
+        reference: hale_model::FunctionId,
+        implementations: Vec<hale_model::FunctionId>,
+    },
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
     Refinement {
@@ -723,6 +739,10 @@ pub fn evaluate<'a>(
             let (label, reference) = free(m, EntityRef::Function(id))?;
             if let Some(result) = structural::try_refinement(m, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
+            }
+            let facts = &m.analyses.proof_bodies;
+            if matches!(facts.measured.get(&id), Some(hale_model::proof::Measured::Conversion { .. })) {
+                return quantity::conversion(facts, id, xs).map(|e| vec![e]);
             }
             let expected = value(label, reference)?;
             let inputs = reference.inputs.len();
@@ -931,6 +951,13 @@ pub fn evaluate<'a>(
                     continue;
                 }
                 let (name, b) = free(m, *x)?;
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if facts.measured.contains_key(&id) {
+                        evidence.push(quantity::contract(facts, id, name, b, spec)?);
+                        continue;
+                    }
+                }
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
                         unreachable!()

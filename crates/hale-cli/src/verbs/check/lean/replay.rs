@@ -52,6 +52,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
+mod quantity;
 mod structural;
 
 // Retry without the global hint database when expansion of nonlinear
@@ -170,6 +171,20 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Measured { domain, inputs, goal } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Conversion { source, target, d, reference, implementations } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::conversion(definitions, &prefix, source, target, *d, *reference, implementations);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Position(p) => {
                 let member = rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);

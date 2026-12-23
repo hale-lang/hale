@@ -319,8 +319,19 @@ impl TextOp {
     }
 }
 
+/// A body admitted through the checked quantity domain. The regular
+/// Int projection remains unavailable to untyped clients. Conversion
+/// indices refer to this function's actual checked conversion sites.
+#[derive(Clone, Debug)]
+pub enum Measured {
+    Additive(Term),
+    Conversion { site: usize },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Domain-checked operations for claims over quantity counts.
+    pub measured: std::collections::BTreeMap<crate::FunctionId, Measured>,
     /// Resolved declarations, value domains and conversion evidence.
     pub meanings: meaning::Meanings,
     /// First-order structural equations for refinement on inductive inputs.
