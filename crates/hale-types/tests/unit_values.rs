@@ -60,6 +60,53 @@ fn one(body: &str, at: &str, message: &str) {
 }
 
 #[test]
+fn a_captured_routing_key_preserves_the_topic_identity() {
+    let check = |key: &str, captured: &str, filter: &str, wire: bool| {
+        let subscription = if wire {
+            "\"store.orders\" as received of type Payload"
+        } else {
+            "Orders as received"
+        };
+        let src = format!("{DECLS}
+type Payload {{ id: {key}; }}
+topic Orders {{ payload: Payload; subject: \"store.orders\"; keyed_by id; }}
+locus Listener {{
+    params {{ watched: {captured} = 3; }}
+    bus {{ subscribe {subscription} where key == {filter}; }}
+    fn received(order: Payload) {{ println(1); }}
+}}
+main locus App {{
+    params {{ listener: Listener = Listener {{ }}; }}
+    bus {{ publish Orders; }}
+    run() {{ Orders <- Payload {{ id: 3 }}; }}
+}}
+fn main() {{ App {{ }}; }}
+");
+        check_program(&parse_source(&src).expect("parses")).into_iter()
+            .filter(|d| d.is_error())
+            .map(|d| (d.span.slice(&src).to_string(), d.message))
+            .collect::<Vec<_>>()
+    };
+    for (key, captured) in [("OrderId", "OrderId"), ("Int", "Int"), ("Session", "Lane")] {
+        let found = check(key, captured, "self.watched", false);
+        assert!(found.is_empty(), "{found:?}");
+    }
+    // Width inference still accepts a literal in the topic's domain.
+    assert!(check("OrderId", "SeqNo", "3", false).is_empty());
+    // A literal subscription resolves only through the actual wire subject.
+    assert!(check("OrderId", "OrderId", "self.watched", true).is_empty());
+    let wire = check("OrderId", "SeqNo", "self.watched", true);
+    assert_eq!(wire.len(), 1, "{wire:?}");
+    assert_eq!(wire[0].0, "self.watched");
+    for (key, captured) in [("OrderId", "SeqNo"), ("OrderId", "Int"), ("Int", "OrderId"), ("Session", "OrderId")] {
+        let found = check(key, captured, "self.watched", false);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "self.watched");
+        assert!(found[0].1.contains(key) && found[0].1.contains(captured), "{found:?}");
+    }
+}
+
+#[test]
 fn a_literal_where_a_scalar_is_expected_is_a_value_of_it() {
     clean(
         "    let a: OrderId = 5;\n    let s: Session = 63;\n    let b: Byte = 0;\n    let n: Nibble = 15;\n\
