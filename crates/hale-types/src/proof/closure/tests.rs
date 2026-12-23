@@ -662,3 +662,159 @@ fn deterministic_limits_bound_depth_subgoals_rounds_work_and_divergence() {
     .unwrap();
     assert!(div.exhausted && !div.facts.contains_key("goal") && div.lemmas.is_empty());
 }
+
+#[test]
+fn legacy_saturate_skips_unbound_rule_and_complete_args_avoids_factorial_blowup() {
+    let pred = |name: String, arg: Term| app("Prop", &name, vec![arg]);
+    let atom = |name: &str| app("Prop", name, vec![]);
+    let c = |name: String| app("Node", &name, vec![]);
+    let mut t = Table::new();
+    let mut assumptions = Vec::new();
+    for i in 0..10 {
+        let p = format!("P{i}");
+        assumptions.push(pred(p.clone(), Var(i)));
+        t.insert(
+            format!("seed_{i}"),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: pred(p, c(format!("c{i}"))),
+            },
+        );
+    }
+    // Include an unbound 11th premise so `complete_args` actually runs over all 10 bound slots.
+    assumptions.push(pred("Missing".into(), Var(10)));
+    t.insert(
+        "big_rule".into(),
+        Statement {
+            binders: vec!["Node".into(); 11],
+            assumptions,
+            conclusion: atom("G"),
+        },
+    );
+    t.insert(
+        "a_goal".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: atom("G"),
+        },
+    );
+    t.insert(
+        "seed_ok".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: atom("SeedOK"),
+        },
+    );
+    t.insert(
+        "ok_rule".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![atom("SeedOK")],
+            conclusion: atom("OK"),
+        },
+    );
+    t.insert(
+        "z_ok".into(),
+        Statement {
+            binders: vec![],
+            assumptions: vec![],
+            conclusion: atom("OK"),
+        },
+    );
+    let is_seed = |id: &str| {
+        id.starts_with("seed_") || matches!(id, "big_rule" | "ok_rule")
+    };
+    let fwd = saturate(&t, Limits::default(), |id, r| r.is_some() || is_seed(id)).unwrap();
+    assert!(!fwd.exhausted);
+    assert!(fwd.facts.contains_key("z_ok"));
+    assert!(!fwd.facts.contains_key("a_goal"));
+    assert!(fwd.work < 1_000, "unexpected legacy work: {}", fwd.work);
+
+    let opt = search(&t, SearchLimits::default(), |id, _, _, r| {
+        r.is_some() || is_seed(id)
+    })
+    .unwrap();
+    assert!(!opt.exhausted);
+    assert!(opt.facts.contains_key("z_ok"));
+    assert!(!opt.facts.contains_key("a_goal"));
+    assert!(opt.work < 5_000, "unexpected search work: {}", opt.work);
+    replay_search(&t, &opt.lemmas, &opt.facts, |id, _, _, r| {
+        r.is_some() || is_seed(id)
+    })
+    .unwrap();
+}
+
+#[test]
+fn subgoal_cap_bounds_peak_pending_during_expansion() {
+    let c = |name: String| app("Node", &name, vec![]);
+    let a = || c("a".into());
+    let mut t = Table::new();
+    for i in 0..32 {
+        t.insert(
+            format!("seed_{i:02}"),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: Term::eq(a(), c(format!("b_{i:02}"))),
+            },
+        );
+        t.insert(
+            format!("goal_{i:02}"),
+            Statement {
+                binders: vec![],
+                assumptions: vec![],
+                conclusion: Term::eq(a(), c(format!("z_{i:02}"))),
+            },
+        );
+    }
+    let ok = |id: &str, _: &Statement, _: &Table, r: Option<&Rule>| {
+        r.is_some() || id.starts_with("seed_")
+    };
+
+    let mut peak_zero = 0;
+    let out_zero = search_observed(
+        &t,
+        SearchLimits {
+            subgoals: 0,
+            ..SearchLimits::default()
+        },
+        &mut peak_zero,
+        ok,
+    )
+    .unwrap();
+    assert_eq!(peak_zero, 0);
+    assert!(out_zero.exhausted);
+    assert!(out_zero.lemmas.is_empty());
+
+    let mut peak_five = 0;
+    let out_five = search_observed(
+        &t,
+        SearchLimits {
+            subgoals: 5,
+            ..SearchLimits::default()
+        },
+        &mut peak_five,
+        ok,
+    )
+    .unwrap();
+    assert!(peak_five <= 5, "peak pending exceeded cap: {peak_five}");
+    assert!(out_five.exhausted);
+    assert!(out_five.lemmas.is_empty());
+
+    let mut peak_five_again = 0;
+    let out_five_again = search_observed(
+        &t,
+        SearchLimits {
+            subgoals: 5,
+            ..SearchLimits::default()
+        },
+        &mut peak_five_again,
+        ok,
+    )
+    .unwrap();
+    assert_eq!(peak_five, peak_five_again);
+    assert_eq!(out_five, out_five_again);
+}

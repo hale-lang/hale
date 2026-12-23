@@ -129,7 +129,7 @@ pub fn saturate(
             let mut accept = |r: &Rule| {
                 validate::rule(table, id, &out.facts, round, r).is_ok() && check(id, Some(r))
             };
-            match index.derive(stmts, &table[id], &mut meter, &mut accept) {
+            match index.derive(stmts, &table[id], false, &mut meter, &mut accept) {
                 Ok(Some(rule)) => added.push((id, rule)),
                 Ok(None) => (),
                 Err(Limit) => {
@@ -258,6 +258,16 @@ fn prune(
 pub fn search(
     table: &Table,
     limits: SearchLimits,
+    check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
+) -> Result<SearchOutcome, String> {
+    let mut peak = 0;
+    search_observed(table, limits, &mut peak, check)
+}
+
+fn search_observed(
+    table: &Table,
+    limits: SearchLimits,
+    peak_pending: &mut usize,
     mut check: impl FnMut(&str, &Statement, &Table, Option<&Rule>) -> bool,
 ) -> Result<SearchOutcome, String> {
     let domain = validate::table_domain(table)?;
@@ -323,7 +333,7 @@ pub fn search(
                     .is_ok()
                         && check(&id, goal, &published_lemmas, Some(r))
                 };
-                match index.derive(stmts, goal, &mut meter, &mut accept) {
+                match index.derive(stmts, goal, true, &mut meter, &mut accept) {
                     Ok(Some(rule)) => added.push((id, rule)),
                     Ok(None) => (),
                     Err(Limit) => {
@@ -395,15 +405,20 @@ pub fn search(
             table,
             lemmas: &published_lemmas,
         };
+        let remaining = limits.subgoals.saturating_sub(candidates.len());
         let mut pending: BTreeMap<Statement, usize> = BTreeMap::new();
+        let mut capacity_full = false;
         for id in to_expand {
+            if capacity_full {
+                break;
+            }
             let depth = candidate_depths.get(&id).copied().unwrap_or(0);
             let goal = table
                 .get(&id)
                 .or_else(|| candidates.get(&id))
                 .expect("open goal");
             expanded_at.insert(id.clone(), round);
-            if depth >= limits.depth {
+            if depth >= limits.depth || remaining == 0 {
                 let mut blocked = false;
                 let probe = index.expand(stmts, goal, &mut meter, &mut |sub| {
                     if !known_statements.contains(&sub)
@@ -420,6 +435,9 @@ pub fn search(
                         if blocked || term_limited {
                             hit_expansion_limit = true;
                         }
+                        if blocked && remaining == 0 {
+                            capacity_full = true;
+                        }
                     }
                     Err(Limit) => {
                         out.exhausted = true;
@@ -430,12 +448,24 @@ pub fn search(
             }
             let next_depth = depth + 1;
             let expanded = index.expand(stmts, goal, &mut meter, &mut |sub| {
-                if !known_statements.contains(&sub) {
-                    pending
-                        .entry(sub)
-                        .and_modify(|d| *d = (*d).min(next_depth))
-                        .or_insert(next_depth);
+                if known_statements.contains(&sub) {
+                    return Ok(true);
                 }
+                if let Some(d) = pending.get_mut(&sub) {
+                    *d = (*d).min(next_depth);
+                    return Ok(true);
+                }
+                if validate::lemma_statement(&domain, &sub).is_err() {
+                    hit_expansion_limit = true;
+                    return Ok(true);
+                }
+                if pending.len() >= remaining {
+                    hit_expansion_limit = true;
+                    capacity_full = true;
+                    return Ok(false);
+                }
+                pending.insert(sub, next_depth);
+                *peak_pending = (*peak_pending).max(pending.len());
                 Ok(true)
             });
             match expanded {
@@ -459,14 +489,6 @@ pub fn search(
             while table.contains_key(&id) || candidates.contains_key(&id) {
                 next_lemma += 1;
                 id = format!("lemma:{next_lemma}");
-            }
-            if validate::lemma(table, &domain, &id, &stmt).is_err() {
-                hit_expansion_limit = true;
-                continue;
-            }
-            if candidates.len() >= limits.subgoals {
-                hit_expansion_limit = true;
-                break;
             }
             next_lemma += 1;
             known_statements.insert(stmt.clone());

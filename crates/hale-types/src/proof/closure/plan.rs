@@ -178,10 +178,10 @@ fn all_bound(t: &Term, args: &[Option<Term>]) -> bool {
     }
 }
 
-fn mentions_missing(t: &Term, args: &[Option<Term>]) -> bool {
+fn mentions_var(t: &Term, target: usize) -> bool {
     match t {
-        Term::Var(i) => args[*i].is_none(),
-        Term::App { args: xs, .. } => xs.iter().any(|x| mentions_missing(x, args)),
+        Term::Var(i) => *i == target,
+        Term::App { args: xs, .. } => xs.iter().any(|x| mentions_var(x, target)),
     }
 }
 
@@ -459,63 +459,95 @@ impl Index {
         d: &Statement,
         g: &Statement,
         args: Vec<Option<Term>>,
-        seen: &mut BTreeSet<Vec<Term>>,
+        seen_partial: &mut BTreeSet<Vec<Option<Term>>>,
+        seen_complete: &mut BTreeSet<Vec<Term>>,
         m: &mut Meter,
         take: &mut impl FnMut(Vec<Term>, &mut Meter) -> Search<Option<R>>,
     ) -> Search<Option<R>> {
         let missing = args.iter().filter(|slot| slot.is_none()).count();
         if missing == 0 {
             let complete: Vec<Term> = args.into_iter().map(Option::unwrap).collect();
-            if seen.insert(complete.clone()) {
+            if seen_complete.insert(complete.clone()) {
                 return take(complete, m);
             }
             return Ok(None);
         }
         let mut any_premise_mentions = false;
-        for h in &d.assumptions {
-            if !mentions_missing(h, &args) {
+        for target in 0..args.len() {
+            if args[target].is_some() {
                 continue;
             }
-            any_premise_mentions = true;
-            for local_h in &g.assumptions {
-                m.visit()?;
-                let mut next = args.clone();
-                if bind(d, g, h, local_h, &mut next, m)?
-                    && next.iter().filter(|slot| slot.is_none()).count() < missing
-                {
-                    if let Some(found) =
-                        self.complete_args(stmts, d, g, next, seen, m, take)?
+            let mut matched_target = false;
+            for h in &d.assumptions {
+                if !mentions_var(h, target) {
+                    continue;
+                }
+                any_premise_mentions = true;
+                for local_h in &g.assumptions {
+                    m.visit()?;
+                    let mut next = args.clone();
+                    if bind(d, g, h, local_h, &mut next, m)?
+                        && next.iter().filter(|slot| slot.is_none()).count() < missing
                     {
-                        return Ok(Some(found));
+                        matched_target = true;
+                        if seen_partial.insert(next.clone()) {
+                            if let Some(found) = self.complete_args(
+                                stmts,
+                                d,
+                                g,
+                                next,
+                                seen_partial,
+                                seen_complete,
+                                m,
+                                take,
+                            )? {
+                                return Ok(Some(found));
+                            }
+                        }
+                    }
+                }
+                for f_id in lookup(&self.conclusions, &self.var_conclusions, h) {
+                    let f = stmts.get(f_id);
+                    let mut next_d = args.clone();
+                    let mut args_f = vec![None; f.binders.len()];
+                    if !bind_pair(d, f, g, h, &f.conclusion, &mut next_d, &mut args_f, m)? {
+                        continue;
+                    }
+                    if next_d.iter().filter(|slot| slot.is_none()).count() >= missing {
+                        continue;
+                    }
+                    if f.binders == g.binders {
+                        for (i, slot) in args_f.iter_mut().enumerate() {
+                            slot.get_or_insert(Term::Var(i));
+                        }
+                    }
+                    let Some(complete_f) = args_f.into_iter().collect::<Option<Vec<_>>>() else {
+                        continue;
+                    };
+                    if leaf(f_id, f, g, complete_f, m)?.is_none() {
+                        continue;
+                    }
+                    matched_target = true;
+                    if seen_partial.insert(next_d.clone()) {
+                        if let Some(found) = self.complete_args(
+                            stmts,
+                            d,
+                            g,
+                            next_d,
+                            seen_partial,
+                            seen_complete,
+                            m,
+                            take,
+                        )? {
+                            return Ok(Some(found));
+                        }
                     }
                 }
             }
-            for f_id in lookup(&self.conclusions, &self.var_conclusions, h) {
-                let f = stmts.get(f_id);
-                let mut next_d = args.clone();
-                let mut args_f = vec![None; f.binders.len()];
-                if !bind_pair(d, f, g, h, &f.conclusion, &mut next_d, &mut args_f, m)? {
-                    continue;
-                }
-                if next_d.iter().filter(|slot| slot.is_none()).count() >= missing {
-                    continue;
-                }
-                if f.binders == g.binders {
-                    for (i, slot) in args_f.iter_mut().enumerate() {
-                        slot.get_or_insert(Term::Var(i));
-                    }
-                }
-                let Some(complete_f) = args_f.into_iter().collect::<Option<Vec<_>>>() else {
-                    continue;
-                };
-                if leaf(f_id, f, g, complete_f, m)?.is_none() {
-                    continue;
-                }
-                if let Some(found) =
-                    self.complete_args(stmts, d, g, next_d, seen, m, take)?
-                {
-                    return Ok(Some(found));
-                }
+            // Every complete substitution must bind `target`; once at least
+            // one premise binds it, avoid permuting independent slots.
+            if matched_target {
+                return Ok(None);
             }
         }
         if !any_premise_mentions && d.binders == g.binders {
@@ -524,7 +556,7 @@ impl Index {
                 slot.get_or_insert(Term::Var(i));
             }
             if let Some(complete) = weakened.into_iter().collect::<Option<Vec<_>>>() {
-                if seen.insert(complete.clone()) {
+                if seen_complete.insert(complete.clone()) {
                     return take(complete, m);
                 }
             }
@@ -537,6 +569,7 @@ impl Index {
         stmts: Statements<'_>,
         g: &Statement,
         id: &str,
+        premise_guided: bool,
         m: &mut Meter,
         accept: &mut impl FnMut(&Rule) -> bool,
     ) -> Search<Option<Rule>> {
@@ -545,8 +578,22 @@ impl Index {
         if !bind(d, g, &d.conclusion, &g.conclusion, &mut args, m)? {
             return Ok(None);
         }
-        let mut seen = BTreeSet::new();
-        self.complete_args(stmts, d, g, args, &mut seen, m, &mut |arguments, m| {
+        // Reject immediately if any already-bound premise cannot discharge.
+        for h in &d.assumptions {
+            if !all_bound(h, &args) {
+                continue;
+            }
+            let Some(p) = instantiate_partial(h, &args, m)? else {
+                return Ok(None);
+            };
+            if self.premise(stmts, g, &p, m)?.is_none() {
+                return Ok(None);
+            }
+        }
+        if !premise_guided {
+            let Some(arguments) = args.into_iter().collect::<Option<Vec<_>>>() else {
+                return Ok(None);
+            };
             let mut premises = vec![];
             for h in &d.assumptions {
                 let Some(p) = instantiate(h, &arguments, m)? else {
@@ -562,8 +609,37 @@ impl Index {
                 arguments,
                 premises,
             };
-            Ok(accept(&r).then_some(r))
-        })
+            return Ok(accept(&r).then_some(r));
+        }
+        let mut seen_partial = BTreeSet::new();
+        let mut seen_complete = BTreeSet::new();
+        self.complete_args(
+            stmts,
+            d,
+            g,
+            args,
+            &mut seen_partial,
+            &mut seen_complete,
+            m,
+            &mut |arguments, m| {
+                let mut premises = vec![];
+                for h in &d.assumptions {
+                    let Some(p) = instantiate(h, &arguments, m)? else {
+                        return Ok(None);
+                    };
+                    let Some(proof) = self.premise(stmts, g, &p, m)? else {
+                        return Ok(None);
+                    };
+                    premises.push(proof);
+                }
+                let r = Rule::Apply {
+                    fact: id.into(),
+                    arguments,
+                    premises,
+                };
+                Ok(accept(&r).then_some(r))
+            },
+        )
     }
 
     // Search only edges at a demanded endpoint. The match must
@@ -638,6 +714,7 @@ impl Index {
         &self,
         stmts: Statements<'_>,
         g: &Statement,
+        premise_guided: bool,
         m: &mut Meter,
         accept: &mut impl FnMut(&Rule) -> bool,
     ) -> Search<Option<Rule>> {
@@ -684,7 +761,7 @@ impl Index {
             if equality.is_some() && stmts.get(id).assumptions.is_empty() {
                 continue;
             }
-            if let Some(r) = self.apply(stmts, g, id, m, accept)? {
+            if let Some(r) = self.apply(stmts, g, id, premise_guided, m, accept)? {
                 return Ok(Some(r));
             }
         }
@@ -812,9 +889,18 @@ impl Index {
             if !bind(d, g, &d.conclusion, &g.conclusion, &mut args, m)? {
                 continue;
             }
-            let mut seen = BTreeSet::new();
+            let mut seen_partial = BTreeSet::new();
+            let mut seen_complete = BTreeSet::new();
             if self
-                .complete_args(stmts, d, g, args, &mut seen, m, &mut |complete, m| {
+                .complete_args(
+                    stmts,
+                    d,
+                    g,
+                    args,
+                    &mut seen_partial,
+                    &mut seen_complete,
+                    m,
+                    &mut |complete, m| {
                     let mut needed = vec![];
                     for h in &d.assumptions {
                         let Some(p) = instantiate(h, &complete, m)? else {
