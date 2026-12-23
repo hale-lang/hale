@@ -364,3 +364,93 @@ fn a_caller_with_a_kept_field_and_a_two_word_request_is_held_to_its_step() {
     assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// An open row says the linked file does not define the method. It
+/// must not be what a file that is no linked artifact of the target
+/// turns into: that would write a package with every method open and
+/// nothing checked. Such a file is refused. And where every method is
+/// open for a real reason, with no claim bound either, there is no
+/// artifact proof to write.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_file_that_is_no_artifact_is_refused_and_open_methods_alone_write_no_proof() {
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("store.hl", "method-artifacts");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let against = |file: &str| {
+        let _ = fs::remove_dir_all(dir.join("pkg"));
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-artifact", file],
+            &dir,
+        );
+        (code, format!("{out}{err}"), dir.join("pkg/Artifact.lean").exists())
+    };
+    // The real artifact: an artifact proof is written.
+    let (code, said, wrote) = against("app");
+    assert_eq!(code, 0, "{said}");
+    assert!(wrote, "{said}");
+
+    // An empty file.
+    fs::write(dir.join("empty"), []).unwrap();
+    let (code, said, wrote) = against("empty");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("cannot read native artifact"), "{said}");
+    assert!(!wrote, "{said}");
+
+    // A well-formed object of the other target: an ELF x86-64 header on
+    // macOS ARM64, a Mach-O ARM64 header on Linux x86-64.
+    let other: Vec<u8> = if arm {
+        let mut h = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.extend(2u16.to_le_bytes()); // executable
+        h.extend(0x3eu16.to_le_bytes()); // x86-64
+        h.extend(1u32.to_le_bytes());
+        h.extend([0u8; 24]); // entry, program headers, section headers
+        h.extend(0u32.to_le_bytes());
+        h.extend(64u16.to_le_bytes());
+        h.extend(56u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h.extend(64u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h
+    } else {
+        let mut h = vec![];
+        h.extend(0xfeed_facfu32.to_le_bytes());
+        h.extend(0x0100_000cu32.to_le_bytes()); // ARM64
+        h.extend(0u32.to_le_bytes());
+        h.extend(2u32.to_le_bytes()); // executable
+        h.extend([0u8; 16]); // no load commands
+        h
+    };
+    fs::write(dir.join("other"), other).unwrap();
+    let (code, said, wrote) = against("other");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("does not match the effective target"), "{said}");
+    assert!(!wrote, "{said}");
+
+    // Every method open for a real reason: the five plain methods no
+    // longer assert `@idempotent`, so the model gives them no step, and
+    // the three left can fail. Nothing is linked and no claim is bound,
+    // so no artifact proof is written, as for a program with no such
+    // method.
+    let source = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let plain = "@effects(is: { mutates(Reading) }) @idempotent";
+    assert_eq!(source.matches(plain).count(), 5);
+    let open = source.replace(plain, "@effects(is: { mutates(Reading) }) @not_idempotent");
+    fs::write(dir.join("main.hl"), open).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, said, wrote) = against("app");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("no artifact proof profile"), "{said}");
+    assert!(!wrote, "{said}");
+    fs::remove_dir_all(dir).unwrap();
+}
