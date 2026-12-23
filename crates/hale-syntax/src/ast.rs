@@ -586,6 +586,18 @@ pub struct ConstitutionDecl {
     pub doc: Doc,
 }
 
+/// The declaring seed fixes the namespace of a qualified member
+/// before the build combines rename tables from other seeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupHead {
+    /// A parsed path, before name resolution.
+    Unbound,
+    /// An import alias declared by this seed.
+    Alias,
+    /// A non-alias, including an unresolved name or a bound receiver.
+    Local,
+}
+
 /// One group member: a qualified name (`Triage`, `delta::Triage`)
 /// or a trailing glob over a closed declared set (`delta::*`).
 ///
@@ -603,10 +615,25 @@ pub struct GroupMember {
     /// member is the handlers of the surface rows a holder of the role
     /// may call (docs/src/claims.md § `group`).
     pub role: bool,
+    /// Namespace of the first segment, for members and exclusions alike.
+    pub head: GroupHead,
     pub span: Span,
 }
 
 impl GroupMember {
+    /// Bind even an invalid path in its own seed. Return the owner of
+    /// a local method for the caller to resolve against declarations.
+    pub fn bind_head(&mut self, imported: bool) -> Option<&mut Ident> {
+        if self.role || (!self.glob && self.segments.len() < 2) {
+            return None;
+        }
+        self.head = if imported { GroupHead::Alias } else { GroupHead::Local };
+        if !imported && !self.glob && self.segments.len() == 2 {
+            return self.segments.first_mut();
+        }
+        None
+    }
+
     /// The member as written, for diagnostics.
     pub fn display(&self) -> String {
         if self.role {
