@@ -452,10 +452,20 @@ pub(super) fn emit(
     let mut runtime = json!({"symbol":setter,"theorem":"arenaSlot_checked","evidence":"instruction-semantics"});
     let mut execution = String::new();
     let decoder = if target.arch == TargetArch::Wasm32 {
-        format!(
-            "HaleWasm.setSlot artifactBytes {}",
-            lean_list(setter.as_bytes())
-        )
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmSetter.lean"
+        ));
+        let name = lean_list(setter.as_bytes());
+        runtime["execution"] = json!("arenaSlot_runs");
+        execution = format!(
+            "
+/-- The linked setter installs the supplied i32 in one aligned slot
+    and preserves every byte outside that slot, on every byte heap. -/
+theorem arenaSlot_runs : HaleWasm.Installs artifactBytes {name} :=
+  HaleWasm.setSlot_runs arenaSlot_checked
+"
+        );
+        format!("HaleWasm.setSlot artifactBytes {name}")
     } else {
         let w = window(target, bytes, setter, true)?;
         let tls = tls_slot(target, bytes, "lotus_current_caller_arena")?;
