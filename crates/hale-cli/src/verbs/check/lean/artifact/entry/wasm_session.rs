@@ -15,6 +15,11 @@ pub(super) fn emit(
     text.push_str(include_str!(
         "../../../../../../../../lean/Verification/WasmSession.lean"
     ));
+    if laws.iter().any(|law| !law.senders.is_empty()) {
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmSubmit.lean"
+        ));
+    }
     for Law {
         ordinal: n,
         index,
@@ -22,6 +27,7 @@ pub(super) fn emit(
         wrapper,
         key,
         subject,
+        senders,
     } in laws
     {
         // A Wasm pointer occupies four bytes. The marker is the first
@@ -84,5 +90,82 @@ theorem c_{n}_serves (e : HaleTrace.Env)
             "ordinal":n, "function":index, "symbol":wrapper, "theorem":format!("c_{n}_bytes"),
             "observation":"session-publication", "delivery":"successful keyed local dispatch"
         }));
+        for s in senders {
+            sender(text, entries, *n, *key, s);
+        }
     }
+}
+
+fn sender(
+    text: &mut String,
+    entries: &mut Vec<serde_json::Value>,
+    n: u32,
+    key: i64,
+    s: &crate::shared::wasm_sender::Sender,
+) {
+    let f = s.index;
+    let name = lean_list(s.symbol.as_bytes());
+    let subject = lean_list(s.subject.as_bytes());
+    let id = format!("c_{n}_s{f}");
+    writeln!(
+        text,
+        "
+def {id} := HaleWasm.Trace.sender artifactBytes {name} {subject}
+
+section
+open HaleTrace HaleWasm.Trace
+
+/-- Each path has one well-formed request and tests the actual result.
+    The drain follows success and the root panic follows failure. -/
+theorem {id}_runs (e : Env) :
+    Sends (spec {id}.rt 0 ⟨0,0,{key},{key}⟩ e) {id}.drain
+      ({id}.tree.run 128 e 0 (fun _ => 8)).1
+      ({id}.tree.run 128 e 0 (fun _ => 8)).2 :=
+  Sender.checked (s := {id}) (h := ⟨0,0,{key},{key}⟩) (by decide +kernel) e
+
+/-- A returning sender made one submission. This is the effect at the
+    insertion point. The drain can change the queue again. -/
+theorem {id}_submit (e : Env)
+    (ret : ({id}.tree.run 128 e 0 (fun _ => 8)).2 = .ret)
+    (s : HaleSession.Machine) :
+    Submission (spec {id}.rt 0 ⟨0,0,{key},{key}⟩ e) {id}.drain
+      ({id}.tree.run 128 e 0 (fun _ => 8)).1 s := by
+  have h := {id}_runs e
+  rw [ret] at h
+  exact h.submitted s
+
+theorem {id}_stop (e : Env)
+    (halt : ({id}.tree.run 128 e 0 (fun _ => 8)).2 = .halt) :
+    ∃ r, low 4 r = 0 ∧
+      ({id}.tree.run 128 e 0 (fun _ => 8)).1.flatMap
+        (observe (spec {id}.rt 0 ⟨0,0,{key},{key}⟩ e) {id}.drain) =
+          [.request true r, .panic] := by
+  have h := {id}_runs e
+  rw [halt] at h
+  exact h.terminal
+
+def {id}_route : Route := ⟨{id}, wrapper_{n}, 24, 4, {key}⟩
+
+/-- Count actual dispatches across any number of matched invocations
+    with no intervening worker replacement or independent writes. -/
+theorem {id}_paired (xs : List Attempt) (s : HaleSession.Machine)
+    (idle : s.phase = .idle) (empty : s.pending = 0)
+    (ok : {id}_route.Paired s xs) :
+    {id}_route.commonQueue = true ∧
+    (xs.map {id}_route.requests).sum = xs.length ∧
+    (xs.map {id}_route.replies).sum = if s.seen || xs.isEmpty then 0 else 1 :=
+  ⟨by decide +kernel, {id}_route.count {id}_runs c_{n}_runs xs s idle empty ok⟩
+end"
+    )
+    .unwrap();
+    entries.push(json!({
+        "function":f, "symbol":s.symbol, "abi":"keyed-sender",
+        "evidence":"instruction-semantics", "subject":s.subject, "key":key,
+        "execution":format!("{id}_paired"),
+        "pair_requires":"one matched live returning worker per successful submission, serialized on one receiver, initially idle and empty, canonical marker agrees with the previous commit",
+        "runtime":{"symbol":"lotus_bus_dispatch_keyed_fallible_flat",
+            "theorem":format!("{id}_submit"), "execution":format!("{id}_runs"),
+            "abort":format!("{id}_stop")},
+        "requires":"validated module, defined accesses, preserved private shadow stack with 4096 bytes of headroom, successful arena calls, stable route and subject, correct and stable queue for dispatch and drain, correct serializer, one local insertion on successful dispatch, separate drain and delivery contracts"
+    }));
 }
