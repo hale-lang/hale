@@ -70,7 +70,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Also owned.** `crates/hale-frontend/src/parse_cache.rs` · `ParseCache`; `crates/hale-syntax/src/shift.rs` · `shift_program`; `crates/hale-syntax/src/shift.rs` · `shift_item`; `crates/hale-syntax/src/shift.rs` · `erase_positions`
 
-**Consumers.** check; build; run; test; replay; bench; lsp; dna (via the CLI)
+**Consumers.** check; build; run; test; replay; bench; lsp; dna (via the CLI); ingest-lean --verify-architecture (parses the canonical audit in source order with its original span bases) (`crates/hale-cli/src/verbs/ingest_lean/frontend.rs` · `parse_source_at_in(`)
 
 **Invariants.**
 
@@ -87,7 +87,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Guarded seams.**
 
-- `parse_source_at_in(` may be referenced from: `crates/hale-syntax/src/lib.rs` ×2, `crates/hale-syntax/src/shift.rs` ×2, `crates/hale-frontend/src/parse_cache.rs` ×2, `crates/hale-types/src/effect_classes.rs` ×3
+- `parse_source_at_in(` may be referenced from: `crates/hale-syntax/src/lib.rs` ×2, `crates/hale-syntax/src/shift.rs` ×2, `crates/hale-frontend/src/parse_cache.rs` ×2, `crates/hale-types/src/effect_classes.rs` ×3, `crates/hale-cli/src/verbs/ingest_lean/frontend.rs` ×1
 - `parse_in(` may be referenced from: `crates/hale-syntax/src/parser.rs` ×2, `crates/hale-syntax/src/lib.rs` ×1, `crates/hale-frontend/src/imports.rs` ×2
 
 ### `qualified_names` — Canonical · desugar
@@ -204,7 +204,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Also owned.** `crates/hale-syntax/src/lib.rs` · `parse_source_at_in`; `crates/hale-types/src/effect_classes.rs` · `EffectClassTable`
 
-**Consumers.** the load (own files, the editor's members, every imported seed after its imports; through the provider's parse cache when it carries one) (`crates/hale-frontend/src/frontend.rs` · `parse_file`); effects (contracts, phase contracts, the declared manifest) (`crates/hale-types/src/effects.rs` · `EffectClassTable::of(`); the effect rows (one table per snapshot, carried on the rows: the model's effect-class rows and atoms, and the inferred manifest's class names, read it there) (`crates/hale-types/src/effect_rows.rs` · `EffectClassTable::of(`); effects (causes) (`crates/hale-types/src/frontier.rs` · `EffectClassTable::of(`); alloc_summary (what `@effects(is: …)` carries) (`crates/hale-types/src/alloc_summary.rs` · `EffectClassTable::of(`); quantitative (user-class budgets) (`crates/hale-types/src/quantitative.rs` · `EffectClassTable::of(`); claims (lowering: class references, undeclared classes) (`crates/hale-types/src/claim_lowering.rs` · `EffectClassTable::of(`); topology (derived effect sets) (`crates/hale-types/src/topology.rs` · `EffectClassTable::of(`)
+**Consumers.** the load (own files, the editor's members, every imported seed after its imports; through the provider's parse cache when it carries one) (`crates/hale-frontend/src/frontend.rs` · `parse_file`); ingest-lean --verify-architecture (shares one effect-class table across all audit chunks) (`crates/hale-cli/src/verbs/ingest_lean/frontend.rs` · `parse_source_at_in(`); effects (contracts, phase contracts, the declared manifest) (`crates/hale-types/src/effects.rs` · `EffectClassTable::of(`); the effect rows (one table per snapshot, carried on the rows: the model's effect-class rows and atoms, and the inferred manifest's class names, read it there) (`crates/hale-types/src/effect_rows.rs` · `EffectClassTable::of(`); effects (causes) (`crates/hale-types/src/frontier.rs` · `EffectClassTable::of(`); alloc_summary (what `@effects(is: …)` carries) (`crates/hale-types/src/alloc_summary.rs` · `EffectClassTable::of(`); quantitative (user-class budgets) (`crates/hale-types/src/quantitative.rs` · `EffectClassTable::of(`); claims (lowering: class references, undeclared classes) (`crates/hale-types/src/claim_lowering.rs` · `EffectClassTable::of(`); topology (derived effect sets) (`crates/hale-types/src/topology.rs` · `EffectClassTable::of(`)
 
 **Invariants.**
 

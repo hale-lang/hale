@@ -139,6 +139,30 @@ the raw graph remains available with a `kernel_error` and status
 The verification command checks the structural claims. It cannot
 establish any of the propositions represented by those records.
 
+### Checking independent index proofs
+
+Pass `--prove` when you want to try the compiler's exact index
+verifier on the returned data. Run the following inside a trusted
+Lake project with a compatible Lean toolchain.
+
+```sh
+hale ingest-lean --kernel --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add -o indices
+hale ingest-lean --check-kernel indices --prove --module Init Nat.le_refl Nat.add_assoc Nat.mul_add
+```
+
+Inspect `coverage.json` for three different results. The graph can
+be typed even if projection fails. The verifier can leave a projected
+statement uncertified. A successful proof also needs a kernel check
+that the generated proposition matches the original. For example,
+`Nat.mul_add` needs nonlinear multiplication. Its graph survives, but
+this projection cannot submit that theorem to the linear fragment.
+
+`HaleKernelProofs.lean` contains the compiler's candidates with
+positional names. It imports only Lean. Its compilation excludes
+the source project. `correspondence.json` identifies the original
+statement checked against each candidate and lists the axioms used.
+The source theorem's proof is never an input to discovery.
+
 ## Auditing proof dependencies
 
 From the repository root, use fresh directories and a trusted build
@@ -160,6 +184,13 @@ through the horizon. A correctly isolated hole still fails `no_hole`.
 A successful audit establishes the absence of known holes, admissions, extra axioms,
 unsafe declarations and native reduction in the imported graph. It
 cannot reconstruct a mathematical proof from dependency names.
+
+Large dependency graphs can have hundreds of edges in one reachability
+proof. For slices over 256 edges, Hale asks Lean to check membership
+and closure in blocks of at most 64 edges, then prove that the blocks
+cover the original lists. The execution budget still applies to the
+whole claim. Check `derivation.runs_skipped` in `graph/MANIFEST.json`
+for any execution reading left open.
 
 Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
 `open_ordinals` lists claims with no model theorem. `model_only_ordinals`
@@ -255,6 +286,37 @@ Removing that obstacle can expose others. Only translated claims enter
 Use `hale verify` with `--check-lean` for a kernel check of the emitted
 proofs.
 
+### Verifying a closed, unfolded tower
+
+For a large single-theorem audit, run these commands where the pinned
+HaleCore Lean toolchain is installed. Use the original root and the
+directory containing `main.hl` and `declarations.jsonl`.
+
+```sh
+hale ingest-lean --verify-architecture app My.theorem -o certificate
+hale ingest-lean --check-architecture certificate app My.theorem
+python3 scripts/check-lean-tower.py app My.theorem certificate
+```
+
+The first command checks the exact canonical source one top-level
+item at a time and writes a source-only Lean package. Its data
+includes all statement and proof calls, even across theory boundaries
+and within cycles. The second rebuilds the inputs, compares their
+digests and checks the proofs in a fresh directory. Neither command
+runs sources from the supplied package. The Python 3.10+ command
+independently reconstructs both the Hale text and the packed graph.
+It checks correspondence only. Use the Lean check as well.
+
+`MANIFEST.json` records every claim, its execution theorem when
+applicable, and the derivation. An effect anywhere in this reachable
+graph would violate a headline prohibition. The verifier therefore
+refuses flagged graphs. It also refuses folded graphs with changed
+topology, missing rows, unreachable extras and hand-edited source.
+General Hale applications and negative audit findings still use
+`hale verify`. These proofs cover architecture relative to the supplied
+dump. They cannot establish a mathematical theorem or authenticate
+that dump.
+
 ## Understanding an open proof
 
 ```sh
@@ -329,6 +391,14 @@ implementation as a typed expression. The kernel checks that the list
 covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
+
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
 
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
@@ -1490,12 +1560,22 @@ one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -1802,6 +1882,54 @@ derives the same result given a live mapping of those bytes and a
 bound on writes by the arena routines. Construction, the allocator
 implementation and the callers remain outside this check.
 
+A locus can hold a child locus, and a claim over the parent can speak
+of the child's fields: `preserves(all gauges, probe.peak >=
+old(probe.peak))`. The linked check places the child's word behind the
+parent's pointer to the child, at the offset the child's own layout
+gives it, and follows the parent's methods with the child's inlined in
+them. The child's method can also be called on its own, so it is a
+case of the parent's claim as well: `commit_lL_mM` for it is
+`HaleTrace.RealizesUnder`, which says what a run of the child's linked
+method does to the parent's state words when the child is the one the
+parent points to. Its entry has an `under` object with the child's
+locus and the parent's pointer. A parent's method that calls the
+child's as a separate routine is refused for now.
+
+An `@idempotent` method of a repository has one more linked theorem,
+and it needs no claim. The model gives such a method a step,
+`method_N`: the state after it and its reply, from the state before it
+and the request. `handles_N` says the linked method does that step on
+every run: it leaves its state words as `method_N` gives them and
+delivers the reply `method_N` gives. Where the model proved the step
+idempotent, `repeats_N` says the linked method repeats: run again at
+once on the same receiver with the same request, it leaves the state
+as the first run left it. `repeats_N` is not a second proof of
+idempotence on the instructions. The linked method does the step, and
+the step repeats.
+
+The same holds one level up. The model composes a step for a caller
+that adapts a request, makes one call to such a method and adapts the
+reply, and the linked check holds the caller to it. In
+`tests/lean/verification/settings.hl`, `Register::install` is the
+method, `Panel::commit` a seam into it, and `Panel::apply` the API
+handler over the seam: it takes a `Change` record and replies a
+`Receipt`. All three have `handles_N` and `repeats_N`. The handler's
+linked body reads the request record through the pointer it arrives
+as, changes the child's state behind its own pointer to the child, and
+returns a record it has just made, and its theorem is about the
+composed step: that request, that state, that reply.
+`tests/lean/verification/desk.hl` has a caller of another shape, which
+keeps a field of its own beside the child, takes a request of two
+words and replies a word it computes from the callee's.
+
+`artifact.methods` in the manifest has a row for each method with a
+step. `"status": "linked"` names the theorems. `"status": "open"`
+gives a reason, and means the linked check says nothing of that
+method: it keeps what the model proved, and the rest of the package is
+checked as usual. Open today are a method that can fail and a method
+of its own that replies a record. `tests/lean/verification/store.hl`
+has five methods that are linked and three that are open.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -1835,8 +1963,10 @@ For Wasm, use `--target wasm32` on both commands and pass
 treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
 to be zero or one. `c_0_serves` relates the publications of a returning
 wrapper to the model worker under the live receiver and ledger
-premises. A failed dispatch that ends in panic is a separate path.
-Nothing here guarantees that a remote observer received a reply.
+premises. For a dispatch failure ending in panic, `c_0_abort` proves
+that the worker tried to publish once and left the marker unset.
+A reply can still have reached an observer unless the dispatch contract
+rules that out. This terminal result supplies no successor worker.
 
 In `retry.hl` the Wasm package also checks the method that submits
 the request. Look for `keyed-sender` in the manifest. It proves one

@@ -440,15 +440,11 @@ Corpus oracles:
   `mutators_reach_check_clean_programs` holds it to producing at least
   one check-clean program (that file's header has the recipe).
 
-CI (`.github/workflows/tests.yml`): `scope` (prose-only diffs skip
-the substrate jobs), `quick` (LLVM-free crates), `docs`, `cli` ×3
-(part 1 runs `hale fmt --check .` on the whole repo), `codegen` ×2,
-`dna` ×2, `face-api`, `face-browser`, `cross`, `parity` (doctests +
-shared-state binaries under libtest threads), `tsan`
-(`LOTUS_TSAN=1`), `asan` (agreement, parity sweep, corpus ASan, `LOTUS_UBSAN=1`
-ring suite), `genmc`. Run `hale fmt --check .` before committing any
-`.hl`; the failing shard prints only the path. CI is the full gate:
-run targeted tests locally and let the PR run the rest.
+CI on main selects jobs from the [changed paths](../CONTRIBUTING.md#which-checks-run).
+Preview the plan with `bash scripts/ci-scope.sh origin/main HEAD`. Full
+validation runs nightly and for promotion to `releases`. Run
+`hale fmt --check .` before committing any `.hl`. The failing shard prints
+only the path. Run targeted tests locally and let CI run the selected suites.
 
 ## Spec and docs
 

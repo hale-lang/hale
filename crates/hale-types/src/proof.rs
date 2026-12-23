@@ -29,7 +29,8 @@ use hale_model::{
 };
 use hale_syntax::{
     ast::{
-        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusMember, PrimType, Program, Stmt,
+        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusDecl, LocusMember, PrimType, Program,
+        Stmt,
         TopDecl, TypeExpr,
     },
     Diag,
@@ -150,19 +151,11 @@ pub(crate) fn derive(
                 facts
                     .states
                     .insert(l.name.name.clone(), sites.project(l, &mut evaluator, Some(typed)));
-                let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
                         continue;
                     };
                     for p in &block.params {
-                        let size = match &p.ty {
-                            Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
-                            Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
-                            Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
-                            _ => None,
-                        };
-                        layout.push((p.name.name.clone(), size));
                         let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
                             continue;
                         };
@@ -178,12 +171,7 @@ pub(crate) fn derive(
                             .insert((l.name.name.clone(), p.name.name.clone()), width);
                     }
                 }
-                let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-                let order = crate::locus_layout::physical_order(l, &names);
-                facts.layouts.insert(
-                    l.name.name.clone(),
-                    order.into_iter().map(|i| layout[i].clone()).collect(),
-                );
+                facts.layouts.insert(l.name.name.clone(), layout(l));
             }
             _ => {}
         }
@@ -193,6 +181,29 @@ pub(crate) fn derive(
         facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
+}
+
+/// A locus's params in physical order, each with its size in bytes
+/// where it is a scalar.
+pub(crate) fn layout(l: &LocusDecl) -> Vec<(String, Option<u32>)> {
+    let mut layout = vec![];
+    for member in &l.members {
+        let LocusMember::Params(block) = member else {
+            continue;
+        };
+        for p in &block.params {
+            let size = match &p.ty {
+                Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
+                Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
+                Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
+                _ => None,
+            };
+            layout.push((p.name.name.clone(), size));
+        }
+    }
+    let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let order = crate::locus_layout::physical_order(l, &names);
+    order.into_iter().map(|i| layout[i].clone()).collect()
 }
 
 /// Match the private source load to the linked field operation even
@@ -269,8 +280,15 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    if !state.composed {
-                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    // A child's methods change the parent's state too, so
+                    // a linked proof of the parent needs their bodies.
+                    for (_, child) in &state.children {
+                        if let Some(Ok(inner)) = model.analyses.proof_bodies.states.get(child) {
+                            roots.extend(
+                                inner.updates.iter().map(|w| format!("{child}.{}", w.method)),
+                            );
+                        }
                     }
                 }
             }
@@ -288,6 +306,25 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
         {
             roots.insert(f.name.clone());
         }
+    }
+    // A method with a model step is held to it on its linked body,
+    // whether or not a claim names its locus.
+    let facts = &model.analyses.proof_bodies;
+    let stepped = facts
+        .methods
+        .iter()
+        .filter(|(_, step)| step.is_ok())
+        .map(|(id, _)| id)
+        .chain(
+            // A caller the model composes a step for is held to it too.
+            facts
+                .adapters
+                .iter()
+                .filter(|(_, step)| step.is_ok())
+                .map(|(id, _)| id),
+        );
+    for id in stepped {
+        roots.insert(model.entities.functions[id.index()].name.replace("::", "."));
     }
     roots.extend(inline_callers(model, &roots));
     roots.into_iter().collect()
