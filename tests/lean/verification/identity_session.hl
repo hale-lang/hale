@@ -37,7 +37,9 @@ locus Warehouse {
         let ticket = item.serial;
         if !self.fulfilled.has(ticket) {
             Stamps <- Stamp { serial: ticket, destination: item.lane };
-            self.fulfilled.set(Order { alternate: item.alternate, lane: item.lane, serial: ticket });
+            self.fulfilled.set(
+                Order { alternate: item.alternate, lane: item.lane, serial: ticket },
+            );
         }
     }
 }

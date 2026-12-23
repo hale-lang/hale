@@ -285,16 +285,23 @@ pub enum Membership {
 pub struct KeyedLedger {
     /// Site of the observed send on the miss path.
     pub publication: crate::ProvenanceId,
+    /// Private receiver parameter shared by the lookup and insertion.
     pub slot: String,
+    /// Resolved collection locus stored in the private parameter.
     pub collection: String,
-    /// Canonical element record and the nominal identity of its index.
-    /// A missing identity denotes a primitive Int, never an unresolved key.
+    /// Canonical element record in the checked collection.
     pub cell: String,
+    /// Nominal index domain. Absence denotes a primitive Int, never an unresolved key.
     pub identity: Option<String>,
+    /// Checked implementation of membership in the collection.
     pub storage: Membership,
+    /// Field that indexes the stored record.
     pub index: String,
+    /// Request value tested for membership on both paths.
     pub guard: DeliveryWord,
+    /// Published field values on a miss, keyed by reply field name.
     pub reply: std::collections::BTreeMap<String, DeliveryWord>,
+    /// Value installed as the stored record’s index on a miss.
     pub insert: DeliveryWord,
 }
 
@@ -367,6 +374,43 @@ pub enum Measured {
     Conversion { site: usize },
 }
 
+/// Only the checked rows used to admit this projected body. Reusing a
+/// projected expression against a different signature or cast is unsafe
+/// even when the values have identical machine widths.
+#[derive(Clone, Debug)]
+pub struct MeasuredBody {
+    /// Admitted operation, rechecked against the declared return expression.
+    pub operation: Measured,
+    /// Checked parameter and result slots at projection time.
+    pub signature: meaning::Signature,
+    /// Exact cast and coercion rows, including the narrowing policy.
+    pub conversions: Vec<meaning::Conversion>,
+    /// Resolved subexpression domains paired with their source intervals.
+    pub expressions: Vec<(u32, u32, meaning::Meaning)>,
+    /// Canonical scalar declarations referenced by the signature and conversions.
+    pub domains: std::collections::BTreeMap<String, meaning::Scalar>,
+}
+
+impl MeasuredBody {
+    pub fn checked(&self, types: &meaning::Meanings, id: crate::FunctionId) -> Option<&Measured> {
+        if types.functions.get(&id) != Some(&self.signature)
+            || types.conversions.get(&id).map(Vec::as_slice).unwrap_or_default() != self.conversions
+            || self.expressions.iter().any(|(a, b, ty)| types.expression(id, *a, *b) != Some(ty))
+            || self.domains.iter().any(|(name, row)| types.scalars.get(name) != Some(row))
+        {
+            return None;
+        }
+        match (&self.operation, types.returns.get(&id)?) {
+            (Measured::Additive(term), meaning::Returned::Expression(value)) if term == value => {
+                Some(&self.operation)
+            }
+            (Measured::Conversion { site }, meaning::Returned::Cast { site: call, input: Term::Arg(0) })
+                if self.conversions.get(*site)?.site == meaning::Site::Cast(*call) => Some(&self.operation),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     /// Ordered source steps of explicitly declared run hooks.
@@ -374,7 +418,7 @@ pub struct Facts {
     /// Sequenced bodies over the same slots and expressions as the word model.
     pub routines: std::collections::BTreeMap<String, Routine>,
     /// Domain-checked operations for claims over quantity counts.
-    pub measured: std::collections::BTreeMap<crate::FunctionId, Measured>,
+    pub measured: std::collections::BTreeMap<crate::FunctionId, MeasuredBody>,
     /// Resolved declarations, value domains and conversion evidence.
     pub meanings: meaning::Meanings,
     /// First-order structural equations for refinement on inductive inputs.

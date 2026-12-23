@@ -762,7 +762,7 @@ pub fn evaluate<'a>(
                 return result.map(|e| vec![e]);
             }
             let facts = &m.analyses.proof_bodies;
-            if matches!(facts.measured.get(&id), Some(hale_model::proof::Measured::Conversion { .. })) {
+            if matches!(facts.measured.get(&id).map(|m| &m.operation), Some(hale_model::proof::Measured::Conversion { .. })) {
                 return quantity::conversion(facts, id, xs).map(|e| vec![e]);
             }
             let expected = value(label, reference)?;

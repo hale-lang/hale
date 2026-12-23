@@ -2025,6 +2025,39 @@ is `violated`. `Proofs.lean` includes a separate `counterexample_N`
 showing both replies for the selected identity and refuting recovery.
 The failed ordinal stays in `not_emitted`. No `c_N` is generated.
 
+**Resolved arithmetic domains.** For an admitted scalar operation,
+`analyses.proof_bodies.meanings` provides its function signature,
+positional operands, operator, expression results and checked conversions.
+The physical carrier describes width, sign and overflow. A named scalar
+also retains its canonical identity, range, dimension, unit scale, origin,
+frame and rounding information where applicable. Scale factors are exact
+ratios. The model looks up product fields and collection elements without
+erasing their types. An unknown slot supplies no equality evidence.
+An exported function can have these rows even when there are no claims.
+Reading rows does not start proof search or invoke Lean.
+
+| Input | Evidence available in this profile |
+| --- | --- |
+| `Int` | Existing signed 64-bit word obligations, including wrapping arithmetic. |
+| Linear `quantity Int` | Same-denomination additive bodies and claims using parameters, zero, negation, addition, subtraction and comparisons. The proof retains the dimension and unit, relates the counts to rational readings, and characterizes when addition and subtraction are exact. |
+| Conversion between linear quantities | A checked narrowing by an exact factor `1/d`, with zero offset, `2 ≤ d < 2^63` and `half_even`. Both direct conversion and a change of unit followed by a checked count-preserving widening are supported. |
+| Unrestricted `distinct Int` | Session identity, routing and equality as described below. No arithmetic follows from this representation. |
+| Points, frames, other carriers and range constraints | Metadata alone gives no new arithmetic proof. Existing independent claims retain their own rules. |
+
+`HaleIR.Quantity.Accepts` compares a source and a target reading in the
+same dimension. The absolute error is at most half a target unit. At
+either endpoint the target count must be even. `Converts` proves that
+the signed implementation is defined for every input and that this
+relation determines its result uniquely. The comparison is independent
+of which conversion spelling produced the operation. No claim follows
+about a different rounding rule or an unchecked cast.
+
+The projection trusts the resolved declarations, the typed expression
+and conversion rows, and their association with source and function IDs.
+It checks the operator, parameters, conversion paths, policies and domains
+before reusing projected arithmetic. Separate evidence must connect
+the source operations to linked instructions on each target.
+
 **Named session identities.** The per-key set and hashmap rules accept
 an unrestricted `distinct Int` when both topics, the request handler,
 the listener and the pool index resolve to the same key domain. Each
@@ -2034,7 +2067,9 @@ The lookup, reply and inserted index must each copy the incoming
 correlation field, possibly through an immutable local. A second field
 of the same type can carry a different key. Explicit relabeling in the
 handler leaves this rule open. A caller may construct an identity from
-outside input before publication.
+outside input before publication. A subscription capturing a receiver
+field as its key must respect the resolved key domain. A field of another
+identity type cannot act as the key merely because it has the same width.
 
 `HaleHistory.Keyed.Identified` indexes the history by the canonical
 identity name. Its `raw` component checks the three selectors over all
