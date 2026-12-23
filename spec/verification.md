@@ -5235,9 +5235,9 @@ evidence and leaves the separate method theorems available.
 
 The optional entry replay starts from a fresh exported call with
 arguments (0, 0). It follows up to 4095 command instructions, including
-the branches before the first pair. It uses the same command frames,
+the branches before the selected pair. It uses the same command frames,
 shadow stack, world and live allocation checks as the command proofs.
-It stops only on the active path at the first interval's start with an
+It stops only on the active path at the selected interval's start with an
 empty operand stack. The local values at that point supply the argument
 expressions. The request must be initialized and come from a local.
 At the join, all known bytes and complete pointer and word loads from
@@ -5286,9 +5286,18 @@ is a parameter. A valid match requires the checked input, the child
 pointer at the projected offset, and runtime and store frames protecting
 the link and private word through each invocation.
 
-For the first decoded interval only, `arrival` checks the same
-selection against the replay starting at the command entry. The
-first call must receive the child pointer read at the given owner
+The `entry` result describes the first decoded interval. Each
+`arrival` replays from the command entry to the interval selected by
+the two source sites. Earlier calls to the same method run against
+the evolving allocation log. The replay records their input and
+receipt words, pointers and ordered instruction events, even for
+dropped results. It requires initialized loads, successful allocation,
+truthful arena membership, and restoration of the live caller arena.
+Destroying the active arena clears the override. A query before the
+next setter is unsupported. A concrete prefix under those assumptions
+does not prove a prior source history or its transport notices.
+
+The first call must receive the child pointer read at the given owner
 local and offset. Its request word must equal the source operand.
 If a private increment intervenes, replay also reads the initial
 journal word. The proof derives these facts from known memory and
@@ -5302,7 +5311,7 @@ and the projected private word at entry and exit. It describes the
 source bindings. Later use of saved values by the command is outside
 this interval. A separate loss history requires a transport observation.
 No match gives no caller result. Method proofs remain separate.
-Control flow after the first pair and command completion remain open.
+Intervening lookups, test assertions and command completion remain open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or

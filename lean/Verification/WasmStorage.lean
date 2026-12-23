@@ -39,14 +39,15 @@ private def clean (holes : List Nat) : Event → Bool
   | .call _ args [] => args.all (ready holes)
   | _ => false
 
-def drive (invoke : Invoke) :
-    Tree → Env → Nat → (Nat → Nat) → Storage → List Nat → Option (W × Storage)
+def driveTo {α : Type} (invoke : Invoke)
+    (finish : Env → W → Storage → List Nat → Option α) :
+    Tree → Env → Nat → (Nat → Nat) → Storage → List Nat → Option α
   | .ret v,e,_,w,s,holes => do
     guard (holes.isEmpty || ready holes v)
-    return (v.eval 128 w e,s)
+    finish e (v.eval 128 w e) s holes
   | .branch c yes no,e,i,w,s,holes => do
     guard (holes.isEmpty || (ready holes c.a && ready holes c.b))
-    if c.holds 128 w e then drive invoke yes e i w s holes else drive invoke no e i w s holes
+    if c.holds 128 w e then driveTo invoke finish yes e i w s holes else driveTo invoke finish no e i w s holes
   | .step ev t,e,i,w,s,holes => do
     guard (holes.isEmpty || clean holes ev)
     let act := ev.did 128 w e i
@@ -54,12 +55,15 @@ def drive (invoke : Invoke) :
     match effect invoke s act with
     | some (v,s') =>
       let e := {e with oracle := fun j => if i = j then v else e.oracle j}
-      drive invoke t e (i+1) widths s' holes
+      driveTo invoke finish t e (i+1) widths s' holes
     | none =>
       let .load addr k _ := act | none
       guard (inside s addr.toNat k)
-      drive invoke t e (i+1) widths s (i::holes)
+      driveTo invoke finish t e (i+1) widths s (i::holes)
   | _,_,_,_,_,_ => none
+
+def drive (invoke : Invoke) :=
+  driveTo invoke (fun _ v s _ => some (v,s))
 
 def execute (b : Bytes) (services : List (Int × Role)) : Nat → Invoke
   | 0,_,_,_ => none

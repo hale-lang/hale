@@ -260,6 +260,50 @@ example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
 }
 
 #[test]
+fn wasm_service_carries_the_prior_receipts_and_heap_into_a_later_retry() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-prior-calls");
+    let source = dir.join("main.hl");
+    let mut text = fs::read_to_string(&source).unwrap();
+    let begin = text.find("let row = self.panel.store.get").unwrap();
+    let end = text.find("let update = Change").unwrap();
+    text.replace_range(begin..end, "");
+    fs::write(source, text).unwrap();
+    check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let [sites, _] = dispatches(&dir, &[true, true], Some(18));
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Change only the earlier request, before the first retry.
+    let at = bytes[..sites[0]]
+        .windows(5)
+        .rposition(|w| w == [0x42, 18, 0x37, 3, 0])
+        .unwrap()
+        + 1;
+    let check = format!(
+        r#"import Artifact
+open HaleWasm HaleWasm.Trace HaleWasm.Trace.Dispatch
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+def changed : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (1 <<< (8*{at}))}}
+def prior (b : Bytes) : Option (List (Nat × Nat) × Nat × Option (BitVec 64)) := do
+  let xs ← Dispatch.linked b {:?}
+  let (z,j) ← Dispatch.capture b wasmServiceCalls lifecycleTrace_0 lifecycle_0_3_1_segment
+    (27,()) (wasm_lifecycle_0_3_1_cursor 2) xs
+  let panel ← z.load (z.reg 2 + 4) 4
+  let store ← z.load (panel+4) 4
+  let level ← z.load (store+16) 8
+  return (z.prior.reverse.map (fun p => (p.request,p.receipt)),level.toNat,j)
+example : (wasm_lifecycle_0_3_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : prior artifactBytes = some ([(18,0),(18,18)],18,some 0) := by decide +kernel
+example : prior changed = some ([(19,0),(19,19)],19,some 0) := by decide +kernel
+"#,
+        b"Panel.apply",
+    );
+    check_interval_lean(&dir, &check);
+}
+
+#[test]
 fn wasm_service_checks_record_state_reply_and_parent() {
     if !available() {
         return;

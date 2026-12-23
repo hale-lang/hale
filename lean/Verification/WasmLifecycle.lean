@@ -286,9 +286,8 @@ theorem Executed.receiverLocal {i : Interval} {env a d : Env}
 def capture (b : Bytes) (names : List (List Nat × HaleCommand.Service))
     (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
     (xs : List Interval) : Option (Arrival × Option W) := do
-  let i ← xs.head?
-  guard (selected b t c cursor i)
-  let (z,v) ← enter b names xs
+  let i ← xs.find? (selected b t c cursor)
+  let (z,v) ← enter b names [i]
   guard (v == x.1)
   let k ← i.events.head?.bind receiverLocal
   let base := z.reg cursor.localId
@@ -303,7 +302,8 @@ structure Located (b : Bytes) (names : List (List Nat × HaleCommand.Service))
     (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
     (xs : List Interval) (i : Interval) (z : Arrival) (word : Option W) : Prop where
   site : selected b t c cursor i = true
-  entry : enter b names xs = some (z,x.1)
+  member : i ∈ xs
+  entry : enter b names [i] = some (z,x.1)
   target : ∃ k, i.events.head?.bind receiverLocal = some k ∧
     z.load (z.reg cursor.localId + BitVec.ofNat 64 cursor.link) 4 = some (z.reg k)
   live : z.reg cursor.localId ≠ 0 ∧
@@ -312,12 +312,13 @@ structure Located (b : Bytes) (names : List (List Nat × HaleCommand.Service))
   journal : ∀ v, word = some v →
     z.load (z.reg cursor.localId + BitVec.ofNat 64 cursor.offset) 8 = some v
 
-theorem locate {i : Interval} {z : Arrival} {word : Option W} (head : xs.head? = some i)
+theorem locate {i : Interval} {z : Arrival} {word : Option W} (found : xs.find? (selected b t c cursor) = some i)
     (ok : capture b names t c x cursor xs = some (z,word)) :
     Located b names t c x cursor xs i z word := by
+  have valid := List.find?_some found
   unfold capture at ok
-  rw [head] at ok
-  cases e : enter b names xs with
+  rw [found] at ok
+  cases e : enter b names [i] with
   | none => simp [e,guard] at ok
   | some result =>
     obtain ⟨a,v⟩ := result
@@ -330,10 +331,10 @@ theorem locate {i : Interval} {z : Arrival} {word : Option W} (head : xs.head? =
         | some value =>
           simp [e,r,guard,change,w] at ok
           repeat (split at ok <;> simp [failure] at ok)
-          all_goals refine ⟨?_,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
+          all_goals refine ⟨valid,List.mem_of_find?_eq_some found,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
       · simp [e,r,guard,change] at ok
         repeat (split at ok <;> simp [failure] at ok)
-        all_goals refine ⟨?_,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
+        all_goals refine ⟨valid,List.mem_of_find?_eq_some found,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
 
 -- The host supplies frame preservation and actual method execution.
 -- The replay supplies the request, receiver link, caller arena and
@@ -342,7 +343,7 @@ def AtEntry (b : Bytes) (names : List (List Nat × HaleCommand.Service))
     (l : Layout) (body : Tree) (view : Env → Mem → S)
     (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
     (c : Pair) (f : Fn) (x : Request) (cursor : Cursor) (xs : List Interval) : Prop :=
-  ∀ i pre word, xs.head? = some i → capture b names t c x cursor xs = some (pre,word) →
+  ∀ i pre word, xs.find? (selected b t c cursor) = some i → capture b names t c x cursor xs = some (pre,word) →
     ∀ {E : Type} (o : Observer S E) (host a d : Env) (s u v z : Caller) p q r r' ds,
     let env := {host with reg := pre.reg}
     pre.agrees s.mem → pre.current (runtime b) body a d ds →
@@ -366,11 +367,11 @@ theorem atEntry
     (start : FromEntry l b names body view (wrap step) xs)
     (source : Preserves b l body view invoke step t c f x cursor xs) :
     AtEntry b names l body view invoke step t c f x cursor xs := by
-  intro i pre word head captured E o host a d s u v z p q r r' ds
+  intro i pre word found captured E o host a d s u v z p q r r' ds
   dsimp only
   intro init tls exec first gap last away
-  have site := locate head captured
-  obtain ⟨reached,input,run,_⟩ := start _ _ _ head site.entry o host a d s u v z p q r r' ds
+  have site := locate found captured
+  obtain ⟨reached,input,run,_⟩ := start _ _ _ site.member site.entry o host a d s u v z p q r r' ds
     init tls exec
   let env : Env := {host with reg := pre.reg}
   have receiver : cursor.subject env s.mem = a.reg 0 := by
@@ -384,10 +385,7 @@ theorem atEntry
     have value := init _ _ _ (by simp) (site.journal j found)
     change _ &&& BitVec.allOnes 64 = _ at value
     simpa only [BitVec.and_allOnes,Cursor.read] using value
-  · have mem : i ∈ xs := by
-      obtain ⟨tail,rfl⟩ := List.head?_eq_some_iff.mp head
-      exact List.mem_cons_self
-    exact source i mem site.site o env a d s u v z p q r r' ds run
+  · exact source i site.member site.site o env a d s u v z p q r r' ds run
       ⟨site.live,receiver,first,gap,last⟩ actual away
 
 end HaleWasm.Trace.Dispatch
