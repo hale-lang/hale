@@ -244,3 +244,150 @@ theorem preserve {b : Bytes} {l : Layout} {body : Tree} {view : Env → Mem → 
   exact agree checked stable o r r' (unpack one) (unpack two) (projection.frame code rest)
 
 end HaleWasm.Trace.Dispatch
+
+namespace HaleWasm.Trace.Dispatch
+open HaleTrace hiding W
+open HaleWord (W)
+open HaleCore HaleCore.Retry HaleCore.Retry.Lifecycle
+
+-- The first call consumes two arguments. Resolve the receiver from
+-- the first operand of that same call, before any gap events.
+def receiverLocal : Event → Option Nat
+  | .call _ [.arg k,_] [] => some k
+  | _ => none
+
+variable {S E : Type} {b : Bytes} {l : Layout} {body : Tree}
+  {view : Env → Mem → S} {invoke : Invoke S} {step : MethodResult S}
+  {t : Lifecycle.Trace} {c : Pair} {f : Fn} {x : Request} {xs : List Interval}
+  {cursor : Cursor} {names : List (List Nat × HaleCommand.Service)}
+
+theorem Executed.receiverLocal {i : Interval} {env a d : Env}
+    {s u v z : Caller} {p q : W} {r r' : Note} {ds : List Did}
+    {o : Observer S E} {rt : Runtime} {k : Nat}
+    (h : Executed l rt body o i env a d s u v z p q r r' ds)
+    (ptr : i.events.head?.bind Dispatch.receiverLocal = some k) :
+    a.reg 0 = env.reg k := by
+  have eq := h.trace
+  unfold Interval.run at eq
+  cases hx : i.events with
+  | nil => simp [hx] at ptr
+  | cons ev es =>
+    rw [hx] at eq ptr
+    change Dispatch.receiverLocal ev = some k at ptr
+    unfold Dispatch.receiverLocal at ptr
+    split at ptr <;> cases ptr
+    simp only [List.foldr_cons,Tree.run,Event.did,List.cons.injEq,Did.call.injEq,
+      List.map,Term.eval] at eq
+    exact eq.1.2.1.1.symm
+
+-- Successful replay has to reach the selected pair with the exact
+-- source request. Read the child slot and any journal word from
+-- memory at this instruction boundary.
+def capture (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
+    (xs : List Interval) : Option (Arrival × Option W) := do
+  let i ← xs.head?
+  guard (selected b t c cursor i)
+  let (z,v) ← enter b names xs
+  guard (v == x.1)
+  let k ← i.events.head?.bind receiverLocal
+  let base := z.reg cursor.localId
+  guard (base ≠ 0 ∧ base.toNat + cursor.link + 4 ≤ 2^32)
+  guard (z.load (base + BitVec.ofNat 64 cursor.link) 4 == some (z.reg k))
+  if c.change.isSome then
+    guard (base.toNat + cursor.offset + 8 ≤ 2^32)
+    return (z,some (← z.load (base + BitVec.ofNat 64 cursor.offset) 8))
+  return (z,none)
+
+structure Located (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (t : Lifecycle.Trace) (c : Pair) (x : Request) (cursor : Cursor)
+    (xs : List Interval) (i : Interval) (z : Arrival) (word : Option W) : Prop where
+  site : selected b t c cursor i = true
+  entry : enter b names xs = some (z,x.1)
+  target : ∃ k, i.events.head?.bind receiverLocal = some k ∧
+    z.load (z.reg cursor.localId + BitVec.ofNat 64 cursor.link) 4 = some (z.reg k)
+  live : z.reg cursor.localId ≠ 0 ∧
+    (z.reg cursor.localId).toNat + cursor.link + 4 ≤ 2^32 ∧
+    (c.change.isSome → (z.reg cursor.localId).toNat + cursor.offset + 8 ≤ 2^32)
+  journal : ∀ v, word = some v →
+    z.load (z.reg cursor.localId + BitVec.ofNat 64 cursor.offset) 8 = some v
+
+theorem locate {i : Interval} {z : Arrival} {word : Option W} (head : xs.head? = some i)
+    (ok : capture b names t c x cursor xs = some (z,word)) :
+    Located b names t c x cursor xs i z word := by
+  unfold capture at ok
+  rw [head] at ok
+  cases e : enter b names xs with
+  | none => simp [e,guard] at ok
+  | some result =>
+    obtain ⟨a,v⟩ := result
+    cases r : i.events.head?.bind receiverLocal with
+    | none => simp [e,r,guard] at ok
+    | some k =>
+      by_cases change : c.change.isSome = true
+      · cases w : a.load (a.reg cursor.localId + BitVec.ofNat 64 cursor.offset) 8 with
+        | none => simp [e,guard,change,w] at ok
+        | some value =>
+          simp [e,r,guard,change,w] at ok
+          repeat (split at ok <;> simp [failure] at ok)
+          all_goals refine ⟨?_,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
+      · simp [e,r,guard,change] at ok
+        repeat (split at ok <;> simp [failure] at ok)
+        all_goals refine ⟨?_,?_,⟨k,r,?_⟩,?_,?_⟩ <;> grind
+
+-- The host supplies frame preservation and actual method execution.
+-- The replay supplies the request, receiver link, caller arena and
+-- optional initial journal word at this very site.
+def AtEntry (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (l : Layout) (body : Tree) (view : Env → Mem → S)
+    (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
+    (c : Pair) (f : Fn) (x : Request) (cursor : Cursor) (xs : List Interval) : Prop :=
+  ∀ i pre word, xs.head? = some i → capture b names t c x cursor xs = some (pre,word) →
+    ∀ {E : Type} (o : Observer S E) (host a d : Env) (s u v z : Caller) p q r r' ds,
+    let env := {host with reg := pre.reg}
+    pre.agrees s.mem → pre.current (runtime b) body a d ds →
+    Executed l (runtime b) body o i env a d s u v z p q r r' ds →
+    Framed cursor env c.change s.mem u.mem (body.run 128 a 0 (fun _ => 8)).1 →
+    (∀ q k v, Did.store q k v ∈ ds → k = 8 ∧ misses q (cursor.slot env)) →
+    Framed cursor env c.change v.mem z.mem (body.run 128 d 0 (fun _ => 8)).1 →
+    Away (a.reg 1) (memory ds) →
+    arrive b names i = some pre ∧ selected b t c cursor i = true ∧
+    (s.mem.word (a.reg 1),()) = x ∧ cursor.subject env s.mem = a.reg 0 ∧
+    (∀ j, word = some j → cursor.read env s.mem = j) ∧
+    ∀ rest : Lifecycle.Frame,
+    Agrees invoke step t c f x o (cursor.atOwner env view a s)
+      (cursor.atOwner env view a u) (cursor.atOwner env view a z)
+      (privateFrame cursor env s.mem rest c.change) (privateFrame cursor env z.mem rest c.change)
+      (u.mem.word p,()) (z.mem.word q,()) (events o view a s u p) (events o view d v z q) r r' ∧
+    Records l (runtime b) body o view (wrap step) a d s u v z p q r r' ds ∧
+    z.mem.word p = u.mem.word p ∧ ds.flatMap (traffic o) = []
+
+theorem atEntry
+    (start : FromEntry l b names body view (wrap step) xs)
+    (source : Preserves b l body view invoke step t c f x cursor xs) :
+    AtEntry b names l body view invoke step t c f x cursor xs := by
+  intro i pre word head captured E o host a d s u v z p q r r' ds
+  dsimp only
+  intro init tls exec first gap last away
+  have site := locate head captured
+  obtain ⟨reached,input,run,_⟩ := start _ _ _ head site.entry o host a d s u v z p q r r' ds
+    init tls exec
+  let env : Env := {host with reg := pre.reg}
+  have receiver : cursor.subject env s.mem = a.reg 0 := by
+    obtain ⟨k,localEq,child⟩ := site.target
+    rw [exec.receiverLocal localEq]
+    exact init _ 4 _ (by simp) child
+  have actual : (s.mem.word (a.reg 1),()) = x :=
+    Prod.ext input (Subsingleton.elim _ _)
+  refine ⟨reached,site.site,actual,receiver,?_,?_⟩
+  · intro j found
+    have value := init _ _ _ (by simp) (site.journal j found)
+    change _ &&& BitVec.allOnes 64 = _ at value
+    simpa only [BitVec.and_allOnes,Cursor.read] using value
+  · have mem : i ∈ xs := by
+      obtain ⟨tail,rfl⟩ := List.head?_eq_some_iff.mp head
+      exact List.mem_cons_self
+    exact source i mem site.site o env a d s u v z p q r r' ds run
+      ⟨site.live,receiver,first,gap,last⟩ actual away
+
+end HaleWasm.Trace.Dispatch

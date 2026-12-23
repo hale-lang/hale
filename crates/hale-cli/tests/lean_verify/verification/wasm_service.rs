@@ -108,6 +108,10 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
         assert_eq!(row["source"], base["theorem"]);
         assert_eq!(row["receiver_offset"], 4);
         let pairs = row["pairs"].as_str().unwrap();
+        assert_eq!(
+            row["arrival"],
+            format!("{}_arrival", row["theorem"].as_str().unwrap())
+        );
         let count = usize::from(expected.iter().any(|&reuse| reuse));
         evidence.push_str(&format!(
             "example : ({pairs} 2).map List.length = some {count} := by decide +kernel\n"
@@ -169,6 +173,8 @@ example : journalEffects artifactBytes =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 1)]] := by decide +kernel
 def selection (b : Bytes) (segment : HaleCore.Retry.Lifecycle.Pair) (cursor : Cursor) :=
   (Dispatch.linked b {:?}).map (List.map (selected b lifecycleTrace_0 segment cursor))
+example : (wasm_lifecycle_0_0_1_arrival 2).map Prod.snd = some none := by decide +kernel
+example : (wasm_lifecycle_0_10_1_arrival 2).isNone = true := by decide +kernel
 example : selection artifactBytes lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
     some [true,false,false] := by decide +kernel
 example : selection artifactBytes lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
@@ -202,6 +208,55 @@ fn dial(tag: &str) -> PathBuf {
     )
     .unwrap();
     dir
+}
+
+#[test]
+fn wasm_service_reaches_the_journal_with_the_checked_request_and_receiver() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-reached-journal");
+    let source = dir.join("main.hl");
+    let mut text = fs::read_to_string(&source).unwrap();
+    let begin = text.find("let request = Change").unwrap();
+    let end = text.find("let update = Change").unwrap();
+    text.replace_range(begin..end, "");
+    fs::write(&source, text).unwrap();
+    check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let [sites, _] = dispatches(&dir, &[true], Some(27));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : (wasm_lifecycle_0_0_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : (wasm_lifecycle_0_0_1_arrival 0).isNone = true := by decide +kernel
+",
+    );
+    // Both calls still consume the same local, but the actual word
+    // now differs from the source request. Keep the method proof.
+    let wasm = dir.join("app.wasm");
+    let mut bytes = fs::read(&wasm).unwrap();
+    let at = bytes[..sites[0]]
+        .windows(5)
+        .rposition(|w| w == [0x42, 27, 0x37, 3, 0])
+        .unwrap()
+        + 1;
+    bytes[at] = 28;
+    fs::write(wasm, bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[true], Some(28));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
+",
+    );
 }
 
 #[test]

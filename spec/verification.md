@@ -5134,6 +5134,16 @@ is a parameter. A valid match requires the checked input, the child
 pointer at the projected offset, and runtime and store frames protecting
 the link and private word through each invocation.
 
+For the first decoded interval only, `arrival` checks the same
+selection against the replay starting at the command entry. The
+first call must receive the child pointer read at the given owner
+local and offset. Its request word must equal the source operand.
+If a private increment intervenes, replay also reads the initial
+journal word. The proof derives these facts from known memory and
+the call operands. It still requires a live owner, successful setup,
+defined runtime calls, agreement on known bytes and the stated frames.
+If these checks fail, conditional interval and method proofs survive.
+
 The resulting `Lifecycle.run` equation uses the actual child state and
 receipt bytes, both ordered observations, the source's saved replies
 and the projected private word at entry and exit. It describes the
