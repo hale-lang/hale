@@ -1,6 +1,7 @@
 //! Proof requirements share selection, provenance and admission with the
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
+pub mod closure;
 pub mod index;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
@@ -333,8 +334,64 @@ impl TextOp {
     }
 }
 
+/// A finite rectangular sweep that prints one zero-seeded reduction
+/// per coordinate, consuming one fresh word at each update.
+#[derive(Clone, Debug)]
+pub struct SampledOutput {
+    /// A failed lexical projection leaves the reduction proof available.
+    pub source: Result<SampledCommand, &'static str>,
+    /// Literal lines emitted before visiting the index space.
+    pub prefix: Vec<String>,
+    /// Positive bounds in outer-to-inner order, all zero based.
+    pub axes: Vec<u64>,
+    /// Number of calls to the update function at each coordinate.
+    pub draws: u64,
+    /// Exclusive positive upper bound of the random word.
+    pub domain: u64,
+    /// Canonical resolved name of the update function.
+    pub callee: String,
+    /// Input replaced by the evolving accumulator.
+    pub slot: usize,
+    /// Word expressions over the draw followed by coordinate indices.
+    pub arguments: Vec<Term>,
+}
+
+/// Source literal passed to a header print, before decimal rendering.
+#[derive(Clone, Debug)]
+pub enum SampledLine {
+    Text(String),
+    Signed(i64),
+}
+
+/// A loop-local binding. The sole draw position is observable.
+#[derive(Clone, Debug)]
+pub enum SampledBinding {
+    Word(Term),
+    Draw(u64),
+}
+
+/// Typed operands before eliminating the immutable locals. Lexical slots
+/// are the range indices in order, mutable word, iteration counter, then
+/// the preceding local declarations. Bounds and the resolved update
+/// identity are shared with the enclosing sampled command.
+#[derive(Clone, Debug)]
+pub struct SampledCommand {
+    /// Lines emitted once, before the first point in the grid.
+    pub header: Vec<SampledLine>,
+    /// Signed accumulator value before drawing the first sample at a point.
+    pub initial: i64,
+    /// Bindings evaluated in source order on each iteration, including the draw.
+    pub locals: Vec<SampledBinding>,
+    /// Ordered update operands over the lexical slots, including the accumulator.
+    pub arguments: Vec<Term>,
+    /// Observation emitted for the point after its last update.
+    pub output: Print,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// The whole command, only when all statements were projected.
+    pub sampled_output: Option<SampledOutput>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.

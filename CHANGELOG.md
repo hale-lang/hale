@@ -8,6 +8,180 @@ behavior.
 
 ## Unreleased
 
+## v0.57.0 — proofs that reach the compiled program, and a listing that tells a file from a directory (2026-12-23)
+
+**Proofs reach the compiled program.** Most of this release is verification work. `hale verify --lean-artifact` follows a linked executable one instruction at a time, on Linux x86-64, macOS ARM64 and Wasm32, and Lean checks what it actually does:
+
+- an `exactly_once(..., session)` claim holds on every run of the keyed handler's compiled wrapper, whatever the registers and calls return;
+- a state law over value records, or over signed state in the receiver's own words and in a record, at either pointer width;
+- Wasm word functions across direct calls, local moves, structured branches, wrapping products and shifts, and a command's output and exit status;
+- linked Wasm request senders, receiver calls and replies, through dispatch, queues, retries and failure.
+
+`hale verify --lean-derive` derives more on its own: reachability, `only edges` and `@effects` over executions, joint invariants across child loci and seams, method contracts and bounded lists, bitwise and index arithmetic, and sampling error for additive folds. Standalone `forall` / `exists` theorems are new. A claim it cannot certify reports the open obligation, the assumptions in force and the budget it ran out of. `hale ingest-lean` brings Lean word functions, quantified claims and kernel expressions into ordinary Hale, with a replay check.
+
+**`std::io::fs` tells a file from a directory.** `list_dir_count` and `list_dir_at` answered a regular file, or a directory they could not read, as an empty directory. They fail now, `not_dir` or `permission_denied`. `std::io::fs::is_dir(path)` and `is_file(path)` ask directly.
+
+**Things to check when you upgrade** (each is under Breaking below, with its migration):
+
+- `list_dir_count` on a path that is no readable directory returns an `IoError`, not 0;
+- regenerate Lean packages and verification evidence with this compiler (Lean schema 15, analysis version 10);
+- isolation and cost claims across wire deliveries are checked against the subjects actually matched, and a literal endpoint no longer counts as a named declaration.
+
+### Breaking
+
+- The group execution theorem now excludes `InScope` at zero or more
+  steps. Regenerate earlier packages with `hale verify --lean` for
+  schema 14 and use `InScope` in readers of `c_<ordinal>_runs`.
+
+- `std::io::fs::list_dir_count` and `list_dir_at` fail on a path that is no directory they can read, with the `IoError` `opendir(3)` makes: `not_dir` for a regular file, `permission_denied` for an unreadable directory. Both answered such a path as an empty directory, so a regular file counted 0 entries. To migrate, a caller that relied on the 0 writes `or 0`; one asking whether a path is a directory calls `std::io::fs::is_dir`.
+
+- Hale now rejects false isolation and cost claims across wire deliveries it previously missed. Check the actual subject patterns, account for every matching subscription and publish through a named topic for an intended grant. Literal endpoints no longer count as named declarations (#2657).
+
+- Regenerate earlier verification evidence and Lean packages with the current compiler. Analysis version 10 and Lean schema 15 keep wire routes separate from named endpoints. Derived exclusions also cover queued senders (#2657).
+
+### Verification
+
+- The language proofs now state when a filled hole or a new route
+  preserves a reachability exclusion, which endpoint and key claims
+  survive composition, and when incomplete instance counts decide a
+  fleet claim (#2569).
+
+- Lean now checks the source itself in `forbid reaches(S, D)`, even
+  with no selected outgoing edge. Both group and effect proofs follow
+  only unmasked roots, including in execution theorems and linked
+  string and Wasm proofs (#2520, #2570).
+
+- Check an `exactly_once(..., session)` claim against a linked Linux x86-64 or macOS ARM64 executable with `--lean-artifact`. Lean follows the keyed handler's compiled wrapper one instruction at a time and holds every path to the rules of a live session: read the marker first, publish at most once and only when it is unset, store the marker only after a publication that succeeded. The evaluation is symbolic and the proof assumes a live receiver. Wasm32 keeps the model theorem for this claim.
+
+- The linked proof of an `exactly_once(..., session)` claim now states the live-session protocol for every run of the handler's compiled wrapper: whatever the registers hold at entry and whatever each load and each call returns. `c_N_runs` in the generated package is that statement for the linked file, on Linux x86-64 and macOS ARM64. The reader's translation of instructions stays trusted. The check refuses a store of a non-literal narrower than a word, which it used to carry as an unknown. It also refuses a load that could be the marker or the retired word under another name before the wrapper's own first read of it, a call to the root panic anywhere but after a failed publication, and anything after that call.
+
+- `hale verify --lean` can now check that immediately repeating a
+  handler through a callable seam leaves the repository and parent
+  state unchanged, even when the two replies differ (#2594).
+
+- `hale verify --lean-derive` now checks expanded reachability, `only edges` and `@effects(causes: …)` over executions when the full graph and budget allow it. Skipped execution readings leave independent theorems intact (#2595).
+
+- A state law over fields of value records now has a linked proof on Linux x86-64 and macOS ARM64. `hale verify --lean-artifact` follows each method of the locus one instruction at a time, works out what it leaves in every record word, and proves that against the transition the source projects: `update_lL_mM` for every state and argument, and `commit_lL_mM` for every run replayed on a memory. Methods that add, subtract, count, or keep the larger of two values are read, including an addition to a word in memory and a conditional move. `commit_lL_mM` is stated as `HaleTrace.Realizes`, which names no instruction, so a differently compiled method owes the same statement. It assumes that the records and the receiver's pointers to them share no byte and that the runtime routines a method calls leave them alone. `tests/lean/verification/record.hl` used to fail its artifact check with "unsupported storage", and `tally.hl` is new. A locus that mixes scalar and record state, a `linearizable` law over records, multiplication, and Wasm32 are refused with a message that says so.
+
+- `HaleTrace.run_serves` connects the linked session proof to the session model: an accepted run of the handler's wrapper that returns makes exactly the publications the model's worker makes, under the premise that the marker byte stands for the model's ledger.
+
+- Uncertified claims report the open obligation, active assumptions and proof budgets. `verify --json`, the Lean manifest and ingested coverage distinguish unsupported reasoning from exhausted search (#2605).
+
+- `lean/HaleCore/Language/BudgetMachine.lean` relates what a read of `k_max` computes to the exact accounting rule of `Language.Budget`. For a rounding with relative error `u`, the read is within `(1 - u) / (1 + u)^3` and `(1 + u) / (1 - u)^3` of the exact quotient, with `u = 2^-53` for binary64 (`quotient_bounds`). Its whole part is not the accounting limit: with `B = 1`, `c = 0`, `sigma = 1` and `phi = 0.1`, nine children fit and the read gives 10, in the model (`rounds_to_ten`) and in the compiled program on both native targets. `same_limit` gives the margin under which the two agree. `admitted` bounds a count compared exactly with the read, and `admitted_widened` the comparison Hale makes, which converts an `Int` count to a `Float` and so rounds a count above 2^53. Two tests pin what the read returns at that boundary and outside the rule's domain: an infinity, a NaN, a negative quotient. Nothing about the read changes.
+
+- `lean/HaleCore/Language/Ring.lean` supplies the history that `HaleCore.Ownership.race_free` takes as a premise, for one runtime structure: the cells of the bounded ring that carries messages to a pool or a pinned thread. It models the ring's steps as an interleaving and proves that in every reachable state the accesses to a cell form a `History` (`cell_history`), so no two of them race (`cell_race_free`). It assumes that a load of a slot's sequence number synchronizes with the store it reads, a single consumer, and at least two slots, which the proof needs and the runtime's floor of 64 gives. It is a theorem about the algorithm: nothing checks that the compiled routines follow the model. Nothing about the runtime changes.
+
+- `hale verify --lean` can check guarded buffer position contracts, including the signed range of intermediate sums and constant products (#2613).
+
+- Linked record proofs now expose conditional byte ownership, and session proofs distinguish terminal publication failures from successful returns (#2615).
+
+- `hale verify --lean-derive` checks incoming delivery subjects for `depends` and conditional queue accounting for topic and group `no_silent_loss` claims (#2616).
+
+- `hale verify --lean-artifact` follows Wasm word arguments and results through direct calls and local moves. It checks scratch creation and release against the handles actually passed and counts callee instructions in linked step bounds (#2617).
+
+- Wasm receiver proofs now include `arenaSlot_runs`. For every caller pointer and initial byte heap the linked setter installs the pointer and preserves every byte outside its four-byte slot (#2618).
+
+- Verification can derive unbiasedness, sampling error and image convergence for additive folds under explicit assumptions about the draws and arithmetic (#2620).
+
+- Check linked Wasm32 keyed session handlers against the shared publication and ledger protocol, including the worker used by retried requests (#2621).
+
+- Verify that a Wasm command forwards both arguments and returns its own exit status even when the linker moves them through temporary locals (#2623).
+
+- A locus that keeps signed state both in its own words and in a record
+  now has a linked proof. `HaleTrace.Cell` is `direct off`, a word of
+  the receiver, or `behind field inner`, a word of the record the
+  receiver's pointer at `field` refers to, and `HaleTrace.Realizes` is
+  stated over both. The manifest's `cells` writes the first as one
+  number and the second as two. The ARM64 reader follows a pair loaded
+  or stored through a register. Linux x86-64 and macOS ARM64 (#2624).
+
+- The record proof takes the width of a pointer. `HaleTrace.Pointer` is
+  `.eight` or `.four` and is the first argument of `update`, `program`,
+  `Sep`, `Keeps`, `Realizes`, `Layout` and `Owned`. A state word is
+  eight bytes at either width, a record's address is the pointer's
+  bytes read as an unsigned number, and separation is stated over the
+  pointer's own bytes. Both native targets use `.eight` and an entry
+  records `pointer_bytes`. No reader produces four-byte pointers from a
+  linked file yet.
+
+- A locus with a child locus is refused by the linked check before any
+  offset is assigned. A child's field is named like a record's and is
+  not laid out like one.
+
+- The specification names the four parts of a linked proof apart: the
+  reference from the model, the obligation on a run, the discharge for
+  one artifact and the trusted base.
+
+- Verify private Wasm integer results across structured branches and nested calls, with separate checks for timing claims (#2625).
+
+- Wasm verification now follows linked request senders through dispatch, queue drain and failure. It counts request and reply dispatches across matched retries on a serialized receiver (#2627).
+
+- Linked Wasm word proofs keep negative multipliers small during Lean replay, including the coefficients generated by counted loops (#2629).
+
+- Verify linked Wasm32 record methods with four-byte pointers, including receivers with both direct and indirect state words (#2633).
+
+- Prove signed Wasm output and exit status for supported closed commands and replay the observation independently (#2634).
+
+- Write standalone claims about natural numbers and finite positions with typed `forall` and `exists`, then use `--lean-derive` to discover proofs and see which obligations remain open (#2636).
+
+- HaleCore can combine checked reachability exclusions across bound service calls and preserve decided fleet counts as evidence narrows for the same instances (#2637).
+
+- Verify constant-count logical right shifts in linked Wasm word functions (#2639).
+
+- Prove exactly one publication per delivered runtime Int ID across a shared live session and report a restart counterexample (#2645).
+
+### Added
+
+- `hale ingest-lean --translate --module` imports supported Lean 4 word
+  functions and quantified claims into ordinary Hale. It preserves the
+  original expressions and lists unsupported declarations in the report.
+  `--check-translation` replays the correspondence and compares the files.
+
+- `hale verify --lean` checks repository steps against typed assignments, checks retry safety across early failure and audits failure preservation separately from repetition (#2598).
+
+- Infer and prove state invariants across direct child loci and forwarded method calls (#2599).
+
+- Prove returned-word refinement by structural induction over recursive Hale data, including generalized accumulators and continuations (#2601).
+
+- Verify method postconditions and return comparisons on named receivers. Check live elements and length bounds for bounded Int lists across writes and complete method calls (#2602).
+
+- Verification can prove equalities of 64-bit masks, bitwise operations and constant logical shifts, including packed byte layouts. Lean rechecks all 64 output bits (#2603).
+
+- Use `scripts/lean-cone-coverage.py` to measure dependency cuts,
+  translation coverage and independent claim verdicts for a Lean
+  project's declaration cone. Replay checks each translation batch
+  against the compiled project.
+
+- `hale ingest-lean --kernel` preserves scoped expressions and recursor
+  rules as ordinary Hale records. Use `--check-kernel` to compare them
+  with a fresh projection of the compiled module. Word translation
+  directories include the extractor, so regenerate them before replay.
+
+- `std::io::fs::is_dir(path) -> Bool` and `std::io::fs::is_file(path) -> Bool`: whether a path names a directory or a regular file, through links; a missing path is neither. Like `file_exists`, they park on an `async_io` pool.
+
+### Changed
+
+- `hale ingest-lean` now projects dependency audits into sealed theory
+  loci and checks layering and the isolation of missing declarations
+  alongside the five trust policies. Coverage includes owners, shared
+  results and direct bindings of theorem arguments when available.
+
+- Lean word translations now expose checked methods on sealed theory
+  loci. Coverage records the owners and the ordinary proof verdict for
+  each translated claim. Regenerate earlier translation directories
+  before comparing the new layout with `--check-translation`.
+
+- Extraction supports toolchains with byte-array literals. They stay
+  explicit in the expression dump and have no word interpretation.
+
+### Fixed
+
+- `std::io::fs::list_dir_count` no longer answers `Ok(0)` for a regular file or an unreadable directory (a downstream handoff).
+
+### Tests
+
+- The DNA roles fixture waits until the served description lists the whole slice it asserts, not one member of it, so a slow host no longer catches the rows of two seats between two reads of the record.
+
 ## v0.56.0 — requests and replies, finished (2026-12-22)
 
 **Requests and replies inside a program are finished.** v0.55.0 let one locus that owns something serve an `api` surface to the rest of its program, and the loci that need answers ask it through a client. This release completes it:

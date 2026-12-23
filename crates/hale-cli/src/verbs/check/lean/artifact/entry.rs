@@ -17,6 +17,7 @@ use std::{
 };
 
 mod command;
+mod handler;
 mod heap;
 mod imports;
 mod record;
@@ -211,9 +212,7 @@ enum Property {
     Pair(usize),
     /// The reference function of a `refines` claim. Only its model body
     /// is read. It need not be linked at all.
-    /// The reference function, and where the model's theorem for the
-    /// ordinal states the group's agreement with it.
-    Reference(usize, String),
+    Reference { function: usize, theorem: String },
     Isolation,
     Secure,
     Steps(i64),
@@ -295,44 +294,33 @@ fn select(
                         };
                         Property::Pair(*g)
                     }
-                    Predicate::Refines(ref spec) => {
+                    Predicate::Refines(_) => {
                         // The obligation is the same on every target. Wasm32
                         // keeps the model theorem until its own tests hold
                         // the binding there.
                         if target.arch == TargetArch::Wasm32 {
                             continue;
                         }
-                        // The same rule the model's theorem was built under:
-                        // one free function with that canonical identity.
-                        let mut ids = model
-                            .entities
-                            .functions
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, f)| f.kind == FunctionKind::Free && &f.name == spec)
-                            .map(|(i, _)| i);
-                        // Anything else has no linked binding. The claim
-                        // keeps its model theorem, as it did before this
-                        // binding existed.
-                        let (Some(g), None) = (ids.next(), ids.next()) else {
+                        // One reference law covers the group. Its position in
+                        // the evidence can follow a checked source projection
+                        // and is independent of the member's function id.
+                        use hale_types::proof::{evaluate, Evidence};
+                        let Ok(rows) = evaluate(table, model, q) else {
                             continue;
                         };
-                        // The model's theorem is a conjunction in the
-                        // order of its evidence. The group's agreement
-                        // with the reference is one conjunct of it.
-                        let Ok(evidence) = hale_types::proof::evaluate(table, model, q) else {
-                            continue;
-                        };
-                        let Some(at) = evidence.iter().position(|e| {
-                            matches!(e, hale_types::proof::Evidence::Refinement { .. })
+                        let Some((i, function)) = rows.iter().enumerate().find_map(|(i, row)| {
+                            match row {
+                                Evidence::Refinement { reference, .. } => Some((i, reference.0.index())),
+                                _ => None,
+                            }
                         }) else {
                             continue;
                         };
-                        let mut law = format!("c_{}{}", t.ordinal, ".2".repeat(at));
-                        if at + 1 < evidence.len() {
-                            law.push_str(".1");
+                        let mut theorem = format!("c_{}{}", t.ordinal, ".2".repeat(i));
+                        if i + 1 < rows.len() {
+                            theorem.push_str(".1");
                         }
-                        Property::Reference(g, law)
+                        Property::Reference { function, theorem }
                     }
                     Predicate::ConstantTime(_) => Property::Secure,
                     Predicate::StepBound(limit) => Property::Steps(limit),
@@ -394,7 +382,7 @@ fn select(
         // free functions with supported bodies has a linked binding.
         // Any other keeps its model theorem, whole, and is no reason to
         // refuse the rest of the package.
-        if matches!(property, Property::Reference(..))
+        if matches!(property, Property::Reference { .. })
             && (!p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)))
         {
             continue;
@@ -501,11 +489,13 @@ pub(super) fn emit(
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
+    let handlers = handler::select(model, target);
     if selected.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
         && strings.is_empty()
+        && handlers.is_empty()
     {
         return Ok(None);
     }
@@ -577,7 +567,7 @@ pub(super) fn emit(
             Property::Result(..)
             | Property::Contract(_)
             | Property::Named(_)
-            | Property::Reference(..)
+            | Property::Reference { .. }
             | Property::Independent(_) => {
                 refined.insert(*function);
             }
@@ -586,7 +576,7 @@ pub(super) fn emit(
     }
     if selected
         .iter()
-        .any(|s| matches!(s.property, Property::Reference(..)))
+        .any(|s| matches!(s.property, Property::Reference { .. }))
     {
         text.push_str(REFERENCE);
     }
@@ -679,7 +669,7 @@ pub(super) fn emit(
                                 | Property::Contract(_)
                                 | Property::Independent(_)
                                 | Property::Pair(_)
-                                | Property::Reference(..)
+                                | Property::Reference { .. }
                                 | Property::Termination
                                 | Property::NoWait
                         )
@@ -889,9 +879,7 @@ theorem {label}_bytes : ∀ {vars} other : W, run linked_{f} [{list}] = run link
             Property::Pair(g)=>writeln!(text,"
 theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}] :=
   {lambda}(refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars})).trans (refine_{g}.2 {vars}).symm)"),
-            Property::Reference(g, law) => {
-                // One evidence row covers the whole group, so the model's
-                // theorem is used whole, whichever member this is.
+            Property::Reference { function: g, theorem } => {
                 let reference = &model.entities.functions[g];
                 record["reference_function"] = json!(g);
                 record["reference_symbol"] = json!(reference.name);
@@ -922,7 +910,7 @@ theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR
   HaleReference.computes (code := {code})
     (fun ρ => (show run linked_{f} (List.ofFn ρ) = run linked_{f} [{given}] from rfl).trans
       ((refine_{f}.2 {applied}).trans (congrArg some ({label}_model ρ))))
-    (fun ρ => HaleReference.member {law} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
+    (fun ρ => HaleReference.member {theorem} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
             }
             Property::Result(arg,mul) => {
                 let i = slot(&arg)?;
@@ -1033,6 +1021,13 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    // Methods that are all open leave nothing to check on the linked
+    // file. With no bound claim either, there is no artifact proof to
+    // write, as when the program has no such method at all.
+    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+        return Ok(None);
+    }
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
@@ -1103,6 +1098,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
+    }
+    if !methods.is_empty() {
+        meta["methods"] = json!(methods);
     }
     Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
 }

@@ -7,14 +7,8 @@ name: lean-corpus
 # is a soundness bug in the judgment or the projection, and fails this run
 # naming the claim and its line.
 #
-# Nightly, not on every pull request: the pull-request `lean` job of
-# tests.yml checks HaleCore and the pilots in a minute; this run builds the
-# whole compiler and walks the corpus, and is meant to stay inside twenty
-# minutes. It also runs on a pull request that changes the script, this
-# workflow, HaleCore or the emitter, so a change to the gate is exercised
-# once before it is relied on. (Every theorem is proved over a slice of the
-# model since RFC #2332 LN2b; the unsliced package of a DNA tree stated some
-# sixteen thousand call edges and exhausted the hosted runner's memory.)
+# tests.yml calls this for the selected main plans and all full runs.
+# Stacked PRs still get their own path-triggered check before retargeting.
 #
 # F.69 (LN5): the corpus run also re-derives every program's relations
 # from its lower rows in the kernel (`--lean-derive`, the script's
@@ -25,11 +19,10 @@ name: lean-corpus
 # the same verdict.
 
 on:
-  schedule:
-    # 10:41 UTC, after the nightly has built main
-    - cron: "41 10 * * *"
+  workflow_call:
   workflow_dispatch:
   pull_request:
+    branches-ignore: [main, releases]
     paths:
       - .github/workflows/lean-corpus.yml
       - scripts/lean-corpus.sh
@@ -38,7 +31,7 @@ on:
       - crates/hale-cli/tests/lean_differential.rs
 
 concurrency:
-  group: lean-corpus-${{ github.ref }}
+  group: lean-corpus-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

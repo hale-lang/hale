@@ -28,15 +28,70 @@ pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
 }
 
+/// The reader of a method's instructions, the register the receiver
+/// arrives in, the stack pointer's number and the registers the
+/// arguments arrive in. The reader is told which routines a method may
+/// call: they take their arguments in registers, so a frame word kept
+/// across one of them is still there afterwards. Both targets have
+/// eight-byte pointers, which is the `.eight` in the theorems. The
+/// proofs themselves also take four-byte ones.
+pub(super) fn reader(target: TargetSpec) -> Option<(&'static str, u32, u32, &'static [u32])> {
+    match (target.arch, target.os) {
+        (TargetArch::X86_64, TargetOs::Linux) => Some(("followSysV", 7, 4, &[6, 2, 1, 8, 9])),
+        (TargetArch::Aarch64, TargetOs::MacOs) => {
+            Some(("followARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7]))
+        }
+        _ => None,
+    }
+}
+
 /// Whether the target has a reader for methods that keep state behind
 /// a pointer: `emit` refuses every other.
 pub(super) fn followed(target: TargetSpec) -> bool {
-    matches!(
-        (target.arch, target.os),
-        (TargetArch::X86_64, TargetOs::Linux)
-            | (TargetArch::Aarch64, TargetOs::MacOs)
-            | (TargetArch::Wasm32, _)
-    )
+    target.arch == TargetArch::Wasm32 || reader(target).is_some()
+}
+
+/// The readers and the analysis of a method's tree. They need nothing
+/// of the session model, so a package with no claim can hold them.
+pub(super) fn base(text: &mut String) {
+    session::events(text);
+    if !text.contains(RECORD) {
+        text.push_str(RECORD);
+    }
+}
+
+/// The Lean a record method's linked proof stands on: the same, and
+/// the ownership layout its second theorem is stated over.
+pub(super) fn prelude(text: &mut String) {
+    session::readers(text);
+    base(text);
+    let owned = include_str!("../../../../../../../../lean/Verification/Owned.lean");
+    if !text.contains(owned) {
+        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
+        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
+        // Artifact imports Proofs, which already imports HaleCore.
+        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
+        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
+        text.push_str(owned);
+    }
+}
+
+/// The address of the routine that does not return, and of each
+/// routine a method may call that the link kept.
+pub(super) fn routines(
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<(u64, BTreeMap<String, u64>), String> {
+    let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
+    let panic = address(PANIC)?;
+    let mut targets = BTreeMap::new();
+    for c in CALLS {
+        // A routine the link left out cannot be called.
+        if let Ok(a) = address(c) {
+            targets.insert(c.to_owned(), a);
+        }
+    }
+    Ok((panic, targets))
 }
 
 /// Where a signed field is: a word of the receiver itself, or a word
@@ -48,19 +103,58 @@ pub(super) enum Cell {
 }
 
 impl Cell {
-    fn lean(self) -> String {
+    pub(super) fn lean(self) -> String {
         match self {
             Cell::Direct(o) => format!(".direct {o}"),
             Cell::Behind(p, i) => format!(".behind {p} {i}"),
         }
     }
 
-    fn json(self) -> serde_json::Value {
+    pub(super) fn json(self) -> serde_json::Value {
         match self {
             Cell::Direct(o) => json!([o]),
             Cell::Behind(p, i) => json!([p, i]),
         }
     }
+}
+
+/// The word a parameter has in a locus, after its header word. A
+/// parameter with no size of its own is a pointer where `pointer`
+/// says so, and anything else unsized ends what can be laid out.
+pub(super) fn slot(
+    model: &ApplicationModel,
+    locus: &str,
+    param: &str,
+    pointer: &dyn Fn(&str) -> bool,
+    pointer_bytes: usize,
+) -> Result<usize, String> {
+    let layout = model
+        .analyses
+        .proof_bodies
+        .layouts
+        .get(locus)
+        .ok_or_else(|| format!("missing layout of {locus}"))?;
+    let mut cursor = pointer_bytes;
+    for (key, size) in layout {
+        let n = match size {
+            Some(n) => *n as usize,
+            None if pointer(key) => pointer_bytes,
+            None => return Err(format!("unsupported storage before {locus}.{param}")),
+        };
+        cursor = cursor
+            .checked_next_multiple_of(n)
+            .ok_or("oversized receiver")?;
+        if key == param {
+            // A four-byte scalar can never stand in for a pointer.
+            let expected = if pointer(param) { None } else { Some(8) };
+            if *size != expected {
+                return Err(format!("{locus}.{param} has an inconsistent record layout"));
+            }
+            return Ok(cursor);
+        }
+        cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
+    }
+    Err(format!("missing receiver field {locus}.{param}"))
 }
 
 /// The word of each signed field. A field of the receiver is one of
@@ -82,44 +176,6 @@ pub(super) fn cells(
 ) -> Result<Vec<Cell>, String> {
     if machine.composed && machine.children.is_empty() {
         return Err("composed updates require a linked storage proof".into());
-    }
-    // The word a parameter has in a locus, after its header word. A
-    // parameter with no size of its own is a pointer where `pointer`
-    // says so, and anything else unsized ends what can be laid out.
-    fn slot(
-        model: &ApplicationModel,
-        locus: &str,
-        param: &str,
-        pointer: &dyn Fn(&str) -> bool,
-        pointer_bytes: usize,
-    ) -> Result<usize, String> {
-        let layout = model
-            .analyses
-            .proof_bodies
-            .layouts
-            .get(locus)
-            .ok_or_else(|| format!("missing layout of {locus}"))?;
-        let mut cursor = pointer_bytes;
-        for (key, size) in layout {
-            let n = match size {
-                Some(n) => *n as usize,
-                None if pointer(key) => pointer_bytes,
-                None => return Err(format!("unsupported storage before {locus}.{param}")),
-            };
-            cursor = cursor
-                .checked_next_multiple_of(n)
-                .ok_or("oversized receiver")?;
-            if key == param {
-                // A four-byte scalar can never stand in for a pointer.
-                let expected = if pointer(param) { None } else { Some(8) };
-                if *size != expected {
-                    return Err(format!("{locus}.{param} has an inconsistent record layout"));
-                }
-                return Ok(cursor);
-            }
-            cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
-        }
-        Err(format!("missing receiver field {locus}.{param}"))
     }
     // The record or the child each dotted field is in.
     let rows = machine
@@ -252,54 +308,25 @@ pub(super) fn emit(
     lifts: &[Option<Lift>],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
-    // The reader, the register the receiver arrives in, the stack
-    // pointer's number and the registers the arguments arrive in. A
-    // native reader is told which routines a method may call: they
-    // take their arguments in registers, so a frame word kept across
-    // one of them is still there afterwards. The Wasm receiver and
-    // signed arguments are numbered locals, and index 128 cannot be a
-    // local in the accepted method profile.
+    // The Wasm receiver and signed arguments are numbered locals.
+    // Index 128 cannot be a local in the accepted method profile.
     let locals = (1..=32).collect::<Vec<u32>>();
     let (decode, receiver, stack, registers): (Option<&str>, u32, u32, &[u32]) =
-        match (target.arch, target.os) {
-            (TargetArch::X86_64, TargetOs::Linux) => (Some("followSysV"), 7, 4, &[6, 2, 1, 8, 9]),
-            (TargetArch::Aarch64, TargetOs::MacOs) => {
-                (Some("followARM"), 0, 31, &[1, 2, 3, 4, 5, 6, 7])
-            }
-            (TargetArch::Wasm32, _) => (None, 0, 128, &locals),
-            _ => {
-                return Err(format!(
-                    "no linked record reader for `{name}` on this target"
-                ))
-            }
+        if let Some((decode, receiver, stack, args)) = reader(target) {
+            (Some(decode), receiver, stack, args)
+        } else if target.arch == TargetArch::Wasm32 {
+            (None, 0, 128, &locals)
+        } else {
+            return Err(format!("no linked record reader for `{name}` on this target"));
         };
     let (width, pointer_bytes) = if decode.is_some() {
         (".eight", 8)
     } else {
         (".four", 4)
     };
-    session::readers(text);
-    if !text.contains(RECORD) {
-        text.push_str(RECORD);
-        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
-        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
-        // Artifact imports Proofs, which already imports HaleCore.
-        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
-        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
-        text.push_str(include_str!(
-            "../../../../../../../../lean/Verification/Owned.lean"
-        ));
-    }
+    prelude(text);
     let native = if let Some(decode) = decode {
-        let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
-        let panic = address(PANIC)?;
-        let mut targets = BTreeMap::new();
-        for c in CALLS {
-            // A routine the link left out cannot be called.
-            if let Ok(a) = address(c) {
-                targets.insert(c.to_owned(), a);
-            }
-        }
+        let (panic, mut targets) = routines(target, bytes)?;
         let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
         targets.insert(PANIC.to_owned(), panic);
         Some((decode, panic, calls, targets))
