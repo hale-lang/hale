@@ -5176,6 +5176,13 @@ and each is named apart from the others.
   convention for every routine the code calls: the routine returns to
   its caller, and it leaves the callee-saved registers, the registers
   the caller saved on its stack and the return address as they were.
+  A record method's reader is also told which routines the method may
+  call, the arena routines, and takes it that each has its arguments
+  in registers: across a call to one of them a word the method keeps
+  in its frame is still there, unless an address in the frame was
+  handed to a call or stored to memory before. An x86-64 method spills
+  to its frame across these calls where an ARM64 one has a register to
+  spare, so without this the first is not followed.
 
 The trees are defined in three files. `Events.lean` has the tree, its
 terms and `Tree.run`, which is what a tree means: the events of one
@@ -5606,8 +5613,11 @@ and the method's arguments:
   word in scope. A store to any other word of the receiver, a pointer
   to a record among them, through an argument, or to a word outside
   the scope is refused.
-* A test has to compare two followed values as whole words, for
-  equality or signed order. The two sides are joined word by word.
+* A test that compares two followed values as whole words, for
+  equality or signed order, joins its two sides word by word. Any
+  other test, of a word the analysis does not follow or of less than a
+  whole word, is accepted only where its two sides leave every state
+  word with the same value, so that what it compared does not matter.
 * A call has to be to `lotus_arena_create_subregion`,
   `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
   `lotus_set_caller_arena`.
@@ -5743,6 +5753,77 @@ is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
 since the initial vectors are the model's, and so are the callers,
 concurrent observers and an interruption in the middle of a method.
+
+### A child locus's state
+
+A locus can hold another locus as a parameter. The child's signed
+words are state of the parent too, named through the parameter
+(`probe.peak`), and the projection lifts each of the child's methods
+into the parent's state. The linked check follows both on Linux
+x86-64, macOS ARM64 and Wasm32. A parent with no method of its own
+still has the child's transitions to check.
+
+`cells` gives a child's word as the offset of the parent's pointer to
+the child and the offset of the word in the child. The second is read
+from the child's own layout: a child locus begins with its own header
+word, so its first signed word is not at its start, as a record's is.
+The compiler keeps the methods of a locus with a child, and the
+child's, in the linked file for the check to read.
+
+The parent's own methods owe `Realizes`, as before. Where the compiler
+inlined a child's method into a parent's, the parent's tree stores to
+the child's word through the pointer and the analysis follows that. A
+parent's method that calls a child's method as a routine of its own is
+refused: the call is not to an arena routine, and nothing yet carries
+a callee's proved effect into its caller.
+
+A child can be called on its own, so a claim over the parent has to
+hold across the child's methods as well. Each is an entry of the
+parent with an `under` object, which names the child's locus, the
+parent's pointer to it, the child's own cells and the parent's
+position of each. The child's method is read with the child as its
+receiver, over its own words. `HaleTrace.under d at code` puts its
+program in the parent's positions: the child's word `i` is the
+parent's word `at[i]`, and the parent's other words stay. What it owes
+is
+
+```lean
+def HaleTrace.RealizesUnder (p : Pointer) (field : Int) (S : List Cell) (self sp : Nat)
+    (regs : List Nat) (t : Tree) (F : List W → List W) : Prop :=
+  ∀ (e : Env) (P : W) (m0 m' : Mem), e.reg self = m0.pointer p (P + BitVec.ofInt 64 field) →
+    Sep p P m0 S → Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state p P m0 m' S = F (state p P m0 m0 S ++ regs.map e.reg)
+```
+
+For a parent at `P` whose pointer at `field` is the child the method
+is run on: under the parent's separation, and with calls that keep the
+parent's state, every run returns and leaves the parent's state words
+as `F` gives them, where `F` is the lifted transition from the source.
+`commit_lL_mM` proves it from `realizes_under_of_program`, which rests
+on two facts about a method the analysis accepts. `under_runs`: it
+leaves the child's words as the analysis says. `update_frame`: it
+stores to nothing but its own state words, so a word that shares no
+byte with them, and that its calls keep, is as it was. That second
+fact is what leaves the rest of the parent's state alone. The package
+decides the side conditions on the two scopes: the child's cells are
+words of its own, each is the parent's cell at the stated position,
+and the parent names each word once.
+
+`c_N_lL_bytes` then runs over the parent's updates and the lifted
+ones. On Wasm32, the receiver in local zero must equal the four-byte
+pointer loaded from the parent. `HaleWasm.Trace.OwnedUnder` derives
+separation and call preservation from the live allocation map and
+the restriction that runtime calls write outside these allocations.
+The child uses its own field layout, including its arena header.
+
+Assumed, beyond the two premises of the record proof, which are now
+about the parent's state: that the child a method runs on is the one
+this parent points to. A child reached from two parents, and a method
+run on another instance of the child's locus, are outside the
+statement. Not covered: a child that keeps records or children of its
+own, a `linearizable` law, a parent's call to a child's method that
+was not inlined, and callers of either.
 
 ### Linked session handlers
 

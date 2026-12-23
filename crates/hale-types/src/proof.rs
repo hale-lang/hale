@@ -275,8 +275,15 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    if !state.composed {
-                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    // A child's methods change the parent's state too, so
+                    // a linked proof of the parent needs their bodies.
+                    for (_, child) in &state.children {
+                        if let Some(Ok(inner)) = model.analyses.proof_bodies.states.get(child) {
+                            roots.extend(
+                                inner.updates.iter().map(|w| format!("{child}.{}", w.method)),
+                            );
+                        }
                     }
                 }
             }
