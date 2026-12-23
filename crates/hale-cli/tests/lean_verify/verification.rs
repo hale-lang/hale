@@ -10,6 +10,8 @@ mod diagnostics;
 mod interval;
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/projection.rs"]
+mod projection;
 #[path = "verification/record.rs"]
 mod record;
 #[path = "verification/session.rs"]
@@ -465,7 +467,10 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         .find(|s| s.starts_with("theorem c_0 :"))
         .unwrap();
     assert!(law.contains("@HaleIR.Refines 1 model") && law.contains("HaleIR.checked"));
-    assert_eq!(law.matches("And.intro").count(), 2);
+    let (_,member_proofs)=law.split_once("HaleIR.checked").unwrap();
+    assert_eq!(member_proofs.matches("And.intro").count(), 2);
+    assert!(law.contains("HaleIR.SameWord"));
+    assert!(law.contains("HaleIR.Projects"));
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out} {err}");
@@ -475,7 +480,7 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         let (head, tail) = law.split_once("]) := ").unwrap();
         let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
         let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
-        let subset = format!("{one}⟩]) := {proof_head}trivial))");
+        let subset = format!("{one}⟩]) := {proof_head}trivial)))");
         for bad in [law.replace(".lit (3 :", ".lit (4 :"), subset] {
             assert_ne!(bad, law);
             fs::write(
@@ -983,7 +988,8 @@ fn retry_exercises_the_repository_seam_and_preserves_independent_evidence() {
     );
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
-    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 6);
+    assert_eq!(m["term_proofs"], serde_json::json!([2, 3, 4, 5]));
     assert_eq!(m["derivation"]["runs"].as_array().unwrap().len(), 2);
     if lake().is_some() {
         let (code, out, err) = run(

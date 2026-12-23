@@ -95,12 +95,6 @@ pub(in crate::verbs::check::lean) fn shapes(
         ));
     }
     if sources.values().any(|b| matches!(b.source, Some(Ok(_)))) {
-        // Other projections in a combined package can also need
-        // the shared program evaluator. Emit its definitions once.
-        const PROGRAM: &str = include_str!("../../../../../../../lean/Verification/Program.lean");
-        if !out.contains(PROGRAM) {
-            out.push_str(PROGRAM);
-        }
         out.push_str(include_str!(
             "../../../../../../../lean/Verification/BufferSource.lean"
         ));
@@ -216,6 +210,7 @@ pub(super) fn statement(
         member,
         out,
         Some((id, src)),
+        None,
     );
     let name = format!("compute_{ordinal}_{member}");
     let e = word(&src.value);

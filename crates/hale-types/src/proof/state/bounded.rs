@@ -48,6 +48,14 @@ pub(in crate::proof) fn read(
     let Some((index, mut result)) = query else {
         return Ok(count);
     };
+    if let Term::Lit(i) = index {
+        // Select the finite address once. Only the live-prefix test
+        // remains, exactly as for the same observation in a contract.
+        return Ok(match scope.get(&format!("self.{name}[{i}]")) {
+            Some(value) => test(Compare::Lt, Term::Lit(i), count, value.clone(), result),
+            None => result,
+        });
+    }
     for i in 0..64 {
         let Some(element) = scope.get(&format!("self.{name}[{i}]")) else {
             break;
@@ -64,7 +72,7 @@ pub(in crate::proof) fn read(
     Ok(result)
 }
 
-pub(super) fn write(
+pub(in crate::proof) fn write(
     stmt: &Stmt,
     layout: &Layout,
     eval: &mut Evaluator<'_>,
@@ -88,7 +96,11 @@ pub(super) fn write(
     let len = Term::Arg(base);
     let mut after: Vec<_> = (0..width).map(Term::Arg).collect();
     match (op, args, discarded) {
-        ("clear", [], false) => after[base] = Term::Lit(0),
+        ("clear", [], false) => {
+            // Inactive slots use a canonical zero in the logical
+            // representation. No physical erasure is assumed.
+            after[base..=base + cap].fill(Term::Lit(0));
+        }
         ("truncate", [n], false) => {
             let n = eval.expression(n, scope)?;
             let low = test(
@@ -99,6 +111,16 @@ pub(super) fn write(
                 n.clone(),
             );
             after[base] = test(Compare::Lt, n, len.clone(), low, len);
+            for i in 0..cap {
+                let dst = base + 1 + i;
+                after[dst] = test(
+                    Compare::Lt,
+                    Term::Lit(i as i64),
+                    after[base].clone(),
+                    Term::Arg(dst),
+                    Term::Lit(0),
+                );
+            }
         }
         ("push", [x], true) => {
             let x = eval.expression(x, scope)?;
@@ -146,8 +168,8 @@ pub(super) fn write(
     Ok(Some(after))
 }
 
-pub(super) fn observe(
-    state: &StateMachine,
+pub(in crate::proof) fn observe(
+    lists: &Layout,
     field: &str,
     old: bool,
     index: Option<(i64, i64)>,
@@ -157,8 +179,7 @@ pub(super) fn observe(
     if old && !two_state {
         return Err(Invalid("old needs preserves".into()));
     }
-    let &(base, cap) = state
-        .bounded
+    let &(base, cap) = lists
         .get(field)
         .ok_or_else(|| Invalid(format!("unknown signed list `{field}`")))?;
     let get = |i: usize| if old { Term::Arg(i) } else { values[i].clone() };
@@ -181,9 +202,8 @@ pub(super) fn observe(
 /// Establish the representation invariant over every constructor
 /// and every individual write. A two-state law still ranges over all
 /// well-formed lists, including otherwise unreachable combinations.
-pub(super) fn valid(state: &StateMachine, values: &[Term]) -> Option<Condition<usize>> {
-    state
-        .bounded
+pub(in crate::proof) fn valid(lists: &Layout, values: &[Term]) -> Option<Condition<usize>> {
+    lists
         .values()
         .map(|&(base, cap)| {
             let x = values[base].clone();

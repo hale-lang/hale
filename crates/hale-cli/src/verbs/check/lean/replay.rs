@@ -3,6 +3,8 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod program;
+pub(super) use program::binds_calls;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -59,6 +61,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 
 mod position;
 mod structural;
+mod invocation;
 mod interval;
 pub(super) mod buffer;
 
@@ -201,12 +204,13 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String, Vec<serde_json::Value>) {
-    statements(rows, ordinal, 0, definitions, None)
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String,
+    routine_sites: Option<&[(usize, usize)]>) -> (String, String, Vec<serde_json::Value>) {
+    statements(rows, ordinal, 0, definitions, None, routine_sites)
 }
 
 fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &mut String,
-    array: Option<(usize, &hale_model::proof::Buffer)>) -> (String, String, Vec<serde_json::Value>) {
+    array: Option<(usize, &hale_model::proof::Buffer)>, routine_sites: Option<&[(usize, usize)]>) -> (String, String, Vec<serde_json::Value>) {
     let mut adapters = Vec::new();
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
@@ -224,6 +228,18 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
             Evidence::Position(p) => {
                 let member = first + rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Invocation { function, method, inputs, post } => {
+                let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Projection(p) => {
+                let (goal, proof) = program::statement(definitions, ordinal, p, rows, routine_sites);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

@@ -12,31 +12,91 @@ use hale_syntax::ast::{
 };
 use std::collections::BTreeMap;
 
+mod program;
+
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
 type Result<T> = std::result::Result<T, &'static str>;
 
+struct Imports<'a> {
+    renames: &'a [(Vec<String>, String)],
+    typed: &'a crate::typed_bodies::TypedBodies,
+}
+
 pub(super) struct Evaluator<'a> {
+    imports: Option<Imports<'a>>,
     pub functions: BTreeMap<&'a str, &'a FnDecl>,
     stack: Vec<String>,
     accesses: Option<buffer::Accesses>,
     remaining: usize,
     pub issue: Option<ProjectionIssue>,
     pub scratch: bool,
+    recording: Option<program::Calls>,
     ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
 
 impl<'a> Evaluator<'a> {
     pub fn new(functions: BTreeMap<&'a str, &'a FnDecl>) -> Self {
         Self {
+            imports: None,
             functions,
             stack: Vec::new(),
             accesses: None,
             remaining: 0,
             issue: None,
             scratch: false,
+            recording: None,
             ranked: None,
         }
+    }
+
+    pub(super) fn with_imports(
+        mut self,
+        renames: &'a [(Vec<String>, String)],
+        typed: &'a crate::typed_bodies::TypedBodies,
+    ) -> Self {
+        self.imports = Some(Imports { renames, typed });
+        self
+    }
+
+    fn direct(
+        &self,
+        site: hale_syntax::ast::NodeId,
+        callee: &Expr,
+        scope: &Scope,
+    ) -> Result<&'a FnDecl> {
+        let name = match callee {
+            Expr::Ident(c) if scope.contains_key(&c.name) => {
+                return Err("indirect call needs a target set");
+            }
+            Expr::Ident(c) => c.name.as_str(),
+            Expr::Path(path) if path.segments.len() > 1 => {
+                let imports = self.imports.as_ref().ok_or("no checked import context")?;
+                // The complete path includes the seed-scoped alias. A
+                // local function of the same spelling is never a fallback.
+                let mut symbols = imports.renames.iter().filter_map(|(parts, symbol)| {
+                    parts
+                        .iter()
+                        .eq(path.segments.iter().map(|s| &s.name))
+                        .then_some(symbol.as_str())
+                });
+                let name = symbols.next().ok_or("no resolved imported function")?;
+                if symbols.any(|other| other != name) {
+                    return Err("ambiguous import");
+                }
+                let decl = *self
+                    .functions
+                    .get(name)
+                    .ok_or("no imported free function body")?;
+                program::check_target(site, decl.id, imports.typed)?;
+                return Ok(decl);
+            }
+            _ => return Err("requires a statically resolved callee"),
+        };
+        self.functions
+            .get(name)
+            .copied()
+            .ok_or("no checked body for callee")
     }
 
     pub fn expression(&mut self, x: &Expr, scope: &Scope) -> Result<Term> {
@@ -516,17 +576,10 @@ impl<'a> Evaluator<'a> {
                     }
                 }
             }
-            Expr::Call { id, callee, args, .. } => {
-                let Expr::Ident(c) = callee.as_ref() else {
-                    return Err("requires a statically resolved callee");
-                };
-                if scope.contains_key(&c.name) {
-                    return Err("indirect call needs a target set");
-                }
-                let decl = *self
-                    .functions
-                    .get(c.name.as_str())
-                    .ok_or("no checked body for callee")?;
+            Expr::Call {
+                id, callee, args, ..
+            } => {
+                let decl = self.direct(*id, callee, scope)?;
                 if let Some(a) = &mut self.accesses {
                     a.call(*id, decl.id);
                     return self.buffer_call(decl, args, scope, next);
@@ -535,7 +588,17 @@ impl<'a> Evaluator<'a> {
                     .iter()
                     .map(|a| self.word(a, scope, next))
                     .collect::<Result<Vec<_>>>()?;
-                self.call(decl, values, next)?
+                if let Some(rec) = &mut self.recording {
+                    if values.len() != decl.params.len() {
+                        return Err("missing or extra call argument");
+                    }
+                    let slot = rec.base + rec.pending.len();
+                    rec.pending
+                        .push((*id, decl.id, decl.name.name.clone(), values));
+                    Term::Arg(slot)
+                } else {
+                    self.call(decl, values, next)?
+                }
             }
             _ => return Err("unmodeled word expression"),
         })
