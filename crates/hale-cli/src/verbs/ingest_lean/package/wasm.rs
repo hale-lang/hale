@@ -89,9 +89,15 @@ pub(super) fn dependencies(
         let root = theorem(pair, "theorem")?;
         let store = &pair["store"];
         let checked = format!("{root}_verified");
+        let replay = "HaleWasm.Trace.Dispatch.Automatic.replayed";
+        // Removing both fields also drops the witness from the exported
+        // cone. The segment itself still uses the automatic replay.
         if pair.get("outcome").is_some()
             || pair.get("verified").is_some()
             || declarations.contains_key(&checked)
+            || declarations
+                .get(root)
+                .is_some_and(|p| p.proof_uses.contains(replay))
         {
             if theorem(pair, "verified")? != checked || pair.get("outcome").is_none() {
                 return Err(format!("mismatched Wasm execution witness for {root}"));
@@ -104,7 +110,7 @@ pub(super) fn dependencies(
             if reader != &format!("{root}_outcome") {
                 return Err(format!("mismatched Wasm outcome for {root}"));
             }
-            require(root, "HaleWasm.Trace.Dispatch.Automatic.replayed")?;
+            require(root, replay)?;
         } else if store.is_null() {
             // Older conditional intervals have no automatic replay.
             continue;
@@ -230,6 +236,14 @@ mod tests {
             .remove("verified");
         let witness = proofs.remove("pair_verified").unwrap();
         assert!(dependencies(&m, &missing, &proofs).is_err());
+        // A standalone caller has no provider metadata, so erasing the
+        // entire witness must still be detectable from its proof term.
+        let standalone = json!({"caller_segments":[{"theorem":"pair"}]});
+        assert!(dependencies(&m, &standalone, &proofs).is_err());
+        let automatic = proofs.remove("pair").unwrap();
+        proofs.insert("pair".to_owned(), decl("pair", &[]));
+        assert!(dependencies(&m, &standalone, &proofs).is_ok());
+        proofs.insert("pair".to_owned(), automatic);
         proofs.insert("pair_verified".to_owned(), witness);
         for (root, dep) in [
             ("pair_verified", "pair"),
