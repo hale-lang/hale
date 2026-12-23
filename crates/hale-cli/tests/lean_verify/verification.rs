@@ -20,6 +20,8 @@ mod subjects;
 mod system_linker;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
+#[path = "verification/wasm_reference.rs"]
+mod wasm_reference;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
