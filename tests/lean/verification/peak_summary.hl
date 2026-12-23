@@ -9,7 +9,10 @@ locus Station {
 
 locus Dashboard {
     params { scale: Int = 8; source: Station = Station { }; cached: Int = 0; }
-    seam forward(n: Int) { n -> self.source.sample; }
+    seam forward(n: Int) {
+        n
+            -> self.source.sample;
+    }
     fn refresh(n: Int) {
         self.forward(n);
         self.cached = self.source.highest;
