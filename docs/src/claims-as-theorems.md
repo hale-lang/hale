@@ -1035,8 +1035,10 @@ For Wasm, use `--target wasm32` on both commands and pass
 treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
 to be zero or one. `c_0_serves` relates the publications of a returning
 wrapper to the model worker under the live receiver and ledger
-premises. A failed dispatch that ends in panic is a separate path.
-Nothing here guarantees that a remote observer received a reply.
+premises. For a dispatch failure ending in panic, `c_0_abort` proves
+that the worker tried to publish once and left the marker unset.
+A reply can still have reached an observer unless the dispatch contract
+rules that out. This terminal result supplies no successor worker.
 
 In `retry.hl` the Wasm package also checks the method that submits
 the request. Look for `keyed-sender` in the manifest. It proves one
