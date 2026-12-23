@@ -4049,6 +4049,8 @@ and inlined sites separate. In `tests/lean/verification/revolutions.hl`
 the compiler can remove cancelling operations entirely. The returned
 local must still agree with the checked expression for every input.
 
+Every public quantity entry requires a defined `_hale_start` export
+of type `() → ()`, even if the parent load was optimized away.
 For an export using a scratch arena, the reader runs the exported
 `_hale_start` from an initialized host environment. Its stores must
 place the parent at the actual load address and constructor writes

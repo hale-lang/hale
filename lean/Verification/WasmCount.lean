@@ -190,14 +190,13 @@ private def startup (d : Driver) (slot pc stop : Nat) (s : Frame) :
     guard ([26,32,33,34,54,65,106].contains op)
     startup d slot q stop (← nextFrame d s op a) fuel
 
-private def installed (m : Module) (start slot : Nat) (writes : List Span) : Option Unit := do
+private def installed (m : Module) (body : Span) (slot : Nat) (writes : List Span) : Option Unit := do
   guard (writes.all fun r => slot+4 ≤ r.lo || r.hi ≤ slot)
   let names := [("lotus_arena_create_labeled",Service.create),
     ("lotus_bus_queue_create",Service.makeQueue),("lotus_bus_set_queue",Service.setQueue)]
   let calls ← resolveCalls m false (names.map fun (n,k) => (n.toList.map Char.toNat,k))
   let size ← memorySize m.bytes
   let d : Driver := ⟨m,size,0,[],calls,[]⟩
-  let body ← entryBody m start [96,0,0]
   let (n,p) ← commandLocals m.bytes body false
   let world ← startup d slot p body.hi ⟨{phase := .environment},size,List.replicate n 0,[],0,0⟩ 256
   guard (world.phase == .installed && world.arenas == 1 &&
@@ -207,6 +206,7 @@ def linked (b : Bytes) (name : List Nat) (arity : Nat) : Option Code := do
   let m ← openModule b
   let e ← findSection b 7 8 64
   let (exports,q) ← read b e.lo
+  let start ← exportStart m q exports
   let f ← findExport b name q exports
   guard (arity ≤ 32)
   let sig := [0x60,arity] ++ List.replicate arity 0x7e ++ [1,0x7e]
@@ -221,7 +221,6 @@ def linked (b : Bytes) (name : List Nat) (arity : Nat) : Option Code := do
       first := {frame with pc := p}
   let code ← go m arity first [] .initial [] 512
   if let some slot := code.parent then
-    let start ← findExport b ("_hale_start".toList.map Char.toNat) q exports
     installed m start slot writes
   return code
 
