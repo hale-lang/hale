@@ -43,6 +43,8 @@ pub enum Comparison {
     Words,
     Left(Box<Self>, Box<Self>),
     Right(Box<Self>, Box<Self>),
+    /// Both results inspect the same resolved condition. Check both arms.
+    Shared(Box<Self>, Box<Self>),
     Apply(Box<Self>, Box<Self>),
 }
 

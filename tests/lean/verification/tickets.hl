@@ -1,0 +1,49 @@
+// Retain the complete list of matching tickets. A calendar check
+// selects one of two independent rules for reading a ticket's tag.
+type Tickets { node: Line = Line::Done; }
+type Line = enum { Done, Next(Int, Tickets) };
+
+fn selected(items: Tickets, day: Int) -> Tickets {
+    return match items.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(id, xs) -> if day % 7 == 0 {
+            if ((id & 15) & 4) != 0 {
+                Tickets { node: Line::Next(id, selected(xs, day + 1)) }
+            } else { selected(xs, day + 1) }
+        } else {
+            if (id & 15) < 8 { selected(xs, day + 1) }
+            else { Tickets { node: Line::Next(id, selected(xs, day + 1)) } }
+        },
+    };
+}
+
+fn eligible(items: Tickets, day: Int) -> Tickets {
+    return match items.node {
+        Line::Done -> Tickets { node: Line::Done },
+        Line::Next(id, xs) -> if day % 7 == 0 {
+            if (((id & 15) >> 2) & 1) == 0 { eligible(xs, day + 1) }
+            else { Tickets { node: Line::Next(id, eligible(xs, day + 1)) } }
+        } else {
+            if ((id & 15) >> 3) == 1 {
+                Tickets { node: Line::Next(id, eligible(xs, day + 1)) }
+            } else { eligible(xs, day + 1) }
+        },
+    };
+}
+
+group filters = { selected };
+claims { accepted: require refines(all filters, eligible); }
+
+fn head(items: Tickets) -> Int {
+    return match items.node {
+        Line::Done -> 0,
+        Line::Next(id, xs) -> id,
+    };
+}
+
+fn main() {
+    let items = Tickets { node: Line::Next(68, Tickets { node: Line::Next(9, Tickets { }) }) };
+    std::test::assert(head(selected(items, 7)) == 68, "first rule");
+    std::test::assert(head(selected(items, 8)) == 9, "second rule");
+    println(head(eligible(items, 8)));
+}

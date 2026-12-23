@@ -1,0 +1,26 @@
+import "./deflate" as wire {
+    Octets,
+    put,
+    prefix,
+    fields,
+    inflate,
+    status,
+    distanceLimit,
+    tabulatedWindow
+};
+
+group parsers = { prefix };
+group windows = { distanceLimit };
+claims {
+    header: require refines(all parsers, fields);
+    width: require refines(all windows, tabulatedWindow);
+}
+
+fn main() {
+    let tail = Octets { };
+    std::test::assert(status(inflate(put(120, put(1, tail)), 2)) == 1, "short trailer");
+    std::test::assert(status(inflate(put(136, tail), 2)) == 2, "invalid window");
+    std::test::assert(status(inflate(put(121, tail), 2)) == 2, "wrong method");
+    std::test::assert(status(inflate(put(120, put(0, tail)), 2)) == 2, "bad check bits");
+    std::test::assert(status(inflate(put(120, put(32, tail)), 2)) == 7, "preset");
+}

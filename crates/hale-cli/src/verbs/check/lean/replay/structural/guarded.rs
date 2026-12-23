@@ -12,10 +12,11 @@ fn proof(c: &Comparison) -> String {
         Same => "(.same _)".into(),
         Impossible => "(.skip _ _)".into(),
         Words => "(.words _ _)".into(),
-        Left(a, b) | Right(a, b) | Apply(a, b) => {
+        Left(a, b) | Right(a, b) | Shared(a, b) | Apply(a, b) => {
             let rule = match c {
                 Left(..) => "left",
                 Right(..) => "right",
+                Shared(..) => "shared",
                 _ => "app",
             };
             format!("(.{rule} {} {})", proof(a), proof(b))

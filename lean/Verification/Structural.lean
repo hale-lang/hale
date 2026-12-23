@@ -104,6 +104,17 @@ theorem right {p : Prop} [Decidable p] {x y z : A} {a b : BitVec 64}
   · simpa [h] using t
   · simpa [h] using f
 
+-- A common predicate may depend on data outside the finite word
+-- observation. Both subproofs must hold, irrespective of its value.
+theorem shared {p : Prop} [Decidable p] {x y z w : A} {a b : BitVec 64}
+    (t : Certified x z a) (f : Certified y w b) :
+    Certified (if p then x else y) (if p then z else w)
+      (if a = 1#64 then b else 0#64) := by
+  intro h
+  split at h
+  · rw [t ‹a = 1#64›, f h]
+  · contradiction
+
 theorem app {B : Type} {f g : A → B} {x y : A} {a b : BitVec 64}
     (hf : Certified f g a) (hx : Certified x y b) :
     Certified (f x) (g y) (if a = 1#64 then b else 0#64) := by
