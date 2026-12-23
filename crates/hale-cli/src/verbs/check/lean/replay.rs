@@ -67,6 +67,7 @@ fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i6
     }
 }
 
+mod position;
 mod structural;
 mod invocation;
 
@@ -203,6 +204,13 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
             }
             Evidence::Projection(p) => {
                 let (goal, proof) = program::statement(definitions, ordinal, p, rows);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Position(p) => {
+                let member = rows.len() - goals.len() - 1;
+                let (goal, proof) = position::statement(definitions, ordinal, member, p);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;
