@@ -1,59 +1,51 @@
 //! The caller theorem depends on the actual callee theorem, not on its
 //! annotation or a second copy of its update. Arguments and replies are
 //! evaluated as typed IR in the same order as the projected slots.
-use super::{replay, tuple};
-use hale_model::{
-    proof::{Adapter, Term},
-    ApplicationModel,
-};
+use super::ty;
+use hale_model::{proof::Adapter, ApplicationModel};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
-
-fn value(t: &Term, env: &[String]) -> String {
-    let code = replay::refinement::word(t);
-    let n = env.len();
-    let slots = env.join(", ");
-    format!("(@HaleIR.eval {n} (fun i => ([{slots}] : List (BitVec 64)).get i) .word {code})")
-}
 
 /// The outer frame of a child step remains the outer frame through
 /// same-receiver adapters. Keep its type separate from the leaf state.
 pub(super) struct Storage {
     fields: Vec<String>,
+    bounded: BTreeMap<String, (usize, usize)>,
     outer: Vec<String>,
     composed: bool,
+    pub(super) contract: super::storage::Contract,
 }
 
 impl Storage {
-    pub(super) fn leaf(m: &super::Method) -> Self {
+    pub(super) fn leaf(id: usize, m: &super::Method) -> Self {
         Self {
             fields: m.fields.clone(),
+            bounded: m.bounded.clone(),
             outer: vec![],
             composed: false,
+            contract: super::storage::Contract::new(id, m),
         }
     }
 }
 
 fn emit_step(out: &mut String, id: usize, a: &Adapter, derived: bool, nested: bool, framed: bool) {
     let target = a.target.index();
-    let ty = |n| format!("{}Unit", "BitVec 64 × ".repeat(n));
-    let mut env = vec![];
-    let mut bind = String::new();
-    if a.child.is_some() {
-        bind = format!(" (p : {})", ty(a.frame.len()));
-        env.extend((0..a.frame.len()).map(|i| format!("p{}.1", ".2".repeat(i))));
+    let (bind, parent) = if a.child.is_some() {
+        (format!(" (p : {})", ty(a.frame.len())), "p")
+    } else {
+        (String::new(), "()")
+    };
+    let bind = format!("{bind} (a : {})", ty(a.arguments.len()));
+    writeln!(out, "def prepare_{id}{bind} := request_{id} {parent} a").unwrap();
+    if a.fallback.is_some() {
+        writeln!(out, "def reply_{id}{bind} := adapt_{id} {parent} a").unwrap();
+    } else {
+        writeln!(
+            out,
+            "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (resume_{id} {parent} a)"
+        )
+        .unwrap();
     }
-    write!(bind, " (a : {})", ty(a.arguments.len())).unwrap();
-    env.extend((0..a.arguments.len()).map(|i| format!("a{}.1", ".2".repeat(i))));
-    let prepared = tuple(a.prepare.len(), |i| value(&a.prepare[i], &env));
-    writeln!(out, "def prepare_{id}{bind} := {prepared}").unwrap();
-    env.push("v".to_owned());
-    let response = value(&a.response, &env);
-    writeln!(
-        out,
-        "def reply_{id}{bind} (r : Option (BitVec 64)) := r.map (fun v => {response})"
-    )
-    .unwrap();
     let (rule, respond) = if a.child.is_some() {
         ("throughChild", format!("(fun p => reply_{id} p a)"))
     } else {
@@ -85,19 +77,17 @@ pub(super) fn emit(
     proofs: &mut String,
     rows: &mut Vec<Value>,
     derived: bool,
-    mut proven: BTreeMap<hale_model::FunctionId, Storage>,
-) -> String {
+    proven: &mut BTreeMap<hale_model::FunctionId, Storage>,
+    inferred: &[(hale_model::FunctionId, Result<Adapter, &'static str>)],
+) {
     let facts = &model.analyses.proof_bodies;
-    if facts.adapters.is_empty() {
-        return String::new();
+    let adapters = facts.adapters.iter().chain(inferred);
+    if facts.adapters.is_empty() && inferred.is_empty() {
+        return;
     }
-    proofs.push_str(include_str!(
-        "../../../../../../../lean/HaleCore/Language/Adapter.lean"
-    ));
     if !derived {
-        let edges = facts
-            .adapters
-            .iter()
+        let edges = adapters
+            .clone()
             .filter_map(|(id, a)| {
                 a.as_ref()
                     .ok()
@@ -111,8 +101,7 @@ pub(super) fn emit(
         )
         .unwrap();
     }
-    let mut count = 0;
-    for (fid, projection) in &facts.adapters {
+    for (fid, projection) in adapters {
         let id = fid.index();
         let f = &model.entities.functions[id];
         let mut row = json!({"function":id,"owner":f.owner.map(|i|i.index()),"method":f.display,
@@ -126,18 +115,34 @@ pub(super) fn emit(
                 row["frame"] = json!(a.frame);
                 row["arguments"] = json!(a.arguments);
                 row["reply_field"] = json!(a.result_field);
+                if a.fallback.is_some() {
+                    row["rejection_handler"] = json!(format!("adapt_{id}"));
+                }
                 if let Some(storage) = proven.get(&a.target) {
                     let mut fields = a.frame.clone();
                     fields.extend(storage.fields.iter().map(|f| match &a.child {
                         Some(name) => format!("{name}.{f}"),
                         None => f.clone(),
                     }));
+                    let bounded = storage
+                        .bounded
+                        .iter()
+                        .map(|(path, (base, cap))| {
+                            let path = a
+                                .child
+                                .as_ref()
+                                .map_or_else(|| path.clone(), |child| format!("{child}.{path}"));
+                            (path, (base + a.frame.len(), *cap))
+                        })
+                        .collect();
+                    super::lists(&mut row, &bounded);
                     let outer = if a.child.is_some() {
                         a.frame.clone()
                     } else {
                         storage.outer.clone()
                     };
                     emit_step(proofs, id, a, derived, storage.composed, !outer.is_empty());
+                    storage.contract.emit(proofs, &mut row, id, Some(a));
                     row["preserved_fields"] = json!(outer);
                     row["status"] = json!("proved");
                     row["theorem"] = json!(format!("idempotent_{id}"));
@@ -147,11 +152,12 @@ pub(super) fn emit(
                         *fid,
                         Storage {
                             fields,
+                            bounded,
                             outer,
                             composed: true,
+                            contract: storage.contract.clone(),
                         },
                     );
-                    count += 1;
                 } else {
                     row["reason"] = json!("the selected callee has no repetition proof");
                 }
@@ -159,8 +165,4 @@ pub(super) fn emit(
         }
         rows.push(row);
     }
-    format!(
-        ". Composed callers — {count} proved, {} unresolved",
-        facts.adapters.len() - count
-    )
 }

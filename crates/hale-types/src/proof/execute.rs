@@ -10,6 +10,8 @@ use hale_syntax::ast::{
 };
 use std::collections::BTreeMap;
 
+mod program;
+
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -20,6 +22,7 @@ pub(super) struct Evaluator<'a> {
     remaining: usize,
     pub issue: Option<ProjectionIssue>,
     pub scratch: bool,
+    recording: Option<program::Calls>,
     ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
 
@@ -31,6 +34,7 @@ impl<'a> Evaluator<'a> {
             remaining: 0,
             issue: None,
             scratch: false,
+            recording: None,
             ranked: None,
         }
     }
@@ -379,6 +383,28 @@ impl<'a> Evaluator<'a> {
         self.charge(1)?;
         Ok(match x {
             Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
+            Expr::Call { .. }
+                if matches!(hale_syntax::bounded_ops::op_call(x), Some(("count", [_]))) =>
+            {
+                let (_, args) = hale_syntax::bounded_ops::op_call(x).unwrap();
+                super::state::bounded::read(scope, &args[0], None)?
+            }
+            Expr::Or {
+                inner,
+                disposition: hale_syntax::ast::OrDisposition::Substitute(other),
+                ..
+            } => {
+                let Some(("at", [place, index])) = hale_syntax::bounded_ops::op_call(inner) else {
+                    return Err("needs a resolved bounded list read");
+                };
+                let index = self.word(index, scope, next)?;
+                let mut fallback = scope.clone();
+                fallback.remove("err");
+                let other = self.word(other, &fallback, next)?;
+                let term = super::state::bounded::read(scope, place, Some((index, other)))?;
+                self.charge(term.nodes())?;
+                term
+            }
             Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
                 scope
                     .get(&format!("self.{}", name.name))
@@ -411,15 +437,36 @@ impl<'a> Evaluator<'a> {
                 operand,
                 ..
             } => Term::Neg(self.word(operand, scope, next)?.into()),
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+                ..
+            } => Term::BitNot(self.word(operand, scope, next)?.into()),
             Expr::Binary {
                 op, left, right, ..
             } => {
                 let a = self.word(left, scope, next)?.into();
-                let b = self.word(right, scope, next)?.into();
+                let b: Box<Term> = self.word(right, scope, next)?.into();
                 match op {
                     BinOp::Add => Term::Add(a, b),
                     BinOp::Sub => Term::Sub(a, b),
                     BinOp::Mul => Term::Mul(a, b),
+                    BinOp::BitAnd => Term::BitAnd(a, b),
+                    BinOp::BitOr => Term::BitOr(a, b),
+                    BinOp::BitXor => Term::BitXor(a, b),
+                    BinOp::Shl | BinOp::Shr => match *b {
+                        Term::Lit(k @ 0..=63) => {
+                            if matches!(op, BinOp::Shl) {
+                                Term::Shl(a, k as u8)
+                            } else {
+                                Term::Shr(a, k as u8)
+                            }
+                        }
+                        _ => {
+                            self.issue = Some(ProjectionIssue::Unsupported("logical_shift_count"));
+                            return Err("a proven logical shift requires a count in 0..=63");
+                        }
+                    },
                     _ => {
                         self.issue = Some(ProjectionIssue::Unsupported(match op {
                             BinOp::Div => "integer_division",
@@ -430,7 +477,7 @@ impl<'a> Evaluator<'a> {
                     }
                 }
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { id, callee, args, .. } => {
                 let Expr::Ident(c) = callee.as_ref() else {
                     return Err("requires a statically resolved callee");
                 };
@@ -445,7 +492,16 @@ impl<'a> Evaluator<'a> {
                     .iter()
                     .map(|a| self.word(a, scope, next))
                     .collect::<Result<Vec<_>>>()?;
-                self.call(decl, values, next)?
+                if let Some(rec) = &mut self.recording {
+                    if values.len() != decl.params.len() {
+                        return Err("missing or extra call argument");
+                    }
+                    let slot = rec.base + rec.pending.len();
+                    rec.pending.push((*id, decl.id, c.name.clone(), values));
+                    Term::Arg(slot)
+                } else {
+                    self.call(decl, values, next)?
+                }
             }
             _ => return Err("unmodeled word expression"),
         })

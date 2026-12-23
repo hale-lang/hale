@@ -1,0 +1,21 @@
+locus Basin {
+    params { peak: Int = 0; last: Int = 0; total: Int = 0; }
+    fn observe(amount: Int) {
+        if amount > self.peak { self.peak = amount; }
+        self.last = self.peak;
+        self.total += amount;
+    }
+}
+group gauges = { Basin };
+main locus Plant {
+    claims {
+        record: require preserves(all gauges, peak >= old(peak));
+    }
+}
+fn main() {
+    Plant { };
+    let b = Basin { };
+    b.observe(17);
+    b.observe(6);
+    println(b.total);
+}

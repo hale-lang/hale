@@ -3,6 +3,7 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod program;
 pub(super) mod refinement;
 
 pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
@@ -12,6 +13,12 @@ pub(crate) fn expr(t: &Term, changed: Option<usize>) -> String {
         Term::Arg(i) => format!("x{i}"),
         Term::Lit(k) => format!("({k} : BitVec 64)"),
         Term::Neg(x) => format!("(-{})", child(x)),
+        Term::BitNot(x) => format!("({} ^^^ (-1 : BitVec 64))",child(x)),
+        Term::Shl(x,k) => format!("({} <<< ({k} : Nat))",child(x)),
+        Term::Shr(x,k) => format!("({} >>> ({k} : Nat))",child(x)),
+        Term::BitAnd(x,y) => format!("({} &&& {})",child(x),child(y)),
+        Term::BitOr(x,y) => format!("({} ||| {})",child(x),child(y)),
+        Term::BitXor(x,y) => format!("({} ^^^ {})",child(x),child(y)),
         Term::Add(x, y) => format!("({} + {})", child(x), child(y)),
         Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
         Term::If(p, x, y) => format!(
@@ -51,6 +58,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod structural;
+mod invocation;
 
 fn control(p: &Condition<usize>) -> String {
     match p {
@@ -68,7 +76,9 @@ fn flow(t: &Term) -> String {
         Term::Arg(_) | Term::Lit(_) => ".atom".into(),
         Term::Repeat(n, x, s) => format!("(.binary {} (.range {} {}))", flow(s), flow(n), flow(x)),
         Term::If(p, x, y) => format!("(.branch {} {} {})", control(p), flow(x), flow(y)),
-        Term::Neg(x) => format!("(.unary {})", flow(x)),
+        Term::Neg(x) | Term::BitNot(x) => format!("(.unary {})", flow(x)),
+        Term::Shl(x,_) | Term::Shr(x,_) => format!("(.binary {} .atom)",flow(x)),
+        Term::BitAnd(x,y) | Term::BitOr(x,y) | Term::BitXor(x,y) => format!("(.binary {} {})",flow(x),flow(y)),
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
             format!("(.binary {} {})", flow(x), flow(y))
         }
@@ -156,6 +166,16 @@ fn induction(
     )
 }
 
+pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
+    use hale_types::proof::bits::agrees;
+    match ev {
+        Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => agrees(x,y),
+        Evidence::Refinement {entries, reference, ..} =>
+            entries.iter().any(|(_,t)| agrees(t, reference.1)),
+        _ => false,
+    }
+}
+
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
 pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
@@ -164,6 +184,18 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Invocation { function, method, inputs, post } => {
+                let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Projection(p) => {
+                let (goal, proof) = program::statement(definitions, ordinal, p, rows);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Structural(p) => {
                 let (goal, proof) = structural::statement(definitions, ordinal, p);
                 goals.push(goal);
@@ -190,19 +222,24 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 "HaleHistory.byCommit (by grind)",
             ),
             Evidence::Universal { inputs, goal } => {
-                let vars = (0..*inputs)
-                    .map(|i| format!("x{i}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let names = (0..*inputs).map(|i| format!("x{i}")).collect::<Vec<_>>();
+                let vars = names.join(" ");
                 let body = condition(goal, None);
-                (
-                    if vars.is_empty() {
-                        body
-                    } else {
-                        format!("(∀ {vars} : BitVec 64, {body})")
-                    },
-                    "by first | grind | grind [BitVec.eq_of_toInt_eq]",
-                )
+                // Linked consumers apply each source theorem to positional
+                // words. Keep the typed environment internal to the proof.
+                goals.push(if vars.is_empty() { body } else { format!("(∀ {vars} : BitVec 64, {body})") });
+                if let Condition::Compare(Compare::Eq, x, y) = goal {
+                    if hale_types::proof::bits::agrees(x, y) {
+                        let intro = if names.is_empty() { String::new() } else { format!("fun {vars} => ") };
+                        let a = refinement::word(x);
+                        let b = refinement::word(y);
+                        let args = names.join(", ");
+                        proofs.push(format!("{intro}by have h := @HaleIR.Bits.checked {inputs} {a} {b} (by decide +kernel) (fun i => ([{args}] : List (BitVec 64)).get i); exact h"));
+                        continue;
+                    }
+                }
+                proofs.push("by first | grind | grind [BitVec.eq_of_toInt_eq]".to_owned());
+                continue;
             }
             Evidence::Equal {
                 inputs,

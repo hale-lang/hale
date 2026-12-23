@@ -75,6 +75,9 @@ pub(super) fn offsets(
     } else {
         64
     };
+    if !machine.bounded.is_empty() {
+        return Err("needs linked inline list storage".into());
+    }
     machine
         .fields
         .iter()
@@ -436,10 +439,20 @@ pub(super) fn emit(
     let mut runtime = json!({"symbol":setter,"theorem":"arenaSlot_checked","evidence":"instruction-semantics"});
     let mut execution = String::new();
     let decoder = if target.arch == TargetArch::Wasm32 {
-        format!(
-            "HaleWasm.setSlot artifactBytes {}",
-            lean_list(setter.as_bytes())
-        )
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmSetter.lean"
+        ));
+        let name = lean_list(setter.as_bytes());
+        runtime["execution"] = json!("arenaSlot_runs");
+        execution = format!(
+            "
+/-- The linked setter installs the supplied i32 in one aligned slot
+    and preserves every byte outside that slot, on every byte heap. -/
+theorem arenaSlot_runs : HaleWasm.Installs artifactBytes {name} :=
+  HaleWasm.setSlot_runs arenaSlot_checked
+"
+        );
+        format!("HaleWasm.setSlot artifactBytes {name}")
     } else {
         let w = window(target, bytes, setter, true)?;
         let tls = tls_slot(target, bytes, "lotus_current_caller_arena")?;
@@ -498,7 +511,7 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     "`{name}` keeps its state in records, and a linearizable law over them has no linked proof yet"
                 ));
             }
-            let cells = record::cells(model, name, s)?;
+            let cells = record::cells(model, name, s, if wasm { 4 } else { 8 })?;
             if emitted.insert(l) {
                 record::emit(model, target, bytes, text, entries, l, s, &cells)?;
             }

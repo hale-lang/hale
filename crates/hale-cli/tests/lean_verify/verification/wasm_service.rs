@@ -1,0 +1,189 @@
+//! Exercise both a composed seam with a repository and an inferred
+//! single adapter. Keeping the declaration fixed, relink a different
+//! receipt computation or change the parent of a subregion.
+use super::*;
+fn available() -> bool {
+    lake().is_some()
+        && std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_ok()
+}
+
+fn build(dir: &std::path::Path) {
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+}
+
+fn prove(dir: &std::path::Path) -> (i32, String, String) {
+    run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app.wasm",
+            "--check-lean",
+            "pkg",
+        ],
+        dir,
+    )
+}
+
+fn check(dir: &Path, symbol: &str, fields: &[usize], laws: usize, repeated: bool) {
+    build(dir);
+    let (code, out, err) = prove(dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let manifest = manifest(dir);
+    let artifact = &manifest["artifact"];
+    let entry = artifact["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == symbol)
+        .unwrap();
+    let id = entry["function"].as_u64().unwrap();
+    assert_eq!(entry["offsets"], serde_json::json!(fields));
+    assert_eq!(entry["child_offset"], 4);
+    assert!(entry["observes"].as_str().unwrap().contains("refusal"));
+    assert_eq!(entry["storage"], format!("service_{id}_history"));
+    assert_eq!(entry["invocation"], format!("service_{id}_invoke"));
+    assert_eq!(entry["refinement"].is_string(), repeated);
+    assert!(!artifact["coverage"]["whole_program"].as_bool().unwrap());
+    let claims = artifact["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["function"] == id && b["observation"] == "method-commit-and-receipt")
+        .count();
+    assert_eq!(claims, laws, "{artifact}");
+    let text = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(text.contains("held_history reads path"));
+    assert!(text.contains("o.events observe"));
+    assert_eq!(
+        text.contains(&format!("theorem service_{id}_retry ")),
+        repeated
+    );
+}
+
+fn reject(dir: &Path) {
+    let (code, out, err) = prove(dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+fn dial(tag: &str) -> PathBuf {
+    let dir = scratch(tag);
+    fs::copy(
+        repo().join("tests/lean/regressions/wasm-dial.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn wasm_service_checks_record_state_reply_and_parent() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-service");
+    check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+    // Use the child link instead of the arena word as input to the
+    // first subregion creation. Every observed field is unchanged.
+    let prefix = [0x20, 0, 0x28, 2, 0, 0x10];
+    let i = bytes
+        .windows(prefix.len())
+        .position(|v| v == prefix)
+        .unwrap();
+    bytes[i + 4] = 4;
+    fs::write(path, bytes).unwrap();
+    reject(&dir);
+}
+
+#[test]
+fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
+    if !available() {
+        return;
+    }
+    let dir = dial("wasm-dial");
+    check(&dir, "Relay.rotate", &[8], 2, true);
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let new = src
+        .replace("prior + 1", "prior + 3")
+        .replace(
+            "first.before == 11 && next.before == 7",
+            "first.before == 13 && next.before == 9",
+        )
+        .replace("old(dial.reading) + 1", "old(dial.reading) + 3");
+    fs::write(&path, new).unwrap();
+    build(&dir);
+    fs::write(&path, src).unwrap();
+    reject(&dir);
+}
+
+#[test]
+fn wasm_service_retains_single_call_proofs_without_repetition() {
+    if !available() {
+        return;
+    }
+    let dir = dial("wasm-dial-add");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replace("self.reading = d", "self.reading += d")
+        .replace(
+            "dial.reading == shift.desired + 2",
+            "dial.reading == old(dial.reading) + (shift.desired + 2)",
+        )
+        .replace("next.before == 7", "next.before == 17");
+    fs::write(path, src).unwrap();
+    check(&dir, "Relay.rotate", &[8], 2, false);
+    let package = manifest(&dir);
+    assert!(package["inferred_repetition"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["status"] == "refuted"));
+}
+
+#[test]
+fn unrelated_word_claims_do_not_require_an_unused_service() {
+    if !available() {
+        return;
+    }
+    let dir = dial("wasm-unused-service");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let defs = src.split_once("api Controls").unwrap().0;
+    let unrelated = fs::read_to_string(repo().join("tests/lean/verification/ordinary.hl")).unwrap();
+    fs::write(
+        &path,
+        format!("{defs}\ngroup operations = {{ Relay::rotate }};\n{unrelated}"),
+    )
+    .unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let pkg = manifest(&dir);
+    let artifact = &pkg["artifact"];
+    let entries = artifact["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["symbol"] == "quote"), "{artifact}");
+    assert!(
+        entries.iter().all(|e| e["symbol"] != "Relay.rotate"),
+        "{artifact}"
+    );
+}

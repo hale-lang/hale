@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+pub mod bits;
 mod command;
 mod decide;
 pub mod diagnostic;
@@ -9,8 +10,10 @@ pub mod formula;
 mod history;
 pub mod method;
 mod progress;
+pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod projection;
 pub mod structural;
 mod text;
 use crate::{
@@ -106,6 +109,11 @@ pub(crate) fn derive(
                 let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
+                if terms && term.is_ok() && !scratch {
+                    if let Some(code) = evaluator.routine(f, typed) {
+                        facts.routines.insert(f.name.name.clone(), code);
+                    }
+                }
                 let ranked_value = if terms && term.is_err() && !scratch {
                     evaluator.ranked_value(f)
                 } else {
@@ -372,6 +380,7 @@ fn affine(term: &Term, n: usize) -> Result<Affine, Refusal> {
         coefficients: vec![0; n],
     };
     match term {
+        Term::BitAnd(..) | Term::BitOr(..) | Term::BitXor(..) | Term::Shl(..) | Term::Shr(..) | Term::BitNot(..) => Err(Missing("bit operation outside affine arithmetic".into())),
         Term::If(..) | Term::Repeat(..) => Err(Missing("needs branch analysis".into())),
         Term::Lit(k) => Ok(literal(*k)),
         Term::Arg(i) => {
@@ -539,6 +548,14 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Projection(Box<projection::Projection<'a>>),
+    /// Projected outcome variables follow the entry words and binders.
+    Invocation {
+        function: hale_model::FunctionId,
+        method: &'a hale_model::proof::Method,
+        inputs: usize,
+        post: Condition<usize>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -702,18 +719,33 @@ pub fn evaluate<'a>(
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
             for member in xs {
-                let (name, b) = free(m, *member)?;
+                let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
+                    let (name, body) = step?;
+                    (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
+                } else {
+                    let (name, b) = free(m, *member)?;
+                    (name, b.inputs.len(), value(name, b)?)
+                };
                 let EntityRef::Function(f) = *member else { unreachable!() };
-                if inputs != b.inputs.len() {
+                if inputs != arity {
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
-                let actual = value(name, b)?;
                 equivalence(name, inputs, actual, expected.clone())?;
+                if let Some(step) = subject::get(m, *member) {
+                    let (_, method) = step?;
+                    let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                        Term::Arg(inputs + method.fields.len()), expected.clone());
+                    evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                }
                 entries.push((f, actual));
             }
             // The group table in the package is in FunctionId order.
             entries.sort_by_key(|(f, _)| f.index());
             entries.dedup_by_key(|(f, _)| f.index());
+            let roots = std::iter::once(id).chain(entries.iter().map(|(f,_)| *f));
+            if let Some(p) = projection::collect(m, roots) {
+                evidence.push(Evidence::Projection(Box::new(p)));
+            }
             evidence.push(Evidence::Refinement {
                 group: q.groups[0].group.expect("resolved before evaluation"),
                 inputs,
@@ -885,6 +917,21 @@ pub fn evaluate<'a>(
         }
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if let Some((owner, index, params)) = facts.unit_steps.get(&id) {
+                        let state = facts.states[owner].as_ref().expect("checked receiver update");
+                        let update = &state.updates[*index];
+                        evidence.extend(state::laws(owner, state, spec, true, Some((update, params)))?);
+                        continue;
+                    }
+                }
+                if let Some(step) = subject::get(m, *x) {
+                    let (name, step) = step?;
+                    let EntityRef::Function(id) = *x else { unreachable!() };
+                    evidence.push(subject::contract(name, id, step, &q.predicate)?);
+                    continue;
+                }
                 let (name, b) = free(m, *x)?;
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {

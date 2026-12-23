@@ -26,14 +26,59 @@ fn app(e: &Expr) -> Option<(&str, &[Expr])> {
 }
 
 fn record_field(e: &Expr) -> Result<String, &'static str> {
-    if let Expr::Field { receiver, name, .. } = e {
-        if let Expr::Ident(row) = receiver.as_ref() {
-            if row.name != "result" {
-                return Ok(format!("{}.{}", row.name, name.name));
-            }
+    let mut path = Vec::new();
+    let mut base = e;
+    while let Expr::Field { receiver, name, .. } = base {
+        if path.len() == 16 {
+            return Err("field path exceeds the projection depth");
+        }
+        path.push(name.name.as_str());
+        base = receiver;
+    }
+    if let Expr::Ident(row) = base {
+        if row.name != "result" {
+            path.push(row.name.as_str());
+            path.reverse();
+            return Ok(path.join("."));
         }
     }
     Err("expected a record field")
+}
+
+fn observation(e: &Expr, old: bool) -> Option<Reference> {
+    use hale_syntax::ast::OrDisposition;
+    let number = |x: &Expr| match x {
+        Expr::Literal(Literal::Int(i), _) => Some(*i),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            operand,
+            ..
+        } => match operand.as_ref() {
+            Expr::Literal(Literal::Int(i), _) => Some(i.wrapping_neg()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (call, fallback) = match e {
+        Expr::Or {
+            inner,
+            disposition: OrDisposition::Substitute(x),
+            ..
+        } => (inner.as_ref(), Some(number(x)?)),
+        _ => (e, None),
+    };
+    let Expr::Call { callee, args, .. } = call else {
+        return None;
+    };
+    let Expr::Field { receiver, name, .. } = callee.as_ref() else {
+        return None;
+    };
+    let field = record_field(receiver).ok()?;
+    match (name.name.as_str(), args.as_slice(), fallback) {
+        ("count", [], None) => Some(Reference::Count(field, old)),
+        ("at" | "get", [i], Some(k)) => Some(Reference::Element(field, old, number(i)?, k)),
+        _ => None,
+    }
 }
 
 fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
@@ -41,9 +86,20 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
         .checked_sub(1)
         .ok_or("formula exceeds the projection depth")?;
     let lower = |x| word(x, next).map(Box::new);
+    if let Some(r) = observation(e, false) {
+        return Ok(Word::Arg(r));
+    }
     Ok(match e {
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand,
+            ..
+        } => Word::BitNot(lower(operand)?),
         Expr::Ident(id) if id.name == "result" => Word::Arg(Reference::Result),
         Expr::Ident(id) => Word::Arg(Reference::Current(id.name.clone())),
+        Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::Ident(r) if r.name == "result") => {
+            Word::Arg(Reference::Reply(name.name.clone()))
+        }
         Expr::Field { .. } => Word::Arg(Reference::Current(record_field(e)?)),
         Expr::Literal(Literal::Int(k), _) => Word::Lit(*k),
         Expr::Unary {
@@ -60,6 +116,22 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
             BinOp::Add => Word::Add(lower(left)?, lower(right)?),
             BinOp::Sub => Word::Sub(lower(left)?, lower(right)?),
             BinOp::Mul => Word::Mul(lower(left)?, lower(right)?),
+            BinOp::BitAnd => Word::BitAnd(lower(left)?, lower(right)?),
+            BinOp::BitOr => Word::BitOr(lower(left)?, lower(right)?),
+            BinOp::BitXor => Word::BitXor(lower(left)?, lower(right)?),
+            BinOp::Shl | BinOp::Shr => {
+                let a = lower(left)?;
+                match word(right, next)? {
+                    Word::Lit(k @ 0..=63) => {
+                        if matches!(op, BinOp::Shl) {
+                            Word::Shl(a, k as u8)
+                        } else {
+                            Word::Shr(a, k as u8)
+                        }
+                    }
+                    _ => return Err("a proven logical shift requires a count in 0..=63"),
+                }
+            }
             _ => return Err("expected Int arithmetic"),
         },
         _ => match app(e) {
@@ -68,6 +140,9 @@ fn word(e: &Expr, depth: u8) -> Result<Word<Reference>, &'static str> {
             }
             Some(("old", [field @ Expr::Field { .. }])) => {
                 Word::Arg(Reference::Old(record_field(field)?))
+            }
+            Some(("old", [x @ (Expr::Call { .. } | Expr::Or { .. })])) => {
+                Word::Arg(observation(x, true).ok_or("unsupported old observation")?)
             }
             Some(("choose", [cond, yes, no])) => {
                 Word::If(condition(cond, next)?.into(), lower(yes)?, lower(no)?)

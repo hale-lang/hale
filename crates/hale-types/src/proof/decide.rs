@@ -27,6 +27,10 @@ pub(super) fn contract<'a>(
     let inputs = b.inputs.len() + spec.binders.len();
     let mut fuel = NODES;
     let goal = spec.body.bind(&mut |v| match v {
+        Reference::Count(..) | Reference::Element(..) => {
+            Err(Invalid("list observations require receiver state".into()))
+        }
+        Reference::Reply(_) => Err(Invalid("requires a method returning a record".into())),
         Reference::Result => {
             fuel = fuel.checked_sub(term.nodes()).ok_or_else(|| {
                 let mut b = limit("substitution_nodes", NODES, NODES - fuel + term.nodes());
@@ -76,7 +80,9 @@ fn checked<'a>(
         ));
     }
     let mut search = Search::new(true);
-    if proves(&goal, true, &mut vec![], inputs, &mut search) {
+    if matches!(&goal, Goal::Compare(Compare::Eq, x, y) if super::bits::agrees(x,y))
+        || proves(&goal, true, &mut vec![], inputs, &mut search)
+    {
         return Ok(Evidence::Universal { inputs, goal });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
@@ -115,6 +121,85 @@ fn same(a: &Term, b: &Term, n: usize) -> bool {
         return true;
     }
     matches!((affine(a,n),affine(b,n)),(Ok(a),Ok(b)) if a==b)
+}
+
+// Only transfer a signed order through addition when both endpoints
+// are representable. With no such bounds, keep wrapping arithmetic.
+fn offset_order(
+    op: Compare,
+    a: &Term,
+    b: &Term,
+    facts: &[(Goal, bool)],
+    limits: &mut Vec<ProofBudget>,
+) -> bool {
+    fn shift(t: &Term) -> (&Term, i64) {
+        if let Term::Add(x, y) = t {
+            if let Term::Lit(k) = y.as_ref() {
+                return (x, *k);
+            }
+            if let Term::Lit(k) = x.as_ref() {
+                return (y, *k);
+            }
+        }
+        (t, 0)
+    }
+    let (x, i) = shift(a);
+    let (y, j) = shift(b);
+    if i == 0 && j == 0 {
+        return false;
+    }
+    let interval = |z: &Term, delta: i64| {
+        let (mut lo, mut hi) = (i64::MIN, i64::MAX);
+        if let Term::Lit(n) = z {
+            lo = *n;
+            hi = *n;
+        }
+        for (p, positive) in facts {
+            let Goal::Compare(c, l, r) = p else { continue };
+            let c = if *positive { *c } else { c.negate() };
+            let (c, k) = match (l, r) {
+                (t, Term::Lit(k)) if t == z => (c, *k),
+                (Term::Lit(k), t) if t == z => (c.reverse(), *k),
+                _ => continue,
+            };
+            match c {
+                Compare::Eq => {
+                    lo = lo.max(k);
+                    hi = hi.min(k);
+                }
+                Compare::Lt => hi = hi.min(k.saturating_sub(1)),
+                Compare::Le => hi = hi.min(k),
+                Compare::Gt => lo = lo.max(k.saturating_add(1)),
+                Compare::Ge => lo = lo.max(k),
+                Compare::Ne => (),
+            }
+        }
+        Some((lo.checked_add(delta)?, hi.checked_add(delta)?))
+    };
+    let (Some((xl, xh)), Some((yl, yh))) = (interval(x, i), interval(y, j)) else {
+        return false;
+    };
+    if x == y {
+        return op.holds(i, j);
+    }
+    // The representability checks above justify monotonicity even
+    // when one side has no offset and the terms are distinct.
+    let relation = match op {
+        Compare::Le if i <= j => Some(Compare::Le),
+        Compare::Lt if i < j => Some(Compare::Le),
+        Compare::Ge if i >= j => Some(Compare::Ge),
+        Compare::Gt if i > j => Some(Compare::Ge),
+        _ => None,
+    };
+    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts, limits)) {
+        return true;
+    }
+    match op {
+        Compare::Ne => xh < yl || yh < xl,
+        Compare::Eq => xl == xh && yl == yh && xl == yl,
+        Compare::Le | Compare::Lt => op.holds(xh, yl),
+        Compare::Ge | Compare::Gt => op.holds(xl, yh),
+    }
 }
 
 // Each bit denotes one possible ordering (less, equal, greater).
@@ -172,7 +257,7 @@ fn simple(
             allowed &= mask(c.reverse())
         }
     }
-    if allowed & !mask(op) == 0 {
+    if allowed & !mask(op) == 0 || offset_order(op, a, b, facts, limits) {
         return true;
     }
     if super::algebra::entails(op, a, b, facts, limits) {
@@ -217,9 +302,28 @@ fn simple(
 
 fn split(t: &Term) -> Option<Goal> {
     match t {
-        Term::If(p, ..) => Some(*p.clone()),
+        Term::If(p, x, y) => {
+            // A comparison and its result can read different words
+            // selected by the same earlier decision. Split that test
+            // first so that the premise and value use the same path.
+            if let Goal::Compare(_, a, b) = p.as_ref() {
+                for t in [a, b] {
+                    let Term::If(test, ..) = t else { continue };
+                    if [x.as_ref(), y.as_ref()]
+                        .iter()
+                        .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
+                    {
+                        return Some(*test.clone());
+                    }
+                }
+            }
+            Some(*p.clone())
+        }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
-        Term::Neg(x) => split(x),
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
+            split(x).or_else(|| split(y))
+        }
         Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => split(x).or_else(|| split(y)),
         _ => None,
     }
@@ -229,6 +333,15 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
     let sub = |x| Box::new(select(x, guard, yes));
     match t {
         Term::If(p, x, y) if p.as_ref() == guard => select(if yes { x } else { y }, guard, yes),
+        Term::If(p, x, y) => {
+            let p = match p.as_ref() {
+                Goal::Compare(op, a, b) => {
+                    Goal::Compare(*op, select(a, guard, yes), select(b, guard, yes)).into()
+                }
+                _ => p.clone(),
+            };
+            Term::If(p, sub(x), sub(y))
+        }
         Term::Repeat(n, x, start) if matches!(guard,Goal::Compare(Compare::Gt,a,Term::Lit(0)) if a==n.as_ref()) => {
             if yes {
                 Term::Add(start.clone(), Term::Mul(n.clone(), x.clone()).into())
@@ -238,6 +351,12 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
         }
         Term::Repeat(n, x, start) => Term::Repeat(sub(n), sub(x), sub(start)),
         Term::Neg(x) => Term::Neg(sub(x)),
+        Term::BitNot(x) => Term::BitNot(sub(x)),
+        Term::Shl(x, k) => Term::Shl(sub(x), *k),
+        Term::Shr(x, k) => Term::Shr(sub(x), *k),
+        Term::BitAnd(x, y) => Term::BitAnd(sub(x), sub(y)),
+        Term::BitOr(x, y) => Term::BitOr(sub(x), sub(y)),
+        Term::BitXor(x, y) => Term::BitXor(sub(x), sub(y)),
         Term::Add(x, y) => Term::Add(sub(x), sub(y)),
         Term::Sub(x, y) => Term::Sub(sub(x), sub(y)),
         Term::Mul(x, y) => Term::Mul(sub(x), sub(y)),

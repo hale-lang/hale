@@ -3,10 +3,15 @@
 //! the wrapper's instructions and holds every path to the handler's
 //! rules: the guard, the payload, the route, the dispatch call and the
 //! ledger commit.
+#[path = "wasm_session.rs"]
+mod wasm;
 use super::*;
 use hale_types::proof::{evaluate, Evidence};
 
 const SPEC: &str = include_str!("../../../../../../../../lean/Verification/Session.lean");
+const EVENTS: &str = include_str!("../../../../../../../../lean/Verification/Events.lean");
+const NATIVE_EVENTS: &str =
+    include_str!("../../../../../../../../lean/Verification/NativeEvents.lean");
 const TRACE: &str = include_str!("../../../../../../../../lean/Verification/Trace.lean");
 
 pub(super) struct Law {
@@ -16,14 +21,16 @@ pub(super) struct Law {
     wrapper: String,
     key: i64,
     subject: String,
+    senders: Vec<crate::shared::wasm_sender::Sender>,
 }
 
-/// Linux x86-64 and macOS ARM64 have an interpreter for the wrapper.
-/// Wasm32 has none yet, and there the claim keeps its model theorem.
+/// Targets with an instruction reader for keyed handler wrappers.
 fn interpreted(target: TargetSpec) -> bool {
     matches!(
         (target.arch, target.os),
-        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+        (TargetArch::X86_64, TargetOs::Linux)
+            | (TargetArch::Aarch64, TargetOs::MacOs)
+            | (TargetArch::Wasm32, _)
     )
 }
 
@@ -44,9 +51,9 @@ pub(super) fn select(
         let ClaimIr::Proof(q) = &row.law else {
             continue;
         };
-        if !matches!(q.predicate, Predicate::SessionOnce(_)) {
+        let Predicate::SessionOnce(field) = &q.predicate else {
             continue;
-        }
+        };
         let evidence = evaluate(table, model, q).map_err(|_| "missing keyed session proof")?;
         let [Evidence::Session { key, .. }] = &evidence[..] else {
             return Err("missing keyed handler".into());
@@ -60,6 +67,14 @@ pub(super) fn select(
         let input = q.topics[0].topic.ok_or("missing request")?;
         let reply = q.topics[1].topic.ok_or("missing reply")?;
         let output = &model.entities.topics[reply.index()];
+        // The monitor checks a single eight-byte key. Filter by the
+        // declared payload, including fields defaulted at the send.
+        // Never recover a missing proof by inspecting the artifact.
+        if target.arch == TargetArch::Wasm32
+            && !crate::shared::wasm_sender::word_payload(model, reply, field)
+        {
+            continue;
+        }
         let subject = &model.entities.subjects[output.subject.index()].pattern;
         if subject.is_empty() || subject.as_bytes().contains(&0) {
             return Err("invalid subject".into());
@@ -83,17 +98,33 @@ pub(super) fn select(
             wrapper: format!("__hwrap_{owner}_{method}"),
             key: *key,
             subject: subject.clone(),
+            senders: if target.arch == TargetArch::Wasm32 {
+                crate::shared::wasm_sender::select(model, input, field)
+            } else {
+                vec![]
+            },
         });
     }
     Ok(laws)
 }
 
-/// The session model and the instruction readers, once in a package.
-/// The record proofs read methods with the same readers.
+/// The event tree and the two native instruction readers, once in a
+/// package. Every proof that follows linked code reads it with these.
+pub(super) fn events(text: &mut String) {
+    if !text.contains(EVENTS) {
+        text.push_str(EVENTS);
+        text.push_str(NATIVE_EVENTS);
+    }
+}
+
+/// The session model and its check on a wrapper's tree, once in a
+/// package. The record proofs name a method's tree through it.
 pub(super) fn readers(text: &mut String) {
+    events(text);
     if !text.contains(TRACE) {
         text.push_str(SPEC);
         text.push_str(TRACE);
+        text.push_str(include_str!("../../../../../../../../lean/Verification/Abort.lean"));
     }
 }
 
@@ -109,6 +140,10 @@ pub(super) fn emit(
         return Ok(());
     }
     readers(text);
+    if target.arch == TargetArch::Wasm32 {
+        wasm::emit(laws, text, entries, bindings);
+        return Ok(());
+    }
     const DISPATCH: &str = "lotus_bus_dispatch_keyed_fallible_flat";
     const PANIC: &str = "lotus_root_panic";
     // What else the wrapper may call. The check resolves each call to
@@ -131,6 +166,7 @@ pub(super) fn emit(
         wrapper,
         key,
         subject,
+        ..
     } in laws
     {
         let mut literal = subject.as_bytes().to_vec();
@@ -165,7 +201,9 @@ pub(super) fn emit(
             "evidence":"instruction-semantics","subject":subject,"key":key,
             "address":entry.address,"offset":entry.offset,"window":entry.bytes.len(),
             "runtime":{"symbol":DISPATCH,"theorem":format!("c_{n}_bytes"),
-                "execution":format!("c_{n}_runs"),"targets":targets,"literals":literals},
+                "execution":format!("c_{n}_runs"),"abort":format!("c_{n}_abort"),
+                "targets":targets,"literals":literals},
+            "abort_requires":"held receiver, marker represents the ledger, external deliveries bounded only by the supplied dispatch contract",
             "requires":"live session, exclusive handler, stable local route, successful arena and dispatch calls"});
         writeln!(
             text,
@@ -188,7 +226,19 @@ theorem c_{n}_runs (e : HaleTrace.Env) :
         ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
       ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1
       ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 {{}} = true :=
-  HaleTrace.{decoder}_runs c_{n}_bytes.1 e",
+  HaleTrace.{decoder}_runs c_{n}_bytes.1 e
+
+/-- A terminal publication failure preserves the marker. Any further
+    claim about external deliveries needs a dispatch contract. -/
+theorem c_{n}_abort (e : HaleTrace.Env)
+    (halt : ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).2 = .halt) :
+    HaleTrace.Stops ⟨{key}⟩
+      (HaleTrace.spec runtime_{n} {receiver}
+        ⟨(({retired} : Nat) : Int), (({off} : Nat) : Int), {key}, {key}⟩ e)
+      ((HaleTrace.{tree} {address} runtime_{n} wrapper_{n}).run {stack} e 0 fun _ => 8).1 := by
+  have accepted := c_{n}_runs e
+  rw [halt] at accepted
+  exact HaleTrace.run_aborts _ rfl accepted",
             lean_list(entry.bytes),
             lean_list(&other),
             lean_list(&literals),

@@ -229,6 +229,14 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
+With `--lean-artifact` the claim is also checked on the linked file.
+For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
+`HaleReference.Computes (run linked_F) spec`: on every argument list
+the linked function returns what the reference's body evaluates to.
+The reference itself is not looked for in the file, since the
+optimizer may have removed it. Change the member's machine code or the
+reference's source and the package stops building.
+
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
 A theorem about the projected return value leaves timing and machine
@@ -255,6 +263,38 @@ type. Swapping the subtraction operands gives a counterexample on two
 literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
+
+## Checking the inlining of a call
+
+Run `hale verify tests/lean/verification/routines.hl --lean routines --lean-derive --check-lean routines`.
+The example passes its arguments in reverse order, saves an intermediate
+value, updates a local and checks an early return. In `Proofs.lean`,
+`r` definitions retain the order of the operations. The corresponding
+`b` definitions are word expressions over the original parameters.
+Each `projection_` theorem checks the return for every input. Each
+`execution_` theorem compares the two routines on that observation.
+
+An expression-level comparison can survive a gap in execution coverage.
+Look for both projections and the specific execution comparison before
+using it as a result guarantee for the two routines. Calls to the same
+helper alone imply no such agreement.
+
+## Checking packed bit fields
+
+In `tests/lean/verification/lengths.hl`, one writer assembles four bytes
+and another computes the fields with word operations. They must both
+match `fields`. The layout comes from [RFC 1951 section 3.2.4](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.4).
+The low 16 bits carry the length. The high 16 bits of the pair carry
+its complement. A separate claim checks the discrepancy mask on
+arbitrary inputs, including pairs neither writer would produce.
+
+Run `hale verify tests/lean/verification/lengths.hl --lean lengths --lean-derive --check-lean lengths`.
+In `Proofs.lean`, `HaleIR.Bits.checked` checks the Boolean expression
+for each bit against the original words. Changing the complement mask
+breaks the writer comparison and the check on the generated pair.
+The other writer's recovery law and the reader comparison still hold.
+The claims cover these fields after alignment. They leave stream
+parsing, capacity checks and the surrounding zlib format open.
 
 ## Checking the result and effects of the same function
 
@@ -345,18 +385,31 @@ the physical call under a live arena premise. An optimized helper can
 be inlined into the checked instructions. If a direct call remains on
 Wasm, Lean follows its arguments into a fresh set of locals and puts
 the returned word back on the caller's stack. The step count includes
-the callee. Both bodies have to decode in full. For scratch regions
+the callee. Both bodies have to decode in full. A private word
+calculation can also branch. Lean checks both paths, including any
+caller that resumes after a return. The resulting value proof supplies
+no fixed instruction count or constant-time guarantee. For scratch regions
 Lean also checks that the handle passed to the release routine is the
 one returned by the creation call, even when it travels through a local.
 
 Use ordinary `@export` for a public callback. On Wasm the checker
 follows the export and any constructor wrapper, assuming a successful
-`_hale_start`. A native callback has no linked proof, and neither does
-a native function that uses a scratch subregion. A claim over either
+`_hale_start`. A native callback has no linked proof. A claim over one
 stays with its model theorem, and the manifest lists it under
 `coverage.model_only_ordinals`. The other claims in the program are
 still checked. Each eligible private enclosing caller receives its own
 refinement theorem.
+
+A function with a counted loop does its arithmetic in a scratch
+subregion: the linked code opens one, computes, and releases it. On
+Linux x86-64 and macOS ARM64 the checker follows such a function one
+instruction at a time and proves `scratch_F`: every run makes exactly
+those two calls, the release is of the subregion the first call
+returned, and the returned word depends on the arguments alone. Under
+the subregion contract that means the subregion is gone when the
+function returns. A function that does anything else between the two
+calls is not followed, and a claim over it stays with its model
+theorem, as it does on the other native targets.
 
 In `tests/lean/verification/relay.hl`, the eight-argument caller exceeds
 both native limits. Its own claim and a group claim covering both
@@ -449,7 +502,18 @@ work remains at shutdown. The command proof requires a known, aligned
 word and assumes no concurrent worker changes it. Replay also checks
 the 32-bit move that sets the exit code on these builds.
 
-On Wasm the command check follows the constructors first. A constructor
+For a signed Wasm command, `command_prints` gives the printed line
+and normal exit in the shared `HaleIR.PrintsWord` relation. The host
+must format the signed argument in decimal, append one newline and
+produce no additional output. The claim covers this invocation of
+`main`. Relating its output to an independent reference function
+requires a separate proof for the selected input.
+
+On Wasm the host passes two zeros to the exported command. Lean tracks
+each argument separately through the wrapper, including local spills.
+It checks that the wrapper forwards both arguments in order and returns
+the implementation's exit status. It also follows the constructor calls
+that run before the implementation. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.
 It also checks that the command drops the host print result before any
@@ -488,6 +552,57 @@ write changes the field. The root named by `projection_theorem` checks
 the result and state against those instructions. A changed reply can
 break this check while leaving the retry law true.
 
+For the retry through `Panel::apply`, inspect the `storage` entry.
+Its operation is `Register::install`. The generated proof follows
+`Panel::commit` and uses the projected body of that exact operation.
+The physical store must implement the observed update. After a known
+commit, each immediate retry may commit or leave the observed state
+unchanged. Both cases preserve the first result in storage, even if the
+journal or reply changes. A lost reply alone cannot establish that the
+first write committed.
+
+The `history` entry goes further when the store can also account for
+the ordered events and replies. Start at the first request. If an
+attempt is refused before reaching the method, the observation stays
+unchanged. If the reply is lost, both outcomes remain possible. A
+delivered answer, even an application error, fixes the final state to
+that of one execution. The theorem keeps each attempt's actual notice
+and event sequence. It allows a changed reply on retry and needs the
+external observer to name every event it wants to track. The observer
+supplies two ordered event lists per state and request. `events`
+describes execution, including typed rejection. `stopped` describes
+refusal before execution, such as a logged dispatch failure.
+Setting either to an empty list requires evidence that the selected
+events were absent on that path.
+
+The final request in `settings.hl` changes level 18 to 27, drops the
+acknowledgement, advances a private journal cursor, then retries.
+The retry reports 27. Reusing the first receipt, 18, would violate
+the history even though both calls leave the stored level at 27.
+
+Look up `Panel::apply` in `method_projections`. The generated
+`lost_retry_F` proof uses the real invocation twice with a private
+journal change in between. The observer sees the loss and the reply
+in order. The proof quantifies over all journal values. It does not
+require the author to name the journal in any claim.
+
+A backend applies `private_history_F` to an attempt simulation and
+evidence that every private step preserves the observed state, carries
+no notice and emits no selected events. The resulting `states` proof
+also preserves every observed intermediate post-state in that same
+history, including the state just after a lost acknowledgement.
+The implementation must account for the concrete delivery and journal steps. Running the
+example with an ignored return value exercises the application logic
+without proving physical delivery or durable storage.
+
+The same analysis works on an ordinary call without a repository.
+In `tests/lean/verification/thermostat.hl`, the method on a dial can
+reject an adjustment or raise a running peak. The compiler finds the
+repetition proof and transfers it to the API handler. See
+`inferred_repetition` for these results. In `station.hl` the counter
+increments on every call, so the compiler refutes the inferred law
+while proving the five declared observations.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields
@@ -495,6 +610,80 @@ in declaration order. A failure after a write is outside this rule.
 These results assume consecutive, serialized calls on the in-memory
 receiver. Durability and externally managed transactions need their
 own contracts.
+
+`tests/lean/verification/catalog.hl`
+uses the same projections for a parent with a bias and a repository
+containing metadata and two samples. `source.samples.count()` selects
+the live length and `old(source.samples.at(0) or 0)` selects the old
+first value or zero for an empty list. The proof checks the second
+sample and the record update separately. A method can repeatedly store
+the wrong second sample yet still preserve its first post-state on retry.
+
+In `tests/lean/verification/lease.hl` the first successful reservation
+fills the slot. A retry reaches the full-slot guard. Look for
+`rejection_handler` to see how the caller produces a substitute reply
+from a saved input and then resumes the handler. The claims check
+the reply and each field on both paths. A lost acknowledgement or a
+refusal by an external store still needs the separate history contract.
+
+### Checking a handler through a seam
+
+In the same package, follow `method_projections` from `Panel::apply`
+through `Panel::commit` to `Register::install`. The two sets of proofs
+share the request and reply calculations. Follow `capture_F` and
+`request_F` to the call, then `resume_F` to see which local receives
+the returned word and which bindings use it. The seam must return
+the old level. The handler must put that value in `result.previous`,
+install key 7 and store the requested level clamped below at zero.
+The receipt can be wrong even when both attempts leave identical
+storage. Changing the reply leaves the state and effect laws available.
+
+In `tests/lean/verification/station.hl` the method on a child increments
+a tag on every call. It has no retry marker. The same checks apply
+with parent fields on both sides of the child, request fields in a
+different order at construction, and arithmetic on the reply.
+The generated theorem states the call and its required outcome.
+Inspect the `Functional.invoke_` definitions for the actual sequence
+and the `method_behavior_` roots for the checked substitution.
+
+A function with both forms of evidence also has a `retry` entry
+in `method_projections`. In `catalog.hl` the child lies between
+two parent fields in declaration order. The retry pair puts both
+parent fields first. `retry_view_F` checks that neither conversion
+loses a field. `functional_retry_F` compares the executing call's
+whole state and reply with the retry operation and transfers its
+repetition law. A list count can therefore have different slot
+numbers in the two views.
+
+The `invocations_F` theorem describes all finite histories of actual
+calls to `Functional.invoke_F` with the same request. In `lease.hl`
+the first operation can return the prior quantity and the retry
+can reject the lease. Every later retry returns that same rejection.
+The handler's own theorem records its fallback reply instead.
+The two histories agree on the final receiver.
+
+A caller can restrict a non-idempotent operation to a stable input.
+For example, in `holder.hl`, `take(q)` adds `q` unless it is zero.
+Two calls to `read(1)` can change the state twice. A caller supplying
+`q - q` instead will always take the read-only rejection branch.
+Inspect `direct_repetition` for the caller's own proof or concrete
+refutation. A direct proof also gives the lost acknowledgement and
+retry witness for that caller. Composition through the unrestricted
+operation remains open in both cases.
+
+In `reservations.hl` the compiler discovers the same retry law through
+an ordinary handler, seam and fallible method without a repository
+marker. An unsuccessful call must keep the list count and its original
+sample. Changing a stored value can break the element postcondition
+while leaving the count, the handler response and repetition intact.
+
+For an external implementation, `functional_history_F` transfers
+a verified attempt to the same declaration order. Apply it to
+`reports_F b h run events stopped info` for the store contract above,
+or supply an independent simulation for the same observations.
+The complete sequence retains each notice and ordered event list.
+A lost acknowledgement stays lost, even when the method can
+supply a fallback on a typed rejection.
 
 ## Inferring supporting invariants
 
@@ -508,6 +697,30 @@ Adding a child method that resets the peak to zero can break the
 ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
+
+The same induction applies to a handler using a repository. In
+`lease.hl` the compiler infers `store.present <= capacity` over all
+eight individual writes, including removal outside the handler.
+Writing an excessive value before repairing it in the same method
+can invalidate this invariant while preserving all five observations
+at return. In `catalog.hl` the inferred `source.samples.count() <= limit`
+uses the list length bound and the parent constructor. In both examples
+`saturation.strengthened` identifies the claim that needed inference.
+
+In `tests/lean/verification/lists.hl` the shelf saves its old length
+before a push. To prove `old_size <= 4`, the compiler also discovers
+the capacity bound on `items.count()`. The two-state laws include
+a separate proof that every count stays in range. One checks that a
+change preserves the first element when it stays live. Replacing it
+with a constant breaks that claim while the capacity, fallback and
+growth proofs survive. Only the live prefix is observable. A read after
+truncation uses its fallback even when the old bytes remain in storage.
+
+The group `appends` selects `Shelf::append`. Its two postconditions
+observe one call from entry to return. If the shelf was empty the
+first item must now equal the argument. The saved size must equal
+the entry count, even if the shelf was full. Pushing `x + 1` instead
+of `x` breaks only the first of these two obligations.
 
 In `tests/lean/verification/delivery.hl`, the programmer writes just one
 state invariant. This smaller program uses the same three updates.
@@ -553,6 +766,21 @@ termination. `tests/lean/verification/recurrence.hl` exercises the same
 inductive sum with a nonzero starting value and a tail call. These work
 with ordinary Hale functions and compiler-generated proofs.
 
+## Checking one method
+
+In `tests/lean/verification/methods.hl`, `group handlers = { Ledger::apply };`
+selects just the write method. A separate logging method can use stdio
+without invalidating the effect bound on the writer. The reference
+function takes both fields at entry followed by the request. It returns
+the previous balance.
+
+The postconditions observe the balance after the call and check that
+the other field stayed unchanged. Changing addition to subtraction
+breaks the update law while leaving the return comparison true.
+Changing just the return to the new balance breaks both reply claims
+and preserves the state laws. The selected observations determine
+which proofs apply.
+
 ## Checking control flow and field loads
 
 Try `tests/lean/verification/progress.hl` with the artifact commands
@@ -587,6 +815,11 @@ returned by the preceding call. The command checks all four values,
 so changing the category alone invalidates the proof even though both
 versions print `22`.
 
+On Wasm32, follow `runtime.execution` to `arenaSlot_runs`. For any
+caller arena pointer, the linked setter writes its four bytes in
+little-endian order and leaves every other byte alone. This check
+does not establish that the pointer names a live arena.
+
 The `exchange` theorem states when you can swap two calls. Each call
 must leave the other's input fields and header alone. The theorem
 compares serial orders. It assumes exclusive access during a commit.
@@ -610,6 +843,12 @@ byte, and the runtime routines the method calls leave them alone. Edit `self.act
 and the `frame` claim fails before any linked file is read. Wasm32 has
 no reader for these methods yet.
 
+The statement begins with the width of a pointer, `.eight` on both of
+those targets, and the entry repeats it as `pointer_bytes`. The proof
+behind it also holds at `.four`, for a target with 32-bit addresses,
+where a record's address is four bytes of the receiver and a state
+word is still eight.
+
 `tests/lean/verification/tally.hl` has methods that compute: `add`
 counts up and adds its argument to a total, `raise` keeps the larger of
 two values, `undo` subtracts, `cap` stores only past a limit. The
@@ -625,8 +864,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 and macOS ARM64 you can check the same claim against
-the linked file.
+On Linux x86-64, macOS ARM64 and Wasm32 you can check the same claim
+against the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -636,8 +875,22 @@ registers hold at entry and whatever each load and call returns. The
 manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. Wasm32
-keeps the model theorem for this claim.
+receiver and the runtime contracts the specification lists.
+
+For Wasm, use `--target wasm32` on both commands and pass
+`--lean-artifact app.wasm` to the verifier. A branch on a marker byte
+treats any nonzero value as true, so `c_0_runs` requires Boolean bytes
+to be zero or one. `c_0_serves` relates the publications of a returning
+wrapper to the model worker under the live receiver and ledger
+premises. A failed dispatch that ends in panic is a separate path.
+Nothing here guarantees that a remote observer received a reply.
+
+In `retry.hl` the Wasm package also checks the method that submits
+the request. Look for `keyed-sender` in the manifest. It proves one
+request per successful call and checks that a failure goes to panic.
+The local dispatch contract must insert the request. A subsequent
+queue drain can change the queue again. The sender theorem does not
+prove how many times the application calls it.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the

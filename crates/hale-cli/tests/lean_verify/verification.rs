@@ -1,15 +1,31 @@
+#[path = "verification/bounded.rs"]
+mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/bits.rs"]
+mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/projection.rs"]
+mod projection;
 #[path = "verification/record.rs"]
 mod record;
+#[path = "verification/wasm_record.rs"]
+mod wasm_record;
+#[path = "verification/scratch.rs"]
+mod scratch_entries;
 #[path = "verification/session.rs"]
 mod session;
+#[path = "verification/wasm_session.rs"]
+mod wasm_session;
+#[path = "verification/wasm_service.rs"]
+mod wasm_service;
 #[path = "verification/setter.rs"]
 mod setter;
+#[path = "verification/subjects.rs"]
+mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
 #[path = "verification/wasm_calls.rs"]
@@ -19,6 +35,14 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+/// Whether this host's native target reads an entry that works in a
+/// scratch subregion. The others leave a claim over one to its model
+/// theorem.
+const READS_SCRATCH: bool = cfg!(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+));
 
 fn fixture(which: &str, tag: &str) -> PathBuf {
     let dir = scratch(tag);
@@ -457,7 +481,10 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         .find(|s| s.starts_with("theorem c_0 :"))
         .unwrap();
     assert!(law.contains("@HaleIR.Refines 1 model") && law.contains("HaleIR.checked"));
-    assert_eq!(law.matches("And.intro").count(), 2);
+    let (_,member_proofs)=law.split_once("HaleIR.checked").unwrap();
+    assert_eq!(member_proofs.matches("And.intro").count(), 2);
+    assert!(law.contains("HaleIR.SameWord"));
+    assert!(law.contains("HaleIR.Projects"));
     if let Some(lake) = lake() {
         let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
         assert_eq!(code, 0, "{out} {err}");
@@ -467,7 +494,7 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         let (head, tail) = law.split_once("]) := ").unwrap();
         let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
         let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
-        let subset = format!("{one}⟩]) := {proof_head}trivial))");
+        let subset = format!("{one}⟩]) := {proof_head}trivial)))");
         for bad in [law.replace(".lit (3 :", ".lit (4 :"), subset] {
             assert_ne!(bad, law);
             fs::write(
@@ -759,6 +786,36 @@ fn main() { Console { }; }
     assert!(err.contains("Gauge initialization"), "{err}");
     assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     assert_eq!(m["theorems"][0]["name"], "growing");
+
+    // A child's field is named like a record's, and it is not laid out
+    // like one: the child's own header comes first. The linked check has
+    // no layout for it, with the parent's own word beside it or without,
+    // and refuses before it assigns an offset.
+    let child_only = source
+        .replace("observed: Int = 0; probe:", "probe:")
+        .replace("        self.observed = self.probe.peak;\n", "")
+        .replace("        ordered: require invariant(all gauges, observed <= probe.peak);\n", "")
+        .replace("        warm: require invariant(all gauges, observed >= 0);\n", "")
+        .replace("        std::test::assert(self.gauge.observed == 8, \"monotone\");\n", "");
+    assert!(!child_only.contains("observed"));
+    for (src, theorems) in [(source.to_owned(), 3), (child_only, 1)] {
+        fs::write(dir.join("main.hl"), &src).unwrap();
+        let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive", "--lean-artifact", "app"],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            err.contains("child receiver offsets require a linked storage proof"),
+            "{err}"
+        );
+        // The model's theorems are not what was refused.
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg", "--lean-derive"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        assert_eq!(manifest(&dir)["theorems"].as_array().unwrap().len(), theorems);
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -975,7 +1032,8 @@ fn retry_exercises_the_repository_seam_and_preserves_independent_evidence() {
     );
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
-    assert_eq!(m["theorems"].as_array().unwrap().len(), 2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 6);
+    assert_eq!(m["term_proofs"], serde_json::json!([2, 3, 4, 5]));
     assert_eq!(m["derivation"]["runs"].as_array().unwrap().len(), 2);
     if lake().is_some() {
         let (code, out, err) = run(
@@ -1792,9 +1850,10 @@ fn scoreboard(wasm: bool) {
     assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
     let a = &m["artifact"];
-    // A native target leaves `triple`, which uses a scratch subregion, to
-    // its model theorem. The other claims and the command are still bound.
-    let open: Vec<u64> = if wasm { vec![] } else { vec![2] };
+    // `triple` uses a scratch subregion. A native target with no reader
+    // for one leaves its claim to the model theorem. The other claims and
+    // the command are still bound.
+    let open: Vec<u64> = if wasm || READS_SCRATCH { vec![] } else { vec![2] };
     assert_eq!(a["bindings"].as_array().unwrap().len(), 4 - open.len());
     assert_eq!(a["coverage"]["whole_program"], false);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!(open));
@@ -1814,7 +1873,7 @@ fn scoreboard(wasm: bool) {
         entries
             .iter()
             .any(|e| e["symbol"] == "triple" && e["regions"]["theorem"].is_string()),
-        wasm
+        wasm || READS_SCRATCH
     );
     let methods: Vec<_> = entries
         .iter()
@@ -1824,9 +1883,9 @@ fn scoreboard(wasm: bool) {
     for method in &methods {
         assert_eq!(method["runtime"]["symbol"], "lotus_set_caller_arena");
         assert_eq!(method["runtime"]["evidence"], "instruction-semantics");
-        // Only System V has a theorem over every state of the setter.
+        // Both System V and Wasm prove the setter on every state.
         let sysv = !wasm && cfg!(all(target_os = "linux", target_arch = "x86_64"));
-        assert_eq!(method["runtime"]["execution"].is_string(), sysv);
+        assert_eq!(method["runtime"]["execution"].is_string(), wasm || sysv);
         assert!(method["dispatch"].is_string());
     }
     if check.is_empty() {
@@ -2016,9 +2075,9 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .iter()
         .map(|b| b["ordinal"].as_u64().unwrap() as usize)
         .collect::<std::collections::BTreeSet<_>>();
-    // Native delivery leaves the two claims over `accumulate`, which
-    // uses a scratch subregion, to their model theorems.
-    let open: Vec<usize> = if !wasm && source == "delivery.hl" {
+    // `accumulate` in delivery uses a scratch subregion. A native target
+    // with no reader for one leaves its two claims to their model theorems.
+    let open: Vec<usize> = if !wasm && !READS_SCRATCH && source == "delivery.hl" {
         vec![2, 7]
     } else {
         vec![]
@@ -2259,7 +2318,8 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         serde_json::json!([3, 2, 2, 1, 1, 0])
     );
     assert_eq!(m["saturation"]["strengthened"][0]["ordinal"], 0);
-    // On Wasm the subregion function has a linked entry of its own.
+    // Where it is read, the subregion function has a linked entry of
+    // its own.
     let fold = a["entries"]
         .as_array()
         .unwrap()
@@ -2267,7 +2327,7 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         .find(|e| e["symbol"] == "accumulate");
     assert_eq!(
         fold.is_some_and(|e| e["regions"]["theorem"].is_string()),
-        wasm
+        wasm || READS_SCRATCH
     );
     if check.is_empty() || !wasm {
         return;

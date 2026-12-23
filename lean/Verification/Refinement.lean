@@ -20,6 +20,11 @@ inductive Expr (n : Nat) : Ty → Type where
   | add (x y : Expr n .word) : Expr n .word
   | sub (x y : Expr n .word) : Expr n .word
   | mul (x y : Expr n .word) : Expr n .word
+  | band (x y : Expr n .word) : Expr n .word
+  | bor (x y : Expr n .word) : Expr n .word
+  | bxor (x y : Expr n .word) : Expr n .word
+  | shl (x : Expr n .word) (amount : Fin 64) : Expr n .word
+  | shr (x : Expr n .word) (amount : Fin 64) : Expr n .word
   | choose (p : Expr n .flag) (yes no : Expr n .word) : Expr n .word
   | repeatAdd (count rate initial : Expr n .word) : Expr n .word
   | flag (b : Bool) : Expr n .flag
@@ -39,6 +44,11 @@ def eval {n : Nat} (ρ : Inputs n) : {t : Ty} → Expr n t → t.denote
   | _, .add x y => (eval ρ x : BitVec 64) + eval ρ y
   | _, .sub x y => (eval ρ x : BitVec 64) - eval ρ y
   | _, .mul x y => (eval ρ x : BitVec 64) * eval ρ y
+  | _, .band x y => (eval ρ x : BitVec 64) &&& eval ρ y
+  | _, .bor x y => (eval ρ x : BitVec 64) ||| eval ρ y
+  | _, .bxor x y => (eval ρ x : BitVec 64) ^^^ eval ρ y
+  | _, .shl x k => (eval ρ x : BitVec 64) <<< k.val
+  | _, .shr x k => (eval ρ x : BitVec 64) >>> k.val
   | _, .choose p x y => if (eval ρ p : Bool) then eval ρ x else eval ρ y
   | _, .repeatAdd k x s => HaleControl.repeatAdd (eval ρ k) (eval ρ x) (eval ρ s)
   | _, .flag b => b
@@ -89,6 +99,11 @@ def subst {n k : Nat} (args : Fin n → Expr k .word) : {t : Ty} → Expr n t �
   | _, .add x y => .add (subst args x) (subst args y)
   | _, .sub x y => .sub (subst args x) (subst args y)
   | _, .mul x y => .mul (subst args x) (subst args y)
+  | _, .band x y => .band (subst args x) (subst args y)
+  | _, .bor x y => .bor (subst args x) (subst args y)
+  | _, .bxor x y => .bxor (subst args x) (subst args y)
+  | _, .shl x k => .shl (subst args x) k
+  | _, .shr x k => .shr (subst args x) k
   | _, .choose p x y => .choose (subst args p) (subst args x) (subst args y)
   | _, .repeatAdd c x s => .repeatAdd (subst args c) (subst args x) (subst args s)
   | _, .flag b => .flag b
@@ -133,6 +148,17 @@ theorem RefinesBy.restrict {I A B : Type} {p q : I → Prop}
     {r : I → A → B → Prop} {a : I → A} {b : I → B}
     (h : RefinesBy p r a b) (weaken : ∀ i, q i → p i) : RefinesBy q r a b :=
   fun i hi => h i (weaken i hi)
+
+/-- A total method must produce the entire observed outcome on each call.
+The input contains the entry state and explicit arguments. A missing
+answer cannot witness agreement, even for a unit result. -/
+def ReturnsStep {S A O : Type} (run : S → A → Option O) (step : S → A → O) : Prop :=
+  RefinesBy (fun _ : S × A => True) (fun _ actual expected => actual = some expected)
+    (fun i => run i.1 i.2) (fun i => step i.1 i.2)
+
+theorem ReturnsStep.at_call {S A O : Type} {run : S → A → Option O} {step : S → A → O}
+    (h : ReturnsStep run step) (s : S) (a : A) :
+    run s a = some (step s a) := h (s, a) True.intro
 
 /-- This particular observation is the returned word, for all inputs. -/
 def SameWord {I : Type} (a b : I → BitVec 64) : Prop :=
