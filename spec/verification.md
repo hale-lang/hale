@@ -3192,6 +3192,15 @@ mapping of binding and site identifiers, and the association of the
 selected state with a concrete receiver remain trusted until bound by
 a target proof. No lifecycle row increases claim or linked coverage.
 
+`ingest-lean --package` checks each reported interval against the
+imported `Lifecycle.Checked` proposition for its exact method, trace,
+segment and request. It reads the owner, hook, positions, sites, slots,
+receiver, reply uses and optional private increment from those same
+definitions. A different request, changed receipt binding or relabeled
+journal write fails the audit even if the proof dependencies match.
+These checks relate the report to the package. Independent source
+comparison still requires a fresh projection with `--check-lean`.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
