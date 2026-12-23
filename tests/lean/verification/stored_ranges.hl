@@ -53,11 +53,27 @@ claims { complement: require refines(all finalChecks, complementSpec); }
 fn alignedPlan(xs: Octets) -> Plan {
     return parseStored(xs, 0);
 }
+
+// In the bit reader a zero count starts the length phase. Read
+// the first length byte at once in that case. For nonzero counts
+// the reference reads whole bytes up to the boundary or early end.
+fn payloadBits(xs: Octets, count: Int) -> Plan {
+    return storedBlock(bits(xs), 0, 0, 0, 1, count);
+}
+fn counted(xs: Octets, count: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(x, t) -> if count == 0 { storedBlock(bits(t), 0, 8, x & 255, 256, 0) }
+        else { Plan { node: Action::Literal(x & 255, if count == 1 {
+            Plan { node: Action::Boundary(bits(t)) }
+        } else { counted(t, count - 1) }) } },
+    };
+}
 fn separate(xs: Octets, a: Int, b: Int, c: Int, d: Int) -> Plan {
     return if (((~a) & 255) | (((~b) & 255) << 8)) != ((c & 255) | ((d & 255) << 8)) {
         Plan { node: Action::Length }
     } else { if ((a & 255) | ((b & 255) << 8)) == 0 { Plan { node: Action::Boundary(bits(xs)) } }
-        else { storedBlock(bits(xs), 0, 0, 0, 1, ((a & 255) | ((b & 255) << 8))) } };
+        else { counted(xs, (a & 255) | ((b & 255) << 8)) } };
 }
 fn fourth(xs: Octets, a: Int, b: Int, c: Int) -> Plan {
     return match xs.node {
@@ -123,6 +139,9 @@ claims {
 // without assuming either the skip count or an intact length pair.
 fn asOctets(xs: Octets, tag: Int) -> Plan { return checked(xs); }
 claims { dispatched: require refines(all readers, asOctets); }
+
+group payloadReaders = { payloadBits };
+claims { bytes: require refines(all payloadReaders, counted); }
 
 fn main() {
     let empty = Octets { };

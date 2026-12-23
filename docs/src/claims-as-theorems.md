@@ -935,8 +935,18 @@ zero through three available bytes it checks `Short`. For any four
 bytes and tail, Hale proves that the bit-by-bit reader accumulates
 the same fields as the byte reader. Changing the weights of the first
 31 bits can break this proof while preserving the final transition.
-Both claims share the payload reader. Neither checks how the caller
-selects the starting byte boundary.
+For nonempty blocks the reference then reads one byte per step.
+The `bytes` proof shows that eight bit steps emit the low byte of
+the same word and reach the same next state. It includes an early
+end and the exact suffix when the count reaches one. A zero count
+on entry starts the length phase. In that case the byte reader
+consumes the first length byte and shares the following continuation.
+The four-byte specification handles an empty block separately.
+
+Try changing the decrement in `counted` from one to two. `bytes`,
+`complete` and `dispatched` lose their proofs. The original decoder's
+byte bound still holds. Change the decoder's own weight update from
+doubling to tripling and it loses that bound too.
 
 The `dispatched` claim goes back one more byte. Give the dispatcher
 any nonfinal stored header at an octet boundary. Its three low bits
@@ -955,6 +965,12 @@ arrives. Even though the claim about the received data appears first,
 Hale discovers that the samples contribute an even count, then uses
 that fact inside the receiver's parity calculation. Plain verification
 proves the count. Pass `--lean-derive` to check both claims.
+
+In `tests/lean/verification/playback.hl`, each reading occupies ten
+ticks. Mode 23 mutes them without shortening playback. The filter
+checks the same mode at every tick. The compiler splits on the mode
+once per reading and checks both cases. It reuses the resulting
+equation when a separate function reads the mode from the stream.
 
 For a smaller example, run
 `hale verify tests/lean/verification/category_rows.hl --lean rows --lean-derive --check-lean rows`.

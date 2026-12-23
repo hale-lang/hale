@@ -147,6 +147,9 @@ pub struct Rewrite {
 pub enum Derivation {
     Modular(Modular),
     Direct(Lemma),
+    /// A fresh, exhaustive split inside each constructor case. The
+    /// induction hypothesis remains universal over the word parameter.
+    Split { lemma: Lemma, slot: usize, value: i64 },
     /// A separately proved equation used while reducing the constructor
     /// cases of a second induction. Neither induction assumes the claim.
     Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
@@ -157,6 +160,14 @@ pub enum Derivation {
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
+    /// A universal auxiliary equation applied before comparing the
+    /// result of each sequence prefix.
+    FoldPrefixes {
+        family: usize,
+        helper: Box<Lemma>,
+        split: Option<(usize, i64)>,
+        cases: Vec<Prefix>,
+    },
     Staged(Staged),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
@@ -171,11 +182,13 @@ impl Derivation {
     /// Only opt-in inductions and their consumers use these rules.
     pub fn uses_offsets(&self) -> bool {
         let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty()))
+        };
         match self {
-            Self::Prefixes(cs) => cs
-                .iter()
-                .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty())),
-            Self::Direct(l) => uses(l),
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
+            Self::Direct(l) | Self::Split { lemma: l, .. } => uses(l),
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| s.proof.uses_offsets())
@@ -186,16 +199,22 @@ impl Derivation {
 
     pub fn uses_bits(&self) -> bool {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
+        let prefixes = |cs: &[Prefix]| {
+            cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty())
+        };
         match self {
             Self::Modular(_) => false,
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
+            Self::Direct(l) | Self::Split { lemma: l, .. } | Self::Precompose { outer: l, .. } => {
+                uses(l)
+            }
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| s.proof.uses_bits())
             }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
-            Self::Prefixes(cs) => cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty()),
+            Self::FoldPrefixes { helper, cases, .. } => uses(helper) || prefixes(cases),
+            Self::Prefixes(cs) => prefixes(cs),
             Self::Staged(p) => p.lemmas.iter().any(uses),
         }
     }

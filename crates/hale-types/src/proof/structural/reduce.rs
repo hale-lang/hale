@@ -8,6 +8,7 @@ mod guarded;
 mod masked;
 mod offset;
 mod pack;
+mod split;
 
 type Checked<T> = Result<T, &'static str>;
 
@@ -33,6 +34,11 @@ fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
 enum Reduction {
     Induction,
     Conversion,
+    Case {
+        slot: usize,
+        value: i64,
+        equal: bool,
+    },
 }
 
 fn bind(term: &Value, args: &[Value], fuel: &mut usize) -> Checked<Value> {
@@ -43,7 +49,13 @@ impl Reduction {
     fn decision(self, op: Compare, a: &Value, b: &Value) -> Option<bool> {
         match (a, b) {
             (Lit(x), Lit(y)) => Some(op.holds(*x, *y)),
-            _ if self == Self::Induction && a == b => Some(op.holds(0, 0)),
+            _ if self != Self::Conversion && a == b => Some(op.holds(0, 0)),
+            (Slot(i), Lit(n)) | (Lit(n), Slot(i)) if op == Compare::Eq => {
+                let Self::Case { slot, value, equal } = self else {
+                    return None;
+                };
+                (*i == slot && *n == value).then_some(equal)
+            }
             _ => None,
         }
     }
@@ -201,7 +213,7 @@ fn reduce_with(
                 return sub(if taken { *yes } else { *no });
             }
             let (yes, no) = (sub(*yes)?, sub(*no)?);
-            if mode == Reduction::Induction && yes == no {
+            if mode != Reduction::Conversion && yes == no {
                 return Ok(yes);
             }
             return Ok(Branch(op, Box::new([x, y]), yes.into(), no.into()));
@@ -235,7 +247,7 @@ fn reduce_with(
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
             // producer. Distribute only the first (matched) argument.
-            if mode == Reduction::Induction && matches!(args.first(), Some(Branch(..))) {
+            if mode != Reduction::Conversion && matches!(args.first(), Some(Branch(..))) {
                 let mut tail = args.into_iter();
                 let Some(Branch(op, test, yes, no)) = tail.next() else {
                     unreachable!()
@@ -420,6 +432,24 @@ fn bit_law(x: &Value, y: &Value, inverted: bool, laws: &mut Vec<BitLaw>) -> bool
     laws.len() <= 32
 }
 
+// Expand wrappers once before looking for a reusable induction equation.
+fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> {
+    let types = &ir.functions[f].inputs;
+    let call = |k| Apply(k, (0..types.len()).map(Slot).collect());
+    Ok(Lemma {
+        params: types
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, &t)| (t, Slot(i)))
+            .collect(),
+        left: reduce(ir, call(f), None, 96, fuel)?,
+        right: reduce(ir, call(g), None, 96, fuel)?,
+        guarded: vec![],
+        bits: vec![],
+    })
+}
+
 fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
     induct_using(ir, family, lemma, fuel, false, |_, _, _| Ok(None))
 }
@@ -430,6 +460,26 @@ fn induct_using(
     lemma: &mut Lemma,
     fuel: &mut usize,
     extended: bool,
+    rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
+) -> Checked<bool> {
+    induct_case(
+        ir,
+        family,
+        lemma,
+        fuel,
+        extended,
+        Reduction::Induction,
+        rewrite,
+    )
+}
+
+fn induct_case(
+    ir: &Program,
+    family: usize,
+    lemma: &mut Lemma,
+    fuel: &mut usize,
+    extended: bool,
+    mode: Reduction,
     mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
 ) -> Checked<bool> {
     let mut laws = Vec::new();
@@ -446,11 +496,20 @@ fn induct_using(
             .map(|(i, _)| n + i)
             .collect();
         let h = Hypothesis::induction(lemma, children);
-        let mut eval = |x| reduce(ir, bind(x, &slots, fuel)?, Some(&h), 96, fuel);
+        let mut eval = |x| {
+            reduce_with(
+                mode,
+                ir,
+                bind_with(mode, x, &slots, fuel)?,
+                Some(&h),
+                96,
+                fuel,
+            )
+        };
         let (mut left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
         if left != right {
             if let Some(value) = rewrite(&left, n + fields.len(), fuel)? {
-                left = reduce(ir, value, Some(&h), 96, fuel)?;
+                left = reduce_with(mode, ir, value, Some(&h), 96, fuel)?;
             }
         }
         let checkpoint = laws.len();
@@ -529,11 +588,11 @@ fn tuples(
 }
 
 mod chain;
-pub mod modular;
 mod measure;
+pub mod modular;
 mod prefix;
-mod staged;
 pub(super) mod rewrite;
+mod staged;
 
 pub(super) fn discover(
     ir: &Program,

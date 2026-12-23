@@ -230,7 +230,10 @@ impl Selection<'_> {
         let Some(rule) = &fact.rule else {
             let proof = self.seed(row, order)?;
             // A rewrite seed also expands to a tree of auxiliary proofs.
-            if matches!(proof, Derivation::Fold { .. }) {
+            if matches!(
+                proof,
+                Derivation::Fold { .. } | Derivation::FoldPrefixes { .. }
+            ) {
                 *used += 1;
                 if *used > MAX_USES {
                     return None;
@@ -239,7 +242,12 @@ impl Selection<'_> {
             if let Derivation::Rewrite { steps, .. } = &proof {
                 let auxiliaries = steps
                     .iter()
-                    .filter(|step| matches!(step.proof, Derivation::Fold { .. }))
+                    .filter(|step| {
+                        matches!(
+                            step.proof,
+                            Derivation::Fold { .. } | Derivation::FoldPrefixes { .. }
+                        )
+                    })
                     .count();
                 *used += (steps.len() + auxiliaries).min(MAX_USES + 1 - *used);
                 if *used > MAX_USES {
@@ -338,13 +346,20 @@ impl<'a> Plan<'a> {
             // Either endpoint can be the conditional definition. Preserve
             // the direction of the user's claim in discovery and replay.
             if [target, spec].into_iter().any(|i| {
-                matches!(ir.functions[i].equations, Ok(Equations::Return(Value::Branch(..))))
+                matches!(
+                    ir.functions[i].equations,
+                    Ok(Equations::Return(Value::Branch(..)))
+                )
             }) {
                 if self.last_selected.is_some_and(|last| (target, spec) > last) {
                     return Err(limit("closure_pairs", MAX_PAIRS, MAX_PAIRS + 1));
                 }
                 return Ok(reduce::rewrite::conditional(
-                    ir, target, spec, order, &self.selection.candidates,
+                    ir,
+                    target,
+                    spec,
+                    order,
+                    &self.selection.candidates,
                 ));
             }
             return Ok(None);

@@ -161,14 +161,9 @@ pub(super) fn guarded(
     fuel: &mut usize,
     extended: bool,
 ) -> Option<Guarded> {
-    if !matches!((&left, &right), (Branch(..), _) | (_, Branch(..))) {
-        // The offset pass also compares guards nested in constructor
-        // fields. Only try factoring masks at a conditional root.
-        return if extended {
-            compare_results(&left, &right, params, fields, fuel, true)
-        } else {
-            None
-        };
+    let conditional = matches!((&left, &right), (Branch(..), _) | (_, Branch(..)));
+    if !conditional && !extended {
+        return None;
     }
     if let Some(evidence) = compare_results(&left, &right, params, fields, fuel, extended) {
         return Some(evidence);
@@ -187,6 +182,11 @@ pub(super) fn guarded(
                 }
             }
         }
+    }
+    // Packed sums may occur directly in a constructor payload.
+    // Only try factoring arbitrary masks at a conditional root.
+    if !conditional {
+        return None;
     }
     // Reuse a small mask already present in the program. Charge each
     // insertion to the induction budget and require a word equality

@@ -2511,10 +2511,33 @@ length bits have been read. It compares `parseStored(xs, 0)` with a
 reader of two little-endian 16-bit fields. Sequence induction checks
 each earlier end, then four arbitrary words and an arbitrary suffix.
 The reference independently masks every octet. Equality covers
-truncation, complement failure, the empty boundary, and every plan
-produced by the shared payload reader at the decoded length. Alignment
-selection and the correctness of the common payload continuation
-require separate evidence.
+truncation, complement failure, the empty boundary, every literal,
+premature end and the exact remaining tape. A nonempty length passes
+the low 16 bits to a separate byte reader.
+
+The `bytes` equation compares a bitwise machine at an octet boundary
+with `counted` on arbitrary octets and an arbitrary count word. At
+zero the machine is in the length phase. The reference consumes one
+length byte at once, then shares the remaining length continuation.
+At a positive decoded length, the reference consumes whole bytes and
+stops at one, preserving the unread suffix. This path cannot enter
+the zero arm recursively. `complete` compares the original machine
+with a four-byte length specification that calls `counted` only on
+nonzero lengths. The proof uses `bytes` at the actual suffix and
+length. It does not assume the program satisfies the helper claim.
+
+For a repeated comparison with a literal, opt-in discovery can split
+an induction case before unfolding the recursive calls. It tries up
+to eight equalities between a public word parameter and a literal
+exposed by the equations. Constant word operations, including negated
+literals, use the usual wrapping reduction. Either operand order can
+match. A result applies only to that exact test in that case. Both decisions must close. The induction hypothesis
+quantifies over the parameter again, including changed arguments on
+the tail. Replay performs the split after generalization. Reusing a
+helper for a grouped prefix requires a separate induction, the full
+argument substitution and the existing prefix checks, including all
+short endings. No evidence may depend on the prefix goal itself.
+The same rule supports packed sums in constructor fields.
 
 In the same example, the domain of the `padding` and `dispatched`
 claims is an aligned, nonfinal stored block. The low three bits of

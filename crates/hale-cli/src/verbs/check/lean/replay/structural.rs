@@ -274,6 +274,17 @@ fn prefixes(
     .unwrap();
 }
 
+// Split after generalizing the parameters, so no decision about this
+// invocation can restrict an induction hypothesis on the tail.
+fn split_test(slot: usize, value: i64) -> String {
+    // A guard can put the literal first. In the unequal case, give
+    // simp the reversed disequality as well as the original one.
+    format!(
+        " <;> (by_cases h : x{slot} = {}) <;> (try have hs := Ne.symm h)",
+        literal(value)
+    )
+}
+
 fn induction(
     out: &mut String,
     i: &str,
@@ -439,6 +450,14 @@ end {ns}"
                 format!("exact {proof}")
             }
 
+            Derivation::FoldPrefixes { family: sub, helper, split, cases } => {
+                let name = format!("aux_{i}");
+                let test = split.map(|(slot, value)| split_test(slot, value));
+                induction(out, &name, *sub, helper, test.as_deref().unwrap_or(""), defs, guards);
+                let rules = format!("{defs}, induction_{name}");
+                prefixes(out, i, reference, family, cases, &rules, guards);
+                format!("exact induction_{i} x0")
+            }
             Derivation::Prefixes(cases) => {
                 prefixes(out, i, reference, family, cases, &defs, guards);
                 format!("exact induction_{i} x0")
@@ -451,6 +470,11 @@ end {ns}"
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
             Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
+            Derivation::Split { lemma, slot, value } => {
+                let test = split_test(*slot, *value);
+                let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
             Derivation::Direct(lemma) => {
                 let args = prove(out, &i.to_string(), family, lemma);
                 let check = format!("simpa only [{defs}{extra}] using induction_{i} x0{args}");

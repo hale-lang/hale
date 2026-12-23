@@ -9,23 +9,6 @@ fn inputs(ir: &Program, f: usize) -> Option<usize> {
     Some(*i)
 }
 
-fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> {
-    let types = &ir.functions[f].inputs;
-    let call = |k| Apply(k, (0..types.len()).map(Slot).collect());
-    Ok(Lemma {
-        params: types
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, &t)| (t, Slot(i)))
-            .collect(),
-        left: reduce(ir, call(f), None, 96, fuel)?,
-        right: reduce(ir, call(g), None, 96, fuel)?,
-        guarded: vec![],
-        bits: vec![],
-    })
-}
-
 // Rewrite only the result of a selected branch. Never use a test as
 // an extra hypothesis, and never substitute through the test itself.
 fn in_arms(
@@ -49,6 +32,30 @@ pub(super) fn search(
     spec: usize,
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    attempt(ir, target, spec, order, hints, false)
+}
+
+pub(super) fn prefixes(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    if ir.functions[target].inputs.len() != 1 {
+        return None;
+    }
+    attempt(ir, target, spec, order, hints, true)
+}
+
+fn attempt(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+    grouped: bool,
 ) -> Option<Derivation> {
     let family = inputs(ir, target)?;
     let mut fuel = 131072;
@@ -115,8 +122,8 @@ pub(super) fn search(
             applied = true;
             bind(&context, &slots, fuel).map(Some)
         };
-        let rewrite = |term: &Value, hole, fuel: &mut usize| {
-            if branches {
+        let mut rewrite = |term: &Value, hole, fuel: &mut usize| {
+            if branches || grouped {
                 spend(fuel, size(term))?;
                 let mut result = term.clone();
                 in_arms(&mut result, hole, fuel, &mut use_equation)?;
@@ -125,7 +132,18 @@ pub(super) fn search(
                 use_equation(term, hole, fuel)
             }
         };
-        if !induct_using(ir, family, &mut outer, &mut fuel, branches, rewrite).ok()? || !applied {
+        let cases = if grouped {
+            let Some(cases) = prefix::using(ir, target, spec, &mut rewrite, &mut fuel) else {
+                continue;
+            };
+            Some(cases)
+        } else {
+            if !induct_using(ir, family, &mut outer, &mut fuel, branches, rewrite).ok()? {
+                continue;
+            }
+            None
+        };
+        if !applied {
             continue;
         }
         let mut deps = order.clone();
@@ -136,6 +154,26 @@ pub(super) fn search(
             continue;
         }
         let mut helper = helper;
+        if let Some(cases) = cases {
+            let test = if let Some(test) = split::prove(ir, sub_family, &mut helper, &mut fuel) {
+                Some(test)
+            } else if induct_using(ir, sub_family, &mut helper, &mut fuel, true, |_, _, _| {
+                Ok(None)
+            })
+            .ok()?
+            {
+                None
+            } else {
+                continue;
+            };
+            *order = deps;
+            return Some(Derivation::FoldPrefixes {
+                family: sub_family,
+                helper: Box::new(helper),
+                split: test,
+                cases,
+            });
+        }
         if induct_using(
             ir,
             sub_family,

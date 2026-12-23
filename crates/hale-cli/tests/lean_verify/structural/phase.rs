@@ -75,6 +75,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     assert_eq!(plain["not_emitted"][1]["ordinal"], 3);
     assert_eq!(plain["not_emitted"][2]["ordinal"], 6);
     assert_eq!(plain["not_emitted"][3]["ordinal"], 7);
+    assert_eq!(plain["not_emitted"][4]["ordinal"], 8);
     let proof = check(&dir, &source);
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
@@ -94,6 +95,8 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
             .unwrap()
             .0;
         assert_eq!(section.matches("theorem prefix_").count(), 5);
+        assert!(section.contains("theorem induction_aux_"));
+        assert!(section.contains("by_cases h : x1 = (0#64)"));
     }
     let chain = proof
         .lines()
@@ -102,6 +105,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     assert_eq!(chain.matches("congrArg").count(), 2);
     assert!(proof.contains("theorem c_6_projection"));
     assert!(proof.contains("theorem c_7_projection"));
+    assert!(proof.contains("theorem c_8_projection"));
     let composed = m["structural_projections"]
         .as_array()
         .unwrap()
@@ -126,7 +130,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[2, 3, 7], &[0, 1, 4, 5, 6]);
+        super::missing_comparisons(&dir, &altered, &[2, 3, 7], &[0, 1, 4, 5, 6, 8]);
     }
     for (old, new) in [
         ("field >> 16) & 65535", "field >> 16) & 32767"),
@@ -138,12 +142,15 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[2], &[0, 1, 3, 4, 5, 6, 7]);
+        super::missing_comparisons(&dir, &altered, &[2], &[0, 1, 3, 4, 5, 6, 7, 8]);
     }
     // Changes before the last bit cannot be caught by the final
     // transition alone. The complete aligned reader sees those too.
     for (old, new) in [
-        ("w * 2, 0) }", "w * 3, 0) }"),
+        (
+            "refines(all payloadReaders, counted)",
+            "refines(all payloadReaders, payloadBits)",
+        ),
         ("separate(rest, a, b, c, d)", "separate(rest, a, b, d, c)"),
         (
             "Action::Boundary(bits(xs))",
@@ -156,7 +163,27 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[3, 7], &[0, 1, 2, 4, 5, 6]);
+        super::missing_comparisons(&dir, &altered, &[3, 7], &[0, 1, 2, 4, 5, 6, 8]);
+    }
+    // Claim 8 also checks count zero, when the same machine starts
+    // reading the length. Errors here leave output bounds intact.
+    for (old, new) in [
+        ("w * 2, 0) }", "w * 3, 0) }"),
+        ("count - 1", "count - 2"),
+        ("count == 1", "count == 2"),
+        ("x & 255, 256, 0", "x & 127, 256, 0"),
+        (
+            "Action::Literal(x & 255, if count",
+            "Action::Literal(x & 127, if count",
+        ),
+    ] {
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::missing_comparisons(&dir, &altered, &[3, 7, 8], &[0, 1, 2, 4, 5, 6]);
+        assert_eq!(
+            manifest(&dir)["sequence_bounds"][1]["word_fit"]["theorem"],
+            "c_1_capacity_bytes"
+        );
     }
     for (old, new) in [
         ("if n < 7 { storedBlock", "if n < 8 { storedBlock"),
@@ -166,7 +193,16 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
             "storedBlock(t, 0, 0, 1, 1, left - 1)",
         ),
     ] {
-        withhold(&dir, &source, 1, old, new);
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::missing_comparisons(&dir, &altered, &[3, 7, 8], &[0, 1, 2, 4, 5, 6]);
+        let m = manifest(&dir);
+        let row = &m["sequence_bounds"][1];
+        assert_eq!(row["theorem"], "c_1_capacity");
+        assert_eq!(row["byte_output"]["conditional"], true);
+        assert!(row.get("word_fit").is_none());
+        let changed = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!changed.contains("theorem c_1_capacity_bytes :"));
     }
     dispatcher_checks(&dir, &source);
     fs::remove_dir_all(dir).unwrap();
@@ -309,14 +345,14 @@ fn dispatcher_checks(dir: &Path, source: &str) {
     ] {
         let changed = source.replacen(a, b, 1);
         assert_ne!(changed, source);
-        super::missing_comparisons(dir, &changed, &[6, 7], &[0, 1, 2, 3, 4, 5]);
+        super::missing_comparisons(dir, &changed, &[6, 7], &[0, 1, 2, 3, 4, 5, 8]);
     }
     let changed = source.replacen("tag >> 4", "tag >> 5", 1);
     assert_ne!(changed, source);
-    super::missing_comparisons(dir, &changed, &[4, 6, 7], &[0, 1, 2, 3, 5]);
+    super::missing_comparisons(dir, &changed, &[4, 6, 7], &[0, 1, 2, 3, 5, 8]);
     let changed = source.replace("return checked(xs);", "return checked(put(tag, xs));");
     assert_ne!(changed, source);
-    super::missing_comparisons(dir, &changed, &[7], &[0, 1, 2, 3, 4, 5, 6]);
+    super::missing_comparisons(dir, &changed, &[7], &[0, 1, 2, 3, 4, 5, 6, 8]);
 }
 
 #[test]
@@ -363,5 +399,73 @@ fn channel_parity_rewrites_inside_the_actual_counter() {
     let changed = source.replace("push(v, push(v, pairs(rest)))", "push(v, pairs(rest))");
     assert_ne!(source, changed);
     super::missing_comparisons(&dir, &changed, &[0, 1], &[]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn split_mode_is_local_to_one_constructor_and_keeps_both_outcomes() {
+    let dir = scratch("playback");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/playback.hl")).unwrap();
+    super::refuse(&dir, &source, "uncertified", &[]);
+    let proof = check(&dir, &source);
+    assert_eq!(proof.matches("by_cases h : x1 = (23#64)").count(), 2);
+    assert!(proof.contains("theorem induction_aux_"));
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if let Some(lake) = lake() {
+        let bad = proof.replacen("by_cases h : x1 = (23#64)", "by_cases h : x1 = (22#64)", 1);
+        assert_ne!(bad, proof);
+        fs::write(dir.join("WrongMode.lean"), bad).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../WrongMode.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success() && log.contains("error:"), "{log}");
+    }
+    // The implementation and specification spell the same signed
+    // comparison in opposite directions. Both occur in the induction.
+    let signed = source
+        .replacen("mode == 23", "-13 == mode", 1)
+        .replace("mode == 23", "mode == -13")
+        .replace("prepend(23, xs)", "prepend(-13, xs)");
+    assert!(signed.contains("-13 == mode") && signed.contains("mode == -13"));
+    let again = check(&dir, &signed);
+    let test = format!("by_cases h : x1 = ({}#64)", -13i64 as u64);
+    assert_eq!(again.matches(test.as_str()).count(), 2);
+    for (a, b) in [
+        ("mode == 23", "mode == 24"),
+        (
+            "prepend(0, pick(rest, mode))",
+            "prepend(n, pick(rest, mode))",
+        ),
+        (
+            "prepend(n, pick(rest, mode))",
+            "prepend(n, pick(rest, mode + 1))",
+        ),
+        (
+            "ticks(0, active(rest, mode))",
+            "ticks(1, active(rest, mode))",
+        ),
+    ] {
+        let changed = source.replacen(a, b, 1);
+        assert_ne!(changed, source);
+        super::missing_comparisons(&dir, &changed, &[0, 1], &[]);
+    }
+    for (a, b) in [
+        (
+            "pick(data(xs), header(xs))",
+            "pick(data(xs), header(xs) + 1)",
+        ),
+        (
+            "refines(all collectors, active)",
+            "refines(all collectors, collect)",
+        ),
+    ] {
+        let changed = source.replacen(a, b, 1);
+        assert_ne!(changed, source);
+        super::missing_comparisons(&dir, &changed, &[1], &[0]);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
