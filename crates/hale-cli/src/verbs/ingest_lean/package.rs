@@ -349,6 +349,12 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     {
                         return Err(format!("unmatched caller segment {root}"));
                     }
+                    if segment.get("verified").is_some() {
+                        let checked = theorem(segment, "verified")?;
+                        if checked != format!("{root}_verified") || !roots.insert(checked) {
+                            return Err(format!("unmatched Wasm execution witness {checked}"));
+                        }
+                    }
                 }
             }
             for key in ["execution", "abort"] {

@@ -208,12 +208,11 @@ open HaleCore HaleCore.Retry HaleCore.Retry.Lifecycle
 -- Keep the store snapshots, both receipts and their notices separate.
 -- The host supplies the memory at the previously checked join, and
 -- the runtime contract on calls. Execution is derived from the bytes.
-def Replayed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+def Completed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand.Service))
     (l : Layout) (body : Tree) (view : Env → Mem → S)
     (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
     (c : Pair) (f : Fn) (x : Request) (source : Cursor) (xs : List Interval)
-    (pack : S → Store) (method : Store → Request → Store × Option W) : Prop :=
-  ∀ y, replayPair b names l body t c x source xs = some y →
+    (pack : S → Store) (method : Store → Request → Store × Option W) (y : Outcome) : Prop :=
     ∃ cursor pre word i e,
       discover b names t c x source xs = some (cursor,pre,word) ∧
       xs.find? (selected b t c cursor) = some i ∧ followPair b i pre = some e ∧
@@ -254,6 +253,14 @@ def Replayed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand
           (y.first,()) (y.last,()) (events o view e.first s u e.p) (events o view e.last v z e.q) r r' ∧
         Records l (runtime b) body o view (wrap step) e.first e.last s u v z e.p e.q r r' e.gap ∧
         e.gap.flatMap (traffic o) = []
+
+def Replayed {S Store : Type} (b : Bytes) (names : List (List Nat × HaleCommand.Service))
+    (l : Layout) (body : Tree) (view : Env → Mem → S)
+    (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
+    (c : Pair) (f : Fn) (x : Request) (source : Cursor) (xs : List Interval)
+    (pack : S → Store) (method : Store → Request → Store × Option W) : Prop :=
+  ∀ y, replayPair b names l body t c x source xs = some y →
+    Completed b names l body view invoke step t c f x source xs pack method y
 
 theorem Automatic.replayed {S Store : Type} {b : Bytes} {names : List (List Nat × HaleCommand.Service)}
     {l : Layout} {body : Tree} {view : Env → Mem → S}
@@ -308,5 +315,26 @@ theorem Automatic.replayed {S Store : Type} {b : Bytes} {names : List (List Nat 
   obtain ⟨run,logged,_,silent⟩ := path extra
   rw [a,d] at run
   exact ⟨run,logged,silent⟩
+
+-- Reduce the linked selection in the kernel independently of the
+-- universally quantified interval lemma. A missing outcome is an
+-- explicit negative result and supplies no execution witness.
+def Verified {A B : Type} (segments : Option A) (run : A → Option B)
+    (holds : A → B → Prop) (available : Bool) : Prop :=
+  if available then ∃ xs y, segments = some xs ∧ run xs = some y ∧ holds xs y
+  else segments.bind run = none
+
+theorem verified {A B : Type} {segments : Option A} {run : A → Option B}
+    {holds : A → B → Prop} {available : Bool}
+    (status : (segments.bind run).isSome = available)
+    (prove : ∀ xs, segments = some xs → ∀ y, run xs = some y → holds xs y) :
+    Verified segments run holds available := by
+  unfold Verified
+  subst available
+  cases h : segments.bind run with
+  | none => exact rfl
+  | some y =>
+    obtain ⟨xs,found,done⟩ := Option.bind_eq_some_iff.mp h
+    exact ⟨xs,y,found,done,prove xs found y done⟩
 
 end HaleWasm.Trace.Dispatch

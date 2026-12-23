@@ -210,6 +210,11 @@ example : ∃ (e : Env) (m n : Mem), e.reg 1 = -4 ∧
       (WasmService5.serviceTree.run 128 e 0 (fun _ => 8)).1 :=
   Scalar.sample (by decide +kernel)
 
+-- The generated proof exported for each pair selected the successful
+-- branch. The exact words and journal below are independent checks.
+example : wasm_lifecycle_0_0_1_available.val = true := rfl
+example : wasm_lifecycle_0_10_1_available.val = true := rfl
+
 -- Each replay reaches its source pair and threads one heap through
 -- both calls. The source orders the fields as present, key, level.
 example : wasm_lifecycle_0_0_1_outcome =

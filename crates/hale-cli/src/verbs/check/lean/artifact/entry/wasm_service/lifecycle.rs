@@ -156,12 +156,29 @@ theorem {theorem} (xs : List Interval) (found : service_{id}_intervals = some xs
   intro k supported
   have atLocal := kept ({theorem}_cursor k)
   exact ⟨List.any_eq_true.mp supported,atLocal,Dispatch.atEntry entry atLocal⟩
+
+def {theorem}_available : {{ yes : Bool // {theorem}_outcome.isSome = yes }} := by
+  first
+  | exact ⟨true, by decide +kernel⟩
+  | exact ⟨false, by decide +kernel⟩
+
+open WasmService{id} HaleWasm.Trace in
+theorem {theorem}_verified :
+    Dispatch.Verified service_{id}_intervals
+      (Dispatch.replayPair artifactBytes wasmServiceCalls locations serviceTree
+        lifecycleTrace_{hook} {source}_segment (({word} : BitVec 64), ()) ({theorem}_cursor 0))
+      (fun xs => Dispatch.Completed artifactBytes wasmServiceCalls locations serviceTree view
+        Functional.invoke_{id} Functional.method_{id} lifecycleTrace_{hook} {source}_segment
+        {id} (({word} : BitVec 64), ()) ({theorem}_cursor 0) xs {store})
+      {theorem}_available.val :=
+  Dispatch.verified {theorem}_available.property (fun xs h => ({theorem} xs h).2.1)
 ").unwrap();
         proofs.push(json!({
             "theorem":theorem, "source":source,
             "pairs":format!("{theorem}_pairs"),"arrival":format!("{theorem}_arrival"),
             "registered":format!("{theorem}_registered"),
             "outcome":format!("{theorem}_outcome"),
+            "verified":format!("{theorem}_verified"),
             "store":session.map(|s| json!({
                 "operation":s["operation"], "agreement":s["agreement"],
                 "provider":s["provider"], "session":s["theorem"],

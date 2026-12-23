@@ -47,6 +47,15 @@ pub(super) fn dependencies(
     for pair in entry["caller_segments"].as_array().into_iter().flatten() {
         let root = theorem(pair, "theorem")?;
         let store = &pair["store"];
+        let checked = format!("{root}_verified");
+        if pair.get("verified").is_some() || declarations.contains_key(&checked) {
+            if theorem(pair, "verified")? != checked || pair.get("outcome").is_none() {
+                return Err(format!("mismatched Wasm execution witness for {root}"));
+            }
+            require(&checked, root)?;
+            require(&checked, "HaleWasm.Trace.Dispatch.verified")?;
+            require(&checked, &format!("{root}_available"))?;
+        }
         if let Some(reader) = pair.get("outcome") {
             if reader != &format!("{root}_outcome") {
                 return Err(format!("mismatched Wasm outcome for {root}"));
@@ -88,7 +97,7 @@ mod tests {
         ]}}]}});
         let entry = json!({"function":4,"execution":"service_4_session",
             "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
-            "caller_segments":[{"theorem":"pair","outcome":"pair_outcome",
+            "caller_segments":[{"theorem":"pair","outcome":"pair_outcome","verified":"pair_verified",
                 "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
                 "session":"frame_session_4"}}]});
         let decl = |name: &str, uses: &[&str]| -> Decl {
@@ -109,6 +118,13 @@ mod tests {
                 ),
             ),
             ("pair".to_owned(), decl("pair", &[replay, "retry_view_4"])),
+            (
+                "pair_verified".to_owned(),
+                decl(
+                    "pair_verified",
+                    &["pair", "HaleWasm.Trace.Dispatch.verified", "pair_available"],
+                ),
+            ),
         ]);
         dependencies(&m, &entry, &proofs).unwrap();
         for (path, other) in [
@@ -119,12 +135,22 @@ mod tests {
             ("/caller_segments/0/store/provider", json!("reports_3")),
             ("/caller_segments/0/store/session", json!("frame_session_3")),
             ("/caller_segments/0/outcome", json!("other_outcome")),
+            ("/caller_segments/0/verified", json!("other_verified")),
         ] {
             let mut bad = entry.clone();
             *bad.pointer_mut(path).unwrap() = other;
             assert!(dependencies(&m, &bad, &proofs).is_err(), "{path}");
         }
+        let mut missing = entry.clone();
+        missing["caller_segments"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("verified");
+        assert!(dependencies(&m, &missing, &proofs).is_err());
         for (root, dep) in [
+            ("pair_verified", "pair"),
+            ("pair_verified", "pair_available"),
+            ("pair_verified", "HaleWasm.Trace.Dispatch.verified"),
             ("pair", replay),
             ("pair", "retry_view_4"),
             ("service_4_session", "frame_retry_4"),

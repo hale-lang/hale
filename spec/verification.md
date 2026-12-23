@@ -5567,8 +5567,8 @@ receipt words, pointers and ordered instruction events, even for
 dropped results. It requires initialized loads, successful allocation,
 truthful arena membership, and restoration of the live caller arena.
 Destroying the active arena clears the override. A query before the
-next setter is unsupported. A concrete prefix under those assumptions
-does not prove a prior source history or its transport notices.
+next setter is unsupported. Reaching a boundary alone gives no
+history theorem about the earlier calls or their transport notices.
 
 The optional `outcome` continues through both calls and the gap. It
 checks the request and owner link at entry, executes the linked method
@@ -5585,10 +5585,25 @@ even if the transport loses a reply. A private
 increment requires the initial and final journal words. Replay checks
 the intermediate and final fields against the interpreter's heaps.
 
-A successful outcome supplies execution and frame evidence to the
-conditional interval proof. When the application supplies a composed
-retry view, the same two steps give the nested repository update and
-actual reply at each call. An external store still needs `Implements`
+The kernel checks whether the linked reader returned an outcome.
+The generated `verified` theorem is a separate replay root. On success
+it supplies the decoded intervals, the concrete outcome and the
+execution proof. Otherwise it establishes that the outcome is absent.
+Independent method evidence is available in either case.
+
+For the same receiver, every earlier call in the prefix now contributes
+its actual request, reply and repository post-state to one ordered
+`Partition.stamp` history through both attempts. The checker compares
+the child pointer and projected words at each join. Intervening caller
+writes must miss the headers, link, observed words and retained receipts.
+The history takes a notice for each earlier return and both attempts.
+A later request may change the state again. Only the selected repeated
+pair receives the source retry classification. The history covers the
+method observations under a silent host for the intervening operations.
+It does not establish execution of the rest of the enclosing command.
+
+With a composed retry view, the same steps give the nested repository
+update and actual reply at each call. An external store still needs `Implements`
 and `ReportsWith` for the named operation and a routed schedule needs
 `Routes`. The direct-call replay assumes a quiescent installed queue,
 serialized execution, fresh aligned allocations and live arenas.

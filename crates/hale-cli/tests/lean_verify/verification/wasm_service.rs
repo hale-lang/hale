@@ -115,6 +115,10 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
             row["outcome"],
             format!("{}_outcome", row["theorem"].as_str().unwrap())
         );
+        assert_eq!(
+            row["verified"],
+            format!("{}_verified", row["theorem"].as_str().unwrap())
+        );
         let pairs = row["pairs"].as_str().unwrap();
         assert_eq!(
             row["arrival"],
@@ -319,6 +323,8 @@ set_option maxHeartbeats 6000000
 example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
 example : wasm_lifecycle_0_0_1_registered.isNone = true := by decide +kernel
 example : wasm_lifecycle_0_0_1_outcome = none := by decide +kernel
+example : wasm_lifecycle_0_0_1_available.val = false := rfl
+example : wasm_lifecycle_0_0_1_outcome = none := wasm_lifecycle_0_0_1_verified
 ",
     );
 }
