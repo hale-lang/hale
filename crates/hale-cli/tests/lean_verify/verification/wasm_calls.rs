@@ -117,6 +117,14 @@ fn wasm_scratch_handle_follows_locals_and_the_actual_release_operand() {
 }
 
 fn edit(source: &str, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8])) {
+    edit_file(
+        repo().join("tests/lean/regressions").join(source),
+        tag,
+        patch,
+    );
+}
+
+fn edit_file(source: PathBuf, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8])) {
     if lake().is_none()
         || std::process::Command::new("wasm-ld")
             .arg("--version")
@@ -126,11 +134,7 @@ fn edit(source: &str, tag: &str, patch: impl FnOnce(&serde_json::Value, &mut [u8
         return;
     }
     let dir = scratch(tag);
-    fs::copy(
-        repo().join("tests/lean/regressions").join(source),
-        dir.join("main.hl"),
-    )
-    .unwrap();
+    fs::copy(source, dir.join("main.hl")).unwrap();
     let (code, out, err) = run(
         &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
         &dir,
@@ -289,4 +293,53 @@ fn wasm_quantity_checks_each_of_several_exports_and_wrappers() {
         let i = bytes.windows(args.len()).position(|w| w == args).unwrap();
         bytes.swap(i + 1, i + 3);
     });
+}
+
+#[test]
+fn wasm_quantity_private_entries_keep_normal_words_separate() {
+    edit_file(
+        repo().join("tests/lean/verification/denominations.hl"),
+        "wasm-ordinary-money",
+        |a, bytes| {
+            assert_eq!(a["bindings"].as_array().unwrap().len(), 3);
+            assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+            assert_eq!(a["coverage"]["whole_program"], false);
+            let entries = a["entries"].as_array().unwrap();
+            for name in ["raw", "combine", "settle"] {
+                let e = entries.iter().find(|e| e["symbol"] == name).unwrap();
+                assert_eq!(e["abi"], "hale-arena");
+                assert!(e.get("export").is_none());
+                assert_eq!(e.get("quantity").is_some(), name == "combine");
+            }
+            // Pass the scratch child to the caller-arena setter.
+            let i = bytes
+                .windows(5)
+                .position(|w| w == [0x21, 2, 0x20, 0, 0x10])
+                .unwrap();
+            bytes[i + 3] = 2;
+        },
+    );
+}
+
+#[test]
+fn wasm_quantity_optimized_identity_still_uses_the_correct_local() {
+    edit_file(
+        repo().join("tests/lean/verification/revolutions.hl"),
+        "wasm-ordinary-turns",
+        |a, bytes| {
+            assert_eq!(a["bindings"].as_array().unwrap().len(), 2);
+            assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+            let entries = a["entries"].as_array().unwrap();
+            let e = entries.iter().find(|e| e["symbol"] == "turns").unwrap();
+            assert_eq!(e["conversion"]["denominator"], 12);
+            // The optimized entry returns x directly. Return delta instead.
+            let mut sites = bytes
+                .windows(7)
+                .enumerate()
+                .filter_map(|(i, w)| (w == [0x80, 0x80, 0x80, 0, 0x20, 1, 0x0b]).then_some(i));
+            let i = sites.next().unwrap();
+            assert!(sites.next().is_none());
+            bytes[i + 5] = 2;
+        },
+    );
 }

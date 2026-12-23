@@ -4732,10 +4732,10 @@ fixture across a list of target CPUs.
   object reader nor the equivalence of these decoders to the complete
   hardware and Wasm specifications has been mechanized.
 
-### Wasm32 quantity exports
+### Wasm32 quantity entries
 
 For checked additive and half-even quantity groups, the Wasm reader
-resolves each exported member by its source function and follows
+resolves each member by its source function and follows
 forwarding calls with separate stacks and locals. The source judgment
 supplies the denomination, operations and any conversion policy. An
 `i64` signature alone supplies none of these. The manifest names the
@@ -4752,7 +4752,14 @@ unsigned comparison and parity computation, and checks the result
 against the reference. A result satisfies the source unit and
 ties-to-even relation exactly when execution returns that result.
 
-For an entry using a scratch arena, the reader runs the exported
+A private definition uses the ordinary Hale convention. The live
+parent occupies local zero and the user arguments follow it. A
+retained symbol proves entry behavior, leaving optimized callers
+and inlined sites separate. In `tests/lean/verification/revolutions.hl`
+the compiler can remove cancelling operations entirely. The returned
+local must still agree with the checked expression for every input.
+
+For an export using a scratch arena, the reader runs the exported
 `_hale_start` from an initialized host environment. Its stores must
 place the parent at the actual load address and constructor writes
 must preserve that slot. Creating a child consumes that parent.

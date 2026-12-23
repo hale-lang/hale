@@ -1,7 +1,7 @@
-//! Apply checked quantity operations to Wasm exports. Physical domains
+//! Apply checked quantity operations to Wasm entries. Physical domains
 //! come from the source theorem, even for two identical i64 signatures.
 use super::*;
-use hale_model::{proof::Measured, EntityRef, FunctionId};
+use hale_model::{proof::Measured, FunctionId};
 use hale_types::proof::{evaluate, Evidence};
 
 pub(super) struct Law {
@@ -37,38 +37,9 @@ pub(super) fn select(
         let ClaimIr::Proof(q) = &row.law else {
             continue;
         };
-        if !matches!(q.predicate, Predicate::Refines(_) | Predicate::Contract(_)) {
-            continue;
-        }
-        let Some(group) = q.groups.first().and_then(|g| g.group) else {
+        let Some(members) = crate::shared::wasm_quantity::members(model, q) else {
             continue;
         };
-        let Some(members) = model
-            .relations
-            .group_members
-            .iter()
-            .filter(|m| m.group == group)
-            .map(|m| match m.member {
-                EntityRef::Function(f) => Some(f),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        if members.is_empty()
-            || !members.iter().all(|id| {
-                let f = &model.entities.functions[id.index()];
-                f.kind == FunctionKind::Free
-                    && facts.measured.contains_key(id)
-                    && facts
-                        .functions
-                        .get(&f.name)
-                        .is_some_and(|b| b.export && b.inputs.len() <= 32)
-            })
-        {
-            continue;
-        }
         let Ok(rows) = evaluate(table, model, q) else {
             continue;
         };
@@ -141,14 +112,25 @@ pub(super) fn emit(
         };
         let code = format!("count_{n}_{f}");
         let symbol = lean_list(name.as_bytes());
+        let reader = if b.export { "linked" } else { "ordinary" };
         writeln!(
             text,
-            "\ndef {code} := Count.linked artifactBytes {symbol} {arity}"
+            "\ndef {code} := Count.{reader} artifactBytes {symbol} {arity}"
         )
         .unwrap();
-        let mut meta = json!({"function":f,"symbol":name,"export":name,"abi":"wasm-export","arity":arity,
-            "evidence":"instruction-semantics","refinement":format!("{label}_count"),
-            "requires":"validated module and successful constructors. If the entry loads an arena, a fresh _hale_start with host environment, stable startup slots, defined memory, successful noninterfering arena and queue operations"});
+        let mut meta = json!({"function":f,"symbol":name,"arity":arity,
+            "evidence":"instruction-semantics","refinement":format!("{label}_count")});
+        let mut binding = json!({"ordinal":n,"function":f,"symbol":name,
+            "theorem":format!("{label}_bytes"),"observation":"quantity"});
+        if b.export {
+            meta["abi"] = json!("wasm-export");
+            meta["export"] = json!(name);
+            binding["export"] = json!(name);
+            meta["requires"] = json!("validated module and successful constructors. If the entry loads an arena, a fresh _hale_start with host environment, stable startup slots, defined memory, successful noninterfering arena and queue operations");
+        } else {
+            meta["abi"] = json!("hale-arena");
+            meta["requires"] = json!("validated module, live caller arena in local zero, successful noninterfering arena operations");
+        }
         match &law.proof {
             Operation::Round {
                 reference,
@@ -183,7 +165,9 @@ theorem {label}_bytes (x : W) :
                 .unwrap();
             }
             Operation::Additive(spec) => {
-                let Measured::Additive(term) = &facts.measured[&law.id] else {
+                let Some(Measured::Additive(term)) =
+                    facts.measured[&law.id].checked(&facts.meanings, law.id)
+                else {
                     return Err("missing measured expression".into());
                 };
                 let unit = format!("measure_{n}_{i}");
@@ -227,7 +211,7 @@ theorem {label}_bytes : HaleIR.Quantity.ExactArithmetic {unit} ∧
             }
         }
         entries.push(meta);
-        bindings.push(json!({"ordinal":n,"function":f,"symbol":name,"export":name,"theorem":format!("{label}_bytes"),"observation":"quantity"}));
+        bindings.push(binding);
     }
     text.push_str("end\n");
     Ok(())

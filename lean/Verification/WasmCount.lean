@@ -73,10 +73,11 @@ private def extra (b : Bytes) (s : Activation) (index : Nat) :
 -- cannot alias either arena handle.
 private inductive Arena where
   | initial
+  | supplied
   | loaded (p : Nat)
-  | created (p : Nat)
-  | installed (p : Nat)
-  | released (p : Nat)
+  | created (p : Option Nat)
+  | installed (p : Option Nat)
+  | released (p : Option Nat)
 
 private structure Runtime where
   create : Nat
@@ -86,7 +87,10 @@ private structure Runtime where
 private def runtime (m : Module) : Option Runtime := do
   let bind (name : String) (ret : Bool) := do
     let f ← privateIndex m.bytes (name.toList.map Char.toNat)
-    let _ ← entryBody m f ([0x60,1,127] ++ if ret then [1,127] else [0])
+    let body ← entryBody m f ([0x60,1,127] ++ if ret then [1,127] else [0])
+    let (n,p) ← read m.bytes body.lo
+    let q ← localsEnd m.bytes p n
+    guard (q < body.hi && byte m.bytes q != 0)
     pure f
   let create ← bind "lotus_arena_create_subregion" true
   let set := bind "lotus_set_caller_arena" false
@@ -113,8 +117,8 @@ private def go (m : Module) (arity : Nat) (s : Activation) (callers : List Activ
       match callers with
       | [] =>
         match scope with
-        | .released p => return ⟨arity,x,ops.reverse,some p⟩
-        | .initial => return ⟨arity,x,ops.reverse,none⟩
+        | .released p => return ⟨arity,x,ops.reverse,p⟩
+        | .initial | .supplied => return ⟨arity,x,ops.reverse,none⟩
         | _ => none
       | caller :: rest =>
         return ← go m arity {caller with stack := .word x :: caller.stack} rest scope ops fuel
@@ -131,7 +135,10 @@ private def go (m : Module) (arity : Nat) (s : Activation) (callers : List Activ
       let t := {s with pc := q}
       if let some rt := runtime m then
         if f == rt.create then
-          let .loaded p := scope | none
+          let p ← match scope with
+            | .loaded p => some (some p)
+            | .supplied => some none
+            | _ => none
           let .parent :: xs := s.stack | none
           return ← go m arity {t with stack := .child :: xs} callers (.created p) ops fuel
         if some f == rt.set then
@@ -217,6 +224,15 @@ def linked (b : Bytes) (name : List Nat) (arity : Nat) : Option Code := do
     let start ← findExport b ("_hale_start".toList.map Char.toNat) q exports
     installed m start slot writes
   return code
+
+-- At a retained Hale entry the hidden i32 is the caller's parent.
+-- No constructor, JS argument conversion or startup load precedes it.
+def ordinary (b : Bytes) (name : List Nat) (arity : Nat) : Option Code := do
+  guard (arity ≤ 32)
+  let m ← openModule b
+  let body ← namedBody b name arity true
+  let frame ← activate b body (.parent :: inputs arity)
+  go m arity frame [] .supplied [] 512
 
 def execute (code : Option Code) (xs : List W) : Option W := do
   let c ← code
