@@ -7,6 +7,7 @@ pub mod diagnostic;
 mod execute;
 pub mod formula;
 pub mod index;
+pub mod polymorphic;
 pub mod proposition;
 mod history;
 pub mod method;
