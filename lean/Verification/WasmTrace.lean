@@ -1,0 +1,250 @@
+/- Symbolic execution of Wasm32 receiver methods. Entry locals are
+   numbered from zero in the shared environment. An event number names
+   one load or call result on a path. Only a validated, ordinary
+   single-memory module with defined accesses is in scope. -/
+namespace HaleWasm.Trace
+open HaleTrace
+
+private structure Call where
+  args : List Nat
+  result : Bool  -- the admitted results are void or i32
+
+private abbrev Calls := List (Nat × Call)
+
+private def calls (m : Module) (names : List (List Nat × List Nat × Bool)) :
+    Option Calls := do
+  let mut targets : Calls := []
+  for (name,args,result) in names do
+    if let some f := privateIndex m.bytes name then
+      let ty := [0x60,args.length] ++ args ++ (if result then [1,127] else [0])
+      let _ ← entryBody m f ty
+      guard (!(targets.any fun t => t.1 == f))
+      targets := (f,⟨args,result⟩) :: targets
+  return targets
+
+private def symbol (s : String) := s.toList.map Char.toNat
+
+private def arenaCalls : List (List Nat × List Nat × Bool) := [
+  (symbol "lotus_arena_create_subregion", [127], true),
+  (symbol "lotus_caller_arena_or_global", [], true),
+  (symbol "lotus_arena_destroy", [127], false),
+  (symbol "lotus_set_caller_arena", [127], false)]
+
+private inductive Value where
+  | ptr (v : Term)
+  | word (v : Term)
+  | flag (test : Test) (invert : Bool)
+
+private def Value.ty : Value → Nat
+  | .word _ => 126
+  | _ => 127
+
+private def Value.term : Value → Option Term
+  | .word t | .ptr t => some t
+  | .flag .. => none
+
+private structure Machine where
+  pc : Nat
+  locals : List Value
+  stack : List Value := []
+  labels : List Nat := []
+  site : Nat := 0
+  sp : Int := 0
+  frame : List (Int × Nat × Term) := []
+  bytes : List Nat := []
+
+private def start (b : Bytes) (body : Span) (args : List Nat) : Option Machine := do
+  let (n,q) ← read b body.lo
+  guard (n ≤ 64)
+  let mut locals := args.zipIdx.map fun (ty,i) =>
+    if ty == 126 then Value.word (.arg i) else .ptr (.arg i)
+  let mut pc := q
+  for _ in [0:n] do
+    let (k,p) ← read b pc
+    let ty := byte b p
+    guard ((ty == 126 || ty == 127) && locals.length+k ≤ 128)
+    locals := locals ++ List.replicate k (if ty == 126 then .word (.lit 0) else .ptr (.lit 0))
+    pc := p+1
+  return {pc,locals}
+
+-- Read immediates the same way during execution and when finding
+-- branch destinations. In particular, an 0x0b inside a LEB is data.
+private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
+  if [0x02,0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x24].contains op then return ← read b p
+  if op == 0x42 || op == 0x41 then
+    let bits := if op == 0x42 then 64 else 32
+    let (v,q) ← leb b p (if bits == 32 then 5 else 10)
+    let sign := if byte b (q-1) < 64 then 0 else (2^(7*(q-p))) % (2^bits)
+    return ((v+2^bits-sign) % (2^bits),q)
+  if [0x28,0x29,0x37,0x2d,0x3a].contains op then
+    let (align,q) ← read b p
+    guard (align ≤ (if op == 0x28 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
+    return ← read b q
+  guard ([0x00,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x86].contains op)
+  return (0,p)
+
+private def blockEnd (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
+  | 0 => none
+  | fuel+1 => do
+    guard (pc+1 < stop)
+    let op := byte b pc
+    let (a,q) ← immediate b op (pc+1)
+    if op == 0x0b && depth == 0 then return q
+    if op == 2 then guard (a == 0x40)
+    let d := if op == 2 then depth+1 else if op == 0x0b then depth-1 else depth
+    blockEnd b q stop d fuel
+
+-- Test represents equality or a signed order. Reverse the operands
+-- for greater-than and use the complement branch for inequality.
+private def comparison (op : Nat) (x y : Term) : Option Value :=
+  match op with
+  | 0x51 | 0x52 => some (.flag ⟨8,x,y,.eq⟩ (op == 0x52))
+  | 0x53 => some (.flag ⟨8,x,y,.lt⟩ false)
+  | 0x55 => some (.flag ⟨8,y,x,.lt⟩ false)
+  | 0x57 => some (.flag ⟨8,x,y,.le⟩ false)
+  | 0x59 => some (.flag ⟨8,y,x,.le⟩ false)
+  | _ => none
+
+private inductive Next where
+  | go (s : Machine)
+  | emit (ev : Event) (s : Machine)
+  | fork (c : Test) (yes no : Machine)
+  | ret
+  | halt
+
+private def asTest (s : Machine) : Value → Option (Test × Bool)
+  | .flag c inv => some (c,inv)
+  | .ptr t =>
+    let width := match t with
+      | .read i => if s.bytes.contains i then 1 else 4
+      | _ => 4
+    some (⟨width,t,.lit 0,.eq⟩,true)
+  | _ => none
+
+-- The frame is private. Pointer arithmetic here stays in a bounded
+-- interval below the incoming stack pointer. The caller supplies the
+-- corresponding headroom and a disjoint shadow stack.
+private def address (base : Term) (k : Nat) (sub : Bool) : Option Term := do
+  let d := if sub then -(k : Int) else (k : Int)
+  match base with
+  | .frame off =>
+    guard (-4096 ≤ off+d && off+d ≤ 0)
+    return .frame (off+d)
+  | .image p => return .image ((p+d) % (2^32))
+  | _ => none
+
+private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Option Next := do
+  guard (s.pc < stop)
+  let op := byte b s.pc
+  let (a,q) ← immediate b op (s.pc+1)
+  let t := {s with pc := q}
+  if op == 0x00 then return .halt
+  if op == 0x01 then return .go t
+  if op == 0x0b then
+    guard s.stack.isEmpty
+    if s.labels.isEmpty then
+      guard (q == stop && s.sp == 0)
+      return .ret
+    guard (s.labels.head? == some q)
+    return .go {t with labels := s.labels.tail}
+  if op == 2 then
+    guard (a == 0x40 && s.stack.isEmpty)
+    let dst ← blockEnd b q stop 0 (stop-q)
+    return .go {t with labels := dst :: s.labels}
+  if op == 0x0c || op == 0x0d then
+    let dst ← s.labels[a]?
+    let taken := {s with pc := dst, labels := s.labels.drop (a+1), stack := []}
+    if op == 0x0c then
+      guard s.stack.isEmpty
+      return .go taken
+    let [v] := s.stack | none
+    let (c,inv) ← asTest s v
+    let cont := {t with stack := []}
+    return if inv then .fork c cont taken else .fork c taken cont
+  if op == 0x10 then
+    let k ← targets.lookup a
+    let args := (s.stack.take k.args.length).reverse
+    guard (args.map Value.ty == k.args)
+    let xs := s.stack.drop k.args.length
+    let stack := if k.result then .ptr (.result s.site) :: xs else xs
+    let ts ← args.mapM Value.term
+    let exposed := ts.any fun v => match v with | .frame _ => true | _ => false
+    let passed := if exposed then s.frame else []
+    let frame := if exposed then [] else s.frame
+    return .emit (.call a ts passed) {t with stack, frame, site := s.site+1}
+  if op == 0x20 then return .go {t with stack := (← s.locals[a]?) :: s.stack}
+  if op == 0x42 then return .go {t with stack := .word (.lit a) :: s.stack}
+  if op == 0x41 then return .go {t with stack := .ptr (.lit a) :: s.stack}
+  if op == 0x23 then
+    let v ← if a == 0 then pure (Term.frame s.sp) else do
+      pure (Term.image (← baseGlobal b a))
+    return .go {t with stack := .ptr v :: s.stack}
+  let y :: ys := s.stack | none
+  if op == 0x24 then
+    let .ptr (.frame sp) := y | none
+    guard (a == 0 && sp%16 == 0)
+    return .go {t with sp, stack := ys, frame := s.frame.filter (fun x => x.1 ≥ sp)}
+  if op == 0x45 then
+    let (c,inv) ← asTest s y
+    return .go {t with stack := .flag c (!inv) :: ys}
+  if op == 0x6a || op == 0x6b then
+    let .ptr (.lit k) := y | none
+    let .ptr base :: tail := ys | none
+    let v ← address base k (op == 0x6b)
+    return .go {t with stack := .ptr v :: tail}
+  if op == 0x3a then
+    let .ptr (.lit v) := y | none
+    let .ptr base :: xs := ys | none
+    return .emit (.store (base.offset a) 1 (.lit (v%256))) {t with site := s.site+1, stack := xs}
+  if op == 0x1a then return .go {t with stack := ys}
+  if op == 0x21 || op == 0x22 then
+    guard (y.ty == (← s.locals[a]?).ty)
+    return .go {t with locals := s.locals.set a y, stack := if op == 0x21 then ys else s.stack}
+  if op == 0x28 || op == 0x29 || op == 0x2d then
+    let .ptr base := y | none
+    if let .frame _ := base then none
+    if op == 0x2d then
+      return .emit (.load (base.offset a) 1) {t with
+        site := s.site+1, bytes := s.site :: s.bytes, stack := .ptr (.read s.site) :: ys}
+    let v := if op == 0x28 then Value.ptr (.read s.site) else .word (.read s.site)
+    return .emit (.load (base.offset a) (if op == 0x28 then 4 else 8))
+      {t with site := s.site+1, stack := v :: ys}
+  if op == 0x50 then
+    let .word x := y | none
+    return .go {t with stack := .flag ⟨8,x,.lit 0,.eq⟩ false :: ys}
+  if op == 0x1b then
+    let .flag c inv := y | none
+    let .word no :: .word yes :: rest := ys | none
+    let v := if inv then Term.pick c.bytes c.rel c.a c.b no yes else .pick c.bytes c.rel c.a c.b yes no
+    return .go {t with stack := .word v :: rest}
+  let .word v := y | none
+  if op == 0x37 then
+    let .ptr base :: rest := ys | none
+    if let .frame off := base.offset a then
+      guard (s.sp ≤ off && off+8 ≤ 0)
+      let keep := s.frame.filter fun x => x.1+8 ≤ off || off+8 ≤ x.1
+      return .go {t with stack := rest, frame := (off,8,v) :: keep}
+    return .emit (.store (base.offset a) 8 v) {t with site := s.site+1, stack := rest}
+  let .word u :: rest := ys | none
+  let z ← match op with
+    | 0x7c => some (Value.word (.add u v))
+    | 0x7d => some (.word (.sub u v))
+    | 0x86 => do
+      let .lit n := v | none
+      guard (n%64 == 1)
+      pure (Value.word (.add u u))
+    | _ => comparison op u v
+  return .go {t with stack := z :: rest}
+
+private def follow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine → Tree
+  | 0, s => .stuck s.pc
+  | fuel+1, s =>
+    match step b stop targets s with
+    | none => .stuck s.pc
+    | some .ret => .ret
+    | some .halt => .halt
+    | some (.go t) => follow b stop targets fuel t
+    | some (.emit ev t) => .step ev (follow b stop targets fuel t)
+    | some (.fork c y n) => .branch c (follow b stop targets fuel y) (follow b stop targets fuel n)
+
+end HaleWasm.Trace
