@@ -178,7 +178,7 @@ def execution (b : Bytes) (names : List (List Nat × Service)) : Option Completi
   let (d,p,stop,initial) ← prepared b [] names none
   let rt ← Trace.roles b
   let test ← testCalls d rt
-  guard (d.top > 16)
+  guard (d.top > 16 && d.top ≤ 2^32)
   runHeap d rt test p stop initial {next := (d.top+15)/16*16} {} [] 2048
 
 def program (b : Bytes) (names : List (List Nat × Service)) : Option Report := do

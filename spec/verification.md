@@ -2501,7 +2501,15 @@ establish source binding identity. The stronger direct member-to-reference
 observation requires the final call separately. Diagnostic arguments and
 the final printed word must be read from the active stack frame.
 
-The separate Wasm `command_input` theorem quantifies over represented
+For each recorded call in a successful or failed command run,
+`command_input` proves that the allocation cursor fits the Wasm32
+address space and all live blocks end by that cursor. The reader
+checks the initial stack limit. `WasmBounds.lean` carries the bounds
+through actual allocations, writes, calls, releases and diagnostics.
+The ledger decodes the argument exactly when the corresponding tree
+is stored in that call's input memory at the checked depth.
+
+The separate `command_frame` lemma quantifies over represented
 trees of the projected family and a bounded interval of live storage.
 It follows the four-byte wrapper and tag, the active word fields and
 the pointers to child wrappers. If each block ends by the allocation
