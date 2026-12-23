@@ -36,6 +36,18 @@ fn int(e: &Expr) -> Option<i64> {
     }
 }
 
+// This shape has no nested call, assignment, default or control flow.
+// An assertion still cuts the interval even when its arguments are pure.
+fn simple(e: &Expr) -> bool {
+    match e {
+        Expr::Literal(..) | Expr::Ident(_) | Expr::KwSelf(_) => true,
+        Expr::Field { receiver, .. } => simple(receiver),
+        Expr::Unary { operand, .. } => simple(operand),
+        Expr::Binary { left, right, .. } => simple(left) && simple(right),
+        _ => false,
+    }
+}
+
 fn param<'a>(owner: &'a LocusDecl, field: &str) -> Checked<&'a ParamDecl> {
     let mut candidates = owner
         .members
@@ -271,6 +283,16 @@ impl<'a> Run<'a> {
             .zip(&decl.params)
             .map(|(arg, p)| self.argument(arg, owner, &p.ty))
             .collect::<Checked<_>>()?;
+        // A substitute introduces an implicit error binder. Never
+        // resolve its use to a preceding local with the same name.
+        if let Some(v) = fallback {
+            let error = |e: &Expr| matches!(e, Expr::Ident(x) if x.name == "err");
+            if error(v)
+                || matches!(v,Expr::Struct{inits,..} if inits.iter().any(|f| error(&f.value)))
+            {
+                return Err(Barrier::Alias);
+            }
+        }
         let fallback = fallback
             .map(|v| self.argument(v, owner, decl.ret.as_ref().ok_or(Barrier::Unsupported)?))
             .transpose()?;
@@ -378,8 +400,9 @@ impl<'a> Run<'a> {
             Stmt::Assign {
                 target, op, value, ..
             } => self.write(target, *op, value),
-            Stmt::Expr(Expr::Call { callee, .. })
-                if matches!(&**callee, Expr::Path(p) if
+            Stmt::Expr(Expr::Call { callee, args, .. })
+                if args.iter().all(simple)
+                    && matches!(&**callee, Expr::Path(p) if
                 p.segments.iter().map(|s| s.name.as_str()).eq(["std","test","assert"])) =>
             {
                 Err(Barrier::Assertion)
@@ -401,6 +424,12 @@ impl<'a> Run<'a> {
                     }
                     Stmt::Assign { target, .. } => {
                         self.locals.remove(&target.head.name);
+                        if target.head.name != "self" && !target.tail.is_empty() {
+                            // Any record can have been copied through a
+                            // local alias. Forget the earlier identities
+                            // before reading a later request.
+                            self.locals.retain(|_, (_, ty)| *ty == Shape::Int);
+                        }
                     }
                     _ if why != Barrier::Assertion => self.locals.clear(),
                     _ => {}
@@ -457,15 +486,32 @@ pub(crate) fn derive<'a>(
     if hooks.is_empty() {
         return BTreeMap::new();
     }
+    let mut ordered = BTreeSet::new();
+    let mut callers = BTreeSet::new();
+    for (from, _, _, _, block) in &hooks {
+        callers.insert(*from);
+        for stmt in &block.stmts {
+            if let Stmt::Assign { id, target, .. } = stmt {
+                if !id.is_none() && target.head.name != "self" {
+                    ordered.insert(id.0);
+                }
+            }
+        }
+    }
     let mut origins = BTreeMap::new();
-    for call in &model.relations.calls {
+    for call in model
+        .relations
+        .calls
+        .iter()
+        .filter(|c| callers.contains(&c.from))
+    {
         origins
             .entry((call.from, call.provenance))
             .and_modify(|v| *v = None)
             .or_insert(Some(call));
     }
     let world = World {
-        sites: Sites::collect(programs, renames),
+        sites: Sites::collect_with_ordered_writes(programs, renames, &ordered),
         typed,
         loci,
         methods,
