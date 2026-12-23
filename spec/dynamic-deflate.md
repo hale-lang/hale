@@ -82,6 +82,15 @@ that query to stay fixed in all recursive calls. Both observations use
 wrapping word arithmetic. Neither asserts ordered sequence equality or
 a bound on the full header.
 
+A separate program, `tests/lean/verification/repeat_runs.hl`, imports
+the same builders. Its generated `ordered_` equations describe the
+actual sequences. For `prepend`, the compiler proves repetition of
+the exact low-four-bit width on the original list, with the eight-bit
+count above. For `copies` it proves repetition of the copy constructor
+with the supplied distance on the original plan, using the low nine
+count bits. These theorems cover arbitrary suffixes. They do not show
+that a wire command is legal or that a given history has that distance.
+
 The first capacity theorem concerns emitted output. The second concerns
 the literal-width prefix. Neither bounds the size of the plan, the
 runtime stack or physical memory. Word arithmetic wraps. For the

@@ -184,4 +184,69 @@ theorem complete (h : Advances read x y n b) (small : b < 2^64) :
 
 end Advances
 
+/-- The builder's result consists of the exact same constructor applied
+a bounded number of times to the original suffix. No reader is involved.
+Even if an intermediate bound is large, the final theorem requires that
+the natural number of steps fits in the counter word. -/
+structure Builds (push : A → A) (before after : A) (count : BitVec 64) (limit : Nat) : Prop where
+  size : count.toNat ≤ limit
+  result : limit < 2^64 → after = Nat.repeat push count.toNat before
+
+namespace Builds
+
+variable {push : A → A} {x y z : A} {n m : BitVec 64} {b c : Nat}
+
+theorem stop (push : A → A) (x : A) : Builds push x x 0#64 0 where
+  size := by decide
+  result _ := rfl
+
+theorem single (push : A → A) (x : A) : Builds push x (push x) 1#64 1 where
+  size := by decide
+  result _ := rfl
+
+private theorem append (push : A → A) (x : A) (i j : Nat) :
+    Nat.repeat push (i + j) x = Nat.repeat push j (Nat.repeat push i x) := by
+  induction j with
+  | zero => rfl
+  | succ j ih => rw [Nat.add_succ, Nat.repeat.eq_2, Nat.repeat.eq_2, ih]
+
+theorem chain (left : Builds push x y n b) (right : Builds push y z m c) :
+    Builds push x z (n + m) (b + c) where
+  size := by
+    rw [BitVec.toNat_add]
+    exact Nat.le_trans (Nat.mod_le _ _) (Nat.add_le_add left.size right.size)
+  result small := by
+    have fit := Nat.lt_of_le_of_lt (Nat.add_le_add left.size right.size) small
+    rw [right.result (by omega), left.result (by omega), BitVec.toNat_add,
+      Nat.mod_eq_of_lt fit, append]
+
+theorem widen (h : Builds push x y n b) (limit : Nat) (le : b ≤ limit) :
+    Builds push x y n limit where
+  size := Nat.le_trans h.size le
+  result small := h.result (Nat.lt_of_le_of_lt le small)
+
+theorem complete (h : Builds push x y n b) (small : b < 2^64) (count : n = m) :
+    y = Nat.repeat push m.toNat x := by
+  rw [← count]
+  exact h.result small
+
+/-- Consumption is a consequence of the builder equation and the
+one-step reader law on arbitrary suffixes. The same builder equation
+can instead be applied to a different consumer. -/
+theorem consume {B : Type} (push : A → A) (read : A → BitVec 64 → B)
+    (x : A) (n : BitVec 64)
+    (step : ∀ y k, k + 1#64 ≠ 0#64 → read (push y) (k + 1#64) = read y k) :
+    read (Nat.repeat push n.toNat x) n = read x 0#64 := by
+  have loop (i : Nat) : Advances read x (Nat.repeat push i x) (.ofNat 64 i) i := by
+    induction i with
+    | zero => exact Advances.stop read x
+    | succ i ih =>
+      rw [Nat.repeat, BitVec.ofNat_add]
+      exact ih.chain (Advances.single read _ _ (step _))
+  have h := loop n.toNat
+  rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at h
+  exact h.complete n.isLt
+
+end Builds
+
 end HaleIR.Structural

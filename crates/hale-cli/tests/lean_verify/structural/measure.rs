@@ -117,6 +117,11 @@ fn width_runs_and_copy_runs_recover_the_arbitrary_original_suffix() {
     }
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
     assert_eq!(proof.matches("private theorem consume_").count(), 2);
+    assert_eq!(proof.matches("theorem ordered_").count(), 2);
+    assert_eq!(
+        proof.matches("HaleIR.Structural.Builds.consume ").count(),
+        2
+    );
     assert_eq!(proof.matches("have count : ").count(), 1);
     assert!(proof.matches("theorem route_prefix_count_").count() > 2);
     let (code, out, err) = run(&["run", "main.hl"], &dir);
@@ -189,12 +194,59 @@ fn width_runs_and_copy_runs_recover_the_arbitrary_original_suffix() {
 }
 
 #[test]
+fn the_builder_law_observes_fields_ignored_by_the_reader() {
+    let dir = scratch("ticket-batches");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/ticket_batches.hl")).unwrap();
+    let proof = check(&dir, &source);
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(proof.matches("theorem ordered_").count(), 1);
+    assert!(proof.contains("HaleIR.Structural.Builds.consume "));
+
+    if let Some(lake) = lake() {
+        // Substitute the booking for the gate in just the builder
+        // conclusion. Reader agreement is insufficient for this equality.
+        let (_, theorem) = proof.split_once("theorem ordered_").unwrap();
+        let (_, result) = theorem.split_once(" = Nat.repeat ").unwrap();
+        let actual = result.lines().next().unwrap();
+        let changed = actual.replace("x2", "x1");
+        assert_ne!(actual, changed);
+        let bad = proof.replacen(actual, &changed, 1);
+        fs::write(dir.join("Changed.lean"), bad).unwrap();
+        let res = Command::new(lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&res.stdout);
+        assert!(!res.status.success() && log.contains("mismatch"), "{log}");
+    }
+
+    // Two different gates still meet the scanner's stated contract.
+    // Do not issue a homogeneous constructor equality for this builder.
+    let mixed = source
+        .replace(
+            "printSeat(id, prior, gate), gate)",
+            "printSeat(id, prior, gate), gate + 1)",
+        )
+        .replace("== 9,", "== 10,");
+    let proof = check(&dir, &mixed);
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!proof.contains("theorem ordered_"));
+    assert!(proof.contains("HaleIR.Structural.Advances.complete "));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn countdowns_track_multiple_fields_and_reject_a_non_decreasing_call() {
     let dir = scratch("shelf-restock");
     let source =
         fs::read_to_string(repo().join("tests/lean/verification/shelf_restock.hl")).unwrap();
     let proof = check(&dir, &source);
     assert_eq!(proof.matches("private theorem consume_").count(), 3);
+    assert_eq!(proof.matches("theorem ordered_").count(), 3);
     assert_eq!(proof.matches("have count : ").count(), 1);
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");

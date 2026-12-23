@@ -121,9 +121,19 @@ pub struct Measure {
 #[derive(Debug)]
 pub struct Countdown {
     pub bounds: Vec<u64>,
+    /// If every emitted cell agrees, expose the builder equation too.
+    pub repetition: Option<Repetition>,
     /// An optional common projection, with independent route proofs for
     /// the original tests and the final shared-window equality.
     pub factored: Option<(Value, Value)>,
+}
+
+/// Full constructors for a homogeneous prefix. In each expression the
+/// slot after the function inputs holds the original suffix.
+#[derive(Debug)]
+pub struct Repetition {
+    pub cells: Vec<Value>,
+    pub result: Value,
 }
 
 #[derive(Debug)]

@@ -625,7 +625,28 @@ eight-bit count of widths in its instruction. The second must prepend
 the low nine bits of the requested length as copies of the given
 distance. These claims check the builders for arbitrary command words.
 The wire decoder still has to obtain a legal command and enforce the
-history limit. In `tests/lean/verification/shelf_restock.hl` the same
+history limit.
+
+Look for `theorem ordered_` in `repeats/Proofs.lean`. For each builder
+it expresses the full result as `Nat.repeat` of a constructor on the
+original suffix. You can use this equation with a different reader.
+The copy constructor carries the same distance on every step, even
+when the suffix contains a literal or an error.
+
+To find the execution result, read the function index on the left of
+the equation and look up the corresponding `run_` theorem in the same
+`HaleIR.Equations` namespace. The function index can differ from the
+reader's index. `Runs.projects` identifies the unique result of that
+typed call. Substituting the builder equation gives the full repeated
+sequence. This describes execution in the application model.
+
+In `tests/lean/verification/ticket_batches.hl` a scanner checks the
+booking number and ignores the gate. The compiler proves that the
+builder issues two tickets with the same gate. Changing the gate on
+just one ticket preserves the scanner's claim. The stronger builder
+equation then disappears.
+
+In `tests/lean/verification/shelf_restock.hl` the same
 proof checks pairs and triples of packages with two attributes and
 an arbitrary original shelf. It also verifies separate order bits for
 single packages and cartons. The intervening bit can have either value.
