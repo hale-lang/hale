@@ -1172,6 +1172,32 @@ faithful group and effect rows. See `derivation.runs_skipped` for
 cases where the additional check exceeded its budget or the full
 graph could not establish the law.
 
+### Reusing a checked exclusion
+
+`Language.Substitution` in `lean/HaleCore` can join the compiler's
+existing closure certificates across a binding, including a callback
+through a reachable hole. Each part uses its own generated
+`model_<ordinal>`, `claim_<ordinal>` and `cert_<ordinal>`. For instance,
+with the `Model`, `Claims` and `Certs` modules of the `pilot.hl` package
+and `Language.Substitution` imported, this checks the identity binding.
+
+```lean
+open HaleCore HaleCore.Composition
+def parts : List Part := [{ model := model_2, claim := claim_2, cert := cert_2 }]
+#guard (compose? parts model_2 claim_2).isSome
+```
+
+For multiple components, give each part a `qualify` function mapping
+its local indices into the common function table. Supply the full
+joined model and desired group or effect exclusion to `compose?`. It
+checks root coverage, selected steps and forbidden observations before
+returning a standard certificate. `none` leaves the claim unresolved.
+The caller remains responsible for supplying the actual joined tables.
+
+Run `scripts/check-composition.sh` to exercise the compiler pilots, or
+pass a trusted local package directory and the ordinal of an exclusion.
+The script checks the returned certificate and rejects a missing one.
+
 ### Following a message
 
 ```sh
