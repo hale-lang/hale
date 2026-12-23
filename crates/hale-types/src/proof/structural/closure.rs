@@ -224,34 +224,47 @@ struct Use<'a> {
     args: Vec<Value>,
 }
 
-pub(super) fn discover(
-    ir: &Program,
-    target: usize,
-    spec: usize,
-    order: &mut Vec<usize>,
-    candidates: &[(usize, usize)],
-) -> Option<Derivation> {
-    let mut selection = Selection {
-        ir,
-        rows: BTreeMap::new(),
-    };
-    let mut table = Table::new();
-    let key = |f, g| format!("hale:{f}:refines:{g}");
-    for &(f, g) in candidates {
-        if let Some((row, statement)) = projection(ir, f, g) {
-            selection.rows.insert(key(f, g), row);
-            table.insert(key(f, g), statement);
+pub(super) struct Plan<'a> {
+    selection: Selection<'a>,
+    result: closure::Outcome,
+}
+
+fn key(f: usize, g: usize) -> String {
+    format!("hale:{f}:refines:{g}")
+}
+
+impl<'a> Plan<'a> {
+    pub(super) fn new(ir: &'a Program, candidates: &[(usize, usize)]) -> Option<Self> {
+        let mut selection = Selection {
+            ir,
+            rows: BTreeMap::new(),
+        };
+        let mut table = Table::new();
+        for &(f, g) in candidates {
+            if let Some((row, statement)) = projection(ir, f, g) {
+                selection.rows.insert(key(f, g), row);
+                table.insert(key(f, g), statement);
+            }
         }
+        let result =
+            closure::saturate(&table, Limits::default(), |i, r| selection.check(i, r)).ok()?;
+        closure::replay(&table, &result.facts, |i, r| selection.check(i, r)).ok()?;
+        Some(Self { selection, result })
     }
-    let id = key(target, spec);
-    if !table.contains_key(&id) {
-        return None;
+
+    // Proofs include the dependency order of the current consumer.
+    // Share the checked plan, never the consumer's private assumptions.
+    pub(super) fn derive(
+        &self,
+        target: usize,
+        spec: usize,
+        order: &mut Vec<usize>,
+    ) -> Option<Derivation> {
+        let mut deps = order.clone();
+        let d =
+            self.selection
+                .derive(&key(target, spec), &self.result.facts, &mut deps, &mut 64)?;
+        *order = deps;
+        Some(d)
     }
-    let result = closure::saturate(&table, Limits::default(), |i, r| selection.check(i, r)).ok()?;
-    result.facts.get(&id)?;
-    closure::replay(&table, &result.facts, |i, r| selection.check(i, r)).ok()?;
-    let mut deps = order.clone();
-    let d = selection.derive(&id, &result.facts, &mut deps, &mut 64)?;
-    *order = deps;
-    Some(d)
 }

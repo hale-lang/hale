@@ -620,6 +620,31 @@ pub fn evaluate<'a>(
 pub fn evaluate_with_search<'a>(
     search: bool, table: &ClaimIrTable, m: &'a ApplicationModel, q: &Goal,
 ) -> Result<Vec<Evidence<'a>>, Refusal> {
+    Evaluation::new(search, table, m).evaluate(q)
+}
+
+/// A judgment or replay owns one immutable law selection. The structural
+/// worklist is lazy, so even an opted-in check pays for it only after
+/// direct and independent rewriting have left an open equation.
+pub struct Evaluation<'a, 't> {
+    search: bool,
+    table: &'t ClaimIrTable,
+    model: &'a ApplicationModel,
+    reuse: structural::Reuse<'a>,
+}
+
+impl<'a, 't> Evaluation<'a, 't> {
+    pub fn new(search: bool, table: &'t ClaimIrTable, model: &'a ApplicationModel) -> Self {
+        Self { search, table, model, reuse: structural::Reuse::default() }
+    }
+
+    pub fn evaluate(&self, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+        evaluate_row(self, q)
+    }
+}
+
+fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let (search, table, m) = (batch.search, batch.table, batch.model);
     let mut evidence = Vec::new();
     use Predicate::*;
     if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
@@ -715,7 +740,7 @@ pub fn evaluate_with_search<'a>(
                 return Err(Invalid(format!("ambiguous reference function `{spec}`")));
             }
             let (label, reference) = free(m, EntityRef::Function(id))?;
-            if let Some(result) = structural::try_refinement(search, table, m, q.groups[0].group.unwrap(), id, xs) {
+            if let Some(result) = structural::try_refinement(batch, q.groups[0].group.unwrap(), id, xs) {
                 return result.map(|e| vec![e]);
             }
             let expected = value(label, reference)?;
@@ -1034,6 +1059,7 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
 }
 
 pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+    let batch = Evaluation::new(search, table, m);
     table
         .rows
         .iter()
@@ -1041,7 +1067,7 @@ pub(crate) fn judge_with_search(search: bool, table: &ClaimIrTable, m: &Applicat
             let ClaimIr::Proof(q) = &row.law else {
                 return None;
             };
-            let (verdict, diags) = match evaluate_with_search(search, table, m, q) {
+            let (verdict, diags) = match batch.evaluate(q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
                     let report = e.diagnostic(row.ordinal, q);

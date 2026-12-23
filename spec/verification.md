@@ -2917,6 +2917,50 @@ The checked body, its projection and the mapping of
 logical fields to runtime storage remain inputs. Neither a linked
 dispatch proof nor an external commit follows from the model.
 
+### Saturation over selected laws
+
+A proof projection over a finished application model may supply a
+table of scoped first-order statements. Keys identify obligations
+by provenance. They never establish a proposition. Each ordered
+data binder has its own sort. Each variable is a data ordinal within
+one statement. The producer must preserve symbol identity, application
+order and sort identity, including distinctions such as wrapping versus
+unbounded arithmetic. A projection that cannot preserve a domain or
+binder dependency must decline it. Local assumptions occupy a separate
+ordered list. Their indices cannot denote data variables.
+
+Only an explicit proof request may run the shared worklist. The
+checker first tries each goal in isolation. Accepted seeds have round
+zero. Each later round sees only facts accepted in earlier rounds.
+A typed application supplies one argument per data binder and one
+justification per assumption. A justification uses a target assumption
+or an earlier checked fact with all its arguments and assumption
+indices. An equality step can follow one or two oriented links.
+An equality may use the identity argument for an otherwise undetermined
+slot when both ordered binder lists have identical sorts. Each premise
+still needs a justification after substitution.
+Congruence lifts one such link into one position of an otherwise
+identical application. Intermediate results become available together
+at the end of the round. The worklist revisits open goals when a
+conclusion or a rule premise can be affected. It does not synthesize
+new claims.
+
+The independent evidence validator checks scopes, signatures, exact
+substitution, argument and premise counts, path orientation and strict
+round descent before the producer-specific proof checker admits a
+step. Replaying a selected proof requires its complete earlier evidence
+and new seed checks. Producers must bind the table and checker to the
+same model. No serialized verdict, source proof or unchecked law may
+stand in for that check.
+
+The default search stops at 32 rounds or 1,000,000 work units. Seed
+checks, goal visits, candidate scans, assumption scans, pattern matches
+and substitution visits consume work. A statement has at most 4,096
+nodes including binders and assumption entries, with term depth at
+most 64. A limit leaves unfinished goals open. A fixed point means
+only that the implemented rules admitted no additional obligations.
+Ordinary checking and runtime compilation do not request this search.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:

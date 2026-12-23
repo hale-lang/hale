@@ -3257,6 +3257,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
     let mut positions = false;
+    // Derive fresh evidence independently of the topology judgments.
+    let replay_checks = hale_types::proof::Evaluation::new(laws.derive_theorems, &table, model);
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3287,7 +3289,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
+            let reason = match replay_checks.evaluate(q) {
                 Ok(evidence) if verdict == "holds" => {
                     if opts.derive.is_some() {
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
