@@ -4,6 +4,8 @@
 //! linked check does not read keeps its model evidence and is listed
 //! as open. Where the model proves the step idempotent, the linked
 //! method is proved to repeat. An edit of a linked method is refused.
+//! A claim about one invocation of such a method is bound to its
+//! linked body: every run stands in the claim's relation.
 use super::*;
 
 #[cfg(any(
@@ -452,5 +454,165 @@ fn a_file_that_is_no_artifact_is_refused_and_open_methods_alone_write_no_proof()
     assert_ne!(code, 0, "{said}");
     assert!(said.contains("no artifact proof profile"), "{said}");
     assert!(!wrote, "{said}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// `settings.hl` makes four claims about one invocation: `prior` holds
+/// the seam `Panel::commit` to a reference, and `receipt`, `stored`
+/// and `value` relate the handler `Panel::apply`'s reply and the state
+/// it leaves to the state and request it started with. The model
+/// proves each from the method's step. Each is bound to the linked
+/// method, which is held to that step, on both native targets.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn claims_about_one_invocation_are_bound_to_the_linked_methods() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("settings.hl", "method-claims");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = check();
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    let ordinal = |name: &str| {
+        m["theorems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("no theorem `{name}`: {m}"))["ordinal"]
+            .as_u64()
+            .unwrap()
+    };
+    let function = |method: &str| {
+        a["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["method"] == method)
+            .unwrap_or_else(|| panic!("no row for `{method}`: {a}"))["function"]
+            .as_u64()
+            .unwrap()
+    };
+    let bindings = a["bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 4, "{a}");
+    // The seam returns a word, the handler a record of one.
+    for (claim, method, symbol, observation) in [
+        ("prior", "Panel::commit", "Panel.commit", "method-commit-and-word"),
+        ("receipt", "Panel::apply", "Panel.apply", "method-commit-and-receipt"),
+        ("stored", "Panel::apply", "Panel.apply", "method-commit-and-receipt"),
+        ("value", "Panel::apply", "Panel.apply", "method-commit-and-receipt"),
+    ] {
+        let (n, f) = (ordinal(claim), function(method));
+        let b = bindings
+            .iter()
+            .find(|b| b["ordinal"] == n)
+            .unwrap_or_else(|| panic!("`{claim}` is not bound: {a}"));
+        assert_eq!(b["function"], f, "{b}");
+        assert_eq!(b["symbol"], symbol, "{b}");
+        assert_eq!(b["observation"], observation, "{b}");
+        assert_eq!(b["theorem"], format!("c_{n}_method_{f}_linked"), "{b}");
+        assert_eq!(b["execution"], format!("handles_{f}"), "{b}");
+    }
+    // The two reachability claims are about no one method's run.
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([ordinal("no_removal"), ordinal("no_insert")]),
+        "{a}"
+    );
+    assert!(!a["coverage"]["whole_program"].as_bool().unwrap(), "{a}");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(artifact.matches("    HaleTrace.Upholds .eight ").count(), 4);
+    // `prior` says as well that the reply is the reference's value.
+    let prior = format!(
+        "def hclaim_{}_{}",
+        ordinal("prior"),
+        function("Panel::commit")
+    );
+    let stated = artifact.split_once(&prior).unwrap().1;
+    let stated = stated.split_once("| _, _, _ => False").unwrap().0;
+    assert!(stated.contains("= HaleIR.eval (fun i : Fin 4 =>"), "{stated}");
+    check_examples(&dir, "method-claims");
+    // The audit takes each binding as a root of its own.
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app",
+            "-o",
+            "audit",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+
+    // The same declarations over a different receipt. The artifact is
+    // built from a program whose `install` returns the request, not
+    // the level it replaced, with claims to match so that it builds.
+    // Against the source and the claims as they were, it is refused.
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    let mut other = source.clone();
+    for (from, to) in [
+        ("        return previous;\n", "        return level;\n"),
+        ("    return value;\n", "    return request;\n"),
+        (
+            "result.previous == old(store.level)",
+            "result.previous == change.level",
+        ),
+    ] {
+        assert!(other.contains(from), "{from}: {source}");
+        other = other.replace(from, to);
+    }
+    fs::write(&path, other).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    fs::write(&path, &source).unwrap();
+    let (code, out, err) = check();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+
+    // A claim the step does not satisfy never reaches a binding: the
+    // receipt is not the key, and the program does not build.
+    fs::write(
+        &path,
+        source.replace(
+            "result.previous == old(store.level)",
+            "result.previous == old(store.key)",
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("claim `receipt` violated"), "{err}");
     fs::remove_dir_all(dir).unwrap();
 }

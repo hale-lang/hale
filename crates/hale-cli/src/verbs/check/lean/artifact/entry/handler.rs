@@ -136,6 +136,10 @@ struct Plan {
     unfold: Vec<String>,
     /// The model's theorem that the step repeats, where it has one.
     law: Option<String>,
+    /// Whether the state words are in the order the model's claims
+    /// list them: a caller's kept fields, all of them, before its
+    /// child's. A claim is read on the linked body only then.
+    aligned: bool,
 }
 
 fn leaf(
@@ -172,6 +176,7 @@ fn leaf(
         },
         unfold: vec![format!("method_{id}")],
         law: matches!(repeated(m), Repetition::Proved { .. }).then(|| format!("idempotent_{id}")),
+        aligned: true,
     })
 }
 
@@ -267,6 +272,7 @@ fn plan(
         },
         unfold,
         law: Some(format!("idempotent_{id}.1")),
+        aligned: inner.aligned && (a.child.is_none() || a.offset == a.frame.len()),
     })
 }
 
@@ -320,6 +326,23 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
         .collect()
 }
 
+/// A method held to its step, as the claims about it need it: the
+/// terms of its `handles` theorem, and how the model's words arrive.
+pub(super) struct Linked {
+    id: usize,
+    symbol: String,
+    /// The width, receiver, stack, allocators, scope, registers, given
+    /// words and tree that `handles` is stated over.
+    terms: String,
+    shape: Shape,
+    out: Out,
+    /// The state words, and each model argument's place among the
+    /// inputs as the machine orders them.
+    cells: usize,
+    arrive: Vec<usize>,
+    aligned: bool,
+}
+
 /// `_ | ⟨x0, _ | ⟨x1, _ | ⟨_, _⟩⟩⟩`: a list of exactly these names.
 fn exactly(names: &[String]) -> String {
     let mut pattern = "_ | ⟨_, _⟩".to_owned();
@@ -336,13 +359,14 @@ pub(super) fn emit(
     bytes: &[u8],
     text: &mut String,
     entries: &mut Vec<serde_json::Value>,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<(Vec<serde_json::Value>, Vec<Linked>), String> {
     let mut rows = vec![];
+    let mut linked = vec![];
     if target.arch == TargetArch::Wasm32 {
-        return Ok(wasm::emit(handlers, model, text, entries));
+        return Ok((wasm::emit(handlers, model, text, entries), linked));
     }
     let Some((decode, receiver, stack, registers)) = record::reader(target) else {
-        return Ok(rows);
+        return Ok((rows, linked));
     };
     let mut ready = None;
     for h in handlers {
@@ -413,7 +437,7 @@ pub(super) fn emit(
         let (calls_l, allocs_l) = (listed(calls), listed(allocs));
         let id = h.id;
         let tree = format!("def hbytes_{id} : List Nat := {}\ndef htree_{id} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {quiet} hbytes_{id}",lean_list(w.bytes),w.address);
-        prove(
+        linked.push(prove(
             text,
             id,
             &symbol,
@@ -427,7 +451,7 @@ pub(super) fn emit(
                 calls_l,
                 allocs_l,
             },
-        );
+        ));
         let n = p.inputs.len();
         let repeats = p.law.as_ref();
         let mut runtime = calls.clone();
@@ -450,7 +474,7 @@ pub(super) fn emit(
         entries.push(entry);
         rows.push(row);
     }
-    Ok(rows)
+    Ok((rows, linked))
 }
 
 /// The body, machine locations and runtime roles that parameterize
@@ -465,7 +489,7 @@ struct Decoded<'a> {
     allocs_l: String,
 }
 
-fn prove(text: &mut String, id: usize, symbol: &str, p: &Plan, decoded: Decoded<'_>) {
+fn prove(text: &mut String, id: usize, symbol: &str, p: &Plan, decoded: Decoded<'_>) -> Linked {
     let Decoded {
         tree,
         width,
@@ -640,5 +664,258 @@ theorem repeats_{id} :
                 p.shape.ty(),
             )
             .unwrap();
+    }
+    Linked {
+        id,
+        symbol: symbol.to_owned(),
+        terms: format!(
+            "{width} {receiver} {stack} {allocs_l} hscope_{id} {regs} {givens} htree_{id}"
+        ),
+        shape: p.shape.clone(),
+        out: p.out,
+        cells: d,
+        arrive: by(false).chain(by(true)).map(|(k, _)| k).collect(),
+        aligned: p.aligned,
+    }
+}
+
+/// Read each claim about one invocation on the linked body of the
+/// method it is about. The model proves the claim from the method's
+/// step, and the linked method is held to that step, so every run of
+/// it stands in the claim's relation: between the state words and the
+/// inputs it started with, the state words it leaves and the reply it
+/// delivers. A claim over a group that a reference specifies says as
+/// well that the reply is the reference's value on those words.
+///
+/// An ordinal is bound only when every invocation it speaks of is of
+/// a method held to its step here. Otherwise it keeps its model
+/// theorem and is listed with the ordinals that have that alone.
+pub(super) fn claims(
+    linked: &[Linked],
+    model: &ApplicationModel,
+    table: &ClaimIrTable,
+    theorems: &[Theorem],
+    text: &mut String,
+    bindings: &mut Vec<serde_json::Value>,
+) {
+    use hale_model::proof::MethodSource;
+    use hale_types::proof::{evaluate, Evidence};
+    if linked.is_empty() {
+        return;
+    }
+    for t in theorems {
+        let n = t.ordinal;
+        let Some(row) = table.rows.iter().find(|r| r.ordinal == n) else {
+            continue;
+        };
+        let ClaimIr::Proof(q) = &row.law else {
+            continue;
+        };
+        let Ok(evidence) = evaluate(table, model, q) else {
+            continue;
+        };
+        // The model's theorem is a conjunction in the order of its
+        // evidence: this is the conjunct at `i`.
+        let conjunct = |i: usize| {
+            let mut law = format!("c_{n}{}", ".2".repeat(i));
+            if i + 1 < evidence.len() {
+                law.push_str(".1");
+            }
+            law
+        };
+        let mut rows = vec![];
+        let mut group = None;
+        let mut complete = true;
+        for (i, e) in evidence.iter().enumerate() {
+            match e {
+                Evidence::Invocation {
+                    function,
+                    method,
+                    inputs,
+                    post,
+                } => {
+                    let found = linked.iter().find(|l| l.id == function.index());
+                    let replies = |l: &Linked| match l.out {
+                        Out::Nothing => 0,
+                        Out::Word | Out::Record => 1,
+                    };
+                    match found {
+                        Some(l)
+                            if l.aligned
+                                && method.fields.len() == l.cells
+                                && method.arguments.len() == l.arrive.len()
+                                && method.reply.len() == replies(l)
+                                && *inputs >= l.cells + l.arrive.len() =>
+                        {
+                            rows.push((l, method, *inputs, post, conjunct(i)))
+                        }
+                        _ => {
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
+                Evidence::Projection(_) => {}
+                Evidence::Refinement {
+                    inputs,
+                    reference,
+                    entries,
+                    ..
+                } if group.is_none() => {
+                    group = Some((*inputs, reference, entries, conjunct(i)));
+                }
+                _ => {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+        if !complete || rows.is_empty() {
+            continue;
+        }
+        if let Some((arity, _, members, _)) = &group {
+            // Every member of the group is a method held to its step,
+            // returns a word, and takes exactly the reference's inputs.
+            if rows.len() != members.len()
+                || members.iter().any(|(f, _)| {
+                    !rows.iter().any(|(l, _, inputs, _, _)| {
+                        l.id == f.index()
+                            && l.out == Out::Word
+                            && inputs == arity
+                            && *inputs == l.cells + l.arrive.len()
+                    })
+                })
+            {
+                continue;
+            }
+            if !text.contains(REFERENCE) {
+                text.push_str(REFERENCE);
+            }
+        }
+        for (l, method, inputs, post, law) in rows {
+            let id = l.id;
+            let symbol = &l.symbol;
+            let d = l.cells;
+            let k = l.arrive.len();
+            let x = |range: std::ops::Range<usize>| range.map(|i| format!("x{i}")).collect::<Vec<_>>();
+            let before = x(0..d);
+            let request = x(d..d + k);
+            let extra = x(d + k..inputs);
+            let after = x(inputs..inputs + d);
+            let arrive = l.arrive.iter().map(|a| format!("x{}", d + a)).collect::<Vec<_>>();
+            let all = before.iter().chain(&arrive).cloned().collect::<Vec<_>>();
+            let result = format!("x{}", inputs + d);
+            let (reply, model_reply, observation) = match l.out {
+                Out::Nothing => ("_".to_owned(), "_".to_owned(), "method-commit"),
+                Out::Word => (
+                    format!(".word {result}"),
+                    format!("some {result}"),
+                    "method-commit-and-word",
+                ),
+                Out::Record => (
+                    format!(".record [{result}]"),
+                    format!("some {result}"),
+                    "method-commit-and-receipt",
+                ),
+            };
+            let mut obtained = after.clone();
+            if l.out != Out::Nothing {
+                obtained.push(result.clone());
+            }
+            obtained.extend(["call".to_owned(), "post".to_owned()]);
+            let binders = extra
+                .iter()
+                .map(|v| format!(" ({v} : W)"))
+                .collect::<String>();
+            let extras = extra.iter().map(|v| format!(" {v}")).collect::<String>();
+            let mut property = replay::condition(post, None);
+            let mut close = "exact post".to_owned();
+            let mut says = String::new();
+            if let Some((_, reference, members, claim)) = &group {
+                let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
+                let behavior = if matches!(method.program, MethodSource::Call(_)) {
+                    format!("method_behavior_{id}.1")
+                } else {
+                    format!("method_behavior_{id}")
+                };
+                let code = replay::refinement::word(members[index].1);
+                let spec = replay::refinement::word(reference.1);
+                let words = before.iter().chain(&request).cloned().collect::<Vec<_>>();
+                let rho = format!(
+                    "(fun i : Fin {inputs} => {}.getD i.val 0)",
+                    lean_list(&words)
+                );
+                property = format!(
+                    "{property} ∧\n      {result} = HaleIR.eval {rho} ({spec} : HaleIR.Expr {inputs} .word)"
+                );
+                close = format!(
+                    "refine ⟨post, ?_⟩
+    have agree : HaleIR.eval {rho} ({code} : HaleIR.Expr {inputs} .word) = _ :=
+      HaleReference.member {claim} {index} (by decide) (by decide +kernel) (by decide) {rho}
+    rw [← agree]
+    rw [HaleIR.ReturnsStep.at_call {behavior}] at call
+    exact (Option.some.inj (congrArg Prod.snd (Option.some.inj call))).symm"
+                );
+                says = format!(
+                    " The reply is also the value of the group's reference, `{}`, on the state words at entry and the request.",
+                    model.entities.functions[reference.0.index()].name
+                );
+            }
+            let label = format!("c_{n}_method_{id}_linked");
+            let name = &t.name;
+            writeln!(
+                text,
+                "
+/-- The claim `{name}` as a relation on the words of one run of
+    `{symbol}`: the state words at entry followed by the inputs, the
+    state words after, and the reply. The condition is the claim's own,
+    over the same numbered words as the model's theorem `c_{n}`. -/
+def hclaim_{n}_{id}{binders} (all after : List W) (r : HaleTrace.Reply W) : Prop :=
+  match all, after, r with
+  | {}, {}, {reply} =>
+      {property}
+  | _, _, _ => False
+
+/-- The claim `{name}` on the linked body of `{symbol}`. Every run of
+    it leaves the state words and delivers a reply that stand in the
+    claim's relation to the state words and the inputs it started
+    with.{says} The model proves the relation of the method's step, and
+    `handles_{id}` holds the linked method to that step. The premises
+    are in `HaleTrace.Upholds`. The statement names no instruction. -/
+theorem {label}{binders} :
+    HaleTrace.Upholds {} (hclaim_{n}_{id}{extras}) :=
+  HaleTrace.Answers.upholds handles_{id} (by
+    intro s a hs ha
+    replace hs : s.length = {d} := hs
+    replace ha : a.length = {k} := ha
+    rcases s with {} <;>
+      first | (simp at hs; done) | (simp at hs; omega) | skip
+    rcases a with {} <;>
+      first | (simp at ha; done) | (simp at ha; omega) | skip
+    obtain ⟨{}⟩ := {law} {}{extras}
+    have step : method_{id} {} {} = ({}, {model_reply}) := by
+      have h := functional_retry_{id}.2 {} {}
+      rw [call] at h
+      exact (Option.some.inj h).symm
+    simp only [hstate_{id}, hreply_{id}, hclaim_{n}_{id}, List.cons_append, List.nil_append, step,
+      HaleTrace.Reply.ofOption, HaleTrace.Reply.ofRecord]
+    {close})",
+                lean_list(&all),
+                lean_list(&after),
+                l.terms,
+                exactly(&before),
+                exactly(&arrive),
+                obtained.join(", "),
+                before.iter().chain(&request).cloned().collect::<Vec<_>>().join(" "),
+                l.shape.pack(&before),
+                tuple(&request),
+                l.shape.pack(&after),
+                tuple(&before),
+                tuple(&request),
+            )
+            .unwrap();
+            bindings.push(json!({"ordinal":n,"function":id,"symbol":symbol,"theorem":label,
+                "observation":observation,"execution":format!("handles_{id}")}));
+        }
     }
 }
