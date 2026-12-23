@@ -604,17 +604,20 @@ fn equation(
     if !matches!(&reference, Apply(f,_) if ir.functions[*f].result == Sort::Word) {
         return Err("induction did not establish the complete returned value");
     }
-    if params.is_empty() || !public.is_empty() {
-        return Err("induction does not establish all constructor cases");
-    }
-    if let [(Sort::Word, init)] = params.as_slice() {
+    // A single additional accumulator can be generalized independently
+    // of any public inputs. Only the fresh slot may be specialized to an
+    // identity. The induction still quantifies over every public argument.
+    if let [(Sort::Word, init)] = &params[public.len()..] {
         for (op, identity) in [(Op::Add, 0), (Op::Mul, 1)] {
             if init != &Lit(identity) {
                 continue;
             }
             // Specializing at the original argument recovers the
             // observation by the left or right identity law.
-            for (a, b) in [(reference.clone(), Slot(1)), (Slot(1), reference.clone())] {
+            for (a, b) in [
+                (reference.clone(), Slot(arity)),
+                (Slot(arity), reference.clone()),
+            ] {
                 let mut candidate = Lemma {
                     bits: vec![],
                     guarded: vec![],
@@ -627,6 +630,9 @@ fn equation(
                 }
             }
         }
+    }
+    if params.is_empty() || !public.is_empty() {
+        return Err("induction does not establish all constructor cases");
     }
     // Bound the separate search for linear contexts and its use mask.
     if params.len() > 4 {
