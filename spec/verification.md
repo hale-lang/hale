@@ -2547,10 +2547,17 @@ These little-endian observations all require the extent premise
 stated above. The manifest lists the additional ownership and
 fallback premises separately in the transfer's `little_endian` row.
 
-For multiple stores the compiler separately checks differences between
-pre-state expressions and post-state words in the return expression. Each
-explicit comparison needs a signed error proof for that same reference
-and assigned value. No component interval follows from an aggregate
+For multiple stores the compiler checks each explicit difference between
+a pre-state expression and a post-state word in the return expression.
+A component report names one reference per written slot.
+`HaleIR.Buffer.Scatter.Transfer.declared` checks that the projected return
+expression contains a comparison for every reported slot and that all
+its comparisons use structurally identical pre-state references. This
+includes comparisons inside guards and zero-weight terms, even if their
+own bounds could not be proved. Conflicting references leave just that
+slot unresolved. Other components and scalar claims remain independent.
+Each reported comparison also needs a signed error proof for that same
+reference and assigned value. No component interval follows from an aggregate
 bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
 component intervals against decoded words of the same final heap.
 Its `device` rule substitutes one external call, with one optional

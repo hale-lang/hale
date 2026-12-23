@@ -144,6 +144,7 @@ fn components(row: &Value, lean: &mut String) -> Result<(), String> {
         "
 example : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} observations_{id} {complete} :=
   transfer_buffer_{id}
+example : ∀ r ∈ observations_{id}, r.Declared := transfer_buffer_{id}.declared
 example : observations_{id}.map (fun r => (r.slot.val, r.lo, r.hi)) =
     [{reports}] := by decide +kernel"
     )

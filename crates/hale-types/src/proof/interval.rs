@@ -119,38 +119,86 @@ fn product(x: Bound, y: Bound) -> Option<Bound> {
     ))
 }
 
+#[derive(Clone, Copy)]
+enum Reference<'a> {
+    Absent,
+    One(&'a Term),
+    Conflict,
+}
+
+/// Collect every pre-state reference before attempting any proof. Use
+/// eager boolean conjunction throughout so a post-state operand cannot
+/// hide a second observation in a sibling expression or guard.
+struct References<'a> {
+    inputs: usize,
+    slots: Vec<Reference<'a>>,
+}
+
+impl<'a> References<'a> {
+    fn condition(&mut self, guard: &'a Condition<usize>) -> bool {
+        use Condition::*;
+        match guard {
+            Bool(_) => true,
+            Compare(_, x, y) => self.word(x) & self.word(y),
+            Not(c) => self.condition(c),
+            And(x, y) | Or(x, y) | Implies(x, y) => self.condition(x) & self.condition(y),
+        }
+    }
+
+    fn word(&mut self, term: &'a Term) -> bool {
+        use hale_model::proof::Word::*;
+        match term {
+            Lit(_) => true,
+            Arg(i) => *i < self.inputs,
+            Neg(x) | BitNot(x) | Shl(x, _) | Shr(x, _) => self.word(x),
+            Add(x, y) | Mul(x, y) | BitAnd(x, y) | BitOr(x, y) | BitXor(x, y) => {
+                self.word(x) & self.word(y)
+            }
+            Repeat(n, x, y) => self.word(n) & self.word(x) & self.word(y),
+            If(c, x, y) => self.condition(c) & self.word(x) & self.word(y),
+            Sub(x, y) => {
+                let prior = self.word(x);
+                let rhs = self.word(y);
+                if let (true, Arg(i)) = (prior, y.as_ref()) {
+                    if let Some(slot) = i
+                        .checked_sub(self.inputs)
+                        .and_then(|j| self.slots.get_mut(j))
+                    {
+                        *slot = match *slot {
+                            Reference::Absent => Reference::One(x),
+                            Reference::One(old) if old == x.as_ref() => Reference::One(old),
+                            _ => Reference::Conflict,
+                        };
+                    }
+                }
+                prior && rhs
+            }
+        }
+    }
+}
+
 /// Certify explicit reference-minus-output observations independently
 /// of any enclosing scalar predicate. A refuted aggregate cannot justify
 /// an observation or invalidate a separate arithmetic derivation.
 pub fn written(update: &Assignment, inputs: usize) -> Vec<Option<(Term, Bound)>> {
-    let mut entries = update.stores.iter().map(|_| None).collect::<Vec<_>>();
-    let mut work = vec![&update.result];
-    while let Some(term) = work.pop() {
-        if let Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) = term {
-            work.extend([b.as_ref(), a.as_ref()]);
-        }
-        let Term::Sub(left, right) = term else {
-            continue;
-        };
-        let Term::Arg(i) = **right else { continue };
-        let Some(slot) = i.checked_sub(inputs).filter(|&j| j < entries.len()) else {
-            continue;
-        };
-        if entries[slot].is_some()
-            || left
-                .bind(&mut |j| (*j < inputs).then_some(Term::Arg(*j)).ok_or(()))
-                .is_err()
-        {
-            continue;
-        }
-        let value = &update.stores[slot].value;
-        let diff = Term::Sub(left.clone(), Box::new(value.clone()));
-        let Some(cert) = bound(&diff) else { continue };
-        if matches!(cert.rule.as_ref(), Rule::Exact { .. }) {
-            entries[slot] = Some((diff, cert));
-        }
-    }
-    entries
+    let mut references = References {
+        inputs,
+        slots: vec![Reference::Absent; update.stores.len()],
+    };
+    references.word(&update.result);
+    references
+        .slots
+        .into_iter()
+        .zip(&update.stores)
+        .map(|(reference, cell)| {
+            let Reference::One(left) = reference else {
+                return None;
+            };
+            let diff = Term::Sub(Box::new(left.clone()), Box::new(cell.value.clone()));
+            let cert = bound(&diff)?;
+            matches!(cert.rule.as_ref(), Rule::Exact { .. }).then_some((diff, cert))
+        })
+        .collect()
 }
 
 fn mask(t: &Term) -> Option<(&Term, i64)> {
@@ -273,6 +321,39 @@ mod tests {
 
     fn masked(m: i64) -> Term {
         Term::BitAnd(Arg(0).into(), Lit(m).into())
+    }
+
+    #[test]
+    fn unprovable_alternatives_still_conflict_inside_guards_and_masks() {
+        let reference = Term::Sub(masked(15).into(), Arg(1).into());
+        let alternative = Term::Sub(Arg(0).into(), Arg(1).into());
+        let check = |result| {
+            let update = Assignment {
+                port: 1,
+                stores: vec![hale_model::proof::WordStore {
+                    index: Lit(0),
+                    value: masked(12),
+                    readback: vec![Lit(0), Lit(0)],
+                }],
+                result,
+            };
+            written(&update, 1)[0].is_some()
+        };
+        assert!(check(reference.clone()));
+        assert!(!check(alternative.clone()));
+        let guarded = |test| {
+            Term::If(
+                Condition::Compare(Compare::Lt, test, Lit(0)).into(),
+                reference.clone().into(),
+                Lit(0).into(),
+            )
+        };
+        assert!(check(guarded(reference.clone())));
+        assert!(!check(guarded(alternative.clone())));
+        assert!(!check(Term::Add(
+            reference.into(),
+            Term::BitAnd(alternative.into(), Lit(0).into()).into(),
+        )));
     }
 
     #[test]

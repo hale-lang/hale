@@ -738,6 +738,63 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
 }
 
 #[test]
+fn conflicting_component_references_leave_only_that_slot_open() {
+    use serde_json::json;
+    let dir = scratch("conflicting-observations");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/rounded_layer.hl")).unwrap();
+    let with_reference = |name: &str| {
+        src.replace(
+            "return (lo - output[1])",
+            &format!("return 0 * ({name} - output[1]) + (lo - output[1])"),
+        )
+    };
+    let repeated = package(&dir, &with_reference("lo"), true);
+    let complete = &repeated["external_transfers"][0];
+    assert_eq!(complete["complete"], true);
+    assert_eq!(
+        complete["components"],
+        json!([
+            {"slot":0,"index":1,"error":[-2032,2048]},
+            {"slot":1,"index":3,"error":[-4064,4096]},
+        ])
+    );
+    let pkg = dir.join("pkg");
+    let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let observations = proof
+        .lines()
+        .find(|l| l.starts_with("def observations_0 "))
+        .unwrap();
+
+    // Both pointwise errors for the first slot have arithmetic proofs,
+    // but the new first occurrence compares the assigned word to itself.
+    let m = package(&dir, &with_reference("a"), true);
+    assert_eq!(m["term_proofs"], json!([0, 1]));
+    assert_eq!(m["buffers"][0]["execution"]["status"], "proved");
+    let partial = &m["external_transfers"][0];
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["unresolved_slots"], json!([0]));
+    assert_eq!(partial["components"], json!([complete["components"][1]]));
+    assert!(partial["trajectory"]["theorem"].is_string());
+    check(&dir);
+    if let Some(lake) = lake() {
+        // The store values are unchanged. Replay the original references
+        // against the new return expression, independently of all bounds.
+        let stale = observations.replacen("observations_0", "stale", 1);
+        fs::write(pkg.join("Conflict.lean"), format!(
+            "import Proofs\n{stale}\nexample : ∀ r ∈ stale, r.Declared :=\n  List.forall_mem_cons.mpr ⟨⟨rfl, rfl⟩, List.forall_mem_cons.mpr ⟨⟨rfl, rfl⟩, List.forall_mem_nil _⟩⟩\n"
+        )).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "Conflict.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && error.contains("rfl"), "{error}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn only_explicit_component_differences_receive_external_contracts() {
     use serde_json::json;
     let dir = scratch("strided-output");

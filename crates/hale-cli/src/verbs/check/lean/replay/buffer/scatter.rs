@@ -111,6 +111,7 @@ pub(super) fn transfer(
     let complete = unresolved.is_empty();
     let root = format!("transfer_buffer_{id}");
     let reports = format!("observations_{id}");
+    let declared = all(vec!["⟨rfl, rfl⟩".to_owned(); entries.len()]);
     let entries = entries.join(", ");
     let proofs = all(proofs);
     writeln!(
@@ -118,7 +119,7 @@ pub(super) fn transfer(
         "
 def {reports} : List (HaleIR.Buffer.Scatter.Comparison assign_{id}) := [{entries}]
 theorem {root} : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} {reports} {complete} :=
-  HaleIR.Buffer.Scatter.compose store_{id} bytes_{id} (by decide +kernel) {proofs}"
+  HaleIR.Buffer.Scatter.compose store_{id} bytes_{id} (by decide +kernel) {declared} {proofs}"
     )
     .unwrap();
     if ordered {

@@ -272,6 +272,64 @@ def Comparison.Bound (r : Comparison p) : Prop :=
   ∀ ρ, r.lo ≤ (eval ρ r.reference : W).toInt - (eval ρ r.field.value : W).toInt ∧
     (eval ρ r.reference : W).toInt - (eval ρ r.field.value : W).toInt ≤ r.hi
 
+/-- Project the pre-state part of an expression and collect every
+reference minus a direct post-state slot. Visit both sides of guards
+and all arithmetic operands, including those multiplied by zero. -/
+structure References (n : Nat) (t : Ty) where
+  prior : Option (Expr n t)
+  pairs : List (Nat × Expr n .word)
+
+namespace References
+variable {n : Nat} {a b c d : Ty}
+
+def unary (f : Expr n a → Expr n b) (x : References n a) : References n b :=
+  ⟨x.prior.map f, x.pairs⟩
+
+def binary (f : Expr n a → Expr n b → Expr n c)
+    (x : References n a) (y : References n b) : References n c :=
+  ⟨f <$> x.prior <*> y.prior, x.pairs ++ y.pairs⟩
+
+def ternary (f : Expr n a → Expr n b → Expr n c → Expr n d)
+    (x : References n a) (y : References n b) (z : References n c) : References n d :=
+  ⟨f <$> x.prior <*> y.prior <*> z.prior, x.pairs ++ y.pairs ++ z.pairs⟩
+
+def collect {k : Nat} (pre : Nat) : {t : Ty} → Expr k t → References pre t
+  | _, .lit x => ⟨some (.lit x), []⟩
+  | _, .flag x => ⟨some (.flag x), []⟩
+  | _, .arg i => ⟨if h : i.val < pre then some (.arg ⟨i.val, h⟩) else none, []⟩
+  | _, .neg x => unary .neg (collect pre x)
+  | _, .shl x k => unary (fun t => .shl t k) (collect pre x)
+  | _, .shr x k => unary (fun t => .shr t k) (collect pre x)
+  | _, .negated x => unary .negated (collect pre x)
+  | _, .sub x y =>
+      let left := collect pre x
+      let both := binary .sub left (collect pre y)
+      match y, left.prior with
+      | .arg i, some e =>
+          if pre ≤ i.val then { both with pairs := (i.val - pre, e) :: both.pairs } else both
+      | _, _ => both
+  | _, .add x y => binary .add (collect pre x) (collect pre y)
+  | _, .mul x y => binary .mul (collect pre x) (collect pre y)
+  | _, .band x y => binary .band (collect pre x) (collect pre y)
+  | _, .bor x y => binary .bor (collect pre x) (collect pre y)
+  | _, .bxor x y => binary .bxor (collect pre x) (collect pre y)
+  | _, .eq x y => binary .eq (collect pre x) (collect pre y)
+  | _, .lt x y => binary .lt (collect pre x) (collect pre y)
+  | _, .le x y => binary .le (collect pre x) (collect pre y)
+  | _, .both x y => binary .both (collect pre x) (collect pre y)
+  | _, .either x y => binary .either (collect pre x) (collect pre y)
+  | _, .repeatAdd x y z => ternary .repeatAdd (collect pre x) (collect pre y) (collect pre z)
+  | _, .choose x y z => ternary .choose (collect pre x) (collect pre y) (collect pre z)
+
+end References
+
+/-- A reported slot needs an explicit observation. All its occurrences
+must name the same reference, independent of which bounds were found. -/
+def Comparison.Declared (r : Comparison p) : Prop :=
+  let xs := (References.collect s.reads.length p.result).pairs.filterMap
+    fun (slot, e) => if slot = r.slot.val then some e else none
+  xs.isEmpty = false ∧ xs = List.replicate xs.length r.reference
+
 /-- One status for the whole external operation. Its final heap is
 observable on failure too. Success reports the destination words from
 that heap, regardless of the external implementation's write order. -/
@@ -296,6 +354,7 @@ structure Transfer (p : Program s) (expanded : Expr s.reads.length .word)
   source : Safe p expanded
   projection : Projected p expanded
   coverage : (reports.map (fun r => r.slot.val) = List.range p.stores.length) ↔ complete = true
+  declared : ∀ r ∈ reports, r.Declared
   perWord : ∀ r ∈ reports, r.field.Transfer r.field.value r.reference r.lo r.hi
   device : Substitute p reports
   repeated : ∀ r ∈ reports, ∀ v m n, Fits s v →
@@ -319,10 +378,11 @@ structure Transfer (p : Program s) (expanded : Expr s.reads.length .word)
 theorem compose {reports : List (Comparison p)} {complete : Bool}
     (ok : Safe p expanded) (bytes : Projected p expanded)
     (covers : (reports.map (fun r => r.slot.val) = List.range p.stores.length) ↔ complete = true)
+    (declared : ∀ r ∈ reports, r.Declared)
     (bound : ∀ r ∈ reports, r.Bound) : Transfer p expanded reports complete := by
   have perWord : ∀ r ∈ reports, r.field.Transfer r.field.value r.reference r.lo r.hi :=
     fun r hr => Assignment.compose (ok.stores _ (List.get_mem p.stores r.slot)) (bound r hr)
-  refine ⟨ok, bytes, covers, perWord, ?_, ?_, ?_⟩
+  refine ⟨ok, bytes, covers, declared, perWord, ?_, ?_, ?_⟩
   · intro v m call extra fits required r hr
     have err := required r hr
     rw [bytes.words v m fits r.field (List.get_mem p.stores r.slot)] at err
