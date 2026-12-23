@@ -65,7 +65,8 @@ pub(crate) fn derive(
         });
     let mut facts = Facts::default();
     if terms || programs.iter().flat_map(|p| &p.items).any(|d| {
-        matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
+        matches!(d, TopDecl::Fn(f) if f.export)
+            || matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
     }) {
         facts.meanings = project_meanings();
     }
