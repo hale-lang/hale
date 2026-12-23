@@ -33,7 +33,9 @@ pub(super) fn applies(machine: &StateMachine) -> bool {
 pub(super) fn followed(target: TargetSpec) -> bool {
     matches!(
         (target.arch, target.os),
-        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+        (TargetArch::X86_64, TargetOs::Linux)
+            | (TargetArch::Aarch64, TargetOs::MacOs)
+            | (TargetArch::Wasm32, _)
     )
 }
 
