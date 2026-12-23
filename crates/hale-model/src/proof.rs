@@ -2,6 +2,8 @@
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
 pub mod index;
+#[path = "proof/index/surface.rs"]
+mod index_surface;
 pub mod logic;
 pub mod meaning;
 pub mod structural;
@@ -27,6 +29,8 @@ pub enum Predicate {
     Deadline(i64),
     Budget { ns: i64, step: i64, delay: i64 },
     Theorem(String),
+    Index(index::Statement),
+    InvalidIndex(String),
     /// The resolved source name of an ordinary reference definition.
     Refines(String),
 }
@@ -478,6 +482,8 @@ impl Predicate {
             StepBound(n) => ("step_bound", None, Some(*n)),
             Deadline(ns) => ("deadline", None, Some(*ns)),
             Theorem(x) => ("theorem", Some(x), None),
+            Index(_) => ("theorem", None, None),
+            InvalidIndex(_) => ("invalid_theorem", None, None),
             Refines(x) => ("refines", Some(x), None),
         }
     }
@@ -485,6 +491,7 @@ impl Predicate {
     pub fn operand_expression(&self) -> Option<String> {
         match self {
             Self::Budget { step, delay, .. } => Some(format!("cost({step}, {delay})")),
+            Self::Index(s) => Some(s.to_string()),
             _ => self.formula().map(ToString::to_string),
         }
     }
@@ -500,6 +507,7 @@ impl Predicate {
         match self {
             Self::ExactlyOnce(_) | Self::SessionOnce(_) => (0, 2),
             Self::Equivalent => (2, 0),
+            Self::Index(_) | Self::InvalidIndex(_) => (0, 0),
             _ => (1, 0),
         }
     }
@@ -510,6 +518,8 @@ impl Predicate {
         }
         let (word, _, _) = self.parts();
         let args = match self {
+            Self::Index(s) => s.to_string(),
+            Self::InvalidIndex(_) => String::new(),
             Self::SessionOnce(x) => {
                 return Some(format!(
                     "require exactly_once(topic {}, topic {}, {x}, session)",
