@@ -205,8 +205,10 @@ fn windowed(s: Plan, n: Int, window: Int) -> Output {
     return stream(s, n, Octets { node: Item::End }, window);
 }
 // Raw DEFLATE has no wrapper advertising a smaller history.
-fn expected(s: Plan, n: Int) -> Output { return windowSpec(s, n, 32768); }
-fn fused(s: Plan, n: Int) -> Output { return windowed(s, n, 32768); }
+fn expected(s: Plan, n: Int) -> Output {
+    return limit(expand(s, Octets { node: Item::End }, 32768), n);
+}
+fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }, 32768); }
 fn status(xs: Output) -> Int {
     return match xs.node {
         ResultCode::End -> 0,

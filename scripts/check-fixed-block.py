@@ -249,21 +249,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", type=Path, default=ROOT / "target/release/hale")
     hale = parser.parse_args().hale.resolve()
-    calls = []
-    expected = []
-    for block, room, prefix, status in vectors():
-        calls.append(f"    checkBlock({octets(block)}, {room});")
-        expected.extend([*prefix, 256 + status] * 2)
-    num_reads = len(calls)
-    for frame, room, prefix, status in [*frames(), *mixed(), *windows()]:
-        calls.append(f"    checkFrame({octets(frame)}, {room});")
-        expected.extend([*prefix, 256 + status] * 2)
-    num_frames = len(calls) - num_reads
-    calls.append("    println(-1);")
     # Zero through seven nine-bit symbols exercise every possible
     # amount of terminal padding in the literal writer.
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
+    check(hale, vectors(), [*frames(), *mixed()], messages)
+    # A fresh process bounds retained Wasm arena space for the long
+    # cross-block copies. Exercise all cases on both targets.
+    long_copies = list(windows())
+    for i in range(0, len(long_copies), 8):
+        check(hale, [], long_copies[i:i + 8], [])
+
+
+def check(hale, blocks, wrappers, messages):
+    calls = []
+    expected = []
+    for block, room, prefix, status in blocks:
+        calls.append(f"    checkBlock({octets(block)}, {room});")
+        expected.extend([*prefix, 256 + status] * 2)
+    num_reads = len(calls)
+    for frame, room, prefix, status in wrappers:
+        calls.append(f"    checkFrame({octets(frame)}, {room});")
+        expected.extend([*prefix, 256 + status] * 2)
+    num_frames = len(calls) - num_reads
+    calls.append("    println(-1);")
     calls.extend(f"    outputBytes(encode({octets(m)}));" for m in messages)
     calls.extend(f"    outputBytes(compress({octets(m)}));" for m in messages)
     with tempfile.TemporaryDirectory() as path:
