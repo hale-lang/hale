@@ -15848,9 +15848,10 @@ impl<'a> Checker<'a> {
                 // typed here, in the locus's body, as its `birth_check`
                 // is, so lowering reads what it is
                 for bm in &bb.members {
-                    if let BusMember::Subscribe { key_filter: Some(KeyFilter::Specific { expr, .. }), .. } = bm {
+                    if let BusMember::Subscribe { subject, key_filter: Some(KeyFilter::Specific { expr, .. }), .. } = bm {
                         self.locals.push();
-                        let _ = self.check_expr(expr);
+                        let got = self.check_expr(expr);
+                        self.check_identity_filter(subject, expr, &got);
                         self.locals.pop();
                     }
                 }
@@ -20338,6 +20339,33 @@ impl<'a> Checker<'a> {
                 ),
             ));
             return;
+        }
+    }
+
+    /// Dispatch compares bits. Check the resolved domain of the entire
+    /// filter expression, including nested fields and inferred literals.
+    fn check_identity_filter(&mut self, subject: &BusSubject, expr: &Expr, got: &Ty) {
+        if self.scalars.is_empty() {
+            return;
+        }
+        let name = match subject {
+            BusSubject::Topic(id) => &id.name,
+            BusSubject::Literal { subject, .. } => {
+                let Some(row) = self.top.topics.by_wire(subject) else { return };
+                &row.name
+            }
+            // Resolved imports have already been rewritten as Topic.
+            BusSubject::QualifiedTopic(_) => return,
+        };
+        let Some(TopSymbol::Topic(topic)) = self.top.lookup(name) else { return };
+        let Some(field) = &topic.keyed_by else { return };
+        let Some(want) = self.field_ty(&topic.payload, field) else { return };
+        let nominal = |t: &Ty| self.scalars.index(t).and_then(|i| self.scalars.identity_root(i)).is_some();
+        if (nominal(&want) || nominal(got)) && !self.flows_into(&want, got, expr) {
+            self.diags.push(Diag::ty(expr.span(), format!(
+                "topic `{name}` expects a key of type `{}`, got `{}`",
+                want.display(), got.display()
+            )));
         }
     }
 

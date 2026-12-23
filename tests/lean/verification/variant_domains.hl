@@ -1,0 +1,22 @@
+unit cent;
+type Money = quantity Int in cent;
+type OrderId = distinct Int;
+type RouteId = distinct Int;
+type Journal { head: Event = Event::Empty; }
+type Event = enum { Empty, Accepted(OrderId, Money, Journal) };
+type Reply = enum { Empty, Accepted(RouteId) };
+
+fn deliver(journal: Journal) -> Reply {
+    return match journal.head {
+        Event::Empty -> Reply::Empty,
+        Event::Accepted(order, amount, tail) -> Reply::Accepted(RouteId(5)),
+    };
+}
+fn main() {
+    let journal = Journal { head: Event::Accepted(OrderId(7), 15cent, Journal { }) };
+    let code = match deliver(journal) {
+        Reply::Empty -> 0,
+        Reply::Accepted(route) -> Int(route),
+    };
+    std::test::assert(code == 5, "reply route");
+}

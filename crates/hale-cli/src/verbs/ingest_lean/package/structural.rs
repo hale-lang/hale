@@ -1,0 +1,400 @@
+//! A structural claim, its command, and the print adapter share an
+//! equation namespace. Inspect direct dependencies before imports are
+//! folded. A helper reachable through another proof is not an invocation.
+use super::{ordinal, rows, theorem, BTreeMap, BTreeSet, Command, Decl, Path, Value};
+use std::fmt::Write;
+
+// A package may omit a structural projection or just its optional
+// outcome. The declaration is still a model root in Proofs.lean.
+// Check ownership before counting a linked claim or command, even
+// when that name has not been selected as a model root elsewhere.
+pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
+    let name = theorem(row, key)?;
+    let Some(claim) = name.strip_prefix("c_") else {
+        return Ok(name);
+    };
+    let (owner, role) = claim.split_once('_').unwrap_or((claim, ""));
+    let Ok(id) = owner.parse::<u64>() else {
+        return Ok(name);
+    };
+    let print = role
+        .strip_prefix("print_")
+        .and_then(|s| s.split_once("_as_"))
+        .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
+    if matches!(role, "" | "projection" | "command" | "outcome") || print {
+        return Err(format!("model proof {name} cannot certify an artifact"));
+    }
+    if row.get("ordinal").is_some() && ordinal(row)? != id {
+        return Err(format!("artifact proof {name} belongs to claim {id}"));
+    }
+    Ok(name)
+}
+
+pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
+    let id = ordinal(row)?;
+    let ns = format!("HaleIR.Equations{id}.");
+    let get = |name: &str| {
+        declarations
+            .get(name)
+            .ok_or_else(|| format!("missing structural dependency `{name}`"))
+    };
+    let indices = |uses: &BTreeSet<String>, field: &str| -> Result<BTreeSet<u64>, String> {
+        uses.iter()
+            .filter_map(|dep| {
+                let (_, part) = dep.strip_prefix("HaleIR.Equations")?.split_once('.')?;
+                let index = part.strip_prefix(field)?.parse::<u64>().ok()?;
+                Some(if dep == &format!("{ns}{field}{index}") {
+                    Ok(index)
+                } else {
+                    Err(format!(
+                        "foreign structural dependency `{dep}` for claim {id}"
+                    ))
+                })
+            })
+            .collect()
+    };
+
+    let projected = rows(row, "functions")?
+        .iter()
+        .map(|f| f["index"].as_u64().ok_or("missing projection index"))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let projection = get(theorem(row, "theorem")?)?;
+    if indices(&projection.type_uses, "Request.r")? != projected
+        || indices(&projection.proof_uses, "run_")? != projected
+    {
+        return Err(format!(
+            "structural function dependency mismatch for claim {id}"
+        ));
+    }
+
+    let members = indices(&get(&format!("c_{id}"))?.proof_uses, "returns_")?;
+    for transfer in row["word_transfers"].as_array().into_iter().flatten() {
+        let name = theorem(transfer, "theorem")?;
+        let proof = get(name)?;
+        let i = transfer["request"]
+            .as_u64()
+            .ok_or("missing transfer request")?;
+        let r = transfer["reference"]
+            .as_u64()
+            .ok_or("missing transfer reference")?;
+        let request = BTreeSet::from([i]);
+        if !members.contains(&i)
+            || indices(&proof.type_uses, "Request.r")? != request
+            || indices(&proof.type_uses, "f")? != BTreeSet::from([r])
+            || indices(&proof.proof_uses, "run_")? != request
+            || indices(&proof.proof_uses, "returns_")? != request
+        {
+            return Err(format!("structural print dependency mismatch for {name}"));
+        }
+    }
+
+    let Some(command) = row["command"].as_str() else {
+        return Ok(());
+    };
+    let projects = |name: &str, result: &str| {
+        let proof = get(name)?;
+        if !proof
+            .type_uses
+            .contains("HaleIR.Structural.Command.Projects")
+            || !["source", "command", result]
+                .iter()
+                .all(|x| proof.type_uses.contains(&format!("{ns}{x}")))
+        {
+            return Err(format!("structural command type mismatch for {name}"));
+        }
+        Ok(proof)
+    };
+    // The entry may use only a subset of the projected requests, or
+    // none after substitution of a pure, unused local initializer.
+    let checked = projects(command, "commandResult")?;
+    let calls = indices(&get(&format!("{ns}command"))?.proof_uses, "Request.r")?;
+    if !calls.is_subset(&projected)
+        || indices(&checked.proof_uses, "run_")? != calls
+        || indices(&get(&format!("{ns}commandResult"))?.proof_uses, "f")? != calls
+    {
+        return Err(format!(
+            "structural command dependency mismatch for {command}"
+        ));
+    }
+    if let Some(outcome) = row["outcome"].as_str() {
+        let proof = projects(outcome, "specifiedResult")?;
+        let mut replaced = BTreeSet::new();
+        // The reference itself can also be a group member. A reflexive
+        // member equation supplies no replacement in the observation.
+        for i in members.intersection(&calls) {
+            let agreement = get(&format!("{ns}returns_{i}"))?;
+            // Unary agreements compare curried functions directly. For
+            // product inputs the theorem compares two entry wrappers.
+            // Never erase the distinction by following arbitrary helpers.
+            let direct = indices(&agreement.type_uses, "f")?;
+            let entries = indices(&agreement.type_uses, "entry")?;
+            let targets = match (direct.is_empty(), entries.is_empty()) {
+                (false, true) => direct,
+                (true, false) => {
+                    for j in &entries {
+                        let wrapper = get(&format!("{ns}entry{j}"))?;
+                        if indices(&wrapper.proof_uses, "f")? != BTreeSet::from([*j]) {
+                            return Err(format!("structural wrapper mismatch for entry{j}"));
+                        }
+                    }
+                    entries
+                }
+                _ => return Err(format!("structural member type mismatch for returns_{i}")),
+            };
+            if !targets.contains(i) || targets.len() > 2 || !targets.is_subset(&projected) {
+                return Err(format!(
+                    "structural member dependency mismatch for returns_{i}"
+                ));
+            }
+            if targets.len() == 2 {
+                replaced.insert(*i);
+            }
+        }
+        if !proof.proof_uses.contains(command)
+            || replaced.is_empty()
+            || indices(&proof.proof_uses, "returns_")? != replaced
+        {
+            return Err(format!(
+                "structural outcome dependency mismatch for {outcome}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Verify the exact observations of each selected structural entry.
+/// Inventory has checked the canonical names. Use only numbers from
+/// these rows to construct the imported constants.
+pub(super) fn observations(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut checks = String::new();
+    for row in m["structural_projections"].as_array().into_iter().flatten() {
+        let id = ordinal(row)?;
+        let ns = format!("HaleIR.Equations{id}");
+        for (role, result) in [("command", "commandResult"), ("outcome", "specifiedResult")] {
+            if row.get(role).is_some() {
+                writeln!(checks,
+                    "example : HaleIR.Structural.Command.Projects {ns}.source {ns}.command {ns}.{result} := @c_{id}_{role}"
+                ).unwrap();
+            }
+        }
+        for t in row["word_transfers"].as_array().into_iter().flatten() {
+            let i = t["request"].as_u64().ok_or("missing transfer request")?;
+            let r = t["reference"]
+                .as_u64()
+                .ok_or("missing transfer reference")?;
+            writeln!(
+                checks,
+                "run_cmd Lean.Elab.Command.liftTermElabM do
+  checkPrint `c_{id}_print_{i}_as_{r} `{ns}.source `{ns}.Request.r{i} `{ns}.f{r}"
+            )
+            .unwrap();
+        }
+    }
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("CheckStructural.lean");
+    const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckStructural.lean");
+    std::fs::write(&helper, format!("{CHECK}\n{checks}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(
+            "could not confirm structural observations against the imported package".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn qualify(s: &str) -> String {
+        if s.starts_with("c_") || s.starts_with("HaleIR.") {
+            s.into()
+        } else {
+            format!("HaleIR.Equations4.{s}")
+        }
+    }
+
+    fn declarations() -> BTreeMap<String, Decl> {
+        // 1 is the member, 2 the reference and 7 an internal helper.
+        // The reference also belongs to this group.
+        let command = "HaleIR.Structural.Command.Projects source command commandResult";
+        let outcome = "HaleIR.Structural.Command.Projects source command specifiedResult";
+        [
+            ("c_4", "f1 f2", "returns_1 returns_2"),
+            (
+                "c_4_projection",
+                "Request.r1 Request.r2 Request.r7",
+                "run_1 run_2 run_7",
+            ),
+            ("c_4_print_1_as_2", "Request.r1 f2", "run_1 returns_1"),
+            ("command", "", "Request.r1 Request.r2"),
+            ("commandResult", "", "f1 f2"),
+            ("c_4_command", command, "run_1 run_2"),
+            ("returns_1", "f1 f2", ""),
+            ("returns_2", "f2", ""),
+            ("c_4_outcome", outcome, "c_4_command returns_1"),
+        ]
+        .into_iter()
+        .map(|(name, ty, body)| {
+            let names = |xs: &str| xs.split_whitespace().map(qualify).collect::<Vec<_>>();
+            let d = json!({"name":qualify(name), "module":"Proofs", "kind":"theorem",
+                "signature":"", "sorry":false, "unsafe":false, "native_decide":false,
+                "type_uses":names(ty), "proof_uses":names(body)});
+            (qualify(name), serde_json::from_value(d).unwrap())
+        })
+        .collect()
+    }
+
+    #[test]
+    fn optional_structural_proofs_cannot_be_reassigned_to_linked_evidence() {
+        let inventory = super::super::inventory;
+        let mut manifest = json!({
+            "theorems":[{"ordinal":4,"theorem":"c_4"},{"ordinal":5,"theorem":"c_5"}],
+            "not_emitted":[], "files":{"Artifact.lean":"digest"},
+            "artifact":{
+                "bindings":[{"ordinal":5,"theorem":"c_5_bytes","cost_theorem":"c_5_cost"}],
+                "entries":[{"execution":"dispatch_checked"}],
+                "coverage":{"call_sites":[{"enclosing_theorem":"owner"}]},
+                "command":{"theorem":"command_checked","reference_outcome":"c_4_outcome",
+                    "prints":"command_prints","input_frame":"command_input",
+                    "evidence":"instruction-semantics"}
+            }
+        });
+        // Even if the optional projection row is missing, referencing
+        // the outcome does not itself establish a linked claim.
+        let (roots, report) = inventory(&manifest).unwrap();
+        assert_eq!(report["linked_claims"], 1);
+        assert_eq!(report["model_only_ordinals"], json!([4]));
+        assert!(!roots.contains("c_4_outcome"));
+        for root in [
+            "c_4",
+            "c_4_outcome",
+            "c_4_command",
+            "c_4_print_1_as_2",
+            "c_4_projection",
+        ] {
+            for path in [
+                "/bindings/0/theorem",
+                "/bindings/0/cost_theorem",
+                "/command/theorem",
+                "/command/prints",
+                "/command/input_frame",
+                "/entries/0/execution",
+                "/coverage/call_sites/0/enclosing_theorem",
+            ] {
+                let mut bad = manifest.clone();
+                *bad["artifact"].pointer_mut(path).unwrap() = json!(root);
+                let error = inventory(&bad).unwrap_err();
+                assert!(
+                    error.contains("model proof") && error.contains(root),
+                    "{path}: {error}"
+                );
+            }
+        }
+        // Keep a genuine artifact root but move the binding to a sibling.
+        manifest["artifact"]["bindings"][0]["ordinal"] = json!(4);
+        assert!(inventory(&manifest)
+            .unwrap_err()
+            .contains("belongs to claim 5"));
+    }
+
+    #[test]
+    fn check_direct_requests_and_member_dependencies_before_folding() {
+        let row = json!({"ordinal":4,"theorem":"c_4_projection",
+            "functions":[{"index":1,"name":"apply"},{"index":2,"name":"reference"},{"index":7,"name":"helper"}],
+            "command":"c_4_command","outcome":"c_4_outcome",
+            "word_transfers":[{"request":1,"reference":2,"theorem":"c_4_print_1_as_2",
+                "conditional":true,"requires":["member_execution","prints_word"]}]});
+        check(&row, &declarations()).unwrap();
+        let products = || {
+            let mut product = declarations();
+            for i in [1, 2] {
+                let mut wrapper = declarations().remove(&qualify("commandResult")).unwrap();
+                wrapper.proof_uses = BTreeSet::from([qualify(&format!("f{i}"))]);
+                product.insert(qualify(&format!("entry{i}")), wrapper);
+                let member = product.get_mut(&qualify(&format!("returns_{i}"))).unwrap();
+                member.type_uses = (i..=2).map(|j| qualify(&format!("entry{j}"))).collect();
+            }
+            product
+        };
+        let mut product = products();
+        check(&row, &product).unwrap();
+        for (name, wrong) in [
+            ("returns_2", "HaleIR.Equations8.entry2"),
+            ("returns_2", "f2"),
+            ("returns_1", "entry7"),
+        ] {
+            let mut forged = products();
+            forged
+                .get_mut(&qualify(name))
+                .unwrap()
+                .type_uses
+                .insert(qualify(wrong));
+            assert!(check(&row, &forged).is_err(), "{name}: {wrong}");
+        }
+        product.get_mut(&qualify("entry2")).unwrap().proof_uses = BTreeSet::from([qualify("f1")]);
+        assert!(check(&row, &product).is_err());
+
+        let mut wrong = row.clone();
+        wrong["functions"][2]["index"] = json!(9);
+        // Distinct indices and correct root names still pass inventory.
+        let m = json!({"theorems":[{"ordinal":4,"theorem":"c_4"}],"not_emitted":[],
+            "structural_projections":[wrong]});
+        super::super::inventory(&m).unwrap();
+        assert!(check(&wrong, &declarations()).is_err());
+
+        for (root, old, new, in_type) in [
+            ("c_4_projection", "run_7", "run_9", false),
+            ("c_4_projection", "Request.r7", "Request.r9", true),
+            ("c_4_print_1_as_2", "f2", "f7", true),
+            ("c_4_print_1_as_2", "Request.r1", "Request.r2", true),
+            (
+                "c_4_print_1_as_2",
+                "run_1",
+                "HaleIR.Equations8.run_1",
+                false,
+            ),
+            ("c_4_print_1_as_2", "returns_1", "returns_2", false),
+            ("command", "Request.r1", "Request.r7", false),
+            ("commandResult", "f1", "f7", false),
+            ("c_4_command", "run_1", "run_7", false),
+            ("c_4_outcome", "specifiedResult", "commandResult", true),
+            ("c_4_outcome", "c_4_command", "c_8_command", false),
+            ("c_4_outcome", "returns_1", "returns_2", false),
+        ] {
+            let mut ds = declarations();
+            let d = ds.get_mut(&qualify(root)).unwrap();
+            let deps = if in_type {
+                &mut d.type_uses
+            } else {
+                &mut d.proof_uses
+            };
+            assert!(deps.remove(&qualify(old)));
+            deps.insert(qualify(new));
+            assert!(check(&row, &ds).is_err(), "{root} {old} -> {new}");
+        }
+
+        // Previously emitted subsets still work. A command can contain
+        // just a literal print after substitution of a pure initializer.
+        let mut partial = row;
+        for key in ["outcome", "word_transfers", "command"] {
+            partial.as_object_mut().unwrap().remove(key);
+            check(&partial, &declarations()).unwrap();
+        }
+        partial["command"] = json!("c_4_command");
+        let mut ds = declarations();
+        for name in ["command", "commandResult", "c_4_command"] {
+            ds.get_mut(&qualify(name)).unwrap().proof_uses.clear();
+        }
+        check(&partial, &ds).unwrap();
+    }
+}
