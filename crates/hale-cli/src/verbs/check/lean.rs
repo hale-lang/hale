@@ -4061,7 +4061,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle)?;
+        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);

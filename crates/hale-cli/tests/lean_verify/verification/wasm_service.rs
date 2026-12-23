@@ -382,6 +382,24 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert_eq!(write["profile"], "wasm-direct");
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
+    // Frame transfers cover the two adapters over this storage
+    // operation. The directly callable leaf keeps its own guarantees.
+    for name in ["Panel.apply", "Panel.commit"] {
+        let entry = service["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["symbol"] == name)
+            .unwrap();
+        let id = entry["function"].as_u64().unwrap();
+        assert_eq!(entry["execution"], format!("service_{id}_session"));
+        assert_eq!(
+            entry["frame_transfer"]["source"],
+            format!("frame_retry_{id}")
+        );
+        assert_eq!(entry["frame_transfer"]["operation"], write["function"]);
+    }
+    assert!(write["frame_transfer"].is_null());
     check_examples(&dir, "wasm-service");
     let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");

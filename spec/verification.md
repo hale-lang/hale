@@ -5500,6 +5500,18 @@ both receipts. Each visible row also records the projected state at
 the return of that call, even on loss. Dropping a result does
 not establish transport loss.
 
+Where the inferred parent frame has a checked retry projection,
+`service_F_session` applies `Partition.bind` to the linked method's
+simulation. A single live receiver has one routing key. Every attempt
+carries its own input and the actual receipt observation, including
+when the transport loses the acknowledgement. A returned record
+contributes its word at the result pointer. A scalar seam contributes
+its returned word. Injectivity is proved for each reply encoding.
+A private step has to preserve the observed state and emit nothing.
+Bounds require a reachable initial state. Classification of a retry
+requires the same input throughout that history. This gives no routing
+guarantee for different receivers and assumes no durable store.
+
 With a derived caller proof, `caller_segments` names separate Wasm
 theorems for the hook's checked pairs. The caller must reach the pair on
 the specified child of the live owner. Given the hook mapping and

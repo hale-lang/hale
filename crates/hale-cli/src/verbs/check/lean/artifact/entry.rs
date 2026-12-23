@@ -480,6 +480,7 @@ pub(super) fn emit(
     model_of: &BTreeMap<u32, String>,
     stable: &BTreeSet<hale_model::FunctionId>,
     lifecycle: &[serde_json::Value],
+    inferred_states: &[serde_json::Value],
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
@@ -1042,7 +1043,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    wasm_service::emit(&services,model,lifecycle,&mut text,&mut entries);
+    wasm_service::emit(&services,model,lifecycle,inferred_states,&mut text,&mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
     wasm_fold::emit(&folds, &mut text, &mut entries, &mut bindings);
     let only_text = bindings.is_empty() && services.is_empty() && folds.is_empty();
