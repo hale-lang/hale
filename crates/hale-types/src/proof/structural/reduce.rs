@@ -4,6 +4,7 @@ use super::*;
 use Value::*;
 
 mod guarded;
+mod masked;
 
 type Checked<T> = Result<T, &'static str>;
 
