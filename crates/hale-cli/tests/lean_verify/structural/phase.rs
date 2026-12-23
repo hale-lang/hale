@@ -1,0 +1,133 @@
+use super::{check, deflate_entry, deflate_library, fs, lake, repo, run, scratch, Command, Path};
+
+fn manifest(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+}
+
+fn withhold(dir: &Path, source: &str, ordinal: usize, old: &str, new: &str) {
+    let altered = source.replace(old, new);
+    assert_ne!(altered, source);
+    fs::write(dir.join("main.hl"), altered).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        dir,
+    );
+    assert_eq!(code, 0, "{old} => {new}\n{out} {err}");
+    let m = manifest(dir);
+    let row = &m["sequence_bounds"][ordinal];
+    assert_eq!(row["theorem"], format!("c_{ordinal}_capacity"));
+    assert_eq!(row["byte_output"]["conditional"], true);
+    assert!(row.get("word_fit").is_none(), "{old} => {new}\n{row}");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(!proof.contains(&format!("theorem c_{ordinal}_capacity_bytes :")));
+}
+
+fn execute(dir: &Path) {
+    let (code, out, err) = run(&["run", "main.hl"], dir);
+    assert_eq!(code, 0, "{out} {err}");
+}
+
+#[test]
+fn fixed_decoder_establishes_both_literal_intervals() {
+    let dir = scratch("fixed-ranges");
+    let main = deflate_entry("fixed_block");
+    // Only the arbitrary wire claim. No encoder laws in scope.
+    let claim = main.split_once("group wires =").unwrap().0;
+    let source = format!("{}\n{claim}", deflate_library());
+    let proof = check(&dir, &source);
+    assert!(proof.contains("Band x3 24 127"));
+    assert!(proof.contains("Band x3 200 255"));
+    assert!(proof.contains("Band.ge "));
+    assert!(proof.contains("Band.sub "));
+    assert!(proof.contains("theorem c_0_capacity_bytes :"));
+    assert_eq!(
+        manifest(&dir)["sequence_bounds"][0]["word_fit"]["theorem"],
+        "c_0_capacity_bytes"
+    );
+
+    // Change the common reader, keeping both implementations equal.
+    // The first change can subtract 48 from 46. The second enters
+    // the nine-bit arm with an empty prefix instead of a long code.
+    for (old, new) in [
+        ("(p * 2 + x) < 24", "(p * 2 + x) < 23"),
+        (
+            "parse(bits(xs), 0, 0, 0, 0, 1, 0, 1)",
+            "parse(bits(xs), 1, 8, 0, 0, 1, 0, 1)",
+        ),
+        ("Bit::Next(x & 1, t)", "Bit::Next(x & 3, t)"),
+        ("(p * 2 + x) - 256", "(p * 2 + x) - 255"),
+    ] {
+        withhold(&dir, &source, 0, old, new);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stored_payload_resets_and_alignment_are_checked_separately() {
+    let dir = scratch("stored-ranges");
+    let source = format!("{}\n{}", deflate_library(), deflate_entry("stored_ranges"));
+    let proof = check(&dir, &source);
+    execute(&dir);
+    let m = manifest(&dir);
+    assert!(m["sequence_bounds"][0].get("word_fit").is_none());
+    assert_eq!(
+        m["sequence_bounds"][1]["word_fit"]["theorem"],
+        "c_1_capacity_bytes"
+    );
+    assert!(proof.contains("Band x3 0 127"));
+    assert!(proof.contains("Band x4 128 128"));
+    assert!(proof.contains("theorem c_1_capacity_bytes :"));
+    for (old, new) in [
+        ("if n < 7 { storedBlock", "if n < 8 { storedBlock"),
+        ("w * 2, left)", "w * 3, left)"),
+        (
+            "storedBlock(t, 0, 0, 0, 1, left - 1)",
+            "storedBlock(t, 0, 0, 1, 1, left - 1)",
+        ),
+    ] {
+        withhold(&dir, &source, 1, old, new);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn counter_discovery_respects_order_initial_values_and_overflow() {
+    let dir = scratch("pulse-width");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/packed_fields.hl")).unwrap();
+    let proof = check(&dir, &source);
+    execute(&dir);
+    assert!(proof.contains("Band x1 32 32"));
+    assert!(proof.contains("Band x3 0 31"));
+    assert!(proof.contains("theorem c_0_capacity_bytes :"));
+    if let Some(lake) = lake() {
+        let narrower = proof.replacen("Band x3 0 31", "Band x3 0 30", 1);
+        assert_ne!(proof, narrower);
+        fs::write(dir.join("Narrower.lean"), narrower).unwrap();
+        let result = Command::new(lake)
+            .args(["env", "lean", "../Narrower.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && log.contains("decide"), "{log}");
+    }
+    for (old, new) in [
+        ("scale * 2", "scale * 4611686018427387904"),
+        ("i < 5", "i < 8"),
+        ("1 & v", "3 & v"),
+    ] {
+        withhold(&dir, &source, 0, old, new);
+    }
+    // The internal reset is still valid. Both public calls start
+    // elsewhere, so the arithmetic premise cannot be discharged.
+    let changed = source.replace("sample(low(xs), 1, 0, 0)", "sample(low(xs), 1, 0, 256)");
+    withhold(
+        &dir,
+        &changed,
+        0,
+        "send(low(xs), n, 1, 0, 0)",
+        "send(low(xs), n, 1, 0, 256)",
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

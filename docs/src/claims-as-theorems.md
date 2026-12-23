@@ -863,6 +863,79 @@ uses a reversed comparison, `4097 != bucket(x, bias)`, even inside
 a nested saturation check. Both examples retain their terminal status
 when a reading fails.
 
+A compiler-generated predicate can also carry this guarantee across
+intermediate data types. To inspect the input conditions on expansion
+and the corresponding proof for a producer, run
+
+```sh
+hale verify tests/lean/verification/plan_ranges.hl --lean plans --lean-derive --check-lean plans
+```
+
+In `plans/Proofs.lean`, find `HaleIR.Equations0.conditionalReady`.
+The selected fields require each literal to fit a byte and each tail to
+satisfy the same predicate. A copy distance is a full word. The program
+still reports invalid distances, even when the output is full. A caller
+can also pass an unmasked literal of 511, so this theorem requires the
+input predicate and gives no `word_fit` entry.
+
+The third claim starts from raw instructions. The ordinary producer
+masks literals and preserves the tail condition through its copy
+builders. Its `c_2_capacity_bytes` theorem therefore applies to all
+instruction sequences. It leaves address fit, ownership and backend
+execution to the caller. In `mail_ranges.hl` the same search tracks a
+sample inside a message, skips the message ID and keeps the terminal
+status intact. A separate header word induces its own visible premise
+on the last claim.
+
+For a parser that builds a literal one bit at a time, inspect the
+generated `region_` declarations in these packages.
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean fixed --lean-derive --check-lean fixed
+hale verify tests/lean/verification/stored_ranges.hl --lean stored --lean-derive --check-lean stored
+hale verify tests/lean/verification/packed_fields.hl --lean packed --lean-derive --check-lean packed
+```
+
+Each row describes the word values allowed at one counter value.
+For the fixed reader, the seven-bit prefix is at least 24. Adding a
+bit therefore gives at least 48, so the first literal subtraction
+cannot underflow. The longer form reaches a prefix between 200 and
+255 before its final bit. In the stored reader, after seven bits the
+accumulator is at most 127 and the next weight is 128. These proofs
+supply `c_0_capacity_bytes` for the fixed reader and
+`c_1_capacity_bytes` for the stored reader, for arbitrary wire inputs.
+
+The compiler must also prove how the parser enters and resets the
+counter and where the one-bit inputs come from. `packed_fields.hl`
+uses different argument and field orders to pack six low bits at a
+time. Changing its initial accumulator to 256 in both implementations
+keeps the comparison valid but leaves the byte guarantee open.
+
+A signed test such as `code < 256` also accepts negative codes. The
+compiler follows the lower bound through the lookup and the table
+builder. To inspect this proof in two domains, run
+
+```sh
+hale verify tests/lean/verification/indexed_codes.hl --lean directory --lean-derive --check-lean directory
+hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
+hale verify tests/lean/verification/decoder.hl --lean decoder --lean-derive --check-lean decoder
+```
+
+The directory example preserves positions while skipping unused
+names. A supplied directory can contain position −2, so the first
+claim retains an input condition. The second claim starts its index
+at zero and bounds the number of names first. Its generated proof
+keeps the position plus the remaining length at most 2^63. Look for
+`Index.current` and `Index.advance` in `directory/Proofs.lean`.
+
+The dynamic reader uses the same argument for a literal alphabet.
+Its limit comes from the actual header field `257 + (s & 31)`.
+The mixed reader also needs the unread suffix to contain only bits
+when it starts the next block. In the decoder package, the scalar and
+streamed comparisons against `frameSpec` have `c_0_capacity_bytes` and
+`c_1_capacity_bytes`. The `zlib.hl` reader has `c_8_capacity_bytes`
+on arbitrary wire inputs, independently of the writer round trip.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

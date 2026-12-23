@@ -106,91 +106,162 @@ fn proof(step: &Step, v: &Value, tail: usize, domain: Domain, depth: usize) -> S
     }
 }
 
+mod indexed;
+mod phase;
+mod transport;
+
+struct Inputs<'a> {
+    premises: &'a str,
+    names: &'a str,
+    unfold: bool,
+}
+
+fn binders(types: &[Sort]) -> String {
+    types
+        .iter()
+        .enumerate()
+        .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
+        .collect()
+}
+
+fn induction(
+    out: &mut String,
+    p: &Proof<'_>,
+    i: usize,
+    inputs: Inputs<'_>,
+    predicate: impl FnOnce(&str) -> String,
+    evidence: impl Fn(Option<(usize, usize)>, &Value) -> String,
+) {
+    let f = &p.program.functions[i];
+    let n = f.inputs.len();
+    let binders = binders(&f.inputs);
+    let args = (0..n).map(|j| format!(" x{j}")).collect::<String>();
+    let goal = predicate(&format!("(f{i}{args})"));
+    writeln!(
+        out,
+        "theorem octets_{i}{binders} : {}{goal} := by",
+        inputs.premises
+    )
+    .unwrap();
+    match f.equations.as_ref().expect("projected") {
+        Equations::Return(v) => {
+            if !inputs.names.is_empty() {
+                writeln!(out, "  intro{}", inputs.names).unwrap();
+            }
+            writeln!(out, "  exact {}", evidence(None, v)).unwrap();
+        }
+        Equations::Cases(rows) => {
+            let Sort::Data(k) = f.inputs[0] else {
+                unreachable!()
+            };
+            let general = if n == 1 {
+                String::new()
+            } else {
+                format!(
+                    " generalizing{}",
+                    (1..n).map(|j| format!(" x{j}")).collect::<String>()
+                )
+            };
+            writeln!(out, "  induction x0{general} with").unwrap();
+            for (tag, v) in rows.iter().enumerate() {
+                let fields = &p.program.families[k].variants[tag].1;
+                let mut names = (n..n + fields.len())
+                    .map(|j| format!(" x{j}"))
+                    .collect::<String>();
+                for (j, t) in fields.iter().enumerate() {
+                    if *t == Sort::Data(k) {
+                        write!(names, " ih{}", n + j).unwrap();
+                    }
+                }
+                writeln!(out, "  | c{tag}{names} =>").unwrap();
+                if !inputs.names.is_empty() {
+                    writeln!(out, "    intro{}", inputs.names).unwrap();
+                }
+                if inputs.unfold {
+                    writeln!(out, "    rw [selected_{k}] at h0").unwrap();
+                }
+                writeln!(
+                    out,
+                    "    rw [f{i}]\n    exact {}",
+                    evidence(Some((k, tag)), v)
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
 pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, parent: &str) {
-    let Some(summaries) = &p.bytes else { return };
+    let Some(batch) = &p.bytes else { return };
+    if let Some(t) = &batch.transport {
+        if !t.states.is_empty() || t.contracts.signed {
+            phase::prelude(out);
+        }
+        if t.contracts.signed {
+            indexed::prelude(out);
+        }
+    }
     writeln!(out, "namespace {ns}\nopen HaleIR.Structural.Output").unwrap();
-    for plan in summaries {
-        let i = plan.function;
-        let f = &p.program.functions[i];
-        let n = f.inputs.len();
-        let binders = f
-            .inputs
-            .iter()
-            .enumerate()
-            .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
-            .collect::<String>();
-        let args = (0..n).map(|j| format!(" x{j}")).collect::<String>();
-        let requires_input = matches!(
+    for plan in &batch.summaries {
+        let inputs = if matches!(
             plan.domain,
             Domain::Stream {
                 requires_input: true
             }
-        );
-        let goal = predicate(plan.domain, &format!("(f{i}{args})"));
-        let premise = if requires_input {
-            "Exact (words x0) → "
+        ) {
+            Inputs {
+                premises: "Exact (words x0) → ",
+                names: " hx",
+                unfold: false,
+            }
         } else {
-            ""
+            Inputs {
+                premises: "",
+                names: "",
+                unfold: false,
+            }
         };
-        let intro = if requires_input { "intro hx\n    " } else { "" };
-        writeln!(out, "theorem octets_{i}{binders} : {premise}{goal} := by").unwrap();
-        match f.equations.as_ref().expect("projected") {
-            Equations::Return(v) => {
-                if requires_input {
-                    writeln!(out, "  intro hx").unwrap();
-                }
-                writeln!(
-                    out,
-                    "  exact {}",
-                    proof(&plan.arms[0], v, tail, plan.domain, 0)
+        induction(
+            out,
+            p,
+            plan.function,
+            inputs,
+            |x| predicate(plan.domain, x),
+            |arm, v| {
+                proof(
+                    &plan.arms[arm.map_or(0, |(_, t)| t)],
+                    v,
+                    tail,
+                    plan.domain,
+                    0,
                 )
-                .unwrap();
-            }
-            Equations::Cases(rows) => {
-                let Sort::Data(k) = f.inputs[0] else {
-                    unreachable!()
-                };
-                let general = if n == 1 {
-                    String::new()
-                } else {
-                    format!(
-                        " generalizing{}",
-                        (1..n).map(|j| format!(" x{j}")).collect::<String>()
-                    )
-                };
-                writeln!(out, "  induction x0{general} with").unwrap();
-                for (tag, v) in rows.iter().enumerate() {
-                    let fields = &p.program.families[k].variants[tag].1;
-                    let mut names = (n..n + fields.len())
-                        .map(|j| format!(" x{j}"))
-                        .collect::<String>();
-                    for (j, t) in fields.iter().enumerate() {
-                        if *t == Sort::Data(k) {
-                            write!(names, " ih{}", n + j).unwrap();
-                        }
-                    }
-                    writeln!(
-                        out,
-                        "  | c{tag}{names} =>\n    {intro}rw [f{i}]\n    exact {}",
-                        proof(&plan.arms[tag], v, tail, plan.domain, 0)
-                    )
-                    .unwrap();
-                }
-            }
-        }
+            },
+        );
     }
+    let (premises, names) = batch
+        .transport
+        .as_ref()
+        .map(|t| transport::emit(out, p, t, tail))
+        .unwrap_or_default();
     writeln!(out, "end {ns}").unwrap();
     let spec = p.spec.1;
     let args = (0..p.program.functions[spec].inputs.len())
         .map(|j| format!(" x{j}"))
         .collect::<String>();
     let capacity = p.capacity.as_ref().unwrap().budget;
+    // An explicit scalar premise may precede the call that fixes the
+    // bit width of its argument.
+    let variables = if batch.unconditional() {
+        args.clone()
+    } else {
+        binders(&p.program.functions[spec].inputs)
+    };
     let statement = |i| {
-        format!("(∀{args}, HaleIR.Structural.Output.Ready source (.r{i}{args}) stream (f{spec}{args}) x{capacity}.toNat)")
+        format!("(∀{variables}, {premises}HaleIR.Structural.Output.Ready source (.r{i}{args}) stream (f{spec}{args}) x{capacity}.toNat)")
     };
     let piece = |idx, suffix: &str| {
         format!(
-            "fun{args} => ⟨{parent}_buffer{}{suffix}{args}, octets_{spec}{args}⟩",
+            "fun{args}{names} => ⟨{parent}_buffer{}{suffix}{args}, octets_{spec}{args}{names}⟩",
             ".2".repeat(idx)
         )
     };
@@ -200,9 +271,14 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, paren
         goal = format!("{} ∧\n  {goal}", statement(*i));
         derivation = format!("And.intro ({}) ({derivation})", piece(idx, ".1"));
     }
-    writeln!(
-        out,
-        "open {ns} in\ntheorem {parent}_bytes :\n  {goal} :=\n  {derivation}"
-    )
-    .unwrap();
+    if batch.unconditional() {
+        writeln!(
+            out,
+            "open {ns} in\ntheorem {parent}_bytes :\n  {goal} :=\n  {derivation}"
+        )
+        .unwrap();
+    } else {
+        // An auxiliary implication, never an unconditional inventory root.
+        writeln!(out,"namespace {ns}\nopen HaleIR.Structural.Output\ntheorem conditionalReady :\n  {goal} :=\n  {derivation}\nend {ns}").unwrap();
+    }
 }

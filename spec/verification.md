@@ -2425,6 +2425,106 @@ retain those facts within their own scope. A second unhandled marker,
 a wider mask or a check at a different index leaves the bound open.
 The proof observes the original word before any narrowing.
 
+If this direct proof leaves the bound open, the compiler can infer
+predicates on intermediate constructor families. Each predicate
+requires the same property on every recursive child and bounds only
+the additional fields demanded by consumers. Different variants can
+carry different obligations, including an embedded family or an
+unrestricted terminal code. A helper may require several arguments
+at arbitrary positions. The search propagates those requirements
+back to the actual arguments, including changed recursive arguments,
+and repeats until the selected fields and input positions stabilize.
+The limit is 64 passes and 131072 expression visits in total. An
+unsupported expression or exhausted search leaves the dependent
+range proof open.
+
+The generated `selected_K` definitions state the inferred predicates
+over the same inductive types as the source equations. In the presence
+of remaining input premises, `HaleIR.EquationsN.conditionalReady`
+states those implications for every member and the reference. This
+is an auxiliary theorem in the generated package. It supplies no
+unconditional `word_fit` evidence. Closing all premises at the public
+reference permits the usual `_bytes` root.
+
+In `plan_ranges.hl`, `expand` requires byte-valued `Literal` fields and
+passes unrestricted `Copy` distances to the window and lookup checks.
+An arbitrary public plan may contain a literal of 511. The producer
+`prepare` masks each literal and passes the remainder through the
+copy builders, so the composed comparison earns `c_2_capacity_bytes`.
+This covers prepared plans through expansion and limiting. Deriving
+the same property for an arbitrary wire parser requires evidence for
+its actual producer equations.
+
+For selected arithmetic payloads, a second analysis discovers an
+inductive table of intervals indexed by a word counter. Common equality
+and disequality tests on ordinary arguments guard the table. Literal
+resets provide row zero. Each continuing edge increments the counter
+or sets the next value directly. A row must establish every possible
+successor or contradict an actual branch guard. At a call from outside
+the recursion the proof must establish a reset or show that the phase
+is inactive. No invariant on internal function parameters is assumed
+at the public boundary.
+
+The compiler checks bounds on the actual 64-bit additions, products
+and subtractions before using mathematical intervals. A failed signed
+less-than test against a nonnegative literal can raise a lower bound on
+the same resolved expression. One-bit fields require an explicit input
+predicate or a producer proof, such as a mask with 1. Generalization
+is over the entire recursive input, including malformed suffixes. The
+analysis attempts up to eight counters and tracks up to eight word
+parameters, 512 relevant call or emission sites and 32 rows per
+function. Each generated arithmetic induction has a local limit of two
+million Lean heartbeats. Unsupported or unbounded arithmetic leaves
+the independent byte adapter and length theorem intact.
+
+For `fixed_block.hl`, the reference parses the actual bit stream.
+In the literal phase the compiler derives prefix intervals of 24 to
+127 at seven bits and 200 to 255 at eight bits. These justify both
+subtractions on the respective literal paths. The resulting
+`c_0_capacity_bytes` covers arbitrary input words and room, including
+invalid and truncated inputs. The independent writer round trip retains
+`c_5_capacity_bytes`. In `stored_ranges.hl`, the same analysis infers
+a payload accumulator between 0 and 127 and weight 128 at the last
+bit. Length validation, skip count, malformed input and terminal
+statuses remain in the ordinary program. These bounds establish the
+byte condition on the projected readers.
+
+A signed upper test against a positive literal at most 256 contributes
+a byte proof only with an independent lower bound on the same lookup
+and arguments. For a word, an unsigned value below 2^63 establishes
+nonnegativity. The compiler follows this property through branches,
+recursive searches and selected fields. A sparse enumeration can
+establish it at each emitted position by proving that the position
+plus the remaining input length is at most 2^63. The current cell
+makes that length positive. The increment and recursive descent
+preserve the inequality without wrapping. A zero start requires the
+actual source to satisfy the length bound.
+
+The compiler can discharge this premise through the same capacity
+rule on an internal prefix traversal. It can expose a constructor
+helper whose fields are formal parameters, unfolding that helper
+in the proof. The count argument must itself be bounded at its callers.
+Static initializers support nonnegative literals, a bitwise AND with
+a nonnegative literal on the right, and checked addition. An arbitrary
+count argument can instead induce a visible input condition.
+
+In `dynamic_block.hl`, the literal alphabet comes from
+`take(widths, nl)`, with `nl` initialized to `257 + (s & 31)`.
+The bound of 288 on this count holds before any further validation.
+The enumerator starts at zero. A selected lookup returns a nonnegative
+code or a nonnegative sentinel, so the branch that emits a literal
+establishes its byte range. The result is `c_1_capacity_bytes`.
+An unrestricted caller-supplied codebook can contain negative indices.
+
+For a mixed stream the one-bit predicate also follows the unread
+suffix through a block boundary and into the next header. In
+`decoder.hl`, `c_0_capacity_bytes` and `c_1_capacity_bytes` apply
+to the scalar and streamed readers against `frameSpec` for every finite
+wire input and unsigned room. The comparison against `baseline` also
+has `c_7_capacity_bytes`. These proofs cover any emitted prefix on
+malformed input. Correctness of the wire format against an external
+standard and the linked implementation remain separate obligations.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies
@@ -2441,7 +2541,8 @@ For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
 payload words are masked with 255. The round-trip theorem
 `c_9_capacity_bytes` covers arbitrary finite input and all unsigned
 budgets. This range proof covers the round trip through the writer.
-Arbitrary malformed input is a separate decoder obligation. In
+The separate `c_8_capacity_bytes` covers the decoder on arbitrary
+wire inputs, including malformed input. In
 `ledger_bytes.hl`, two implementations refine a reference that skips
 input cells, masks a transformed signal and may report exhaustion.
 Its budget is argument 2 and its terminal payload can exceed 255.
