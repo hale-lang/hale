@@ -29,3 +29,17 @@ def observed := Recording.picture sweep_0_0 2 (fun _ _ => List.replicate 8 0)
 #guard observed [4,2] == some 224
 #guard observed [4,5] == some 96
 #guard observed [8,8] == none
+
+-- Changing both the scene and the source range to width zero must
+-- not make the required observations vacuous.
+open HaleIR.Sampling.Visibility.Orthographic
+def emptyRows := { camera_0_0 with axes := [0,8] }
+def emptyCols := { camera_0_0 with axes := [8,0] }
+def emptySweep : Sweep 4 := { sweep_0_0 with axes := [0,8], args := sweep_0_0.args }
+#guard decide camera_0_0.Spatial
+#guard !decide emptyRows.Spatial
+#guard !decide emptyCols.Spatial
+#guard !decide ({ camera_0_0 with axes := [] } : Camera).Spatial
+#guard !decide (Layout emptyRows emptySweep 25)
+#guard !(@decide (Reads emptyRows coin (fun _ _ => []) (fun _ _ => none) 0)
+  (by unfold Reads; infer_instance))

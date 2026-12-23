@@ -203,10 +203,13 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                                 match scene["status"].as_str() {
                                     Some("checked") => {
                                         let t = theorem(scene, "theorem")?;
+                                        let axes = rows(output, "axes")?;
+                                        let steps = rows(scene, "steps")?;
                                         if t != format!("{name}_scene")
                                             || !roots.insert(t)
                                             || v.get("depth").is_none()
-                                            || rows(scene, "steps")?.is_empty()
+                                            || axes.is_empty() || steps.len() != axes.len()
+                                            || axes.iter().chain(steps).any(|n| n.as_u64().is_none_or(|d| d == 0))
                                             || rows(scene, "objects")?.is_empty()
                                             || scene["slab_half_width"].as_u64().is_none()
                                             || scene["background"].as_i64().is_none()
@@ -632,12 +635,21 @@ mod tests {
         m["sampling"][0]["output"]["visibility"]["depth"] =
             json!({"theorem":"c_3_sampling_1_depth","gap_upper_bound":10});
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_depth"));
+        m["sampling"][0]["output"]["axes"] = json!([2]);
         m["sampling"][0]["output"]["visibility"]["scene"] = json!({
             "theorem":"c_3_sampling_1_scene","status":"checked","steps":[3],
             "objects":[{"center":[1],"value":3,"squared_radius":1,"depth":5,"closed":true}],
             "background":0,"slab_half_width":4
         });
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_scene"));
+        for axes in [json!([]), json!([0]), json!([2, 1]), json!([-1])] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["axes"] = axes;
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut wrong = m.clone();
+        wrong["sampling"][0]["output"]["visibility"]["scene"]["steps"] = json!([0]);
+        assert!(inventory(&wrong).is_err());
         m["sampling"][0]["output"]["visibility"]["scene"]["host"] =
             json!({"theorem":"c_3_sampling_1_marginal","status":"conditional"});
         assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_marginal"));

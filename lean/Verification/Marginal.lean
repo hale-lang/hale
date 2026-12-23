@@ -133,8 +133,16 @@ theorem accepted {actual : Option Rat} {target δ : Rat}
     has to be successful. -/
 def Reads (c : Camera) (seeds : Population β) (gen : β → Tape)
     (actual : β → Position → Option Rat) (δ : Rat) : Prop :=
-  0 ≤ δ ∧ ∀ s ∈ seeds.values, ∀ p ∈ positions c.axes,
+  0 ≤ δ ∧ c.Spatial ∧ ∀ s ∈ seeds.values, ∀ p ∈ positions c.axes,
     accepts (actual s p) (average (c.signal p) (gen s p)) δ = true
+
+/-- No accepted population can omit every reading. In particular each
+    seed supplies a value at the coordinate with all indices zero. -/
+theorem Reads.atOrigin {actual : β → Position → Option Rat} {δ : Rat}
+    (ok : Reads c seeds gen actual δ) {s : β} (hs : s ∈ seeds.values) :
+    ∃ y, actual s (List.replicate c.axes.length 0) = some y := by
+  obtain ⟨y, present, _⟩ := accepted (ok.2.2 s hs _ (origin_mem ok.2.1.2))
+  exact ⟨y, present⟩
 
 def risk (c : Camera) (seeds : Population β) (value : β → Position → Rat)
     (cost : Rat → Rat) : Rat :=
@@ -172,11 +180,10 @@ variable {actual : β → Position → Option Rat} {δ : Rat}
 def read (actual : β → Position → Option Rat) (s : β) (p : Position) : Rat :=
   (actual s p).getD 0
 
-theorem measured (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec)
-    (law : Law d f seeds gen) (ok : Reads c seeds gen actual δ)
-    {s : β} (hs : s ∈ seeds.values) {p : Position} (hp : p ∈ positions c.axes) :
-    (read actual s p - normalized d f gen s p).abs ≤ δ := by
-  obtain ⟨y, out, err⟩ := accepted (ok.2 s hs p hp)
+theorem normalized_signal (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec)
+    (law : Law d f seeds gen) {s : β} (hs : s ∈ seeds.values)
+    {p : Position} (hp : p ∈ positions c.axes) :
+    normalized d f gen s p = average (c.signal p) (gen s p) := by
   rw [cam.layout.1] at hp
   obtain ⟨length, support⟩ := valid (law p hp) hs
   have point : total (c.signal p) (gen s p) = total (d.target spec p) (gen s p) := by
@@ -185,10 +192,18 @@ theorem measured (cam : Orthographic.Certified c d spec cap) (model : Rendered d
     unfold Camera.signal
     rw [(cam.intersections p hp r (support r hr)).2.2]
     rfl
-  unfold read normalized
-  rw [out, Option.getD_some, model.decode f p _ length]
-  unfold average at err ⊢
-  rw [point] at err
+  unfold normalized
+  rw [model.decode f p _ length]
+  unfold average
+  rw [point]
+
+theorem measured (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec)
+    (law : Law d f seeds gen) (ok : Reads c seeds gen actual δ)
+    {s : β} (hs : s ∈ seeds.values) {p : Position} (hp : p ∈ positions c.axes) :
+    (read actual s p - normalized d f gen s p).abs ≤ δ := by
+  obtain ⟨y, out, err⟩ := accepted (ok.2.2 s hs p hp)
+  unfold read
+  rw [out, Option.getD_some, normalized_signal cam model law hs hp]
   exact err
 
 theorem squared (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec)
@@ -271,7 +286,7 @@ theorem compare {m j : Nat} {b : Sweep m} {reference : Body m}
   have a := left.output t ok
   have h := right.output t ((accepted t).mp ok)
   rw [prefixEq] at a
-  exact Option.some.inj (a.trans h.symm)
+  exact Option.some.inj (a.2.trans h.2.symm)
 
 structure Transfer (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
   substitute : ∀ {m j : Nat} {b : Sweep m} {reference : Body m},
@@ -280,10 +295,15 @@ structure Transfer (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
   witness : ∀ f, Law d f (shared d f) (fun xs _ => xs)
   output : ∀ {γ : Type} {pop : Population γ} {g}, Law d 1 pop g →
     ∀ s ∈ pop.values, c.matches d.prefixLines (g s) (some (d.output (g s)))
+  signalAt : ∀ {γ : Type} {pop : Population γ} {g f}, Law d f pop g →
+    ∀ {s}, s ∈ pop.values → ∀ {p}, p ∈ positions c.axes →
+      normalized d f g s p = average (c.signal p) (g s p)
   unbiased : ∀ {γ : Type} {pop : Population γ} {g f}, Law d f pop g → 0 < f →
     ∀ p ∈ d.rows, mean pop (fun s => normalized d f g s p) = c.target p
   error : ∀ {γ : Type} {pop : Population γ} {g f}, Law d f pop g →
     risk c pop (normalized d f g) (fun x => x*x) = d.squared spec f
+  origin : ∀ {γ : Type} {pop : Population γ} {g view δ}, Reads c pop g view δ →
+    ∀ s ∈ pop.values, ∃ y, view s (List.replicate c.axes.length 0) = some y
   success : ∀ {γ : Type} {pop : Population γ} {g view δ}, Reads c pop g view δ →
     ∀ s ∈ pop.values, ∀ p ∈ positions c.axes, view s p ≠ none
   numerical : ∀ {γ : Type} {pop : Population γ} {g f view δ},
@@ -294,7 +314,8 @@ structure Transfer (c : Camera) (d : Sweep k) (spec : Body k) : Prop where
 
 theorem certified (cam : Orthographic.Certified c d spec cap) (model : Rendered d spec) :
     Transfer c d spec := by
-  refine ⟨compare cam, fun _ _ _ => identity _ _, ?_, ?_, ?_, ?_, squared cam model, consistent cam model⟩
+  refine ⟨compare cam, fun _ _ _ => identity _ _, ?_, normalized_signal cam model,
+    ?_, ?_, ?_, ?_, squared cam model, consistent cam model⟩
   · intro γ pop g law s hs
     exact cam.output _ (supported_tape law hs)
   · intro γ pop g f law pos p hp
@@ -302,8 +323,10 @@ theorem certified (cam : Orthographic.Certified c d spec cap) (model : Rendered 
   · intro γ pop g f law
     rw [exact_risk cam.layout law]
     exact cam.error f
+  · intro γ pop g view δ ok s hs
+    exact ok.atOrigin hs
   · intro γ pop g view δ ok s hs p hp
-    obtain ⟨y, out, _⟩ := accepted (ok.2 s hs p hp)
+    obtain ⟨y, out, _⟩ := accepted (ok.2.2 s hs p hp)
     rw [out]
     simp
 

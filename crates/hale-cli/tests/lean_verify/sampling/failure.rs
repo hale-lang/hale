@@ -96,6 +96,7 @@ fn a_refused_request_cannot_commit_an_event_or_hide_the_error_state() {
             ("f * draws", "f + draws"),
             ("here + later", "here - later"),
             ("r.failure.isNone", "true"),
+            ("canonical data then", "true then"),
         ] {
             assert_eq!(clean.matches(from).count(), 1);
             check(&clean.replace(from, to), false);

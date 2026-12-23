@@ -59,11 +59,26 @@ theorem find_map (ps : List Position) (value : Position → Int) (p : Position) 
 variable {k : Nat} {σ ε : Type} {d : Sweep k} {spec : Body k}
 variable {h : Driver σ ε} {p : Position} {t : Tape} {f : Nat}
 
+/-- A selected coordinate cannot hide a malformed line elsewhere.
+    The header is checked separately and need not be numeric. -/
+def canonical (lines : List String) : Bool :=
+  lines.all fun line => (parse line).isSome
+
+theorem canonical_map (points : List Position) (read : Position → Int) :
+    canonical (points.map (fun p => toString (read p))) = true := by
+  apply List.all_eq_true.mpr
+  intro line mem
+  obtain ⟨p, _, rfl⟩ := List.mem_map.mp mem
+  rw [show parse (toString (read p)) = some (read p) from parse_iff.mpr rfl]
+  rfl
+
 def value (header : List String) (points : List Position) (p : Position)
     (out : Outcome σ ε) : Option Int :=
   let lines := out.completed.filterMap Event.written
-  if lines.take header.length = header ∧ lines.length = header.length + points.length then
-    find p points (lines.drop header.length)
+  let data := lines.drop header.length
+  if lines.take header.length = header ∧ lines.length = header.length + points.length ∧
+      canonical data then
+    find p points data
   else none
 
 /-- Every normalized estimate uses unbounded addition and rational division. -/
@@ -74,6 +89,28 @@ def summed (header : List String) (points : List Position) (p : Position) :
     let here ← value header points p r
     let later ← summed header points p rest
     return here + later
+
+theorem malformed {header : List String} {points : List Position}
+    {xs : List (Outcome σ ε)} {out line} (mem : out ∈ xs)
+    (data : line ∈ (out.completed.filterMap Event.written).drop header.length)
+    (bad : parse line = none) : summed header points p xs = none := by
+  have reject : value header points p out = none := by
+    unfold value
+    dsimp only
+    split
+    · rename_i ok
+      have found := List.all_eq_true.mp ok.2.2 line data
+      simp [bad] at found
+    · rfl
+  induction xs with
+  | nil => contradiction
+  | cons head rest ih =>
+    rw [summed]
+    rcases List.mem_cons.mp mem with rfl | later
+    · rw [reject]
+      rfl
+    · rw [ih later]
+      cases value header points p head <;> rfl
 
 def delivered (history : List (Outcome σ ε)) : Bool :=
   history.all (fun r => r.failure.isNone)
@@ -119,7 +156,7 @@ theorem frame (certificate : Host.Certified d spec)
   unfold value
   rw [completed, ← certificate.aligned t valid, certificate.lines, Sweep.output, Sweep.lines]
   simp only [List.take_left, List.length_append, List.length_map, and_self,
-    ite_true, List.drop_left]
+    ite_true, List.drop_left, canonical_map]
   exact find_map _ _ _ hp
 
 theorem accumulated (certificate : Host.Certified d spec)
@@ -182,6 +219,9 @@ structure Certified (d : Sweep k) : Prop where
     decode d.prefixLines d.rows d.draws n xs p = none
   incomplete : ∀ {σ ε} {xs : List (Outcome σ ε)} {n p}, xs.length ≠ n →
     decode d.prefixLines d.rows d.draws n xs p = none
+  unreadable : ∀ {σ ε} {xs : List (Outcome σ ε)} {out line n p}, out ∈ xs →
+    line ∈ (out.completed.filterMap Event.written).drop d.prefixLines.length →
+    parse line = none → decode d.prefixLines d.rows d.draws n xs p = none
   exact : ∀ {σ ε} {h : Driver σ ε} {s t n p}, p ∈ d.rows → 0 < n → Fits d n t →
     delivered (record d h s n t) →
     decode d.prefixLines d.rows d.draws n (record d h s n t) p =
@@ -189,12 +229,14 @@ structure Certified (d : Sweep k) : Prop where
 
 theorem certified (model : Rendered d spec) (trace : Host.Certified d spec) :
     Certified d := by
-  refine ⟨?_, parse_iff, ?_, ?_, normalized model trace⟩
+  refine ⟨?_, parse_iff, ?_, ?_, ?_, normalized model trace⟩
   · intro m b header points requests domain lines
     exact equivalent points requests domain (trace.substitute header points requests domain lines)
   · intro σ ε xs n p bad
     simp [decode, bad]
   · intro σ ε xs n p bad
     simp [decode, bad]
+  · intro σ ε xs out line n p mem data bad
+    simp [decode, malformed (p := p) (points := d.rows) (header := d.prefixLines) mem data bad]
 
 end HaleIR.Sampling.Recording
