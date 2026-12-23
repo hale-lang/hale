@@ -95,7 +95,9 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// whose reached function printed.
 /// Schema 14 (GH #2520): both destinations include unmasked roots,
 /// and both execution statements quantify over HaleCore.InScope.
-pub(crate) const PACKAGE_SCHEMA: u32 = 14;
+/// Schema 15 (GH #2555) distinguishes literal routes from named
+/// endpoints and lifts contracted exclusions to queued senders.
+pub(crate) const PACKAGE_SCHEMA: u32 = 15;
 
 /// The budget inside which a `forbid reaches` theorem's reading over the
 /// executions is stated: the stated edges times the roots and closure the
@@ -522,6 +524,8 @@ struct Projection {
     std_groups: BTreeSet<usize>,
     publishers_at: Vec<(usize, usize)>,
     subscribers_at: Vec<(usize, usize)>,
+    literal_publishers: Vec<(usize, usize)>,
+    literal_subscribers: Vec<(usize, usize)>,
     /// (topic, locus, instance, filter)
     registrations: Vec<(usize, usize, usize, Filter)>,
     /// topics whose subscriptions carry a filter the projection cannot
@@ -726,7 +730,7 @@ impl Projection {
         for p in &r.publishes {
             for s in &r.subscribes {
                 if hale_model::subjects_can_overlap(pattern(p.subject), pattern(s.subject)) {
-                    edges.insert((EdgeKind::Bus, p.function.index(), s.handler.index(), topic_of(p.declared_topic, p.subject)));
+                    edges.insert((EdgeKind::Bus, p.function.index(), s.handler.index(), p.declared_topic.map(|t| t.index())));
                 }
             }
         }
@@ -759,7 +763,7 @@ impl Projection {
         for b in &model.analyses.bound_sends {
             for p in &r.publishes {
                 if b.takes(pattern(p.subject)) {
-                    edges.insert((EdgeKind::Bus, p.function.index(), b.send.index(), topic_of(p.declared_topic, p.subject)));
+                    edges.insert((EdgeKind::Bus, p.function.index(), b.send.index(), p.declared_topic.map(|t| t.index())));
                 }
             }
             for a in &model.analyses.stdlib_absorption {
@@ -804,17 +808,25 @@ impl Projection {
                 }
             }
         }
-        // Endpoints at locus grain.
-        let mut publishers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // Wire routes of literal ends participate in loss accounting,
+        // without conferring a declared endpoint or a grant.
+        let mut publishers_at = BTreeSet::new();
+        let mut literal_publishers = BTreeSet::new();
         for dp in &r.declares_publish {
-            if let Some(t) = topic_of(dp.declared_topic, dp.subject) {
-                publishers_at.insert((t, dp.locus.index()));
+            if let Some(t) = dp.declared_topic {
+                publishers_at.insert((t.index(), dp.locus.index()));
+            } else if let Some(t) = topic_of(None, dp.subject) {
+                literal_publishers.insert((t, dp.locus.index()));
             }
         }
-        let mut subscribers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut subscribers_at = BTreeSet::new();
+        let mut literal_subscribers = BTreeSet::new();
         for s in &r.subscribes {
-            if let (Some(t), Some(l)) = (topic_of(s.declared_topic, s.subject), locus_of.get(&s.handler.index())) {
-                subscribers_at.insert((t, *l));
+            let Some(&l) = locus_of.get(&s.handler.index()) else { continue };
+            if let Some(t) = s.declared_topic {
+                subscribers_at.insert((t.index(), l));
+            } else if let Some(t) = topic_of(None, s.subject) {
+                literal_subscribers.insert((t, l));
             }
         }
         // Registrations of keyed topics, one per arranged instance of the
@@ -1188,25 +1200,13 @@ impl Projection {
                 vertex_display.push(n.display.clone());
             }
         }
-        let mut subs_by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for su in &r.subscribes {
-            let key = match su.declared_topic {
-                Some(t) => e.topics[t.index()].name.as_str(),
-                None => e.subjects[su.subject.index()].pattern.as_str(),
-            };
-            subs_by_key.entry(key).or_default().push(su.handler.index());
-        }
+        let subscribers = hale_types::judgment::wire_subscribers(model);
         let bound_here: Vec<&hale_model::BoundSend> = model.analyses.bound_sends.iter().filter(|b| b.main.is_none()).collect();
         // The takers of a publish, one per matching subscription — a
         // handler registered twice takes it twice, and `bound` counts both,
         // as `judge_bound`'s `subs_for` does. Sorted, never deduplicated.
-        let takers_of = |written: &str, wire: &str| -> Vec<usize> {
-            let mut out: Vec<usize> = Vec::new();
-            for (key, subs) in &subs_by_key {
-                if *key == written || (key.contains("**") && hale_types::wildcard_match(key, written)) {
-                    out.extend(subs.iter().copied());
-                }
-            }
+        let takers_of = |wire: &str| -> Vec<usize> {
+            let mut out: Vec<usize> = subscribers(wire).into_iter().map(|(f, _)| f.index()).collect();
             out.extend(bound_here.iter().filter(|b| b.takes(wire)).map(|b| b.send.index()));
             out.sort_unstable();
             out
@@ -1307,12 +1307,7 @@ impl Projection {
                     continue;
                 }
                 let pb = pubs[i];
-                let written = match pb.declared_topic {
-                    Some(t) => e.topics[t.index()].name.clone(),
-                    None => e.subjects[pb.subject.index()].pattern.clone(),
-                };
-                let wire = e.subjects[pb.subject.index()].pattern.clone();
-                events.push(WalkEv::Publish { takers: takers_of(&written, &wire), in_loop: pb.in_loop });
+                events.push(WalkEv::Publish { takers: takers_of(pattern(pb.subject)), in_loop: pb.in_loop });
                 for ai in deliveries_of.get(&(fi, pb.site)).into_iter().flatten() {
                     events.push(WalkEv::Call { to: vid(*ai, 0), in_loop: pb.in_loop, group: None });
                 }
@@ -1334,7 +1329,7 @@ impl Projection {
                         hale_model::AbsorbedEvent::CallHole(_) => events.push(WalkEv::Hole),
                         hale_model::AbsorbedEvent::Publish { subject, in_loop, declared_topic } => {
                             let wire = wire_of_topic_or(*declared_topic, subject);
-                            events.push(WalkEv::Publish { takers: takers_of(subject, &wire), in_loop: *in_loop });
+                            events.push(WalkEv::Publish { takers: takers_of(&wire), in_loop: *in_loop });
                         }
                         hale_model::AbsorbedEvent::PublishHole { .. } => events.push(WalkEv::Hole),
                         hale_model::AbsorbedEvent::Deliver { target, in_loop, .. } => {
@@ -1616,6 +1611,8 @@ impl Projection {
             std_groups,
             publishers_at: publishers_at.into_iter().collect(),
             subscribers_at: subscribers_at.into_iter().collect(),
+            literal_publishers: literal_publishers.into_iter().collect(),
+            literal_subscribers: literal_subscribers.into_iter().collect(),
             registrations,
             opaque_topics,
             routes,
@@ -1698,7 +1695,7 @@ impl Projection {
         for s in &lo.sends {
             for q in &lo.subs {
                 if hale_model::subjects_can_overlap(&pat(s.1), &pat(q.1)) {
-                    derived.insert((EdgeKind::Bus, s.0, q.0, topic_of(s.2, s.1)));
+                    derived.insert((EdgeKind::Bus, s.0, q.0, s.2));
                 }
             }
         }
@@ -1712,7 +1709,7 @@ impl Projection {
         for b in &lo.bindings {
             for s in &lo.sends {
                 if takes(b, &pat(s.1)) {
-                    derived.insert((EdgeKind::Bus, s.0, b.2, topic_of(s.2, s.1)));
+                    derived.insert((EdgeKind::Bus, s.0, b.2, s.2));
                 }
             }
             for (f, wire, topic) in &lo.absorbed_sends {
@@ -1758,10 +1755,16 @@ impl Projection {
             out.push(format!("fnPublishes: {} publishes {} on one side only", self.fn_display[*f], self.topic_display[*tp]));
         }
         let locus_of = |f: usize| lo.member_of.iter().find(|m| m.0 == f).map(|m| m.1);
-        let subs_at: BTreeSet<(usize, usize)> = lo.subs.iter().filter_map(|q| Some((topic_of(q.2, q.1)?, locus_of(q.0)?))).collect();
+        let subs_at: BTreeSet<(usize, usize)> = lo.subs.iter().filter_map(|q| Some((q.2?, locus_of(q.0)?))).collect();
         let stated_subs: BTreeSet<(usize, usize)> = self.subscribers_at.iter().cloned().collect();
         for (tp, l) in subs_at.symmetric_difference(&stated_subs) {
             out.push(format!("subscribersAt: {} subscribes {} on one side only", self.locus_display[*l], self.topic_display[*tp]));
+        }
+        let literals: BTreeSet<_> = lo.subs.iter().filter(|q| q.2.is_none())
+            .filter_map(|q| Some((topic_of(None, q.1)?, locus_of(q.0)?))).collect();
+        let stated: BTreeSet<_> = self.literal_subscribers.iter().copied().collect();
+        for (tp, l) in literals.symmetric_difference(&stated) {
+            out.push(format!("literalSubscribers: {} on the wire of {} on one side only", self.locus_display[*l], self.topic_display[*tp]));
         }
         let mut ls: BTreeSet<(usize, usize)> = lo.subs.iter().filter_map(|q| Some((locus_of(q.0)?, q.1))).collect();
         for b in &lo.bindings {
@@ -1816,7 +1819,8 @@ impl Projection {
         let loci = self.group_loci(g);
         let fns = self.group_fns(g);
         let mut out: Vec<usize> = Vec::new();
-        for (t, l) in self.publishers_at.iter().chain(&self.subscribers_at) {
+        for (t, l) in self.publishers_at.iter().chain(&self.subscribers_at)
+            .chain(&self.literal_publishers).chain(&self.literal_subscribers) {
             if loci.contains(l) && !out.contains(t) {
                 out.push(*t);
             }
@@ -2059,7 +2063,11 @@ mod expanded;
 mod delivery;
 mod idempotency;
 mod replay;
+mod slice_replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
+
+/// Rows per emitted table definition, also used to join checks in table order.
+const CHUNK: usize = 256;
 
 enum Proof {
     Graph { claim:String, cert:String },
@@ -3484,6 +3492,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     tables.push(("subscribersAt", "EndpointRow", p.subscribers_at.iter().map(|(t, l)| {
         format!("⟨{}, {}⟩, -- L_topic_{} ({}) → L_locus_{} ({})", t, l, t, p.topic_display[*t], l, p.locus_display[*l])
     }).collect()));
+    for (name, rows) in [("literalPublishers", &p.literal_publishers), ("literalSubscribers", &p.literal_subscribers)] {
+        if !rows.is_empty() {
+            tables.push((name, "EndpointRow", rows.iter().map(|(t, l)| format!("⟨{t}, {l}⟩,")).collect()));
+        }
+    }
     tables.push(("registrations", "Registration", p.registrations.iter().map(|(t, l, i, f)| {
         let filter = match f {
             Filter::Any => ".any".to_string(),
@@ -3595,7 +3608,6 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     tables.push(("locusSubjects", "LocusSubject", p.locus_subjects.iter().map(|(l, sb)| {
         format!("⟨{}, {}⟩, -- L_locus_{} ({}) subscribes L_subject_{} ({})", l, sb, l, p.locus_display[*l], sb, p.subject_display[*sb])
     }).collect()));
-    const CHUNK: usize = 256;
     let mut m = String::new();
     m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\n-- A table is a chain of definitions of at most 256 rows each, which keeps a\n-- large list inside the elaborator's recursion limit. The shared tables are\n-- stated once in `model`; each theorem's slice `model_<ordinal>` adds the\n-- edges, walked vertices or upstream rows its claim can look at\n-- (HaleCore.Slice).\nimport HaleCore\nopen HaleCore\n\n");
     // A table as a chain of chunk definitions; the expression that names it.
@@ -3755,6 +3767,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         // F.69 (LN5b): each `forbid reaches` theorem's reading over the
         // executions, inside the budget `sliceOk` costs the kernel.
         let mut effects_loaded = prove_absence;
+        let mut slice_loaded = false;
         let mut observations_loaded = false;
         let mut delivery_loaded = false;
         let mut incoming_loaded = false;
@@ -3795,41 +3808,45 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 continue;
             }
             let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
-            let dest = match &ro.d {
-                Destination::Group(d) => *d,
+            expanded::observations(&mut dv, &mut observations_loaded);
+            let (n, src, av, d) = (t.ordinal, ro.s, lean_list(&ro.avoid), opt(ro.during));
+            let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
+            let check = match &t.slice {
+                Slice::Edges(edges, _) if edges.len() > CHUNK && !absent(t) =>
+                    slice_replay::emit(&mut dv, &mut slice_loaded, n, ro, edges.len(), p.edges.len()),
+                _ => "(by decide +kernel)".to_string(),
+            };
+            let (lift, property, proof) = match &ro.d {
+                Destination::Group(dest) => (
+                    format!("holds_full_of_slice (s := {md}) (S := (match cert_{n} with | .closure S => S | _ => [])) rfl rfl rfl rfl {check} c_{n}"),
+                    format!("fr.fn ∈ full.groupFns {dest} → ∀ a ∈ full.roots {src} {d}, ¬ InScope {via} {av} a fr"),
+                    format!("forbidReaches_semantics (P := prog) (m := full) (s := {src}) (d := {dest}) (v := {via}) (av := {av}) (during := {d}) derivation_checked c_{n}_full"),
+                ),
                 Destination::Effects { atoms, .. } => {
                     if !effects_loaded {
                         dv.push_str(effects);
                         effects_loaded = true;
                     }
-                    let (n, src, atoms, av, d) = (t.ordinal, ro.s, lean_list(atoms), lean_list(&ro.avoid), opt(ro.during));
-                    let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
-                    let proof = if absent(t) {
-                        "  absent_effects (by decide +kernel)".to_owned()
+                    let atoms = lean_list(atoms);
+                    let lift = if absent(t) {
+                        "absent_effects (by decide +kernel)".to_owned()
                     } else {
-                        format!("  effects_full (s := {md}) (src := {src}) (atoms := {atoms}) (av := {av}) (d := {d})
+                        format!("effects_full (s := {md}) (src := {src}) (atoms := {atoms}) (av := {av}) (d := {d})
     (v := {via}) (S := match cert_{n} with | .closure S => S | _ => [])
-    rfl rfl rfl rfl (by decide +kernel) c_{n}")
+    rfl rfl rfl rfl {check} c_{n}")
                     };
-                    dv.push_str(&format!("
-theorem c_{n}_full : claim_{n}.holds full :=
-{proof}
-
-theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full.roots {src} {d},
-    InScope {via} {av} a fr → full.carriesAny fr.fn {atoms} = false :=
-  fun _ he => effects_runs (P := prog) (m := full) (s := {src}) (atoms := {atoms}) (av := {av}) (d := {d})
-    (v := {via}) derivation_checked c_{n}_full he
-"));
-                    runs_stated.push(n);
-                    continue;
+                    (
+                        lift,
+                        format!("∀ a ∈ full.roots {src} {d}, InScope {via} {av} a fr → full.carriesAny fr.fn {atoms} = false"),
+                        format!("effects_runs (P := prog) (m := full) (s := {src}) (atoms := {atoms}) (av := {av}) (d := {d}) (v := {via}) derivation_checked c_{n}_full"),
+                    )
                 }
             };
             dv.push_str(&format!(
-                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\ndestination function is in scope, including the root itself. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ InScope ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (P := prog) (m := full) (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked c_{}_full he\n",
-                t.name, t.ordinal, t.ordinal, t.ordinal, md, t.ordinal, t.ordinal,
-                t.name, t.ordinal, dest, ro.s, opt(ro.during), ro.via.0, ro.via.1, lean_list(&ro.avoid),
-                ro.s, dest, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during), t.ordinal
+                "\n/-- `{}` (law ordinal {n}), lifted to the whole model. -/\ntheorem c_{n}_full : claim_{n}.holds full :=\n  {lift}\n",
+                t.name
             ));
+            expanded::contracted(&mut dv, n, &property, &proof);
             runs_stated.push(t.ordinal);
         }
         files.insert("Derivation.lean".to_string(), dv);

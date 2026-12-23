@@ -344,6 +344,33 @@ pub(crate) fn group_fn_sets(model: &ApplicationModel) -> GroupFnSets {
 mod expanded;
 pub use expanded::{expanded_reaches, ExpandedReach};
 
+/// Every registration whose wire overlaps the publication, in the
+/// existing witness order. Keep repeated registrations for site bounds.
+/// Topic names order the diagnostics but never decide delivery.
+pub fn wire_subscribers(
+    model: &ApplicationModel,
+) -> impl Fn(&str) -> Vec<(FunctionId, ProvenanceId)> + '_ {
+    let e = &model.entities;
+    let mut rows = BTreeMap::<_, Vec<_>>::new();
+    for sub in &model.relations.subscribes {
+        let wire = e.subjects[sub.subject.index()].pattern.as_str();
+        let order = sub.declared_topic
+            .map_or(wire, |t| e.topics[t.index()].name.as_str());
+        rows.entry(order)
+            .or_default()
+            .push((wire, sub.handler, sub.provenance));
+    }
+    move |wire| {
+        rows.values()
+            .flatten()
+            .filter_map(|&(pattern, handler, site)| {
+                hale_model::subjects_can_overlap(pattern, wire)
+                    .then_some((handler, site))
+            })
+            .collect()
+    }
+}
+
 pub fn judge_forbid_reaches(
     table: &ClaimIrTable,
     model: &ApplicationModel,
@@ -464,39 +491,7 @@ fn walk_reaches(
             .or_default()
             .push((a.site, ai as u32));
     }
-    // Subscription rows grouped by their subject PATTERN, sorted —
-    // the evaluator's subscribers_of iterates the graph's subject
-    // map in key order and matches exact-or-wildcard.
-    // Keyed by the subscription's CANONICAL spelling — the topic
-    // NAME for declared subscriptions, the authored pattern for
-    // literal/wildcard ones — exactly the graph keying the
-    // evaluator's subscribers_of iterates.
-    let mut subs_by_pattern: BTreeMap<
-        &str,
-        Vec<(FunctionId, ProvenanceId)>,
-    > = BTreeMap::new();
-    for su in &r.subscribes {
-        let key = match su.declared_topic {
-            Some(t) => e.topics[t.index()].name.as_str(),
-            None => e.subjects[su.subject.index()].pattern.as_str(),
-        };
-        subs_by_pattern
-            .entry(key)
-            .or_default()
-            .push((su.handler, su.provenance));
-    }
-    let subs_for = |written: &str| -> Vec<(FunctionId, ProvenanceId)> {
-        let mut out = Vec::new();
-        for (pattern, subs) in &subs_by_pattern {
-            let covers = *pattern == written
-                || (pattern.contains("**")
-                    && crate::wildcard_match(pattern, written));
-            if covers {
-                out.extend(subs.iter().cloned());
-            }
-        }
-        out
-    };
+    let subs_for = wire_subscribers(model);
     // fn → publish rows (site, subject id, written text, prov).
     let mut pubs_of: BTreeMap<
         FunctionId,
@@ -1240,7 +1235,7 @@ fn walk_reaches(
                                     ));
                                 }
                                 for (handler, spid) in
-                                    subs_for(written)
+                                    subs_for(&e.subjects[*sid as usize].pattern)
                                 {
                                     edges.push((
                                         V::User(handler),
@@ -1435,7 +1430,7 @@ fn walk_reaches(
                                             ));
                                         }
                                         for (handler, spid) in
-                                            subs_for(subject)
+                                            subs_for(wire)
                                         {
                                             edges.push((
                                                 V::User(handler),
@@ -1496,29 +1491,23 @@ fn walk_reaches(
                                         continue;
                                     }
                                     for p in patterns {
-                                        if bus_holes.blocks(
+                                        if bus_holes.overlaps(
                                             hale_model::RelationSet::SUBSCRIBES,
-                                            None,
-                                            Some(p.as_str()),
+                                            p,
                                         ) && bus_unknown.is_none()
                                         {
                                             bus_unknown = Some((display(*v), p.clone()));
                                         }
-                                        for (pattern, subs) in &subs_by_pattern {
-                                            if !hale_model::subjects_can_overlap(pattern, p) {
-                                                continue;
-                                            }
-                                            for (handler, spid) in subs {
-                                                edges.push((
-                                                    V::User(*handler),
-                                                    StepIr::Bus {
-                                                        subject: p.clone(),
-                                                        publish_provenance: None,
-                                                        subscribe_provenance: Some(*spid),
-                                                        from_stdlib: true,
-                                                    },
-                                                ));
-                                            }
+                                        for (handler, spid) in subs_for(p) {
+                                            edges.push((
+                                                V::User(handler),
+                                                StepIr::Bus {
+                                                    subject: p.clone(),
+                                                    publish_provenance: None,
+                                                    subscribe_provenance: Some(spid),
+                                                    from_stdlib: true,
+                                                },
+                                            ));
                                         }
                                         // An adapter bound to a subject
                                         // the pattern admits (GH #2256).
@@ -2040,36 +2029,7 @@ pub fn judge_only_edges(
     for v in pubs_of.values_mut() {
         v.sort_by_key(|(site, ..)| *site);
     }
-    // Keyed by the subscription's CANONICAL spelling — the topic
-    // NAME for declared subscriptions, the authored pattern for
-    // literal/wildcard ones — exactly the graph keying the
-    // evaluator's subscribers_of iterates.
-    let mut subs_by_pattern: BTreeMap<
-        &str,
-        Vec<(FunctionId, ProvenanceId)>,
-    > = BTreeMap::new();
-    for su in &r.subscribes {
-        let key = match su.declared_topic {
-            Some(t) => e.topics[t.index()].name.as_str(),
-            None => e.subjects[su.subject.index()].pattern.as_str(),
-        };
-        subs_by_pattern
-            .entry(key)
-            .or_default()
-            .push((su.handler, su.provenance));
-    }
-    let subs_for = |written: &str| -> Vec<(FunctionId, ProvenanceId)> {
-        let mut out = Vec::new();
-        for (pattern, subs) in &subs_by_pattern {
-            let covers = *pattern == written
-                || (pattern.contains("**")
-                    && crate::wildcard_match(pattern, written));
-            if covers {
-                out.extend(subs.iter().cloned());
-            }
-        }
-        out
-    };
+    let subs_for = wire_subscribers(model);
     // Holes retain their hides-mask; each event space consults the
     // family IT walks (call space → CALLS, publish space →
     // PUBLISHES) and the kind picks wording only. `authored_site`
@@ -2264,15 +2224,19 @@ pub fn judge_only_edges(
         // destination though their locus stays a member (the locus
         // grain still reads it).
         let dst_excluded = model.group_excluded_fns(dst_gid);
-        // The grant set: first-segment topic spellings as written.
-        let granted: BTreeSet<&str> = grants
+        // A grant names a resolved topic. A literal wire spelled like
+        // that declaration must not acquire its permission.
+        let granted: BTreeSet<u32> = grants.iter()
+            .filter_map(|g| g.topic.topic.map(|t| t.0))
+            .collect();
+        let names: BTreeSet<&str> = grants
             .iter()
             .map(|g| g.topic.name.raw.as_str())
             .collect();
-        let granted_disp = if granted.is_empty() {
+        let granted_disp = if names.is_empty() {
             "none".to_string()
         } else {
-            granted
+            names
                 .iter()
                 .map(|s| format!("`{}`", s))
                 .collect::<Vec<_>>()
@@ -2447,7 +2411,7 @@ pub fn judge_only_edges(
             }
             pevs.sort_by_key(|(site, tie, _)| (*site, *tie));
             for (_, _, pev) in pevs {
-                let (written, pprov, pwire) = match pev {
+                let (written, pprov, pwire, topic) = match pev {
                     PubEv::Hole(h) => {
                         let msg = match h {
                             FnHole::Computed => format!(
@@ -2517,13 +2481,23 @@ pub fn judge_only_edges(
                                 w.to_string(),
                             ));
                         }
-                        (w, p, e.subjects[sid as usize].pattern.as_str())
+                        (w, p, e.subjects[sid as usize].pattern.as_str(), topic)
                     }
                 };
                 let pprov = &pprov;
-                let written = &written.to_string();
-                {
-                for (handler, sprov) in subs_for(written) {
+                if topic.is_some_and(|t| granted.contains(&t)) {
+                    continue;
+                }
+                let advice = if topic.is_some() {
+                    "If this edge is intended, name it in the grant list — a grant is a reviewable line"
+                } else {
+                    "Only a publication through a declared topic can be granted"
+                };
+                let grant_hint = || match topic {
+                    Some(_) => format!("Grant this edge with `publish {written};` if it is intended"),
+                    None => "To grant this edge, publish through a named topic on this wire".to_string(),
+                };
+                for (handler, sprov) in subs_for(pwire) {
                     let Some(hl) = locus_of.get(&handler) else {
                         continue;
                     };
@@ -2531,9 +2505,6 @@ pub fn judge_only_edges(
                         && !dst_fn_set.contains(&handler))
                         || dst_excluded.contains(&handler)
                     {
-                        continue;
-                    }
-                    if granted.contains(written.as_str()) {
                         continue;
                     }
                     let handler_fn = &e.functions[handler.index()];
@@ -2561,9 +2532,7 @@ pub fn judge_only_edges(
                             format!(
                                 "claim `{}` violated: un-granted edge \
                                  `{}` -(publishes \"{}\")-> `{}::{}`. \
-                                 Granted: {}. If this edge is intended, \
-                                 name it in the grant list — a grant is \
-                                 a reviewable line",
+                                 Granted: {}. {advice}",
                                 row.name,
                                 fn_disp(*f),
                                 written,
@@ -2583,10 +2552,8 @@ pub fn judge_only_edges(
                         diags.push(Diag::ty(
                             model_span(*sprov),
                             format!(
-                                "claim `{}`: received here. Grant this \
-                                 edge with `publish {};` if it is \
-                                 intended",
-                                row.name, written
+                                "claim `{}`: received here. {}",
+                                row.name, grant_hint()
                             ),
                         ));
                         verdict = Verdict::Violated;
@@ -2599,7 +2566,7 @@ pub fn judge_only_edges(
                     let in_dst = (locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
                         || dst_fn_set.contains(&send))
                         && !dst_excluded.contains(&send);
-                    if !in_dst || granted.contains(written.as_str()) {
+                    if !in_dst {
                         continue;
                     }
                     let send_disp = fn_disp(send);
@@ -2611,9 +2578,7 @@ pub fn judge_only_edges(
                                 "claim `{}` violated: un-granted edge \
                                  `{}` -(publishes \"{}\")-> `{}`, the \
                                  adapter the subject is bound to. \
-                                 Granted: {}. If this edge is intended, \
-                                 name it in the grant list — a grant is \
-                                 a reviewable line",
+                                 Granted: {}. {advice}",
                                 row.name,
                                 fn_disp(*f),
                                 written,
@@ -2632,15 +2597,12 @@ pub fn judge_only_edges(
                         diags.push(Diag::ty(
                             model_span(e.functions[send.index()].provenance),
                             format!(
-                                "claim `{}`: handed to this `send`. Grant \
-                                 this edge with `publish {};` if it is \
-                                 intended",
-                                row.name, written
+                                "claim `{}`: handed to this `send`. {}",
+                                row.name, grant_hint()
                             ),
                         ));
                         verdict = Verdict::Violated;
                     }
-                }
                 }
             }
         }
@@ -2725,27 +2687,18 @@ pub fn judge_endpoints(
         .iter()
         .map(|mo| (mo.function, mo.locus.0))
         .collect();
-    // Canonical-spelling endpoint maps: publisher loci come from
-    // DECLARED ends (`bus { publish T; }` — the graph's publisher
-    // rows), subscriber loci from subscription rows.
-    let mut publishers_at: BTreeMap<&str, BTreeSet<u32>> =
-        BTreeMap::new();
+    // Endpoint laws ask about named declarations. A literal can
+    // share either the display name or the wire without being one.
+    let mut publishers_at: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
     for dp in &r.declares_publish {
-        let key = match dp.declared_topic {
-            Some(t) => e.topics[t.index()].name.as_str(),
-            None => e.subjects[dp.subject.index()].pattern.as_str(),
-        };
-        publishers_at.entry(key).or_default().insert(dp.locus.0);
+        if let Some(t) = dp.declared_topic {
+            publishers_at.entry(t.0).or_default().insert(dp.locus.0);
+        }
     }
-    let mut subscribers_at: BTreeMap<&str, BTreeSet<u32>> =
-        BTreeMap::new();
+    let mut subscribers_at: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
     for su in &r.subscribes {
-        let key = match su.declared_topic {
-            Some(t) => e.topics[t.index()].name.as_str(),
-            None => e.subjects[su.subject.index()].pattern.as_str(),
-        };
-        if let Some(l) = locus_of.get(&su.handler) {
-            subscribers_at.entry(key).or_default().insert(*l);
+        if let (Some(t), Some(l)) = (su.declared_topic, locus_of.get(&su.handler)) {
+            subscribers_at.entry(t.0).or_default().insert(*l);
         }
     }
     // The declared-topic name universe (validation) + seed topics.
@@ -2934,9 +2887,9 @@ pub fn judge_endpoints(
                 }
                 let g_loci = group_loci(group.group.unwrap());
                 let ends = if *publishers {
-                    publishers_at.get(topic.name.raw.as_str())
+                    topic.topic.and_then(|t| publishers_at.get(&t.0))
                 } else {
-                    subscribers_at.get(topic.name.raw.as_str())
+                    topic.topic.and_then(|t| subscribers_at.get(&t.0))
                 };
                 let hit = ends.is_some_and(|loci| {
                     loci.iter().any(|l| g_loci.contains(l))
@@ -3371,7 +3324,7 @@ pub fn judge_endpoints(
                 for t in tids {
                     let topic = &e.topics[t as usize];
                     let covered = subscribers_at
-                        .get(topic.name.as_str())
+                        .get(&t)
                         .is_some_and(|loci| {
                             loci.iter().any(|l| g_loci.contains(l))
                         });
@@ -3566,9 +3519,9 @@ pub fn judge_endpoints(
                     continue;
                 }
                 let ends = if *publishers {
-                    publishers_at.get(topic.name.raw.as_str())
+                    topic.topic.and_then(|t| publishers_at.get(&t.0))
                 } else {
-                    subscribers_at.get(topic.name.raw.as_str())
+                    topic.topic.and_then(|t| subscribers_at.get(&t.0))
                 };
                 let loci: Vec<(String, String)> = ends
                     .map(|set| {
@@ -3991,27 +3944,8 @@ pub fn judge_bound(
     for v in pubs_of.values_mut() {
         v.sort_by_key(|(site, ..)| *site);
     }
-    let mut subs_by_pattern: BTreeMap<&str, Vec<FunctionId>> =
-        BTreeMap::new();
-    for su in &r.subscribes {
-        let key = match su.declared_topic {
-            Some(t) => e.topics[t.index()].name.as_str(),
-            None => e.subjects[su.subject.index()].pattern.as_str(),
-        };
-        subs_by_pattern.entry(key).or_default().push(su.handler);
-    }
-    let subs_for = |written: &str| -> Vec<FunctionId> {
-        let mut out = Vec::new();
-        for (pattern, subs) in &subs_by_pattern {
-            let covers = *pattern == written
-                || (pattern.contains("**")
-                    && crate::wildcard_match(pattern, written));
-            if covers {
-                out.extend(subs.iter().copied());
-            }
-        }
-        out
-    };
+    let recipients = wire_subscribers(model);
+    let subs_for = |wire: &str| recipients(wire).into_iter().map(|(f, _)| f).collect();
     let mut labels_of: BTreeMap<FunctionId, Vec<&str>> =
         BTreeMap::new();
     for l in &model.labels {
@@ -4694,7 +4628,7 @@ pub fn judge_bound(
                             .iter()
                             .filter(|b| b.takes(&wire))
                             .map(|b| b.send);
-                        let takers: Vec<FunctionId> = subs_for(&subject).into_iter().chain(bound).collect();
+                        let takers: Vec<FunctionId> = subs_for(&wire).into_iter().chain(bound).collect();
                         for handler in takers {
                             match site_count_ir(
                                 V::User(handler),

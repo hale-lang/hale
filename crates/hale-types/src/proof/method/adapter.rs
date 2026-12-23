@@ -63,6 +63,15 @@ pub(crate) fn derive<'a>(
                     }
                     _ => Err("needs exactly one direct, non-looping method call"),
                 };
+                // The linked check of a composed step places the
+                // caller's words, with or without a claims block.
+                if step.is_ok() {
+                    let l = methods[&id].0;
+                    facts
+                        .layouts
+                        .entry(l.name.name.clone())
+                        .or_insert_with(|| crate::proof::layout(l));
+                }
                 // Even a rejected hop matters to the result for its callers.
                 facts.adapters.push((id, step));
                 next.insert(id);
