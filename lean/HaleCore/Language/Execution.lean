@@ -10,7 +10,7 @@ private def prog : Prog := {
   lower := { callSites := [⟨0, 1⟩], subjects := [(0, ⟨["q"], false, false⟩)],
              sends := [⟨1, 0, none, false⟩] } }
 
-example : ∃ c, Exec prog c ∧ sender ∉ c.running ∧ Visible c sender ∧
+private theorem waiting : ∃ c, Exec prog c ∧ sender ∉ c.running ∧ Visible c sender ∧
     (⟨.calls, 0, 1⟩ : Hop) ∈ history sender := by
   refine ⟨_, Exec.step (Exec.step (Exec.step (Exec.step .init
     (Trans.main 0 (by decide)))
@@ -21,6 +21,16 @@ example : ∃ c, Exec prog c ∧ sender ∉ c.running ∧ Visible c sender ∧
   · exact Or.inl ⟨⟨1, 0, none, false⟩, by decide, rfl, by decide⟩
   · simp [sender]
   · exact Or.inr ⟨["q"], by simp⟩
+
+-- The queued observation has an execution witness for the very same
+-- frame. Replacing that witness by membership in the current running
+-- set would contradict the finish step.
+example : ∃ c, Exec prog c ∧ sender ∉ c.running ∧
+    (∃ earlier, Exec prog earlier ∧ sender ∈ earlier.running) := by
+  obtain ⟨c, run, done, seen, _⟩ := waiting
+  exact ⟨c, run, done, visible_of_running
+    (Q := fun fr => ∃ earlier, Exec prog earlier ∧ fr ∈ earlier.running)
+    (fun cfg reached _ h => ⟨cfg, reached, h⟩) c run sender seen⟩
 
 -- A call-only grant cannot account for a bus hop between the same functions.
 private def twoKinds : Model := {

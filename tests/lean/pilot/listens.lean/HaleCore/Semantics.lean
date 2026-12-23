@@ -388,10 +388,10 @@ theorem bus_edge_derived {P : Prog} {sender : Frame} {subj : List String} {h : F
   simp only [Lower.derivedEdges, Lower.derivedBus, List.mem_append, List.mem_flatMap, List.mem_filterMap]
   rcases hpub with ⟨s, hs, hown, hm⟩ | ⟨a, ha, hsrc, hm⟩ | ⟨hh, hhm, hsrc, pat, hpat, hm⟩
   · rcases htake with ⟨q, hq, hqh, hqm⟩ | ⟨b, hb, hbs, hbw, hbe⟩
-    · refine ⟨P.lower.topicOf s.topic s.subject, Or.inr (Or.inl (Or.inl (Or.inl ⟨s, hs, q, hq, ?_⟩)))⟩
+    · refine ⟨s.topic, Or.inr (Or.inl (Or.inl (Or.inl ⟨s, hs, q, hq, ?_⟩)))⟩
       rw [Pattern.overlaps_of_matches hm hqm]
       simp [hown, hqh]
-    · refine ⟨P.lower.topicOf s.topic s.subject, Or.inr (Or.inl (Or.inr ⟨b, hb, Or.inl ⟨s, hs, ?_⟩⟩))⟩
+    · refine ⟨s.topic, Or.inr (Or.inl (Or.inr ⟨b, hb, Or.inl ⟨s, hs, ?_⟩⟩))⟩
       rw [Binding.takes_of_matches (pwf _) (hwb b hb) hm hbw hbe]
       simp [hown, hbs]
   · rcases htake with ⟨q, hq, hqh, hqm⟩ | ⟨b, hb, hbs, hbw, hbe⟩
