@@ -863,8 +863,22 @@ theorem {label}_bytes : ∀ {vars} other : W, run linked_{f} [{list}] = run link
 theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}] :=
   {lambda}(refine_{f}.2 {vars}).trans ((congrArg some ({source_proof} {vars})).trans (refine_{g}.2 {vars}).symm)"),
             Property::Reference(g) => {
-                // One evidence row covers the whole group, so the model's
-                // theorem is used whole, whichever member this is.
+                // Project the reference row, independently of the number
+                // of checked routines and of the members in this group.
+                let row = table.rows.iter().find(|r| r.ordinal == n)
+                    .ok_or("missing linked reference")?;
+                let ClaimIr::Proof(q) = &row.law else {
+                    return Err("expected a reference predicate".into());
+                };
+                let rows = hale_types::proof::evaluate(table, model, q)
+                    .map_err(|_| "missing reference evidence")?;
+                let i = rows.iter().position(|ev| matches!(ev,
+                    hale_types::proof::Evidence::Refinement { reference, .. }
+                        if reference.0.index() == g)).ok_or("expected scalar reference")?;
+                let mut group = format!("c_{n}{}", ".2".repeat(i));
+                if i + 1 < rows.len() {
+                    group.push_str(".1");
+                }
                 let reference = &model.entities.functions[g];
                 record["reference_function"] = json!(g);
                 record["reference_symbol"] = json!(reference.name);
@@ -895,7 +909,7 @@ theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR
   HaleReference.computes (code := {code})
     (fun ρ => (show run linked_{f} (List.ofFn ρ) = run linked_{f} [{given}] from rfl).trans
       ((refine_{f}.2 {applied}).trans (congrArg some ({label}_model ρ))))
-    (fun ρ => HaleReference.member c_{n} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
+    (fun ρ => HaleReference.member {group} {at_entry} (by decide) (by decide +kernel) (by decide) ρ)")
             }
             Property::Result(arg,mul) => {
                 let i = slot(&arg)?;
