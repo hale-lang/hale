@@ -4415,6 +4415,42 @@ topics and instances in a common table.
 | Application endpoint | The witness remains in the group and keeps its endpoint. A fleet needs a deployed witness on the correct side of a matching route with a nonempty opposite side. |
 | `cover keys` | Group membership and the entire registration list for the topic are unchanged. A new explicit match outside the group can take a key away from a fallback inside it. |
 
+`Language.Substitution` constructs a joined certificate when a filled
+hole **is reachable**. `Composition.Part` carries the model slice,
+claim and certificate used by an existing check, plus a function
+mapping local function indices into the joined table. `compose?` takes
+a list of those parts, the joined model and the desired claim. It
+accepts group and direct-effect exclusions. It checks all of the
+following conditions.
+
+1. Each part has a `Cert.closure` accepted by `HaleCore.check`. Its
+   region consists of the unmasked, phase-selected roots and that
+   closure, qualified into the joined table.
+2. Each selected joined root is a qualified part root. Every selected
+   step out of the union of the regions either goes to a part root or
+   matches the qualified endpoints of a selected step from a part's
+   region. These tests include callback cycles and new route edges.
+3. On each supplied vertex any forbidden joined observation must
+   already be forbidden in the supplying part. This includes paths of
+   length zero. Group membership and direct effects are checked in
+   their own tables.
+
+On success `compose_checked` establishes that the ordinary checker
+accepts the returned closure. `compose_sound` derives the joined law.
+The result can itself be a part. Failure leaves the claim open to
+other evidence. Even a safe join can fail these sufficient conditions,
+for example when it adds a root in a part's interior. Only parts used
+for this claim need to be supplied.
+
+For visible frames and queued senders, `compose_group_runs` and
+`compose_effects_runs` check the union of the contracted and detailed
+edges in `Execution.combined`. They require the existing lower-row
+derivation and equality of the selected source roots before masking.
+They cover every in-scope frame history followed by a selected
+detailed suffix. Qualification and matching selected endpoints suffice
+for these reachability claims alone. These checks do not establish
+routing policy, wire identity or behavioral equivalence.
+
 `Fleet.count_sound` uses one row per distinct deployed instance for
 a resolved wire subject and direction. The lower bound counts known
 hits. The upper bound adds every as yet uncounted instance lacking
@@ -4422,6 +4458,14 @@ the relevant completeness. For every completion of those rows a
 decided comparison is correct in both directions. An undecided
 comparison supplies no verdict. A second possible publisher can
 preserve a minimum of one while reopening equality to one.
+
+For the same population, `Fleet.narrows` checks distinct instance ids
+and compares rows by identity, allowing reordering. Every known hit
+must remain known and every new possibility must have been possible
+before. `Fleet.prior_completion` shows that any completion of the new
+rows also completes the old rows. `Fleet.count_stable` preserves every
+decided equality, upper bound or lower bound, including refutations.
+Adding or removing a replica requires a fresh count.
 
 These results are checked by `lake build` in `lean/HaleCore`. Artifact
 admission, identity qualification, coverage of changed sites, route
