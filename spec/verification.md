@@ -238,7 +238,7 @@ main locus Org {
 ```
 
 - **Groups are declared vocabulary, never patterns.** A `group` names
-  a set of declared program elements (loci, free fns, imported
+  a set of declared program elements (loci, methods, free fns, imported
   decls). An unknown member is an **error, not an empty set** — the
   misspelt-effect-class lesson applied at the group layer — with a
   did-you-mean. An empty group is a **vacuity error** unless it opts
@@ -250,6 +250,15 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+  `Owner::method` selects one method of a declared locus.
+  `alias::Owner::method` resolves the complete receiver path first.
+  The seed declaring the group must itself import that alias. This
+  applies equally to a member, an exclusion and a glob. A local name
+  cannot authorize lookup through a dependency's alias.
+  A two-segment imported declaration retains its existing meaning.
+  Missing owners, undeclared methods and lifecycle hooks cannot supply
+  method subjects. A missing local owner remains unresolved when
+  another seed imports the group.
   A bare member must name a locus or free function of the seed
   declaring the group. Its files share a namespace. An importer
   cannot supply a missing member, even for a group marked
@@ -2607,6 +2616,29 @@ nonblocking row. Recursive cycles are admissible here. They need a
 separate termination argument. This check gives no progress result for
 waiting threads, lock ordering or channel scheduling.
 
+A method can be the subject of `ensures` and `refines`. The input
+vector is the receiver fields in declaration order followed by the
+explicit arguments in declaration order. A functional reference is
+an ordinary free function over this vector. For each member the checker
+compares its return on every such input against the reference result.
+There is no implicit assumption that a receiver invariant holds.
+
+In a method postcondition, an unqualified field denotes its final
+value and `old(field)` the value at entry. Arguments keep their entry
+values. `result` denotes the returned word and is unavailable on a unit
+method. Field, argument and quantified names must be unambiguous. The
+checker uses the complete method step shared with retry checking.
+For a unit method on a projected state machine, it uses the composed
+update from entry through the final statement. This lets the claim
+observe the live prefix of a bounded list. The machine still checks
+receiver invariants at every individual write. List validity is a
+separately proved premise of the postcondition.
+No retry annotation or retry proof is needed for these claims.
+A method with unsupported effects, an unprojected call or an unhandled
+failure leaves dependent functional obligations open. Selection and
+effect reachability still use the resolved method identity.
+The projection from checked statements to symbolic updates is trusted.
+
 A signed state machine admits closed non-exported loci with one to 64
 `Int` fields, closed defaults and constructor overrides, and ordinary
 unit methods composed of assignments to `self.field`. A single assignment
@@ -2637,6 +2669,33 @@ bindings may depend on request words and pure calculations. Callees
 must agree with the type checker's resolved call sites. State proofs
 still quantify over individual writes. The receiver layout for a
 linked proof needs separate child storage and dispatch evidence.
+
+A signed state can include initially empty `bounded[Int; N]` fields,
+with capacities 1 through 16 and at most 64 slots overall. Each list
+contributes the count and its indexed slots. The claim can observe
+`items.count()` and `(items.at(i) or k)` for signed literals `i` and
+`k`, including both under `old` in a two-state law. A read outside the
+live prefix yields the fallback even when the inactive slot contains
+a previous value. No law can observe that inactive value.
+
+A push writes the next slot and increases the count in one transition
+when space remains. A set replaces a live element. Both leave the whole
+list unchanged on failure with `or discard`. A clear drops the count to
+zero. Truncation clamps the new count between zero and the old count.
+All arguments and fallback reads must be pure. The projection reads
+resolved list intrinsics on the current receiver. It rejects overrides,
+unknown aliases, outside mutation and unmodeled failure dispositions.
+Physical layout, target bounds checks and atomicity during concurrent
+access remain separate obligations.
+
+A two-state claim quantifies over every input with counts in range,
+including states no constructor reaches. The package separately proves
+by induction that every constructor and write preserves that range.
+All other words, including scalar copies of lengths, still range over
+the full signed domain. The search uses capacity as a candidate bound
+and only transports signed order through offsets after excluding
+overflow at both endpoints. The package checks the original wrapping
+word conditions.
 
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to

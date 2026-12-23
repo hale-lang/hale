@@ -7,6 +7,10 @@ use std::fmt::{self, Display};
 pub enum Reference {
     Current(String),
     Old(String),
+    /// Inline list and whether to read the pre-state.
+    Count(String, bool),
+    /// Inline list, pre-state flag, signed index and fallback value.
+    Element(String, bool, i64, i64),
     Result,
 }
 
@@ -205,6 +209,10 @@ impl Display for Reference {
         match self {
             Self::Current(name) => write!(f, "{name}"),
             Self::Old(name) => write!(f, "old({name})"),
+            Self::Count(name, false) => write!(f, "{name}.count()"),
+            Self::Count(name, true) => write!(f, "old({name}.count())"),
+            Self::Element(name, false, i, k) => write!(f, "({name}.at({i}) or {k})"),
+            Self::Element(name, true, i, k) => write!(f, "old({name}.at({i}) or {k})"),
             Self::Result => write!(f, "result"),
         }
     }
