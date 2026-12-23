@@ -270,6 +270,45 @@ pub struct StateMachine {
     pub writes: Vec<Write>,
 }
 
+/// A word in a typed delivery. Names belong to the input record, not
+/// to a local variable of the handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryWord {
+    Field(String),
+    Literal(i64),
+}
+
+/// Both operations must resolve to the same private, initially empty
+/// non-evicting collection. Payloads are observed by their index only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Set,
+    HashMap,
+}
+
+/// The transition on a missing key publishes first, then records the
+/// key. The already-present path returns without publishing or writing.
+/// The three word sources are kept distinct until a claim is selected.
+#[derive(Clone, Debug)]
+pub struct KeyedLedger {
+    /// Site of the observed send on the miss path.
+    pub publication: crate::ProvenanceId,
+    /// Private receiver parameter shared by the lookup and insertion.
+    pub slot: String,
+    /// Resolved collection locus stored in the private parameter.
+    pub collection: String,
+    /// Checked implementation of membership in the collection.
+    pub storage: Membership,
+    /// Field that indexes the stored record.
+    pub index: String,
+    /// Request value tested for membership on both paths.
+    pub guard: DeliveryWord,
+    /// Published field values on a miss, keyed by reply field name.
+    pub reply: std::collections::BTreeMap<String, DeliveryWord>,
+    /// Value installed as the stored record’s index on a miss.
+    pub insert: DeliveryWord,
+}
+
 /// A guarded publish followed by a local ledger update.
 #[derive(Clone, Debug)]
 pub struct Ledger {
@@ -330,12 +369,68 @@ impl TextOp {
     }
 }
 
+/// A finite rectangular sweep that prints one zero-seeded reduction
+/// per coordinate, consuming one fresh word at each update.
+#[derive(Clone, Debug)]
+pub struct SampledOutput {
+    /// A failed lexical projection leaves the reduction proof available.
+    pub source: Result<SampledCommand, &'static str>,
+    /// Literal lines emitted before visiting the index space.
+    pub prefix: Vec<String>,
+    /// Positive bounds in outer-to-inner order, all zero based.
+    pub axes: Vec<u64>,
+    /// Number of calls to the update function at each coordinate.
+    pub draws: u64,
+    /// Exclusive positive upper bound of the random word.
+    pub domain: u64,
+    /// Canonical resolved name of the update function.
+    pub callee: String,
+    /// Input replaced by the evolving accumulator.
+    pub slot: usize,
+    /// Word expressions over the draw followed by coordinate indices.
+    pub arguments: Vec<Term>,
+}
+
+/// Source literal passed to a header print, before decimal rendering.
+#[derive(Clone, Debug)]
+pub enum SampledLine {
+    Text(String),
+    Signed(i64),
+}
+
+/// A loop-local binding. The sole draw position is observable.
+#[derive(Clone, Debug)]
+pub enum SampledBinding {
+    Word(Term),
+    Draw(u64),
+}
+
+/// Typed operands before eliminating the immutable locals. Lexical slots
+/// are the range indices in order, mutable word, iteration counter, then
+/// the preceding local declarations. Bounds and the resolved update
+/// identity are shared with the enclosing sampled command.
+#[derive(Clone, Debug)]
+pub struct SampledCommand {
+    /// Lines emitted once, before the first point in the grid.
+    pub header: Vec<SampledLine>,
+    /// Signed accumulator value before drawing the first sample at a point.
+    pub initial: i64,
+    /// Bindings evaluated in source order on each iteration, including the draw.
+    pub locals: Vec<SampledBinding>,
+    /// Ordered update operands over the lexical slots, including the accumulator.
+    pub arguments: Vec<Term>,
+    /// Observation emitted for the point after its last update.
+    pub output: Print,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     /// Ordered source steps of explicitly declared run hooks.
     pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
     /// Sequenced bodies over the same slots and expressions as the word model.
     pub routines: std::collections::BTreeMap<String, Routine>,
+    /// The whole command, only when all statements were projected.
+    pub sampled_output: Option<SampledOutput>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
@@ -350,8 +445,13 @@ pub struct Facts {
     pub subjects: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
     /// Unit method to receiver, complete update index and input names.
     pub unit_steps: std::collections::BTreeMap<crate::FunctionId, (String, usize, Vec<String>)>,
+    /// Checked private membership transitions by canonical handler name.
+    pub keyed_ledgers: std::collections::BTreeMap<String, KeyedLedger>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
+    /// Nullary unit methods whose only operation is an unconditional
+    /// raising send. The Publish row supplies its topic and payload.
+    pub senders: std::collections::BTreeSet<crate::FunctionId>,
     /// Checked Boolean functions over positional inputs and the return word.
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.

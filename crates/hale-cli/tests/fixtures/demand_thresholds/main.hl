@@ -1,0 +1,35 @@
+// Three thresholds in a signed inventory simulation. The update
+// uses the second argument for its total. Each threshold receives
+// five fresh draws from seven possible demands.
+fn change(level: Int, demand: Int) -> Int {
+    if level > demand { return 5; }
+    return -3;
+}
+
+fn post(level: Int, balance: Int, demand: Int) -> Int {
+    return change(level, demand) + balance;
+}
+
+fn target(level: Int, balance: Int, demand: Int) -> Int {
+    if demand >= level { return balance - 3; }
+    return balance + 5;
+}
+
+group changes = { change };
+group updates = { post };
+claims {
+    limits: require ensures(all changes, result >= -3 && result <= 5);
+    transfer: require refines(all updates, target);
+}
+
+fn main() {
+    for threshold in 0..3 {
+        let mut total = 0;
+        for k in 0..5 {
+            let demand = std::rand::next_int(7);
+            let net = demand - 1;
+            total = post(2 * threshold, total, net);
+        }
+        println(total);
+    }
+}
