@@ -2437,9 +2437,15 @@ stated request, reference and member equation. For a closed command,
 the request indices in its code must match the functions in its
 result and the execution proofs used directly. A transported outcome
 must use that command proof and the member equations for its
-replacements. The audit checks sets of dependencies. Lean checks the
-order, arguments and multiplicity of the supplied calls. Source names
-remain compiler-supplied labels. The target still owes both premises.
+replacements. Ingestion imports the compiled package and checks each
+reported command or outcome against its complete type without extra
+premises. It reconstructs each print transfer from the reference
+argument types and the member request. The same host input
+must drive the decoders and the same precondition must apply to both
+premises and the conclusion. An extra premise or a change to their
+order invalidates the reported contract. Lean checks the order, arguments
+and multiplicity of the supplied calls. Source names remain
+compiler-supplied labels. The target still owes both premises.
 
 The structural projection, command, outcome and conditional print
 transfer are model proofs. The inventory reserves those names even
