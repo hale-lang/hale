@@ -5,6 +5,7 @@ pub mod index;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
 pub mod logic;
+pub mod meaning;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
@@ -230,6 +231,15 @@ pub struct StateMachine {
     pub writes: Vec<Write>,
 }
 
+/// A payload operand of a single unconditional method send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendWord {
+    /// Zero-based argument index in the resolved signature, excluding the receiver.
+    Param(usize),
+    /// Checked signed literal at this field.
+    Literal(i64),
+}
+
 /// A word in a typed delivery. Names belong to the input record, not
 /// to a local variable of the handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +267,10 @@ pub struct KeyedLedger {
     pub slot: String,
     /// Resolved collection locus stored in the private parameter.
     pub collection: String,
+    /// Canonical element record in the checked collection.
+    pub cell: String,
+    /// Nominal index domain. Absence denotes a primitive Int, never an unresolved key.
+    pub identity: Option<String>,
     /// Checked implementation of membership in the collection.
     pub storage: Membership,
     /// Field that indexes the stored record.
@@ -329,14 +343,126 @@ impl TextOp {
     }
 }
 
+/// A body admitted through the checked quantity domain. The regular
+/// Int projection remains unavailable to untyped clients. Conversion
+/// indices refer to this function's actual checked conversion sites.
+#[derive(Clone, Debug)]
+pub enum Measured {
+    Additive(Term),
+    Conversion { site: usize },
+}
+
+/// Only the checked rows used to admit this projected body. Reusing a
+/// projected expression against a different signature or cast is unsafe
+/// even when the values have identical machine widths.
+#[derive(Clone, Debug)]
+pub struct MeasuredBody {
+    /// Admitted operation, rechecked against the declared return expression.
+    pub operation: Measured,
+    /// Checked parameter and result slots at projection time.
+    pub signature: meaning::Signature,
+    /// Exact cast and coercion rows, including the narrowing policy.
+    pub conversions: Vec<meaning::Conversion>,
+    /// Resolved subexpression domains paired with their source intervals.
+    pub expressions: Vec<(u32, u32, meaning::Meaning)>,
+    /// Canonical scalar declarations referenced by the signature and conversions.
+    pub domains: std::collections::BTreeMap<String, meaning::Scalar>,
+}
+
+impl MeasuredBody {
+    pub fn checked(&self, types: &meaning::Meanings, id: crate::FunctionId) -> Option<&Measured> {
+        if types.functions.get(&id) != Some(&self.signature)
+            || types.conversions.get(&id).map(Vec::as_slice).unwrap_or_default() != self.conversions
+            || self.expressions.iter().any(|(a, b, ty)| types.expression(id, *a, *b) != Some(ty))
+            || self.domains.iter().any(|(name, row)| types.scalars.get(name) != Some(row))
+        {
+            return None;
+        }
+        match (&self.operation, types.returns.get(&id)?) {
+            (Measured::Additive(term), meaning::Returned::Expression(value)) if term == value => {
+                Some(&self.operation)
+            }
+            (Measured::Conversion { site }, meaning::Returned::Cast { site: call, input: Term::Arg(0) })
+                if self.conversions.get(*site)?.site == meaning::Site::Cast(*call) => Some(&self.operation),
+            _ => None,
+        }
+    }
+}
+
+/// A finite rectangular sweep that prints one zero-seeded reduction
+/// per coordinate, consuming one fresh word at each update.
+#[derive(Clone, Debug)]
+pub struct SampledOutput {
+    /// A failed lexical projection leaves the reduction proof available.
+    pub source: Result<SampledCommand, &'static str>,
+    /// Literal lines emitted before visiting the index space.
+    pub prefix: Vec<String>,
+    /// Positive bounds in outer-to-inner order, all zero based.
+    pub axes: Vec<u64>,
+    /// Number of calls to the update function at each coordinate.
+    pub draws: u64,
+    /// Exclusive positive upper bound of the random word.
+    pub domain: u64,
+    /// Canonical resolved name of the update function.
+    pub callee: String,
+    /// Input replaced by the evolving accumulator.
+    pub slot: usize,
+    /// Word expressions over the draw followed by coordinate indices.
+    pub arguments: Vec<Term>,
+}
+
+/// Source literal passed to a header print, before decimal rendering.
+#[derive(Clone, Debug)]
+pub enum SampledLine {
+    Text(String),
+    Signed(i64),
+}
+
+/// A loop-local binding. The sole draw position is observable.
+#[derive(Clone, Debug)]
+pub enum SampledBinding {
+    Word(Term),
+    Draw(u64),
+}
+
+/// Typed operands before eliminating the immutable locals. Lexical slots
+/// are the range indices in order, mutable word, iteration counter, then
+/// the preceding local declarations. Bounds and the resolved update
+/// identity are shared with the enclosing sampled command.
+#[derive(Clone, Debug)]
+pub struct SampledCommand {
+    /// Lines emitted once, before the first point in the grid.
+    pub header: Vec<SampledLine>,
+    /// Signed accumulator value before drawing the first sample at a point.
+    pub initial: i64,
+    /// Bindings evaluated in source order on each iteration, including the draw.
+    pub locals: Vec<SampledBinding>,
+    /// Ordered update operands over the lexical slots, including the accumulator.
+    pub arguments: Vec<Term>,
+    /// Observation emitted for the point after its last update.
+    pub output: Print,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Domain-checked operations for claims over quantity counts.
+    pub measured: std::collections::BTreeMap<crate::FunctionId, MeasuredBody>,
+    /// Resolved declarations, value domains and conversion evidence.
+    pub meanings: meaning::Meanings,
+    /// The whole command, only when all statements were projected.
+    pub sampled_output: Option<SampledOutput>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     /// Complete command projection when every statement is supported.
     pub command: Option<Command>,
+    /// Declared field order of the entire record on one unconditional publication.
+    /// Join both the resolved function and the publication provenance to Publish.
+    pub sends: std::collections::BTreeMap<
+        (crate::FunctionId, crate::ProvenanceId),
+        Vec<(String, SendWord)>,
+    >,
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
