@@ -1,5 +1,8 @@
 //! Compare the generated sampling inventory with the compiled theorem
 //! graph before import folding. The manifest alone cannot supply evidence.
+mod comparison;
+pub(super) use comparison::confirm;
+
 use super::{theorem, BTreeMap, Decl, Value};
 use crate::verbs::lean_evidence::label;
 
@@ -28,6 +31,11 @@ pub(super) fn check(manifest: &Value, dump: &Dump) -> Result<(), String> {
             return Err(format!(
                 "sampling evidence mismatch for {name}, regenerate the package with --lean-derive"
             ));
+        }
+        let mut contracts = row.clone();
+        crate::verbs::lean_evidence::sampling::describe(&mut contracts);
+        if &contracts != row {
+            return Err(format!("sampling contract mismatch for {name}"));
         }
         let checked = proof(dump, &expected)?;
         let claim = format!("c_{}", row["ordinal"]);
@@ -116,4 +124,35 @@ pub(super) fn check(manifest: &Value, dump: &Dump) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check, label, Dump};
+    use serde_json::json;
+
+    #[test]
+    fn relabeling_does_not_remove_host_or_convergence_premises() {
+        let name = "c_0_sampling_0";
+        let mut original = json!({"theorem":name,"output":{
+            "trace":{}, "visibility":{"status":"checked","scene":{
+                "status":"checked","recording":{}
+            }}
+        }});
+        crate::verbs::lean_evidence::sampling::describe(&mut original);
+        for path in [
+            "/backend/convergence_requires",
+            "/output/trace/requires",
+            "/output/visibility/scene/recording/requires",
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(path).unwrap() = json!([]);
+            let root = json!({"name":name,"module":"Proofs","kind":"theorem","signature":"P",
+                "body_present":true,"sorry":false,"unsafe":false,"native_decide":false,
+                "type_uses":[],"proof_uses":[label("sampling",&changed)]});
+            let dump: Dump = serde_json::from_value(json!({(name):root})).unwrap();
+            let err = check(&json!({"sampling":[changed]}), &dump).unwrap_err();
+            assert!(err.contains("sampling contract mismatch"), "{path} {err}");
+        }
+    }
 }

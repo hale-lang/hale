@@ -1,6 +1,7 @@
 //! Bind manifest metadata to a proof constant in an emitted package.
 //! This detects drift between generated files. Lean checks the proof,
 //! while the correspondence of its label to its meaning is up to Hale.
+pub(super) mod sampling;
 use serde_json::Value;
 
 pub(super) fn sha(data: &[u8]) -> String {

@@ -66,26 +66,8 @@ theorem {name}_frames : HaleIR.Sampling.Recording.Certified {command} :=
         "theorem":format!("{name}_output"), "command":command,
         "member":member,"prefix_lines":d.prefix,"axes":d.axes,"draws":count,
         "draws_from_zero_below":domain,
-        "pointwise":"valid_tape_in_model", "statistics":"conditional",
-        "open":["random_generator_law","host_io","linked_execution"],
-        "observations":["ordered_signed_totals","unbiased_normalized_pixel",
-            "sum_squared_error","expected_absolute_image_error","bounded_display_error"],
-        "requires":["successful_draws","successful_output","independent_uniform_draws_per_coordinate",
-            "exact_widening_and_normalization"],
-        "convergence":"repeated_frames",
-        "trace":{
-            "theorem":format!("{name}_trace"), "status":"conditional",
-            "requires":["valid_tape","successful_draws_match_tape","ordered_calls",
-                "atomic_line_writes","stop_on_first_error"],
-            "observations":["bounded_draws_and_answers","completed_lines",
-                "failed_request","error","post_state"]
-        },
-        "frames":{
-            "theorem":format!("{name}_frames"), "status":"conditional",
-            "requires":["valid_multi_frame_tape","ordered_host_trace","positive_frame_count"],
-            "observations":["canonical_signed_lines","exact_widened_sum","normalized_rational",
-                "refused_or_incomplete_none","malformed_frame_none","state_between_frames"]
-        }
+        "trace":{"theorem":format!("{name}_trace"), "status":"conditional"},
+        "frames":{"theorem":format!("{name}_frames"), "status":"conditional"}
     });
     law.row["output"]["source"] = match &d.source {
         Ok(source) => command::emit(
@@ -113,8 +95,7 @@ theorem {certificate} (rounds : Nat) (positive : 0 < rounds) :
   rw [coefficient] <;> rfl
 "));
             law.row["output"]["variance"] = serde_json::json!({
-                "status":"checked","theorem":certificate,"numerator":num,"denominator":den,
-                "divide_by":"draws_times_positive_rounds"
+                "status":"checked","theorem":certificate,"numerator":num,"denominator":den
             });
         }
         Err(reason) => {
@@ -148,11 +129,7 @@ theorem {name}_depth : HaleIR.Sampling.Visibility.Depth.Traced {command} {refere
             law.row["output"]["visibility"] = serde_json::json!({
               "status":"checked","theorem":theorem,"first":first,"later":later,"missed":missed,
               "overlap":overlap,"boundary":boundary,
-              "priority":"first_satisfied","integer_model":"checked_all_alternatives",
-              "depth":{"theorem":format!("{name}_depth"),"gap_upper_bound":cap,
-                "interpretation":"squared_distance_along_ray",
-                "requires":["separated_slabs","half_width_squared_at_least_gap_bound"]},
-              "numerical_requires":["exact_or_error_below_abs_gap","bounded_selected_value_error","bounded_normalization_error"]
+              "depth":{"theorem":format!("{name}_depth"),"gap_upper_bound":cap}
             });
             law.row["output"]["visibility"]["scene"] = match orthographic::infer(d, &slices) {
                 Ok(camera) => {
@@ -174,12 +151,7 @@ theorem {name}_recorded : HaleIR.Sampling.Recording.Image {id} {command} {refere
 "));
                     let mut scene = camera.report(&name);
                     scene["recording"] = serde_json::json!({
-                        "theorem":format!("{name}_recorded"), "status":"conditional",
-                        "requires":["ordered_host_trace","positive_frame_count",
-                            "per_coordinate_product_law","all_seeds_complete"],
-                        "observations":["nonempty_grid","exact_reading_per_seed_and_coordinate",
-                            "unbiased_decoded_values","exact_expected_squared_error",
-                            "vanishing_expected_absolute_error","equivalent_recordings"]
+                        "theorem":format!("{name}_recorded"), "status":"conditional"
                     });
                     scene
                 }

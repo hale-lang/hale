@@ -71,8 +71,6 @@ theorem {theorem} : Projects {entry} {sweep} {reference} :=
     .unwrap();
     serde_json::json!({
         "status":"checked", "theorem":theorem, "entry":entry,
-        "bindings":source.locals.len(), "printed_slot":output,
-        "observations":["accepted_tapes","ordered_events","failure_and_post_state"],
-        "requires":["typed_entry_extraction","ordered_host_trace"]
+        "bindings":source.locals.len(), "printed_slot":output
     })
 }

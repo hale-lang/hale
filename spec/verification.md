@@ -2067,12 +2067,23 @@ that applies `HaleIR.Sampling.checked` to the refinement. The digest
 is lowercase SHA-256 of the UTF-8 prefix `hale:sampling:v1:` followed
 by the complete compact JSON row with object keys sorted recursively.
 Array order matters. Before folding imports, the importer checks the
-claim and range dependencies, the supporting theorems supplied to
-each reported observation and the corresponding sweep, source and
-camera definitions where applicable. Mismatches fail the audit.
-Regenerate older sampling packages with `--lean-derive`. The label
-detects drift in a generated package. The compiler still supplies the
-mapping from proof to metadata and the manifest selects the roots.
+claim and range dependencies and the supporting theorem arguments.
+It independently validates the reported assumptions and observations
+against the contract schema used for emission.
+
+The importer also asks Lean to compare the inventory with the compiled
+definitions and theorem types. This includes the signature, chunk bounds
+and membership, header code points, loop extents, draw count and domain,
+update and accumulator, source binding count and printed slot, variance,
+visibility counts, depth bound and camera geometry wherever present.
+Changing the same header in both the source and the sweep still fails
+if it differs from the reported lines. The comparison runs only for
+packages with sampling rows. Any disagreement stops coverage generation.
+
+Regenerate older sampling packages with `--lean-derive`. Source
+extraction remains a compiler obligation. The manifest selects the roots,
+and successful ingestion does not authenticate source files, establish
+the random generator law or discharge host and backend premises.
 
 * An observation is one complete input vector. The evaluator overwrites
   the running total at every call. The signal is the signed result of the
@@ -2297,6 +2308,14 @@ this finite check. Its proof implies that every emitted tape is valid
 and its expectation on every statistic agrees with the product law.
 The number of independent draws required at one coordinate is the
 number of frames times the number of draws per frame.
+
+The population may vary with the number of frames. For example, four
+draws per frame from four alternatives require support for 4^(4f)
+different tapes at each coordinate after f frames. A deterministic
+driver with a single initial 64-bit state and no fresh inputs could
+supply at most 2^64 tapes, insufficient by nine frames. A backend must
+justify its own draw law to transfer the expectation guarantee. Exact
+per-tape results remain available independently of that law.
 
 This suffices for the ordered single-frame observation and transfers
 unbiasedness and expected squared error to normalized output over

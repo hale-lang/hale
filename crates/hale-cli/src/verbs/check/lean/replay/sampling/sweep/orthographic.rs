@@ -196,11 +196,7 @@ impl Camera {
             .collect();
         json!({"status":"checked","theorem":format!("{name}_scene"),"steps":self.steps,
             "objects":objects,"background":self.background,"slab_half_width":self.width,
-            "scope":"finite_orthographic_grid",
-            "host":{"status":"conditional","theorem":format!("{name}_marginal"),
-                "requires":["uniform_product_multiset_per_coordinate",
-                    "all_observations_present","bounded_error_per_seed"],
-                "witness":"shared_product_tape"}
+            "host":{"status":"conditional","theorem":format!("{name}_marginal")}
         })
     }
 }

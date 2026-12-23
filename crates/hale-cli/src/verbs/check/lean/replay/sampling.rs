@@ -22,7 +22,8 @@ pub(in crate::verbs::check::lean) struct Law<'a> {
 impl Law<'_> {
     /// Finalize only after all optional observations have been attached.
     /// The public theorem depends directly on the labeled proof.
-    pub fn emit(&self, text: &mut String) {
+    pub fn emit(&mut self, text: &mut String) {
+        crate::verbs::lean_evidence::sampling::describe(&mut self.row);
         let label = crate::verbs::lean_evidence::label("sampling", &self.row);
         let Self {
             ordinal,
@@ -99,15 +100,7 @@ pub(in crate::verbs::check::lean) fn discover<'a>(
         );
         let row = serde_json::json!({
             "ordinal": ordinal, "theorem": name, "inputs": inputs, "slot": slot,
-            "reference": reference.0.index(), "group": group.index(),
-            "distribution": "finite_uniform_with_replacement", "samples": "positive",
-            "assumptions": ["independent_draws", "permutation_of_batch", "signed_chunk_totals",
-                "exact_recombination"],
-            "observations": ["unbiased", "mean_squared_error", "expected_absolute_error"],
-            "backend": {
-                "requires": "HaleIR.Sampling.Allowed", "proves": "mean_squared_error_bound",
-                "convergence_requires": "vanishing_absolute_tolerance"
-            }
+            "reference": reference.0.index(), "group": group.index()
         });
         laws.push(Law {
             ordinal,

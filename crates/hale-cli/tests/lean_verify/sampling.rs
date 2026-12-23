@@ -158,10 +158,30 @@ fn package_audit_checks_sampling_records_against_the_compiled_proofs() {
         assert_ne!(altered, manifest);
         audit(&altered, dest, Some("sampling evidence mismatch"));
     }
-    // Inline the very same frames proof. The theorem still checks, and
-    // the named frames theorem still exists, but that edge has gone.
     let path = dir.join("pkg/Proofs.lean");
     let proof = fs::read_to_string(&path).unwrap();
+    let write = |manifest: &mut Value, altered: &str| {
+        fs::write(&path, altered).unwrap();
+        let digest: String = openssl::sha::sha256(altered.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        manifest["files"]["Proofs.lean"] = Value::from(digest);
+    };
+    // The two projected headers still agree and all application proofs
+    // check. The label and proof graph have not changed. The imported
+    // sweep now emits Q2, whereas the inventory still claims P2.
+    assert_eq!(proof.matches("\"P2\"").count(), 2);
+    let stale = proof.replace("\"P2\"", "\"Q2\"");
+    write(&mut manifest, &stale);
+    audit(
+        &manifest,
+        "stale",
+        Some("could not confirm sampling inventory against the imported proofs"),
+    );
+
+    // Inline the very same frames proof. The theorem still checks, and
+    // the named frames theorem still exists, but that edge has gone.
     let frames = proof
         .lines()
         .find(|line| line.starts_with("  HaleIR.Sampling.Recording.certified c_"))
@@ -172,12 +192,7 @@ fn package_audit_checks_sampling_records_against_the_compiled_proofs() {
         1,
     );
     assert_ne!(altered, proof);
-    fs::write(path, &altered).unwrap();
-    let digest: String = openssl::sha::sha256(altered.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    manifest["files"]["Proofs.lean"] = Value::from(digest);
+    write(&mut manifest, &altered);
     audit(
         &manifest,
         "inlined",

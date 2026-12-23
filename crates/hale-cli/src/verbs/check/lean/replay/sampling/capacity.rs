@@ -178,8 +178,7 @@ theorem {name} : HaleIR.Sampling.Capacity
 "));
             row["capacity"] = serde_json::json!({
                 "theorem": name, "range_ordinal": range, "member": id,
-                "minimum": lo, "maximum": hi, "max_chunk": count,
-                "requires": "length_at_most_max_chunk", "discharges": "signed_chunk_totals"
+                "minimum": lo, "maximum": hi, "max_chunk": count
             });
             return true;
         }
