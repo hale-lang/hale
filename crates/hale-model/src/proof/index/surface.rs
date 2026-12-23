@@ -22,8 +22,25 @@ impl Proposition {
             Self::Le(x, y) => format!("{x} <= {y}"),
             Self::Lt(x, y) => format!("{x} < {y}"),
             Self::Not(p) => format!("!({})", p.surface(next)),
-            Self::Odd(x) => format!("exists(x{next}: Nat, {x} == ((2 * x{next}) + 1))"),
-            Self::ExistsNat(p) => format!("exists(x{next}: Nat, {})", p.surface(next + 1)),
+            Self::ExistsNat(_) | Self::Odd(_) => {
+                // A binder list consumes one proposition depth in the
+                // parser, including an innermost abbreviated odd witness.
+                let mut body = self;
+                let mut i = next;
+                let mut out = String::from("exists(");
+                while let Self::ExistsNat(p) = body {
+                    out.push_str(&format!("x{i}: Nat, "));
+                    body = p;
+                    i += 1;
+                }
+                if let Self::Odd(x) = body {
+                    out.push_str(&format!("x{i}: Nat, {x} == ((2 * x{i}) + 1)"));
+                } else {
+                    out.push_str(&body.surface(i));
+                }
+                out.push(')');
+                out
+            }
         }
     }
 }

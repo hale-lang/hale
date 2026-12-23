@@ -165,6 +165,45 @@ fn exact_claims_round_trip_and_replay_alongside_machine_contracts() {
 }
 
 #[test]
+fn grouped_witnesses_round_trip_through_law_admission() {
+    let dir = scratch("grouped-witnesses");
+    for count in [63, 64, 256] {
+        let names = (0..count)
+            .map(|i| format!("z{i}: Nat"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let first = format!("exists({names}, z0 == z0)");
+        let last = count - 1;
+        let odd = format!("exists({names}, z0 == 2 * z{last} + 1)");
+        program(&dir, &[&first, &odd]);
+        for args in [
+            &["verify", "main.hl", "--dump-topology=grouped.json"][..],
+            &["verify", "main.hl", "--check-topology", "grouped.json"],
+            // The exact gate compares bytes. Graph admission also decodes
+            // and re-renders every law from its canonical payload.
+            &["topology", "graph", "grouped.json"],
+        ] {
+            let (code, out, err) = run(args, &dir);
+            assert_eq!(code, 0, "{count} {args:?} {out} {err}");
+        }
+        let top = read(&dir, "grouped.json");
+        let rows = top["law"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            let text = row["law"]["operand"].as_str().unwrap();
+            assert_eq!(text.matches("exists(").count(), 1);
+            assert_eq!(text.matches(": Nat").count(), count);
+            assert_eq!(row["verdict"], "uncertified");
+        }
+        assert!(rows[1]["law"]["operand"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("x0 == ((2 * x{last}) + 1))")));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn failed_and_unsupported_goals_preserve_independent_evidence() {
     let dir = scratch("propositions-partial");
     program(
