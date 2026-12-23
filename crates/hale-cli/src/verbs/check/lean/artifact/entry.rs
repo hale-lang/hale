@@ -309,8 +309,11 @@ fn select(
                             .enumerate()
                             .filter(|(_, f)| f.kind == FunctionKind::Free && &f.name == spec)
                             .map(|(i, _)| i);
+                        // Anything else has no linked binding. The claim
+                        // keeps its model theorem, as it did before this
+                        // binding existed.
                         let (Some(g), None) = (ids.next(), ids.next()) else {
-                            return Err("expected one resolved reference function".into());
+                            continue;
                         };
                         Property::Reference(g)
                     }
@@ -367,6 +370,16 @@ fn select(
             }
         }
         if !roots.iter().any(|f| eligible(*f)) {
+            continue;
+        }
+        // A `refines` group may hold methods beside free functions, and
+        // the model proves each member in its own way. Only a group of
+        // free functions with supported bodies has a linked binding.
+        // Any other keeps its model theorem, whole, and is no reason to
+        // refuse the rest of the package.
+        if matches!(property, Property::Reference(_))
+            && (!p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)))
+        {
             continue;
         }
         if !p.group_loci(group).is_empty() || !roots.iter().all(|f| eligible(*f)) {
