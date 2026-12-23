@@ -3,6 +3,10 @@
 //! applies it twice, so a bug in the discovery engine's substitution
 //! cannot make a false idempotence claim replay.
 mod adapter;
+mod call;
+mod direct;
+mod discovery;
+pub(super) mod functional;
 use super::replay;
 use hale_model::{
     proof::{Method, Term},
@@ -11,7 +15,19 @@ use hale_model::{
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
+pub(super) mod prefix;
 mod projection;
+mod storage;
+mod lifecycle;
+mod view;
+
+fn lists(row: &mut serde_json::Value, layout: &std::collections::BTreeMap<String, (usize, usize)>) {
+    if !layout.is_empty() {
+        row["lists"] = json!(layout.iter().map(|(path, (base, capacity))|
+            json!({"path":path,"count_slot":base,"capacity":capacity,"inactive":0})
+        ).collect::<Vec<_>>());
+    }
+}
 
 fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     let mut fields: Vec<_> = (0..n).map(item).collect();
@@ -62,21 +78,38 @@ pub(super) fn emit(
     model: &ApplicationModel,
     proofs: &mut String,
     derived: bool,
-) -> (String, Option<String>) {
-    let methods = &model.analyses.proof_bodies.methods;
-    if methods.is_empty() {
-        return (String::new(), None);
+) -> (
+    String,
+    Option<String>,
+    std::collections::BTreeSet<hale_model::FunctionId>,
+) {
+    let facts = &model.analyses.proof_bodies;
+    let inferred = discovery::Discovery::collect(facts);
+    let methods = facts.methods.iter().chain(&inferred.leaves);
+    let any = methods.clone().any(|(_, m)| m.is_ok());
+    let empty = facts.methods.is_empty() && inferred.leaves.is_empty();
+    if any || facts.subjects.values().any(Result::is_ok) {
+        call::emit(proofs, facts);
     }
-    proofs.push_str(include_str!(
-        "../../../../../../lean/Verification/Immediate.lean"
-    ));
-    if methods.values().any(Result::is_ok) {
+    if !empty
+        || facts
+            .subjects
+            .values()
+            .flatten()
+            .any(|m| !m.rejections.is_empty())
+    {
         proofs.push_str(include_str!(
-            "../../../../../../lean/Verification/Writes.lean"
+            "../../../../../../lean/Verification/Immediate.lean"
         ));
+    }
+    if empty {
+        return (String::new(), None, Default::default());
     }
     let mut rows = Vec::new();
     let mut proven = std::collections::BTreeMap::new();
+    if any {
+        storage::rules(proofs);
+    }
     for (fid, projection) in methods {
         let id = fid.index();
         let f = &model.entities.functions[id];
@@ -91,6 +124,7 @@ pub(super) fn emit(
             }
             Ok(m) => {
                 row["fields"] = json!(m.fields);
+                lists(&mut row, &m.bounded);
                 row["arguments"] = json!(m.arguments);
                 if !m.rejections.is_empty() {
                     row["failure_theorem"] = json!(format!("failure_preserves_{id}"));
@@ -108,8 +142,8 @@ pub(super) fn emit(
                         constants,
                     } => {
                         row["status"] = json!("proved");
-                        row["theorem"] = json!(positive(proofs, id, &symbolic, &constants));
-                        proven.insert(*fid, adapter::Storage::leaf(m));
+                        row["theorem"] = json!(positive(proofs, id, &symbolic, &constants, true));
+                        proven.insert(*fid, adapter::Storage::leaf(id, m));
                     }
                     Repetition::Refuted(xs) => {
                         let d = m.fields.len();
@@ -138,26 +172,88 @@ pub(super) fn emit(
                     }
                 }
                 row["projection_theorem"] = json!(projection::emit(proofs, id, m, abstracted));
+                if let Some(storage) = proven.get(fid) {
+                    storage.contract.emit(proofs, &mut row, id, None);
+                }
             }
         }
         rows.push(row);
     }
-    let count = |status: &str| rows.iter().filter(|row| row["status"] == status).count();
-    let mut summary = format!(
-        "@idempotent methods — {} proved, {} refuted, {} assumed, {} unresolved",
-        count("proved"),
-        count("refuted"),
-        count("assumed"),
-        count("unresolved")
+    adapter::emit(
+        model,
+        proofs,
+        &mut rows,
+        derived,
+        &mut proven,
+        &inferred.calls,
     );
-    summary.push_str(&adapter::emit(model, proofs, &mut rows, derived, proven));
+    let (discovered, markers): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| {
+        r["function"]
+            .as_u64()
+            .is_some_and(|id| inferred.ids.contains(&(id as usize)))
+    });
+    let mut manifest = String::new();
+    let mut summaries = Vec::new();
+    for (key, title, rows) in [
+        ("idempotency", "@idempotent methods", markers),
+        (
+            "inferred_repetition",
+            "Inferred immediate repetition",
+            discovered,
+        ),
+    ] {
+        if rows.is_empty() {
+            continue;
+        }
+        let count = |status: &str| {
+            rows.iter()
+                .filter(|r| r["source"] != "composition" && r["status"] == status)
+                .count()
+        };
+        let mut summary = format!(
+            "{title} — {} proved, {} refuted, {} assumed, {} unresolved",
+            count("proved"),
+            count("refuted"),
+            count("assumed"),
+            count("unresolved")
+        );
+        let mut calls = rows
+            .iter()
+            .filter(|r| r["source"] == "composition")
+            .peekable();
+        if calls.peek().is_some() {
+            let (ok, open) = calls.fold((0, 0), |(ok, open), r| {
+                if r["status"] == "proved" {
+                    (ok + 1, open)
+                } else {
+                    (ok, open + 1)
+                }
+            });
+            write!(
+                summary,
+                ". Composed callers — {ok} proved, {open} unresolved"
+            )
+            .unwrap();
+        }
+        summaries.push(summary);
+        writeln!(manifest, "  \"{key}\": {},", json!(rows)).unwrap();
+    }
     (
-        format!("  \"idempotency\": {},\n", json!(rows)),
-        Some(summary),
+        manifest,
+        Some(summaries.join(". ")),
+        proven.into_keys().collect(),
     )
 }
 
-fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> String {
+// A functional projection already defines its step. It can still
+// use the same proof and constant abstraction as a newly emitted leaf.
+fn positive(
+    proofs: &mut String,
+    id: usize,
+    m: &Method,
+    constants: &[Term],
+    declare: bool,
+) -> String {
     let name = format!("idempotent_{id}");
     let step_name = update(id, m);
     let proof = |step: &str| {
@@ -169,8 +265,10 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
     };
     let statement = format!("theorem {name} : HaleRetry.idempotent method_{id} :=");
     if constants.is_empty() {
-        step(proofs, &step_name, m);
-        guard(proofs, id, m);
+        if declare {
+            step(proofs, &step_name, m);
+            guard(proofs, id, m);
+        }
         writeln!(proofs, "{statement} by\n  {}", proof(&step_name)).unwrap();
     } else {
         let base = m.fields.len() + m.arguments.len();
@@ -185,8 +283,10 @@ fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> S
             .join(" ");
         let helper = format!("step_{id}");
         step(proofs, &format!("{helper} ({vars} : BitVec 64)"), m);
-        writeln!(proofs, "def {step_name} := {helper} {values}").unwrap();
-        guard(proofs, id, m);
+        if declare {
+            writeln!(proofs, "def {step_name} := {helper} {values}").unwrap();
+            guard(proofs, id, m);
+        }
         let mut parametric = format!("({helper} {vars})");
         if !m.rejections.is_empty() {
             parametric = format!("(HaleRetry.guarded reject_{id} {parametric})");

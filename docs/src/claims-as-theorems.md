@@ -391,6 +391,44 @@ literal leaves. This check trusts extraction of the constructor
 equations. Proving that the linked command prints the result and exits
 successfully also requires an entry and output proof.
 
+## Checking the inlining of a call
+
+Run `hale verify tests/lean/verification/routines.hl --lean routines --lean-derive --check-lean routines`.
+The example passes its arguments in reverse order, saves an intermediate
+value, updates a local and checks an early return. In `Proofs.lean`,
+`r` definitions retain the order of the operations. The corresponding
+`b` definitions are word expressions over the original parameters.
+Each `projection_` theorem checks the return for every input. Each
+`execution_` theorem compares the two routines on that observation.
+
+The projected declaration table checks each callee's identity, arity
+and body even when a caller ignores its reply. Each `substitution_`
+theorem covers changes to a resolved dependency that preserve its
+result on every input. The `replaces_` theorem uses the execution
+comparison to justify replacing calls to that member by calls to
+the reference. Its `inCaller` field takes the caller's `substitution_`
+proof and returns the same result projection for the changed caller.
+See `tests/lean/verification/callee_binding.hl` for calls of different
+arities on both arms of a branch. This is a proof about a pure program
+in the model. The compiler still emits the original operations.
+
+With `--lean-derive`, `calls_` ties every nested call to a typed
+caller–callee pair and a call step in the full model. A missing
+typed pair or skipped derivation leaves the pure result evidence
+available on its own.
+
+`tests/lean/verification/qualified_calls/main.hl` uses a local
+`adjust` and imported functions of the same name. The two libraries
+each call `math::translate` under a different import of `math`.
+The typed call rows retain the selected declarations. Replacing
+`east::adjust` with `south::adjust` refutes `separated` at zero
+while preserving `retained`.
+
+An expression-level comparison can survive a gap in execution coverage.
+Look for both projections and the specific execution comparison before
+using it as a result guarantee for the two routines. Calls to the same
+helper alone imply no such agreement.
+
 ## Checking packed bit fields
 
 In `tests/lean/verification/lengths.hl`, one writer assembles four bytes
@@ -644,6 +682,57 @@ write changes the field. The root named by `projection_theorem` checks
 the result and state against those instructions. A changed reply can
 break this check while leaving the retry law true.
 
+For the retry through `Panel::apply`, inspect the `storage` entry.
+Its operation is `Register::install`. The generated proof follows
+`Panel::commit` and uses the projected body of that exact operation.
+The physical store must implement the observed update. After a known
+commit, each immediate retry may commit or leave the observed state
+unchanged. Both cases preserve the first result in storage, even if the
+journal or reply changes. A lost reply alone cannot establish that the
+first write committed.
+
+The `history` entry goes further when the store can also account for
+the ordered events and replies. Start at the first request. If an
+attempt is refused before reaching the method, the observation stays
+unchanged. If the reply is lost, both outcomes remain possible. A
+delivered answer, even an application error, fixes the final state to
+that of one execution. The theorem keeps each attempt's actual notice
+and event sequence. It allows a changed reply on retry and needs the
+external observer to name every event it wants to track. The observer
+supplies two ordered event lists per state and request. `events`
+describes execution, including typed rejection. `stopped` describes
+refusal before execution, such as a logged dispatch failure.
+Setting either to an empty list requires evidence that the selected
+events were absent on that path.
+
+The final request in `settings.hl` changes level 18 to 27, drops the
+acknowledgement, advances a private journal cursor, then retries.
+The retry reports 27. Reusing the first receipt, 18, would violate
+the history even though both calls leave the stored level at 27.
+
+Look up `Panel::apply` in `method_projections`. The generated
+`lost_retry_F` proof uses the real invocation twice with a private
+journal change in between. The observer sees the loss and the reply
+in order. The proof quantifies over all journal values. It does not
+require the author to name the journal in any claim.
+
+A backend applies `private_history_F` to an attempt simulation and
+evidence that every private step preserves the observed state, carries
+no notice and emits no selected events. The resulting `states` proof
+also preserves every observed intermediate post-state in that same
+history, including the state just after a lost acknowledgement.
+The implementation must account for the concrete delivery and journal steps. Running the
+example with an ignored return value exercises the application logic
+without proving physical delivery or durable storage.
+
+The same analysis works on an ordinary call without a repository.
+In `tests/lean/verification/thermostat.hl`, the method on a dial can
+reject an adjustment or raise a running peak. The compiler finds the
+repetition proof and transfers it to the API handler. See
+`inferred_repetition` for these results. In `station.hl` the counter
+increments on every call, so the compiler refutes the inferred law
+while proving the five declared observations.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields
@@ -651,6 +740,80 @@ in declaration order. A failure after a write is outside this rule.
 These results assume consecutive, serialized calls on the in-memory
 receiver. Durability and externally managed transactions need their
 own contracts.
+
+`tests/lean/verification/catalog.hl`
+uses the same projections for a parent with a bias and a repository
+containing metadata and two samples. `source.samples.count()` selects
+the live length and `old(source.samples.at(0) or 0)` selects the old
+first value or zero for an empty list. The proof checks the second
+sample and the record update separately. A method can repeatedly store
+the wrong second sample yet still preserve its first post-state on retry.
+
+In `tests/lean/verification/lease.hl` the first successful reservation
+fills the slot. A retry reaches the full-slot guard. Look for
+`rejection_handler` to see how the caller produces a substitute reply
+from a saved input and then resumes the handler. The claims check
+the reply and each field on both paths. A lost acknowledgement or a
+refusal by an external store still needs the separate history contract.
+
+### Checking a handler through a seam
+
+In the same package, follow `method_projections` from `Panel::apply`
+through `Panel::commit` to `Register::install`. The two sets of proofs
+share the request and reply calculations. Follow `capture_F` and
+`request_F` to the call, then `resume_F` to see which local receives
+the returned word and which bindings use it. The seam must return
+the old level. The handler must put that value in `result.previous`,
+install key 7 and store the requested level clamped below at zero.
+The receipt can be wrong even when both attempts leave identical
+storage. Changing the reply leaves the state and effect laws available.
+
+In `tests/lean/verification/station.hl` the method on a child increments
+a tag on every call. It has no retry marker. The same checks apply
+with parent fields on both sides of the child, request fields in a
+different order at construction, and arithmetic on the reply.
+The generated theorem states the call and its required outcome.
+Inspect the `Functional.invoke_` definitions for the actual sequence
+and the `method_behavior_` roots for the checked substitution.
+
+A function with both forms of evidence also has a `retry` entry
+in `method_projections`. In `catalog.hl` the child lies between
+two parent fields in declaration order. The retry pair puts both
+parent fields first. `retry_view_F` checks that neither conversion
+loses a field. `functional_retry_F` compares the executing call's
+whole state and reply with the retry operation and transfers its
+repetition law. A list count can therefore have different slot
+numbers in the two views.
+
+The `invocations_F` theorem describes all finite histories of actual
+calls to `Functional.invoke_F` with the same request. In `lease.hl`
+the first operation can return the prior quantity and the retry
+can reject the lease. Every later retry returns that same rejection.
+The handler's own theorem records its fallback reply instead.
+The two histories agree on the final receiver.
+
+A caller can restrict a non-idempotent operation to a stable input.
+For example, in `holder.hl`, `take(q)` adds `q` unless it is zero.
+Two calls to `read(1)` can change the state twice. A caller supplying
+`q - q` instead will always take the read-only rejection branch.
+Inspect `direct_repetition` for the caller's own proof or concrete
+refutation. A direct proof also gives the lost acknowledgement and
+retry witness for that caller. Composition through the unrestricted
+operation remains open in both cases.
+
+In `reservations.hl` the compiler discovers the same retry law through
+an ordinary handler, seam and fallible method without a repository
+marker. An unsuccessful call must keep the list count and its original
+sample. Changing a stored value can break the element postcondition
+while leaving the count, the handler response and repetition intact.
+
+For an external implementation, `functional_history_F` transfers
+a verified attempt to the same declaration order. Apply it to
+`reports_F b h run events stopped info` for the store contract above,
+or supply an independent simulation for the same observations.
+The complete sequence retains each notice and ordered event list.
+A lost acknowledgement stays lost, even when the method can
+supply a fallback on a typed rejection.
 
 ## Inferring supporting invariants
 
@@ -664,6 +827,15 @@ Adding a child method that resets the peak to zero can break the
 ordering even when the parent never calls it. The lower bound can
 still hold. This reasoning assumes fresh child instances and leaves
 the linked layout open.
+
+The same induction applies to a handler using a repository. In
+`lease.hl` the compiler infers `store.present <= capacity` over all
+eight individual writes, including removal outside the handler.
+Writing an excessive value before repairing it in the same method
+can invalidate this invariant while preserving all five observations
+at return. In `catalog.hl` the inferred `source.samples.count() <= limit`
+uses the list length bound and the parent constructor. In both examples
+`saturation.strengthened` identifies the claim that needed inference.
 
 In `tests/lean/verification/lists.hl` the shelf saves its old length
 before a push. To prove `old_size <= 4`, the compiler also discovers

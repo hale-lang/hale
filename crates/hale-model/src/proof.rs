@@ -4,6 +4,7 @@ use crate::{GroupRef, TopicIrRef};
 pub mod index;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
+pub mod lifecycle;
 pub mod logic;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
@@ -80,6 +81,19 @@ pub struct RankedValue {
     pub result: Term,
 }
 
+/// Pure evaluation order, before elimination of local slots or calls.
+#[derive(Clone, Debug)]
+pub enum Routine {
+    /// Return a word in the current frame.
+    Result(Term),
+    /// Bind the evaluated word to a fresh slot for the continuation.
+    Save(Term, Box<Routine>),
+    /// Canonical callee, ordered arguments and continuation with the reply appended.
+    Call(String, Vec<Term>, Box<Routine>),
+    /// Exactly one arm executes in the incoming frame.
+    Branch(Condition<usize>, Box<Routine>, Box<Routine>),
+}
+
 /// Where scalar projection stopped, recorded before any further attempt
 /// to project a ranking or another property of the same body.
 #[derive(Clone, Debug)]
@@ -120,12 +134,15 @@ impl Body {
     }
 }
 
-/// One complete method step on a signed scalar receiver. Argument slots
+/// One complete method step on a projected receiver. Argument slots
 /// follow the receiver fields in the same order for the state and reply.
 #[derive(Clone, Debug)]
 pub struct Method {
     /// Receiver fields in declaration order.
     pub fields: Vec<String>,
+    /// Logical list paths with count slot and capacity. Live elements
+    /// follow the count. Outside the prefix the canonical value is zero.
+    pub bounded: std::collections::BTreeMap<String, (usize, usize)>,
     /// Explicit parameters in declaration order.
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.
@@ -134,10 +151,19 @@ pub struct Method {
     pub reply: Vec<Term>,
     /// Record layout, if the success reply is a record.
     pub reply_fields: Option<Vec<String>>,
-    /// Typed frame instructions and return expressions before substitution.
-    pub program: MethodProgram,
+    /// Original operation before substitution of values or call arguments.
+    pub program: MethodSource,
     /// First matching pre-write guard wins. Otherwise the update runs.
     pub rejections: Vec<Rejection>,
+}
+
+/// Checked implementation of one receiver operation.
+#[derive(Clone, Debug)]
+pub enum MethodSource {
+    /// A sequence of local assignments and explicit returns.
+    Frame(MethodProgram),
+    /// A call on this receiver or its child, including both adapters.
+    Call(Adapter),
 }
 
 /// A frame starts with fields and arguments, followed by fresh let slots.
@@ -161,7 +187,8 @@ pub struct Rejection {
 }
 
 /// A pure request adapter followed by one resolved method and a pure
-/// reply adapter. Slot order is frame, request, then the returned word.
+/// reply adapter. Slots contain the frame, request, earlier bindings,
+/// returned word and later bindings in that order.
 /// The selected child's storage is opaque to the adapters.
 #[derive(Clone, Debug)]
 pub struct Adapter {
@@ -169,13 +196,21 @@ pub struct Adapter {
     pub target: crate::FunctionId,
     /// None for a call on the same receiver.
     pub child: Option<String>,
+    /// Position of the child among the caller fields, zero for self.
+    pub offset: usize,
     /// Outer receiver fields preserved across the child update.
     pub frame: Vec<String>,
     /// Caller request paths in declaration order, after the frame slots.
     pub arguments: Vec<String>,
-    /// Actual inputs to the callee over the frame and request slots.
+    /// Ordered locals evaluated before forming the request.
+    pub before: Vec<Term>,
+    /// Actual inputs to the callee over the captured frame.
     pub prepare: Vec<Term>,
-    /// Caller reply over the same slots followed by the callee's result.
+    /// Expression to evaluate on a typed rejection, using only captured slots.
+    pub fallback: Option<Term>,
+    /// Ordered locals evaluated after binding the returned word.
+    pub after: Vec<Term>,
+    /// Caller reply over the completed frame.
     pub response: Term,
     /// A single-field record result retains its field name.
     pub result_field: Option<String>,
@@ -292,6 +327,10 @@ impl TextOp {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Ordered source steps of explicitly declared run hooks.
+    pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
+    /// Sequenced bodies over the same slots and expressions as the word model.
+    pub routines: std::collections::BTreeMap<String, Routine>,
     /// First-order structural equations for refinement on inductive inputs.
     pub structural: structural::Program,
     /// Unary string primitives in evaluation order.

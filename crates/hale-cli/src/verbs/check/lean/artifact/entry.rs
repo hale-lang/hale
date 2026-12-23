@@ -775,6 +775,7 @@ theorem {label}_bytes : {forall}∃ x{arity} : W, run linked_{f} [{list}] = some
                 let args = names_lean.join(" ");
                 let goal = spec.body.bind(&mut |v| match v {
                     Reference::Count(..) | Reference::Element(..) => Err("needs a list layout"),
+                    Reference::Reply(_) => Err("needs a record reply"),
                     Reference::Result => Ok(Term::Arg(r)),
                     Reference::Current(x) | Reference::Old(x) => names
                         .iter()
