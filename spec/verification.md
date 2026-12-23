@@ -4850,7 +4850,8 @@ The two invocation equations use the actual request words at the two
 boundaries. Reuse of a request local is derived from interpreted
 operands. It proves equal requests when intervening stores also miss
 that word. Equal requests yield one ordered retry history including
-both receipts, with explicit loss or delivery. Dropping a result does
+both receipts. Each visible row also records the projected state at
+the return of that call, even on loss. Dropping a result does
 not establish transport loss. These intervals leave source-site
 matching, enclosing control flow and command completion open.
 

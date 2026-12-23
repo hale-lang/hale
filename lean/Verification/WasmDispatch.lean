@@ -228,11 +228,30 @@ theorem Run.shared (h : Run l rt body o i env a b s u v t p q r r' ds)
       change some (b.reg 1) = some (env.reg k) at second
       exact (Option.some.inj second).trans (Option.some.inj first.symm)
 
+-- A recorded post-state is the projection immediately after that
+-- call, including a committed write whose reply was lost in transit.
+def recorded (o : Observer S E) (view : Env → Mem → S) (a b : Env) (s u v t : Caller)
+    (p q : W) (r r' : Note) (ds : List Did) :=
+  [(some (r,seen view a u),events o view a s u p),(none,ds.flatMap (traffic o)),
+   (some (r',seen view a t),events o view b v t q)]
+
+def Records (l : Layout) (rt : Runtime) (body : Tree) (o : Observer S E)
+    (view : Env → Mem → S) (step : Method S) (a b : Env) (s u v t : Caller)
+    (p q : W) (r r' : Note) (ds : List Did) : Prop :=
+  let x := (s.mem.word (a.reg 1),())
+  let rows := recorded o view a b s u v t p q r r' ds
+  HaleCore.Retry.History (steps (withState (seen view a) (attempts l rt body a view o))
+    (inner l a o)) x s rows t ∧
+  HaleCore.Retry.History (withState id (allowedWith step (o.events step) o.stopped))
+    x (seen view a s) (visible rows) (seen view a t)
+
 theorem Run.path (h : Run l rt body o i env a b s u v t p q r r' ds)
     (depends : ∀ a b : Env, a.reg 0 = b.reg 0 → ∀ m, view a m = view b m)
+    (reads : Reads l view) (answer : Answers l view rt body step)
     (same : v.mem.word (b.reg 1) = s.mem.word (a.reg 1)) :
     HaleCore.Retry.History (steps (attempts l rt body a view o) (inner l a o))
-      (s.mem.word (a.reg 1),()) s (trail o view a b s u v t p q r r' ds) t := by
+      (s.mem.word (a.reg 1),()) s (trail o view a b s u v t p q r r' ds) t ∧
+    Records l rt body o view step a b s u v t p q r r' ds := by
   let x := (s.mem.word (a.reg 1),())
   have left : attempts l rt body a view o s x u r (events o view a s u p) := Or.inl
     ⟨a,p,rfl,rfl,h.first.live,h.first.keep,h.first.saved,h.first.returned,
@@ -245,7 +264,20 @@ theorem Run.path (h : Run l rt body o i env a b s u v t p q r r' ds)
   have one : HaleCore.Retry.History (steps (attempts l rt body a view o) (inner l a o))
       x s [(some r,events o view a s u p)] u := .next .start left
   have two := HaleCore.Retry.History.next (r := none) one (h.gap.internal x)
-  exact .next (r := some r') two right
+  have first : HaleCore.Retry.History
+      (steps (withState (seen view a) (attempts l rt body a view o)) (inner l a o))
+      x s [(some (r,seen view a u),events o view a s u p)] u :=
+    .next .start ⟨left,rfl⟩
+  have gap := HaleCore.Retry.History.next (r := none) first (h.gap.internal x)
+  refine ⟨.next (r := some r') two right,
+    .next (r := some (r',seen view a t)) (events := events o view b v t q) gap ⟨right,rfl⟩,?_⟩
+  have sim := answer.simulates depends a o
+  have visibleFirst : HaleCore.Retry.History (withState id (allowedWith step (o.events step) o.stopped))
+      x (seen view a s) [((r,seen view a u),events o view a s u p)] (seen view a u) :=
+    .next .start ⟨sim _ _ _ _ _ left,rfl⟩
+  have finish := sim _ _ _ _ _ right
+  rw [(quiet reads a o u x v _ (h.gap.internal x)).1] at finish
+  exact .next (r := (r',seen view a t)) (events := events o view b v t q) visibleFirst ⟨finish,rfl⟩
 end HaleWasm.Trace.Dispatch
 namespace HaleWasm.Trace.Dispatch
 open HaleTrace hiding W
@@ -271,7 +303,8 @@ def Refines {S : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env →
       HaleCore.Retry.History (allowedWith step (o.events step) o.stopped)
         x (seen view a s) (visible log) (seen view a t) ∧
       (visible log).flatMap Prod.snd = log.flatMap Prod.snd ∧
-      Captured s.receipts log t.receipts)
+      Captured s.receipts log t.receipts ∧
+      Records l rt body o view step a b s u v t p q r r' ds)
 
 theorem refine_intervals {S : Type} {l : Layout} {rt : Runtime} {body : Tree}
     {view : Env → Mem → S} {step : Method S}
@@ -299,9 +332,9 @@ theorem refine_intervals {S : Type} {l : Layout} {rt : Runtime} {body : Tree}
     have kept := untouched (erase run.gap.replay) (fun _ _ h => h.elim) frame
     exact Prod.ext (by dsimp only [x,y]; rw [ptr,kept,run.first.live.request fits]) rfl
   · intro same
-    have path := run.path depends (congrArg Prod.fst same)
+    obtain ⟨path,states⟩ := run.path depends reads answer (congrArg Prod.fst same)
     obtain ⟨abstract,order⟩ := (answer.simulates depends a o).explain (quiet reads a o) path
-    exact ⟨path,abstract,order,captured reads path⟩
+    exact ⟨path,abstract,order,captured reads path,states⟩
 
 end HaleWasm.Trace.Dispatch
 

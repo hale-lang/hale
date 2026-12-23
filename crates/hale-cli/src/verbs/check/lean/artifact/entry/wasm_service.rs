@@ -365,7 +365,7 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),
                 "requires":"a nonempty decoded interval list, control reaches the interval, both calls return on the same live receiver, the supplied caller arena remains live and setters affect only TLS, intervening stores are disjoint from observed state and held receipts",
-                "observes":"ordered calls, actual receipts and private steps. The same request word enables retry history. Transport selects loss or delivery. No source call site or enclosing command coverage"
+                "observes":"ordered calls, projected post-states, actual receipts and private steps. The same request word enables retry history. Transport selects loss or delivery. No source call site or enclosing command coverage"
             });
         }
         if *scalar {
