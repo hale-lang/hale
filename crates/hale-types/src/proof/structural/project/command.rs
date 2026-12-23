@@ -182,7 +182,7 @@ pub(super) fn project(programs: &[&Program], r: &Reader<'_, '_>) -> Option<Comma
             let (v, sort) = e.read(r, value)?;
             if name.name == "println"
                 || e.scope
-                    .insert(name.name.clone(), (e.locals.len(), sort))
+                    .insert(name.name.clone(), (Value::Slot(e.locals.len()), sort))
                     .is_some()
             {
                 return None;

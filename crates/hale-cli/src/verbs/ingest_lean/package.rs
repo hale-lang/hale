@@ -11,6 +11,7 @@ use std::{
     process::Command,
 };
 
+mod byte_output;
 mod inferred;
 mod lifecycle;
 mod origin;
@@ -217,11 +218,30 @@ fn inventory_with_origins<'a>(
             };
             if !claim["model"].is_string()
                 || name != expected
+                || claim.get("sequence_bound").is_some()
                 || bound["unit"] != "nonterminal_constructor"
                 || bound["interpretation"] != "unsigned"
                 || !roots.insert(name)
             {
                 return Err(format!("invalid sequence bound for claim {id}"));
+            }
+            if let Some(output) = bound.get("byte_output") {
+                let root = byte_output::validate(output, name, id)?;
+                if claim.get("structural_projection").is_none() || !roots.insert(root) {
+                    return Err(format!("invalid byte output for claim {id}"));
+                }
+            }
+            if let Some(fit) = bound.get("word_fit") {
+                let proof = theorem(fit, "theorem")?;
+                if bound.get("byte_output").is_none()
+                    || *fit != json!({
+                        "theorem": format!("{name}_bytes"), "adapter": format!("{name}_buffer"),
+                        "proves": "each_word_fits_one_byte", "scope": "model"
+                    })
+                    || !roots.insert(proof)
+                {
+                    return Err(format!("invalid word fit for claim {id}"));
+                }
             }
             claim["sequence_bound"] = bound.clone();
         }
@@ -477,6 +497,7 @@ fn inventory_with_origins<'a>(
                 "refinement",
                 "execution",
                 "ownership",
+                "repetition",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(origins.read(entry, key)?);
@@ -491,6 +512,10 @@ fn inventory_with_origins<'a>(
                 if entry[key].get("theorem").is_some() {
                     roots.insert(origins.read(&entry[key], "theorem")?);
                 }
+            }
+            // What every run of an entry in a scratch subregion does.
+            if entry["regions"].get("execution").is_some() {
+                roots.insert(theorem(&entry["regions"], "execution")?);
             }
         }
         if let Some(v) = a["coverage"]["call_sites"].as_array() {
@@ -924,6 +949,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     }
     structural::observations(&manifest, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
+    byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
@@ -1357,8 +1383,17 @@ mod tests {
         manifest["artifact"]["entries"][0]["ownership"] = json!("owned_l1_m0");
         manifest["artifact"]["entries"][1]["runtime"] =
             json!({"execution":"c_3_runs", "abort":"c_3_abort"});
+        manifest["artifact"]["entries"][0]["regions"] =
+            json!({"theorem":"scope_4", "execution":"scratch_4"});
         let (checked, _) = inventory(&manifest).unwrap();
-        for name in ["commit_l1_m0", "owned_l1_m0", "c_3_runs", "c_3_abort"] {
+        for name in [
+            "commit_l1_m0",
+            "owned_l1_m0",
+            "c_3_runs",
+            "c_3_abort",
+            "scope_4",
+            "scratch_4",
+        ] {
             assert!(checked.contains(name));
         }
         assert_eq!(

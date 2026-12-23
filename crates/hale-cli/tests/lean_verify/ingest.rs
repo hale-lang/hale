@@ -561,3 +561,106 @@ fn signature_rendering_counts_repeated_occurrences_before_printing() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn unfolded_replay_checks_all_sites_and_rejects_altered_inputs() {
+    let dir = scratch("unfolded-tower");
+    let rows = [
+        decl("R", "Root", "theorem", &["A"], &["B"]),
+        decl("A", "First", "theorem", &[], &["C"]),
+        decl("B", "Second", "theorem", &[], &["C"]),
+        decl("C", "Base", "theorem", &[], &[]),
+    ];
+    let (source, _) = project_rows(&dir, &rows, "app");
+    let generate = [
+        "ingest-lean",
+        "--verify-architecture",
+        "app",
+        "R",
+        "-o",
+        "certificate",
+    ];
+    let check = [
+        "ingest-lean",
+        "--check-architecture",
+        "certificate",
+        "app",
+        "R",
+    ];
+    for (old, new) in [
+        ("@sealed", ""),
+        ("depth - 1", "depth"),
+        ("self.statement_3(depth)", "self.proof_3(depth)"),
+        ("dep_theory_0.decl_2", "dep_theory_0.decl_1"),
+        ("let dep_theory_0", "let dep_theory_fake"),
+        ("upper_from_1_loci", "upper_from_2_loci"),
+        ("effects(lean_unsafe)", "effects(lean_hole)"),
+    ] {
+        let changed = source.replacen(old, new, 1);
+        assert_ne!(changed, source, "{old}");
+        fs::write(dir.join("app/main.hl"), changed).unwrap();
+        let (code, _, err) = run(&generate, &dir);
+        assert_ne!(code, 0);
+        assert!(err.contains("audit"), "{err}");
+        assert!(!dir.join("certificate").exists());
+    }
+    fs::write(dir.join("app/main.hl"), &source).unwrap();
+    // A closed dump and a canonical source can still carry a prohibited effect.
+    let flagged = [
+        decl("R", "Top", "theorem", &[], &["A"]),
+        decl("A", "Lib", "axiom", &[], &[]),
+    ];
+    project_rows(&dir, &flagged, "flagged");
+    let mut bad = generate;
+    bad[2] = "flagged";
+    let (code, _, err) = run(&bad, &dir);
+    assert_ne!(code, 0);
+    assert!(err.contains("custom_axiom"), "{err}");
+    project_rows(
+        &dir,
+        &[decl("R", "Top", "theorem", &["Missing"], &[])],
+        "missing",
+    );
+    bad[2] = "missing";
+    assert!(run(&bad, &dir).2.contains("unresolved"));
+    if lake().is_none() {
+        return;
+    }
+    let (code, out, err) = run(&generate, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("certificate/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["sites"], 10);
+    assert_eq!(manifest["methods"], 10);
+    assert_eq!(manifest["claims"].as_array().unwrap().len(), 9);
+    assert_eq!(manifest["execution_theorems"].as_array().unwrap().len(), 8);
+    assert_eq!(manifest["statement_edges"], 1);
+    assert_eq!(manifest["proof_edges"], 3);
+    // The temporary path must still resolve after Lean changes working directory.
+    fs::create_dir(dir.join("relative-tmp")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_hale"))
+        .args(check)
+        .current_dir(&dir)
+        .env("TMPDIR", "relative-tmp")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for name in [
+        "Data.lean",
+        "TowerData.lean",
+        "Claims.lean",
+        "MANIFEST.json",
+    ] {
+        let path = dir.join("certificate").join(name);
+        let orig = fs::read(&path).unwrap();
+        fs::write(&path, b"").unwrap();
+        let (code, _, err) = run(&check, &dir);
+        assert_ne!(code, 0);
+        assert!(err.contains(name), "{err}");
+        fs::write(path, orig).unwrap();
+    }
+    let path = dir.join("app/declarations.jsonl");
+    let input = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{input}\n{}", rows[0])).unwrap();
+    assert!(run(&check, &dir).2.contains("duplicate"));
+}

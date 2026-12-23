@@ -1,0 +1,81 @@
+// A bundle refills a shelf of existing stock. Each item has a pair of
+// attributes on opposite sides of the recursive field.
+type Shelf { node: Contents = Contents::Bare; }
+type Contents = enum { Bare, Package(Int, Shelf, Int) };
+type Receipt { node: Outcome = Outcome::Reject; }
+type Outcome = enum { Reject, Accepted(Shelf) };
+
+fn loadOne(kind: Int, xs: Shelf, shade: Int) -> Shelf {
+    return Shelf { node: Contents::Package(kind, xs, shade) };
+}
+fn pair(xs: Shelf, colour: Int, code: Int) -> Shelf {
+    return loadOne(code, loadOne(code, xs, colour), colour);
+}
+fn bundle(xs: Shelf, colour: Int, code: Int) -> Shelf {
+    return loadOne(code, pair(xs, colour, code), colour);
+}
+fn collect(xs: Shelf, count: Int, colour: Int, code: Int) -> Receipt {
+    return match xs.node {
+        Contents::Bare -> if count == 0 { Receipt { node: Outcome::Accepted(xs) } }
+        else { Receipt { node: Outcome::Reject } },
+        Contents::Package(s, t, c) -> if 0 != count {
+            if colour == c {
+                if s == code {
+                    collect(t, count - 1, colour, code)
+                } else {
+                    Receipt { node: Outcome::Reject }
+                }
+            } else { Receipt { node: Outcome::Reject } }
+        } else { Receipt { node: Outcome::Accepted(xs) } },
+    };
+}
+fn returnBundle(xs: Shelf, colour: Int, code: Int) -> Receipt {
+    return collect(bundle(xs, colour & 31, code), 3, colour & 31, code);
+}
+fn returnPair(xs: Shelf, colour: Int, code: Int) -> Receipt {
+    return collect(pair(xs, colour, code), 2, colour, code);
+}
+fn original(xs: Shelf, colour: Int, code: Int) -> Receipt {
+    return Receipt { node: Outcome::Accepted(xs) };
+}
+group bundles = { returnBundle };
+group pairs = { returnPair };
+claims {
+    boxed: require refines(all bundles, original);
+    split: require refines(all pairs, original);
+}
+// Separate options in an order form request a single item and a
+// four-pack. The other bits, including the intervening bit, are unrelated.
+fn single(xs: Shelf, colour: Int, code: Int, n: Int) -> Shelf {
+    return if (n & 1) == 0 { xs } else { loadOne(code, xs, colour) };
+}
+fn carton(xs: Shelf, colour: Int, code: Int, n: Int) -> Shelf {
+    return if (n & 4) == 0 { xs } else { pair(pair(xs, colour, code), colour, code) };
+}
+fn shipment(xs: Shelf, colour: Int, code: Int, order: Int) -> Shelf {
+    return carton(single(xs, colour, code, order), colour, code, order);
+}
+fn returnShipment(xs: Shelf, colour: Int, code: Int, order: Int) -> Receipt {
+    return collect(shipment(xs, colour, code, order), order & 5, colour, code);
+}
+fn beforeShipment(xs: Shelf, colour: Int, code: Int, order: Int) -> Receipt {
+    return Receipt { node: Outcome::Accepted(xs) };
+}
+group shipments = { returnShipment };
+claims {
+    options: require refines(all shipments, beforeShipment);
+}
+
+fn success(r: Receipt) -> Int {
+    return match r.node {
+        Outcome::Reject -> 0,
+        Outcome::Accepted(t) -> 1,
+    };
+}
+fn main() {
+    let xs = loadOne(7, Shelf { }, 30);
+    std::test::assert(success(returnBundle(xs, 41, 6)) == 1, "return bundle");
+    std::test::assert(success(returnPair(xs, 5, 1)) == 1, "return pair");
+    std::test::assert(success(returnShipment(xs, 3, 9, 7)) == 1, "both options");
+    std::test::assert(success(collect(xs, 1, 30, 9)) == 0, "different code");
+}

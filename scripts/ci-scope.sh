@@ -1,96 +1,164 @@
 #!/usr/bin/env bash
-# Classify a diff for the `scope` job of .github/workflows/tests.yml.
-#
-#   scripts/ci-scope.sh <base> <head>
-#
-# prints, on stdout, one line each:
-#   prose=true|false  every changed path is prose (docs, spec, notes, ...)
-#   dna=true|false    the diff touches DNA's own tree, the host code that
-#                     runs it, or what its jobs run: the DNA job runs on
-#                     the pull request (and the face jobs: face is true)
-#   cli=true|false    the diff touches the cli family (hale-cli and the
-#                     crates only it builds, tests/hale, the manifests),
-#                     or dna is true: the cli jobs run on the pull request
-#   assets=true|false every changed path is README art: assets/ or the
-#                     root README.md, which nothing builds or tests; no
-#                     test job runs, on a pull request or in the queue
-#   face=true|false   the diff touches the face (dna/face's browser app,
-#                     its browser tests, its notes and npm manifests), or
-#                     dna is true: the face jobs run on the pull request;
-#                     a diff only there leaves dna false
-# Otherwise the merge queue and main's push run every job whatever these
-# say.
-#
-# Fails SAFE: an unusable base or head, or an empty diff, is
-# prose=false dna=true cli=true assets=false face=true. The workflow redirects the
-# output into $GITHUB_OUTPUT; run it by hand to see what a branch would
-# trigger.
-set -uo pipefail
+# Print the CI plan for <base> [head], or use --event on a checked-out
+# Actions merge commit. The plan is also the required check's allowlist
+# of jobs that must succeed. Never use a changed-file count from the API.
+set -euo pipefail
 
-base="${1:-}"
-head="${2:-HEAD}"
+# Profiles are additive only where both kinds of work are covered.
+# In particular, prose accompanying a feature does not widen its scope.
+classify() {
+  local base=$1 head=$2 changed path profile=assets next
+  if [[ -z $base || -z $head ]] ||
+     ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null ||
+     ! git rev-parse --verify --quiet "$head^{commit}" >/dev/null ||
+     ! changed=$(git -c core.quotePath=true diff --no-renames --name-only "$base...$head" --) ||
+     [[ -z $changed ]]; then
+    echo full
+    return
+  fi
+  # Git quotes paths containing newlines. Such names fall through to full.
+  while IFS= read -r path; do
+    case "$path" in
+      README.md|assets/*) continue ;;
+      docs/*|spec/*|notes/*|agents/*|unreleased/*.md|AGENTS.md|CLAUDE.md|CHANGELOG.md|CONTRIBUTING.md|STABILITY.md|LICENSE|NOTICE)
+        if [[ $profile == assets ]]; then profile=docs; fi
+        continue ;;
+      lean/*|tests/lean/*|crates/hale-cli/tests/lean_verify.rs|crates/hale-cli/tests/lean_verify/*|crates/hale-cli/tests/lean_differential.rs|\
+      crates/hale-cli/src/verbs/check/lean.rs|crates/hale-cli/src/verbs/check/lean/*|\
+      crates/hale-cli/src/verbs/ingest_lean.rs|crates/hale-cli/src/verbs/ingest_lean/*|\
+      crates/hale-cli/src/verbs/lean_evidence.rs|crates/hale-cli/src/verbs/lean_evidence/*|\
+      scripts/lean-corpus.sh|scripts/check-runtime-models.sh|scripts/verification-cpu-matrix.sh|\
+      scripts/check-fixed-block.py|scripts/check-rounded-layer.py|scripts/check-stored-stream.py|\
+      scripts/benchmark-lean-tower.py|scripts/check-lean-architecture.py|scripts/check-lean-structure.py|\
+      scripts/check-lean-tower.py|scripts/extract-lean-kernel.py|scripts/lean-kernel-coverage.py|\
+      scripts/test_lean_kernel_coverage.py|scripts/verification-coverage.py|scripts/test_verification_staging.py)
+        next=verification ;;
+      dna/face/web/*|dna/face/tests/*|dna/face/README.md|dna/face/package.json|dna/face/package-lock.json)
+        next=face ;;
+      dna/*|iris/*|tests/api-contract/*|tests/hale/api/client/*|\
+      crates/hale-cli/src/api_gen/*|crates/hale-cli/tests/dna_*.rs)
+        next=dna ;;
+      # Shared compiler paths reach ordinary applications, even on proof PRs.
+      crates/hale-cli/*|crates/hale-model/*|crates/hale-types/*|crates/hale-frontend/*|\
+      crates/hale-syntax/*|crates/hale-graph/*|crates/hale-lsp/*|crates/hale-stdlib/*|\
+      crates/hale-verify/*|crates/hale-corpus/*|crates/hale-dna/*|crates/hale-iris/*|tests/hale/*|play/*)
+        next=compiler ;;
+      # Runtime, codegen, foreign shims, CI, manifests and unknown paths.
+      *) echo full; return ;;
+    esac
+    case "$profile/$next" in
+      assets/*|docs/*) profile=$next ;;
+      "$next/$next") ;;
+      face/dna|dna/face) profile=dna ;;
+      compiler/verification|verification/compiler) profile=compiler ;;
+      *) echo full; return ;;
+    esac
+  done <<< "$changed"
+  echo "$profile"
+}
 
-verdict() { echo "prose=$1"; echo "dna=$2"; echo "cli=$3"; echo "assets=${4:-false}"; echo "face=${5:-true}"; }
+# Only development events can narrow the plan. A missing base, a rewrite of
+# main, and all other events (including schedule and dispatch) run in full.
+event_profile() {
+  local base target
+  case "$GITHUB_EVENT_NAME" in
+    pull_request)
+      target=$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")
+      if [[ $target == releases ]]; then
+        if ! jq -e '.repository.full_name != null and .pull_request.head.ref == "main" and
+                    .pull_request.head.repo.full_name == .repository.full_name' "$GITHUB_EVENT_PATH" >/dev/null; then
+          echo '::error::Only the main branch in this repository can promote releases.' >&2
+          return 1
+        fi
+      elif [[ $target == main ]]; then
+        base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
+        classify "$base" HEAD
+        return
+      fi ;;
+    merge_group)
+      target=$(jq -r '.merge_group.base_ref' "$GITHUB_EVENT_PATH")
+      if [[ $target == refs/heads/main || $target == main ]]; then
+        # The previous speculative group may be base_sha. Include earlier
+        # pending changes too, even when the last PR is only README art.
+        base=$(jq -r '.merge_group.base_sha' "$GITHUB_EVENT_PATH")
+        if base=$(git merge-base "$base" refs/remotes/origin/main); then
+          classify "$base" HEAD
+          return
+        fi
+      fi ;;
+    push)
+      if [[ $GITHUB_REF == refs/heads/main ]]; then
+        base=$(jq -r '.before' "$GITHUB_EVENT_PATH")
+        if git merge-base --is-ancestor "$base" HEAD; then
+          classify "$base" HEAD
+          return
+        fi
+      fi ;;
+  esac
+  echo full
+}
 
-if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null \
-  || ! git cat-file -e "$head^{commit}" 2>/dev/null; then
-  echo "ci-scope: no usable base, classifying as everything" >&2
-  verdict false true true; exit 0
+if [[ ${1:-} == --event ]]; then
+  profile=$(event_profile)
+else
+  profile=$(classify "${1:-}" "${2-HEAD}")
 fi
+case "$profile" in
+  assets|docs|face|dna|verification|compiler|full) ;;
+  *) echo 'invalid CI profile' >&2; exit 1 ;;
+esac
 
-if ! changed=$(git diff --name-only --no-renames "$base"..."$head"); then
-  echo "ci-scope: diff failed, classifying as everything" >&2
-  verdict false true true; exit 0
+jobs=(scope fragments)
+if [[ $profile != assets ]]; then jobs+=(quick-build quick); fi
+# The CLI shards already run the embedded-spec test on code changes.
+case "$profile" in
+  docs|face|full) jobs+=(docs) ;;
+esac
+case "$profile" in
+  verification|dna|compiler|full) jobs+=(build-cli cli) ;;
+esac
+case "$profile" in
+  verification|compiler|full)
+    jobs+=(lean)
+    # The full differential corpus already gates the PR. Keep replay and
+    # the differential sample on scoped queue entries and main pushes.
+    if [[ $profile == full || ${1:-} != --event || $GITHUB_EVENT_NAME == pull_request ]]; then
+      jobs+=(corpus)
+    fi ;;
+esac
+case "$profile" in
+  face|dna|compiler|full) jobs+=(face-api face-browser) ;;
+esac
+case "$profile" in
+  dna|compiler|full) jobs+=(dna) ;;
+esac
+case "$profile" in
+  compiler|full) jobs+=(build-codegen codegen tsan asan) ;;
+esac
+if [[ $profile == full ]]; then jobs+=(cross parity genmc); fi
+
+echo "profile=$profile"
+printf 'jobs='
+jq -cn --args '$ARGS.positional' "${jobs[@]}"
+
+# The two macOS checks share this decision with their required gate.
+matrix=true
+proofs=true
+if [[ ${1:-} == --event ]]; then
+  case "$GITHUB_EVENT_NAME" in
+    pull_request|merge_group)
+      target=$(jq -r '.pull_request.base.ref // .merge_group.base_ref' "$GITHUB_EVENT_PATH")
+      if [[ $target == main || $target == refs/heads/main ]]; then
+        matrix=false
+        proofs=false
+      fi ;;
+    push)
+      case "$profile" in
+        assets|docs|face) matrix=false; proofs=false ;;
+        verification) matrix=false ;;
+        dna) proofs=false ;;
+      esac ;;
+  esac
 fi
-if [ -z "$changed" ]; then
-  echo "ci-scope: empty diff, classifying as everything" >&2
-  verdict false true true; exit 0
-fi
-echo "changed files:" >&2; echo "$changed" >&2
-
-# Paths no build, test, model or embed reads: the README and its art.
-assets='^assets/|^README\.md$'
-
-# Paths that cannot reach the runtime, the models, or codegen.
-prose='^(README|AGENTS|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)|^(docs|spec|notes|agents|unreleased)/|\.md$'
-
-# Paths that run the DNA and face jobs on a pull request: DNA's own tree
-# and the iris tree it embeds; the host code that runs them (hale-dna,
-# hale-iris, hale-cli's dna, iris, fleet and mcp verbs) and the cli
-# tests that drive it; the generated API clients (api_gen/), which only
-# face-browser compiles under `tsc --strict` and runs; the workflows, .config and scripts/; the API
-# contract programs; and the DNA suite with its support code. A change
-# to the compiler's other crates does not: the merge queue runs every
-# job on every PR before anything reaches main (2026-10-16).
-dna='^(dna|iris|\.github/workflows|\.config|scripts|tests/api-contract|tests/hale/api/client)/|^crates/(hale-dna|hale-iris)/|^crates/hale-cli/src/(dna/|api_gen/|dna\.rs$|iris\.rs$|fleet[a-z_]*\.rs$|mcp\.rs$)|^crates/hale-cli/tests/dna_'
-dna_suite='^crates/hale-cli/tests/(dna_native_suite\.rs|support/|fixtures/)'
-# The face alone (2026-12-05): its browser app, its browser tests, its
-# notes and its npm manifests. Only the face jobs exercise these, so a
-# diff only here runs them and not the DNA suite. The face's head code
-# (dna/face/service, standard, examples, start.sh) is a seed the DNA host
-# builds and embeds, and stays a DNA path.
-face='^dna/face/(web|tests)/|^dna/face/[^/]*\.md$|^dna/face/package(-lock)?\.json$'
-# Paths that run the cli jobs on a pull request (as does any DNA path):
-# hale-cli and the crates only it builds, the release key it builds in
-# (release/pubkey), the in-language suite the cli jobs run (tests/hale),
-# and the workspace manifests.
-# HaleCore (lean/) and the Lean pilot (tests/lean/) are hale-cli's: the
-# emitter embeds the one and its test drives the other (F.69).
-cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim|hale-verify)/|^release/pubkey$|^tests/hale/|^lean/|^tests/lean/|^Cargo\.(toml|lock)$'
-
-nonassets=$(printf '%s\n' "$changed" | grep -cvE "$assets" || true)
-nonprose=$(printf '%s\n' "$changed" | grep -cvE "$prose" || true)
-hit=$(printf '%s\n' "$changed" | grep -E "$dna" | grep -cvE "$face" || true)
-facehit=$(printf '%s\n' "$changed" | grep -cE "$face" || true)
-suite=$(printf '%s\n' "$changed" | grep -cE "$dna_suite" || true)
-clihit=$(printf '%s\n' "$changed" | grep -cE "$cli" || true)
-
-p=false; [ "${nonprose:-1}" -eq 0 ] && p=true
-d=false
-if [ "${hit:-1}" -gt 0 ] || [ "${suite:-0}" -gt 0 ]; then d=true; fi
-c=$d
-if [ "${clihit:-1}" -gt 0 ]; then c=true; fi
-a=false; [ "${nonassets:-1}" -eq 0 ] && a=true
-f=$d
-if [ "${facehit:-0}" -gt 0 ]; then f=true; fi
-verdict "$p" "$d" "$c" "$a" "$f"
+echo "matrix=$matrix"
+echo "proofs=$proofs"

@@ -1,0 +1,198 @@
+// Stages 0 through 4 read the header, a literal or length symbol,
+// length extension, distance code and distance extension respectively.
+// Codes use high bits first. Extra fields use low bits first.
+fn parse(
+    xs: Tape,
+    stage: Int,
+    n: Int,
+    p: Int,
+    len: Int,
+    weight: Int,
+    framed: Int,
+    last: Int
+) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if stage == 0 {
+            if n < 2 { parse(t, 0, n + 1, p * 2 + x, 0, 1, framed, last) }
+            else { if p * 2 + x == 6 { parse(t, 1, 0, 0, 0, 1, framed, last) }
+                else { Plan { node: Action::Header } } }
+        } else { if stage == 1 {
+            if n < 6 { parse(t, 1, n + 1, p * 2 + x, 0, 1, framed, last) }
+            else { if n == 6 {
+                if (p * 2 + x) == 0 {
+                    if last == 0 { Plan { node: Action::Boundary(t) } }
+                    else { if framed == 0 { Plan { node: Action::End } }
+                        else { paddingEnd(t, 7) } }
+                }
+                else { if (p * 2 + x) < 24 {
+                    if extra(256 + (p * 2 + x)) == 0 {
+                        parse(t, 3, 0, 0, lengthBase(256 + (p * 2 + x)), 1, framed, last)
+                    } else {
+                        parse(
+                            t,
+                            2,
+                            extra(256 + (p * 2 + x)),
+                            0,
+                            lengthBase(256 + (p * 2 + x)),
+                            1,
+                            framed,
+                            last,
+                        )
+                    }
+                } else { parse(t, 1, 7, p * 2 + x, 0, 1, framed, last) } }
+            } else { if n == 7 {
+                if (p * 2 + x) < 192 {
+                    Plan {
+                        node: Action::Literal(
+                            (p * 2 + x) - 48,
+                            parse(t, 1, 0, 0, 0, 1, framed, last),
+                        ),
+                    }
+                } else { if (p * 2 + x) < 198 {
+                    if extra(88 + (p * 2 + x)) == 0 {
+                        parse(t, 3, 0, 0, lengthBase(88 + (p * 2 + x)), 1, framed, last)
+                    } else {
+                        parse(
+                            t,
+                            2,
+                            extra(88 + (p * 2 + x)),
+                            0,
+                            lengthBase(88 + (p * 2 + x)),
+                            1,
+                            framed,
+                            last,
+                        )
+                    }
+                } else { if (p * 2 + x) < 200 { Plan { node: Action::Reserved } }
+                    else { parse(t, 1, 8, p * 2 + x, 0, 1, framed, last) } } }
+            } else {
+                Plan {
+                    node: Action::Literal((p * 2 + x) - 256, parse(t, 1, 0, 0, 0, 1, framed, last)),
+                }
+            } } }
+        } else { if stage == 2 {
+            if n == 1 { parse(t, 3, 0, 0, len + x * weight, 1, framed, last) }
+            else { parse(t, 2, n - 1, 0, len + x * weight, weight * 2, framed, last) }
+        } else { if stage == 3 {
+            if n < 4 { parse(t, 3, n + 1, p * 2 + x, len, 1, framed, last) }
+            else { if p * 2 + x >= 30 { Plan { node: Action::Reserved } }
+                else { if p * 2 + x < 4 {
+                    copies(len, distanceBase(p * 2 + x), parse(t, 1, 0, 0, 0, 1, framed, last))
+                } else {
+                    parse(
+                        t,
+                        4,
+                        distanceExtra(p * 2 + x),
+                        distanceBase(p * 2 + x),
+                        len,
+                        1,
+                        framed,
+                        last,
+                    )
+                } } }
+        } else {
+            if n == 1 { copies(len, p + x * weight, parse(t, 1, 0, 0, 0, 1, framed, last)) }
+            else { parse(t, 4, n - 1, p + x * weight, len, weight * 2, framed, last) }
+        } } } },
+    };
+}
+fn block(xs: Octets) -> Plan { return parse(bits(xs), 0, 0, 0, 0, 1, 0, 1); }
+
+fn scalar(xs: Octets, n: Int) -> Output { return expected(block(xs), n); }
+fn decode(xs: Octets, n: Int) -> Output { return fused(block(xs), n); }
+
+// Serialize low bits into octets in arrival order. Unused bits in
+// the final cell are zero. No empty cell follows an exact boundary.
+fn place(n: Int, x: Int) -> Int {
+    return if n == 0 { x } else { if n == 1 { x << 1 }
+        else { if n == 2 { x << 2 } else { if n == 3 { x << 3 }
+            else { if n == 4 { x << 4 } else { if n == 5 { x << 5 }
+                else { if n == 6 { x << 6 } else { x << 7 } } } } } } };
+}
+fn pack(xs: Tape, n: Int, p: Int) -> Octets {
+    return match xs.node {
+        Bit::End -> if n == 0 { Octets { node: Item::End } }
+        else { put(p, Octets { node: Item::End }) },
+        Bit::Next(x, t) -> if n == 7 {
+            put(p | ((x & 1) << 7), pack(t, 0, 0))
+        } else { pack(t, n + 1, p | place(n, x & 1)) },
+    };
+}
+fn rebuild(xs: Octets) -> Octets { return pack(bits(xs), 0, 0); }
+fn octets(xs: Octets) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> put(x & 255, octets(t)),
+    };
+}
+fn seven(x: Int, t: Tape) -> Tape {
+    return bit(x >> 6, bit(x >> 5, bit(x >> 4, bit(x >> 3,
+        bit(x >> 2, bit(x >> 1, bit(x, t)))))));
+}
+fn eight(x: Int, t: Tape) -> Tape { return bit(x >> 7, seven(x, t)); }
+fn nine(x: Int, t: Tape) -> Tape { return bit(x >> 8, eight(x, t)); }
+fn literals(xs: Octets) -> Tape {
+    return match xs.node {
+        Item::End -> seven(0, Tape { node: Bit::End }),
+        Item::More(b, t) -> if (b & 255) < 144 {
+            eight((b & 255) + 48, literals(t))
+        } else { nine((b & 255) + 256, literals(t)) },
+    };
+}
+fn frame(xs: Octets) -> Tape { return bit(1, bit(1, bit(0, literals(xs)))); }
+fn encode(xs: Octets) -> Octets { return pack(frame(xs), 0, 0); }
+
+fn zeros(n: Int) -> Tape {
+    return if n == 0 { Tape { node: Bit::End } }
+    else {
+        if n == 1 {
+            bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))))))
+        }
+        else { if n == 2 { bit(0, bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))))) }
+            else { if n == 3 { bit(0, bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End }))))) }
+                else { if n == 4 { bit(0, bit(0, bit(0, bit(0, Tape { node: Bit::End })))) }
+                    else { if n == 5 { bit(0, bit(0, bit(0, Tape { node: Bit::End }))) }
+                        else {
+                            if n == 6 {
+                                bit(0, bit(0, Tape { node: Bit::End }))
+                            } else {
+                                bit(0, Tape { node: Bit::End })
+                            }
+                        } } } } } };
+}
+fn aligned(xs: Tape, n: Int) -> Tape {
+    return match xs.node {
+        Bit::End -> zeros(n),
+        Bit::Next(x, t) -> bit(x, aligned(t, (n + 1) & 7)),
+    };
+}
+fn padded(xs: Tape) -> Tape { return aligned(xs, 0); }
+fn unpacked(xs: Tape) -> Tape { return bits(pack(xs, 0, 0)); }
+
+// The payload parser starts at an arbitrary bit offset. The end code
+// must hide the trailing fill, including when no fill is necessary.
+fn commands(xs: Octets) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::End },
+        Item::More(b, t) -> Plan { node: Action::Literal(b & 255, commands(t)) },
+    };
+}
+fn relative(xs: Octets, phase: Int, framed: Int) -> Plan { return commands(xs); }
+fn tokens(xs: Octets, phase: Int, framed: Int) -> Plan {
+    return parse(aligned(literals(xs), phase), 1, 0, 0, 0, 1, framed, 1);
+}
+
+// A run of literals is independent of the previous history.
+fn normalized(xs: Octets) -> Output {
+    return match xs.node {
+        Item::End -> Output { node: ResultCode::End },
+        Item::More(b, t) -> Output { node: ResultCode::Byte(b & 255, normalized(t)) },
+    };
+}
+fn restored(xs: Octets, h: Octets) -> Output { return expand(commands(xs), h, 32768); }
+fn payload(xs: Octets, h: Octets) -> Output { return normalized(xs); }
+
+fn rawScalar(xs: Octets, n: Int) -> Output { return scalar(encode(xs), n); }
+fn receive(xs: Octets, n: Int) -> Output { return decode(encode(xs), n); }
+fn observed(xs: Octets, n: Int) -> Output { return limit(normalized(xs), n); }

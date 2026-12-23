@@ -497,3 +497,127 @@ fn kernel_preserves_scoped_terms_and_rejects_tampering() {
         fs::write(path, original).unwrap();
     }
 }
+
+// Exercise both selection and replay. Each invocation starts a fresh Lean
+// compiler and the second must not execute the first directory's sources.
+fn recover_indices(project: &Path, module: &str, roots: &[&str], expected: &[&str]) -> PathBuf {
+    let dir = scratch(&format!("index-recovery-{module}"));
+    let output = dir.join("app");
+    let mut args = vec!["ingest-lean", "--kernel", "--prove", "--module", module];
+    args.extend(roots);
+    args.extend(["-o", output.to_str().unwrap()]);
+    let (code, out, err) = run(&args, project);
+    assert_eq!(code, 0, "{out} {err}");
+    let coverage = report(&dir);
+    assert_eq!(coverage["typed_roots"], roots.len());
+    assert_eq!(coverage["index_proofs"]["proved"], expected.len());
+    assert_eq!(coverage["proof_reconstructed"], false);
+    let proof = read(&dir, "app/HaleKernelProofs.lean");
+    assert!(proof.starts_with("import Lean\nnamespace HaleKernelProofs\n"));
+    for &name in expected {
+        let r = row(&coverage, name);
+        assert_eq!(r["correspondence"]["corresponds"], true, "{r}");
+        assert_eq!(r["independent_proof"]["verdict"], "holds");
+        assert_eq!(
+            r["correspondence"]["candidate"],
+            r["independent_proof"]["theorem"]
+        );
+        assert!(!proof.contains(name));
+    }
+    let mut check = vec![
+        "ingest-lean",
+        "--check-kernel",
+        output.to_str().unwrap(),
+        "--prove",
+        "--module",
+        module,
+    ];
+    check.extend(roots.iter().rev().copied());
+    let (code, out, err) = run(&check, project);
+    assert_eq!(code, 0, "{out} {err}");
+    dir
+}
+
+#[test]
+fn exact_index_proofs_do_not_consume_word_projections_or_input_proofs() {
+    if lake().is_none() {
+        return;
+    }
+    let p = project("index-module");
+    let names = [
+        "Nat.add_assoc",
+        "Nat.le_refl",
+        "Nat.mul_add",
+        "Fin.val_lt_of_le",
+    ];
+    let dir = recover_indices(&p, "Init", &names, &[names[0], names[1], names[3]]);
+    let report = report(&dir);
+    assert_eq!(row(&report, names[2])["failure_stage"], "projection");
+    assert!(row(&report, names[2]).get("independent_proof").is_none());
+    let output = dir.join("app");
+    // A valid proof at the wrong ordinal must not count for the source.
+    let compile = std::process::Command::new(lake().unwrap())
+        .current_dir(&p)
+        .args(["env", "lean", "-R"])
+        .arg(&output)
+        .arg("-o")
+        .arg(output.join("HaleKernelProofs.olean"))
+        .arg(output.join("HaleKernelProofs.lean"))
+        .status()
+        .unwrap();
+    assert!(compile.success());
+    let rotated = output.join("rotated.json");
+    let comparison = std::process::Command::new(lake().unwrap())
+        .current_dir(&p)
+        .args(["env", "lean", "--run"])
+        .arg(output.join("KernelReplay.lean"))
+        .arg(&output)
+        .arg(&rotated)
+        .args(["Init", "Nat.add_assoc", "Nat.le_refl", "Fin.val_lt_of_le"])
+        .status()
+        .unwrap();
+    assert!(comparison.success());
+    let rows: Vec<Value> = serde_json::from_str(&fs::read_to_string(rotated).unwrap()).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["corresponds"] == false));
+    // Replaying the bundle regenerates candidates before comparing files.
+    fs::write(output.join("HaleKernelProofs.lean"), "").unwrap();
+    let mut check = vec![
+        "ingest-lean",
+        "--check-kernel",
+        output.to_str().unwrap(),
+        "--prove",
+        "--module",
+        "Init",
+    ];
+    check.extend(names);
+    let (code, out, err) = run(&check, &p);
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("HaleKernelProofs.lean"), "{err}");
+}
+
+#[test]
+#[ignore = "requires HALE_RIEMANN_PROJECT pointing at the pinned, built Lake project"]
+fn recover_real_finite_index_statements() {
+    let project =
+        PathBuf::from(std::env::var_os("HALE_RIEMANN_PROJECT").expect("trusted project checkout"));
+    let revision = std::process::Command::new("git")
+        .current_dir(&project)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(revision.status.success());
+    assert_eq!(
+        String::from_utf8(revision.stdout).unwrap().trim(),
+        "cd181234705059a5719c24808d66945e79a23cab"
+    );
+    let roots = [
+        "New.eq_of_eq_rev",
+        "New.odd_of_eq_rev",
+        "New.Seesaw.ne_rev_of_not_odd",
+    ];
+    let dir = recover_indices(&project, "Main", &roots, &roots);
+    let source = read(&dir, "app/HaleKernelProofs.lean");
+    assert!(!source.contains("import Main") && !source.contains("BitVec"));
+    assert_eq!(source.matches("theorem proof_").count(), 3);
+}
