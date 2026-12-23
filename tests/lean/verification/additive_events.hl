@@ -1,4 +1,4 @@
-// One observation counts events. The other adds their payloads.
+// Count all events, total their payloads and count events at one price.
 // The prefix can already contain an arbitrary history.
 type History { node: Event = Event::End; }
 type Event = enum { End, Debit(Int, History), Mark(History) };
@@ -41,16 +41,32 @@ fn schedule(k: Int, xs: History) -> History { return pair(single(k, xs), k); }
 fn recorded(xs: History, flags: Int) -> Int { return size(schedule(flags & 3, xs)); }
 fn planned(xs: History, flags: Int) -> Int { return size(xs) + (flags & 3); }
 
+// Count only events whose price matches the caller's query.
+fn priced(xs: History, price: Int) -> Int {
+    return match xs.node {
+        Event::End -> 0,
+        Event::Debit(n, t) -> (if n == price { 1 } else { 0 }) + priced(t, price),
+        Event::Mark(t) -> priced(t, price) + 0,
+    };
+}
+fn countPrice(xs: History, cents: Int) -> Int {
+    return priced(double(xs, cents & 15), cents & 15);
+}
+fn expectedCount(xs: History, cents: Int) -> Int { return priced(xs, cents & 15) + 2; }
+
 group amounts = { posted };
 group lengths = { recorded };
+group selected = { countPrice };
 claims {
     total: require refines(all amounts, bill);
     entries: require refines(all lengths, planned);
+    same_price: require refines(all selected, expectedCount);
 }
 
 fn main() {
     let prior = debit(13, History { });
     std::test::assert(posted(prior, -8) == -3, "payload");
+    std::test::assert(countPrice(prior, 29) == 3, "two more matching the price");
     std::test::assert(recorded(prior, 7) == 4, "both batches");
     std::test::assert(recorded(prior, 4) == 1, "same history");
 }

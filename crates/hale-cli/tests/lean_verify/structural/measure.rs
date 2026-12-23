@@ -9,12 +9,16 @@ fn additive_observations_follow_the_actual_helpers_and_original_tail() {
     let proof = check(&dir, &source);
     let (code, out, err) = run(&["run", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
-    assert_eq!(proof.matches("private theorem increment_").count(), 10);
+    assert_eq!(proof.matches("private theorem increment_").count(), 12);
     assert!(proof.contains("theorem route_observed_"));
     let inventory: Value =
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     let rows = inventory["structural_projections"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
+    let selected = rows[2]["functions"].as_array().unwrap();
+    for name in ["priced", "double", "debit"] {
+        assert!(selected.iter().any(|f| f["name"] == name), "{name}");
+    }
     for (row, observer) in rows.iter().zip(["amount", "size"]) {
         let functions = row["functions"].as_array().unwrap();
         for name in [observer, "double", "debit", "mark"] {
@@ -50,7 +54,7 @@ fn additive_observations_follow_the_actual_helpers_and_original_tail() {
             "{log}"
         );
     }
-    // Reordering the two helpers preserves both observations.
+    // Reordering the two helpers preserves the observations.
     check(
         &dir,
         &source.replace("mark(double(xs, n))", "double(mark(xs), n)"),
@@ -59,14 +63,26 @@ fn additive_observations_follow_the_actual_helpers_and_original_tail() {
     let bad = source.replace("debit(n, debit(n, xs))", "debit(n, xs)");
     refuse(&dir, &bad, "violated", &[]);
     let bad = source.replace("k & 2", "k & 1");
-    refuse(&dir, &bad, "violated", &[0]);
+    refuse(&dir, &bad, "violated", &[0, 2]);
     let bad = source.replace("size(t) + 1", "size(t) + 2");
-    refuse(&dir, &bad, "violated", &[0]);
+    refuse(&dir, &bad, "violated", &[0, 2]);
     let bad = source.replace("amount(t) + n", "amount(t) + (n + 1)");
-    refuse(&dir, &bad, "violated", &[1]);
+    refuse(&dir, &bad, "violated", &[1, 2]);
     // The additive update needs the original accumulator. Even if a
     // discarded tail happens to be empty on some inputs, refuse the law.
     let bad = source.replace("mark(double(xs, n))", "mark(double(History { }, n))");
-    refuse(&dir, &bad, "uncertified", &[1]);
+    refuse(&dir, &bad, "uncertified", &[1, 2]);
+    // Preserve the query on the original tail and every recursive
+    // call. Changing the posted value can leave the size untouched.
+    for (from, to) in [
+        ("double(xs, cents & 15)", "double(xs, cents & 7)"),
+        ("priced(t, price)", "priced(t, price + 1)"),
+        ("if n == price", "if n == price + 1"),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        refuse(&dir, &bad, "violated", &[0, 1]);
+    }
+    let bad = source.replace("priced(xs, cents & 15) + 2", "priced(xs, cents & 7) + 2");
+    refuse(&dir, &bad, "uncertified", &[0, 1]);
     fs::remove_dir_all(dir).unwrap();
 }

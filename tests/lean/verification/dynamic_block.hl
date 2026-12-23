@@ -30,7 +30,9 @@ import "./deflate" as wire {
     shorter,
     occurrences,
     materialized,
-    requested
+    requested,
+    materializedWidths,
+    requestedWidths
 };
 
 group units = { wireArea };
@@ -73,13 +75,16 @@ claims {
 }
 
 group batches = { materialized };
+group matching = { materializedWidths };
 claims {
     batch_size: require refines(all batches, requested);
+    batch_widths: require refines(all matching, requestedWidths);
 }
 
 fn main() {
     let end = Octets { };
     let prior = put(5, end);
+    std::test::assert(materializedWidths(prior, (6 << 4) | 5) == 7, "repeated matching width");
     std::test::assert(materialized(prior, 138 << 4) == 139, "longest zero repeat");
     std::test::assert(materialized(prior, (6 << 4) | 7) == 7, "previous width repeat");
     std::test::assert(status(dynDecode(put(5, end), 0)) == 1, "short header");

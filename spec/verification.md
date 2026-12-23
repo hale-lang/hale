@@ -2048,9 +2048,15 @@ on an arbitrary existing sequence. For a comparison of
 `observe(build(xs, args))` with `observe(xs) + cost(args)`, discovery
 tracks the original input through each helper. The accumulator can be
 in any helper argument position. Each added constructor must use an
-observer arm of the form `observe(child) + weight(fields)`. A helper
-may choose between two sequences by a word comparison. Discovery
-follows both arms. Replay proves the increment of each helper on
+observer arm of the form `observe(child) + weight(fields)` or the
+reverse sum. A helper may choose between two sequences by a word
+comparison. Discovery follows both arms. The observer can also take
+word parameters such as the price to count. Each recursive call must
+preserve those parameters. A helper may use an expression of its own
+arguments only when substituting the actual arguments recovers the
+same query. Its increment must use the same query before and after
+the transformation. A conditional weight may reduce when the tested
+value equals the query. Replay proves the increment of each helper on
 arbitrary inputs from the actual equations and earlier increments,
 then checks the final word equality. This covers counts and weighted
 totals in `tests/lean/verification/additive_events.hl`. The result

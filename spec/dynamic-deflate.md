@@ -66,6 +66,7 @@ The law names identify observations rather than proof strategies.
 | `malformed` | The area, singleton count and alphabet kind determine the same complete, oversubscribed or incomplete status. |
 | `checked_runs` | Repeat tags, extra bits, previous width and remaining room determine the same failure or packed count and width for every signed input. |
 | `batch_size` | For every prior list and command word, the observed count after inserting the batch is the original count plus the eight-bit count field. |
+| `batch_widths` | For every prior list and command word, the number of occurrences of the requested width increases by the same eight-bit count. |
 | `shorter_area`, `earlier_symbols` | For every list and queried width, the running area and rank agree with recursive summation over all shorter entries and preceding equal-width symbols respectively. |
 | `canonical_entries`, `matched` | Sparse construction agrees with the canonical entry traversal. Lookup preserves the selected symbol, pending prefix or invalid code. |
 | `width_limit` | Literal prefix extraction preserves every returned width and is bounded by the requested count. |
@@ -75,8 +76,11 @@ The count law follows the actual call from `prepend` through the eight
 conditional emission stages and the helpers that double a run. The
 compiler proves each helper's change on arbitrary existing input. The
 count field is bits 4 through 11. All eight bits are checked together.
-The observation uses wrapping word arithmetic. It does not state equality
-of the width values or a bound on the full header.
+The second batch law uses the four low bits of the same command as
+a query. It counts matching widths through the same helpers, requiring
+that query to stay fixed in all recursive calls. Both observations use
+wrapping word arithmetic. Neither asserts ordered sequence equality or
+a bound on the full header.
 
 The first capacity theorem concerns emitted output. The second concerns
 the literal-width prefix. Neither bounds the size of the plan, the
@@ -108,8 +112,10 @@ cargo test --release -p hale-cli --test lean_verify -- structural::dynamic
 
 The regression changes eight independent aspects of the reader and
 checks the surviving certificates. A further change drops half of a
-64-cell run. Both readers continue to agree, while `batch_size` loses
-its certificate and the 138-cell runtime check fails.
+64-cell run. Both readers continue to agree, while the two batch
+observations lose their certificates and the 138-cell runtime check
+fails. Changing only the inserted value preserves `batch_size` and
+invalidates `batch_widths`.
 A separate zlib-produced stream
 checks each prefix sum and status against the uncompressed bytes.
 `python3 scripts/check-fixed-block.py` also checks mixed frames on native

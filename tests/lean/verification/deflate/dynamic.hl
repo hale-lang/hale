@@ -257,6 +257,12 @@ fn span(xs: Octets) -> Int {
 }
 fn materialized(xs: Octets, cmd: Int) -> Int { return span(prepend(xs, cmd)); }
 fn requested(xs: Octets, cmd: Int) -> Int { return span(xs) + ((cmd >> 4) & 255); }
+fn materializedWidths(xs: Octets, cmd: Int) -> Int {
+    return occurrences(prepend(xs, cmd), cmd & 15);
+}
+fn requestedWidths(xs: Octets, cmd: Int) -> Int {
+    return occurrences(xs, cmd & 15) + ((cmd >> 4) & 255);
+}
 
 // Tag zero reads a new code. Tags 16, 17 and 18 collect the extra
 // bits, in low-bit order. The whole header has at most 318 lengths.

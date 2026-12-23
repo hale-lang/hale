@@ -106,6 +106,8 @@ pub struct Measure {
 pub struct Increment {
     pub function: usize,
     pub input: usize,
+    /// The observer's remaining arguments expressed in the helper's binders.
+    pub parameters: Vec<Value>,
     pub delta: Value,
 }
 
