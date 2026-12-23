@@ -82,11 +82,12 @@ thread.
 
 ### Conditional ownership guarantees
 
-`lean/HaleCore/Language/Ownership.lean` proves two language laws using
+`lean/HaleCore/Language/Handles.lean` and `Ownership.lean` prove two language laws using
 the instance and domain identities of the application model. Run
 `lake build` in `lean/HaleCore` to check the proofs and their controls.
-The `Language` target builds separately from the modules shipped in
-generated proof packages. Neither result changes a claim verdict.
+The `Language` target checks the laws separately. Packages for linked
+record methods embed the handle and byte ownership rules. Neither
+language law changes a claim verdict.
 
 **Arena lifetime.** In `HaleCore.Ownership`, an arena is an instance
 paired with its generation (the count of its births in `Config.used`).
@@ -4450,6 +4451,27 @@ The package then proves, for each method:
   projected transition for every state and every argument.
 * `commit_lL_mM`: `Realizes` for the linked method and
   `transition_lL_mM`, from `update_runs`.
+* `owned_lL_mM` derives that same transition from a live allocation
+  layout and a bound on the bytes a call can change.
+
+`HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
+and numbers them by their index within it. An address has at most one
+allocation and byte index at a time. The allocation identity includes
+the arena generation. The layout labels the receiver allocation zero
+and each record by its pointer slot plus one. It ties each offset to a
+whole word. Two distinct slots cannot overlap, even across modular
+address wrap. This yields both fields of `HaleTrace.Sep`.
+
+`HaleTrace.Frame` bounds each call's changed bytes by allocations
+outside the protected set. `Layout.keeps` derives the two equalities
+of `Keeps` from this bound and the same layout. A different instance
+confined to bytes it has permission to reach also satisfies `Keeps`
+for private records with no outstanding loan (`Layout.foreign`).
+A live handle alone allows loans. Applying either theorem requires
+evidence about the real allocator, the lifetime of the mapped storage
+and the callees' footprint. A layout witness alone does not bound
+writes by foreign code. The manifest names the conditional theorem in
+`ownership` and its premises in `ownership_requires`.
 
 A method that can fail is outside the obligation, which requires the
 run to return. The analysis refuses a path that halts.
@@ -4544,8 +4566,21 @@ zero and whose marker read as the model's ledger, made exactly the
 publications the model's worker makes, each with the handler's
 subject, payload and key, and the model ends with the ledger set and
 the receiver released. That the marker byte stands for the model's
-ledger is a premise. A run that ends in the root panic is outside the
-theorem, since the model has no failed publication.
+ledger is a premise.
+
+An accepted run that halts in the root panic has a separate terminal
+outcome. `c_N_abort` applies `run_aborts` to the linked wrapper. Its
+single well-formed dispatch attempt saw an unset marker and returned
+zero in the low four bytes. The wrapper made no marker store and the
+run cannot also satisfy the return rule. For a held receiver whose
+ledger agrees with the marker, `HaleSession.Aborts` records the old
+marker, the attempt and the replies an external observer saw. It has
+no next worker state. The delivery contract constrains the replies
+attributable to the failed call. `noDelivery` preserves reply history.
+Without this premise a visible reply is consistent with the same
+failure. Neither the success theorem nor the abort theorem establishes
+durable recovery. The linked entry names the theorem in `runtime.abort`.
+Ingestion audits the execution, abort and ownership roots separately.
 
 What stays trusted is the reader: its
 translation of each instruction into the tree. The premises are

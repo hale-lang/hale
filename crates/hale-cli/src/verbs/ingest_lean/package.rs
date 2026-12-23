@@ -242,9 +242,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "exchange",
                 "dispatch",
                 "refinement",
+                "execution",
+                "ownership",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
+                }
+            }
+            for key in ["execution", "abort"] {
+                if entry["runtime"].get(key).is_some() {
+                    roots.insert(theorem(&entry["runtime"], key)?);
                 }
             }
             for key in ["runtime", "regions"] {
@@ -820,6 +827,14 @@ mod tests {
         assert_eq!(summary["linked_claims"], 1);
         assert_eq!(summary["enclosing_proofs"], 1);
         assert!(roots.contains("owner"));
+        manifest["artifact"]["entries"][0]["execution"] = json!("commit_l1_m0");
+        manifest["artifact"]["entries"][0]["ownership"] = json!("owned_l1_m0");
+        manifest["artifact"]["entries"][1]["runtime"] =
+            json!({"execution":"c_3_runs", "abort":"c_3_abort"});
+        let (checked, _) = inventory(&manifest).unwrap();
+        for name in ["commit_l1_m0", "owned_l1_m0", "c_3_runs", "c_3_abort"] {
+            assert!(checked.contains(name));
+        }
         assert_eq!(
             summary["evidence"],
             json!({"instruction_semantics":0,"template":0,"unknown":4})
