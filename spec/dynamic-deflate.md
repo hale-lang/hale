@@ -63,6 +63,7 @@ The law names identify observations rather than proof strategies.
 | `contribution`, `kraft` | Each four-bit width's weight agrees with the reference table. Accumulator traversal agrees with recursive summation over arbitrary lists. |
 | `malformed` | The area, singleton count and alphabet kind determine the same complete, oversubscribed or incomplete status. |
 | `checked_runs` | Repeat tags, extra bits, previous width and remaining room determine the same failure or packed count and width for every signed input. |
+| `shorter_area`, `earlier_symbols` | For every list and queried width, the running area and rank agree with recursive summation over all shorter entries and preceding equal-width symbols respectively. |
 | `canonical_entries`, `matched` | Sparse construction agrees with the canonical entry traversal. Lookup preserves the selected symbol, pending prefix or invalid code. |
 | `width_limit` | Literal prefix extraction preserves every returned width and is bounded by the requested count. |
 | `bounded` | For every packed input, including malformed input, and every room word, streaming agrees with scalar expansion followed by truncation. The output length is bounded by the unsigned room. |

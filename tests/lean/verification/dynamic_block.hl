@@ -138,18 +138,23 @@ group units = { wireArea };
 claims {
     contribution: require refines(all units, region);
 }
-fn before(xs: Octets, width: Int) -> Int {
+// A canonical start depends on two different queries. Count the
+// smaller intervals in the whole alphabet and occurrences of this
+// width in the preceding symbols. Both traversals carry a running sum.
+fn accumulate(xs: Octets, width: Int, area: Int) -> Int {
     return match xs.node {
-        Item::End -> 0,
-        Item::More(w, t) -> (if w < width { slots(w) } else { 0 }) + before(t, width),
+        Item::End -> area,
+        Item::More(w, t) -> accumulate(t, width, area + (if w < width { slots(w) } else { 0 })),
     };
 }
-fn rank(xs: Octets, width: Int) -> Int {
+fn before(xs: Octets, width: Int) -> Int { return accumulate(xs, width, 0); }
+fn tally(xs: Octets, count: Int, width: Int) -> Int {
     return match xs.node {
-        Item::End -> 0,
-        Item::More(w, t) -> (if w == width { 1 } else { 0 }) + rank(t, width),
+        Item::End -> count,
+        Item::More(w, t) -> tally(t, count + (if w == width { 1 } else { 0 }), width),
     };
 }
+fn rank(xs: Octets, width: Int) -> Int { return tally(xs, 0, width); }
 // Empty distance alphabets describe blocks with no matches. Single
 // one-bit symbols are permitted only outside the code-length tree.
 // Mode 0 is the code-length tree, 1 literals, and 2 distances.
@@ -633,6 +638,25 @@ claims {
     counts: require refines(all sizeReaders, countFields);
     width_limit: require refines(all widthPrefixes, prefixLimit);
 }
+fn shorter(xs: Octets, width: Int) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> (if w < width { slots(w) } else { 0 }) + shorter(t, width),
+    };
+}
+fn occurrences(xs: Octets, width: Int) -> Int {
+    return match xs.node {
+        Item::End -> 0,
+        Item::More(w, t) -> (if w == width { 1 } else { 0 }) + occurrences(t, width),
+    };
+}
+group offsets = { before };
+group ordinals = { rank };
+claims {
+    shorter_area: require refines(all offsets, shorter);
+    earlier_symbols: require refines(all ordinals, occurrences);
+}
+
 fn main() {
     let end = Octets { };
     std::test::assert(status(decode(put(5, end), 0)) == 1, "short header");

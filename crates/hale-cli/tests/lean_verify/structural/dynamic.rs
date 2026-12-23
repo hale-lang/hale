@@ -17,7 +17,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let m = manifest();
     assert_eq!(
         m["term_proofs"],
-        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
     );
     let decoder = &m["structural_projections"][0];
     assert_eq!(decoder["ordinal"], 1);
@@ -60,7 +60,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_ne!(code, 0, "{out} {err}");
     let m = manifest();
-    assert_eq!(m["term_proofs"], serde_json::json!([1, 2]));
+    assert_eq!(m["term_proofs"], serde_json::json!([1, 2, 10, 11]));
     assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 1);
     assert_eq!(m["sequence_bounds"][0]["ordinal"], 1);
     let rejected = m["not_emitted"].as_array().unwrap();
