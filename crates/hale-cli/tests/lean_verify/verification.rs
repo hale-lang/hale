@@ -1,3 +1,5 @@
+#[path = "verification/algebra.rs"]
+mod algebra;
 #[path = "verification/bounded.rs"]
 mod bounded;
 #[path = "verification/build_record.rs"]
@@ -38,6 +40,8 @@ mod system_linker;
 mod wasm_shift;
 #[path = "verification/wasm_calls.rs"]
 mod wasm_calls;
+#[path = "verification/wasm_reference.rs"]
+mod wasm_reference;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -544,6 +548,91 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
         let m = manifest(&dir);
         assert_eq!(m["not_emitted"][0]["verdict"], verdict, "{to} {m}");
         assert_eq!(m["term_proofs"], serde_json::json!([1]), "{m}");
+    }
+
+    // Two-member nonlinear + branch refinement exercises the `--lean-derive`
+    // algebraic fallback while preserving `HaleIR.Refines` and `HaleIR.checked`
+    // over `model.groupFns` (including the missing-member kernel control).
+    let nonlinear = source
+        .replace("x * 3", "(x * x) - 1")
+        .replace(
+            "return twice(v) + v;",
+            "if v > 0 && (v - 1) > v { return 0; }\n    return (v + 1) * (v - 1);",
+        )
+        .replace(
+            "let mut total = 0;\n    for i in 0..3 { total += v; }\n    return total;",
+            "if (3 * v) == ((3 * v) + 1) { return 0; }\n    return ((v - 2) * (v + 2)) + 3;",
+        );
+    assert_ne!(nonlinear, source);
+    fs::write(&path, &nonlinear).unwrap();
+    let (code, _, _) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0);
+    assert_eq!(manifest(&dir)["not_emitted"][0]["verdict"], "uncertified");
+
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+    let nl_proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(
+        nl_proof.contains("theorem algebra_refines_0_0 :")
+            && nl_proof.contains("theorem algebra_refines_0_1 :")
+    );
+    let nl_law = nl_proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0 :"))
+        .unwrap();
+    assert!(nl_law.contains("@HaleIR.Refines 1 model") && nl_law.contains("HaleIR.checked"));
+    let (_, member_proofs) = nl_law.split_once("HaleIR.checked").unwrap();
+    assert_eq!(member_proofs.matches("And.intro").count(), 2);
+    assert!(nl_law.contains("HaleIR.SameWord"));
+    assert!(nl_law.contains("HaleIR.Projects"));
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &[
+                "verify",
+                "main.hl",
+                "--check-lean",
+                "pkg",
+                "--lean-derive",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let (head, tail) = nl_law.split_once("]) := ").unwrap();
+        let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
+        let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
+        let subset = format!("{one}⟩]) := {proof_head}trivial)))");
+        for bad in [nl_law.replacen(".lit (1 :", ".lit (2 :", 1), subset] {
+            assert_ne!(bad, nl_law);
+            fs::write(
+                dir.join("ChangedNonlinear.lean"),
+                format!(
+                    "import Proofs\nopen HaleCore\n{}\n",
+                    bad.replace("theorem c_0", "theorem changed_nl")
+                ),
+            )
+            .unwrap();
+            let done = std::process::Command::new(&lake)
+                .args(["env", "lean", "../ChangedNonlinear.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = format!(
+                "{}{}",
+                String::from_utf8_lossy(&done.stdout),
+                String::from_utf8_lossy(&done.stderr)
+            );
+            assert!(
+                !done.status.success()
+                    && (log.contains("failed")
+                        || log.contains("is false")
+                        || log.contains("type mismatch")),
+                "{bad}\n{log}"
+            );
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }

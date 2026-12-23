@@ -1,0 +1,57 @@
+unit cent;
+type Money = quantity Int in cent;
+type BasisPoints = Int { range: 0..10001; }
+
+fn settle_masked_escrow(gross: Money, fee: Money, holdback: Money, nonce_mask: Money) -> Money {
+    return (((gross + nonce_mask) - fee) - holdback) - nonce_mask;
+}
+
+fn settle_direct_escrow(gross: Money, fee: Money, holdback: Money, nonce_mask: Money) -> Money {
+    return (gross - fee) - holdback;
+}
+
+fn combine_tiers(tier_a: BasisPoints, tier_b: BasisPoints) -> Int {
+    return tier_a + tier_b;
+}
+
+fn reconcile_voucher(quote_a: Int, quote_b: Int) -> Int {
+    return (3 * quote_a) - (3 * quote_b);
+}
+
+group masked_settlement = { settle_masked_escrow };
+group direct_settlement = { settle_direct_escrow };
+group tier_totals = { combine_tiers };
+group voucher_checks = { reconcile_voucher };
+
+main locus EscrowDesk {
+    claims {
+        mask_invariant: require equivalent(masked_settlement, direct_settlement);
+        escrow_solvency: require ensures(
+            all masked_settlement,
+            implies(
+                0 <= fee && 0 <= holdback && fee <= gross && holdback <= (gross - fee),
+                0 <= result && result <= gross
+            )
+        );
+        bps_headroom: require ensures(all tier_totals, 0 <= result && result <= 20000);
+        odd_unit_reconcile: require ensures(
+            all voucher_checks,
+            implies(result == 0, quote_a == quote_b && (quote_a * quote_a) == (quote_b * quote_b))
+        );
+    }
+
+    run {
+        let payout = settle_masked_escrow(15000cent, 450cent, 1200cent, 987654cent);
+        let direct = settle_direct_escrow(15000cent, 450cent, 1200cent, 987654cent);
+        let tier_sum = combine_tiers(BasisPoints(250) or clamp, BasisPoints(175) or clamp);
+        let diff = reconcile_voucher(42, 42);
+        println(payout);
+        println(direct);
+        println(tier_sum);
+        println(diff);
+    }
+}
+
+fn main() {
+    EscrowDesk { };
+}
