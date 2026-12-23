@@ -693,7 +693,7 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
             reasons.push(calls);
         }
         if text.len() > calls_end {
-            reasons.push("Wasm caller layouts do not match the imported cursors");
+            reasons.push("Wasm caller layouts do not match the imported cursors or Wasm receiver layouts do not match the imported methods");
         }
         return Err(reasons.join(" or "));
     }

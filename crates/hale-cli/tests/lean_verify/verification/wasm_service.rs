@@ -491,6 +491,28 @@ fn check_caller_layout(dir: &Path) {
     assert!(err.contains("Wasm caller layouts do not match"), "{err}");
     assert!(!dir.join("swapped-caller/coverage.json").exists());
 
+    // Keep the owner, the source field order and the proof fixed.
+    // The two equal-width words have different meanings.
+    let mut edited = manifest(dir);
+    let receiver = edited["artifact"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["profile"] == "wasm-service")
+        .unwrap();
+    let offsets = receiver["offsets"].as_array_mut().unwrap();
+    assert_ne!(offsets[1], offsets[2]);
+    offsets.swap(1, 2);
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("swapped-receiver");
+    fs::write(&path, &original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("Wasm receiver layouts do not match the imported methods"),
+        "{err}"
+    );
+    assert!(!dir.join("swapped-receiver/coverage.json").exists());
+
     // The hooks, endpoints, source names, proofs and layouts stay fixed.
     // Exchange occurrences in *both* inventories. Agreement between
     // the manifest rows cannot show which pair the theorem covers.

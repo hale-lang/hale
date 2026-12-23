@@ -5044,6 +5044,12 @@ It checks the caller link, private field and offset against the imported
 cursor for every frame local. These extra roots add no claim credit.
 An unavailable interval leaves the method proofs intact.
 
+For each service entry, the importer checks the symbol, field order
+and history name against the projected method and its identifier.
+Lean checks the child link and ordered offsets against the imported
+layout and the reader against the imported service tree. This includes
+scalar methods and direct receivers without a matching interval.
+
 The optional `outcome` continues through both calls and the gap. It
 checks the request and owner link at entry, executes the linked method
 for each call, and reads both replies from the returned addresses.
