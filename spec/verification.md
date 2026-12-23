@@ -3378,9 +3378,11 @@ handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
-derivation. A sample of ten cells runs in CI's `lean` job; the full
-matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
-workflow. A violated claim has no refutation certificate yet: the
+derivation. CI checks ten generated graphs with named endpoints
+and two more with literal or wildcard receivers. In the latter graphs
+the oracle retains the delivery path and expects zero named subscribers
+for the selected topic. The nightly `lean-corpus` workflow checks all
+98 graphs with `HALE_MATRIX=full`. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
 
 ### The semantics

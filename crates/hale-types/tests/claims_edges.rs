@@ -200,6 +200,13 @@ fn wildcard_delivery_counts_every_site_but_grants_only_the_named_sender() {
     test(&src, "forbid reaches(sensors, effects(cost))", Some("Watch::observe"));
     test(&src, "bound cost <= 0 on paths from sensors", Some("carries 1"));
     test(&src, "bound cost <= 1 on paths from sensors", None);
+    // Two registrations can deliver to one handler. A set of
+    // handlers would undercount this invocation.
+    let twice = src.replace("observe of type Depth;",
+        "observe of type Depth; subscribe \"buoy.north\" as observe of type Depth;")
+        .replace("depends: { \"buoy.**\" }", "depends: { \"buoy.**\", Tide }");
+    test(&twice, "bound cost <= 1 on paths from sensors", Some("carries 2"));
+    test(&twice, "bound cost <= 2 on paths from sensors", None);
     test(&src, "only edges sensors -> watches { }", Some("un-granted edge"));
     test(&src, granted, None);
     test(&src.replace("buoy.north", "buoyed.north"), excludes, None);
