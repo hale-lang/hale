@@ -537,16 +537,9 @@ fn a_method_only_service_keeps_inference_when_a_different_receiver_is_unsupporte
     assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
         .unwrap()
         .contains("theorem inferred_state_"));
+    let other = fs::read_to_string(repo().join("tests/lean/regressions/partial_receiver.hl")).unwrap();
     let partial = source
-        .replace(
-            "group changes",
-            r#"locus Partial {
-    params { label: String = "none"; id: Int = 0; }
-    fn change(n: Int) { self.id = n; }
-}
-group partial = { Partial };
-group changes"#,
-        )
+        .replace("group changes", &format!("{other}\ngroup changes"))
         .replace(
             "    answer:",
             "    label_safe: require invariant(all partial, id >= 0);\n    answer:",
