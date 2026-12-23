@@ -168,3 +168,94 @@ fn one_accumulator_with_a_product_and_distinct_recursive_constructors() {
     refuse(&dir, &bad, "violated", &[]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+// Keep the two module imports in this test. Both frame comparisons must
+// reach the same resolved summary and the same encoder as the standalone
+// checksum proof. Neither reader's proof depends on the other.
+#[test]
+fn independent_trailer_outcomes_through_scalar_and_fused_frames() {
+    let dir = scratch("modular-frames");
+    let root = repo().join("tests/lean/verification");
+    fs::create_dir(dir.join("deflate")).unwrap();
+    for entry in fs::read_dir(root.join("deflate")).unwrap() {
+        let file = entry.unwrap().path();
+        if file.extension().is_some_and(|ext| ext == "hl") {
+            fs::copy(&file, dir.join("deflate").join(file.file_name().unwrap())).unwrap();
+        }
+    }
+    fs::copy(root.join("checksum.hl"), dir.join("checksum.hl")).unwrap();
+    let source = fs::read_to_string(root.join("trailer.hl")).unwrap();
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    let proofs: Vec<u32> = (0..14).collect();
+    assert_eq!(inventory["term_proofs"], serde_json::json!(proofs));
+    for (i, member, reader) in [
+        (6, "withTrailer", "baseline"),
+        (7, "fastTrailer", "inflate"),
+    ] {
+        let row = inventory["structural_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["ordinal"] == i)
+            .unwrap();
+        assert_eq!(row["theorem"], format!("c_{i}_projection"));
+        let functions = row["functions"].as_array().unwrap();
+        for name in [
+            member,
+            reader,
+            "wrap",
+            "encode",
+            "inspect",
+            "adler",
+            "emitStatus",
+            "weightedSum",
+            "expectedReceipt",
+        ] {
+            assert!(
+                functions
+                    .iter()
+                    .any(|f| f["name"].as_str().unwrap().rsplit('_').next() == Some(name)),
+                "{name}"
+            );
+        }
+        let bound = inventory["sequence_bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["ordinal"] == i)
+            .unwrap();
+        assert_eq!(bound["argument"], 2);
+        assert_eq!(bound["byte_output"]["conditional"], true);
+        assert_eq!(
+            bound["word_fit"]["theorem"],
+            format!("c_{i}_capacity_arg2_bytes")
+        );
+        let change = source.replacen(
+            &format!("{reader}(wrap(encode(xs), w), n)"),
+            &format!("{reader}(wrap(encode(xs), w ^ 1), n)"),
+            1,
+        );
+        let rest: Vec<_> = proofs.iter().copied().filter(|&j| j != i).collect();
+        refuse(&dir, &change, "violated", &rest);
+    }
+    let change = source.replacen(
+        "inflate(wrap(encode(xs), w), n)",
+        "inflate(wrap(encode(xs), w), n + 1)",
+        1,
+    );
+    let rest: Vec<_> = proofs.iter().copied().filter(|&j| j != 7).collect();
+    refuse(&dir, &change, "violated", &rest);
+    let change = source.replace("w & 4294967295", "w & 65535");
+    let rest: Vec<_> = proofs.into_iter().filter(|j| ![6, 7].contains(j)).collect();
+    refuse(&dir, &change, "uncertified", &rest);
+    fs::remove_dir_all(dir).unwrap();
+}
