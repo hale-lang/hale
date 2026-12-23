@@ -22,6 +22,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
+mod wasm_count;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -423,7 +424,9 @@ pub(super) fn emit(
     let (states, reads) = heap::select(model, table, theorems)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     if selected.is_empty()
+        && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
@@ -860,6 +863,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut entries,
         &mut bindings,
     )?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
