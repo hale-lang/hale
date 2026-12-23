@@ -10,7 +10,12 @@ mod offset;
 mod pack;
 mod split;
 
-type Checked<T> = Result<T, &'static str>;
+use super::failure::Failure;
+type Checked<T> = Result<T, Failure>;
+const NORMALIZATION: usize = 131072;
+const DEPTH: u8 = 96;
+const CONTEXT: usize = 16;
+const LINEAR: usize = 4;
 
 fn size(v: &Value) -> usize {
     match v {
@@ -22,9 +27,18 @@ fn size(v: &Value) -> usize {
 }
 
 fn spend(fuel: &mut usize, n: usize) -> Checked<()> {
-    *fuel = fuel
-        .checked_sub(n)
-        .ok_or("structural normalization budget exceeded")?;
+    *fuel = fuel.checked_sub(n).ok_or_else(|| {
+        // Only failures from equation reach the caller. Auxiliary
+        // searches use their own allowances and discard errors.
+        let used = NORMALIZATION.saturating_sub(*fuel);
+        Failure::spent(
+            "structural_normalization",
+            NORMALIZATION,
+            used,
+            used.saturating_add(n),
+            "structural normalization budget exceeded",
+        )
+    })?;
     Ok(())
 }
 
@@ -192,9 +206,14 @@ fn reduce_with(
     depth: u8,
     fuel: &mut usize,
 ) -> Checked<Value> {
-    let d = depth
-        .checked_sub(1)
-        .ok_or("equation reduction depth exceeded")?;
+    let d = depth.checked_sub(1).ok_or_else(|| {
+        Failure::limit(
+            "structural_reduction_depth",
+            DEPTH.into(),
+            usize::from(DEPTH) + 1,
+            "equation reduction depth exceeded",
+        )
+    })?;
     spend(fuel, 1)?;
     let mut sub = |x| reduce_with(mode, ir, x, hyp, d, fuel);
     let (index, args) = match term {
@@ -226,7 +245,12 @@ fn reduce_with(
                     Op::Sub => a.wrapping_sub(*b),
                     Op::Mul => a.wrapping_mul(*b),
                     Op::Rem if *b > 0 => a.wrapping_rem(*b),
-                    Op::Rem => return Err("expected a positive literal modulus"),
+                    Op::Rem => {
+                        return Err(hale_model::proof::ProjectionIssue::Unsupported(
+                            "expected a positive literal modulus",
+                        )
+                        .into())
+                    }
                     Op::BitAnd => a & b,
                     Op::BitOr => a | b,
                     Op::BitXor => a ^ b,
@@ -242,7 +266,7 @@ fn reduce_with(
         x => return Ok(x),
     };
     let f = &ir.functions[index];
-    let body = match f.equations.as_ref().map_err(|e| *e)? {
+    let body = match f.equations.as_ref().map_err(Clone::clone)? {
         Equations::Return(body) => bind_with(mode, body, &args, fuel)?,
         Equations::Cases(cases) => {
             // A consumer can inspect the result of a conditional
@@ -443,15 +467,28 @@ fn normal(ir: &Program, f: usize, g: usize, fuel: &mut usize) -> Checked<Lemma> 
             .skip(1)
             .map(|(i, &t)| (t, Slot(i)))
             .collect(),
-        left: reduce(ir, call(f), None, 96, fuel)?,
-        right: reduce(ir, call(g), None, 96, fuel)?,
+        left: reduce(ir, call(f), None, DEPTH, fuel)?,
+        right: reduce(ir, call(g), None, DEPTH, fuel)?,
         guarded: vec![],
         bits: vec![],
     })
 }
 
-fn induct(ir: &Program, family: usize, lemma: &mut Lemma, fuel: &mut usize) -> Checked<bool> {
-    induct_using(ir, family, lemma, fuel, false, |_, _, _| Ok(None))
+fn induct(
+    ir: &Program,
+    family: usize,
+    lemma: &mut Lemma,
+    fuel: &mut usize,
+) -> Checked<Option<usize>> {
+    induct_case(
+        ir,
+        family,
+        lemma,
+        fuel,
+        false,
+        Reduction::Induction,
+        |_, _, _| Ok(None),
+    )
 }
 
 fn induct_using(
@@ -471,8 +508,11 @@ fn induct_using(
         Reduction::Induction,
         rewrite,
     )
+    .map(|open| open.is_none())
 }
 
+// None means that all constructors closed. Otherwise retain the
+// first failed tag without re-evaluating the input.
 fn induct_case(
     ir: &Program,
     family: usize,
@@ -481,7 +521,7 @@ fn induct_case(
     extended: bool,
     mode: Reduction,
     mut rewrite: impl FnMut(&Value, usize, &mut usize) -> Checked<Option<Value>>,
-) -> Checked<bool> {
+) -> Checked<Option<usize>> {
     let mut laws = Vec::new();
     let mut branches = Vec::new();
     let n = lemma.params.len() + 1;
@@ -502,14 +542,18 @@ fn induct_case(
                 ir,
                 bind_with(mode, x, &slots, fuel)?,
                 Some(&h),
-                96,
+                DEPTH,
                 fuel,
             )
         };
-        let (mut left, right) = (eval(&lemma.left)?, eval(&lemma.right)?);
+        let context = |failure: Failure| failure.at(ir, family, tag, lemma);
+        let (mut left, right) = (
+            eval(&lemma.left).map_err(context)?,
+            eval(&lemma.right).map_err(context)?,
+        );
         if left != right {
-            if let Some(value) = rewrite(&left, n + fields.len(), fuel)? {
-                left = reduce_with(mode, ir, value, Some(&h), 96, fuel)?;
+            if let Some(value) = rewrite(&left, n + fields.len(), fuel).map_err(context)? {
+                left = reduce_with(mode, ir, value, Some(&h), DEPTH, fuel).map_err(context)?;
             }
         }
         let checkpoint = laws.len();
@@ -517,14 +561,14 @@ fn induct_case(
             laws.truncate(checkpoint);
             let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel, extended)
             else {
-                return Ok(false);
+                return Ok(Some(tag));
             };
             branches.push(check);
         }
     }
     lemma.guarded = branches;
     lemma.bits = laws;
-    Ok(true)
+    Ok(None)
 }
 
 fn has_input(v: &Value) -> bool {
@@ -548,8 +592,13 @@ fn abstract_context(ir: &Program, v: &Value, params: &mut Vec<(Sort, Value)>) ->
                 terms.push(if has_input(x) {
                     abstract_context(ir, x, params)?
                 } else {
-                    if params.len() >= 16 {
-                        return Err("too many context variables");
+                    if params.len() >= CONTEXT {
+                        return Err(Failure::limit(
+                            "structural_context_variables",
+                            CONTEXT,
+                            params.len() + 1,
+                            "too many context variables",
+                        ));
                     }
                     params.push((*t, x.clone()));
                     Slot(params.len())
@@ -557,7 +606,7 @@ fn abstract_context(ir: &Program, v: &Value, params: &mut Vec<(Sort, Value)>) ->
             }
             Ok(Apply(*f, terms))
         }
-        _ => Err("no generalizable application context"),
+        _ => Err("no generalizable application context".into()),
     }
 }
 
@@ -628,12 +677,12 @@ fn equation(
     reference: Value,
     dependencies: &[usize],
 ) -> Checked<Lemma> {
-    let mut fuel = 131072;
+    let mut fuel = NORMALIZATION;
     // Keep all user inputs arbitrary. Additional call arguments may
     // be generalized later but can never stand for a public input.
     let signature = &ir.functions[inputs].inputs;
     let Some(Sort::Data(family)) = signature.first().copied() else {
-        return Err("expected constructor input");
+        return Err("expected constructor input".into());
     };
     let arity = signature.len();
     let public: Vec<_> = (1..arity).map(|i| (signature[i], Slot(i))).collect();
@@ -648,29 +697,38 @@ fn equation(
     // on its recursive calls. A nonrecursive entry always unfolds.
     // Avoid normalizing all its cases twice against the same budget.
     let recursive = matches!(&direct.left, Apply(i, _) if matches!(ir.functions[*i].equations, Ok(Equations::Cases(_))));
-    if recursive && induct(ir, family, &mut direct, &mut fuel)? {
-        return Ok(direct);
+    let mut first = None;
+    if recursive {
+        let Some(tag) = induct(ir, family, &mut direct, &mut fuel)? else {
+            return Ok(direct);
+        };
+        first = Some((tag, &direct));
     }
-    let normal = reduce(ir, call, None, 96, &mut fuel)?;
+    let normal = reduce(ir, call, None, DEPTH, &mut fuel)?;
     let mut unfolded = Lemma {
         left: normal.clone(),
-        right: reduce(ir, reference.clone(), None, 96, &mut fuel)?,
+        right: reduce(ir, reference.clone(), None, DEPTH, &mut fuel)?,
         params: public.clone(),
         bits: vec![],
         guarded: vec![],
     };
     // Wrappers over a producer and a consumer must recur on the
     // composition. The recursive call need not mention the wrapper.
-    if (!recursive || unfolded.left != direct.left || unfolded.right != direct.right)
-        && induct(ir, family, &mut unfolded, &mut fuel)?
-    {
-        return Ok(unfolded);
+    if !recursive || unfolded.left != direct.left || unfolded.right != direct.right {
+        let Some(tag) = induct(ir, family, &mut unfolded, &mut fuel)? else {
+            return Ok(unfolded);
+        };
+        first.get_or_insert((tag, &unfolded));
     }
+    let unresolved = |why: Failure| match first {
+        Some((tag, lemma)) => why.at(ir, family, tag, lemma),
+        None => why,
+    };
     // Two traversals can carry additional state. Generalize corresponding
     // arguments independently, even if several start with the same value.
     // The induction hypothesis still has to match on each recursive call.
     let mut params = public.clone();
-    let left = abstract_context(ir, &normal, &mut params)?;
+    let left = abstract_context(ir, &normal, &mut params).map_err(unresolved)?;
     if params.len() > public.len() {
         let mut other = public.clone();
         if let Ok(right) = abstract_context(ir, &unfolded.right, &mut other) {
@@ -682,7 +740,7 @@ fn equation(
                     right,
                     params: params.clone(),
                 };
-                if induct(ir, family, &mut shared, &mut fuel)? {
+                if induct(ir, family, &mut shared, &mut fuel)?.is_none() {
                     return Ok(shared);
                 }
             }
@@ -713,14 +771,16 @@ fn equation(
                     right: unfolded.right.clone(),
                     params: public.iter().chain(shared).cloned().collect(),
                 };
-                if induct(ir, family, &mut candidate, &mut fuel)? {
+                if induct(ir, family, &mut candidate, &mut fuel)?.is_none() {
                     return Ok(candidate);
                 }
             }
         }
     }
     if !matches!(&reference, Apply(f,_) if ir.functions[*f].result == Sort::Word) {
-        return Err("induction did not establish the complete returned value");
+        return Err(unresolved(
+            "induction did not establish the complete returned value".into(),
+        ));
     }
     // A single additional accumulator can be generalized independently
     // of any public inputs. Only the fresh slot may be specialized to an
@@ -743,18 +803,26 @@ fn equation(
                     right: Binary(op, a.into(), b.into()),
                     params: params.clone(),
                 };
-                if induct(ir, family, &mut candidate, &mut fuel)? {
+                if induct(ir, family, &mut candidate, &mut fuel)?.is_none() {
                     return Ok(candidate);
                 }
             }
         }
     }
     if params.is_empty() || !public.is_empty() {
-        return Err("induction does not establish all constructor cases");
+        return Err(unresolved(
+            "induction does not establish all constructor cases".into(),
+        ));
     }
     // Bound the separate search for linear contexts and its use mask.
-    if params.len() > 4 {
-        return Err("too many arguments for linear context search");
+    if params.len() > LINEAR {
+        return Err(Failure::spent(
+            "structural_linear_arguments",
+            LINEAR,
+            0,
+            params.len(),
+            "too many arguments for linear context search",
+        ));
     }
     let mut pool = vec![(Sort::Word, reference.clone(), 1u8)];
     for (i, (t, _)) in params.iter().enumerate() {
@@ -788,7 +856,7 @@ fn equation(
             let right = Apply(g, args);
             // A lemma also has to imply the user's original observation.
             let specialized = bind(&right, &original, &mut fuel)?;
-            if reduce(ir, specialized, None, 96, &mut fuel)? != reference {
+            if reduce(ir, specialized, None, DEPTH, &mut fuel)? != reference {
                 continue;
             }
             let mut lemma = Lemma {
@@ -798,12 +866,14 @@ fn equation(
                 right,
                 params: params.clone(),
             };
-            if induct(ir, family, &mut lemma, &mut fuel)? {
+            if induct(ir, family, &mut lemma, &mut fuel)?.is_none() {
                 return Ok(lemma);
             }
         }
     }
-    Err("no structural lemma within the discovery budget")
+    Err(unresolved(
+        "no structural lemma within the discovery budget".into(),
+    ))
 }
 
 // A counterexample is two different closed executions. Exhausting
@@ -877,7 +947,8 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         }
         Some(leaf)
     };
-    let mut run = |f, args: &[Value]| reduce(ir, Apply(f, args.to_vec()), None, 96, &mut fuel).ok();
+    let mut run =
+        |f, args: &[Value]| reduce(ir, Apply(f, args.to_vec()), None, DEPTH, &mut fuel).ok();
     // Sample a second layer as well. A function dropping the tail of
     // a list can agree on every tree of depth one. Cap each frontier
     // and charge both closed executions against the same fuel budget.
@@ -942,4 +1013,20 @@ pub(super) fn witness(ir: &Program, family: usize, actual: usize, spec: usize) -
         children = next;
     }
     None
+}
+
+#[test]
+fn refused_charge_leaves_unused_work_and_records_the_full_request() {
+    let mut fuel = NORMALIZATION;
+    spend(&mut fuel, NORMALIZATION - 3).unwrap();
+    let error = spend(&mut fuel, 7).unwrap_err();
+    assert_eq!(fuel, 3);
+    let Refusal::Open(report) = error.report("actual", "spec", None) else {
+        panic!()
+    };
+    let [b] = &report.budgets[..] else { panic!() };
+    assert_eq!(b.name, "structural_normalization");
+    assert_eq!(b.configured, NORMALIZATION);
+    assert_eq!(b.consumed, NORMALIZATION - 3);
+    assert_eq!(b.requested, Some(NORMALIZATION + 4));
 }

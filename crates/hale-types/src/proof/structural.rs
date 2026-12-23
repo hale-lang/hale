@@ -5,6 +5,7 @@ pub use observation::Observation;
 mod project;
 pub(super) use project::project;
 
+mod failure;
 mod reduce;
 pub use reduce::modular::{Modular, ModularCase};
 mod closure;
@@ -503,26 +504,42 @@ fn visit(
     order: &mut Vec<usize>,
     active: &mut BTreeSet<usize>,
 ) -> Result<(), Refusal> {
-    use Refusal::Missing;
+    use failure::Failure;
+    use hale_model::proof::ProjectionIssue::Unsupported;
     if order.contains(&f) {
         return Ok(());
     }
+    let decl = &ir.functions[f];
+    let refuse = |error: Failure| error.project(&decl.name);
     if active.contains(&f) {
-        return Err(Missing("cyclic structural dependency graph".into()));
+        return Err(refuse(
+            Unsupported("cyclic structural dependency graph").into(),
+        ));
     }
-    if active.len() >= 64 {
-        return Err(Missing("structural dependency depth exceeds 64".into()));
+    const DEPTH: usize = 64;
+    const COUNT: usize = 192;
+    if active.len() >= DEPTH {
+        return Err(refuse(Failure::limit(
+            "structural_dependency_depth",
+            DEPTH,
+            active.len() + 1,
+            "structural dependency depth exceeds 64",
+        )));
     }
-    if active.len() + order.len() >= 192 {
-        return Err(Missing("structural dependency count exceeds 192".into()));
+    if active.len() + order.len() >= COUNT {
+        return Err(refuse(Failure::limit(
+            "structural_dependency_count",
+            COUNT,
+            active.len() + order.len() + 1,
+            "structural dependency count exceeds 192",
+        )));
     }
     active.insert(f);
-    let decl = &ir.functions[f];
     let mut needs = BTreeSet::new();
     match decl
         .equations
         .as_ref()
-        .map_err(|why| Missing(format!("`{}`: {why}", decl.name)))?
+        .map_err(|issue| refuse(issue.clone().into()))?
     {
         Equations::Return(v) => callees(v, &mut needs),
         Equations::Cases(rows) => rows.iter().for_each(|v| callees(v, &mut needs)),
@@ -689,12 +706,7 @@ pub(super) fn try_refinement<'a>(
                 })
                 .map_err(|why| match reduce::witness(ir, *family, f, spec) {
                     Some(example) => Refusal::Violated(example),
-                    None => match exhausted {
-                        Some(budget) => super::diagnostic::oversized(
-                            &imp.name, format!("{} refines {}", imp.name, decl.name), budget,
-                        ),
-                        None => Missing(format!("`{}`: {why}", imp.name)),
-                    },
+                    None => why.report(&imp.name, &decl.name, exhausted),
                 })?;
             proof.entries.push((id, f, lemma));
         }

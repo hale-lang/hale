@@ -469,3 +469,71 @@ fn split_mode_is_local_to_one_constructor_and_keeps_both_outcomes() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn structural_reports_keep_local_hypotheses_and_actual_limits() {
+    use serde_json::{json, Value};
+    let dir = scratch("constructor-report");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/playback.hl")).unwrap();
+    let message = super::refuse(&dir, &source, "uncertified", &[]);
+    let m = manifest(&dir);
+    let proof = &m["not_emitted"][0]["proof"];
+    assert_eq!(proof["ordinal"], 0);
+    assert_eq!(proof["kind"], "exhausted");
+    assert!(proof["obligation"]
+        .as_str()
+        .unwrap()
+        .contains("pick(grouped(Row::Next(x2, x3)), x1)"));
+    assert_eq!(
+        proof["assumptions"],
+        json!(["for all x1, pick(grouped(x3), x1) == active(x3, x1)"])
+    );
+    assert_eq!(
+        proof["budgets"],
+        json!([{
+            "name":"structural_normalization","configured":131072,"consumed":131072,
+            "requested":131073,"exhausted":true
+        }])
+    );
+    assert_eq!(proof["unsupported"], json!([]));
+    assert!(
+        message.contains("Used 131072 of 131072 structural normalization"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Assuming for all x1, pick(grouped(x3), x1)"),
+        "{message}"
+    );
+    let open = &m["not_emitted"][1]["proof"];
+    assert_eq!(open["kind"], "unresolved");
+    assert_eq!(
+        open["assumptions"],
+        json!(["pick(data(x2), header(x2)) == view(x2)"])
+    );
+    assert_eq!(open["budgets"], json!([]));
+    let (code, out, err) = run(&["verify", "main.hl", "--json"], &dir);
+    assert_eq!(code, 1, "{out} {err}");
+    let rows: Vec<Value> = out
+        .lines()
+        .chain(err.lines())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|v| v.get("proof").cloned())
+        .collect();
+    assert_eq!(json!(rows), json!([proof, open]));
+
+    let bad = source.replacen("mode == 23", "(mode % mode) == 23", 1);
+    super::refuse(&dir, &bad, "uncertified", &[]);
+    let m = manifest(&dir);
+    for row in m["not_emitted"].as_array().unwrap() {
+        let reason = &row["proof"];
+        assert_eq!(reason["kind"], "unsupported", "{row}");
+        assert_eq!(reason["obligation"], "project pick");
+        assert_eq!(
+            reason["unsupported"],
+            json!(["signed remainder needs a positive literal modulus"])
+        );
+        assert_eq!(reason["budgets"], json!([]));
+        assert_eq!(reason["assumptions"], json!([]));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -3247,6 +3247,18 @@ table and returns the same structure.
   is 1024. A structural bound reports the allowed size and the requested
   size. No search counter is inferred for an unsupported operation.
 
+For structural refinement, report the attempted constructor equation
+and its child hypotheses using the slots of the generalized lemma.
+The report retains the first failed constructor when no specialized
+lemma succeeds. A cutoff in a later attempted equation identifies that
+equation. The normalization allowance is 131072 units per primary
+equation. A failed multi-unit charge leaves the remaining units
+unspent and reports the total requested. Projection depth, dependency
+depth and count, reduction depth, context size and closure limits are
+separate resources. Auxiliary probes that are discarded do not
+contribute hypotheses or counters. A closed witness of disagreement
+still takes priority over search diagnostics.
+
 The control projection uses a maximum over both branches to witness
 finite evaluation. Its abstract steps apply to the expanded expression.
 

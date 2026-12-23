@@ -95,6 +95,7 @@ pub(super) fn prove(
                 |_, _, _| Ok(None),
             )
             .ok()
+            .map(|open| open.is_none())
         };
         if !check(lemma, true)? {
             continue;

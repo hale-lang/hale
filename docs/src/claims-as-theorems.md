@@ -273,6 +273,13 @@ the JSON diagnostic. Group failures by `proof.kind` and use
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
 
+For recursive comparisons the report also shows the constructor and
+the induction hypothesis on each recursive child. In plain verification of
+`tests/lean/verification/playback.hl`, `reading` needs more normalization
+work on `Row::Next`. The `selecting` comparison stays open without
+exhausting that allowance. Both close with `--lean-derive`. A variable
+remainder divisor instead stops projection at the affected function.
+
 ## Exact lengths and positions
 
 For proofs about a buffer, its mathematical length can exceed any

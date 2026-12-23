@@ -102,7 +102,10 @@ pub fn describe(p: &Report) -> String {
     } else {
         s.push_str(&format!(" Assuming {}.", p.assumptions.join(", ")));
     }
-    if !p.unsupported.is_empty() {
+    // Projection can already name the unsupported operation verbatim.
+    if !p.unsupported.is_empty()
+        && !matches!(p.unsupported.as_slice(), [op] if p.detail.ends_with(*op))
+    {
         s.push_str(&format!(
             " The unsupported step involves {}.",
             p.unsupported.join(", ").replace('_', " ")

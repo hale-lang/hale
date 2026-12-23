@@ -6,7 +6,9 @@ use hale_model::proof::structural::{Equations, Family, Function, Op, Program as 
 use hale_syntax::ast::*;
 use std::collections::BTreeMap;
 
-type Result<T> = std::result::Result<T, &'static str>;
+use hale_model::proof::ProjectionIssue::{self, Unsupported};
+type Result<T> = std::result::Result<T, ProjectionIssue>;
+const TERM_DEPTH: u8 = 96;
 type Scope = BTreeMap<String, (Value, Sort)>;
 
 fn named<'a>(sites: &'a Sites<'_>, t: &'a TypeExpr) -> Option<&'a str> {
@@ -165,7 +167,7 @@ pub(in crate::proof) fn project(
             name: name.to_owned(),
             inputs,
             result,
-            equations: Err("unsupported constructor equations"),
+            equations: Err(Unsupported("unsupported constructor equations")),
         });
     }
     for (index, f) in decls.iter().enumerate() {
@@ -203,15 +205,15 @@ struct Reader<'a, 'b> {
 impl Reader<'_, '_> {
     fn tag(&self, data: usize, path: &QualifiedName) -> Result<usize> {
         let mut owner = path.clone();
-        let variant = owner.segments.pop().ok_or("missing variant")?;
+        let variant = owner.segments.pop().ok_or(Unsupported("missing variant"))?;
         let ty = &self.ir.families[data];
         if self.sites.resolve(&owner) != Some(ty.tags.as_str()) {
-            return Err("unresolved enumeration");
+            return Err(Unsupported("unresolved enumeration"));
         }
         ty.variants
             .iter()
             .position(|(n, _)| *n == variant.name)
-            .ok_or("unknown variant")
+            .ok_or(Unsupported("unknown variant"))
     }
 
     fn read(&self, f: &FnDecl) -> Result<Equations> {
@@ -222,7 +224,7 @@ impl Reader<'_, '_> {
                 .insert(p.name.name.clone(), (Value::Slot(i), fun.inputs[i]))
                 .is_some()
             {
-                return Err("duplicate argument");
+                return Err(Unsupported("duplicate argument"));
             }
         }
         let expr = match (&f.body.stmts[..], &f.body.tail) {
@@ -232,27 +234,31 @@ impl Reader<'_, '_> {
                 let ([Stmt::Return(Some(yes), _)], None) =
                     (&i.then_block.stmts[..], &i.then_block.tail)
                 else {
-                    return Err("a guarded arm must explicitly return its value");
+                    return Err(Unsupported(
+                        "a guarded arm must explicitly return its value",
+                    ));
                 };
                 return self
-                    .choose(&i.cond, yes, other, fun.result, &scope, 96)
+                    .choose(&i.cond, yes, other, fun.result, &scope, TERM_DEPTH)
                     .map(Equations::Return);
             }
-            _ => return Err("needs a single pure return"),
+            _ => return Err(Unsupported("needs a single pure return")),
         };
         let Expr::Match(m) = expr else {
             return self
-                .expr(expr, fun.result, &scope, 96)
+                .expr(expr, fun.result, &scope, TERM_DEPTH)
                 .map(Equations::Return);
         };
         let Sort::Data(data) = fun.inputs[0] else {
-            return Err("needs an inductive first input");
+            return Err(Unsupported("needs an inductive first input"));
         };
         let ty = &self.ir.families[data];
         if !matches!(&m.scrutinee,Expr::Field {receiver,name,..}
             if name.name == ty.field && matches!(receiver.as_ref(),Expr::Ident(i) if i.name==f.params[0].name.name))
         {
-            return Err("match must inspect the first argument's payload");
+            return Err(Unsupported(
+                "match must inspect the first argument's payload",
+            ));
         }
         scope.remove(&f.params[0].name.name);
         let mut cases = vec![None; ty.variants.len()];
@@ -260,17 +266,17 @@ impl Reader<'_, '_> {
             let (Pattern::Constructor { path, args, .. }, MatchArmBody::Expr(body), None) =
                 (&arm.pattern, &arm.body, &arm.guard)
             else {
-                return Err("needs explicit unguarded constructor arms");
+                return Err(Unsupported("needs explicit unguarded constructor arms"));
             };
             let index = self.tag(data, path)?;
             let fields = &ty.variants[index].1;
             if args.len() != fields.len() || cases[index].is_some() {
-                return Err("ambiguous constructor arm");
+                return Err(Unsupported("ambiguous constructor arm"));
             }
             let mut locals = scope.clone();
             for (i, p) in args.iter().enumerate() {
                 let Pattern::Binding(b) = p else {
-                    return Err("expected a field binding");
+                    return Err(Unsupported("expected a field binding"));
                 };
                 if locals
                     .insert(
@@ -279,7 +285,7 @@ impl Reader<'_, '_> {
                     )
                     .is_some()
                 {
-                    return Err("shadowed pattern slot");
+                    return Err(Unsupported("shadowed pattern slot"));
                 }
             }
             // The original scrutinee remains a value in this branch.
@@ -293,13 +299,13 @@ impl Reader<'_, '_> {
                         .collect();
                     (Value::Construct(data, index, fields), Sort::Data(data))
                 });
-            cases[index] = Some(self.expr(body, fun.result, &locals, 96)?);
+            cases[index] = Some(self.expr(body, fun.result, &locals, TERM_DEPTH)?);
         }
         Ok(Equations::Cases(
             cases
                 .into_iter()
                 .collect::<Option<_>>()
-                .ok_or("missing constructor arm")?,
+                .ok_or(Unsupported("missing constructor arm"))?,
         ))
     }
 
@@ -316,13 +322,14 @@ impl Reader<'_, '_> {
             op, left, right, ..
         } = test
         else {
-            return Err("expected a word comparison");
+            return Err(Unsupported("expected a word comparison"));
         };
         use hale_model::proof::Compare;
-        let (op, same, different) = match crate::proof::formula::comparison(*op)? {
-            Compare::Ne => (Compare::Eq, no, yes),
-            other => (other, yes, no),
-        };
+        let (op, same, different) =
+            match crate::proof::formula::comparison(*op).map_err(Unsupported)? {
+                Compare::Ne => (Compare::Eq, no, yes),
+                other => (other, yes, no),
+            };
         Ok(Value::Branch(
             op,
             Box::new([
@@ -335,13 +342,16 @@ impl Reader<'_, '_> {
     }
 
     fn expr(&self, e: &Expr, ty: Sort, scope: &Scope, depth: u8) -> Result<Value> {
-        let d = depth
-            .checked_sub(1)
-            .ok_or("structural term exceeds depth limit")?;
+        let d = depth.checked_sub(1).ok_or(ProjectionIssue::Limit(
+            "structural_term_depth",
+            TERM_DEPTH.into(),
+            TERM_DEPTH.into(),
+            usize::from(TERM_DEPTH) + 1,
+        ))?;
         match e {
             Expr::If(i) => {
                 let Some(ElseBranch::Else(other)) = i.else_block.as_deref() else {
-                    return Err("conditional expression needs two pure arms");
+                    return Err(Unsupported("conditional expression needs two pure arms"));
                 };
                 let ([], Some(yes), [], Some(no)) = (
                     &i.then_block.stmts[..],
@@ -349,7 +359,9 @@ impl Reader<'_, '_> {
                     &other.stmts[..],
                     &other.tail,
                 ) else {
-                    return Err("conditional expression arms must contain just a value");
+                    return Err(Unsupported(
+                        "conditional expression arms must contain just a value",
+                    ));
                 };
                 self.choose(&i.cond, yes, no, ty, scope, d)
             }
@@ -358,7 +370,7 @@ impl Reader<'_, '_> {
                 .get(&x.name)
                 .filter(|(_, t)| *t == ty)
                 .map(|(v, _)| v.clone())
-                .ok_or("unbound or mistyped slot"),
+                .ok_or(Unsupported("unbound or mistyped slot")),
             Expr::Unary {
                 op: UnaryOp::Neg,
                 operand,
@@ -399,7 +411,15 @@ impl Reader<'_, '_> {
                             Op::Shr
                         }
                     }
-                    _ => return Err("unsupported binary instruction"),
+                    BinOp::Mod => {
+                        return Err(Unsupported(
+                            "signed remainder needs a positive literal modulus",
+                        ))
+                    }
+                    BinOp::Shl | BinOp::Shr => {
+                        return Err(Unsupported("shift count needs a literal from 0 to 63"))
+                    }
+                    _ => return Err(Unsupported("unsupported binary instruction")),
                 };
                 Ok(Value::Binary(
                     op,
@@ -409,26 +429,26 @@ impl Reader<'_, '_> {
             }
             Expr::Struct { path, inits, .. } => {
                 let Sort::Data(data) = ty else {
-                    return Err("expected a data result");
+                    return Err(Unsupported("expected a data result"));
                 };
                 let def = &self.ir.families[data];
                 let [init] = inits.as_slice() else {
-                    return Err("expected explicit payload");
+                    return Err(Unsupported("expected explicit payload"));
                 };
                 if self.sites.resolve(path) != Some(def.record.as_str())
                     || init.name.name != def.field
                 {
-                    return Err("wrong wrapper");
+                    return Err(Unsupported("wrong wrapper"));
                 }
                 let (path, args) = match &init.value {
                     Expr::Path(p) => (p, &[][..]),
                     Expr::Call { callee, args, .. } => {
                         let Expr::Path(p) = callee.as_ref() else {
-                            return Err("expected a qualified constructor");
+                            return Err(Unsupported("expected a qualified constructor"));
                         };
                         (p, args.as_slice())
                     }
-                    _ => return Err("needs a variant value"),
+                    _ => return Err(Unsupported("needs a variant value")),
                 };
                 let tag = self.tag(data, path)?;
                 Ok(Value::Construct(
@@ -441,13 +461,13 @@ impl Reader<'_, '_> {
                 id, callee, args, ..
             } => {
                 let Expr::Ident(c) = callee.as_ref() else {
-                    return Err("needs a direct free function");
+                    return Err(Unsupported("needs a direct free function"));
                 };
                 let i = *self
                     .ir
                     .symbols
                     .get(&c.name)
-                    .ok_or("missing structural signature")?;
+                    .ok_or(Unsupported("missing structural signature"))?;
                 let f = &self.ir.functions[i];
                 if id.is_none()
                     || f.result != ty
@@ -463,23 +483,23 @@ impl Reader<'_, '_> {
                                 })
                         })
                 {
-                    return Err("unresolved structural call");
+                    return Err(Unsupported("unresolved structural call"));
                 }
                 let arguments = self.arguments(args, &f.inputs, scope, d)?;
                 if i == self.index
                     && !matches!(arguments.first(),Some(Value::Slot(x)) if *x>=f.inputs.len() && matches!(f.inputs[0],Sort::Data(_)))
                 {
-                    return Err("recursion must descend to an immediate child");
+                    return Err(Unsupported("recursion must descend to an immediate child"));
                 }
                 Ok(Value::Apply(i, arguments))
             }
-            _ => Err("unsupported equation term"),
+            _ => Err(Unsupported("unsupported equation term")),
         }
     }
 
     fn arguments(&self, args: &[Expr], types: &[Sort], scope: &Scope, d: u8) -> Result<Vec<Value>> {
         if args.len() != types.len() {
-            return Err("needs explicit arguments");
+            return Err(Unsupported("needs explicit arguments"));
         }
         args.iter()
             .zip(types)
