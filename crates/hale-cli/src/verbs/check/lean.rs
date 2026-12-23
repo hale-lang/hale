@@ -3915,7 +3915,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
         pr.push('\n');
     }
-    let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation);
+    let linked_history = opts.artifact.is_some()
+        && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+        && !crate::shared::wasm_service::invocations(model, &table).is_empty();
+    let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation, linked_history);
     extra.push_str(&idempotency::functional::emit(model, &mut pr, with_derivation, &stable, &mut idempotency));
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
