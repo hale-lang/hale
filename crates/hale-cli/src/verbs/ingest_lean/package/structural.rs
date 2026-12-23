@@ -21,6 +21,11 @@ pub(super) fn artifact_root<'a>(row: &'a Value, key: &str) -> Result<&'a str, St
         .strip_prefix("print_")
         .and_then(|s| s.split_once("_as_"))
         .is_some_and(|(i, r)| i.parse::<u64>().is_ok() && r.parse::<u64>().is_ok());
+    // Bytes and capacity describe the model even when the optional
+    // projection inventory has been removed.
+    if role.starts_with("capacity") {
+        return Err(format!("model proof {name} is not an artifact binding"));
+    }
     if matches!(role, "" | "projection" | "command" | "outcome") || print {
         return Err(format!("model proof {name} cannot certify an artifact"));
     }
@@ -281,6 +286,9 @@ mod tests {
             "c_4_command",
             "c_4_print_1_as_2",
             "c_4_projection",
+            "c_4_capacity",
+            "c_4_capacity_bytes",
+            "c_4_capacity_buffer",
         ] {
             for path in [
                 "/bindings/0/theorem",

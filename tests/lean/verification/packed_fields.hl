@@ -1,0 +1,60 @@
+// Pack six successive pulses into an observation, low bit first.
+// The packet carries the number of leftover pulses in its terminal.
+type Input { sample: Signal = Signal::End; }
+type Signal = enum { End, Next(Input, Int) };
+type Wire { node: Pulse = Pulse::End; }
+type Pulse = enum { End, Read(Wire, Int) };
+type Packet { node: Entry = Entry::Done(0); }
+type Entry = enum { Done(Int), Full, Data(Packet, Int) };
+
+fn low(xs: Input) -> Wire {
+    return match xs.sample {
+        Signal::End -> Wire { node: Pulse::End },
+        Signal::Next(t, v) -> Wire { node: Pulse::Read(low(t), 1 & v) },
+    };
+}
+fn sample(w: Wire, scale: Int, i: Int, value: Int) -> Packet {
+    return match w.node {
+        Pulse::End -> Packet { node: Entry::Done(i) },
+        Pulse::Read(t, x) -> if i < 5 { sample(t, scale * 2, i + 1, scale * x + value) }
+        else { Packet { node: Entry::Data(sample(t, 1, 0, 0), scale * x + value) } },
+    };
+}
+fn trim(p: Packet, n: Int) -> Packet {
+    return match p.node {
+        Entry::Full -> Packet { node: Entry::Full },
+        Entry::Done(j) -> Packet { node: Entry::Done(j) },
+        Entry::Data(t, x) -> if n == 0 { Packet { node: Entry::Full } }
+        else { Packet { node: Entry::Data(trim(t, n - 1), x) } },
+    };
+}
+fn send(w: Wire, n: Int, scale: Int, i: Int, value: Int) -> Packet {
+    return match w.node {
+        Pulse::End -> Packet { node: Entry::Done(i) },
+        Pulse::Read(t, x) -> if i < 5 { send(t, n, scale * 2, i + 1, scale * x + value) }
+        else { if n == 0 { Packet { node: Entry::Full } }
+            else { Packet { node: Entry::Data(send(t, n - 1, 1, 0, 0), scale * x + value) } } },
+    };
+}
+fn planned(xs: Input, n: Int) -> Packet { return trim(sample(low(xs), 1, 0, 0), n); }
+fn immediate(xs: Input, n: Int) -> Packet { return send(low(xs), n, 1, 0, 0); }
+group trials = { immediate };
+claims { recorded: require refines(all trials, planned); }
+
+fn pulse(t: Input, v: Int) -> Input {
+    return Input { sample: Signal::Next(t, v) };
+}
+fn at(xs: Packet, i: Int) -> Int {
+    return match xs.node {
+        Entry::Full -> -1,
+        Entry::Done(j) -> j,
+        Entry::Data(t, x) -> if i == 0 { x } else { at(t, i - 1) },
+    };
+}
+fn main() {
+    let last = pulse(Input { }, -1);
+    let xs = pulse(pulse(pulse(pulse(pulse(pulse(last, -1), 1), 0), 0), 1), 3);
+    std::test::assert(at(immediate(xs, 1), 0) == 51, "six low bits");
+    std::test::assert(at(immediate(xs, 1), 1) == 1, "leftover count");
+    std::test::assert(at(immediate(xs, 0), 0) == -1, "insufficient room");
+}

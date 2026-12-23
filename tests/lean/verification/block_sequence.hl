@@ -1,0 +1,95 @@
+import "./deflate" as codec {
+    Octets,
+    Tape,
+    Bit,
+    Plan,
+    Action,
+    bit,
+    bits,
+    put,
+    one,
+    finalBit,
+    blocks,
+    framedBlock,
+    joinBlocks,
+    suffix,
+    totalBytes,
+    status,
+    fused
+};
+
+// A successful boundary hands off to the remaining blocks. An earlier
+// failure is terminal. Copies and literal bytes keep their exact order.
+fn append(p: Plan, next: Plan) -> Plan {
+    return match p.node {
+        Action::Boundary(t) -> next,
+        Action::Copy(d, t) -> Plan { node: Action::Copy(d, append(t, next)) },
+        Action::Literal(x, t) -> Plan { node: Action::Literal(x, append(t, next)) },
+        Action::End -> Plan { node: Action::End },
+        Action::Short -> Plan { node: Action::Short },
+        Action::Header -> Plan { node: Action::Header },
+        Action::Reserved -> Plan { node: Action::Reserved },
+        Action::Length -> Plan { node: Action::Length },
+        Action::Trailing -> Plan { node: Action::Trailing },
+    };
+}
+fn followed(p: Plan, next: Plan) -> Plan { return joinBlocks(p, next, 0); }
+fn sequence(fuel: Tape, xs: Tape) -> Plan {
+    return match fuel.node {
+        Bit::End -> Plan { node: Action::Short },
+        Bit::Next(x, t) -> if finalBit(xs) == 1 { one(xs) }
+        else { append(one(xs), sequence(t, suffix(one(xs)))) },
+    };
+}
+fn packedSequence(xs: Octets) -> Plan { return sequence(bits(xs), bits(xs)); }
+group combined = { followed };
+group plans = { blocks };
+group streams = { framedBlock };
+claims {
+    streamed: require refines(all streams, packedSequence);
+    segmented: require refines(all plans, sequence);
+    ordering: require refines(all combined, append);
+}
+
+// Check the continuation on any plan, independently of the parser.
+// Only the actual boundary exposes a tape to the next call.
+fn continueFrom(p: Plan, fuel: Tape) -> Plan {
+    return joinBlocks(p, blocks(fuel, suffix(p)), 0);
+}
+fn resumeAtBoundary(p: Plan, fuel: Tape) -> Plan {
+    return match p.node {
+        Action::Boundary(t) -> blocks(fuel, t),
+        Action::Copy(d, t) -> Plan { node: Action::Copy(d, resumeAtBoundary(t, fuel)) },
+        Action::Literal(x, t) -> Plan { node: Action::Literal(x, resumeAtBoundary(t, fuel)) },
+        Action::End -> Plan { node: Action::End },
+        Action::Short -> Plan { node: Action::Short },
+        Action::Header -> Plan { node: Action::Header },
+        Action::Reserved -> Plan { node: Action::Reserved },
+        Action::Length -> Plan { node: Action::Length },
+        Action::Trailing -> Plan { node: Action::Trailing },
+    };
+}
+group resumes = { continueFrom };
+claims { cursor: require refines(all resumes, resumeAtBoundary); }
+
+// On a wire bit, selection must use the current bit. In particular,
+// it cannot inspect the block type or the head of the remaining tape.
+fn readFlag(t: Tape, flag: Int) -> Int { return finalBit(bit(flag, t)); }
+fn flagValue(t: Tape, flag: Int) -> Int { return flag & 1; }
+group selected = { readFlag };
+claims { flag: require refines(all selected, flagValue); }
+fn main() {
+    let empty = Octets { };
+    let last = put(1, put(1, put(0, put(254, put(255, put(65, empty))))));
+    let two = put(0, put(1, put(0, put(254, put(255, put(66, last))))));
+    let end = Tape { };
+    let cursor = Plan { node: Action::Boundary(bits(last)) };
+    let p = Plan { node: Action::Literal(66, cursor) };
+    let e = Plan { node: Action::Length };
+    let fuel = bit(0, end);
+    std::test::assert(totalBytes(fused(framedBlock(two), 2)) == 131, "both blocks");
+    std::test::assert(status(fused(framedBlock(two), 1)) == 5, "second block full");
+    std::test::assert(totalBytes(fused(continueFrom(p, fuel), 2)) == 131, "resumed suffix");
+    std::test::assert(status(fused(continueFrom(e, fuel), 0)) == 9, "first error");
+    std::test::assert(status(fused(continueFrom(p, end), 2)) == 1, "no more steps");
+}

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
+mod choice;
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub(super) struct Evaluator<'a> {
@@ -378,6 +379,7 @@ impl<'a> Evaluator<'a> {
         let next = self.descend(depth, "expression depth exceeds the projection budget")?;
         self.charge(1)?;
         Ok(match x {
+            Expr::If(branch) => self.choice(branch, scope, next)?,
             Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
             Expr::Call { .. }
                 if matches!(hale_syntax::bounded_ops::op_call(x), Some(("count", [_]))) =>

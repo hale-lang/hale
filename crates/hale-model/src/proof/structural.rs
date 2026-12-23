@@ -64,8 +64,8 @@ pub struct Function {
     pub inputs: Vec<Sort>,
     /// Successful return type.
     pub result: Sort,
-    /// Full typed definition, or the unsupported projection reason.
-    pub equations: Result<Equations, &'static str>,
+    /// Full typed definition, or the exact projection failure.
+    pub equations: Result<Equations, super::ProjectionIssue>,
 }
 
 /// Source observations of a free entry with pure structural inputs.
@@ -83,7 +83,8 @@ pub struct Command {
 
 #[derive(Default, Clone, Debug)]
 pub struct Program {
-    /// Self-recursive or nonrecursive wrapper types.
+    /// Earlier families may occur as fields. A self-reference
+    /// denotes a recursive child of the current inductive family.
     pub families: Vec<Family>,
     /// Canonical declaration names mapped to function indices.
     pub symbols: BTreeMap<String, usize>,
