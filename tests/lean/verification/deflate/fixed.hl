@@ -193,5 +193,6 @@ fn normalized(xs: Octets) -> Output {
 fn restored(xs: Octets, h: Octets) -> Output { return expand(commands(xs), h, 32768); }
 fn payload(xs: Octets, h: Octets) -> Output { return normalized(xs); }
 
+fn rawScalar(xs: Octets, n: Int) -> Output { return scalar(encode(xs), n); }
 fn receive(xs: Octets, n: Int) -> Output { return decode(encode(xs), n); }
 fn observed(xs: Octets, n: Int) -> Output { return limit(normalized(xs), n); }

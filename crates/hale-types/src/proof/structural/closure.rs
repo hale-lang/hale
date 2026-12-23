@@ -32,7 +32,16 @@ fn term(ir: &Program, v: &Value) -> Option<Term> {
         Value::Lit(x) => (Sort::Word, format!("hale:word:{x}"), &[]),
         Value::Construct(t, k, xs) => (Sort::Data(*t), format!("hale:ctor:{t}:{k}"), xs),
         Value::Apply(i, xs) => (ir.functions[*i].result, format!("hale:function:{i}"), xs),
-        Value::Binary(..) | Value::Branch(..) => return None,
+        // Preserve the exact operation and both operands as an opaque
+        // application. This gives congruence no arithmetic axioms.
+        Value::Binary(op, x, y) => {
+            return Some(Term::App {
+                sort: sort(Sort::Word),
+                symbol: format!("hale:binary:{op:?}"),
+                args: vec![term(ir, x)?, term(ir, y)?],
+            })
+        }
+        Value::Branch(..) => return None,
     };
     Some(Term::App {
         sort: sort(ty),
@@ -77,6 +86,7 @@ fn projection(ir: &Program, entry: usize, reference: usize) -> Option<(Pair, Sta
 struct Selection<'a> {
     ir: &'a Program,
     rows: BTreeMap<String, Pair>,
+    candidates: Vec<(usize, usize)>,
 }
 
 // Only variable substitutions, including weakening and permutation.
@@ -89,17 +99,26 @@ fn rename(v: &Value, args: &[Value]) -> Option<Value> {
         Value::Lit(n) => Value::Lit(*n),
         Value::Construct(t, k, xs) => Value::Construct(*t, *k, children(xs)?),
         Value::Apply(i, xs) => Value::Apply(*i, children(xs)?),
+        Value::Binary(op, x, y) => {
+            Value::Binary(*op, rename(x, args)?.into(), rename(y, args)?.into())
+        }
         _ => return None,
     })
 }
 
 impl Selection<'_> {
-    // No other law, including this one, is available to seed discovery.
+    // A seed may itself compose independently derivable equations.
+    // The ordinary rewrite pass accepts only freshly rediscovered proofs.
+    // It does not consult the worklist or call closure discovery.
     fn seed(&self, row: &Pair, order: &mut Vec<usize>) -> Option<Derivation> {
         for i in [row.entry, row.reference] {
             visit(self.ir, i, order, &mut BTreeSet::new()).ok()?;
         }
-        reduce::discover(self.ir, row.entry, row.reference, order).ok()
+        reduce::discover(self.ir, row.entry, row.reference, order)
+            .ok()
+            .or_else(|| {
+                reduce::rewrite::search(self.ir, row.entry, row.reference, order, &self.candidates)
+            })
     }
 
     fn check(&self, id: &str, rule: Option<&Rule>) -> bool {
@@ -198,7 +217,15 @@ impl Selection<'_> {
         let row = self.rows.get(id)?;
         let fact = facts.get(id)?;
         let Some(rule) = &fact.rule else {
-            return self.seed(row, order);
+            let proof = self.seed(row, order)?;
+            // A rewrite seed also expands to a tree of auxiliary proofs.
+            if let Derivation::Rewrite(steps) = &proof {
+                *used += steps.len().min(MAX_USES + 1 - *used);
+                if *used > MAX_USES {
+                    return None;
+                }
+            }
+            return Some(proof);
         };
         for i in [row.entry, row.reference] {
             visit(self.ir, i, order, &mut BTreeSet::new()).ok()?;
@@ -249,6 +276,7 @@ impl<'a> Plan<'a> {
         let mut selection = Selection {
             ir,
             rows: BTreeMap::new(),
+            candidates: candidates.to_vec(),
         };
         let mut table = Table::new();
         for &(f, g) in candidates {

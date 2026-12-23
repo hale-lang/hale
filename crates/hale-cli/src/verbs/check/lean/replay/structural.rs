@@ -169,7 +169,14 @@ fn routes_with(out: &mut String, i: &str, laws: &[BitLaw], guards: &str, finish:
     exact checked
   have result := h (fun i => ([{env}] : List (BitVec 64)).get i)
   {finish}").unwrap();
-        rules.push((law.left.nodes(), name));
+        // Substitute toward the smaller word expression. An expanding
+        // rule can match its own result at the same position, for
+        // example after inserting a redundant input mask.
+        if law.different_at.is_none() && law.right.nodes() > law.left.nodes() {
+            rules.push((law.right.nodes(), format!("← {name}")));
+        } else {
+            rules.push((law.left.nodes(), name));
+        }
     }
     // First expose the case equations. Then try the whole word
     // before its children. A route for a payload may otherwise
@@ -309,6 +316,7 @@ impl Replay<'_> {
         reference: usize,
         derivation: &Derivation,
         extra: &str,
+        depth: usize,
     ) -> String {
         let f = &self.program.functions[i];
         let Sort::Data(family) = f.inputs[0] else {
@@ -324,15 +332,18 @@ impl Replay<'_> {
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }
-            Derivation::Rewrite(steps) | Derivation::Closure {steps, ..} => {
+            Derivation::Rewrite(steps) | Derivation::Closure { steps, .. } => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
                     // the same types and the same executable definitions.
-                    let ns = format!("Cut_{i}_{j}");
+                    // A composed seed can start with the same entry
+                    // and step number as its parent. Distinguish them
+                    // so Lean resolves the child equality unambiguously.
+                    let ns = format!("Cut_{i}_{j}_{depth}");
                     writeln!(out, "namespace {ns}").unwrap();
                     let (a, b) = (step.entry, step.reference);
-                    let evidence = self.evidence(out, a, b, &step.proof, "");
+                    let evidence = self.evidence(out, a, b, &step.proof, "", depth + 1);
                     let entry = &self.program.functions[a];
                     let binders = entry
                         .inputs
@@ -636,7 +647,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             guards,
             distribution: distribution.as_deref(),
         };
-        let evidence = replay.evidence(out, *i, reference, derivation, &extra);
+        let evidence = replay.evidence(out, *i, reference, derivation, &extra, 0);
         writeln!(
             out,
             "theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
