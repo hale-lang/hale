@@ -3596,6 +3596,10 @@ fixture across a list of target CPUs.
   operand stack and checks that the address is aligned and in bounds.
   Wasm32 has no theorem over every state yet.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
+  A package with a keyed session claim admits up to 64 KiB to
+  accommodate the bus runtime, including when the reply layout
+  leaves that claim at the model level. The separate host-call profile keeps
+  its original limit.
   Function imports used elsewhere, such as `printf` in `main`, count
   towards the function indices. The checked entry and its initializer
   cannot call an import. Other import kinds are outside this profile.
@@ -4007,11 +4011,11 @@ concurrent observers and an interruption in the middle of a method.
 
 For a checked `exactly_once` law with `session`, `hale-session-v1`
 resolves the private subscription wrapper of the keyed handler. On
-Linux x86-64 and macOS ARM64 `Trace.lean` follows the wrapper one
+Linux x86-64, macOS ARM64 and Wasm32 the reader follows the wrapper one
 instruction at a time from its entry and builds a tree of the loads,
 stores and calls it performs and the tests it branches on. Registers
-hold terms over the entry registers, the values loaded and the results
-of calls. Each target has its own instruction reader. The tree and the
+or locals hold terms over the incoming arguments, the values loaded
+and the results of calls. Each target has its own instruction reader. The tree and the
 check are the same. Lean then holds every path of that tree to the
 handler's rules:
 
@@ -4093,10 +4097,11 @@ routines neither publish nor write the receiver. A call that receives
 a frame address writes only the words this function stored there,
 never its saved registers or return address. The marker does not
 change between its read and the publication. The marker is the
-receiver's first field and the retired word is at offset 32. The
-payload literal is the key, and the key fits in 31 bits on x86-64 and
-in 16 on ARM64. No stack word of the wrapper is taken to survive a
-call, since a callee owns its incoming argument words. A store keeps
+receiver's first field and the retired word is at offset 32 on native
+or 24 on Wasm32. The payload literal is the key, and the key fits in
+31 bits on x86-64 and Wasm32 or 16 on ARM64. The native readers discard the
+wrapper’s stack words on calls because a callee owns its incoming
+argument words. A store keeps
 only the bytes it writes: a literal is truncated to the store's width,
 and any other value stored narrower than a word is not followed.
 
@@ -4107,8 +4112,36 @@ their calls, so a publication placed there is refused. It claims
 nothing about what the two routines do. The live-receiver premise below
 excludes those executions.
 
-Wasm32 has no interpreter for the wrapper yet. There the claim keeps
-its model theorem.
+On Wasm32, `WasmTrace.lean` resolves the wrapper and runtime callees by
+linker name, function index and signature. It follows the operand stack,
+locals, empty blocks, branches, loads, stores and calls for up to 512
+instructions per path. The receiver is local 0. The marker is at byte 4.
+Global 0 holds the mutable shadow stack pointer. The environment uses
+index 128 for its entry value, outside the admitted local indices.
+The reader follows stores into a private frame and discards its known
+contents when a frame address escapes to a call. A callee without a
+frame argument must have no access to the frame, including through a
+retained alias. Stable local routing, the correct queue and serializer
+and the behavior of the local dispatch routine are runtime contracts.
+The linked profile requires a single integer key as the entire reply.
+A wider payload keeps its model theorem and leaves independent entries
+eligible. A failed check on an eligible wrapper fails the package.
+Normal return requires
+the shadow stack pointer restored. Address arithmetic on frame pointers
+stays within 4096 bytes below the incoming pointer. Defined accesses,
+sufficient disjoint shadow stack space, preservation of the stack
+pointer across calls and stable subject bytes from the checked data
+segment are premises. The other immutable i32 globals used by the
+wrapper are read from the module.
+
+A Wasm branch on a byte tests for nonzero. The shared monitor tests
+whether the marker equals one. `WasmSession.lean` uses a normalized tree
+for the check and proves that its run agrees with the original under
+`Canonical`, which requires the bytes actually tested as Booleans to be
+zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
+`run_serves` to each normal return under that same premise. The dispatch
+implementation, transport and any observation after a terminal panic
+remain outside this result.
 
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that
