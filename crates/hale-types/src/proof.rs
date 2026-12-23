@@ -1,6 +1,7 @@
 //! Proof obligations over the checked application. The source producer
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
+pub mod closure;
 mod command;
 mod decide;
 pub mod diagnostic;
