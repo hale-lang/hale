@@ -96,7 +96,10 @@ use crate::symbol::Bundle;
 // 9 (GH #1327): the law account includes instance-domain separation,
 // judged from ownership, placement and cardinality evidence. A sidecar
 // from the earlier engine cannot stand in for this expanded law account.
-pub const ANALYSIS_SEMANTICS_VERSION: u32 = 9;
+// 10 (GH #2555): reachability, grants and site bounds now match
+// delivery by wire. Literal ends never count as named declarations.
+// A v9 sidecar could certify a crossing that the wire delivers.
+pub const ANALYSIS_SEMANTICS_VERSION: u32 = 10;
 
 /// Digest of the certificate engines' inputs OUTSIDE the model:
 /// the analysis-semantics version above, the Hale-source stdlib

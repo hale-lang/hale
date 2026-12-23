@@ -6,6 +6,30 @@ namespace HaleCore.Execution
 def Visible (c : Config) (fr : Frame) : Prop :=
   fr ∈ c.running ∨ ∃ wire, (fr, wire) ∈ c.queue
 
+/-- A property of the frame alone holds for every pending sender if
+it holds whenever the frame runs. The sender may have finished. In
+particular, the property cannot depend on the current heap or queue. -/
+theorem visible_of_running {P : Prog} {Q : Frame → Prop}
+    (active : ∀ c, Exec P c → ∀ fr ∈ c.running, Q fr) :
+    ∀ c, Exec P c → ∀ fr, Visible c fr → Q fr := by
+  intro c run
+  have pending : ∀ msg ∈ c.queue, Q msg.1 := by
+    induction run with
+    | init => simp
+    | step prev step ih =>
+      cases step with
+      | publish fr _ here _ =>
+        intro msg h
+        rcases List.mem_cons.mp h with rfl | old
+        · exact active _ prev fr here
+        · exact ih _ old
+      | drop _ _ _ => exact fun _ h => ih _ (List.mem_of_mem_erase h)
+      | _ => exact ih
+  intro fr seen
+  rcases seen with here | ⟨wire, msg⟩
+  · exact active c run fr here
+  · exact pending (fr, wire) msg
+
 theorem visible_wf {P : Prog} {c : Config} {fr : Frame}
     (run : Exec P c) (seen : Visible c fr) : WF P fr := by
   rcases seen with active | ⟨wire, sent⟩
