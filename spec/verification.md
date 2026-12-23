@@ -2556,6 +2556,8 @@ its comparisons use structurally identical pre-state references. This
 includes comparisons inside guards and zero-weight terms, even if their
 own bounds could not be proved. Conflicting references leave just that
 slot unresolved. Other components and scalar claims remain independent.
+If a development package predates the `Transfer.declared` check,
+regenerate its scatter proofs before auditing component coverage.
 Each reported comparison also needs a signed error proof for that same
 reference and assigned value. No component interval follows from an aggregate
 bound alone. A `HaleIR.Buffer.Scatter.Transfer` root proves the
