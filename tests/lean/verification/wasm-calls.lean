@@ -55,3 +55,29 @@ private def guardedCall (arena : Nat) := branchValue (image
 example : (guardedCall 0).bind (fun e => e.eval [13,9,41]) = some 4 := by decide +kernel
 example : (guardedCall 0).bind (fun e => e.eval [9,13,41]) = some 9 := by decide +kernel
 example : (guardedCall 4).isNone := by decide +kernel
+
+-- Void method f(self, delta). Keep a copy of self in local 2. Local 3
+-- has the same type but starts at zero. The literal eleven is an
+-- immediate, not the end of either block. Both paths copy the final
+-- first field into the second field after the outer block.
+private def receiverBody (depth address offset : Nat) : Bytes :=
+  let body := [2,2,127,1,126, 32,0,33,2, 2,64,2,64,
+    32,1,66,0,83,13,depth, 32,address,32,1,55,3,offset,11,
+    32,2,32,2,41,3,8,66,11,124,55,3,8,11,
+    32,0,41,3,8,33,4, 32,0,32,4,55,3,16,11]
+  let bs := [0,97,115,109,1,0,0,0,1,6,1,96,2,127,126,0,3,2,1,0,
+    5,3,1,0,1,7,1,0,10] ++ sizedBytes ([1] ++ sizedBytes body) ++
+    [0,11,4,110,97,109,101,1,4,1,0,1,102]
+  ⟨bs.length, bs.foldr (fun x n => x + 256*n) 1⟩
+
+private def change (depth address offset : Nat) (delta : W) :=
+  step (update (receiverBody depth address offset) [102] [8,16] 1) [30,50,delta]
+
+example : change 1 2 8 7 = some [18,18] := by decide +kernel
+example : change 1 2 8 (-7) = some [30,30] := by decide +kernel
+example : change 0 2 8 (-7) = some [41,41] := by decide +kernel
+-- The bad address is in the untaken arm for this input. Every
+-- supported transition must be valid for all its inputs.
+example : change 1 3 8 (-7) = none := by decide +kernel
+example : change 1 2 0 (-7) = none := by decide +kernel
+example : change 1 2 16 7 = some [41,41] := by decide +kernel
