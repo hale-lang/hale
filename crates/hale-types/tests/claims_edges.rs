@@ -169,6 +169,63 @@ fn an_effects_sink_is_reached_through_the_bus() {
     );
 }
 
+/// Routing uses the wire in either direction. A topic's display
+/// name cannot stand in for it, even on a literal endpoint.
+#[test]
+fn wildcard_delivery_counts_every_site_but_grants_only_the_named_sender() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"), "/../../tests/lean/verification/watch.hl"
+    )).unwrap();
+    let src = format!("effect cost;\n{source}").replace(
+        "fn observe", "@effects(is: { cost }) fn observe",
+    );
+    let test = |s: &str, law: &str, evidence: Option<&str>| {
+        let input = s.replace("forbid reaches(sensors, watches) via { calls }", law);
+        // Disjoint wires deliberately produce orphan advisories.
+        let ds: Vec<_> = entries::check_program(&parse_source(&input).unwrap())
+            .into_iter()
+            .filter(|d| d.kind != hale_syntax::DiagKind::Warn)
+            .map(|d| d.message)
+            .collect();
+        match evidence {
+            Some(witness) => assert!(ds.iter().any(|m| {
+                m.contains("claim `indirect` violated") && m.contains(witness)
+            }), "{law}: {ds:?}"),
+            None => assert!(ds.is_empty(), "{law}: {ds:?}"),
+        }
+    };
+    let excludes = "forbid reaches(sensors, watches)";
+    let granted = "only edges sensors -> watches { publish Tide; }";
+    test(&src, excludes, Some("Watch::observe"));
+    test(&src, "forbid reaches(sensors, effects(cost))", Some("Watch::observe"));
+    test(&src, "bound cost <= 0 on paths from sensors", Some("carries 1"));
+    test(&src, "bound cost <= 1 on paths from sensors", None);
+    // Two registrations can deliver to one handler. A set of
+    // handlers would undercount this invocation.
+    let twice = src.replace("observe of type Depth;",
+        "observe of type Depth; subscribe \"buoy.north\" as observe of type Depth;")
+        .replace("depends: { \"buoy.**\" }", "depends: { \"buoy.**\", Tide }");
+    test(&twice, "bound cost <= 1 on paths from sensors", Some("carries 2"));
+    test(&twice, "bound cost <= 2 on paths from sensors", None);
+    test(&src, "only edges sensors -> watches { }", Some("un-granted edge"));
+    test(&src, granted, None);
+    test(&src.replace("buoy.north", "buoyed.north"), excludes, None);
+    test(&src.replace("buoy.**", "Tide"), excludes, None);
+
+    let literal = src.replace("publish Tide;", "publish \"buoy.north\" of type Depth;")
+        .replace("Tide <-", "\"buoy.north\" <-")
+        .replace("routed: require no_silent_loss(topic Tide);", "");
+    let reverse = literal.replace("subscribe \"buoy.**\" as observe of type Depth", "subscribe Tide as observe")
+        .replace("depends: { \"buoy.**\" }", "depends: { Tide }");
+    test(&reverse, excludes, Some("Watch::observe"));
+    test(&reverse, granted, Some("un-granted edge"));
+    let collision = literal.replace("buoy.north", "Tide").replace("buoy.**", "Tide")
+        .replace("subject: \"Tide\"", "subject: \"buoy.north\"");
+    test(&collision, granted, Some("un-granted edge"));
+    test(&collision, "count publishers(topic Tide) == 0", None);
+    test(&collision, "count subscribers(topic Tide) == 0", None);
+}
+
 /// The modifiers stack: `via { calls } during birth avoiding gate`
 /// parses and evaluates together (the gated birth-call path holds;
 /// the bypass violates).
