@@ -3827,7 +3827,13 @@ fixture across a list of target CPUs.
   above SP. ARM64 has no theorem over every state yet.
   On Wasm32 it follows constants, the parameter and `i32.store` on an
   operand stack and checks that the address is aligned and in bounds.
-  Wasm32 has no theorem over every state yet.
+  `arenaSlot_runs` proves that on every initial byte heap and every
+  i32 argument the decoded operations finish with an empty stack,
+  install the argument in that four-byte slot and preserve all bytes
+  outside it. The effective address adds the offset without wrapping.
+  The checker uses the module's minimum memory size. Identification of
+  that slot as the runtime's caller arena still depends on the linker
+  name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
   A package with a keyed session claim admits up to 64 KiB to
   accommodate the bus runtime, including when the reply layout
