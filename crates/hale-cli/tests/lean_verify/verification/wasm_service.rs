@@ -338,3 +338,33 @@ fn direct_receiver_retains_the_old_word_and_the_untouched_field() {
     fs::write(file, bytes).unwrap();
     reject(&dir);
 }
+
+#[test]
+fn unmarked_store_keeps_independent_evidence_without_a_retry_theorem() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("methods.hl", "wasm-unmarked");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path)
+        .unwrap()
+        .replace("self.balance = self.balance + n", "self.balance = n")
+        .replace("balance == old(balance) + n", "balance == n")
+        .replace("ledger.balance == 13", "ledger.balance == 9");
+    fs::write(path, src).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let pkg = manifest(&dir);
+    let artifact = &pkg["artifact"];
+    let entry = artifact["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Ledger.apply")
+        .unwrap();
+    assert!(entry["invocation"].is_string());
+    assert!(entry["storage"].is_string());
+    assert!(entry["refinement"].is_null());
+    assert_eq!(artifact["bindings"].as_array().unwrap().len(), 4);
+}

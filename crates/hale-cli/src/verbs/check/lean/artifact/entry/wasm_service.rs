@@ -108,10 +108,12 @@ fn project(model: &ApplicationModel, root: FunctionId, repeated: bool) -> Option
         offsets,
         law: if repeated {
             Some(format!("functional_retry_{}.1", root.index()))
-        } else if matches!(
-            hale_types::proof::method::repeated(start),
-            hale_types::proof::method::Repetition::Proved { .. }
-        ) {
+        } else if !direct
+            && matches!(
+                hale_types::proof::method::repeated(start),
+                hale_types::proof::method::Repetition::Proved { .. }
+            )
+        {
             Some(format!("Functional.idempotent_{}", root.index()))
         } else {
             None
