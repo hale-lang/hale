@@ -318,6 +318,21 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 proofs.push(proof);
                 continue;
             }
+            Evidence::KeyedSession { rule, key, .. } => {
+                use hale_model::proof::DeliveryWord;
+                // Each selector comes from its own operand. The compiler
+                // accepts only projections on the claimed incoming field.
+                let selector = |w: &DeliveryWord| match w {
+                    DeliveryWord::Field(f) if f == key => "(fun k => k)".to_string(),
+                    DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
+                    DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
+                };
+                let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
+                    selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
+                goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
+                proofs.push("HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)".into());
+                continue;
+            }
             Evidence::Session { key, rule, reply } => {
                 let rule = format!(
                     "⟨{},{},{},({reply} : BitVec 64)⟩",
@@ -373,6 +388,19 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
         .unwrap();
     goals.reverse();
     (goals.join(" ∧ "), proof)
+}
+
+pub(super) fn keyed_restart(ordinal: u32) -> String {
+    format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k))).replies = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+")
 }
 
 pub(super) fn restart(ordinal: u32, key: i64) -> String {
