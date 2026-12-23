@@ -386,6 +386,9 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         "header",
         "body",
         "lengths",
+        "allowance",
+        "power",
+        "windowed",
     ] {
         assert!(framed.iter().any(|f| f["name"] == name), "{name}");
     }
@@ -394,14 +397,14 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let bounded = [0, 5, 8, 9, 10, 11, 12];
     let cases: &[(&str, &str, &str, &[u32])] = &[
         (
-            "stream(t, room - 1, put(load(h, d), h))",
-            "stream(t, room - 1, h)",
+            "stream(t, room - 1, put(load(h, d), h), window)",
+            "stream(t, room - 1, h, window)",
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
         (
-            "stream(t, room - 1, put(x, h))",
-            "stream(t, room, put(x, h))",
+            "stream(t, room - 1, put(x, h), window)",
+            "stream(t, room, put(x, h), window)",
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
@@ -479,8 +482,8 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             &[3, 5, 12],
         ),
         (
-            "return expand(commands(xs), h)",
-            "return expand(commands(h), xs)",
+            "return expand(commands(xs), h, 32768)",
+            "return expand(commands(h), xs, 32768)",
             "violated",
             &[4, 5, 12],
         ),
@@ -521,14 +524,14 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             &[3, 5, 12],
         ),
         (
-            "trailer(p), 1, 0));\n}\nfn baseline",
-            "trailer(p), 0, 0));\n}\nfn baseline",
+            "trailer(p), 1, 0),\n    );\n}\nfn baseline",
+            "trailer(p), 0, 0),\n    );\n}\nfn baseline",
             "uncertified",
             &[11, 12],
         ),
         (
-            "fused(framedBlock(compressed(p)), n)",
-            "fused(framedBlock(compressed(p)), n + 1)",
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(framedBlock(compressed(p)), n + 1, allowance(p))",
             "uncertified",
             &[11, 12],
         ),
@@ -546,17 +549,37 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
-        // A fixed-only reader can round trip the writer and still fail
-        // to refine the general decoder on a mixed stream.
+        // Widening one reader to the raw maximum preserves round trips
+        // through the 32 KiB writer but breaks agreement on other frames.
         (
-            "fused(framedBlock(compressed(p)), n)",
-            "fused(block(compressed(p)), n)",
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(framedBlock(compressed(p)), n, 32768)",
             "uncertified",
             &[11],
         ),
         (
-            "Item::More(x, t) -> pushBack(split(t), x)",
-            "Item::More(x, t) -> pushBack(split(t), 0)",
+            "if d > window",
+            "if d >= window",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        (
+            "if d > window",
+            "if d > 32768",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        // A fixed-only reader can round trip the writer and still fail
+        // to refine the general decoder on a mixed stream.
+        (
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(block(compressed(p)), n, allowance(p))",
+            "uncertified",
+            &[11],
+        ),
+        (
+            "Item::More(x, t) -> pushBack(split(t, window), x, window)",
+            "Item::More(x, t) -> pushBack(split(t, window), 0, window)",
             "violated",
             &[6, 12],
         ),
@@ -568,7 +591,10 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         refuse(&dir, &bad, verdict, &kept);
         let expected: Vec<_> = bounded.into_iter().filter(|n| kept.contains(n)).collect();
         let rows = inventory();
-        if from.starts_with("Action::Length") || from.starts_with("Action::Boundary") {
+        if from.starts_with("Action::Length")
+            || from.starts_with("Action::Boundary")
+            || from == "if d > window"
+        {
             assert!(
                 rows["not_emitted"]
                     .as_array()

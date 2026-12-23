@@ -190,7 +190,7 @@ fn normalized(xs: Octets) -> Output {
         Item::More(b, t) -> Output { node: ResultCode::Byte(b & 255, normalized(t)) },
     };
 }
-fn restored(xs: Octets, h: Octets) -> Output { return expand(commands(xs), h); }
+fn restored(xs: Octets, h: Octets) -> Output { return expand(commands(xs), h, 32768); }
 fn payload(xs: Octets, h: Octets) -> Output { return normalized(xs); }
 
 fn receive(xs: Octets, n: Int) -> Output { return decode(encode(xs), n); }

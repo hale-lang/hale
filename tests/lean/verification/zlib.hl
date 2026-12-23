@@ -1,8 +1,8 @@
 import "./deflate" as wire {
     Octets,
     put,
-    expected,
-    fused,
+    windowSpec,
+    windowed,
     status,
     totalBytes,
     decode,
@@ -51,8 +51,8 @@ claims {
 group boundedDelivery = { clippedDelivery };
 claims { failures: require refines(all boundedDelivery, delivery); }
 
-group expansions = { fused };
-claims { expansion: require refines(all expansions, expected); }
+group expansions = { windowed };
+claims { expansion: require refines(all expansions, windowSpec); }
 
 group zReaders = { inflate };
 group zPairs = { exchange };

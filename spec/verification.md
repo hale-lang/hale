@@ -2147,8 +2147,12 @@ header bits. A stored block checks the complementary length fields after
 alignment. An invalid pair reports `Length`. A compressed block can end
 mid-byte. The unread suffix determines the next header or, after a final
 block, whether more than seven padding bits remain. Only successful
-boundaries permit continuation. Copies use the entire prior output
-history up to distance 32768.
+boundaries permit continuation. Raw DEFLATE copies may reach back
+32768 bytes. The frame reader carries the [RFC 1950 CINFO window](https://www.rfc-editor.org/rfc/rfc1950.html#section-2.2)
+from the validated header through the trailer split. Both expansion
+functions reject copies beyond that distance even if earlier blocks
+supplied enough bytes. An invalid distance reports `Distance` before
+checking for room to emit the next byte. An earlier `Full` still wins.
 
 `boundedFrame` compares bounded expansion and checksum inspection with
 the limited full result for every packed input and every room word.
@@ -2159,8 +2163,8 @@ the checksum. The shared parser is in the extracted execution equations.
 The comparison assumes no well-formed input, but cannot detect errors
 common to both uses of the parser. `transferred` checks the framed writer
 and reader together for arbitrary input octets and output capacity.
-The writer emits one final fixed block of literals. This profile supplies
-no dictionary and does not enforce a smaller advertised history window.
+The writer advertises 32768 bytes and emits one final fixed block of
+literals. This profile supplies no preset dictionary.
 Capacity counts emitted bytes only. Physical buffer and runtime resource
 bounds need separate evidence.
 
