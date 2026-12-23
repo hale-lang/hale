@@ -6,6 +6,7 @@ mod adapter;
 mod call;
 mod direct;
 mod discovery;
+pub(super) use discovery::Discovery;
 pub(super) mod functional;
 use super::replay;
 use hale_model::{
@@ -86,7 +87,7 @@ pub(super) fn emit(
     std::collections::BTreeSet<hale_model::FunctionId>,
 ) {
     let facts = &model.analyses.proof_bodies;
-    let inferred = discovery::Discovery::collect(facts);
+    let inferred = Discovery::collect(facts);
     let methods = facts.methods.iter().chain(&inferred.leaves);
     let any = methods.clone().any(|(_, m)| m.is_ok());
     let empty = facts.methods.is_empty() && inferred.leaves.is_empty();

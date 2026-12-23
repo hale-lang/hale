@@ -13,6 +13,7 @@
 //! is listed as open: nothing is refused on its account.
 use super::*;
 mod wasm;
+use crate::verbs::check::lean::idempotency::Discovery;
 use hale_model::proof::Method;
 use hale_model::FunctionId;
 use hale_types::proof::method::{repeated, Repetition};
@@ -178,12 +179,13 @@ fn leaf(
 /// model composes one for from its callee's.
 fn plan(
     model: &ApplicationModel,
+    inferred: &Discovery,
     id: FunctionId,
     depth: usize,
     width: usize,
 ) -> Result<Plan, &'static str> {
     let facts = &model.analyses.proof_bodies;
-    if let Some(step) = facts.methods.get(&id) {
+    if let Some(step) = facts.methods.get(&id).or_else(|| inferred.leaves.get(&id)) {
         return leaf(
             model,
             id,
@@ -194,13 +196,14 @@ fn plan(
     let a = facts
         .adapters
         .iter()
+        .chain(&inferred.calls)
         .find(|(caller, _)| *caller == id)
         .and_then(|(_, step)| step.as_ref().ok())
         .ok_or("no model step")?;
     if depth > 8 {
         return Err("a chain of callers deeper than is read");
     }
-    let inner = plan(model, a.target, depth + 1, width)?;
+    let inner = plan(model, inferred, a.target, depth + 1, width)?;
     // The model defines a caller's step only where its callee's repeats.
     if inner.law.is_none() {
         return Err("the callee's step has no repetition proof, so the model composes none");
@@ -279,14 +282,24 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
         return vec![];
     }
     let facts = &model.analyses.proof_bodies;
+    // Wasm services can be selected through an invocation without
+    // any repository annotation. Use the model emitter's discovery
+    // for both the roots and the callees of composed steps.
+    let inferred = if target.arch == TargetArch::Wasm32 {
+        Discovery::collect(facts)
+    } else {
+        Discovery::default()
+    };
     let own = facts
         .methods
         .iter()
+        .chain(&inferred.leaves)
         .filter(|(_, step)| step.is_ok())
         .map(|(id, _)| *id);
     let composed = facts
         .adapters
         .iter()
+        .chain(&inferred.calls)
         .filter(|(_, step)| step.is_ok())
         .map(|(id, _)| *id);
     own.chain(composed)
@@ -294,6 +307,7 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
             id: id.index(),
             plan: plan(
                 model,
+                &inferred,
                 id,
                 0,
                 if target.arch == TargetArch::Wasm32 {

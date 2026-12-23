@@ -243,8 +243,20 @@ fn check_step(
     if matches.next().is_some() {
         return Err(format!("ambiguous Wasm method {id}"));
     }
+    let evidence = super::repetition_rows(m)?
+        .into_iter()
+        .find(|r| r["function"] == id);
+    let proved = evidence.is_some_and(|r| r["status"] == "proved");
     let Some(step) = row.filter(|r| r["status"] == "linked") else {
-        if entry.get("method_step").is_some() || entry.get("repetition").is_some() {
+        // A projected method outside the supported ABI has an explicit
+        // open row. A missing row is not an explanation for skipping it.
+        let open = row.is_some_and(|r| {
+            r["status"] == "open" && r["reason"].as_str().is_some_and(|s| !s.is_empty())
+        });
+        if entry.get("method_step").is_some()
+            || entry.get("repetition").is_some()
+            || (proved && !open)
+        {
             return Err(format!("missing checked Wasm method {id}"));
         }
         return Ok(());
@@ -322,9 +334,6 @@ fn check_step(
     // Neither copy of the repetition root can witness its own
     // omission. A linked step owes exactly the law proved for this
     // function in the source inventory, whether explicit or inferred.
-    let proved = super::repetition_rows(m)?
-        .iter()
-        .any(|r| r["function"] == id && r["status"] == "proved");
     if entry.get("repetition").is_some() != proved || step.get("repetition").is_some() != proved {
         return Err(format!("missing or unexpected Wasm method repetition {id}"));
     }
@@ -432,6 +441,7 @@ mod tests {
             .remove("idempotency")
             .unwrap();
         check_step(&inferred, &e, allow).unwrap();
+        let discovered = inferred.clone();
         let mut single = e.clone();
         single.as_object_mut().unwrap().remove("repetition");
         inferred["artifact"]["methods"][0]
@@ -439,6 +449,14 @@ mod tests {
             .unwrap()
             .remove("repetition");
         assert!(check_step(&inferred, &single, allow).is_err());
+        let mut missing = inferred.clone();
+        missing["artifact"]
+            .as_object_mut()
+            .unwrap()
+            .remove("methods");
+        let mut erased = single.clone();
+        erased.as_object_mut().unwrap().remove("method_step");
+        assert!(check_step(&missing, &erased, allow).is_err());
         inferred["inferred_repetition"][0] =
             json!({"function":7,"status":"refuted","theorem":"not_idempotent_7"});
         check_step(&inferred, &single, allow).unwrap();
@@ -478,15 +496,17 @@ mod tests {
             ("repeats_7", "handles_7"),
             ("hrepeat_7", "idempotent_7"),
         ] {
-            assert!(
-                check_step(&m, &e, |src, dst| if (src, dst) == (root, dep) {
-                    Err("missing".into())
-                } else {
-                    Ok(())
-                })
-                .is_err(),
-                "{root} -> {dep}"
-            );
+            for source in [&m, &discovered] {
+                assert!(
+                    check_step(source, &e, |src, dst| if (src, dst) == (root, dep) {
+                        Err("missing".into())
+                    } else {
+                        Ok(())
+                    })
+                    .is_err(),
+                    "{root} -> {dep}"
+                );
+            }
         }
     }
 

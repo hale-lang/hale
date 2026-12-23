@@ -315,23 +315,24 @@ fn dial(tag: &str) -> PathBuf {
     dir
 }
 
+fn audit(dir: &Path, out: &str) -> (i32, String, String) {
+    run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            out,
+        ],
+        dir,
+    )
+}
+
 fn check_receiver_history(dir: &std::path::Path) {
-    let audit = |out| {
-        run(
-            &[
-                "ingest-lean",
-                "--fold-imports",
-                "--package",
-                "pkg",
-                "--artifact",
-                "app.wasm",
-                "-o",
-                out,
-            ],
-            dir,
-        )
-    };
-    let (code, out, err) = audit("receiver-history");
+    let (code, out, err) = audit(dir, "receiver-history");
     assert_eq!(code, 0, "{out} {err}");
     let path = dir.join("pkg/MANIFEST.json");
     let original = fs::read(&path).unwrap();
@@ -353,7 +354,7 @@ fn check_receiver_history(dir: &std::path::Path) {
     entries[record]["storage"] = entries[scalar]["storage"].take();
     entries[scalar]["storage"] = first;
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("swapped-histories");
+    let (code, out, err) = audit(dir, "swapped-histories");
     fs::write(&path, original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("mismatched Wasm receiver"), "{err}");
@@ -504,22 +505,7 @@ fn wasm_service_rejects_changed_key_receipt_and_clamp() {
 // proofs and the artifact digest intact. Compare the inventory with the
 // compiled caller definition before accepting that attribution.
 fn check_caller_layout(dir: &Path) {
-    let audit = |out| {
-        run(
-            &[
-                "ingest-lean",
-                "--fold-imports",
-                "--package",
-                "pkg",
-                "--artifact",
-                "app.wasm",
-                "-o",
-                out,
-            ],
-            dir,
-        )
-    };
-    let (code, out, err) = audit("original-caller");
+    let (code, out, err) = audit(dir, "original-caller");
     assert_eq!(code, 0, "{out} {err}");
     let path = dir.join("pkg/MANIFEST.json");
     let original = fs::read(&path).unwrap();
@@ -537,7 +523,7 @@ fn check_caller_layout(dir: &Path) {
     segment["receiver_offset"] = segment["journal"][1].take();
     segment["journal"][1] = link;
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("swapped-caller");
+    let (code, out, err) = audit(dir, "swapped-caller");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("Wasm method layouts do not match"), "{err}");
@@ -559,7 +545,7 @@ fn check_caller_layout(dir: &Path) {
     assert!(leaf.get("frame_transfer").is_none() && leaf.get("execution").is_none());
     leaf["execution"] = serde_json::json!(session);
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("borrowed-session");
+    let (code, out, err) = audit(dir, "borrowed-session");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(err.contains("missing Wasm frame transfer"), "{err}");
@@ -588,7 +574,7 @@ fn check_caller_layout(dir: &Path) {
         .unwrap();
     step["cells"].as_array_mut().unwrap().swap(1, 2);
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("swapped-receiver");
+    let (code, out, err) = audit(dir, "swapped-receiver");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(
@@ -610,7 +596,7 @@ fn check_caller_layout(dir: &Path) {
         row.as_object_mut().unwrap().remove("repetition");
     }
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("omitted-repetition");
+    let (code, out, err) = audit(dir, "omitted-repetition");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(
@@ -656,7 +642,7 @@ fn check_caller_layout(dir: &Path) {
     assert_eq!(changed, 2);
     edited["lifecycle_pairs"] = sources;
     fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
-    let (code, out, err) = audit("swapped-sites");
+    let (code, out, err) = audit(dir, "swapped-sites");
     fs::write(&path, &original).unwrap();
     assert_ne!(code, 0, "{out} {err}");
     assert!(
@@ -808,6 +794,47 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     reject(&dir);
 }
 
+// Both the direct method and the adapter have a source step here,
+// even though neither is marked. The independent service history
+// cannot stand in for the shared method and repetition theorems.
+fn check_inferred_steps(dir: &Path) {
+    let mut package = manifest(dir);
+    let laws = package["inferred_repetition"].as_array().unwrap();
+    assert_eq!(laws.len(), 2);
+    let (code, out, err) = audit(dir, "inferred");
+    assert_eq!(code, 0, "{out} {err}");
+    let roots = fs::read_to_string(dir.join("inferred/roots.txt")).unwrap();
+    let entries = package["artifact"]["entries"].as_array().unwrap();
+    for law in laws {
+        let id = law["function"].as_u64().unwrap();
+        let entry = entries.iter().find(|e| e["function"] == id).unwrap();
+        assert_eq!(law["status"], "proved");
+        for (key, name) in [("method_step", "handles"), ("repetition", "repeats")] {
+            let root = format!("{name}_{id}");
+            assert_eq!(entry[key], root);
+            assert!(roots.lines().any(|r| r == root), "{root}");
+        }
+    }
+
+    // Recreate the old omission. All service_F_retry roots and both
+    // source laws are still present, but neither shared step is.
+    let artifact = &mut package["artifact"];
+    artifact.as_object_mut().unwrap().remove("methods");
+    for entry in artifact["entries"].as_array_mut().unwrap() {
+        let row = entry.as_object_mut().unwrap();
+        row.remove("method_step");
+        row.remove("repetition");
+    }
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, serde_json::to_vec(&package).unwrap()).unwrap();
+    let (code, out, err) = audit(dir, "omitted-steps");
+    fs::write(path, original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("missing checked Wasm method"), "{err}");
+    assert!(!dir.join("omitted-steps/coverage.json").exists());
+}
+
 #[test]
 fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     if !available() {
@@ -815,6 +842,7 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     }
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
+    check_inferred_steps(&dir);
     let [sites, _, _] = dispatches(&dir, &[true], Some(4));
     check_interval_lean(
         &dir,
@@ -875,6 +903,17 @@ fn wasm_service_retains_single_call_proofs_without_repetition() {
     fs::write(path, src).unwrap();
     check(&dir, "Relay.rotate", &[8], 2, false);
     let package = manifest(&dir);
+    let service = &package["artifact"];
+    let leaf = service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["profile"] == "wasm-direct")
+        .unwrap();
+    assert_eq!(leaf["method_step"], format!("handles_{}", leaf["function"]));
+    assert!(leaf.get("repetition").is_none());
+    let (code, out, err) = audit(&dir, "single-invocation");
+    assert_eq!(code, 0, "{out} {err}");
     assert!(package["inferred_repetition"]
         .as_array()
         .unwrap()
@@ -967,19 +1006,7 @@ fn imported_scalar_receiver_uses_the_canonical_method_with_its_own_history() {
     assert_ne!(canonical, leaf["method"].as_str().unwrap());
     let (owner, method) = canonical.rsplit_once("::").unwrap();
     assert_eq!(entry["symbol"], format!("{owner}.{method}"));
-    let (code, out, err) = run(
-        &[
-            "ingest-lean",
-            "--fold-imports",
-            "--package",
-            "pkg",
-            "--artifact",
-            "app.wasm",
-            "-o",
-            "imported-knob",
-        ],
-        &dir,
-    );
+    let (code, out, err) = audit(&dir, "imported-knob");
     assert_eq!(code, 0, "{out} {err}");
     assert!(dir.join("imported-knob/coverage.json").exists());
 }

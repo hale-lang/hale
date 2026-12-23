@@ -5402,8 +5402,9 @@ The proof compares the state in source field order and the actual reply
 to the two projections of one `method_F` application. It requires
 separate receiver cells (`Sep`), disjoint request memory (`Apart`)
 and runtime effects and fresh allocations satisfying `Lives`.
-Where the model proves idempotence, `repeats_F` uses that law for
-successive executions with the same receiver and input. It proves
+The reader follows the same annotated and inferred call chains as the
+source proof. Where the model proves idempotence, `repeats_F` uses
+that law for successive executions with the same receiver and input. It proves
 equality of final state words. The replies can differ.
 
 Package replay selects these roots through `method_step` and
