@@ -2081,6 +2081,24 @@ every finite interleaving of keys. A step on any other identity leaves
 the selected observation unchanged. The unqualified law still has a
 typed restart counterexample for every key.
 
+For every accepted per-key handler the compiler emits
+`record_handler_N` and proves `records_N` from the individual guard,
+published fields and inserted index. `HaleHistory.Keyed.Records.Projects`
+quantifies over arbitrary request fields, including fields with the
+same type as the key. Observing the full-reply store at its keys agrees
+with the existing key transition after each invocation and over every
+finite history. Filtering the replies by any key gives either no reply
+or the complete projected reply computed on the **first** delivered
+request for that key. A retry can change other request fields but
+cannot replace that reply. For example, switching lanes from 2 to 9
+on a repeated order leaves the destination at 2.
+
+The claim theorem depends on this projection and retains the existing
+`Checked` or `Identified` type. A program which computes a different
+destination may still meet exactly-once correlation. Its full reply
+projection changes. The proof observes fields by name, independently
+of record storage order. It observes the stored row only at its index.
+
 The source boundary includes resolved type declarations, publication
 domains, field reads, call targets and the private ledger projection.
 The theorem begins at request delivery. Parsing, host inputs, runtime
