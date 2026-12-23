@@ -168,3 +168,51 @@ fn checked_integer_failure_keeps_the_actual_operand_and_pass_count() {
     fs::write(&path, failed.replace("answer, 18", "answer, 17")).unwrap();
     checked_outcome(&dir, 2);
 }
+
+#[test]
+fn final_signed_argument_cannot_read_a_runtime_counter_as_zero() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("expression.hl", "wasm-pass-counter");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    let zero = source
+        .replace("Num(9)", "Num(5)")
+        .replace("Num(3)", "Num(2)");
+    fs::write(&path, zero).unwrap();
+    accepts(&dir, false);
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+
+    // Find the pass counter increment followed by its getter. Both
+    // access the same aligned runtime slot via a relocated offset.
+    let counter = bytes
+        .windows(34)
+        .find(|w| {
+            w[..6] == [65, 0, 65, 0, 41, 3]
+                && w[11..16] == [66, 1, 124, 55, 3]
+                && w[6..11] == w[16..21]
+                && w[21..28] == [11, 11, 0, 65, 0, 41, 3]
+                && w[28..33] == w[6..11]
+                && w[33] == 11
+        })
+        .unwrap()[6..11]
+        .to_vec();
+    // Preserve the format address (memory base zero) and replace
+    // local.get of the argument pointer with i32.const of the counter.
+    // A fresh module now prints the one passed assertion instead of 0.
+    let i = bytes
+        .windows(17)
+        .position(|w| {
+            w[0] == 32
+                && w[2] == 65
+                && w[6..10] == [128, 0, 106, 32]
+                && w[11..] == [16, 128, 128, 128, 128, 0]
+        })
+        .unwrap();
+    let fmt = bytes[i + 3..i + 6].to_vec();
+    bytes[i..i + 11].copy_from_slice(&[&[65][..], &fmt, &[0, 65], &counter].concat());
+    fs::write(path, bytes).unwrap();
+    rejects(&dir);
+}

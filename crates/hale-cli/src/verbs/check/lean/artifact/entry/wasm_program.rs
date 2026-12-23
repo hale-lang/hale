@@ -250,7 +250,7 @@ theorem command_checked :
                 "assertions":source.equalities.len(),"dependencies":source.order,
                 "observation":"closed execution through first failed equality with diagnostic arguments and export status one, or signed print and export status zero",
                 "requires":"validated Wasm32, fresh test counters, separated stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots and test runtime, no extra effects",
-                "host":"printf renders the checked formats and arguments in order. Diagnostic labels come from linked data. JavaScript process exit is outside the claim"}),
+                "host":"printf renders the checked formats and arguments in order. Diagnostic format and label come from linked data. The source model omits both. JavaScript process exit is outside the claim"}),
             );
         }
         let Value::Apply(printed, _) = &source.printed else {

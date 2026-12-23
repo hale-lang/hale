@@ -134,6 +134,12 @@ private def testStep (d : Driver) (rt : List (Int × Role)) (test : TestCalls)
       let value::rest := s.stack | none
       guard (value == innerTestArena)
       return ({s with stack := rest},heap,{t with nested := false})
+    -- Once reporting starts the assertion stays active until the
+    -- failure notice. No application call can split the diagnostics.
+    if role == .destroy then guard (t.log.isEmpty || t.failed)
+    if role == .print && !s.world.active then
+      let p::_ := s.stack | none
+      guard (s.sp ≤ p && p+8 ≤ d.top)
     if role == .print && s.world.active then
       guard (!t.failed && s.world.phase == .ready)
       let p::fmt::rest := s.stack | none

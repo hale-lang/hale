@@ -2350,18 +2350,22 @@ each constructor argument in that call's pre-state. It checks the
 target, value and order of calls in the executed prefix, including
 the pass notices. It interprets wrapping addition and subtraction in
 the entry, conditional block exits, diagnostic calls, scratch region
-cleanup and the module return. An immutable local may supply the last
-checked application again at the printer. The stronger direct
-member-to-reference observation requires the final call separately.
+cleanup and the module return. The model substitutes immutable
+locals, so a final checked call with the same target, decoded argument
+and result may supply the printer again. This equivalence does not
+establish source binding identity. The stronger direct member-to-reference
+observation requires the final call separately. Diagnostic arguments and
+the final printed word must be read from the active stack frame.
 
 A successful check sequence must reach a signed print of the projected
 word and return zero. For the assertion profile, a first unequal pair
 must stop with an actual failed report and return one. The report
 includes the diagnostic label bytes from static memory and the number
-of earlier passes. Integer comparison diagnostics must also report the
-expected and actual values in that order. The model omits the label,
-so the theorem records its linked value without equating it to source
-text. A decoder failure supplies no execution. These results assume
+of earlier passes. When the linked diagnostic includes operands, it
+must report both expected and actual values in that order. The shared
+projection omits the assertion kind and the message. The theorem records
+the linked diagnostics without asserting source equality of the format
+or message. A decoder failure supplies no execution. These results assume
 fresh clear test counters, faithful test and output services, successful
 arena operations, sufficient memory, defined accesses and separation
 of the stack, static data and monotone allocation area. The status
