@@ -18,17 +18,27 @@ pub(super) fn dependencies(
             Err(format!("missing Wasm proof dependency {root} -> {name}"))
         }
     };
-    let session = if let Some(frame) = entry.get("frame_transfer") {
-        let id = entry["function"].as_u64().ok_or("missing Wasm method")?;
-        let retry = m["saturation"]["states"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    // A removed root will also disappear from the folded cone. Read
+    // obligations from the matching source transfer before inspecting
+    // proof edges, including when the manifest omits the whole frame.
+    let method = matches!(
+        entry["profile"].as_str(),
+        Some("wasm-service" | "wasm-scalar" | "wasm-direct")
+    );
+    let transfer = || {
+        let id = entry["function"].as_u64()?;
+        m["saturation"]["states"]
+            .as_array()?
+            .iter()
             .filter_map(|s| s["induction"]["transfers"].as_array())
             .flatten()
             .filter(|t| t["function"] == id)
             .find_map(|t| t.get("retry"))
-            .ok_or_else(|| format!("missing source retry for Wasm method {id}"))?;
+    };
+    let session = if let Some(frame) = entry.get("frame_transfer") {
+        let id = entry["function"].as_u64().ok_or("missing Wasm method")?;
+        let retry =
+            transfer().ok_or_else(|| format!("missing source retry for Wasm method {id}"))?;
         let root = theorem(entry, "execution")?;
         let source = theorem(retry, "theorem")?;
         if root != format!("service_{id}_session")
@@ -41,7 +51,10 @@ pub(super) fn dependencies(
         require(root, source)?;
         require(root, &format!("WasmService{id}.answered"))?;
         let commit = format!("service_{id}_commit");
-        if entry.get("commit").is_some() || declarations.contains_key(&commit) {
+        if retry["session"].is_object()
+            || entry.get("commit").is_some()
+            || declarations.contains_key(&commit)
+        {
             if theorem(entry, "commit")? != commit
                 || !retry["session"].is_object()
                 || entry["invocation"] != format!("service_{id}_invoke")
@@ -52,7 +65,10 @@ pub(super) fn dependencies(
             require(&commit, &format!("functional_retry_{id}"))?;
         }
         let routed = format!("service_{id}_routed");
-        if entry.get("routed").is_some() || declarations.contains_key(&routed) {
+        if retry["session"].is_object()
+            || entry.get("routed").is_some()
+            || declarations.contains_key(&routed)
+        {
             if theorem(entry, "routed")? != routed || theorem(entry, "commit")? != commit {
                 return Err(format!("mismatched Wasm provider for method {id}"));
             }
@@ -61,6 +77,11 @@ pub(super) fn dependencies(
             require(&routed, "HaleWasm.Trace.routedAnswer")?;
         }
         retry.get("session")
+    } else if entry.get("routed").is_some()
+        || entry.get("commit").is_some()
+        || (method && transfer().is_some())
+    {
+        return Err("missing Wasm frame transfer".to_owned());
     } else {
         None
     };
@@ -68,7 +89,10 @@ pub(super) fn dependencies(
         let root = theorem(pair, "theorem")?;
         let store = &pair["store"];
         let checked = format!("{root}_verified");
-        if pair.get("verified").is_some() || declarations.contains_key(&checked) {
+        if pair.get("outcome").is_some()
+            || pair.get("verified").is_some()
+            || declarations.contains_key(&checked)
+        {
             if theorem(pair, "verified")? != checked || pair.get("outcome").is_none() {
                 return Err(format!("mismatched Wasm execution witness for {root}"));
             }
@@ -115,7 +139,7 @@ mod tests {
                 "session":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
                     "theorem":"frame_session_4"}}}
         ]}}]}});
-        let entry = json!({"function":4,"execution":"service_4_session",
+        let entry = json!({"function":4,"profile":"wasm-service","execution":"service_4_session",
             "routed":"service_4_routed","commit":"service_4_commit","invocation":"service_4_invoke",
             "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
             "caller_segments":[{"theorem":"pair","outcome":"pair_outcome","verified":"pair_verified",
@@ -183,12 +207,30 @@ mod tests {
             *bad.pointer_mut(path).unwrap() = other;
             assert!(dependencies(&m, &bad, &proofs).is_err(), "{path}");
         }
+        // Reproduce a real folded import: the removed declarations
+        // are absent from both the manifest and the exported closure.
+        for field in ["commit", "routed", "frame_transfer"] {
+            let mut bad = entry.clone();
+            bad.as_object_mut().unwrap().remove(field);
+            let dropped = proofs.remove("service_4_routed").unwrap();
+            let linked = proofs.remove("service_4_commit").unwrap();
+            if field == "frame_transfer" {
+                for key in ["routed", "commit", "execution", "caller_segments"] {
+                    bad.as_object_mut().unwrap().remove(key);
+                }
+            }
+            assert!(dependencies(&m, &bad, &proofs).is_err(), "{field}");
+            proofs.insert("service_4_commit".to_owned(), linked);
+            proofs.insert("service_4_routed".to_owned(), dropped);
+        }
         let mut missing = entry.clone();
         missing["caller_segments"][0]
             .as_object_mut()
             .unwrap()
             .remove("verified");
+        let witness = proofs.remove("pair_verified").unwrap();
         assert!(dependencies(&m, &missing, &proofs).is_err());
+        proofs.insert("pair_verified".to_owned(), witness);
         for (root, dep) in [
             ("pair_verified", "pair"),
             ("pair_verified", "pair_available"),
