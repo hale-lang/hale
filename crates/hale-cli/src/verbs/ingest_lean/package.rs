@@ -729,6 +729,31 @@ mod tests {
     }
 
     #[test]
+    fn signed_command_observation_is_an_independent_root() {
+        let mut manifest = json!({
+            "files": {"Artifact.lean": "digest"},
+            "theorems": [{"ordinal": 1, "theorem": "c_1"}],
+            "not_emitted": [],
+            "artifact": {
+                "bindings": [], "entries": [],
+                "command": {"theorem": "command_checked"},
+                "coverage": {"call_sites": []}
+            }
+        });
+        let (base, _) = inventory(&manifest).unwrap();
+        assert!(base.contains("command_checked"));
+        assert!(!base.contains("command_prints"));
+        let old_count = base.len();
+        manifest["artifact"]["command"]["prints"] = json!("command_prints");
+        let (roots, summary) = inventory(&manifest).unwrap();
+        assert!(roots.contains("command_prints"));
+        assert_eq!(roots.len(), old_count + 1);
+        assert_eq!(summary["linked_claims"], 0);
+        manifest["artifact"]["command"]["prints"] = Value::Null;
+        assert!(inventory(&manifest).unwrap_err().contains("invalid prints"));
+    }
+
+    #[test]
     fn bindings_count_once_and_only_explicit_evidence_is_interpreted() {
         let mut manifest = json!({
             "files": {"Artifact.lean": "digest"},
