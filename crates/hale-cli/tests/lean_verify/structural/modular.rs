@@ -32,7 +32,20 @@ fn signed_remainders_agree_with_independent_suffix_weights() {
     for name in ["compress", "wrap", "encode", "adler", "weightedTrailer"] {
         assert!(written.iter().any(|f| f["name"] == name), "{name}");
     }
-    assert_eq!(proof.matches("private theorem invariantOn").count(), 2);
+    let reader = &inventory["structural_projections"][4];
+    assert_eq!(reader["theorem"], "c_5_projection");
+    let selected = reader["functions"].as_array().unwrap();
+    for name in [
+        "readMessage",
+        "inspect",
+        "normalized",
+        "emitStatus",
+        "weightedTrailer",
+        "weightedSum",
+    ] {
+        assert!(selected.iter().any(|f| f["name"] == name), "{name}");
+    }
+    assert_eq!(proof.matches("private theorem invariantOn").count(), 3);
     assert!(proof.contains("(congrArg (fun x1 : BitVec 64 => (D"));
     if let Some(lake) = lake() {
         // The proof must independently reject a stale dependency, even
@@ -53,16 +66,18 @@ fn signed_remainders_agree_with_independent_suffix_weights() {
     // They still agree. Only the independent reference can detect it.
     let shared = source.replacen("% 65521;", "% 65519;", 2);
     assert_eq!(shared.matches("% 65519;").count(), 2);
-    refuse(&dir, &shared, "uncertified", &[1, 2]);
+    refuse(&dir, &shared, "uncertified", &[1, 2, 4]);
     let changed: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
     assert_eq!(changed["not_emitted"][1]["ordinal"], 3);
     assert_eq!(changed["not_emitted"][1]["verdict"], "uncertified");
+    assert_eq!(changed["not_emitted"][2]["ordinal"], 5);
+    assert_eq!(changed["not_emitted"][2]["verdict"], "uncertified");
     for (from, to) in [
         ("1 + lengthResidue(t)) *", "2 + lengthResidue(t)) *"),
         ("return adler(xs, 1, 0);", "return adler(xs, 7, 0);"),
     ] {
-        refuse(&dir, &source.replacen(from, to, 1), "violated", &[1, 2]);
+        refuse(&dir, &source.replacen(from, to, 1), "violated", &[1, 2, 4]);
     }
     // The modular law must be applied at the writer's actual seed.
     refuse(
@@ -73,15 +88,50 @@ fn signed_remainders_agree_with_independent_suffix_weights() {
             1,
         ),
         "violated",
-        &[0, 1, 2],
+        &[0, 1, 2, 4, 5],
     );
     // Packing is checked independently of the two residues.
     refuse(
         &dir,
         &source.replacen("b << 16", "b << 15", 1),
         "violated",
-        &[0, 2, 3],
+        &[0, 2, 3, 4, 5],
     );
+    // A different seed in readMessage breaks just the specialized read.
+    refuse(
+        &dir,
+        &source.replacen(
+            "checkedMessage(xs, w, 1, 0)",
+            "checkedMessage(xs, w, 0, 0)",
+            1,
+        ),
+        "violated",
+        &[0, 1, 2, 3, 4],
+    );
+    // Inverting the condition also rejects good checksums.
+    refuse(
+        &dir,
+        &source.replacen("if digest(a, b) == w", "if digest(a, b) != w", 1),
+        "violated",
+        &[0, 1, 3],
+    );
+    // A reader accepting every trailer or reporting an unrelated error
+    // still accepts its own output. The arbitrary-trailer laws catch it.
+    for (from, to) in [
+        ("if digest(a, b) == w", "if digest(a, b) == digest(a, b)"),
+        (
+            "else { Output { node: ResultCode::Checksum } }",
+            "else { Output { node: ResultCode::Short } }",
+        ),
+        ("emitStatus(t, sum, w)", "emitStatus(t, sum, sum)"),
+    ] {
+        refuse(
+            &dir,
+            &source.replacen(from, to, 1),
+            "violated",
+            &[0, 1, 2, 3],
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

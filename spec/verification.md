@@ -2227,8 +2227,13 @@ again inside the constructor fields of the actual frame. Congruence
 substitutes every occurrence of the identical call while preserving
 the other fields. The proof still depends on the shared encoding
 and framing functions for the rest of the message.
-Changing the shared step divisor can
-preserve agreement while losing the independent checksum guarantee.
+For an arbitrary supplied trailer the inspection law preserves every
+normalized byte and emits exactly one terminal. That terminal is
+`End` on equality with the computed word and `Checksum` on mismatch.
+The specialized readback then substitutes the weighted result at seeds
+1 and 0. This law concerns the checksum check after successful
+decompression. Changing the shared step divisor can preserve reader
+and writer agreement while losing both independent comparisons.
 `points_ledger.hl` uses the same induction with one accumulator,
 several constructor shapes, products and modulus 97.
 

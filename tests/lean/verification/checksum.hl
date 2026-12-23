@@ -1,4 +1,7 @@
-import "./deflate" as wire { Octets, Item, put, digest, adler, stamped, original, compress, wrap, encode };
+import "./deflate" as wire {
+    Octets, Item, put, digest, adler, stamped, original, compress, wrap, encode,
+    Output, ResultCode, normalized, inspect, status, totalBytes
+};
 
 // This is the seeded call in compress. The checks on readback use the
 // same two update helpers. Their agreement alone cannot fix the modulus.
@@ -34,6 +37,30 @@ fn halves(a: Int, b: Int) -> Int { return (a & 65535) | ((b & 65535) << 16); }
 
 fn expectedFrame(xs: Octets) -> Octets { return wrap(encode(xs), weightedTrailer(xs)); }
 
+// Classify an arbitrary supplied trailer independently of inspection.
+// The checksum is compared once at the end of the emitted octets.
+fn emitStatus(xs: Octets, sum: Int, w: Int) -> Output {
+    return match xs.node {
+        Item::End -> if sum == w { Output { node: ResultCode::End } }
+            else { Output { node: ResultCode::Checksum } },
+        Item::More(x, t) -> Output { node: ResultCode::Byte(x & 255, emitStatus(t, sum, w)) },
+    };
+}
+fn checkedMessage(xs: Octets, w: Int, a: Int, b: Int) -> Output {
+    return inspect(normalized(xs), w, a, b);
+}
+fn reported(xs: Octets, w: Int, a: Int, b: Int) -> Output {
+    return emitStatus(xs, adler(xs, a, b), w);
+}
+fn readMessage(xs: Octets, w: Int) -> Output {
+    return checkedMessage(xs, w, 1, 0);
+}
+fn messageSpec(xs: Octets, w: Int) -> Output {
+    return emitStatus(xs, weightedTrailer(xs), w);
+}
+
+group inspections = { checkedMessage };
+group messages = { readMessage };
 group frames = { compress };
 group checksums = { trailerValue };
 group layouts = { digest };
@@ -43,6 +70,8 @@ claims {
     packing: require refines(all layouts, halves);
     agreement: require refines(all readbacks, original);
     written: require refines(all frames, expectedFrame);
+    outcome: require refines(all inspections, reported);
+    readback: require refines(all messages, messageSpec);
 }
 
 fn main() {
@@ -51,4 +80,13 @@ fn main() {
     std::test::assert(trailerValue(end) == 1, "empty");
     std::test::assert(trailerValue(data) == 50462978, "three octets");
     std::test::assert(weightedTrailer(data) == trailerValue(data), "weighted sum");
+    std::test::assert(status(readMessage(end, 1)) == 0, "empty ok");
+    std::test::assert(status(readMessage(end, 0)) == 6, "empty checksum");
+    let one = put(255, end);
+    std::test::assert(status(readMessage(one, 16777472)) == 0, "one ok");
+    std::test::assert(status(readMessage(one, 16777473)) == 6, "one checksum");
+    std::test::assert(status(readMessage(data, 50462978)) == 0, "many ok");
+    let bad = readMessage(data, 50462977);
+    std::test::assert(status(bad) == 6, "many checksum");
+    std::test::assert(totalBytes(bad) == 257, "prefix on failure");
 }
