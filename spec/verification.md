@@ -5664,6 +5664,22 @@ The driver supplies examples. No proof depends on their values or order.
   An absent operand has its own observation. Each key has exactly one
   publication if delivered and none otherwise.
 
+For a distinct request ID, the checked source rule carries the
+identity of the topic fields and collection index. The publisher's
+single parameter must have that same declared type. `c_N_identity`
+uses the source rule's `Identity` domain on histories and replies,
+and relates the actual ordered key operands to the underlying words.
+The host still supplies the typed input and the initial queue state.
+See `tests/lean/verification/identity_wasm.hl`. Its two imported
+32-bit pieces per ID and the host's choice of values remain outside
+the sender proof.
+
+A missing or differently typed publisher leaves the session claim
+at the model. A checked worker can still supply `c_N_runs` and
+`c_N_receives`. The latter starts with a delivered message and
+relates the worker's actual calls to a single delivery and its reply
+operands, without establishing where that message came from.
+
 The host supplies a validated module with defined accesses, a
 disjoint shadow stack, stable subject data, a nonzero stable queue,
 faithful routing and copying, and a private initially empty set with

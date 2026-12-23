@@ -56,7 +56,21 @@ pub(crate) fn keyed(
     requests: &[&hale_model::Publish],
 ) -> Option<Sender> {
     let [request] = requests else { return None };
+    // The shared session judgment has checked the two topic fields,
+    // their matching subscriptions and the collection index. Check the
+    // caller-facing type before erasing the sender's argument to i64.
     let id = request.function;
+    let types = &model.analyses.proof_bodies.meanings;
+    let signature = types.functions.get(&id)?;
+    let [arg] = signature.params.as_slice() else {
+        return None;
+    };
+    if signature.error.is_some()
+        || signature.result.ty != hale_model::proof::meaning::Meaning::Unit
+        || arg.ty != types.topic_key(input)?.ty
+    {
+        return None;
+    }
     let f = &model.entities.functions[id.index()];
     let topic = &model.entities.topics[input.index()];
     let subject = &model.entities.subjects[topic.subject.index()].pattern;

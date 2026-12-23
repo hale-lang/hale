@@ -319,3 +319,24 @@ theorem histories (source : Checked r) (send : Submits a) (exec : Follows l w)
     cases ev <;> first | rfl | contradiction
 
 end HaleWasm.Trace.Keyed
+namespace HaleWasm.Trace.Keyed
+open HaleHistory.Keyed
+
+/-- Resolved source identity is a parameter of the history. The
+    kernel checks this correspondence against the actual reply words. -/
+theorem identifiedHistory {l : Layout} {a : Sender} {w : Worker} {r : Rule}
+    {owner child queue : HaleTrace.W} {domain : String}
+    (source : Identified domain r) (send : Submits a) (exec : Follows l w)
+    {h : List (Identity domain × HaleHistory.Event)} {t : State}
+    {actual : List (Option HaleTrace.W)}
+    (matched : Matched l a w owner child queue r (forget h) t actual) :
+    t = run r (forget h) ∧ actual = t.replies.map some ∧
+    ∀ k : Identity domain,
+      let atId := t.atKey k.bits
+      let ids := atId.replies.map (Identity.mk (domain := domain))
+      ids = (if HaleHistory.Event.deliver ∈ events k h then [k] else []) ∧
+      (atId.acked = true → ids = [k]) := by
+  obtain ⟨state,pubs,_⟩ := histories source.raw send exec matched
+  exact ⟨state,pubs,by rw [state]; exact source.once h⟩
+
+end HaleWasm.Trace.Keyed

@@ -354,3 +354,43 @@ fn wasm_runtime_keys_interleave_distinct_equal_and_negative_ids() {
         assert_eq!(String::from_utf8(result.stdout).unwrap(), expected);
     }
 }
+
+#[test]
+fn wasm_runtime_keys_require_the_senders_declared_identity() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("identity_wasm.hl", "wasm-nominal-sender");
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["entries"][0]["identity"], "RequestId");
+    assert_eq!(a["entries"][1]["ledger"]["identity"], "RequestId");
+    assert_eq!(a["bindings"][0]["theorem"], "c_2_identity");
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proof.contains("∀ k : Identity \"RequestId\""));
+
+    // Reuse exactly the same bytes. A conversion inside a sender with
+    // an Int parameter does not supply a RequestId at its boundary.
+    let path = dir.join("main.hl");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original
+        .replace("send(id: RequestId)", "send(id: Int)")
+        .replace("Message { id: id }", "Message { id: RequestId(id) }")
+        .replace("send(self.one)", "send(Int(self.one))")
+        .replace("send(self.two)", "send(Int(self.two))");
+    fs::write(path, changed).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 2])
+    );
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(a["entries"][0]["runtime"]["execution"], "c_2_receives");
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(!proof.contains("theorem c_2_identity"));
+}
