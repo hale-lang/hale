@@ -1,0 +1,43 @@
+import "./deflate" as wire {
+    Octets,
+    Plan,
+    Output,
+    bits,
+    storedBlock,
+    put,
+    expected,
+    fused,
+    status,
+    totalBytes
+};
+
+// The caller sets the alignment skip. The length and payload phases
+// use exactly the same entry state as the compressed stream reader.
+fn parseStored(xs: Octets, skip: Int) -> Plan {
+    return storedBlock(bits(xs), skip, 0, 0, 1, 0);
+}
+fn whole(xs: Octets, n: Int, skip: Int) -> Output {
+    return expected(parseStored(xs, skip), n);
+}
+fn clipped(xs: Octets, n: Int, skip: Int) -> Output {
+    return fused(parseStored(xs, skip), n);
+}
+group consumers = { fused };
+claims { expansion: require refines(all consumers, expected); }
+group scanners = { clipped };
+claims { content: require refines(all scanners, whole); }
+
+fn main() {
+    let empty = Octets { };
+    let body = put(257, put(-1, empty));
+    let block = put(2, put(0, put(253, put(255, body))));
+    std::test::assert(totalBytes(clipped(block, 2, 0)) == 256, "masked input");
+    std::test::assert(status(clipped(block, 2, 0)) == 0, "boundary");
+    std::test::assert(status(clipped(block, 1, 0)) == 5, "bounded output");
+    std::test::assert(status(clipped(put(0, block), 2, 8)) == 0, "alignment");
+    let bad = put(2, put(0, put(252, put(255, body))));
+    std::test::assert(status(clipped(bad, 2, 0)) == 9, "invalid complement");
+    let short = put(2, put(0, put(253, put(255, put(300, empty)))));
+    std::test::assert(status(clipped(short, 2, 0)) == 1, "truncated payload");
+    std::test::assert(totalBytes(clipped(short, 2, 0)) == 44, "valid prefix");
+}

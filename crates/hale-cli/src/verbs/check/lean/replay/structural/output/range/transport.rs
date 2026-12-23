@@ -1,7 +1,7 @@
 //! Replay the fixed point as ordinary predicates and implications.
 //! A consumer can assume exactly the fields proved by its callers.
-use super::{bound, comparison, helper, sort, term, Proof, Sort, Value};
-use hale_types::proof::structural::range::{Fact, Transport};
+use super::{bound, comparison, helper, phase, sort, term, Proof, Sort, Value};
+use hale_types::proof::structural::range::{Bound, Fact, Transport};
 use std::fmt::Write;
 
 fn predicate(output: usize, ty: Sort, x: &str) -> String {
@@ -29,12 +29,23 @@ fn assumptions(output: usize, types: &[Sort], inputs: &[usize]) -> (String, Stri
 
 struct Replay<'a> {
     p: &'a Proof<'a>,
+    owner: usize,
     t: &'a Transport,
     output: usize,
     tail: usize,
 }
 
 impl Replay<'_> {
+    fn projected(&self, k: usize, tag: usize, pos: usize) -> String {
+        let index = self.t.fields[&k].range((tag, 0)..(tag, pos)).count();
+        format!("h0{}.1", ".2".repeat(index))
+    }
+    fn bit(&self, arm: Option<(usize, usize)>, slot: usize) -> String {
+        let (k, tag) = arm.expect("bit belongs to a matched input");
+        let n = self.p.program.functions[self.owner].inputs.len();
+        self.projected(k, tag, slot - n)
+    }
+
     fn prove(
         &self,
         arm: Option<(usize, usize)>,
@@ -55,11 +66,26 @@ impl Replay<'_> {
                         "(headExact h0)".into()
                     }
                 } else {
-                    let index = self.t.fields[&k].range((tag, 0)..(tag, *pos)).count();
-                    format!("h0{}.1", ".2".repeat(index))
+                    let field = self.projected(k, tag, *pos);
+                    if self.t.bits.contains(&(k, tag, *pos)) {
+                        format!("(Nat.lt_trans {field} (by decide +kernel : 2 < 256))")
+                    } else {
+                        field
+                    }
                 }
             }
             (Fact::Word(rule), _) => bound(rule, value),
+            (Fact::Bit(rule), _) => match rule {
+                Bound::Literal => "(by decide +kernel)".into(),
+                Bound::MaskLeft => "(Band.maskLeft (by decide +kernel))".into(),
+                Bound::MaskRight => "(Band.maskRight (by decide +kernel))".into(),
+                _ => unreachable!(),
+            },
+            (Fact::Computed(Some(proof)), _) => {
+                phase::prove(self.owner, &self.t.states[&self.owner], proof, value, |j| {
+                    self.bit(arm, j)
+                })
+            }
             (Fact::Constructor(fields), Value::Construct(k, tag, xs)) => {
                 let types = &self.p.program.families[*k].variants[*tag].1;
                 let field = |(i, rule): &(usize, Fact)| sub(rule, &xs[*i], types[*i]);
@@ -94,12 +120,24 @@ impl Replay<'_> {
                     self.prove(arm,b,y,ty,depth+1)
                 )
             }
-            (Fact::Call { child, premises }, Value::Apply(i, args)) => {
+            (
+                Fact::Call {
+                    child,
+                    premises,
+                    entry,
+                },
+                Value::Apply(i, args),
+            ) => {
                 let types = &self.p.program.functions[*i].inputs;
-                let evidence = premises
+                let mut evidence = premises
                     .iter()
                     .map(|(j, f)| sub(f, &args[*j], types[*j]))
                     .collect::<Vec<_>>();
+                if let Some(proof) = entry {
+                    evidence.push(phase::prove(*i, &self.t.states[i], proof, value, |j| {
+                        self.bit(arm, j)
+                    }));
+                }
                 helper(
                     *i,
                     args,
@@ -119,7 +157,6 @@ pub(super) fn emit(
     tail: usize,
 ) -> (String, String) {
     let output = p.capacity.as_ref().unwrap().result;
-    let replay = Replay { p, t, output, tail };
     // The projection orders embedded families before their users.
     for (&k, fields) in &t.fields {
         if k == output {
@@ -137,7 +174,11 @@ pub(super) fn emit(
             }
             out.push_str(" => ");
             for &(_, j) in fields.range((tag, 0)..=(tag, usize::MAX)) {
-                write!(out, "{} ∧ ", predicate(output, types[j], &format!("w{j}"))).unwrap();
+                if t.bits.contains(&(k, tag, j)) {
+                    write!(out, "w{j}.toNat < 2 ∧ ").unwrap();
+                } else {
+                    write!(out, "{} ∧ ", predicate(output, types[j], &format!("w{j}"))).unwrap();
+                }
             }
             out.push_str("True\n");
         }
@@ -145,7 +186,21 @@ pub(super) fn emit(
     for transfer in &t.functions {
         let i = transfer.function;
         let f = &p.program.functions[i];
-        let (premises, names) = assumptions(output, &f.inputs, &transfer.inputs);
+        let replay = Replay {
+            p,
+            t,
+            output,
+            tail,
+            owner: i,
+        };
+        let (mut premises, mut names) = assumptions(output, &f.inputs, &transfer.inputs);
+        if let Some(state) = t.states.get(&i) {
+            premises.push_str(&phase::predicate(out, i, state));
+            names.push_str(" hphase");
+            // Each arithmetic arm checks every reachable counter value.
+            // Limit the extra elaboration work to this induction alone.
+            out.push_str("set_option maxHeartbeats 2000000 in\n");
+        }
         let unfold =
             transfer.inputs.contains(&0) && matches!(f.inputs[0],Sort::Data(k) if k!=output);
         super::induction(

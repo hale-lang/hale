@@ -2455,6 +2455,41 @@ This covers prepared plans through expansion and limiting. Deriving
 the same property for an arbitrary wire parser requires evidence for
 its actual producer equations.
 
+For selected arithmetic payloads, a second analysis discovers an
+inductive table of intervals indexed by a word counter. Common equality
+and disequality tests on ordinary arguments guard the table. Literal
+resets provide row zero. Each continuing edge increments the counter
+or sets the next value directly. A row must establish every possible
+successor or contradict an actual branch guard. At a call from outside
+the recursion the proof must establish a reset or show that the phase
+is inactive. No invariant on internal function parameters is assumed
+at the public boundary.
+
+The compiler checks bounds on the actual 64-bit additions, products
+and subtractions before using mathematical intervals. A failed signed
+less-than test against a nonnegative literal can raise a lower bound on
+the same resolved expression. One-bit fields require an explicit input
+predicate or a producer proof, such as a mask with 1. Generalization
+is over the entire recursive input, including malformed suffixes. The
+analysis attempts up to eight counters and tracks up to eight word
+parameters, 512 relevant call or emission sites and 32 rows per
+function. Each generated arithmetic induction has a local limit of two
+million Lean heartbeats. Unsupported or unbounded arithmetic leaves
+the independent byte adapter and length theorem intact.
+
+For `fixed_block.hl`, the reference parses the actual bit stream.
+In the literal phase the compiler derives prefix intervals of 24 to
+127 at seven bits and 200 to 255 at eight bits. These justify both
+subtractions on the respective literal paths. The resulting
+`c_0_capacity_bytes` covers arbitrary input words and room, including
+invalid and truncated inputs. The independent writer round trip retains
+`c_5_capacity_bytes`. In `stored_ranges.hl`, the same analysis infers
+a payload accumulator between 0 and 127 and weight 128 at the last
+bit. Length validation, skip count, malformed input and terminal
+statuses remain in the ordinary program. These bounds establish the
+byte condition on the projected readers. They do not establish a bound
+for dynamic Huffman literals or correspondence to a linked allocator.
+
 The optional `sequence_bounds[].word_fit` identifies the model theorem
 and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
 The original conditional theorem remains intact. `Ready.write` applies

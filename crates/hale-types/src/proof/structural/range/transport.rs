@@ -1,7 +1,7 @@
 //! Infer what a consumer actually needs from its input families, then
 //! propagate those requirements back through producers and wrappers.
 //! Facts grow monotonically. Only the final stable pass can be replayed.
-use super::{primitive, Bound, Guard, Proof, Proved, Value};
+use super::{phase, primitive, Bound, Guard, Op, Proof, Proved, Value};
 use hale_model::proof::structural::{Equations, Program, Sort};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Transport {
     /// Besides every recursive child, require the indicated fields only.
     pub fields: BTreeMap<usize, BTreeSet<(usize, usize)>>,
+    pub bits: BTreeSet<(usize, usize, usize)>,
+    pub states: BTreeMap<usize, phase::State>,
     pub functions: Vec<Transfer>,
     /// Positions of premises still needed at the public reference.
     pub inputs: Vec<usize>,
@@ -24,11 +26,14 @@ pub struct Transfer {
 #[derive(Debug)]
 pub enum Fact {
     Word(Bound),
+    Bit(Bound),
+    Computed(Option<phase::Evidence>),
     Input(usize),
     Field(usize),
     Constructor(Vec<(usize, Fact)>),
     Either(Box<Fact>, Box<Fact>),
     Call {
+        entry: Option<phase::Evidence>,
         child: Option<usize>,
         premises: Vec<(usize, Fact)>,
     },
@@ -38,6 +43,7 @@ pub enum Fact {
 struct Needs {
     fields: BTreeMap<usize, BTreeSet<(usize, usize)>>,
     functions: BTreeMap<usize, BTreeSet<usize>>,
+    bits: BTreeSet<(usize, usize, usize)>,
     changed: bool,
 }
 
@@ -121,7 +127,25 @@ impl<'a> Search<'a> {
                 Some(Fact::Field(pos))
             }
             _ if sort == Sort::Word => {
-                primitive(v, self.proved, &mut self.scalars, &frame.guards).map(Fact::Word)
+                if let Some(rule) = primitive(v, self.proved, &mut self.scalars, &frame.guards) {
+                    return Some(Fact::Word(rule));
+                }
+                // Arithmetic can use one-bit payloads only if their
+                // producers (or public predicates) establish that width.
+                let tag = frame.tag?;
+                let Sort::Data(k) = f.inputs[0] else {
+                    return None;
+                };
+                for slot in phase::operands(v)?.into_iter().filter(|j| *j >= n) {
+                    if k == self.output {
+                        return None;
+                    }
+                    let pos = slot - n;
+                    self.field(k, tag, pos)?;
+                    self.needs.changed |= self.needs.bits.insert((k, tag, pos));
+                    self.needs.demand(frame.owner, 0);
+                }
+                Some(Fact::Computed(None))
             }
             Value::Construct(family, tag, fields) => {
                 let selected = self
@@ -134,7 +158,22 @@ impl<'a> Search<'a> {
                 let mut proof = vec![];
                 for j in selected {
                     let ty = self.ir.families[*family].variants[*tag].1[j];
-                    proof.push((j, self.fact(frame, &fields[j], ty)?));
+                    let field = &fields[j];
+                    let fact = if self.needs.bits.contains(&(*family, *tag, j)) {
+                        match field {
+                            Value::Lit(0..=1) => Fact::Bit(Bound::Literal),
+                            Value::Binary(Op::BitAnd, _, b) if matches!(**b, Value::Lit(0..=1)) => {
+                                Fact::Bit(Bound::MaskRight)
+                            }
+                            Value::Binary(Op::BitAnd, a, _) if matches!(**a, Value::Lit(0..=1)) => {
+                                Fact::Bit(Bound::MaskLeft)
+                            }
+                            _ => return None,
+                        }
+                    } else {
+                        self.fact(frame, field, ty)?
+                    };
+                    proof.push((j, fact));
                 }
                 Some(Fact::Constructor(proof))
             }
@@ -162,7 +201,11 @@ impl<'a> Search<'a> {
                     let ty = self.ir.functions[*i].inputs[j];
                     premises.push((j, self.fact(frame, &args[j], ty)?));
                 }
-                Some(Fact::Call { child, premises })
+                Some(Fact::Call {
+                    child,
+                    premises,
+                    entry: None,
+                })
             }
             _ => None,
         }
@@ -225,7 +268,10 @@ pub(super) fn discover(p: &Proof<'_>, proved: &Proved) -> Option<(Transport, BTr
         if !search.needs.changed {
             functions.reverse();
             let inputs = search.needs.inputs(spec);
+            let states = phase::settle(p.program, spec, &mut functions)?;
             let evidence = Transport {
+                states,
+                bits: search.needs.bits,
                 fields: search.needs.fields,
                 functions,
                 inputs,

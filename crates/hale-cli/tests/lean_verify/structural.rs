@@ -13,6 +13,8 @@ mod measure;
 mod scalar;
 #[path = "structural/range.rs"]
 mod range;
+#[path = "structural/phase.rs"]
+mod phase;
 #[path = "structural/transport.rs"]
 mod transport;
 #[path = "structural/saturation.rs"]

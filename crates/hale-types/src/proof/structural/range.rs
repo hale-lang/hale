@@ -5,6 +5,7 @@
 use super::{ByteOutput, Compare, Equations, Op, Proof, Sort, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod phase;
 mod transport;
 pub use transport::{Fact, Transfer, Transport};
 

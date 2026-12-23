@@ -887,6 +887,30 @@ sample inside a message, skips the message ID and keeps the terminal
 status intact. A separate header word induces its own visible premise
 on the last claim.
 
+For a parser that builds a literal one bit at a time, inspect the
+generated `region_` declarations in these packages.
+
+```sh
+hale verify tests/lean/verification/fixed_block.hl --lean fixed --lean-derive --check-lean fixed
+hale verify tests/lean/verification/stored_ranges.hl --lean stored --lean-derive --check-lean stored
+hale verify tests/lean/verification/packed_fields.hl --lean packed --lean-derive --check-lean packed
+```
+
+Each row describes the word values allowed at one counter value.
+For the fixed reader, the seven-bit prefix is at least 24. Adding a
+bit therefore gives at least 48, so the first literal subtraction
+cannot underflow. The longer form reaches a prefix between 200 and
+255 before its final bit. In the stored reader, after seven bits the
+accumulator is at most 127 and the next weight is 128. These proofs
+supply `c_0_capacity_bytes` for the fixed reader and
+`c_1_capacity_bytes` for the stored reader, for arbitrary wire inputs.
+
+The compiler must also prove how the parser enters and resets the
+counter and where the one-bit inputs come from. `packed_fields.hl`
+uses different argument and field orders to pack six low bits at a
+time. Changing its initial accumulator to 256 in both implementations
+keeps the comparison valid but leaves the byte guarantee open.
+
 For valid requests, `Written` gives the exact output span, nonwrapping
 address of every slot and byte contents in order. Reading back those
 bytes with the returned count and terminal recovers the complete

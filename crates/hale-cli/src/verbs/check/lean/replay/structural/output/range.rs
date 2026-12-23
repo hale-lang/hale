@@ -106,6 +106,7 @@ fn proof(step: &Step, v: &Value, tail: usize, domain: Domain, depth: usize) -> S
     }
 }
 
+mod phase;
 mod transport;
 
 struct Inputs<'a> {
@@ -191,6 +192,13 @@ fn induction(
 
 pub(super) fn emit(out: &mut String, p: &Proof<'_>, ns: &str, tail: usize, parent: &str) {
     let Some(batch) = &p.bytes else { return };
+    if batch
+        .transport
+        .as_ref()
+        .is_some_and(|t| !t.states.is_empty())
+    {
+        phase::prelude(out);
+    }
     writeln!(out, "namespace {ns}\nopen HaleIR.Structural.Output").unwrap();
     for plan in &batch.summaries {
         let inputs = if matches!(
