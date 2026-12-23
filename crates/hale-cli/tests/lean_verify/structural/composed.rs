@@ -110,6 +110,16 @@ fn nested_proofs_preserve_word_operations_and_the_previous_input() {
     assert!(proof.contains("Eq.symm (Cut_"));
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
+    // With `markings` intact (`first == labels` and `second == labels`), replacing
+    // `rightBill` with `reverse` remains derivable via synthesized congruence lemmas.
+    let derivable = source.replacen(
+        "rightBill: require refines(all others, expected);",
+        "reverse: require refines(all others, left);",
+        1,
+    );
+    let m = verify(&dir, &derivable, true, 0);
+    assert_eq!(m["term_proofs"], json!([0, 1, 2, 3, 4]));
+
     for (from, to, remaining) in [
         (
             "second(xs)), rate & 255",
@@ -122,11 +132,6 @@ fn nested_proofs_preserve_word_operations_and_the_previous_input() {
             json!([3, 4]),
         ),
         (
-            "rightBill: require refines(all others, expected);",
-            "reverse: require refines(all others, left);",
-            json!([2, 4]),
-        ),
-        (
             "mark((x >> 4) & 15, second(t))",
             "mark((x >> 3) & 15, second(t))",
             json!([2]),
@@ -137,5 +142,18 @@ fn nested_proofs_preserve_word_operations_and_the_previous_input() {
         let m = verify(&dir, &bad, true, 1);
         assert_eq!(m["term_proofs"], remaining, "{from}");
     }
+    // Without `second` in `printers`, `pricing` and `reverse` form an ungrounded cycle.
+    let ungrounded_cycle = derivable.replacen(
+        "group printers = { first, second };",
+        "group printers = { first };",
+        1,
+    );
+    let m = verify(&dir, &ungrounded_cycle, true, 1);
+    assert_eq!(m["term_proofs"], json!([2, 4]));
+    assert!(m["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["verdict"] == "uncertified"));
     fs::remove_dir_all(dir).unwrap();
 }
