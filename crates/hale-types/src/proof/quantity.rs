@@ -2,7 +2,7 @@
 //! word obligation. Equal layouts alone never enable substitution.
 use super::{decide, execute::Evaluator, Evidence, Refusal};
 use hale_model::{
-    proof::{meaning::*, Body, Condition, Facts, Formula, Measured, Word},
+    proof::{meaning::*, Body, Condition, Facts, Formula, Measured, MeasuredBody, Word},
     EntityRef, FunctionId,
 };
 use hale_syntax::ast::{BinOp, Expr, FnDecl, Stmt, UnaryOp};
@@ -200,7 +200,38 @@ pub(super) fn project(facts: &mut Facts, evaluator: &mut Evaluator<'_>) {
             continue;
         };
         if let Some(op) = operation(types, id, sig, f, evaluator) {
-            facts.measured.insert(id, op);
+            // Capture dependencies only for successfully admitted bodies.
+            // Neighboring unsupported operations do not contribute premises.
+            let conversions = types.conversions.get(&id).cloned().unwrap_or_default();
+            let expressions: Vec<_> = types
+                .expressions
+                .range((id, 0, 0)..=(id, u32::MAX, u32::MAX))
+                .filter(|(_, ty)| !matches!(ty, Meaning::Unknown))
+                .map(|((_, a, b), ty)| (*a, *b, ty.clone()))
+                .collect();
+            let domains = sig
+                .params
+                .iter()
+                .map(|p| &p.ty)
+                .chain([&sig.result.ty])
+                .chain(conversions.iter().flat_map(|c| [&c.from, &c.to]))
+                .filter_map(|ty| {
+                    let Meaning::Scalar(name) = ty else {
+                        return None;
+                    };
+                    Some((name.clone(), types.scalar(ty)?.clone()))
+                })
+                .collect();
+            facts.measured.insert(
+                id,
+                MeasuredBody {
+                    operation: op,
+                    signature: sig.clone(),
+                    expressions,
+                    conversions,
+                    domains,
+                },
+            );
         }
     }
 }
@@ -243,7 +274,13 @@ pub(super) fn contract<'a>(
         .ok_or_else(|| Missing("missing checked quantity signature".into()))?;
     let domain = quantity(types, &sig.result)
         .ok_or_else(|| Missing("unsupported additive domain".into()))?;
-    let Some(Measured::Additive(term)) = facts.measured.get(&id) else {
+    if !sig.params.iter().map(|p| &p.name).eq(&body.inputs)
+        || sig.params.iter().any(|p| p.ty != sig.result.ty)
+    {
+        return Err(Missing("inconsistent additive parameter domains".into()));
+    }
+    let Some(Measured::Additive(term)) = facts.measured.get(&id).and_then(|m| m.checked(types, id))
+    else {
         return Err(Missing(
             "quantity contract requires an additive body in one denomination".into(),
         ));
@@ -292,7 +329,11 @@ pub(super) fn conversion<'a>(
     };
     let source = quantity(types, input).ok_or_else(unsupported)?;
     let target = quantity(types, &sig.result).ok_or_else(unsupported)?;
-    let Some(Measured::Conversion { site }) = facts.measured.get(&reference) else {
+    let Some(Measured::Conversion { site }) = facts
+        .measured
+        .get(&reference)
+        .and_then(|m| m.checked(types, reference))
+    else {
         return Err(unsupported());
     };
     let (d, policy) = denominator(types, reference, *site).ok_or_else(unsupported)?;
@@ -309,7 +350,9 @@ pub(super) fn conversion<'a>(
                 "reference and implementation have different quantity domains".into(),
             ));
         }
-        let Some(Measured::Conversion { site }) = facts.measured.get(&id) else {
+        let Some(Measured::Conversion { site }) =
+            facts.measured.get(&id).and_then(|m| m.checked(types, id))
+        else {
             return Err(unsupported());
         };
         let (factor, method) = denominator(types, id, *site).ok_or_else(unsupported)?;

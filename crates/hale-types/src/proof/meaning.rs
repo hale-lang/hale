@@ -20,6 +20,62 @@ use hale_syntax::{
 };
 use num_rational::BigRational;
 
+/// Keep the tree from the declaration independent of any later inlining
+/// or arithmetic projection. Equal spans and types do not identify an
+/// operator. A single result has no intervening binders or assignments.
+fn returned(f: &FnDecl, sig: &Signature) -> Option<Returned> {
+    use hale_model::proof::Term;
+    use hale_syntax::ast::{BinOp, Expr, Stmt, UnaryOp};
+    fn term(e: &Expr, sig: &Signature, depth: u8) -> Option<Term> {
+        let d = depth.checked_sub(1)?;
+        let sub = |e| term(e, sig, d).map(Box::new);
+        Some(match e {
+            Expr::Ident(x) => Term::Arg(sig.params.iter().position(|p| p.name == x.name)?),
+            Expr::Literal(hale_syntax::ast::Literal::Int(n), _) => Term::Lit(*n),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } => Term::Neg(sub(operand)?),
+            Expr::Binary {
+                op, left, right, ..
+            } => match op {
+                BinOp::Add => Term::Add(sub(left)?, sub(right)?),
+                BinOp::Sub => Term::Sub(sub(left)?, sub(right)?),
+                BinOp::Mul => Term::Mul(sub(left)?, sub(right)?),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    let expr = match (&f.body.stmts[..], f.body.tail.as_deref()) {
+        ([Stmt::Return(Some(e), _)], None) | ([], Some(e)) => e,
+        _ => return None,
+    };
+    if let Some(value) = term(expr, sig, 128) {
+        return Some(Returned::Expression(value));
+    }
+    let call = match expr {
+        Expr::Or { inner, .. } => &**inner,
+        _ => expr,
+    };
+    let Expr::Call {
+        callee, args, id, ..
+    } = call
+    else {
+        return None;
+    };
+    let input = match (&**callee, &args[..]) {
+        (Expr::Field { receiver, name, .. }, [_]) if name.name == "in" => &**receiver,
+        (Expr::Ident(_) | Expr::Path(_), [value]) => value,
+        _ => return None,
+    };
+    Some(Returned::Cast {
+        site: id.0,
+        input: term(input, sig, 128)?,
+    })
+}
+
 fn rounding(policy: RoundPolicy) -> Rounding {
     match policy {
         RoundPolicy::Floor => Rounding::Floor,
@@ -304,6 +360,7 @@ impl Reader<'_> {
                 .zip(error.as_ref())
                 .map(|(t, e)| self.slot("error", e, t.span())),
         };
+        let result = returned(f, &sig);
         self.out.functions.insert(id, sig);
         let expression = |out: &mut Meanings, start, end, ty: Meaning| {
             out.expressions
@@ -341,6 +398,17 @@ impl Reader<'_> {
                 }
                 self.out.conversions.entry(id).or_default().push(conversion);
             }
+        }
+        if let Some(result) = result {
+            if let Returned::Cast { site, .. } = &result {
+                if !self.out.conversions.get(&id).is_some_and(|rows| {
+                    rows.iter()
+                        .any(|c| c.site == Site::Cast(*site) && c.path.is_empty())
+                }) {
+                    return;
+                }
+            }
+            self.out.returns.insert(id, result);
         }
     }
 }

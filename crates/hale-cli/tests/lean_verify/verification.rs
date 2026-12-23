@@ -8,6 +8,8 @@ mod diagnostics;
 mod commands;
 #[path = "verification/identity_session.rs"]
 mod identity_session;
+#[path = "verification/quantity.rs"]
+mod quantity;
 #[path = "verification/record.rs"]
 mod record;
 #[path = "verification/session.rs"]

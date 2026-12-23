@@ -173,8 +173,18 @@ pub struct Domain<'a> {
     pub scalar: Option<&'a Scalar>,
 }
 
+/// Resolved operator and parameter identities of a single scalar result.
+/// This is syntax over positional inputs. Domain, overflow and conversion
+/// semantics still come from the checked signature and operation sites.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Returned {
+    Expression(super::Term),
+    Cast { site: u32, input: super::Term },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Meanings {
+    pub returns: BTreeMap<FunctionId, Returned>,
     pub functions: BTreeMap<FunctionId, Signature>,
     pub topics: BTreeMap<TopicId, Slot>,
     pub keys: BTreeMap<TopicId, String>,

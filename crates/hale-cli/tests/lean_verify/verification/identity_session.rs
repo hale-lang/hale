@@ -122,7 +122,7 @@ fn unsupported_handlers_keep_independent_laws() {
             "serial: ticket, destination",
             "serial: item.alternate, destination",
         ),
-        ("serial: ticket });", "serial: item.alternate });"),
+        ("serial: ticket }", "serial: item.alternate }"),
     ] {
         check(
             original.replace(from, to),
@@ -158,7 +158,7 @@ fn unsupported_handlers_keep_independent_laws() {
             "serial: ticket, destination",
             "serial: item.lane, destination",
         ),
-        ("serial: ticket });", "serial: item.lane });"),
+        ("serial: ticket }", "serial: item.lane }"),
     ] {
         fs::write(&src, original.replace(from, to)).unwrap();
         let (code, out, err) = run(&["check", "main.hl"], &dir);
