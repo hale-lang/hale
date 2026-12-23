@@ -2506,6 +2506,27 @@ Equality covers the whole returned plan. Both sides use the same
 payload reader. This claim starts at the last field transition and
 does not establish how earlier bits reached the accumulator.
 
+The separate `complete` claim starts at an octet boundary, before any
+length bits have been read. It compares `parseStored(xs, 0)` with a
+reader of two little-endian 16-bit fields. Sequence induction checks
+each earlier end, then four arbitrary words and an arbitrary suffix.
+The reference independently masks every octet. Equality covers
+truncation, complement failure, the empty boundary, and every plan
+produced by the shared payload reader at the decoded length. Alignment
+selection and the correctness of the common payload continuation
+require separate evidence.
+
+The opt-in search reuses the existing prefix limit and separate
+conditional comparisons. It can project sums of low or shifted
+masked inputs scaled by powers of two. It tracks the set of possible
+output bits of each summand, rejects overlap and groups fields by
+input position and displacement. Each candidate sum has at most 512
+expression nodes, with at most eight different projections per
+comparison. Lean replays each multiplication as a machine-word
+shift, proves all partial sums disjoint, and checks all 64 bit
+positions of the grouped expression against the routed sum. Neither
+a truncated example nor a shared implementation supplies a premise.
+
 A signed upper test against a positive literal at most 256 contributes
 a byte proof only with an independent lower bound on the same lookup
 and arguments. For a word, an unsigned value below 2^63 establishes

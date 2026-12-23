@@ -38,8 +38,20 @@ pub struct Guarded {
     pub structure: Comparison,
     /// Word tests discharged by the opt-in offset comparison.
     pub offsets: Vec<Offset>,
-    /// Original terms and the checked equations removing a shared mask.
-    pub unmasked: Option<(Value, Value, Vec<BitLaw>)>,
+    /// Original terms and the checked field or mask projection.
+    pub recovery: Option<Recovery>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Packing {
+    pub sum: Term,
+    pub bits: BitLaw,
+}
+
+#[derive(Debug)]
+pub enum Recovery {
+    Mask(Value, Value, Vec<BitLaw>),
+    Fields(Value, Value, Vec<Packing>),
 }
 
 /// An equation instantiated at a test in the original indicator.
@@ -154,10 +166,13 @@ pub enum Derivation {
 }
 
 impl Derivation {
-    /// Only opt-in direct inductions and their consumers use these rules.
+    /// Only opt-in inductions and their consumers use these rules.
     pub fn uses_offsets(&self) -> bool {
         let uses = |l: &Lemma| l.guarded.iter().any(|g| !g.offsets.is_empty());
         match self {
+            Self::Prefixes(cs) => cs
+                .iter()
+                .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty())),
             Self::Direct(l) => uses(l),
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Rewrite(steps) | Self::Closure { steps, .. } => {
@@ -176,7 +191,7 @@ impl Derivation {
             Self::Measure(m) => !m.laws.is_empty(),
             Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
-            Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
+            Self::Prefixes(cs) => cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty()),
             Self::Staged(p) => p.lemmas.iter().any(uses),
         }
     }
@@ -254,6 +269,7 @@ pub struct Prefix {
     pub fields: Vec<Sort>,
     pub tail: Option<usize>,
     pub laws: Vec<BitLaw>,
+    pub guard: Option<Box<Guarded>>,
 }
 
 /// For h(p(x), y) and k(q(x), y), prove h(z, y) = k(m(z), y)

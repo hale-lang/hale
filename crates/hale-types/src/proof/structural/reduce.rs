@@ -7,6 +7,7 @@ mod balance;
 mod guarded;
 mod masked;
 mod offset;
+mod pack;
 
 type Checked<T> = Result<T, &'static str>;
 

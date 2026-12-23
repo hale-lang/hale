@@ -927,7 +927,22 @@ do not overlap, then checks the complement relation. The claim
 preserves rejection, the exact unread tape after an empty block and
 the payload count for a nonempty block. It assumes the supplied
 31-bit accumulator and reuses the payload reader. Plain verification
-leaves this claim open and keeps the two earlier comparisons.
+leaves both independent length claims open and keeps the two earlier
+comparisons.
+
+The `complete` claim starts earlier, at the first length byte. For
+zero through three available bytes it checks `Short`. For any four
+bytes and tail, Hale proves that the bit-by-bit reader accumulates
+the same fields as the byte reader. Changing the weights of the first
+31 bits can break this proof while preserving the final transition.
+Both claims share the payload reader. Neither checks how the caller
+selects the starting byte boundary.
+
+For a smaller example, run
+`hale verify tests/lean/verification/category_rows.hl --lean rows --lean-derive --check-lean rows`.
+The filter reconstructs a three-bit category with weights 1, 2 and 4.
+Its specification masks the row identifier once and shifts it right.
+The proof preserves every selected identifier in order.
 
 In `tests/lean/verification/ticket_marks.hl` the same reasoning filters
 an arbitrary list of bookings. It checks the even-numbered bits of the

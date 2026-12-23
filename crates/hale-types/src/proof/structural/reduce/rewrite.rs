@@ -148,6 +148,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| attempt(ir, target, spec, order, hints, true))
         .or_else(|| fold::search(ir, target, spec, order, hints))
         .or_else(|| offset::derive(ir, target, spec))
+        .or_else(|| prefix::guarded_cases(ir, target, spec))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -159,6 +160,7 @@ pub(in crate::proof::structural) fn conditional(
 ) -> Option<Derivation> {
     offset::derive(ir, target, spec)
         .or_else(|| fold::search(ir, target, spec, order, hints))
+        .or_else(|| prefix::guarded_cases(ir, target, spec))
 }
 
 fn attempt(

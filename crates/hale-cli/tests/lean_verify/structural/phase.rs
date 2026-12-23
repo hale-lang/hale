@@ -72,6 +72,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     let plain = manifest(&dir);
     assert_eq!(plain["term_proofs"], serde_json::json!([0, 1]));
     assert_eq!(plain["not_emitted"][0]["ordinal"], 2);
+    assert_eq!(plain["not_emitted"][1]["ordinal"], 3);
     let proof = check(&dir, &source);
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
@@ -79,6 +80,9 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     assert!(proof.contains("HaleIR.Structural.Certified.complement "));
     assert!(proof.contains("HaleIR.Structural.Certified.join "));
     assert!(proof.contains("theorem c_2_projection"));
+    assert!(proof.contains("theorem c_3_projection"));
+    assert!(proof.contains("theorem packed_guarded_prefix_"));
+    assert_eq!(proof.matches("theorem prefix_").count(), 5);
     assert!(m["sequence_bounds"][0].get("word_fit").is_none());
     assert_eq!(
         m["sequence_bounds"][1]["word_fit"]["theorem"],
@@ -93,6 +97,12 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
         ("x << 15) != 65535", "x << 14) != 65535"),
         ("p >> 16) + (x << 15)", "p >> 15) + (x << 15)"),
         ("x << 15) != 65535", "x << 15) != 65534"),
+    ] {
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::missing_comparisons(&dir, &altered, &[2, 3], &[0, 1]);
+    }
+    for (old, new) in [
         ("field >> 16) & 65535", "field >> 16) & 32767"),
         ("(field & 65535)) } };", "(field & 32767)) } };"),
         (
@@ -102,7 +112,25 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[2], &[0, 1]);
+        super::missing_comparisons(&dir, &altered, &[2], &[0, 1, 3]);
+    }
+    // Changes before the last bit cannot be caught by the final
+    // transition alone. The complete aligned reader sees those too.
+    for (old, new) in [
+        ("w * 2, 0) }", "w * 3, 0) }"),
+        ("separate(rest, a, b, c, d)", "separate(rest, a, b, d, c)"),
+        (
+            "Action::Boundary(bits(xs))",
+            "Action::Boundary(bits(put(0, xs)))",
+        ),
+        (
+            "Action::Short },\n        Item::More(d, rest)",
+            "Action::Length },\n        Item::More(d, rest)",
+        ),
+    ] {
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::missing_comparisons(&dir, &altered, &[3], &[0, 1, 2]);
     }
     for (old, new) in [
         ("if n < 7 { storedBlock", "if n < 8 { storedBlock"),
@@ -195,6 +223,42 @@ fn sparse_gate_preserves_the_identity_of_both_inputs() {
         let changed = source.replacen(a, b, 1);
         assert_ne!(changed, source);
         super::loses_comparison(&dir, &changed, &[]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scaled_fields_require_disjoint_masks_and_exact_operands() {
+    let dir = scratch("scaled-rows");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/category_rows.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem packed_guarded_"));
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if let Some(lake) = lake() {
+        let changed = proof.replacen("sum (scale 1 (low ", "sum (scale 2 (low ", 1);
+        assert_ne!(changed, proof);
+        fs::write(dir.join("Collision.lean"), changed).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../Collision.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success() && log.contains("decide"), "{log}");
+    }
+    for (old, new) in [
+        ("* 2", "* 3"),
+        ("* 4", "* 2"),
+        ("id >> 5", "category >> 5"),
+        ("id >> 4", "id >> 3"),
+        ("id & 56", "id & 48"),
+        ("Row::Next(id, filtered", "Row::Next(id + 1, filtered"),
+    ] {
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::loses_comparison(&dir, &altered, &[]);
     }
     fs::remove_dir_all(dir).unwrap();
 }

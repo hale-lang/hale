@@ -3,8 +3,55 @@
 //! excluded by a kernel proof about its actual guard.
 use super::{literal, modular, sort, term};
 use hale_model::proof::Term;
-use hale_types::proof::structural::{Comparison, Guarded, WordFact};
+use hale_types::proof::structural::{Comparison, Guarded, Packing, Recovery, WordFact};
 use std::fmt::Write;
+
+fn packed(v: &Term) -> String {
+    use super::super::render_expr;
+    match v {
+        Term::Add(x, y) => format!("(sum {} {} (by decide))", packed(x), packed(y)),
+        Term::Mul(x, k) => {
+            let Term::Lit(k) = **k else { unreachable!() };
+            format!("(scale {} {})", k.trailing_zeros(), packed(x))
+        }
+        Term::BitAnd(x, y) => format!(
+            "(low {} {})",
+            render_expr(x, None, literal),
+            render_expr(y, None, literal)
+        ),
+        _ => unreachable!("checked field sum"),
+    }
+}
+
+fn field_rules(out: &mut String, name: &str, steps: &[Packing]) -> Vec<(usize, String)> {
+    let mut rules = Vec::new();
+    for (i, p) in steps.iter().enumerate() {
+        let rule = format!("packed_{name}_{i}");
+        let args = (0..p.bits.inputs)
+            .map(|j| format!("x{j}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lhs = super::super::render_expr(&p.sum, None, literal);
+        let rhs = super::super::render_expr(&p.bits.right, None, literal);
+        let proof = packed(&p.sum);
+        super::route_rules(
+            out,
+            &rule,
+            std::slice::from_ref(&p.bits),
+            "first | exact result | simpa [HaleIR.eval] using result",
+        );
+        writeln!(
+            out,
+            "open HaleIR.Structural.Packed in
+theorem {rule} ({args} : BitVec 64) : {lhs} = {rhs} := by
+  have h := value {proof}
+  exact h.trans (route_{rule}_0 {args})"
+        )
+        .unwrap();
+        rules.push((p.sum.nodes(), rule));
+    }
+    rules
+}
 
 fn render(v: &Term, names: &[usize]) -> String {
     let mapped = v
@@ -135,7 +182,7 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         residues, facts, ..
     } = steps;
     let (lhs, rhs) = (term(&law.left), term(&law.right));
-    let checked_name = if law.unmasked.is_some() {
+    let checked_name = if law.recovery.is_some() {
         format!("{name}_projected")
     } else {
         name.to_string()
@@ -190,17 +237,25 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
         "  apply HaleIR.Structural.Certified.checked valid\n  exact {tree}"
     )
     .unwrap();
-    if let Some((left, right, laws)) = &law.unmasked {
-        let rules = super::route_rules(
-            out,
-            name,
-            laws,
-            "first | exact result | simpa [HaleIR.eval] using result",
-        )
-        .into_iter()
-        .map(|(_, n)| format!("↓{n}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    if let Some(recovery) = &law.recovery {
+        let (left, right, rules) = match recovery {
+            Recovery::Fields(left, right, steps) => (left, right, field_rules(out, name, steps)),
+            Recovery::Mask(left, right, laws) => (
+                left,
+                right,
+                super::route_rules(
+                    out,
+                    name,
+                    laws,
+                    "first | exact result | simpa [HaleIR.eval] using result",
+                ),
+            ),
+        };
+        let rules = rules
+            .into_iter()
+            .map(|(_, n)| format!("↓{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let values = law
             .slots
             .iter()
@@ -211,8 +266,7 @@ pub(super) fn emit(out: &mut String, name: &str, law: &Guarded) {
             out,
             "theorem {name}{binders} : {x} = {y} := by
   have h := {checked_name}{values}
-  simp only [{rules}] at h ⊢
-  exact h"
+  simpa only [{rules}] using h"
         )
         .unwrap();
     }

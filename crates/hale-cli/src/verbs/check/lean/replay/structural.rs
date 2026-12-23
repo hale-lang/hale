@@ -221,6 +221,13 @@ fn prefixes(
     guards: &str,
 ) {
     let mut arms = String::new();
+    // Short endings and the last arbitrary tail use the same reduction
+    // of closed phase tests. Otherwise a reader may unfold both arms.
+    let config = if cases.iter().any(|case| case.guard.is_some()) {
+        " (config := { decide := true })"
+    } else {
+        ""
+    };
     for (k, case) in cases.iter().enumerate() {
         let id = format!("prefix_{i}_{k}");
         let route = routes(out, &id, &case.laws, guards);
@@ -237,11 +244,23 @@ fn prefixes(
             write!(args, " (induction_{i} x{j})").unwrap();
             prepare = format!("\n  try simp only [{defs}] at ih");
         }
+        let finish = if let Some(law) = &case.guard {
+            let step = format!("guarded_{id}");
+            guarded::emit(out, &step, law);
+            let xs = law
+                .slots
+                .iter()
+                .map(|(j, _)| format!(" x{j}"))
+                .collect::<String>();
+            format!("simp{config} only [{defs}, *] <;> exact {step}{xs}")
+        } else {
+            format!("simp{config} only [{defs}, *] <;> try rfl{route}")
+        };
         let pat = term(&case.input);
         writeln!(
             out,
             "theorem {id}{binders} : f{i} {pat} = f{reference} {pat} := by{prepare}
-  simp only [{defs}, *] <;> try rfl{route}"
+  {finish}"
         )
         .unwrap();
         writeln!(arms, "  | {pat} => exact {id}{args}").unwrap();

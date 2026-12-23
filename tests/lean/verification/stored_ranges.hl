@@ -1,5 +1,6 @@
 import "./deflate" as wire {
     Octets,
+    Item,
     Plan,
     Action,
     Tape,
@@ -45,6 +46,44 @@ fn complementSpec(t: Tape, field: Int) -> Plan {
 group finalChecks = { lastBit };
 claims { complement: require refines(all finalChecks, complementSpec); }
 
+// Start at the octet boundary. The reference consumes four bytes
+// before testing the complement, including every earlier end.
+fn alignedPlan(xs: Octets) -> Plan {
+    return parseStored(xs, 0);
+}
+fn separate(xs: Octets, a: Int, b: Int, c: Int, d: Int) -> Plan {
+    return if (((~a) & 255) | (((~b) & 255) << 8)) != ((c & 255) | ((d & 255) << 8)) {
+        Plan { node: Action::Length }
+    } else { if ((a & 255) | ((b & 255) << 8)) == 0 { Plan { node: Action::Boundary(bits(xs)) } }
+        else { storedBlock(bits(xs), 0, 0, 0, 1, ((a & 255) | ((b & 255) << 8))) } };
+}
+fn fourth(xs: Octets, a: Int, b: Int, c: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(d, rest) -> separate(rest, a, b, c, d),
+    };
+}
+fn third(xs: Octets, a: Int, b: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(c, rest) -> fourth(rest, a, b, c),
+    };
+}
+fn second(xs: Octets, a: Int) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(b, rest) -> third(rest, a, b),
+    };
+}
+fn checked(xs: Octets) -> Plan {
+    return match xs.node {
+        Item::End -> Plan { node: Action::Short },
+        Item::More(a, rest) -> second(rest, a),
+    };
+}
+group alignedReaders = { alignedPlan };
+claims { complete: require refines(all alignedReaders, checked); }
+
 fn main() {
     let empty = Octets { };
     let rest = Tape { };
@@ -52,6 +91,8 @@ fn main() {
     std::test::assert(status(fused(lastBit(rest, 2147418112), 1)) == 9, "lost high bit");
     std::test::assert(status(fused(lastBit(rest, 65535), 1)) == 1, "max length, no payload");
     let body = put(257, put(-1, empty));
+    let incomplete = put(2, put(0, put(253, empty)));
+    std::test::assert(status(fused(alignedPlan(incomplete), 2)) == 1, "missing length byte");
     let block = put(2, put(0, put(253, put(255, body))));
     std::test::assert(totalBytes(clipped(block, 2, 0)) == 256, "masked input");
     std::test::assert(status(clipped(block, 2, 0)) == 0, "boundary");

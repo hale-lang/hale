@@ -174,6 +174,20 @@ pub(super) fn guarded(
         return Some(evidence);
     }
 
+    if extended {
+        let mut steps = vec![];
+        let mut room = (*fuel).min(crate::proof::diagnostic::NODES);
+        if let Some((x, y)) = pack::project(&left, &mut steps, &mut room)
+            .zip(pack::project(&right, &mut steps, &mut room))
+        {
+            if !steps.is_empty() {
+                if let Some(mut evidence) = compare_results(&x, &y, params, fields, fuel, true) {
+                    evidence.recovery = Some(Recovery::Fields(left, right, steps));
+                    return Some(evidence);
+                }
+            }
+        }
+    }
     // Reuse a small mask already present in the program. Charge each
     // insertion to the induction budget and require a word equality
     // recovering the original operand at every adjusted occurrence.
@@ -218,7 +232,7 @@ pub(super) fn guarded(
             continue;
         }
         if let Some(mut evidence) = compare_results(&a, &b, params, fields, fuel, extended) {
-            evidence.unmasked = Some((left, right, proofs));
+            evidence.recovery = Some(Recovery::Mask(left, right, proofs));
             return Some(evidence);
         }
     }
@@ -280,7 +294,7 @@ fn compare_results(
         slots,
         left: left.clone(),
         right: right.clone(),
-        unmasked: None,
+        recovery: None,
         offsets,
         names,
         indicator,

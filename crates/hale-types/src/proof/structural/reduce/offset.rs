@@ -24,10 +24,11 @@ pub(super) fn derive(ir: &Program, implementation: usize, reference: usize) -> O
     };
     let mut fuel = 131072;
     if !induct_using(ir, *family, &mut lemma, &mut fuel, true, |_, _, _| Ok(None)).ok()?
-        || !lemma
-            .guarded
-            .iter()
-            .any(|g| !g.offsets.is_empty() || g.structure.uses_alignment())
+        || !lemma.guarded.iter().any(|g| {
+            !g.offsets.is_empty()
+                || g.structure.uses_alignment()
+                || matches!(g.recovery, Some(Recovery::Fields(..)))
+        })
     {
         return None;
     }
