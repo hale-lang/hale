@@ -161,7 +161,11 @@ pub(in crate::verbs::check::lean) fn emit(
             writeln!(out, "\nnamespace Functional").unwrap();
             step(out, &super::update(id, m), m);
             match &m.program {
-                MethodSource::Frame(_) => {
+                MethodSource::Frame(frame) => {
+                    if !m.bounded.is_empty() {
+                        row["instruction_count"] = json!(frame.writes.len());
+                        row["list_writes"] = json!(frame.list_writes);
+                    }
                     let execution = if m.rejections.is_empty() {
                         format!("execute_{id}")
                     } else {

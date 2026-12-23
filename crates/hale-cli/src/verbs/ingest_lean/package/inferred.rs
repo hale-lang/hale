@@ -88,12 +88,12 @@ fn prefixes<'a>(
             }
             last = Some(row);
         }
+        list_prefix(method, target, link, child, start)?;
         if method["callee"] != link["callee"]
             || method["child"] != child
             || method["offset"] != link["offset"]
             || method["fields"] != proof["fields"]
             || !target["callee"].is_null()
-            || !target["lists"].is_null()
             || !rows(target, "fields")?
                 .iter()
                 .enumerate()
@@ -117,6 +117,81 @@ fn prefixes<'a>(
         {
             return Err(format!("invalid prefix correspondence for {id}"));
         }
+    }
+    Ok(())
+}
+
+/// A list operation contributes one transition, at its final installation.
+/// Verify the same ranges in both inventories, with no partial table row.
+fn list_prefix(
+    method: &Value,
+    target: &Value,
+    link: &Value,
+    child: &str,
+    offset: usize,
+) -> Result<(), String> {
+    if target["lists"].is_null() {
+        return if link.get("list_writes").is_none() && target.get("list_writes").is_none() {
+            Ok(())
+        } else {
+            Err("list ranges on a scalar frame".into())
+        };
+    }
+    let writes = rows(link, "write_rows")?;
+    let lists = rows(target, "lists")?;
+    let fields = rows(target, "fields")?;
+    let parent = rows(method, "lists")?;
+    if target["instruction_count"].as_u64() != Some(writes.len() as u64)
+        || target["list_writes"] != link["list_writes"]
+        || lists.is_empty()
+    {
+        return Err("inconsistent list instruction ranges".into());
+    }
+    let index = |n: &Value| {
+        n.as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("invalid list slot")
+    };
+    let mut sizes = BTreeSet::new();
+    for list in lists {
+        let path = list["path"].as_str().ok_or("missing list path")?;
+        let base = index(&list["count_slot"])?;
+        let cap = index(&list["capacity"])?;
+        let at = offset.checked_add(base).ok_or("invalid list offset")?;
+        if !(1..=16).contains(&cap)
+            || list["inactive"] != 0
+            || !base
+                .checked_add(cap)
+                .is_some_and(|last| last < fields.len())
+            || fields[base] != format!("{path}.count()")
+            || !(0..cap).all(|i| fields[base + i + 1] == format!("{path}[{i}]"))
+            || !parent.iter().any(|p| {
+                p["path"] == format!("{child}.{path}")
+                    && p["count_slot"] == at
+                    && p["capacity"] == cap
+                    && p["inactive"] == 0
+            })
+        {
+            return Err("invalid frame list layout".into());
+        }
+        sizes.extend([2 * cap, 2 * (cap + 1)]);
+    }
+    let mut next = 0;
+    for range in rows(link, "list_writes")? {
+        let [a, b] = range.as_array().ok_or("invalid list range")?.as_slice() else {
+            return Err("expected a pair of instruction offsets".into());
+        };
+        let (a, b) = (index(a)?, index(b)?);
+        if a < next
+            || b <= a
+            || b > writes.len()
+            || !sizes.contains(&(b - a))
+            || !writes[a..b - 1].iter().all(Value::is_null)
+            || writes[b - 1].is_null()
+        {
+            return Err("invalid list commit boundary".into());
+        }
+        next = b;
     }
     Ok(())
 }
@@ -186,6 +261,43 @@ mod tests {
             let mut bad = m.clone();
             bad["saturation"]["states"][0]["induction"]["prefixes"][0][field] = v;
             assert!(inventory(&bad, &mut BTreeSet::new()).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn list_transfers_require_the_installed_slots_and_last_instruction() {
+        let target = json!({
+            "fields": ["before", "items.count()", "items[0]", "items[1]"],
+            "lists": [{"path":"items","count_slot":1,"capacity":2,"inactive":0}],
+            "instruction_count":7, "list_writes":[[1,7]]
+        });
+        let parent =
+            json!({"lists":[{"path":"cache.items","count_slot":3,"capacity":2,"inactive":0}]});
+        let link = json!({"list_writes":[[1,7]],"write_rows":[0,null,null,null,null,null,1]});
+        list_prefix(&parent, &target, &link, "cache", 2).unwrap();
+        assert!(list_prefix(&parent, &target, &link, "cache", 1).is_err());
+        for (key, value) in [
+            ("write_rows", json!([0, null, null, null, null, 1, null])),
+            (
+                "write_rows",
+                json!([0, null, null, null, null, null, 1, null]),
+            ),
+            ("list_writes", json!([[2, 7]])),
+        ] {
+            let mut bad = link.clone();
+            bad[key] = value;
+            assert!(list_prefix(&parent, &target, &bad, "cache", 2).is_err());
+        }
+        for ranges in [
+            json!([[1, 6]]),
+            json!([[1, 7], [1, 7]]),
+            json!([[1, u64::MAX]]),
+        ] {
+            let mut bad_link = link.clone();
+            let mut bad_target = target.clone();
+            bad_link["list_writes"] = ranges.clone();
+            bad_target["list_writes"] = ranges;
+            assert!(list_prefix(&parent, &bad_target, &bad_link, "cache", 2).is_err());
         }
     }
 
