@@ -99,7 +99,8 @@ pub(super) fn search(
         }
         let mut applied = false;
         let mut use_equation = |term: &Value, hole: usize, fuel: &mut usize| {
-            let Some((matched, args)) = site(&helper.left, term, a.inputs.len(), None, fuel)?
+            let Some((matched, args)) =
+                site(&helper.left, term, a.inputs.len(), None, false, fuel)?
             else {
                 return Ok(None);
             };
@@ -108,7 +109,7 @@ pub(super) fn search(
             let replacement = bind(&helper.right, &args, fuel)?;
             spend(fuel, size(term) + hole)?;
             let mut context = term.clone();
-            holes(&mut context, matched, hole);
+            holes(&mut context, matched, hole, false);
             let mut slots: Vec<_> = (0..hole).map(Slot).collect();
             slots.push(replacement);
             applied = true;

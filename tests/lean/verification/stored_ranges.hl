@@ -8,6 +8,8 @@ import "./deflate" as wire {
     Output,
     bits,
     storedBlock,
+    one,
+    offset,
     put,
     expected,
     fused,
@@ -84,6 +86,44 @@ fn checked(xs: Octets) -> Plan {
 group alignedReaders = { alignedPlan };
 claims { complete: require refines(all alignedReaders, checked); }
 
+// The length in bits of a sequence of octets is zero modulo eight.
+fn bitOffset(xs: Octets) -> Int { return offset(bits(xs)); }
+fn boundary(xs: Octets) -> Int { return 0; }
+// A nonfinal stored block starts on an octet boundary here.
+// Its five padding bits and all following words are arbitrary.
+fn tagged(xs: Octets, tag: Int) -> Plan {
+    return one(bits(put(tag & 248, xs)));
+}
+fn afterHeader(xs: Octets, tag: Int) -> Plan {
+    return storedBlock(bits(xs), 0, 0, 0, 1, 0);
+}
+fn encoded(xs: Octets, tag: Int) -> Tape { return bits(put(tag & 248, xs)); }
+fn wireFields(xs: Octets, tag: Int) -> Tape {
+    return bit(
+        0,
+        bit(
+            0,
+            bit(
+                0,
+                bit(tag >> 3, bit(tag >> 4, bit(tag >> 5, bit(tag >> 6, bit(tag >> 7, bits(xs)))))),
+            ),
+        ),
+    );
+}
+group packed = { encoded };
+claims { tagFields: require refines(all packed, wireFields); }
+group offsets = { bitOffset };
+group readers = { tagged };
+claims {
+    boundaryAtEnd: require refines(all offsets, boundary);
+    padding: require refines(all readers, afterHeader);
+}
+
+// Compare the actual block dispatcher with the byte reader above,
+// without assuming either the skip count or an intact length pair.
+fn asOctets(xs: Octets, tag: Int) -> Plan { return checked(xs); }
+claims { dispatched: require refines(all readers, asOctets); }
+
 fn main() {
     let empty = Octets { };
     let rest = Tape { };
@@ -98,8 +138,12 @@ fn main() {
     std::test::assert(status(clipped(block, 2, 0)) == 0, "boundary");
     std::test::assert(status(clipped(block, 1, 0)) == 5, "bounded output");
     std::test::assert(status(clipped(put(0, block), 2, 8)) == 0, "alignment");
+    std::test::assert(totalBytes(fused(tagged(block, -1), 2)) == 256, "ignore five bits");
+    std::test::assert(status(fused(tagged(block, 0), 1)) == 5, "full after alignment");
+    std::test::assert(status(fused(tagged(empty, 48), 1)) == 1, "no length");
     let bad = put(2, put(0, put(252, put(255, body))));
     std::test::assert(status(clipped(bad, 2, 0)) == 9, "invalid complement");
+    std::test::assert(status(fused(tagged(bad, 88), 2)) == 9, "bad length after padding");
     let short = put(2, put(0, put(253, put(255, put(300, empty)))));
     std::test::assert(status(clipped(short, 2, 0)) == 1, "truncated payload");
     std::test::assert(totalBytes(clipped(short, 2, 0)) == 44, "valid prefix");

@@ -938,6 +938,24 @@ the same fields as the byte reader. Changing the weights of the first
 Both claims share the payload reader. Neither checks how the caller
 selects the starting byte boundary.
 
+The `dispatched` claim goes back one more byte. Give the dispatcher
+any nonfinal stored header at an octet boundary. Its three low bits
+are zero and the five padding bits can take any values. Hale checks
+the header bits and the alignment of the remaining octets, proves
+that the dispatcher skips the five bits and then reuses `complete`.
+The resulting plan must equal the byte reader's plan. Change the
+skip counter and `padding` and `dispatched` fail while `complete`
+still holds. Swap the two complement bytes in the reference and
+`complete` and `dispatched` fail while `padding` still holds.
+
+The same reasoning applies to the receiver in
+`tests/lean/verification/channel_pairs.hl`. Each sample feeds two
+channels. The receiver strips a marker when an odd number of words
+arrives. Even though the claim about the received data appears first,
+Hale discovers that the samples contribute an even count, then uses
+that fact inside the receiver's parity calculation. Plain verification
+proves the count. Pass `--lean-derive` to check both claims.
+
 For a smaller example, run
 `hale verify tests/lean/verification/category_rows.hl --lean rows --lean-derive --check-lean rows`.
 The filter reconstructs a three-bit category with weights 1, 2 and 4.

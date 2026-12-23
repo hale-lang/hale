@@ -302,6 +302,13 @@ fn induction(
     } else {
         "\n  all_goals try rfl"
     };
+    // The first simplification pass can leave exactly the bit
+    // obligation for a checked route, with nothing left to simplify.
+    let progress = if lemma.bits.is_empty() && lemma.guarded.is_empty() {
+        ""
+    } else {
+        ", failIfUnchanged := false"
+    };
     let route = routes(out, i, &lemma.bits, guards);
     let vars = lemma
         .params
@@ -331,7 +338,7 @@ fn induction(
     writeln!(
         out,
         "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general}{stage} <;> simp (config := {{ decide := true }}) only [{defs}, *]{direct}{close}{branches_checked}{route}"
+  induction x0{general}{stage} <;> simp (config := {{ decide := true{progress} }}) only [{defs}, *]{direct}{close}{branches_checked}{route}"
     )
     .unwrap();
     args
@@ -370,7 +377,7 @@ impl Replay<'_> {
             Derivation::Measure(m) => {
                 measure::emit(out, self.program, i, reference, m, extra, guards)
             }
-            Derivation::Rewrite(steps) | Derivation::Closure { steps, .. } => {
+            Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
@@ -413,6 +420,17 @@ end {ns}"
                     terms.push(format!(
                         "(congrArg (fun x{arity} : {ty} => {context}) {equality})"
                     ));
+                }
+                if matches!(derivation, Derivation::Rewrite { through_cases: true, .. }) {
+                    // Leave each gap as an explicit equality. Replay must
+                    // close every one, including the two public endpoints.
+                    let chain = terms.iter().rev().fold("?_".to_string(), |rest, eq| {
+                        format!("(Eq.trans ?_ (Eq.trans {eq} {rest}))")
+                    });
+                    return format!(
+                        "refine {chain}
+  all_goals first | rfl | simp (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}{extra}] <;> rfl"
+                    );
                 }
                 let proof = terms
                     .into_iter()

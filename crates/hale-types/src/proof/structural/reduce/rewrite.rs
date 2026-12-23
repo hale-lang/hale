@@ -1,4 +1,4 @@
-//! Congruence through applications and constructor fields. Other
+//! Congruence through applications, constructor fields and word operands. Other
 //! refines rows supply candidate equations only. Rebuild each selected
 //! induction in the current program without using those rows as premises.
 use super::*;
@@ -7,6 +7,14 @@ mod fold;
 
 const MAX_STEPS: usize = 8;
 const MAX_TRIALS: usize = 16;
+const MAX_REVEALS: usize = 32;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Ordinary,
+    PreserveShared,
+    ThroughCases,
+}
 
 struct Rule {
     entry: usize,
@@ -59,12 +67,17 @@ pub(in crate::proof::structural) fn expose(
 // The context can mention its argument several times. Substitute
 // exactly the same typed expression at every use, including words
 // projected out of a shared aggregate.
-fn holes(v: &mut Value, needle: &Value, hole: usize) {
+fn holes(v: &mut Value, needle: &Value, hole: usize, words: bool) {
     if v == needle {
         *v = Slot(hole)
     } else if let Apply(_, xs) | Construct(_, _, xs) = v {
         for x in xs {
-            holes(x, needle, hole)
+            holes(x, needle, hole, words)
+        }
+    } else if let Binary(_, x, y) = v {
+        if words {
+            holes(x, needle, hole, true);
+            holes(y, needle, hole, true);
         }
     }
 }
@@ -72,8 +85,13 @@ fn holes(v: &mut Value, needle: &Value, hole: usize) {
 // An already shared application need not move on just one side of
 // the goal. Compare the whole application, including every argument.
 // Only look under the same contexts that holes can rewrite.
-fn shared(expected: &Value, needle: &Value, fuel: &mut usize) -> Checked<bool> {
+fn shared(expected: &Value, needle: &Value, words: bool, fuel: &mut usize) -> Checked<bool> {
     spend(fuel, 1)?;
+    if words {
+        if let Binary(_, x, y) = expected {
+            return Ok(shared(x, needle, words, fuel)? || shared(y, needle, words, fuel)?);
+        }
+    }
     let (Apply(_, xs) | Construct(_, _, xs)) = expected else {
         return Ok(false);
     };
@@ -84,7 +102,7 @@ fn shared(expected: &Value, needle: &Value, fuel: &mut usize) -> Checked<bool> {
         }
     }
     for arg in xs {
-        if shared(arg, needle, fuel)? {
+        if shared(arg, needle, words, fuel)? {
             return Ok(true);
         }
     }
@@ -96,11 +114,12 @@ fn site<'a>(
     v: &'a Value,
     arity: usize,
     protected: Option<&Value>,
+    words: bool,
     fuel: &mut usize,
 ) -> Checked<Option<(&'a Value, Vec<Value>)>> {
     spend(fuel, arity + 1)?;
     if let Some(goal) = protected {
-        if shared(goal, v, fuel)? {
+        if shared(goal, v, words, fuel)? {
             return Ok(None);
         }
     }
@@ -117,8 +136,17 @@ fn site<'a>(
     }
     if let Apply(_, xs) | Construct(_, _, xs) = v {
         for x in xs {
-            if let Some(found) = site(pattern, x, arity, protected, fuel)? {
+            if let Some(found) = site(pattern, x, arity, protected, words, fuel)? {
                 return Ok(Some(found));
+            }
+        }
+    }
+    if words {
+        if let Binary(_, x, y) = v {
+            for a in [x, y] {
+                if let Some(found) = site(pattern, a, arity, protected, true, fuel)? {
+                    return Ok(Some(found));
+                }
             }
         }
     }
@@ -132,7 +160,7 @@ pub(in crate::proof::structural) fn search(
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
 ) -> Option<Derivation> {
-    attempt(ir, target, spec, order, hints, false)
+    attempt(ir, target, spec, order, hints, Pass::Ordinary)
 }
 
 // Only the opt-in worklist retries a failed seed. The regular search
@@ -145,10 +173,11 @@ pub(in crate::proof::structural) fn seed(
     hints: &[(usize, usize)],
 ) -> Option<Derivation> {
     search(ir, target, spec, order, hints)
-        .or_else(|| attempt(ir, target, spec, order, hints, true))
+        .or_else(|| attempt(ir, target, spec, order, hints, Pass::PreserveShared))
         .or_else(|| fold::search(ir, target, spec, order, hints))
         .or_else(|| offset::derive(ir, target, spec))
         .or_else(|| prefix::guarded_cases(ir, target, spec))
+        .or_else(|| attempt(ir, target, spec, order, hints, Pass::ThroughCases))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -161,6 +190,7 @@ pub(in crate::proof::structural) fn conditional(
     offset::derive(ir, target, spec)
         .or_else(|| fold::search(ir, target, spec, order, hints))
         .or_else(|| prefix::guarded_cases(ir, target, spec))
+        .or_else(|| attempt(ir, target, spec, order, hints, Pass::ThroughCases))
 }
 
 fn attempt(
@@ -169,8 +199,10 @@ fn attempt(
     spec: usize,
     order: &mut Vec<usize>,
     hints: &[(usize, usize)],
-    preserve: bool,
+    pass: Pass,
 ) -> Option<Derivation> {
+    let preserve = pass != Pass::Ordinary;
+    let words = pass == Pass::ThroughCases;
     let mut fuel = 131072;
     let mut rules = vec![];
     let call = |i: usize| Apply(i, (0..ir.functions[i].inputs.len()).map(Slot).collect());
@@ -213,6 +245,7 @@ fn attempt(
     // argument of a larger equation. The auxiliary induction has no
     // access to this worklist.
     let mut allow_fold = false;
+    let mut reveals = 0;
     while steps.len() < MAX_STEPS {
         if !allow_fold && previous.contains(&current) {
             return None;
@@ -228,6 +261,7 @@ fn attempt(
                 &current,
                 inputs,
                 preserve.then_some(&expected),
+                words,
                 &mut fuel,
             )
             .ok()?
@@ -254,7 +288,7 @@ fn attempt(
                 continue;
             };
             let mut context = current.clone();
-            holes(&mut context, matched, arity);
+            holes(&mut context, matched, arity, words);
             let mut replace = (0..arity).map(Slot).collect::<Vec<_>>();
             replace.push(Apply(rule.spec, args.clone()));
             let substituted =
@@ -279,13 +313,53 @@ fn attempt(
             if allow_fold {
                 return None;
             }
-            current = reduce_with(Reduction::Conversion, ir, current, None, 96, &mut fuel).ok()?;
-            allow_fold = preserve && previous.last() == Some(&current);
+            let next = if words && reveals < MAX_REVEALS {
+                front(ir, &current, &mut fuel)
+                    .ok()?
+                    .filter(|v| v != &current)
+            } else {
+                None
+            };
+            if let Some(candidate) = next {
+                current = candidate;
+                reveals += 1;
+            } else {
+                current =
+                    reduce_with(Reduction::Conversion, ir, current, None, 96, &mut fuel).ok()?;
+                allow_fold = preserve && previous.last() == Some(&current);
+            }
         }
         if current == expected && !steps.is_empty() {
             *order = deps;
-            return Some(Derivation::Rewrite(steps));
+            return Some(Derivation::Rewrite {
+                steps,
+                through_cases: words,
+            });
         }
     }
     None
+}
+
+// First normalize the arguments, then expose only one known constructor
+// at the root. Revisit the rewrite sites before another unfolding.
+fn front(ir: &Program, value: &Value, fuel: &mut usize) -> Checked<Option<Value>> {
+    let Apply(i, xs) = value else { return Ok(None) };
+    spend(fuel, size(value))?;
+    let args = xs
+        .iter()
+        .map(|x| reduce_with(Reduction::Conversion, ir, x.clone(), None, 96, fuel))
+        .collect::<Checked<Vec<_>>>()?;
+    if &args != xs {
+        return Ok(Some(Apply(*i, args)));
+    }
+    let (Ok(Equations::Cases(arms)), Some(Construct(_, tag, fields))) =
+        (&ir.functions[*i].equations, xs.first())
+    else {
+        return Ok(None);
+    };
+    let mut slots = args;
+    slots.extend_from_slice(fields);
+    let arm = arms.get(*tag).ok_or("missing constructor equation")?;
+    let next = bind_with(Reduction::Conversion, arm, &slots, fuel)?;
+    expose(ir, next, fuel, 64).map(Some)
 }

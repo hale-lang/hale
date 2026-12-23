@@ -2516,6 +2516,30 @@ produced by the shared payload reader at the decoded length. Alignment
 selection and the correctness of the common payload continuation
 require separate evidence.
 
+In the same example, the domain of the `padding` and `dispatched`
+claims is an aligned, nonfinal stored block. The low three bits of
+the first octet are zero. All five padding bits and the entire
+remaining input are arbitrary. `tagFields` checks the bit layout and
+`boundaryAtEnd` checks that the suffix of complete octets has length
+zero modulo eight. The dispatcher `one` calls `storedBlock` with the
+offset computed from the actual unread tape. The `padding` proof
+compares that call with entering the reader at the next octet.
+`dispatched` composes this result with `complete` to compare `one`
+with the four-byte specification, preserving the full plan. No
+alignment fact for a block following a compressed block, final-block
+handling or physical input bound follows from this domain.
+
+After the earlier opt-in composition attempts fail, search can pause
+at a known constructor to reuse a proved equation under a word
+operation. It matches the resolved expression, including both operands,
+and rebuilds the original application or word context. This retry
+allows up to 32 intermediate reductions within the existing budget
+of 131072 units, eight uses and sixteen candidate trials. The proof
+must reestablish each auxiliary equation, every intermediate equality
+and both public endpoints. A definitionally equal step may close by
+reflexivity. Other conversions must follow from the emitted equations
+and checked word identities. No claim verdict enters as a hypothesis.
+
 The opt-in search reuses the existing prefix limit and separate
 conditional comparisons. It can project sums of low or shifted
 masked inputs scaled by powers of two. It tracks the set of possible

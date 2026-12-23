@@ -151,7 +151,9 @@ pub enum Derivation {
     /// cases of a second induction. Neither induction assumes the claim.
     Fold { family: usize, helper: Box<Lemma>, outer: Box<Lemma> },
     Measure(Measure),
-    Rewrite(Vec<Rewrite>),
+    /// Rewriting through case equations can leave conversion steps
+    /// between consecutive equalities. Replay checks those too.
+    Rewrite { steps: Vec<Rewrite>, through_cases: bool },
     /// The last frontier used in this replayed equation.
     Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
@@ -175,7 +177,7 @@ impl Derivation {
                 .any(|c| c.guard.as_ref().is_some_and(|g| !g.offsets.is_empty())),
             Self::Direct(l) => uses(l),
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
-            Self::Rewrite(steps) | Self::Closure { steps, .. } => {
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
                 steps.iter().any(|s| s.proof.uses_offsets())
             }
             _ => false,
@@ -189,7 +191,9 @@ impl Derivation {
             Self::Fold { helper, outer, .. } => uses(helper) || uses(outer),
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
             Self::Measure(m) => !m.laws.is_empty(),
-            Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Rewrite { steps, .. } | Self::Closure { steps, .. } => {
+                steps.iter().any(|s| s.proof.uses_bits())
+            }
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::Prefixes(cs) => cs.iter().any(|c| c.guard.is_some() || !c.laws.is_empty()),
             Self::Staged(p) => p.lemmas.iter().any(uses),

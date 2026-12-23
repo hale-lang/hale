@@ -236,7 +236,7 @@ impl Selection<'_> {
                     return None;
                 }
             }
-            if let Derivation::Rewrite(steps) = &proof {
+            if let Derivation::Rewrite { steps, .. } = &proof {
                 let auxiliaries = steps
                     .iter()
                     .filter(|step| matches!(step.proof, Derivation::Fold { .. }))

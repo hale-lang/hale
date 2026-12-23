@@ -70,9 +70,11 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 1, "{out} {err}");
     let plain = manifest(&dir);
-    assert_eq!(plain["term_proofs"], serde_json::json!([0, 1]));
+    assert_eq!(plain["term_proofs"], serde_json::json!([0, 1, 4, 5]));
     assert_eq!(plain["not_emitted"][0]["ordinal"], 2);
     assert_eq!(plain["not_emitted"][1]["ordinal"], 3);
+    assert_eq!(plain["not_emitted"][2]["ordinal"], 6);
+    assert_eq!(plain["not_emitted"][3]["ordinal"], 7);
     let proof = check(&dir, &source);
     let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
@@ -82,7 +84,31 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     assert!(proof.contains("theorem c_2_projection"));
     assert!(proof.contains("theorem c_3_projection"));
     assert!(proof.contains("theorem packed_guarded_prefix_"));
-    assert_eq!(proof.matches("theorem prefix_").count(), 5);
+    for i in [3, 7] {
+        let section = proof
+            .split_once(&format!("namespace HaleIR.Equations{i}\n"))
+            .unwrap()
+            .1;
+        let section = section
+            .split_once(&format!("end HaleIR.Equations{i}\n"))
+            .unwrap()
+            .0;
+        assert_eq!(section.matches("theorem prefix_").count(), 5);
+    }
+    let chain = proof
+        .lines()
+        .find(|line| line.contains("refine (Eq.trans"))
+        .unwrap();
+    assert_eq!(chain.matches("congrArg").count(), 2);
+    assert!(proof.contains("theorem c_6_projection"));
+    assert!(proof.contains("theorem c_7_projection"));
+    let composed = m["structural_projections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["ordinal"] == 7)
+        .unwrap();
+    assert_eq!(composed["closure"][0]["round"], 1);
     assert!(m["sequence_bounds"][0].get("word_fit").is_none());
     assert_eq!(
         m["sequence_bounds"][1]["word_fit"]["theorem"],
@@ -100,7 +126,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[2, 3], &[0, 1]);
+        super::missing_comparisons(&dir, &altered, &[2, 3, 7], &[0, 1, 4, 5, 6]);
     }
     for (old, new) in [
         ("field >> 16) & 65535", "field >> 16) & 32767"),
@@ -112,7 +138,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[2], &[0, 1, 3]);
+        super::missing_comparisons(&dir, &altered, &[2], &[0, 1, 3, 4, 5, 6, 7]);
     }
     // Changes before the last bit cannot be caught by the final
     // transition alone. The complete aligned reader sees those too.
@@ -130,7 +156,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         let altered = source.replacen(old, new, 1);
         assert_ne!(altered, source);
-        super::missing_comparisons(&dir, &altered, &[3], &[0, 1, 2]);
+        super::missing_comparisons(&dir, &altered, &[3, 7], &[0, 1, 2, 4, 5, 6]);
     }
     for (old, new) in [
         ("if n < 7 { storedBlock", "if n < 8 { storedBlock"),
@@ -142,6 +168,7 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     ] {
         withhold(&dir, &source, 1, old, new);
     }
+    dispatcher_checks(&dir, &source);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -260,5 +287,81 @@ fn scaled_fields_require_disjoint_masks_and_exact_operands() {
         assert_ne!(altered, source);
         super::loses_comparison(&dir, &altered, &[]);
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Check the dispatcher and transitive comparison separately from the
+// aligned reader. Both comparisons depend on the actual skip count.
+fn dispatcher_checks(dir: &Path, source: &str) {
+    for (a, b) in [
+        ("skip - 1, 0, 0, 1, 0", "skip - 2, 0, 0, 1, 0"),
+        ("storedBlock(t, offset(t)", "storedBlock(t, offset(t) + 1"),
+        (
+            "return storedBlock(bits(xs), 0, 0, 0, 1, 0);",
+            "return storedBlock(bits(xs), 1, 0, 0, 1, 0);",
+        ),
+        ("tag & 248", "tag & 250"),
+        // The identity law is valid but gives no alignment evidence.
+        (
+            "refines(all offsets, boundary)",
+            "refines(all offsets, bitOffset)",
+        ),
+    ] {
+        let changed = source.replacen(a, b, 1);
+        assert_ne!(changed, source);
+        super::missing_comparisons(dir, &changed, &[6, 7], &[0, 1, 2, 3, 4, 5]);
+    }
+    let changed = source.replacen("tag >> 4", "tag >> 5", 1);
+    assert_ne!(changed, source);
+    super::missing_comparisons(dir, &changed, &[4, 6, 7], &[0, 1, 2, 3, 5]);
+    let changed = source.replace("return checked(xs);", "return checked(put(tag, xs));");
+    assert_ne!(changed, source);
+    super::missing_comparisons(dir, &changed, &[7], &[0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn channel_parity_rewrites_inside_the_actual_counter() {
+    let dir = scratch("channel-count");
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/channel_pairs.hl")).unwrap();
+    super::refuse(&dir, &source, "uncertified", &[1]);
+    let proof = check(&dir, &source);
+    let chain = proof
+        .lines()
+        .find(|line| line.contains("refine (Eq.trans"))
+        .unwrap();
+    assert!(chain.contains("congrArg"));
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if let Some(lake) = lake() {
+        // Keep the parity lemma and its input. Change only the
+        // surrounding word operation in the congruence certificate.
+        let bad = chain.replacen("+ (1#64)", "+ (2#64)", 1);
+        assert_ne!(bad, chain);
+        fs::write(dir.join("WrongCount.lean"), proof.replacen(chain, &bad, 1)).unwrap();
+        let output = Command::new(lake)
+            .args(["env", "lean", "../WrongCount.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success() && log.contains("error:"), "{log}");
+    }
+    for (a, b) in [
+        ("if n == 1", "if n == 0"),
+        ("parity(push(marker, pairs(xs)))", "parity(pairs(xs))"),
+        ("n == 1 { rest }", "n == 1 { push(v, rest) }"),
+        (
+            "refines(all counters, even)",
+            "refines(all counters, measured)",
+        ),
+    ] {
+        let changed = source.replacen(a, b, 1);
+        assert_ne!(changed, source);
+        super::loses_comparison(&dir, &changed, &[1]);
+    }
+    let changed = source.replace("push(v, push(v, pairs(rest)))", "push(v, pairs(rest))");
+    assert_ne!(source, changed);
+    super::missing_comparisons(&dir, &changed, &[0, 1], &[]);
     fs::remove_dir_all(dir).unwrap();
 }
