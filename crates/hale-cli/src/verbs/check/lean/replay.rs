@@ -5,6 +5,7 @@ use hale_types::proof::Evidence;
 
 mod program;
 pub(super) use program::binds_calls;
+mod records;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -60,6 +61,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 }
 
 mod position;
+mod quantity;
 mod structural;
 mod invocation;
 
@@ -210,6 +212,20 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     let mut proofs = Vec::new();
     for row in rows.iter().rev() {
         let (goal, tactic) = match row {
+            Evidence::Measured { domain, inputs, goal } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::arithmetic(definitions, &prefix, domain, *inputs, goal);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Conversion { source, target, d, reference, implementations } => {
+                let prefix = format!("measure_{ordinal}_{}", rows.len() - goals.len() - 1);
+                let (statement, proof) = quantity::conversion(definitions, &prefix, source, target, *d, *reference, implementations);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
             Evidence::Index(candidate) => {
                 goals.push(candidate.proposition.clone());
                 proofs.push(candidate.proof.clone());
@@ -333,18 +349,9 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 continue;
             }
             Evidence::KeyedSession { rule, key, .. } => {
-                use hale_model::proof::DeliveryWord;
-                // Each selector comes from its own operand. The compiler
-                // accepts only projections on the claimed incoming field.
-                let selector = |w: &DeliveryWord| match w {
-                    DeliveryWord::Field(f) if f == key => "(fun k => k)".to_string(),
-                    DeliveryWord::Literal(n) => format!("(fun _ => ({n} : BitVec 64))"),
-                    DeliveryWord::Field(_) => unreachable!("unresolved correlation field"),
-                };
-                let rule = format!("(⟨{}, {}, {}⟩ : HaleHistory.Keyed.Rule)",
-                    selector(&rule.guard), selector(&rule.reply[*key]), selector(&rule.insert));
-                goals.push(format!("HaleHistory.Keyed.Checked {rule}"));
-                proofs.push("HaleHistory.Keyed.checked _ (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)".into());
+                let (goal, proof) = records::statement(definitions, ordinal, rule, key);
+                goals.push(goal);
+                proofs.push(proof);
                 continue;
             }
             Evidence::Session { key, rule, reply } => {
@@ -404,7 +411,22 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
     (goals.join(" ∧ "), proof)
 }
 
-pub(super) fn keyed_restart(ordinal: u32) -> String {
+pub(super) fn keyed_restart(ordinal: u32, key: &hale_model::proof::meaning::Meaning) -> String {
+    use hale_model::proof::meaning::Meaning;
+    if let Meaning::Scalar(name) = key {
+        let domain = super::lean_string(name);
+        return format!("
+open HaleHistory HaleHistory.Keyed in
+theorem counterexample_{ordinal} :
+    (∀ k : Keyed.Identity {domain}, (Keyed.recover Keyed.direct ⟨false,false⟩
+      (retryAfterRestart.map (Keyed.onlyKey k.bits))).replies.map
+      (Keyed.Identity.mk (domain := {domain})) = [k,k]) ∧
+    ¬ Keyed.recoveryOnce Keyed.direct ⟨false,false⟩ := by
+  refine ⟨fun _ => rfl, ?_⟩
+  rw [Keyed.recovery_iff]
+  decide
+");
+    }
     format!("
 open HaleHistory HaleHistory.Keyed in
 theorem counterexample_{ordinal} :

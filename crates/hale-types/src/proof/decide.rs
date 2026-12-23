@@ -15,7 +15,15 @@ pub(super) fn contract<'a>(
     b: &'a Body,
     spec: &Formula,
 ) -> Result<Evidence<'a>, Refusal> {
-    let term = value(name, b)?;
+    projected(name, b, value(name, b)?, spec)
+}
+
+pub(super) fn projected<'a>(
+    name: &str,
+    b: &Body,
+    term: &Term,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
     if b.inputs
         .iter()
         .any(|x| x == "result" || spec.binders.contains(x))
