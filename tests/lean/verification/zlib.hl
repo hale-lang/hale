@@ -1,8 +1,8 @@
 import "./deflate" as wire {
     Octets,
     put,
-    expected,
-    fused,
+    windowSpec,
+    windowed,
     status,
     totalBytes,
     decode,
@@ -14,6 +14,13 @@ import "./deflate" as wire {
     restored,
     payload,
     observed,
+    distanceLimit,
+    tabulatedWindow,
+    preserved,
+    sameWindow,
+    fullCopy,
+    fusedCopy,
+    copyOutcome,
     openFrame,
     contents,
     stamped,
@@ -51,14 +58,23 @@ claims {
 group boundedDelivery = { clippedDelivery };
 claims { failures: require refines(all boundedDelivery, delivery); }
 
-group expansions = { fused };
-claims { expansion: require refines(all expansions, expected); }
+group expansions = { windowed };
+claims { expansion: require refines(all expansions, windowSpec); }
 
 group zReaders = { inflate };
 group zPairs = { exchange };
 claims {
     boundedFrame: require refines(all zReaders, baseline);
     transferred: require refines(all zPairs, observed);
+}
+
+group correctWidth = { distanceLimit };
+group correctCarry = { preserved };
+group distances = { fullCopy, fusedCopy };
+claims {
+    width: require refines(all correctWidth, tabulatedWindow);
+    carried: require refines(all correctCarry, sameWindow);
+    distance: require refines(all distances, copyOutcome);
 }
 
 fn main() {

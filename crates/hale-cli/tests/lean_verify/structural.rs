@@ -346,14 +346,78 @@ fn deflate_entry(name: &str) -> String {
 }
 
 #[test]
+fn distribute_conditional_results_before_unfolding_lookups() {
+    let dir = scratch("structural-catalog");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/catalog.hl")).unwrap();
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0_projection"));
+    let changed = source.replacen("authorized == 0", "authorized == 1", 1);
+    assert_ne!(changed, source);
+    refuse(&dir, &changed, "violated", &[]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn declared_window_and_first_copy_have_independent_specifications() {
+    let dir = scratch("structural-window");
+    let framed = deflate_entry("zlib");
+    let laws = framed.split_once("group correctWidth").unwrap().1;
+    let source = format!("{}\ngroup correctWidth{laws}", deflate_library());
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_0 "));
+    assert!(proof.contains("theorem c_1_projection"));
+    assert!(proof.contains("theorem c_2_projection"));
+    let cases: &[(&str, &str, usize, &str, &[u32])] = &[
+        (
+            "((cmf >> 4) & 7)",
+            "((cmf >> 4) & 6)",
+            1,
+            "violated",
+            &[1, 2],
+        ),
+        (
+            "split(t, window)",
+            "split(t, 32768)",
+            1,
+            "violated",
+            &[0, 2],
+        ),
+        // The two readers can make the *same* mistake. Compare each
+        // with the independent one-step observation, unchanged below.
+        ("if d > window", "if d >= window", 2, "violated", &[0, 1]),
+        ("if d > window", "if d > 32768", 2, "uncertified", &[0, 1]),
+        (
+            "stream(oneCopy(d), n, h, window)",
+            "stream(oneCopy(d), n, h, 32768)",
+            1,
+            "uncertified",
+            &[0, 1],
+        ),
+    ];
+    for &(from, to, count, verdict, remaining) in cases {
+        let changed = source.replacen(from, to, count);
+        assert_eq!(
+            source.matches(from).count() - changed.matches(from).count(),
+            count
+        );
+        refuse(&dir, &changed, verdict, remaining);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let dir = scratch("fixed-block");
     // Keep a single set of common claims and the original 13 ordinals.
     let fixed = deflate_entry("fixed_block");
     let framed = deflate_entry("zlib");
-    let raw = fixed.split_once("fn main()").unwrap().0;
-    let wrapper = framed.split_once("group frameReaders").unwrap().1;
-    let source = format!("{}\n{raw}\ngroup frameReaders{wrapper}", deflate_library());
+    let (raw, main) = fixed.split_once("fn main()").unwrap();
+    let old = framed.split_once("group correctWidth").unwrap().0;
+    let wrapper = old.split_once("group frameReaders").unwrap().1;
+    let source = format!(
+        "{}\n{raw}\ngroup frameReaders{wrapper}\nfn main(){main}",
+        deflate_library()
+    );
     let proof = check(&dir, &source);
     assert!(proof.contains("theorem induction_input_"));
     assert!(proof.contains("theorem c_0_projection"));
@@ -390,6 +454,9 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         "header",
         "body",
         "lengths",
+        "allowance",
+        "power",
+        "windowed",
     ] {
         assert!(framed.iter().any(|f| f["name"] == name), "{name}");
     }
@@ -398,14 +465,14 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let bounded = [0, 5, 8, 9, 10, 11, 12];
     let cases: &[(&str, &str, &str, &[u32])] = &[
         (
-            "stream(t, room - 1, put(load(h, d), h))",
-            "stream(t, room - 1, h)",
+            "stream(t, room - 1, put(load(h, d), h), window)",
+            "stream(t, room - 1, h, window)",
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
         (
-            "stream(t, room - 1, put(x, h))",
-            "stream(t, room, put(x, h))",
+            "stream(t, room - 1, put(x, h), window)",
+            "stream(t, room, put(x, h), window)",
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
@@ -483,8 +550,8 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             &[3, 5, 12],
         ),
         (
-            "return expand(commands(xs), h)",
-            "return expand(commands(h), xs)",
+            "return expand(commands(xs), h, 32768)",
+            "return expand(commands(h), xs, 32768)",
             "violated",
             &[4, 5, 12],
         ),
@@ -525,14 +592,14 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             &[3, 5, 12],
         ),
         (
-            "trailer(p), 1, 0));\n}\nfn baseline",
-            "trailer(p), 0, 0));\n}\nfn baseline",
+            "trailer(p), 1, 0),\n    );\n}\nfn baseline",
+            "trailer(p), 0, 0),\n    );\n}\nfn baseline",
             "uncertified",
             &[11, 12],
         ),
         (
-            "fused(framedBlock(compressed(p)), n)",
-            "fused(framedBlock(compressed(p)), n + 1)",
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(framedBlock(compressed(p)), n + 1, allowance(p))",
             "uncertified",
             &[11, 12],
         ),
@@ -550,17 +617,37 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             "uncertified",
             &[0, 5, 10, 11, 12],
         ),
-        // A fixed-only reader can round trip the writer and still fail
-        // to refine the general decoder on a mixed stream.
+        // Widening one reader to the raw maximum preserves round trips
+        // through the 32 KiB writer but breaks agreement on other frames.
         (
-            "fused(framedBlock(compressed(p)), n)",
-            "fused(block(compressed(p)), n)",
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(framedBlock(compressed(p)), n, 32768)",
             "uncertified",
             &[11],
         ),
         (
-            "Item::More(x, t) -> pushBack(split(t), x)",
-            "Item::More(x, t) -> pushBack(split(t), 0)",
+            "if d > window",
+            "if d >= window",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        (
+            "if d > window",
+            "if d > 32768",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        // A fixed-only reader can round trip the writer and still fail
+        // to refine the general decoder on a mixed stream.
+        (
+            "windowed(framedBlock(compressed(p)), n, allowance(p))",
+            "windowed(block(compressed(p)), n, allowance(p))",
+            "uncertified",
+            &[11],
+        ),
+        (
+            "Item::More(x, t) -> pushBack(split(t, window), x, window)",
+            "Item::More(x, t) -> pushBack(split(t, window), 0, window)",
             "violated",
             &[6, 12],
         ),
@@ -572,7 +659,10 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         refuse(&dir, &bad, verdict, &kept);
         let expected: Vec<_> = bounded.into_iter().filter(|n| kept.contains(n)).collect();
         let rows = inventory();
-        if from.starts_with("Action::Length") || from.starts_with("Action::Boundary") {
+        if from.starts_with("Action::Length")
+            || from.starts_with("Action::Boundary")
+            || from == "if d > window"
+        {
             assert!(
                 rows["not_emitted"]
                     .as_array()

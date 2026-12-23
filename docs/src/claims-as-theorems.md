@@ -445,7 +445,14 @@ bounded expansion. The framed reader can switch between stored, fixed
 and dynamic blocks within one frame. A successful nonfinal block passes
 its unread bits to the next reader. Only stored blocks skip to the next
 byte boundary. Joining the plans before expansion lets a copy read bytes
-produced in an earlier block.
+produced in an earlier block. The header advertises a window from
+256 through 32768 bytes. Both readers reject a copy beyond the window,
+even when enough bytes are available from previous blocks. The
+`width` claim checks the eight sizes against a table. `carried` checks
+the trailer split for arbitrary window values. `distance` compares
+one copy in each reader with a separate outcome for any history and
+room. A distance outside the window fails before the room check. A
+valid copy with no space returns `Full` without writing a byte.
 
 In `zlib.hl`, `baseline` checks the full output before limiting it.
 `inflate` checks the bounded expansion. The `boundedFrame` claim compares
@@ -470,9 +477,8 @@ intermediate in multiple fields only at identical arguments.
 The writer produces one final fixed block of literal codes. The round
 trip covers that writer's image. The host checks also exercise mixed
 blocks, malformed continuations and overlapping copies across blocks.
-Preset dictionary contents and enforcing smaller advertised windows
-remain outside this profile. Input extraction, target layout, resource
-limits and host integration remain separate.
+Preset dictionary contents remain outside this profile. Input extraction,
+target layout, resource limits and host integration remain separate.
 
 A constructor can now hold other supported inductive values. The
 projection resolves up to 32 layers in dependency order. Self-recursion
