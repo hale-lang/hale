@@ -166,4 +166,5 @@ fn readBytes(p: Envelope, n: Int) -> Output {
 fn baseline(xs: Octets, n: Int) -> Output { return limit(allBytes(prefix(xs, 0, 0)), n); }
 fn inflate(xs: Octets, n: Int) -> Output { return readBytes(prefix(xs, 0, 0), n); }
 fn compress(xs: Octets) -> Octets { return wrap(encode(xs), adler(xs, 1, 0)); }
+fn frameScalar(xs: Octets, n: Int) -> Output { return baseline(compress(xs), n); }
 fn exchange(xs: Octets, n: Int) -> Output { return inflate(compress(xs), n); }

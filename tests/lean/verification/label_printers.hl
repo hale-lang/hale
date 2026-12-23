@@ -1,0 +1,70 @@
+// Price labels after appending them to an arbitrary existing ribbon.
+// The two printers extract the high nibble in different orders.
+type Ribbon { node: Label = Label::End; }
+type Label = enum { End, Mark(Int, Ribbon) };
+
+fn mark(x: Int, t: Ribbon) -> Ribbon { return Ribbon { node: Label::Mark(x, t) }; }
+fn first(xs: Ribbon) -> Ribbon {
+    return match xs.node {
+        Label::End -> Ribbon { node: Label::End },
+        Label::Mark(x, t) -> mark((x & 240) >> 4, first(t)),
+    };
+}
+fn second(xs: Ribbon) -> Ribbon {
+    return match xs.node {
+        Label::End -> Ribbon { node: Label::End },
+        Label::Mark(x, t) -> mark((x >> 4) & 15, second(t)),
+    };
+}
+fn labels(xs: Ribbon) -> Ribbon {
+    return match xs.node {
+        Label::End -> Ribbon { node: Label::End },
+        Label::Mark(x, t) -> mark(((x & 255) >> 4) & 15, labels(t)),
+    };
+}
+fn append(prior: Ribbon, xs: Ribbon) -> Ribbon {
+    return match prior.node {
+        Label::End -> xs,
+        Label::Mark(x, t) -> mark(x, append(t, xs)),
+    };
+}
+fn bill(xs: Ribbon, n: Int) -> Int {
+    return match xs.node {
+        Label::End -> 0,
+        Label::Mark(x, t) -> n * x + bill(t, n),
+    };
+}
+fn left(xs: Ribbon, prior: Ribbon, rate: Int) -> Int {
+    return bill(append(prior, first(xs)), rate & 255);
+}
+fn right(xs: Ribbon, prior: Ribbon, rate: Int) -> Int {
+    return bill(append(prior, second(xs)), rate & 255);
+}
+fn expected(xs: Ribbon, prior: Ribbon, rate: Int) -> Int {
+    return bill(append(prior, labels(xs)), rate & 255);
+}
+fn firstReview(xs: Ribbon, prior: Ribbon, rate: Int) -> Int {
+    return bill(prior, left(xs, prior, rate));
+}
+fn secondReview(xs: Ribbon, prior: Ribbon, rate: Int) -> Int {
+    return bill(prior, right(xs, prior, rate));
+}
+group reviews = { firstReview };
+group invoices = { left };
+group others = { right };
+group printers = { first, second };
+claims {
+    review: require refines(all reviews, secondReview);
+    pricing: require refines(all invoices, right);
+    leftBill: require refines(all invoices, expected);
+    rightBill: require refines(all others, expected);
+    markings: require refines(all printers, labels);
+}
+
+fn main() {
+    let empty = Ribbon { };
+    let xs = mark(257, mark(32, mark(250, empty)));
+    let prior = mark(3, empty);
+    std::test::assert(left(xs, prior, 258) == 40, "two per mark");
+    std::test::assert(secondReview(xs, prior, 258) == 120, "same price in a context");
+}

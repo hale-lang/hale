@@ -1,13 +1,10 @@
 import "./deflate" as wire {
     Octets,
-    Output,
     put,
     status,
     totalBytes,
-    scalar,
-    encode,
-    baseline,
-    compress,
+    rawScalar,
+    frameScalar,
     observed,
     padded,
     unpacked,
@@ -23,9 +20,6 @@ import "./deflate" as wire {
 
 // Each round trip uses the full scalar expansion followed by a limit.
 // The reference observes every byte of the prefix and its terminal tag.
-fn rawScalar(xs: Octets, n: Int) -> Output { return scalar(encode(xs), n); }
-fn frameScalar(xs: Octets, n: Int) -> Output { return baseline(compress(xs), n); }
-
 group octetReaders = { unpacked };
 group emitted = { tokens };
 group literalReaders = { restored };

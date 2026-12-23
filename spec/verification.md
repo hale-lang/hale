@@ -2348,6 +2348,18 @@ projection. No other claim becomes a premise. Direct induction runs
 first. When that fails, at most eight typed candidates are considered,
 starting with the functions already needed by the comparison.
 
+The optional multi-round structural comparison can reuse an independent
+equation assembled by the ordinary substitution pass. Each such pass
+rediscovers the proposed helper proofs without access to the worklist.
+Its equations are candidates, never unproved premises. The selected
+proof tree is rebuilt against the same typed definitions. Both the
+worklist uses and the helper proofs in these substitutions consume the
+64-use expansion budget. A binary word operation retains its operator
+and both operands as a typed application during matching. No arithmetic
+law follows from its symbol. A change of operator or operand requires
+fresh evidence. Conditional terms outside the supported projection
+leave their dependent comparisons open.
+
 A capacity proof may follow nonrecursive forwarding functions as
 long as the same budget argument reaches the limiter. Replay applies
 the limiter bound to the specification entry with its original

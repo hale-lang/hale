@@ -611,6 +611,27 @@ results enter this adapter. Matching declared properties alone says
 nothing about equality of results, effects or failures. The procedure
 is bounded, so an open claim can remain open even when it is true.
 
+An equation assembled by substitution can start another proof. In
+`tests/lean/verification/scalar_agreement.hl`, the compiler first
+reconstructs both scalar round trips through the packing and payload
+equations. For framed input it also checks the wrapper and checksum.
+Reversing one result and chaining the two gives equality of the returned
+prefix and status for every input and capacity. Applying the same status
+reader gives the second comparison. These laws concern the decoders on
+their respective writers' outputs. They leave the raw and wrapped wire
+bytes distinct.
+
+```sh
+hale verify tests/lean/verification/scalar_agreement.hl --lean agreement --lean-derive --check-lean agreement
+hale ingest-lean --fold-imports --package agreement -o agreement-audit
+```
+
+`tests/lean/verification/label_printers.hl` applies the same argument to
+two printers. Both append high nibbles to a previous sequence and price
+the result. The previous sequence and rate must agree. The compiler
+preserves the exact operation in the rate expression, so a change from
+masking the rate to setting those bits invalidates the comparison.
+
 Use `hale run --lean-derive FILE` or `hale build --lean-derive FILE`
 when a required claim needs this search. These forms request discovery
 during checking and leave the generated program unchanged. Put the
