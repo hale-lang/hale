@@ -3,11 +3,14 @@
 mod algebra;
 mod command;
 mod decide;
+pub mod diagnostic;
 mod execute;
 pub mod formula;
+pub mod index;
 mod history;
 pub mod method;
 mod progress;
+pub(crate) mod subject;
 mod saturate;
 mod state;
 pub mod structural;
@@ -102,6 +105,7 @@ pub(crate) fn derive(
                 }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
+                let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
                 let ranked_value = if terms && term.is_err() && !scratch {
@@ -112,6 +116,7 @@ pub(crate) fn derive(
                 facts.functions.insert(
                     f.name.name.clone(),
                     Body {
+                        projection_issue,
                         ranking: if terms && term.is_err() {
                             progress::ranking(f)
                         } else {
@@ -446,6 +451,7 @@ pub enum Refusal {
     Violated(String),
     Restart { key: i64, reason: String },
     Missing(String),
+    Open(Box<hale_syntax::error::ProofDiagnostic>),
 }
 use Refusal::*;
 type Answer = Result<(), Refusal>;
@@ -493,7 +499,7 @@ fn free(m: &ApplicationModel, id: EntityRef) -> Result<(&str, &Body), Refusal> {
 fn value<'a>(name: &str, b: &'a Body) -> Result<&'a Term, Refusal> {
     b.term
         .as_ref()
-        .map_err(|why| Missing(format!("`{name}` {why}")))
+        .map_err(|why| diagnostic::projection(name, why, b.projection_issue.as_ref()))
 }
 
 fn argument(name: &str, b: &Body, arg: &str) -> Result<usize, Refusal> {
@@ -535,6 +541,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Position(Box<index::word::Proof>),
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -698,12 +705,17 @@ pub fn evaluate<'a>(
             let inputs = reference.inputs.len();
             let mut entries = Vec::new();
             for member in xs {
-                let (name, b) = free(m, *member)?;
+                let (name, arity, actual) = if let Some(step) = subject::get(m, *member) {
+                    let (name, body) = step?;
+                    (name, body.fields.len() + body.arguments.len(), subject::reply(name, body)?)
+                } else {
+                    let (name, b) = free(m, *member)?;
+                    (name, b.inputs.len(), value(name, b)?)
+                };
                 let EntityRef::Function(f) = *member else { unreachable!() };
-                if inputs != b.inputs.len() {
+                if inputs != arity {
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
-                let actual = value(name, b)?;
                 equivalence(name, inputs, actual, expected.clone())?;
                 entries.push((f, actual));
             }
@@ -881,6 +893,20 @@ pub fn evaluate<'a>(
         }
         Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
             for x in xs {
+                if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, *x) {
+                    let facts = &m.analyses.proof_bodies;
+                    if let Some((owner, index, params)) = facts.unit_steps.get(&id) {
+                        let state = facts.states[owner].as_ref().expect("checked receiver update");
+                        let update = &state.updates[*index];
+                        evidence.extend(state::laws(owner, state, spec, true, Some((update, params)))?);
+                        continue;
+                    }
+                }
+                if let Some(step) = subject::get(m, *x) {
+                    let (name, step) = step?;
+                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    continue;
+                }
                 let (name, b) = free(m, *x)?;
                 if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
                     let EntityRef::Function(id) = x else {
@@ -1016,16 +1042,18 @@ pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<J
             let (verdict, diags) = match evaluate(table, m, q) {
                 Ok(_) => (Verdict::Holds, vec![]),
                 Err(e) => {
+                    let report = e.diagnostic(row.ordinal, q);
                     let (v, why) = match e {
                         Invalid(s) => (Verdict::Invalid, s),
                         Violated(s) | Restart { reason: s, .. } => (Verdict::Violated, s),
-                        Missing(s) => (Verdict::Uncertified, s),
+                        Missing(_) | Open(_) => (Verdict::Uncertified, diagnostic::describe(&report)),
                     };
                     let engine = Engine::for_predicate(&q.predicate).name();
-                    let d = Diag::ty(
+                    let mut d = Diag::ty(
                         span_of(&table.provenance, bases, row.provenance),
                         format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
                     );
+                    if v == Verdict::Uncertified { d.proof = Some(Box::new(report)); }
                     (v, vec![d])
                 }
             };
