@@ -82,11 +82,12 @@ thread.
 
 ### Conditional ownership guarantees
 
-`lean/HaleCore/Language/Ownership.lean` proves two language laws using
+`lean/HaleCore/Language/Handles.lean` and `Ownership.lean` prove two language laws using
 the instance and domain identities of the application model. Run
 `lake build` in `lean/HaleCore` to check the proofs and their controls.
-The `Language` target builds separately from the modules shipped in
-generated proof packages. Neither result changes a claim verdict.
+The `Language` target checks the laws separately. Packages for linked
+record methods embed the handle and byte ownership rules. Neither
+language law changes a claim verdict.
 
 **Arena lifetime.** In `HaleCore.Ownership`, an arena is an instance
 paired with its generation (the count of its births in `Config.used`).
@@ -3532,14 +3533,19 @@ a time. `CMP` and `TEST` record the two compared values. `MOV` and
 it. Where a target CPU's scheduling places a move relative to a
 comparison does not change the decoded expression.
 
-A native `@export` callback and a native function that uses a scratch
-subregion have no linked proof. Their frames could only be recognized
-as fixed instruction sequences, and such a sequence changes with the
-target CPU, the C compiler that builds the runtime and the linker. A
-claim any of whose subjects is such a function is left unbound on a
-native target. The manifest lists it under
+A native `@export` callback has no linked proof. Its frame could only
+be recognized as a fixed instruction sequence, and such a sequence
+changes with the target CPU, the C compiler that builds the runtime and
+the linker. A claim any of whose subjects is such a function is left
+unbound on a native target. The manifest lists it under
 `coverage.model_only_ordinals`, and the other claims and the command
-proof are unaffected. Wasm32 decodes both kinds of entry.
+proof are unaffected. Wasm32 decodes that kind of entry.
+
+A native function that uses a scratch subregion is not matched against
+a sequence either. Linux x86-64 and macOS ARM64 follow it one
+instruction at a time into a tree of events, as "Entries in a scratch
+subregion" describes. The other native targets leave a claim over such
+a function unbound, in the same way.
 
 An integer subject outside the target's argument limit also leaves
 its entire claim unbound, including both sides of an equivalence.
@@ -3884,25 +3890,187 @@ sequence needs a checked interpretation before it can pass.
   the parent region stack under successful, serial runtime contracts.
   Allocator internals, out-of-memory behavior and scheduler behavior
   remain assumptions. The contracts do not justify timing or isolation
-  claims. A native target leaves such an entry unbound.
+  claims. Linux x86-64 and macOS ARM64 follow such an entry as a tree
+  of events and state `scope_F` for it too. The other native targets
+  leave it unbound.
+
+### The parts of a linked proof
+
+The linked proofs below, of a `refines` claim, of an entry in a scratch
+subregion, of record state and of a session handler, have four parts,
+and each is named apart from the others.
+
+* The **reference** is a term of the application model. It comes from
+  the source and is the same for every artifact built from it: the
+  reference function's typed body for a `refines` claim,
+  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
+  keyed handler.
+* The **obligation** is a statement that relates a run of the linked
+  code to the reference: `HaleReference.Computes` for a `refines`
+  claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
+  `HaleTrace.Realizes` for a method, and `HaleTrace.accepts` with
+  `run_serves` for a handler. It names no instruction, no analysis and
+  no target, and it covers what a run does that an observer can tell:
+  the word it returns, the state it leaves, the calls it makes with
+  their arguments, their order, and whether it returns.
+* The **discharge** proves the obligation for one artifact. Today it
+  is an instruction reader and an analysis with a soundness theorem,
+  evaluated by the kernel on the linked bytes.
+* The **trusted base** is what the obligation takes without proof. The
+  reader's translation of each instruction is one part. The
+  representation is another: it says where the model's state and
+  arguments are in the machine. The third is the platform's calling
+  convention for every routine the code calls: the routine returns to
+  its caller, and it leaves the callee-saved registers, the registers
+  the caller saved on its stack and the return address as they were.
+
+The trees are defined in three files. `Events.lean` has the tree, its
+terms and `Tree.run`, which is what a tree means: the events of one
+execution and how it ended, for one state of the registers at entry
+and one answer to every load and call. `Tree.value` is the word a
+returning run leaves in the return register. Nothing in that file
+reads an instruction, and every obligation above that mentions a tree
+is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
+has the x86-64 and ARM64 readers that build a tree from linked bytes.
+`Trace.lean` has the session protocol and its check. A reader for
+another target has to produce a tree and nothing else.
+
+Another compiler, another optimization or another target changes the
+bytes the discharge is run on and nothing else. Two artifacts that
+share no instruction meet one obligation or are refused, and the tests
+hold x86-64 and ARM64 builds of one method to one transition. Checking
+an artifact that some other tool produced needs its symbols and a
+representation for it. The compiler supplies the representation today,
+from its own layout and calling convention.
+
+What the obligations do not yet cover is failure in a method, since
+`Realizes` requires the run to return, and anything the model has no
+term for, such as a failed publication in `HaleSession`.
+
+### A `refines` claim on linked entries
+
+`require refines(all G, f)` is bound to the linked entry of each member
+of `G`. The reference is the typed body of `f` that `HaleIR.Refines`
+already names. `f` itself does not have to be linked, and often is not:
+the optimizer inlines it or drops it. The obligation is
+
+```lean
+def HaleReference.Computes {n : Nat}
+    (run : List (BitVec 64) → Option (BitVec 64)) (spec : HaleIR.Expr n .word) : Prop :=
+  ∀ ρ : HaleIR.Inputs n, run (List.ofFn ρ) = some (HaleIR.eval ρ spec)
+```
+
+`c_N_bytes`, or `c_N_fF_bytes` for a group of several, states it with
+`run linked_F` and the reference's body: on every list of arguments the
+linked entry returns the word that body evaluates to, under the typed
+model's own evaluator. `HaleIR.Inputs`, `HaleIR.Expr` and `HaleIR.eval`
+are the definitions the model's theorem uses, not copies of them.
+
+The proof has three steps and none of them is specific to the program.
+`refine_F` relates the entry to the member's own model term.
+`c_N_model` states that the rendering of that term in `refine_F` is
+`HaleIR.eval` of the member's typed body. The model's theorem `c_N`
+gives the member's agreement with the reference. `HaleReference.member`
+reads it out for one member by its place in the theorem's list, where
+each function is named once, which the package decides. A change to a member's linked code
+fails the first step, and a change to the reference fails the model's
+theorem.
+
+A claim is bound for every member or for none. The binding names the
+reference in `reference_function` and `reference_symbol`. A member that
+uses a scratch subregion is bound where such an entry can be read, and
+the claim is left to its model theorem elsewhere. The statement says
+nothing about a member's callers.
+
+`tests/lean/verification/refinement.hl` has two members under one
+reference and a third under another, and `folds.hl` has four counted
+loops against closed forms.
+
+### Entries in a scratch subregion
+
+A free function with a counted loop lowers to arithmetic between two
+runtime calls: `lotus_arena_create_subregion` on the caller's arena,
+and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
+macOS ARM64 the instruction readers follow such an entry into a tree,
+and the obligation is on the tree's runs:
+
+```lean
+def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
+    (t : Tree) (f : List W → Option W) : Prop :=
+  ∀ e : Env, ∃ more₁ more₂,
+    (t.run sp e 0 fun _ => 8) =
+      ([.call create (e.reg arena :: more₁) [] (e.oracle 0),
+        .call release (e.oracle 0 :: more₂) [] (e.oracle 1)], .ret) ∧
+    (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
+```
+
+For every state of the registers at entry and whatever the two calls
+return, a run makes those two calls and no other call, load or store.
+The first is given the arena the caller passed and the second the word
+the first returned. Neither is handed an address in the function's
+frame. The run returns, and the word it returns is `f` of the words in
+the argument registers. `scratch_F` proves it with `run linked_F` for
+`f`, and `refine_F` proves that `run linked_F` is the model's value, as
+for any other entry. The entry names the theorem in
+`regions.execution`, beside the two routines' addresses in
+`regions.targets`, and `hale ingest-lean` takes it as a root of the
+replay inventory.
+
+`HaleTrace.bracket` is the check that discharges it and
+`bracket_checked` is its soundness. The check accepts any code whose
+tree has this shape. It takes the returned word as an expression over
+the argument registers, and refuses a word that a load or a call
+returned, an address, a register the function lost across a call, and
+a choice made on less than a whole word.
+
+`Scratch.balanced` connects a run to the subregion contract
+`HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
+on the contract: a creation has to be of a fresh child of the parent,
+and a release of the newest child. Where the arena the caller passed
+is the contract's parent and the child the creation returned is fresh,
+the replay of a `Scratch` run ends with the regions as it found them.
+The subregion the entry opened is released before it returns, and
+nothing else was released. `scope_F` states the same balance on the
+decoded expression, as on Wasm32.
+
+Proved, for one artifact: the obligation and the balance above.
+Assumed: the reading of each instruction, where the arena and the
+arguments arrive, the calling convention of the two routines, and the
+subregion contract, which covers neither the allocator's internals nor
+a failed creation. Not followed, and so left to the model theorem: an
+entry that allocates in its subregion or makes any other call, a
+branch between the two calls, more arguments than arrive in registers,
+and the other native targets. Such a claim was left to its model
+theorem before as well. What is new is that an entry of this kind
+whose instructions the readers do not know is refused with the rest of
+the artifact proof, as any other linked entry is. A runtime that
+linked without either routine cannot have such an entry.
+
+The readers gained the forms these entries use: on x86-64 `LEA` with
+an index register scaled by one to eight and no displacement or an
+8-bit one, and `IMUL` of two registers. On ARM64, `ADD` and `SUB` of a
+register shifted left by up to three bits, `LSL` by one to three, and
+`MUL`. A term of the tree can be a wrapping product. The record
+analysis of the next section still refuses a product stored to a state
+word.
 
 ### Record state behind the receiver's pointers
 
-A locus whose signed slots are fields of value records keeps each
-record behind a pointer in its receiver, and the receiver decoder above
-reads only the receiver's own words. On Linux x86-64 and macOS ARM64
-the methods of such a locus are read by the instruction readers of the
-session proof below, and their entries have
-`"abi": "hale-record-receiver"`. Wasm32 has no reader for them and the
-linked check refuses the claim there. A locus that mixes scalar and
-record slots is refused, and so is a `linearizable` law over record
-slots.
+A locus with a signed slot in a value record keeps each record behind
+a pointer in its receiver, and the receiver decoder above reads only
+the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+of such a locus are read by the instruction readers of the session
+proof below, and their entries have `"abi": "hale-record-receiver"`.
+Its other signed slots can be the receiver's own words. Wasm32 has no
+reader for these methods and the linked check refuses the claim there.
+A `linearizable` law over such a locus is refused as well.
 
-`cells` in the entry gives, for each slot in field order, the offset
-of the receiver's pointer to the record and the offset of the word in
-the record: the header word, then one pointer for each record in the
-receiver's physical order, and in a record one word for each field in
-declaration order. A method that keeps its records anywhere else fails
+`cells` in the entry gives the word of each slot in field order. A
+slot of the receiver itself is one offset. A slot in a record is the
+offset of the receiver's pointer to the record and the offset of the
+word in the record. The receiver's words follow its header word in its
+physical order, a pointer for each record among them, and a record has
+one word for each field in declaration order. A method that keeps its records anywhere else fails
 the check. Nothing else ties these offsets to the source names, so
 they are trusted in the way the receiver offsets are.
 
@@ -3910,14 +4078,18 @@ they are trusted in the way the receiver offsets are.
 method leaves in each record word in scope, over the words at entry
 and the method's arguments:
 
-* An eight-byte load of one of the receiver's record pointers is that
+* An eight-byte load of a state word of the receiver itself is that
+  word's current value, which is the stored value after a store.
+* A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value, which is the stored value after a store.
+  current value in the same way. A pointer is eight bytes on both
+  targets that are read today.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
-* A store has to be a whole word, of a followed value, to a record
-  word in scope. A store to the receiver, through an argument, or to
-  a word outside the scope is refused.
+* A store has to be a whole word, of a followed value, to a state
+  word in scope. A store to any other word of the receiver, a pointer
+  to a record among them, through an argument, or to a word outside
+  the scope is refused.
 * A test has to compare two followed values as whole words, for
   equality or signed order. The two sides are joined word by word.
 * A call has to be to `lotus_arena_create_subregion`,
@@ -3977,11 +4149,23 @@ one that loads, adds and stores, and a build for another processor
 each meet the same statement or are refused. `update` and `program`
 are one way to meet it.
 
-The representation is part of the statement: `cells`, and `registers`,
-where the arguments arrive. Today the compiler supplies both from its
-own layout and calling convention, and they are trusted. An artifact
-that keeps its records elsewhere would need its own, and nothing reads
-one from an artifact yet.
+The representation is part of the statement: the width of a pointer,
+`cells`, and `registers`, where the arguments arrive. Today the
+compiler supplies all three from its own layout and calling
+convention, and they are trusted. An artifact that keeps its records
+elsewhere would need its own, and nothing reads one from an artifact
+yet.
+
+The width of a pointer is the first argument of `Realizes`, and of
+`update`, `program`, `Sep` and `Keeps`: `.eight`, or `.four` for a
+target whose addresses are 32 bits. A state word is eight bytes at
+either width. A record's address is the pointer's bytes read as an
+unsigned number, a load is a pointer load only when it reads exactly
+those bytes, and separation is stated over them: a state word may
+begin where a four-byte pointer ends. The entry gives the width as
+`pointer_bytes`. Both native targets use `.eight`. The four-byte case
+is proved and exercised on trees written by hand, and no reader
+produces one from a linked file yet.
 
 The package then proves, for each method:
 
@@ -3989,6 +4173,27 @@ The package then proves, for each method:
   projected transition for every state and every argument.
 * `commit_lL_mM`: `Realizes` for the linked method and
   `transition_lL_mM`, from `update_runs`.
+* `owned_lL_mM` derives that same transition from a live allocation
+  layout and a bound on the bytes a call can change.
+
+`HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
+and numbers them by their index within it. An address has at most one
+allocation and byte index at a time. The allocation identity includes
+the arena generation. The layout labels the receiver allocation zero
+and each record by its pointer slot plus one. It ties each offset to a
+whole word. Two distinct slots cannot overlap, even across modular
+address wrap. This yields both fields of `HaleTrace.Sep`.
+
+`HaleTrace.Frame` bounds each call's changed bytes by allocations
+outside the protected set. `Layout.keeps` derives the two equalities
+of `Keeps` from this bound and the same layout. A different instance
+confined to bytes it has permission to reach also satisfies `Keeps`
+for private records with no outstanding loan (`Layout.foreign`).
+A live handle alone allows loans. Applying either theorem requires
+evidence about the real allocator, the lifetime of the mapped storage
+and the callees' footprint. A layout witness alone does not bound
+writes by foreign code. The manifest names the conditional theorem in
+`ownership` and its premises in `ownership_requires`.
 
 A method that can fail is outside the obligation, which requires the
 run to return. The analysis refuses a path that halts.
@@ -4083,8 +4288,21 @@ zero and whose marker read as the model's ledger, made exactly the
 publications the model's worker makes, each with the handler's
 subject, payload and key, and the model ends with the ledger set and
 the receiver released. That the marker byte stands for the model's
-ledger is a premise. A run that ends in the root panic is outside the
-theorem, since the model has no failed publication.
+ledger is a premise.
+
+An accepted run that halts in the root panic has a separate terminal
+outcome. `c_N_abort` applies `run_aborts` to the linked wrapper. Its
+single well-formed dispatch attempt saw an unset marker and returned
+zero in the low four bytes. The wrapper made no marker store and the
+run cannot also satisfy the return rule. For a held receiver whose
+ledger agrees with the marker, `HaleSession.Aborts` records the old
+marker, the attempt and the replies an external observer saw. It has
+no next worker state. The delivery contract constrains the replies
+attributable to the failed call. `noDelivery` preserves reply history.
+Without this premise a visible reply is consistent with the same
+failure. Neither the success theorem nor the abort theorem establishes
+durable recovery. The linked entry names the theorem in `runtime.abort`.
+Ingestion audits the execution, abort and ownership roots separately.
 
 What stays trusted is the reader: its
 translation of each instruction into the tree. The premises are

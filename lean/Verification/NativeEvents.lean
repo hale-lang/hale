@@ -1,0 +1,610 @@
+/- Readers for System V x86-64 and AArch64. Each follows the linked
+   bytes one instruction at a time from the entry and builds the tree
+   of what the code does. Registers hold terms over the entry
+   registers, the values loaded and the results of calls. The frame is
+   private until its address is passed to a call. An instruction
+   outside the set ends the path in a `stuck` leaf, which no check
+   accepts. These definitions are the reading of the instructions that
+   every proof over a tree trusts: there is no theorem here relating
+   them to a processor. -/
+namespace HaleTrace
+
+structure State where
+  regs : List (Nat × Term) := []
+  sp : Int := 0
+  -- Registers this function pushed, by offset from the entry RSP.
+  saved : List (Int × Term) := []
+  -- Its other stack words. A call that receives a frame address may
+  -- rewrite these, never the pushed registers or the return address.
+  frame : List (Int × Nat × Term) := []
+  flags : Option Test := none
+  site : Nat := 0
+  -- How many bytes each load read, by its event number.
+  widths : List (Nat × Nat) := []
+
+def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
+def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
+
+def signed (n bits : Nat) : Int :=
+  if n < 2^(bits-1) then (n : Int) else (n : Int) - (2^bits : Nat)
+
+def le32 (code : List Nat) (p : Nat) : Option Nat := do
+  return (← code[p]?) + 256 * (← code[p+1]?) + 65536 * (← code[p+2]?) + 16777216 * (← code[p+3]?)
+
+/-- A branch target has to lie in the function's window. -/
+def inside (code : List Nat) (t : Int) : Option Nat :=
+  if 0 ≤ t && t < code.length then some t.toNat else none
+
+inductive Operand where
+  | reg (r : Nat)
+  | mem (address : Term)
+
+/-- ModRM at `p`, with `tail` immediate bytes after the operand. Gives
+    the register field, the operand and the position after it. Forms:
+    register, [base], [base+disp8], [base+disp32], [RSP+disp],
+    [R12+disp] and [RIP+disp32]. An index register is refused. -/
+def modrm (base : Nat) (code : List Nat) (p rex tail : Nat) (s : State) :
+    Option (Nat × Operand × Nat) := do
+  let m ← code[p]?
+  let mode := m / 64
+  let reg := m / 8 % 8 + 8 * (rex / 4 % 2)
+  let rm := m % 8
+  if mode == 3 then return (reg, .reg (rm + 8 * (rex % 2)), p+1)
+  if rm == 4 then
+    -- A SIB byte with no index names the stack pointer, or R12 with
+    -- REX.B.
+    guard (code[p+1]? == some 0x24 && rex / 2 % 2 == 0)
+    if rex % 2 == 1 then
+      let b := s.get 12
+      if mode == 0 then return (reg, .mem b, p+2)
+      if mode == 1 then return (reg, .mem (b.offset (signed (← code[p+2]?) 8)), p+3)
+      return (reg, .mem (b.offset (signed (← le32 code (p+2)) 32)), p+6)
+    if mode == 0 then return (reg, .mem (.frame s.sp), p+2)
+    if mode == 1 then return (reg, .mem (.frame (s.sp + signed (← code[p+2]?) 8)), p+3)
+    return (reg, .mem (.frame (s.sp + signed (← le32 code (p+2)) 32)), p+6)
+  if mode == 0 && rm == 5 then
+    let d := signed (← le32 code (p+1)) 32
+    return (reg, .mem (.image ((base + p + 5 + tail : Nat) + d)), p+5)
+  let b := s.get (rm + 8 * (rex % 2))
+  if mode == 0 then return (reg, .mem b, p+1)
+  if mode == 1 then return (reg, .mem (b.offset (signed (← code[p+1]?) 8)), p+2)
+  return (reg, .mem (b.offset (signed (← le32 code (p+1)) 32)), p+5)
+
+inductive Next where
+  | go (pc : Nat) (s : State)
+  | emit (e : Event) (pc : Nat) (s : State)
+  | emit2 (first second : Event) (pc : Nat) (s : State)
+  | fork (c : Test) (equal other : Nat) (s : State)
+  | done (t : Tree)
+
+/-- RBX, RBP and R12 to R15 survive a call and must survive this one. -/
+def preserved : List Nat := [3,5,12,13,14,15]
+
+/-- A load. The frame answers from what this function stored there. -/
+def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :=
+  match a with
+  | .frame o => do
+    let (n,v) ← s.frame.lookup o
+    guard (n == bytes)
+    return .go pc (s.put r v)
+  | a => some (.emit (.load a bytes) pc
+      ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
+
+/-- A comparison with a literal. A value zero-extended from a narrower
+    load is compared at that load's width. -/
+def State.compare (s : State) (bytes : Nat) (a : Term) (imm : Nat) : Test :=
+  match a with
+  | .read site =>
+    match s.widths.lookup site with
+    | some n =>
+      if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm, .eq⟩ else ⟨bytes, a, .lit imm, .eq⟩
+    | none => ⟨bytes, a, .lit imm, .eq⟩
+  | a => ⟨bytes, a, .lit imm, .eq⟩
+
+/-- A compare of memory with an immediate. -/
+def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Next :=
+  match a with
+  | .frame _ => none
+  | a => some (.emit (.load a bytes) pc
+      {s with site := s.site+1, flags := some ⟨bytes, .read s.site, .lit imm, .eq⟩})
+
+/-- What a store of `bytes` bytes keeps of a value. A literal is
+    truncated to those bytes. Any other value narrower than a word is
+    not followed, so a later load of it is unknown. -/
+def Term.narrow (v : Term) (bytes : Nat) : Option Term :=
+  match v with
+  | .lit n => some (.lit (n % 2^(8*bytes)))
+  | v => if bytes ≥ 8 then some v else none
+
+/-- A store. Memory keeps `bytes` bytes of the value and no more, and
+    a load of the same width zero-extends them. -/
+def State.store (s : State) (a : Term) (bytes : Nat) (v : Term) (pc : Nat) : Option Next := do
+  let v ← v.narrow bytes
+  match a with
+  | .frame o =>
+    guard (o ≥ s.sp && o + bytes ≤ 0)
+    guard (s.saved.all fun e => o + bytes ≤ e.1 || e.1 + 8 ≤ o)
+    guard (s.frame.all fun e => e.1 == o || o + bytes ≤ e.1 || e.1 + e.2.1 ≤ o)
+    return .go pc {s with frame := (o,bytes,v) :: s.frame.filter fun e => e.1 != o}
+  | a => return .emit (.store a bytes v) pc {s with site := s.site+1}
+
+/-- A compare of a word in memory with a register. `c` makes the test
+    from the word. -/
+def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option Next :=
+  match a with
+  | .frame o => do
+    let (n,v) ← s.frame.lookup o
+    guard (n == 8)
+    return .go pc {s with flags := some (c v)}
+  | a => some (.emit (.load a 8) pc
+      {s with site := s.site+1, widths := (s.site,8) :: s.widths, flags := some (c (.read s.site))})
+
+/-- A whole word of memory read, changed and written back by one
+    instruction. The stack is not changed this way. -/
+def State.modify (s : State) (a : Term) (f : Term → Term) (pc : Nat) : Option Next :=
+  match a with
+  | .frame _ => none
+  | a => some (.emit2 (.load a 8) (.store a 8 (f (.read s.site))) pc
+      {s with site := s.site+2, widths := (s.site,8) :: s.widths, flags := none})
+
+def State.raise (s : State) (sp : Int) : State :=
+  {s with
+    sp := sp
+    frame := s.frame.filter (fun e => e.1 ≥ sp)
+    saved := s.saved.filter (fun e => e.1 ≥ sp)}
+
+def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : State) :
+    Option Next := do
+  let b0 ← code[pc]?
+  if b0 == 0xc3 then
+    return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
+      else .stuck pc)
+  if b0 == 0x90 then return .go (pc+1) s
+  if b0 == 0xe8 then
+    let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
+    -- RSP is 16-byte aligned at a call. The entry RSP is 8 past that.
+    guard ((s.sp - 8) % 16 == 0)
+    -- Six arguments in registers and the seventh in the word at RSP.
+    let seventh := match s.frame.lookup s.sp with
+      | some (8, v) => v
+      | _ => Term.fresh (64 * s.site + 40)
+    let args := [7,6,2,1,8,9].map s.get ++ [seventh]
+    let escapes := args.any fun | .frame _ => true | _ => false
+    let s := s.raise s.sp
+    let live := s.frame
+    let e := Event.call target args (if escapes then live else [])
+    if noreturn.contains target then return .done (.step e .halt)
+    let regs := (0, Term.result s.site) ::
+      (preserved.map fun r => (r, s.get r)) ++
+      ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
+    return .emit e (pc+5)
+      {s with regs, frame := [], flags := none, site := s.site+1}
+  if b0 == 0xeb then
+    return .go (← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)) s
+  if b0 == 0xe9 then
+    let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
+    let near : Int := target - (base : Int)
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A jump out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && preserved.all fun r => s.get r == .arg r)
+    let args := [7,6,2,1,8,9].map s.get ++ [Term.fresh (64 * s.site + 40)]
+    return .done (.step (.call target args [])
+      (if noreturn.contains target then .halt else .ret (.result s.site)))
+  if b0 == 0x74 || b0 == 0x75 || (0x7c ≤ b0 && b0 ≤ 0x7f) then
+    let c ← s.flags
+    let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
+    -- JE and JNE test equality. JL, JGE, JLE and JG test the signed
+    -- order of a whole-word compare.
+    let rel ← if b0 < 0x76 then some Rel.eq else
+      if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
+    let c := {c with rel}
+    return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
+  let rex := if 0x40 ≤ b0 && b0 < 0x50 then b0 else 0
+  let p := if rex == 0 then pc else pc+1
+  let op ← code[p]?
+  let wide := rex ≥ 0x48
+  if 0x50 ≤ op && op < 0x58 then
+    let r := op-0x50 + 8*(rex%2)
+    guard (r != 4)
+    let sp := s.sp - 8
+    return .go (p+1) {s with sp, saved := (sp,s.get r) :: s.saved}
+  if 0x58 ≤ op && op < 0x60 then
+    let r := op-0x58 + 8*(rex%2)
+    guard (r != 4)
+    let v ← s.saved.lookup s.sp
+    return .go (p+1) ((s.put r v).raise (s.sp+8))
+  if 0xb8 ≤ op && op < 0xc0 then
+    -- MOV r32,imm32 zero-extends and keeps the flags.
+    guard (!wide)
+    let r := op-0xb8 + 8*(rex%2)
+    guard (r != 4)
+    return .go (p+5) (s.put r (.lit (← le32 code (p+1))))
+  if op == 0x31 then
+    -- XOR r32,r32 on one register clears all of it.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let .reg r := operand | none
+    guard (!wide && r == reg && r != 4)
+    return .go next {s.put r (.lit 0) with flags := none}
+  if op == 0x85 then
+    -- TEST x,x compares x with zero.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let .reg r := operand | none
+    guard (r == reg)
+    return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0, .eq⟩}
+  if op == 0x80 || op == 0xc6 then
+    let (reg,operand,next) ← modrm base code (p+1) rex 1 s
+    let .mem a := operand | none
+    let imm ← code[next]?
+    if op == 0x80 then
+      guard (reg % 8 == 7)
+      return ← s.probe a 1 imm (next+1)
+    guard (reg % 8 == 0)
+    return ← s.store a 1 (.lit imm) (next+1)
+  if op == 0x83 then
+    let (reg,operand,next) ← modrm base code (p+1) rex 1 s
+    let imm ← code[next]?
+    let bytes := if wide then 8 else 4
+    match operand, reg % 8 with
+    | .mem a, 7 =>
+      -- CMP sign-extends imm8. Only a non-negative literal is read.
+      guard (imm < 128)
+      return ← s.probe a bytes imm (next+1)
+    | .reg r, 7 =>
+      guard (r != 4 && imm < 128)
+      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm, .eq⟩}
+    | .reg 4, 5 =>
+      guard (wide && imm < 128 && imm % 8 == 0)
+      return .go (next+1) {s with sp := s.sp - imm, flags := none}
+    | .reg 4, 0 =>
+      guard (wide && imm < 128 && imm % 8 == 0 && s.sp + imm ≤ 0)
+      return .go (next+1) {s.raise (s.sp + imm) with flags := none}
+    | .reg r, 0 =>
+      -- ADD and SUB of a non-negative imm8 to a whole register or word.
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset imm) with flags := none}
+    | .reg r, 5 =>
+      guard (wide && imm < 128)
+      return .go (next+1) {s.put r ((s.get r).offset (-(imm : Int))) with flags := none}
+    | .mem a, 0 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset imm) (next+1)
+    | .mem a, 5 =>
+      guard (wide && imm < 128)
+      return ← s.modify a (·.offset (-(imm : Int))) (next+1)
+    | _, _ => none
+  -- Everything below has a 64-bit operand size.
+  guard wide
+  if op == 0x0f then
+    let cc ← code[p+1]?
+    let (reg,operand,next) ← modrm base code (p+2) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4 && reg != 4)
+    if cc == 0xaf then
+      -- IMUL r64,r64 keeps the low word of the product. What it leaves
+      -- in the flags is not a comparison.
+      return .go next {s.put reg (.mul (s.get reg) (s.get r)) with flags := none}
+    -- CMOVcc r64,r64 on the recorded comparison: equal, not equal and
+    -- the signed orders of a whole-word compare.
+    let c ← s.flags
+    let (rel, moves) ← match cc with
+      | 0x44 => some (Rel.eq, true)
+      | 0x45 => some (Rel.eq, false)
+      | 0x4c => if c.bytes == 8 then some (Rel.lt, true) else none
+      | 0x4d => if c.bytes == 8 then some (Rel.lt, false) else none
+      | 0x4e => if c.bytes == 8 then some (Rel.le, true) else none
+      | 0x4f => if c.bytes == 8 then some (Rel.le, false) else none
+      | _ => none
+    let v := if moves then Term.pick c.bytes rel c.a c.b (s.get r) (s.get reg)
+      else Term.pick c.bytes rel c.a c.b (s.get reg) (s.get r)
+    return .go next (s.put reg v)
+  if op == 0xff then
+    -- INC and DEC of a whole register or word.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let d : Int ← match reg % 8 with
+      | 0 => some 1
+      | 1 => some (-1)
+      | _ => none
+    match operand with
+    | .reg r =>
+      guard (r != 4)
+      return .go next {s.put r ((s.get r).offset d) with flags := none}
+    | .mem a => return ← s.modify a (·.offset d) next
+  if op == 0xc7 then
+    let (reg,operand,next) ← modrm base code (p+1) rex 4 s
+    let .mem a := operand | none
+    guard (reg % 8 == 0)
+    let imm ← le32 code next
+    guard (imm < 2^31)
+    return ← s.store a 8 (.lit imm) (next+4)
+  let m ← code[p+1]?
+  let sib := (code[p+2]?).getD 0
+  let index := sib / 8 % 8 + 8 * (rex / 2 % 2)
+  if op == 0x8d && m / 64 < 2 && m % 8 == 4 && index != 4 then
+    -- LEA with an index register: base + index * 2^scale, with no
+    -- displacement or an 8-bit one. It is arithmetic: nothing is read.
+    let reg := m / 8 % 8 + 8 * (rex / 4 % 2)
+    let b := sib % 8 + 8 * (rex % 2)
+    -- Without a displacement, base 5 means a 32-bit one and no base.
+    guard (reg != 4 && b != 4 && !(m / 64 == 0 && sib % 8 == 5))
+    let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
+    if m / 64 == 0 then return .go (p+3) (s.put reg sum)
+    return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)))
+  let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+  match op, operand with
+  | 0x89, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next (s.put r (s.get reg))
+  | 0x89, .mem a =>
+    guard (reg != 4)
+    return ← s.store a 8 (s.get reg) next
+  | 0x39, .reg r =>
+    -- CMP r/m64,r64 compares the first operand with the second.
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get r, s.get reg, .eq⟩}
+  | 0x3b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s with flags := some ⟨8, s.get reg, s.get r, .eq⟩}
+  | 0x01, .reg r =>
+    -- ADD and SUB of two registers, or of a register to a word.
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.add (s.get r) (s.get reg)) with flags := none}
+  | 0x29, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put r (.sub (s.get r) (s.get reg)) with flags := none}
+  | 0x03, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.add (s.get reg) (s.get r)) with flags := none}
+  | 0x2b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next {s.put reg (.sub (s.get reg) (s.get r)) with flags := none}
+  | 0x39, .mem a =>
+    -- CMP of a word in memory with a register, and the reverse.
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, v, s.get reg, .eq⟩) next
+  | 0x3b, .mem a =>
+    guard (reg != 4)
+    return ← s.weigh a (fun v => ⟨8, s.get reg, v, .eq⟩) next
+  | 0x01, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.add · (s.get reg)) next
+  | 0x29, .mem a =>
+    guard (reg != 4)
+    return ← s.modify a (.sub · (s.get reg)) next
+  | 0x8b, .reg r =>
+    guard (r != 4 && reg != 4)
+    return .go next (s.put reg (s.get r))
+  | 0x8b, .mem a =>
+    guard (reg != 4)
+    return ← s.load a 8 reg next
+  | 0x8d, .mem a =>
+    guard (reg != 4)
+    return .go next (s.put reg a)
+  | _, _ => none
+
+namespace Arm
+
+/-- X19 to X29 survive a call and must survive this one. -/
+def preserved : List Nat := [19,20,21,22,23,24,25,26,27,28,29]
+
+def field (w lo bits : Nat) : Int := signed ((w >>> lo) % 2^bits) bits
+
+/-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
+    where the encoding says so and is refused elsewhere. -/
+def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : State) :
+    Option Next := do
+  let w ← le32 code pc
+  let rd := w % 32
+  let rn := (w >>> 5) % 32
+  if w == 0xd65f03c0 then
+    -- RET through X30.
+    return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
+      then .ret (s.get 0) else .stuck pc)
+  if w == 0xd503201f then return .go (pc+4) s
+  if w >>> 26 == 0x25 then
+    -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
+    let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
+    guard (s.sp % 16 == 0)
+    let args := [0,1,2,3,4,5,6].map s.get
+    let escapes := args.any fun | .frame _ => true | _ => false
+    let s := s.raise s.sp
+    let e := Event.call target args (if escapes then s.frame else [])
+    if noreturn.contains target then return .done (.step e .halt)
+    let regs := (0, Term.result s.site) ::
+      (preserved.map fun r => (r, s.get r)) ++
+      ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
+      [(30, Term.fresh (64 * s.site + 30))]
+    return .emit e (pc+4)
+      {s with regs, frame := [], flags := none, site := s.site+1}
+  if w >>> 26 == 0x05 then
+    let near : Int := (pc : Int) + 4 * signed (w % 2^26) 26
+    if 0 ≤ near && near < code.length then return .go near.toNat s
+    -- A branch out of the function is a tail call: the callee returns
+    -- to this function's caller, so the frame has to be gone already.
+    guard (s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
+    let target : Int := ((base : Nat) : Int) + near
+    let args := [0,1,2,3,4,5,6].map s.get
+    return .done (.step (.call target args [])
+      (if noreturn.contains target then .halt else .ret (.result s.site)))
+  if w &&& 0xff000010 == 0x54000000 then
+    -- B.EQ and B.NE test equality. B.GE, B.LT, B.GT and B.LE test the
+    -- signed order of a whole-word compare.
+    let c ← s.flags
+    let target ← inside code ((pc : Int) + 4 * field w 5 19)
+    let cond := w % 16
+    if cond == 0 then return .fork c target (pc+4) s
+    if cond == 1 then return .fork c (pc+4) target s
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .fork {c with rel := .lt} (pc+4) target s
+    | 11 => return .fork {c with rel := .lt} target (pc+4) s
+    | 12 => return .fork {c with rel := .le} (pc+4) target s
+    | 13 => return .fork {c with rel := .le} target (pc+4) s
+    | _ => none
+  if w &&& 0xffe00000 == 0x8b000000 || w &&& 0xffe00000 == 0xcb000000 then
+    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left by up to
+    -- three bits. A shift by one is Xm added to itself.
+    let rm := (w >>> 16) % 32
+    let amount := (w >>> 10) % 64
+    guard (rd != 31 && rn != 31 && rm != 31 && amount ≤ 3)
+    let m := (s.get rm).doubled amount
+    let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0fc00 == 0x9b007c00 then
+    -- MUL Xd,Xn,Xm, which is MADD with the zero register added.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    return .go (pc+4) (s.put rd (.mul (s.get rn) (s.get rm)))
+  if w &&& 0xffc00000 == 0xd3400000 then
+    -- LSL Xd,Xn,#n for n from one to three, which is UBFM with
+    -- immr = 64 - n and imms = 63 - n.
+    let immr := (w >>> 16) % 64
+    let imms := (w >>> 10) % 64
+    guard (rd != 31 && rn != 31 && imms + 1 == immr && 61 ≤ immr)
+    return .go (pc+4) (s.put rd ((s.get rn).doubled (64 - immr)))
+  if w &&& 0xffe00c00 == 0x9a800000 then
+    -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
+    -- condition says, Xm elsewhere. Register 31 is the zero register.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31)
+    let c ← s.flags
+    let n := if rn == 31 then Term.lit 0 else s.get rn
+    let m := if rm == 31 then Term.lit 0 else s.get rm
+    let cond := (w >>> 12) % 16
+    if cond == 0 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b n m))
+    if cond == 1 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b m n))
+    guard (c.bytes == 8)
+    match cond with
+    | 10 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b m n))
+    | 11 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b n m))
+    | 12 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b m n))
+    | 13 => return .go (pc+4) (s.put rd (.pick 8 .le c.a c.b n m))
+    | _ => none
+  if w &&& 0xffe0fc1f == 0xeb00001f then
+    -- CMP Xn,Xm.
+    let rm := (w >>> 16) % 32
+    guard (rn != 31 && rm != 31)
+    return .go (pc+4) {s with flags := some ⟨8, s.get rn, s.get rm, .eq⟩}
+  if w >>> 22 == 0x2a6 then
+    -- STP Xt1,Xt2,[SP,#imm]!: lower SP, then save the pair there.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let o := s.sp + 8 * field w 15 7
+    guard (o + 16 ≤ s.sp && o ≥ -4096 && o % 16 == 0)
+    return .go (pc+4) {s with sp := o, saved := (o, s.get rd) :: (o+8, s.get rt2) :: s.saved}
+  if w >>> 22 == 0x2a3 then
+    -- LDP Xt1,Xt2,[SP],#imm: restore the pair at SP, then raise SP.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let a ← s.saved.lookup s.sp
+    let b ← s.saved.lookup (s.sp+8)
+    let o := s.sp + 8 * field w 15 7
+    guard (o ≥ s.sp + 16 && o ≤ 0 && o % 16 == 0)
+    return .go (pc+4) (((s.put rd a).put rt2 b).raise o)
+  if w &&& 0x7e000000 == 0x34000000 then
+    -- CBZ and CBNZ compare a register with zero.
+    guard (rd != 31)
+    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
+    let target ← inside code ((pc : Int) + 4 * field w 5 19)
+    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0x7fc0001f == 0x7100001f then
+    -- CMP Rn,#imm12.
+    guard (rn != 31)
+    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rn) ((w >>> 10) % 4096)
+    return .go (pc+4) {s with flags := some c}
+  if w &&& 0xbfc00000 == 0x91000000 then
+    -- ADD and SUB Xd|SP,Xn|SP,#imm12.
+    let imm : Int := ((w >>> 10) % 4096 : Nat)
+    let d := if (w >>> 30) % 2 == 1 then -imm else imm
+    let v := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
+    if rd == 31 then
+      let .frame o := v | none
+      guard (o ≤ 0 && o ≥ -4096 && o % 16 == 0)
+      return .go (pc+4) (if o ≥ s.sp then s.raise o else {s with sp := o})
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0ffe0 == 0xaa0003e0 then
+    -- MOV Xd,Xm.
+    let rm := (w >>> 16) % 32
+    guard (rm != 31 && rd != 31)
+    return .go (pc+4) (s.put rd (s.get rm))
+  if w &&& 0x7fe00000 == 0x52800000 then
+    -- MOVZ with no shift, to W or X. Either clears the rest.
+    guard (rd != 31)
+    return .go (pc+4) (s.put rd (.lit ((w >>> 5) % 65536)))
+  if w &&& 0x9f000000 == 0x90000000 then
+    -- ADRP.
+    guard (rd != 31)
+    let off := ((w >>> 5) % 524288) * 4 + (w >>> 29) % 4
+    let page : Int := (((base + pc) / 4096 * 4096 : Nat) : Int)
+    return .go (pc+4) (s.put rd (.image (page + 4096 * signed off 21)))
+  if w &&& 0xff800000 == 0xa9000000 && rn != 31 then
+    -- STP and LDP Xt1,Xt2,[Xn,#imm]: two words through a register, the
+    -- first at the lower address. The stack is not reached this way.
+    let rt2 := (w >>> 10) % 32
+    guard (rd != 31 && rt2 != 31)
+    let pair : Option Next :=
+      match (s.get rn).offset (8 * field w 15 7) with
+      | .frame _ => none
+      | a =>
+        if (w >>> 22) % 2 == 1 then
+          if rd != rt2 && rd != rn && rt2 != rn then
+            let s' := {s with site := s.site+2,
+                              widths := (s.site+1,8) :: (s.site,8) :: s.widths}
+            some (.emit2 (.load a 8) (.load (a.offset 8) 8) (pc+4)
+              ((s'.put rd (.read s.site)).put rt2 (.read (s.site+1))))
+          else none
+        else
+          some (.emit2 (.store a 8 (s.get rd)) (.store (a.offset 8) 8 (s.get rt2)) (pc+4)
+            {s with site := s.site+2})
+    return ← pair
+  if w &&& 0xff800000 == 0xa9000000 then
+    -- STP and LDP Xt1,Xt2,[SP,#imm]: the registers this function saves.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let o := s.sp + 8 * field w 15 7
+    if (w >>> 22) % 2 == 1 then
+      let a ← s.saved.lookup o
+      let b ← s.saved.lookup (o+8)
+      return .go (pc+4) ((s.put rd a).put rt2 b)
+    guard (o ≥ s.sp && o + 16 ≤ 0)
+    guard (s.frame.all fun e => o + 16 ≤ e.1 || e.1 + e.2.1 ≤ o)
+    let rest := s.saved.filter fun e => e.1 != o && e.1 != o+8
+    return .go (pc+4) {s with saved := (o, s.get rd) :: (o+8, s.get rt2) :: rest}
+  if w &&& 0x3f000000 == 0x39000000 then
+    -- LDRB, LDR, STRB and STR with an unsigned scaled offset.
+    let size := w >>> 30
+    let opc := (w >>> 22) % 4
+    guard ((size == 0 || size == 2 || size == 3) && opc ≤ 1)
+    let bytes := 2^size
+    let d : Int := (((w >>> 10) % 4096) * bytes : Nat)
+    let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
+    if opc == 1 then
+      guard (rd != 31)
+      return ← s.load a bytes rd (pc+4)
+    -- Register 31 as the source of a store is the zero register.
+    return ← s.store a bytes (if rd == 31 then .lit 0 else s.get rd) (pc+4)
+  none
+
+end Arm
+
+def explore (step : Nat → State → Option Next) : Nat → Nat → State → Tree
+  | 0, pc, _ => .stuck pc
+  | fuel+1, pc, s =>
+    match step pc s with
+    | none => .stuck pc
+    | some (.go pc' s') => explore step fuel pc' s'
+    | some (.emit e pc' s') => .step e (explore step fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
+    | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
+    | some (.done t) => t
+
+/-- The tree of the code at `base` on System V x86-64. A call to one of
+    `noreturn` ends its path. -/
+def readSysV (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
+  explore (step base noreturn code) 256 0 {}
+
+/-- The same on AArch64. -/
+def readARM (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
+  explore (Arm.step base noreturn code) 256 0 {}
+
+end HaleTrace

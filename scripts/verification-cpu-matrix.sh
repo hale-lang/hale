@@ -11,9 +11,10 @@
 # the decoders accept, and nothing more.
 #
 # Four fixtures are not expected to pass on any CPU. logging.hl needs
-# its adapter and obligations.hl is a negative fixture. refinement.hl
-# and settings.hl carry claims that have no linked proof yet:
-# `refines`, and a method reached through a seam.
+# its adapter and obligations.hl is a negative fixture. settings.hl and
+# expression.hl carry claims that have no linked proof yet: a method
+# reached through a seam, and a structural refinement over a recursive
+# type.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}
