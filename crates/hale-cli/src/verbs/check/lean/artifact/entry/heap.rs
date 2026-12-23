@@ -146,6 +146,7 @@ pub(super) fn select<'a>(
     model: &'a ApplicationModel,
     table: &'a ClaimIrTable,
     theorems: &[Theorem],
+    target: TargetSpec,
 ) -> Result<(Vec<Law<'a>>, Vec<ReadField>), String> {
     let mut out = vec![];
     let mut reads = vec![];
@@ -223,7 +224,19 @@ pub(super) fn select<'a>(
                 .get(name)
                 .and_then(|s| s.as_ref().ok())
                 .ok_or("missing state transitions")?;
-            if machine.updates.is_empty() {
+            // A child's methods are transitions of this state too, so
+            // a locus with no method of its own can still have some.
+            // That holds where a child's method can be read. Anywhere
+            // else such a locus has nothing to bind, as before.
+            let states = &model.analyses.proof_bodies.states;
+            let inherited = record::followed(target)
+                && machine.children.iter().any(|(_, child)| {
+                    states
+                        .get(child)
+                        .and_then(|s| s.as_ref().ok())
+                        .is_some_and(|s| !s.updates.is_empty())
+                });
+            if machine.updates.is_empty() && !inherited {
                 missing.push(name);
                 continue;
             }

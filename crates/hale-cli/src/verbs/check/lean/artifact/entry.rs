@@ -479,7 +479,7 @@ pub(super) fn emit(
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
-    let (states, reads) = heap::select(model, table, theorems)?;
+    let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
     if selected.is_empty()
