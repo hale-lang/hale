@@ -4361,6 +4361,10 @@ imports the union of the manifest's model, derivation, execution and
 linked theorem roots. It records the roots in `roots.txt`. A manifest
 with no theorem roots cannot be audited. If supplied, the linked file
 must match the manifest's byte length and SHA-256.
+For a supplied Wasm module Lean also checks that the entire byte
+sequence equals the imported `artifactBytes` used by the instruction
+reader. This includes custom sections and trailing zero bytes. Omitting
+`--artifact` leaves the external file unchecked.
 
 Before folding imports, each direct artifact proof must be a theorem
 or lemma with a body declared in the package's `Artifact` module.
