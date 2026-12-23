@@ -146,7 +146,6 @@ pub(super) fn emit(
     table: &ClaimIrTable,
     folds: &[wasm_fold::Fold],
     text: &mut String,
-    target: TargetSpec,
     checked: &mut BTreeMap<usize, String>,
 ) -> Option<serde_json::Value> {
     let program = &model.analyses.proof_bodies.structural;
@@ -185,9 +184,8 @@ pub(super) fn emit(
                 matches!((x, y), (Value::Apply(f,a), Value::Apply(g,b))
                     if member(f) && member(g) && a == b)
             });
-        command::machine(text, target);
+        let names = command::wasm_heap(text);
         for lib in [
-            command::WASM,
             include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmTests.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmProgram.lean"),
@@ -201,10 +199,6 @@ pub(super) fn emit(
                 "../../../../../../../../lean/Verification/WasmCases.lean"
             ));
         }
-        let names = command::runtime_symbols()
-            .into_iter()
-            .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
-            .collect::<Vec<_>>();
         writeln!(
             text,
             "
@@ -240,7 +234,7 @@ theorem command_checked :
     rw [eq] at h
     exact h.printed
 ",
-                lean_list(&names)
+                names
             )
             .unwrap();
             checked.insert(main, "command_checked".into());
@@ -288,7 +282,7 @@ theorem command_prints :
 ",
             lean_list(&pairs),
             last.event(),
-            lean_list(&names)
+            names
         )
         .unwrap();
         checked.insert(main, "command_checked".into());

@@ -146,7 +146,7 @@ theorem Gap.internal (h : Gap l rt a o u v ds) (x : W × Unit) :
 
 -- This relation checks the event list from the linked instructions.
 -- The two calls need not see the same request, even on the same receiver.
-structure Run (l : Layout) (rt : Runtime) (body : Tree) (o : Observer S E)
+structure Executed (l : Layout) (rt : Runtime) (body : Tree) (o : Observer S E)
     (i : Interval) (env a b : Env) (s u v t : Caller) (p q : W)
     (r r' : Note) (ds : List Did) : Prop where
   trace : i.run env = Did.call i.target [a.reg 0,a.reg 1] [] p ::
@@ -155,6 +155,11 @@ structure Run (l : Layout) (rt : Runtime) (body : Tree) (o : Observer S E)
   first : Returned l rt body o a s u p r
   gap : Gap l rt a o u v ds
   last : Returned l rt body o b v t q r'
+
+structure Run (l : Layout) (rt : Runtime) (body : Tree) (o : Observer S E)
+    (i : Interval) (env a b : Env) (s u v t : Caller) (p q : W)
+    (r r' : Note) (ds : List Did) : Prop
+    extends Executed l rt body o i env a b s u v t p q r r' ds where
   tls : ∃ owner : W, owner ≠ 0 ∧ owner.toNat < 2^32 ∧
     (∀ f xs passed result, Did.call f xs passed result ∈ ds → xs = [owner]) ∧
     truthful rt (some owner) ((body.run 128 a 0 (fun _ => 8)).1 ++ ds ++
@@ -173,7 +178,7 @@ variable {i : Interval} {env : Env}
 
 -- A symbolic identity test, independent of the values in the two
 -- activation records. Different slots may still contain equal requests.
-private def arg : Event → Option Nat
+def arg : Event → Option Nat
   | .call _ [_,.arg k] [] => some k
   | _ => none
 
@@ -205,6 +210,20 @@ private theorem ends (stop : Nat) (e : Env) (xs : List Event) (k n : Nat) (w : N
     | cons y ys =>
       have tail := ih (n+1) (fun j => if j = n then x.width else w j) h
       exact tail
+
+theorem Run.input (h : Run l rt body o i env a b s u v t p q r r' ds)
+    {k : Nat} (ptr : i.events.head?.bind arg = some k) : a.reg 1 = env.reg k := by
+  have eq := h.trace
+  cases hx : i.events with
+  | nil => simp [hx] at ptr
+  | cons x xs =>
+    rw [hx] at ptr
+    have first : (acts i.last env (x :: xs) 0 (fun _ => 8)).head?.bind actual = some (env.reg k) :=
+      at_arg ptr 0 _ env
+    change acts i.last env i.events 0 (fun _ => 8) = _ at eq
+    rw [hx] at eq
+    rw [eq] at first
+    exact Option.some.inj first
 
 theorem Run.shared (h : Run l rt body o i env a b s u v t p q r r' ds)
     (same : reuse i = true) : b.reg 1 = a.reg 1 := by
@@ -286,10 +305,9 @@ open HaleCore.Retry
 
 -- Keep the two invocation equations even when the second request is
 -- different. The private transition cannot obscure either receipt.
-def Refines {S : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env → Mem → S)
-    (step : Method S) (segments : List Interval) : Prop :=
-  ∀ i ∈ segments, ∀ {E : Type} (o : Observer S E) env a b s u v t p q r r' ds,
-    Run l rt body o i env a b s u v t p q r r' ds →
+def Observed {S E : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env → Mem → S)
+    (step : Method S) (i : Interval) (o : Observer S E) (a b : Env) (s u v t : Caller)
+    (p q : W) (r r' : Note) (ds : List Did) : Prop :=
     let x := (s.mem.word (a.reg 1),())
     let y := (v.mem.word (b.reg 1),())
     let log := trail o view a b s u v t p q r r' ds
@@ -306,13 +324,21 @@ def Refines {S : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env →
       Captured s.receipts log t.receipts ∧
       Records l rt body o view step a b s u v t p q r r' ds)
 
+def Refines {S : Type} (l : Layout) (rt : Runtime) (body : Tree) (view : Env → Mem → S)
+    (step : Method S) (segments : List Interval) : Prop :=
+  ∀ i ∈ segments, ∀ {E : Type} (o : Observer S E) env a b s u v t p q r r' ds,
+    Run l rt body o i env a b s u v t p q r r' ds →
+    Observed l rt body view step i o a b s u v t p q r r' ds
+
 theorem refine_intervals {S : Type} {l : Layout} {rt : Runtime} {body : Tree}
     {view : Env → Mem → S} {step : Method S}
     (answer : Answers l view rt body step)
     (depends : ∀ a b : Env, a.reg 0 = b.reg 0 → ∀ m, view a m = view b m)
     (reads : Reads l view) (segments : List Interval) :
     Refines l rt body view step segments := by
-  intro i _ E o env a b s u v t p q r r' ds run x y log
+  intro i _ E o env a b s u v t p q r r' ds run
+  unfold Observed
+  intro x y log
   obtain ⟨fits,p',ret,_,_,first⟩ := answer a s.mem u.mem run.first.live
   obtain ⟨_,q',ret',_,_,last⟩ := answer b v.mem t.mem run.last.live
   rw [run.first.returned] at ret

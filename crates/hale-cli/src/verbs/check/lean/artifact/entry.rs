@@ -1080,7 +1080,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         if folds.is_empty() || !strings.is_empty() {
             return None;
         }
-        wasm_program::emit(model, table, &folds, &mut text, target, &mut checked)
+        wasm_program::emit(model, table, &folds, &mut text, &mut checked)
     });
     let sites = model
         .relations
