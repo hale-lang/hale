@@ -41,8 +41,24 @@ fn head(xs: Log) -> Int {
         Sample::More(v, rest) -> v,
     };
 }
+// Mute a channel on request. Both the channel state and the
+// marker arrive at runtime. A muted channel has no samples.
+fn limit(xs: Log, marker: Int) -> Log {
+    return if marker < 0 { Log { node: Sample::Empty } } else { xs };
+}
+fn controlled(xs: Log, marker: Int) -> Log {
+    return limit(receive(xs, marker), marker);
+}
+fn available(xs: Log, marker: Int) -> Log {
+    return limit(samples(xs, marker), marker);
+}
+group channels = { controlled };
+claims { service: require refines(all channels, available); }
+
 fn main() {
     let xs = push(4, push(6, Log { node: Sample::Empty }));
     std::test::assert(head(receive(xs, -1)) == 4, "strip marker");
+    std::test::assert(head(controlled(xs, -1)) == 0, "muted");
+    std::test::assert(head(controlled(xs, 1)) == 4, "live");
     std::test::assert(head(receive(Log { node: Sample::Empty }, 100)) == 0, "empty");
 }

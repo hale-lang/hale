@@ -79,7 +79,20 @@ fn attempt(
         return None;
     }
     let mut attempts = 0;
-    for &(entry, reference) in hints {
+    // Prefer an explicit call of the required function before
+    // spending this induction's allowance normalizing wrappers that
+    // might reveal it. Keep model order within each class.
+    let mut candidates = hints.to_vec();
+    if grouped {
+        candidates.sort_by_key(|&(i, _)| {
+            let head = match &ir.functions[i].equations {
+                Ok(Equations::Return(Apply(f, _))) => *f,
+                _ => i,
+            };
+            !heads.contains(&head)
+        });
+    }
+    for (entry, reference) in candidates {
         if entry == target || entry == reference {
             continue;
         }

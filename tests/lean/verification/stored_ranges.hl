@@ -9,6 +9,9 @@ import "./deflate" as wire {
     bits,
     storedBlock,
     one,
+    endBody,
+    joinBlocks,
+    paddingEnd,
     offset,
     put,
     expected,
@@ -166,4 +169,109 @@ fn main() {
     let short = put(2, put(0, put(253, put(255, put(300, empty)))));
     std::test::assert(status(clipped(short, 2, 0)) == 1, "truncated payload");
     std::test::assert(totalBytes(clipped(short, 2, 0)) == 44, "valid prefix");
+    let extra = put(0, put(0, put(255, put(255, put(0, empty)))));
+    std::test::assert(status(fused(pad0(block, 1), 2)) == 0, "final aligned body");
+    std::test::assert(status(fused(pad2(short, 7), 2)) == 1, "final short body");
+    std::test::assert(status(fused(pad3(extra, 14), 2)) == 0, "next block");
+    std::test::assert(status(fused(pad3(extra, 15), 2)) == 8, "final trailing byte");
+    std::test::assert(status(fused(pad7(bad, 255), 2)) == 9, "final bad length");
+    std::test::assert(totalBytes(fused(pad6(block, -1), 2)) == 256, "final payload");
+}
+
+// A stored header may leave any number of padding bits before
+// the next byte. The low bit of tag is the final flag.
+fn padHeader(t: Tape, tag: Int) -> Plan { return one(bit(tag, bit(0, bit(0, t)))); }
+fn pad0(xs: Octets, tag: Int) -> Plan { return padHeader(bits(xs), tag); }
+fn pad1(xs: Octets, tag: Int) -> Plan { return padHeader(bit(tag >> 1, bits(xs)), tag); }
+fn pad2(xs: Octets, tag: Int) -> Plan {
+    return padHeader(bit(tag >> 2, bit(tag >> 1, bits(xs))), tag);
+}
+fn pad3(xs: Octets, tag: Int) -> Plan {
+    return padHeader(bit(tag >> 3, bit(tag >> 2, bit(tag >> 1, bits(xs)))), tag);
+}
+fn pad4(xs: Octets, tag: Int) -> Plan {
+    return padHeader(bit(tag >> 4, bit(tag >> 3, bit(tag >> 2, bit(tag >> 1, bits(xs))))), tag);
+}
+fn pad5(xs: Octets, tag: Int) -> Plan {
+    return padHeader(
+        bit(tag >> 5, bit(tag >> 4, bit(tag >> 3, bit(tag >> 2, bit(tag >> 1, bits(xs)))))),
+        tag,
+    );
+}
+fn pad6(xs: Octets, tag: Int) -> Plan {
+    return padHeader(
+        bit(
+            tag >> 6,
+            bit(tag >> 5, bit(tag >> 4, bit(tag >> 3, bit(tag >> 2, bit(tag >> 1, bits(xs)))))),
+        ),
+        tag,
+    );
+}
+fn pad7(xs: Octets, tag: Int) -> Plan {
+    return padHeader(
+        bit(
+            tag >> 7,
+            bit(
+                tag >> 6,
+                bit(tag >> 5, bit(tag >> 4, bit(tag >> 3, bit(tag >> 2, bit(tag >> 1, bits(xs)))))),
+            ),
+        ),
+        tag,
+    );
+}
+
+// The byte reader must see the same suffix and final flag at every
+// position. Only the implementation computes an offset.
+fn flagBits(xs: Octets, tag: Int) -> Plan { return endBody(alignedPlan(xs), tag & 1); }
+fn flagBytes(xs: Octets, tag: Int) -> Plan { return endBody(checked(xs), tag & 1); }
+group starts = { pad0, pad1, pad2, pad3, pad4, pad5, pad6, pad7 };
+
+// A stored block always ends on an octet boundary. The last block
+// cannot leave even one complete octet behind.
+fn tailByBits(xs: Octets) -> Plan { return paddingEnd(bits(xs), 7); }
+fn tailByByte(xs: Octets) -> Plan { return match xs.node {
+    Item::End -> Plan { node: Action::End },
+    Item::More(x, t) -> Plan { node: Action::Trailing },
+}; }
+group tails = { tailByBits };
+
+group resolved = { flagBits };
+
+// Termination processes arbitrary earlier actions and errors.
+// A successful boundary is the only place that can consume padding.
+fn terminate(p: Plan) -> Plan { return joinBlocks(p, Plan { node: Action::End }, 1); }
+fn finalPlan(p: Plan) -> Plan {
+    return match p.node {
+        Action::End -> Plan { node: Action::End },
+        Action::Short -> Plan { node: Action::Short },
+        Action::Header -> Plan { node: Action::Header },
+        Action::Reserved -> Plan { node: Action::Reserved },
+        Action::Length -> Plan { node: Action::Length },
+        Action::Trailing -> Plan { node: Action::Trailing },
+        Action::Boundary(t) -> paddingEnd(t, 7),
+        Action::Literal(x, t) -> Plan { node: Action::Literal(x, finalPlan(t)) },
+        Action::Copy(d, t) -> Plan { node: Action::Copy(d, finalPlan(t)) },
+    };
+}
+group endings = { terminate };
+
+// Compare the flag selection independently of the bit reader.
+fn ending(p: Plan, last: Int) -> Plan {
+    return if last == 0 { p } else { finalPlan(p) };
+}
+group handlers = { endBody };
+fn independent(xs: Octets, tag: Int) -> Plan { return ending(checked(xs), tag & 1); }
+group flagged = { flagBytes };
+
+// Read the specification before its supporting comparisons. All
+// eight entry points must agree even when the final flag is set.
+claims {
+    flagAlign: require refines(all starts, flagBits);
+    flagRead: require refines(all starts, independent);
+    finalTail: require refines(all tails, tailByByte);
+    endPolicy: require refines(all resolved, flagBytes);
+    preserve: require refines(all endings, finalPlan);
+    flagPolicy: require refines(all handlers, ending);
+    interpreted: require refines(all flagged, independent);
+    alignedMeaning: require refines(all resolved, independent);
 }

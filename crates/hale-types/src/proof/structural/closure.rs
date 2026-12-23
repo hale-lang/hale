@@ -74,8 +74,21 @@ fn projection(ir: &Program, entry: usize, reference: usize) -> Option<(Pair, Sta
         return None;
     }
     let expand = |i| {
-        let args = (0..f.inputs.len()).map(Value::Slot).collect();
-        reduce::rewrite::expose(ir, Value::Apply(i, args), &mut 1024, 48).ok()
+        let args = || (0..f.inputs.len()).map(Value::Slot).collect();
+        // A wrapper may expose a call with a conditional definition.
+        // Retain its resolved function identity and every input. Direct
+        // conditionals continue through the separate two-arm comparison.
+        let term = reduce::rewrite::expose(ir, Value::Apply(i, args()), &mut 1024, 48).ok()?;
+        if matches!(term, Value::Branch(..))
+            && !matches!(
+                ir.functions[i].equations,
+                Ok(Equations::Return(Value::Branch(..)))
+            )
+        {
+            return reduce::rewrite::expose_at(ir, Value::Apply(i, args()), &mut 1024, 48, true)
+                .ok();
+        }
+        Some(term)
     };
     let (left, right) = (expand(entry)?, expand(reference)?);
     let conclusion = Term::eq(term(ir, &left)?, term(ir, &right)?);

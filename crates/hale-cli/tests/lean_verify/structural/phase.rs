@@ -65,7 +65,12 @@ fn fixed_decoder_establishes_both_literal_intervals() {
 #[test]
 fn stored_payload_resets_and_alignment_are_checked_separately() {
     let dir = scratch("stored-ranges");
-    let source = format!("{}\n{}", deflate_library(), deflate_entry("stored_ranges"));
+    // Exercise the original nine laws without any of the later
+    // dispatcher facts in scope. The full group is tested separately.
+    let entry = deflate_entry("stored_ranges");
+    let (base, extra) = entry.rsplit_once("claims {").unwrap();
+    assert!(extra.contains("flagRead:"));
+    let source = format!("{}\n{base}", deflate_library());
     fs::write(dir.join("main.hl"), &source).unwrap();
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 1, "{out} {err}");
@@ -394,11 +399,24 @@ fn channel_parity_rewrites_inside_the_actual_counter() {
     ] {
         let changed = source.replacen(a, b, 1);
         assert_ne!(changed, source);
-        super::loses_comparison(&dir, &changed, &[1]);
+        super::missing_comparisons(&dir, &changed, &[0, 2], &[1]);
     }
     let changed = source.replace("push(v, push(v, pairs(rest)))", "push(v, pairs(rest))");
     assert_ne!(source, changed);
-    super::missing_comparisons(&dir, &changed, &[0, 1], &[]);
+    super::missing_comparisons(&dir, &changed, &[0, 1, 2], &[]);
+    // The conditional consumer must retain the exact flag and its
+    // resolved call. Neither change affects the underlying receiver.
+    for (from, to) in [
+        (
+            "limit(receive(xs, marker), marker)",
+            "limit(receive(xs, marker), marker + 1)",
+        ),
+        ("limit(samples(xs, marker), marker)", "samples(xs, marker)"),
+    ] {
+        let changed = source.replacen(from, to, 1);
+        assert_ne!(source, changed);
+        super::missing_comparisons(&dir, &changed, &[2], &[0, 1]);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -535,5 +553,69 @@ fn structural_reports_keep_local_hypotheses_and_actual_limits() {
         assert_eq!(reason["budgets"], json!([]));
         assert_eq!(reason["assumptions"], json!([]));
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stored_dispatch_uses_every_offset_and_the_independent_final_policy() {
+    let dir = scratch("stored-dispatch");
+    let source = format!("{}\n{}", deflate_library(), deflate_entry("stored_ranges"));
+    super::refuse(&dir, &source, "uncertified", &[0, 1, 4, 5, 11, 13]);
+    let proof = check(&dir, &source);
+    assert!(proof.contains("theorem c_10_projection"));
+    let m = manifest(&dir);
+    let rows = m["structural_projections"].as_array().unwrap();
+    assert_eq!(rows.len(), 17);
+    let members = rows.iter().find(|r| r["ordinal"] == 10).unwrap()["closure"]
+        .as_array()
+        .unwrap();
+    assert_eq!(members.len(), 8);
+    assert!(members.iter().all(|row| row["round"] == 3), "{members:?}");
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mutate = |old: &str, new: &str, lost: &[u32]| {
+        let changed = source.replacen(old, new, 1);
+        assert_ne!(changed, source);
+        let retained = (0..17).filter(|i| !lost.contains(i)).collect::<Vec<_>>();
+        super::missing_comparisons(&dir, &changed, lost, &retained);
+    };
+    mutate(
+        "bit(tag, bit(0, bit(0, t)))",
+        "bit(0, bit(0, bit(0, t)))",
+        &[9, 10],
+    );
+    mutate(
+        "skip - 1, 0, 0, 1, 0",
+        "skip - 2, 0, 0, 1, 0",
+        &[6, 7, 9, 10],
+    );
+    mutate(
+        "if last == 0 { next } else { paddingEnd(t, 7)",
+        "if last == 0 { next } else { paddingEnd(t, 8)",
+        &[10, 13, 14, 15, 16],
+    );
+    mutate(
+        "ending(checked(xs), tag & 1)",
+        "ending(checked(xs), tag & 2)",
+        &[10, 15, 16],
+    );
+    // A shared terminator is insufficient. Its separate law must
+    // observe the failure on a full octet past the boundary.
+    mutate(
+        "if room == 0 { Plan { node: Action::Trailing } }",
+        "if room == 0 { Plan { node: Action::End } }",
+        &[11],
+    );
+    mutate(
+        "if last == 0 { p }",
+        "if last == 1 { p }",
+        &[6, 7, 10, 14, 15, 16],
+    );
+    let m = manifest(&dir);
+    assert!(m["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["ordinal"] == 14 && r["verdict"] == "violated"));
     fs::remove_dir_all(dir).unwrap();
 }

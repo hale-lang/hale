@@ -2552,6 +2552,27 @@ with the four-byte specification, preserving the full plan. No
 alignment fact for a block following a compressed block, final-block
 handling or physical input bound follows from this domain.
 
+The separate `flagRead` group quantifies over complete stored headers
+at all eight bit positions. Each entry supplies the low bit of a word
+as BFINAL, two zero block-type bits, zero to seven arbitrary padding
+bits and any suffix of octets. The reference consumes the length pair
+and payload in bytes. It preserves the unread tail on a nonfinal
+boundary. On a final block it keeps all literal and copy actions and
+earlier errors and checks the remaining padding at a successful
+boundary. The `finalTail` claim checks the common padding scan on
+complete octets, including the empty suffix. A prior compressed
+block's choice of cursor and incomplete headers remain outside
+this group.
+
+`flagAlign` compares the actual dispatch with a call at the length
+field. In the first reuse round, `endPolicy` carries the checked
+byte comparison under the original final-flag function. The separate
+`flagPolicy` and `interpreted` comparisons check flag selection with
+a recursive reference for terminal actions. `alignedMeaning` composes
+the results in round two. The last round uses `flagAlign` for each
+member of `starts`. Every required equality must replay in the
+consumer's own context.
+
 After the earlier opt-in composition attempts fail, search can pause
 at a known constructor to reuse a proved equation under a word
 operation. It matches the resolved expression, including both operands,
@@ -2562,6 +2583,17 @@ must reestablish each auxiliary equation, every intermediate equality
 and both public endpoints. A definitionally equal step may close by
 reflexivity. Other conversions must follow from the emitted equations
 and checked word identities. No claim verdict enters as a hypothesis.
+
+A call to a conditional consumer may remain an application of the
+resolved function when a wrapper would otherwise expose an open
+test. The worklist retains all arguments. A congruence step under
+that call proves equality of the substituted argument and retains
+the other arguments exactly. The retry can expose one constructor
+inside such an argument before expanding the entire consumer.
+A rule whose head function is absent cannot match. Grouped prefix
+search considers direct calls of the required function before
+unfolding candidate wrappers, retaining model order within each
+class. These choices give no evidence for either outcome of a test.
 
 The opt-in search reuses the existing prefix limit and separate
 conditional comparisons. It can project sums of low or shifted

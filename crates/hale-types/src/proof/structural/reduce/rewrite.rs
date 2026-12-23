@@ -31,20 +31,31 @@ pub(in crate::proof::structural) fn expose(
     fuel: &mut usize,
     depth: u8,
 ) -> Checked<Value> {
+    expose_at(ir, v, fuel, depth, false)
+}
+
+// The opt-in pass can keep a call whose guard is still open.
+// Rewriting its arguments keeps the original test and both outcomes
+// inside the same checked definition. No branch is assumed reachable.
+pub(in crate::proof::structural) fn expose_at(
+    ir: &Program,
+    v: Value,
+    fuel: &mut usize,
+    depth: u8,
+    opaque: bool,
+) -> Checked<Value> {
     let d = depth.checked_sub(1).ok_or("wrapper depth exceeded")?;
     spend(fuel, 1)?;
     let Apply(i, args) = v else { return Ok(v) };
     if let Ok(Equations::Return(body)) = &ir.functions[i].equations {
-        return expose(
-            ir,
-            bind_with(Reduction::Conversion, body, &args, fuel)?,
-            fuel,
-            d,
-        );
+        let value = bind_with(Reduction::Conversion, body, &args, fuel)?;
+        if !opaque || !matches!(value, Branch(..)) {
+            return expose_at(ir, value, fuel, d, opaque);
+        }
     }
     let args = args
         .into_iter()
-        .map(|x| expose(ir, x, fuel, d))
+        .map(|x| expose_at(ir, x, fuel, d, opaque))
         .collect::<Checked<Vec<_>>>()?;
     // A projection from a known constructor need not evaluate its
     // other fields. Keep their producers intact for later equations.
@@ -58,7 +69,7 @@ pub(in crate::proof::structural) fn expose(
                 .nth(*k)
                 .ok_or("missing projection argument")?;
             spend(fuel, size(value))?;
-            return expose(ir, value.clone(), fuel, d);
+            return expose_at(ir, value.clone(), fuel, d, opaque);
         }
     }
     Ok(Apply(i, args))
@@ -241,8 +252,8 @@ fn attempt(
     let arity = ir.functions[target].inputs.len();
     let mut steps = vec![];
     let mut trials = 0;
-    let mut current = expose(ir, call(target), &mut fuel, 64).ok()?;
-    let expected = expose(ir, call(spec), &mut fuel, 64).ok()?;
+    let mut current = expose_at(ir, call(target), &mut fuel, 64, words).ok()?;
+    let expected = expose_at(ir, call(spec), &mut fuel, 64, words).ok()?;
     let mut previous = Vec::new();
     // Try a case equation only after direct equations and conversion
     // have stalled. Rewriting a producer too early can destroy a shared
@@ -257,7 +268,16 @@ fn attempt(
         spend(&mut fuel, size(&current)).ok()?;
         previous.push(current.clone());
         let mut found = false;
+        let mut present = BTreeSet::new();
+        if words {
+            callees(&current, &mut present);
+        }
         for rule in &rules {
+            // Only exposed applications can be rules. Avoid rescanning
+            // the whole context for symbols it does not contain.
+            if words && matches!(&rule.pattern, Apply(i, _) if !present.contains(i)) {
+                continue;
+            }
             spend(&mut fuel, size(&current)).ok()?;
             let inputs = ir.functions[rule.entry].inputs.len();
             let Some((matched, args)) = site(
@@ -297,7 +317,7 @@ fn attempt(
             replace.push(Apply(rule.spec, args.clone()));
             let substituted =
                 bind_with(Reduction::Conversion, &context, &replace, &mut fuel).ok()?;
-            current = expose(ir, substituted, &mut fuel, 64).ok()?;
+            current = expose_at(ir, substituted, &mut fuel, 64, words).ok()?;
             deps = next;
             steps.push(Rewrite {
                 entry: rule.entry,
@@ -347,8 +367,29 @@ fn attempt(
 // First normalize the arguments, then expose only one known constructor
 // at the root. Revisit the rewrite sites before another unfolding.
 fn front(ir: &Program, value: &Value, fuel: &mut usize) -> Checked<Option<Value>> {
+    front_at(ir, value, fuel, 64)
+}
+
+fn front_at(ir: &Program, value: &Value, fuel: &mut usize, depth: u8) -> Checked<Option<Value>> {
     let Apply(i, xs) = value else { return Ok(None) };
+    let d = depth.checked_sub(1).ok_or("wrapper depth exceeded")?;
     spend(fuel, size(value))?;
+    // Reveal one constructor in a conditional consumer's argument
+    // before reducing the entire call. Revisit its rewrite sites first.
+    if matches!(
+        ir.functions[*i].equations,
+        Ok(Equations::Return(Branch(..)))
+    ) {
+        for (j, x) in xs.iter().enumerate() {
+            if let Some(y) = front_at(ir, x, fuel, d)? {
+                if y != *x {
+                    let mut args = xs.clone();
+                    args[j] = y;
+                    return Ok(Some(Apply(*i, args)));
+                }
+            }
+        }
+    }
     let args = xs
         .iter()
         .map(|x| reduce_with(Reduction::Conversion, ir, x.clone(), None, 96, fuel))
@@ -365,5 +406,5 @@ fn front(ir: &Program, value: &Value, fuel: &mut usize) -> Checked<Option<Value>
     slots.extend_from_slice(fields);
     let arm = arms.get(*tag).ok_or("missing constructor equation")?;
     let next = bind_with(Reduction::Conversion, arm, &slots, fuel)?;
-    expose(ir, next, fuel, 64).map(Some)
+    expose_at(ir, next, fuel, 64, true).map(Some)
 }

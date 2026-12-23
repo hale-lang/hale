@@ -965,13 +965,32 @@ skip counter and `padding` and `dispatched` fail while `complete`
 still holds. Swap the two complement bytes in the reference and
 `complete` and `dispatched` fail while `padding` still holds.
 
+The `flagRead` claim also covers headers that start partway through
+a byte. The eight functions in `starts` call the same dispatcher with
+zero through seven arbitrary padding bits after the header. The low
+bit of `tag` selects whether this is the final block. Three rounds
+of proof reuse connect all eight calls to `independent`, which reads
+whole bytes and uses `ending` to interpret the final flag.
+
+Try changing the condition in `endBody` to `last == 1`. The `flagPolicy`
+claim finds a counterexample even though `flagAlign` still compares two
+calls with the same faulty helper. The independent comparison cannot
+use that helper until the policy checks again. The final padding scan
+is shared. Its separate `finalTail` claim rejects an extra octet and
+accepts an empty suffix. These checks begin with a complete three-bit
+stored header. They do not establish how a preceding compressed block
+reached that position.
+
 The same reasoning applies to the receiver in
 `tests/lean/verification/channel_pairs.hl`. Each sample feeds two
 channels. The receiver strips a marker when an odd number of words
 arrives. Even though the claim about the received data appears first,
 Hale discovers that the samples contribute an even count, then uses
 that fact inside the receiver's parity calculation. Plain verification
-proves the count. Pass `--lean-derive` to check both claims.
+proves the count. Pass `--lean-derive` to check all three claims. The
+third reuses the receiver comparison under a conditional consumer.
+Changing the marker passed to that consumer loses only the third
+proof.
 
 In `tests/lean/verification/playback.hl`, each reading occupies ten
 ticks. Mode 23 mutes them without shortening playback. The filter
