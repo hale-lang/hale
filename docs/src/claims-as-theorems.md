@@ -1451,6 +1451,15 @@ the result. The previous sequence and rate must agree. The compiler
 preserves the exact operation in the rate expression, so a change from
 masking the rate to setting those bits invalidates the comparison.
 
+When an intermediate bridge equation is omitted from `claims`,
+`--lean-derive` decomposes the remaining open comparison backward into
+typed intermediate equations and discharges them from the independently
+checked leaves. `tests/lean/verification/ledger_stages.hl` and
+`tests/lean/verification/sensor_pipeline.hl` exercise multi-hop chains,
+nested and multi-argument congruence, constructor and word contexts,
+non-variable substitutions and right-hand peeling without explicit
+bridge claims in the source.
+
 Use `hale run --lean-derive FILE` or `hale build --lean-derive FILE`
 when a required claim needs this search. These forms request discovery
 during checking and leave the generated program unchanged. Put the

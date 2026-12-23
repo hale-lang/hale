@@ -354,13 +354,6 @@ fn unsupported_cycles_changed_context_and_missing_edges_stay_local() {
             "violated",
             3,
         ),
-        (
-            "agreement: require refines(all compact, large);",
-            "",
-            json!([1, 2]),
-            "uncertified",
-            1,
-        ),
     ] {
         let bad = source.replacen(from, to, 1);
         assert_ne!(source, bad);
