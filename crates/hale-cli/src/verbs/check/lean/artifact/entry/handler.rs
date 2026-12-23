@@ -136,10 +136,10 @@ struct Plan {
     unfold: Vec<String>,
     /// The model's theorem that the step repeats, where it has one.
     law: Option<String>,
-    /// Whether the state words are in the order the model's claims
-    /// list them: a caller's kept fields, all of them, before its
-    /// child's. A claim is read on the linked body only then.
-    aligned: bool,
+    /// The field each state word is, as the model names it: a field
+    /// of the receiver, or `child.field`. A claim is read on the linked
+    /// body only where the model lists the same fields in this order.
+    names: Vec<String>,
     /// Whether the step is the model's `Functional.method_N`, over the
     /// state words in one row, and not its `method_N`. The model has
     /// that form of a caller's step whether or not its callee repeats.
@@ -191,7 +191,7 @@ fn leaf(
         },
         unfold: vec![format!("method_{id}")],
         law: matches!(repeated(m), Repetition::Proved { .. }).then(|| format!("idempotent_{id}")),
-        aligned: true,
+        names: m.fields.clone(),
         functional: false,
     })
 }
@@ -251,7 +251,17 @@ fn plan(
         }
         None => (inner.cells.clone(), inner.shape.clone()),
     };
-    let aligned = inner.aligned && (a.child.is_none() || a.offset == a.frame.len());
+    // The caller's kept fields, then its callee's, which are the
+    // child's where the call goes through one.
+    let names = a
+        .frame
+        .iter()
+        .cloned()
+        .chain(inner.names.iter().map(|field| match &a.child {
+            Some(child) => format!("{child}.{field}"),
+            None => field.clone(),
+        }))
+        .collect::<Vec<_>>();
     // The model composes a caller's `method_N` only where its callee's
     // step repeats. Its `Functional.method_N`, which its claims about
     // the caller are stated over, it has either way, and a native
@@ -262,7 +272,7 @@ fn plan(
             .subjects
             .get(&id)
             .and_then(|step| step.as_ref().ok())
-            .filter(|m| width == 8 && aligned && m.fields.len() == cells.len())
+            .filter(|m| width == 8 && m.fields == names)
             .ok_or(none)?;
         let out = match (m.reply.len(), m.reply_fields.is_some()) {
             (0, _) => Out::Nothing,
@@ -277,7 +287,7 @@ fn plan(
             out,
             unfold: vec![format!("Functional.method_{}", id.index())],
             law: None,
-            aligned: true,
+            names,
             functional: true,
         });
     }
@@ -314,7 +324,7 @@ fn plan(
         },
         unfold,
         law: Some(format!("idempotent_{id}.1")),
-        aligned,
+        names,
         functional: false,
     })
 }
@@ -379,7 +389,8 @@ pub(super) struct Linked {
     /// inputs as the machine orders them.
     cells: usize,
     arrive: Vec<usize>,
-    aligned: bool,
+    /// The field each state word is, as the model names it.
+    names: Vec<String>,
     functional: bool,
 }
 
@@ -728,7 +739,7 @@ theorem repeats_{id} :
         out: p.out,
         cells: d,
         arrive: by(false).chain(by(true)).map(|(k, _)| k).collect(),
-        aligned: p.aligned,
+        names: p.names.clone(),
         functional: p.functional,
     }
 }
@@ -742,8 +753,10 @@ theorem repeats_{id} :
 /// well that the reply is the reference's value on those words.
 ///
 /// An ordinal is bound only when every invocation it speaks of is of
-/// a method held to its step here. Otherwise it keeps its model
-/// theorem and is listed with the ordinals that have that alone.
+/// a method held to its step here, and the model lists that method's
+/// state under the same fields, in the same order, as the words the
+/// step is over. Otherwise it keeps its model theorem and is listed
+/// with the ordinals that have that alone.
 pub(super) fn claims(
     linked: &[Linked],
     model: &ApplicationModel,
@@ -795,8 +808,7 @@ pub(super) fn claims(
                     };
                     match found {
                         Some(l)
-                            if l.aligned
-                                && method.fields.len() == l.cells
+                            if method.fields == l.names
                                 && method.arguments.len() == l.arrive.len()
                                 && method.reply.len() == replies(l)
                                 && *inputs >= l.cells + l.arrive.len() =>

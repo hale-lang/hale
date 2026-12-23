@@ -6098,8 +6098,8 @@ nothing.
 
 An ordinal is bound only when every invocation its evidence speaks of
 is of a method whose row in `artifact.methods` is `linked`, and whose
-state words are in the order the model lists them: a caller's kept
-fields, all of them, before its child's. Any other ordinal keeps its
+state words are the fields the model lists for it, in the model's
+order. Any other ordinal keeps its
 model theorem, is listed in `coverage.model_only_ordinals`, and
 refuses nothing.
 
