@@ -15,7 +15,7 @@
     simp [truthful] at query
     have inp := live.inputs
     simp [Before,locations,Layout.link,Layout.base] at inp
-    simp only [inp.1,inp.2] at live ⊢
+    try simp only [inp.1,inp.2] at live ⊢
     constructor
     case left =>
       simp [Scalar.Writes,Layout.words,locations,Layout.base,Layout.link] <;> grind
@@ -25,5 +25,5 @@
       clear live
       simp [Flow,Layout.words,locations,Layout.base,Layout.link,mask_eight,BitVec.add_right_inj] at fields
       simp [routed,Option.or,initialized,Layout.words,view,fixed,locations,Layout.base,Layout.link,PROJECTION, *]
-      simp [Layout.base,Layout.link,locations,Rel.test,BitVec.slt,mask_eight] at *
-      grind (splits := 18) [signedZero]
+      try simp [Layout.base,Layout.link,locations,Rel.test,BitVec.slt,mask_eight] at *
+      all_goals grind (splits := 18) [signedZero]

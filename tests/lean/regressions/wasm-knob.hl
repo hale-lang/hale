@@ -7,6 +7,10 @@ locus Knob {
         self.reading = next;
         return before + 2;
     }
+
+    fn alternate(next: Int) -> Int {
+        return self.replace(next);
+    }
 }
 locus Board {
     params { knob: Knob = Knob { }; }
@@ -16,6 +20,7 @@ locus Board {
 }
 fn calibrated(previous: Int, requested: Int) -> Int { return previous + 2; }
 group adjustments = { Board::tune };
+group incomplete = { Board::tune, Knob::alternate };
 group both = { Board::tune, Knob::replace };
 main locus Radio {
     params { board: Board = Board { }; }
@@ -23,6 +28,7 @@ main locus Radio {
         calibrated_return: require refines(all adjustments, calibrated);
         assigned: require ensures(all adjustments, knob.reading == value + 3);
         calibration: require refines(all both, calibrated);
+        additional: require refines(all incomplete, calibrated);
     }
     run() {
         let a = self.board.tune(1);

@@ -37,7 +37,7 @@ theorem Private.same (h : Private l a s m ds) (reads : Reads l view) :
     m.word (a.reg 0) &&& mask 4 = s.mem.word (a.reg 0) &&& mask 4 ∧
     m.word (l.base a s.mem) &&& mask 4 = s.mem.word (l.base a s.mem) &&& mask 4 ∧
     ∀ p ∈ s.held, m.word p = s.mem.word p := by
-  refine ⟨reads _ _ _ (unchanged h.run (by simp) h.link) ?_,
+  refine ⟨reads _ _ _ (l.agree _ _ _ (unchanged h.run (by simp) h.link)) ?_,
     unchanged h.run (by simp) h.header,unchanged h.run (by simp) h.child,?_⟩
   · exact fun p hp => untouched h.run (fun _ _ h => h.elim) (h.state p hp)
   · exact fun p hp => untouched h.run (fun _ _ h => h.elim) (h.saved p hp)

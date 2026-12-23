@@ -1,5 +1,5 @@
 //! Map a resolved one-word request / one-word receipt method through
-//! any number of self adapters and one owned child to physical state.
+//! the receiver itself, or self adapters and one owned child to physical state.
 //! Receiver offsets come from lowering order. The returned tuple is in
 //! declaration order, as used by Functional.invoke.
 use super::*;
@@ -30,10 +30,12 @@ fn project(model: &ApplicationModel, root: FunctionId, repeated: bool) -> Option
     let [request] = start.arguments.as_slice() else {
         return None;
     };
-    let MethodSource::Call(adapter) = &start.program else {
-        return None;
+    let direct = matches!(start.program, MethodSource::Frame(_));
+    let result = match &start.program {
+        MethodSource::Call(adapter) => adapter.result_field.as_ref(),
+        MethodSource::Frame(_) => None,
     };
-    let scalar = match (start.reply_fields.as_deref(), adapter.result_field.as_ref()) {
+    let scalar = match (start.reply_fields.as_deref(), result) {
         (None, None) if !request.contains('.') => true,
         (Some([reply]), Some(field)) if reply == field && request.contains('.') => false,
         _ => return None,
@@ -102,7 +104,7 @@ fn project(model: &ApplicationModel, root: FunctionId, repeated: bool) -> Option
         scalar,
         symbol: format!("{name}.{method}"),
         fields: start.fields.clone(),
-        link: slot?,
+        link: if direct && scalar { 0 } else { slot? },
         offsets,
         law: if repeated {
             Some(format!("functional_retry_{}.1", root.index()))
@@ -237,21 +239,28 @@ open WasmService{id} HaleWasm.Trace in
 theorem service_{id}_answers : {answers} locations view (runtime artifactBytes) serviceTree observe := WasmService{id}.answered
 
 ").unwrap();
+        let method = if *link == 0 {
+            format!("method_behavior_{id}")
+        } else {
+            format!("method_behavior_{id}.1")
+        };
         let invocation = if *scalar {
-            "Functional.invoke_ID (view e m) (e.reg 1,()) = some (view e n, some p) := by
+            format!(
+                "Functional.invoke_{id} (view e m) (e.reg 1,()) = some (view e n, some p) := by
   obtain ⟨_,p,ret,_,call⟩ := answered e m n ok
   refine ⟨p,ret,?_⟩
-  rw [HaleIR.ReturnsStep.at_call method_behavior_ID.1]
+  rw [HaleIR.ReturnsStep.at_call {method}]
   exact congrArg some call"
+            )
         } else {
-            "Functional.invoke_ID (view e m) (m.word (e.reg 1),()) = some (view e n, (n.word p,())) := by
+            format!("Functional.invoke_{id} (view e m) (m.word (e.reg 1),()) = some (view e n, (n.word p,())) := by
   obtain ⟨_,p,ret,_,_,call⟩ := answered e m n ok
   refine ⟨p,ret,?_⟩
-  rw [HaleIR.ReturnsStep.at_call method_behavior_ID.1]
+  rw [HaleIR.ReturnsStep.at_call {method}]
   unfold observe at call
   simp only [Prod.mk.injEq,Option.some.injEq] at call
-  exact congrArg some (Prod.ext call.1 (Prod.ext call.2 (Subsingleton.elim _ _)))"
-        }.replace("_ID",&format!("_{id}"));
+  exact congrArg some (Prod.ext call.1 (Prod.ext call.2 (Subsingleton.elim _ _)))")
+        };
         writeln!(
             text,
             "
@@ -333,6 +342,10 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
           "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
         if *scalar {
             meta["requires"] = json!("validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries, fresh successful subregions, call frames protecting state and retained receipts, no additional visible runtime events");
+        }
+        if *link == 0 {
+            meta["child_offset"] = serde_json::Value::Null;
+            meta["profile"] = json!("wasm-direct");
         }
         if law.is_some() {
             meta["refinement"] = json!(format!("service_{id}_retry"));
@@ -489,6 +502,11 @@ pub(super) fn claims(
                 &group
             {
                 let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
+                let method = if entry.link == 0 {
+                    format!("method_behavior_{id}")
+                } else {
+                    format!("method_behavior_{id}.1")
+                };
                 let code = replay::refinement::word(members[index].1);
                 let spec = replay::refinement::word(reference.1);
                 let source = args[..inputs].join(", ");
@@ -497,7 +515,7 @@ pub(super) fn claims(
                  format!("  constructor\n  · exact post\n  have agree : HaleIR.eval {rho} ({code} : HaleIR.Expr {inputs} .word) = _ :=
     HaleReference.member {claim} {index} (by decide) (by decide +kernel) (by decide) {rho}
   rw [← agree]
-  rw [HaleIR.ReturnsStep.at_call method_behavior_{id}.1] at call
+  rw [HaleIR.ReturnsStep.at_call {method}] at call
   exact (Option.some.inj (congrArg Prod.snd (Option.some.inj call))).symm"))
             } else {
                 (String::new(), "  exact post".to_owned())

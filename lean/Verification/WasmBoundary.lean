@@ -9,7 +9,15 @@ structure Layout where
   offsets : List Nat
 
 def Layout.link (l : Layout) (e : Env) := e.reg 0 + BitVec.ofNat 64 l.child
-def Layout.base (l : Layout) (e : Env) (m : Mem) := m.word (l.link e) &&& mask 4
+-- A zero offset denotes fields on self. Every actual child pointer
+-- follows the four-byte header and therefore has positive offset.
+def Layout.base (l : Layout) (e : Env) (m : Mem) :=
+  if l.child = 0 then e.reg 0 else m.word (l.link e) &&& mask 4
+
+theorem Layout.agree (l : Layout) (e : Env) (m n : Mem)
+    (fixed : n.word (l.link e) &&& mask 4 = m.word (l.link e) &&& mask 4) :
+    l.base e n = l.base e m := by simp only [Layout.base, fixed]
+
 def Layout.words (l : Layout) (e : Env) (m : Mem) :=
   l.offsets.map fun o => l.base e m + BitVec.ofNat 64 o
 
@@ -110,7 +118,7 @@ theorem Live.child_fixed (live : Live l rt e m n ds) (fits : Fits l rt.alloc e m
   exact ⟨width,live.childFrame p (List.mem_append.mpr area)⟩
 
 theorem Live.inputs (live : Live l rt e m n ds) :
-    Before (l.link e) 4 (l.base e m) ds ∧ Before (e.reg 1) 8 (m.word (e.reg 1)) ds := by
+    Before (l.link e) 4 (m.word (l.link e) &&& mask 4) ds ∧ Before (e.reg 1) 8 (m.word (e.reg 1)) ds := by
   refine ⟨before live.replay (fun _ _ h => h.1), ?_⟩
   rw [← mask_eight (m.word (e.reg 1))]
   apply before live.replay
@@ -131,6 +139,7 @@ theorem whole_of_mem {p : W}
 
 theorem Live.fixed (live : Live l rt e m n ds) (fits : Fits l rt.alloc e m ds) :
     l.base e n = l.base e m := by
+  apply Layout.agree
   apply unchanged live.replay (fun _ _ h => h.1)
   intro p k v h
   obtain ⟨width,area⟩ := fits p k v h
@@ -212,7 +221,7 @@ def initialized (s : History) (p : W) : Prop :=
 def routed (rt : Runtime) (l : Layout) (e : Env) (m : Mem) (p : Option W) :
     History → List Did → Prop
   | s, [] =>
-    s.owner.isSome ∧ s.current = s.owner ∧ s.children = [] ∧
+    (s.owner.isSome ∨ (p = none ∧ l.child = 0)) ∧ s.current = s.owner ∧ s.children = [] ∧
       match p with
       | some q => initialized s q
       | none => s.issued = []

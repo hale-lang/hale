@@ -116,6 +116,15 @@ fn wasm_service_checks_record_state_reply_and_parent() {
         .any(|e| e["symbol"] == "Panel.commit"
             && e["profile"] == "wasm-scalar"
             && e["offsets"] == serde_json::json!([8, 24, 16])));
+    let write = service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Register.install")
+        .unwrap();
+    assert_eq!(write["profile"], "wasm-direct");
+    assert!(write["refinement"].is_string());
+    assert!(write["storage"].is_string());
     check_examples(&dir, "wasm-service");
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
@@ -258,8 +267,16 @@ fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
         .filter(|b| b["observation"] == "method-commit-and-word")
         .map(|b| b["ordinal"].as_u64().unwrap())
         .collect();
-    // The second group also needs a direct method on Knob.
-    assert_eq!(ids, vec![0, 1], "{artifact}");
+    // The third claim includes both physical entries. The last
+    // group also mentions a self adapter outside these profiles.
+    assert_eq!(ids, vec![0, 1, 2, 2], "{artifact}");
+    for symbol in ["Board.tune", "Knob.replace"] {
+        assert!(artifact["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["ordinal"] == 2 && b["symbol"] == symbol));
+    }
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("HaleReference.member c_0.2.2"));
     assert!(proof.contains("Scalar.attempts"));
@@ -274,5 +291,50 @@ fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
     .unwrap();
     build(&dir);
     fs::write(path, source).unwrap();
+    reject(&dir);
+}
+
+#[test]
+fn direct_receiver_retains_the_old_word_and_the_untouched_field() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("methods.hl", "wasm-direct");
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let artifact = &package["artifact"];
+    let entry = artifact["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Ledger.apply")
+        .unwrap();
+    assert_eq!(entry["profile"], "wasm-direct");
+    assert!(entry["child_offset"].is_null());
+    assert_eq!(entry["offsets"], serde_json::json!([8, 16]));
+    assert!(entry["storage"].is_string());
+    assert!(entry["refinement"].is_null());
+    let bindings = artifact["bindings"].as_array().unwrap();
+    for id in 0..4 {
+        assert!(
+            bindings
+                .iter()
+                .any(|b| b["ordinal"] == id && b["symbol"] == "Ledger.apply"),
+            "{artifact}"
+        );
+    }
+    // Redirect the actual store to the other valid, aligned field.
+    // The value returned from the original load is unchanged.
+    let file = dir.join("app.wasm");
+    let mut bytes = fs::read(&file).unwrap();
+    let instruction = [0x7c, 0x37, 3, 8, 0x20, 2, 0x0b];
+    let at = bytes
+        .windows(instruction.len())
+        .position(|w| w == instruction)
+        .unwrap();
+    bytes[at + 3] = 16;
+    fs::write(file, bytes).unwrap();
     reject(&dir);
 }

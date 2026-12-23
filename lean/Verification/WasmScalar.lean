@@ -40,7 +40,7 @@ def Writes (l : Layout) (e : Env) (m : Mem) (ds : List Did) : Prop :=
 variable {l : Layout} {rt : Runtime} {e : Env} {m n : Mem} {ds : List Did}
 
 theorem Ready.inputs (h : Ready l rt e m n ds) :
-    Before (l.link e) 4 (l.base e m) ds ∧
+    Before (l.link e) 4 (m.word (l.link e) &&& mask 4) ds ∧
     Before (e.reg 0) 4 (m.word (e.reg 0) &&& mask 4) ds :=
   ⟨before h.replay (fun _ _ h => h.1),before h.replay (fun _ _ h => h.2.1)⟩
 
@@ -48,7 +48,8 @@ theorem Ready.fields (h : Ready l rt e m n ds) (writes : Writes l e m ds) :
     l.base e n = l.base e m ∧
     ∀ p ∈ l.words e m, Flow p (m.word p) ds (n.word p) := by
   constructor
-  · apply unchanged h.replay (fun _ _ h => h.1)
+  · apply Layout.agree
+    apply unchanged h.replay (fun _ _ h => h.1)
     intro p k v ev
     obtain ⟨rfl,here⟩ := writes _ _ _ ev
     exact ⟨rfl,h.link p here⟩

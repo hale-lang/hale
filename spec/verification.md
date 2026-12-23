@@ -4794,8 +4794,8 @@ word.
 ### Linked Wasm service histories
 
 For a supported service with one word in the request and one in the
-receipt, the receiver points to a child whose word fields supply the
-state in model order. The Wasm reader starts at the named linked method.
+receipt, the state words live on the receiver itself or on a child
+reached through a single link. The Wasm reader starts at the named linked method.
 It follows the operand stack, locals, integer arithmetic, loads, stores,
 direct runtime calls and both successors of conditional control flow.
 For records the return theorem requires a pointer on every path. A separate proof
@@ -4811,6 +4811,14 @@ The proof checks the parent passed to creation, the handles released
 and the restored caller. Every store must hit a declared field. The
 ordered history uses the returned word even on a completed loss.
 Caller-owned words held before the history remain readable.
+
+A direct method has a null child offset in the inventory. Its first
+four bytes hold the arena header. Offsets are measured from the actual
+receiver, with no implicit pointer read. A method which never changes
+the caller need not query it. When an adapter calls a scalar write
+method, the independent write entry has its own checked history and,
+where proved, repetition theorem. These checks stand separately from
+the enclosing adapter proof, including after inlining.
 
 For a scalar reference the binding projects both the invocation and
 the group theorem. It evaluates the reference with the original field
