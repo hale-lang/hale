@@ -495,7 +495,7 @@ fn inventory_with_origins<'a>(
             }
             // What every run of an entry in a scratch subregion does.
             if entry["regions"].get("execution").is_some() {
-                roots.insert(theorem(&entry["regions"], "execution")?);
+                roots.insert(origins.read(&entry["regions"], "execution")?);
             }
         }
         if let Some(v) = a["coverage"]["call_sites"].as_array() {
