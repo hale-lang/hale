@@ -3,7 +3,8 @@
 //! Lean follows each method's instructions, derives what the method
 //! leaves in every record word and proves that against the projected
 //! transition. The premises are separation and that the routines a
-//! method calls keep the records. Neither is proved here.
+//! method calls keep the records. Ownership supplies both from a live
+//! layout and a bound on the calls’ writes.
 use super::*;
 use hale_model::proof::StateMachine;
 
@@ -150,6 +151,12 @@ pub(super) fn emit(
     session::readers(text);
     if !text.contains(RECORD) {
         text.push_str(RECORD);
+        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
+        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
+        // Artifact imports Proofs, which already imports HaleCore.
+        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
+        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
+        text.push_str(include_str!("../../../../../../../../lean/Verification/Owned.lean"));
     }
     let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
     let panic = address(PANIC)?;
@@ -229,7 +236,13 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
     leave them unchanged. The statement names no instruction. -/
 theorem commit_{k} :
     HaleTrace.Realizes .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
-  HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}",
+  HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}
+
+/-- The same transition given the allocation map and a bound on the
+    bytes that may change during each call. -/
+theorem owned_{k} :
+    HaleTrace.Owned .eight {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
+  HaleTrace.Realizes.owned commit_{k} (by decide)",
             lean_list(w.bytes),
             w.address,
         )
@@ -240,6 +253,8 @@ theorem commit_{k} :
             "fields":s.fields,"cells":places,"pointer_bytes":8,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
+            "ownership":format!("owned_{k}"),
+            "ownership_requires":"live receiver, allocation map covering each pointer and record byte, and called routines confined to other allocations",
             "address":w.address,"offset":w.offset,"window":w.bytes.len(),
             "runtime":{"targets":targets},
             "requires":"the record words and the receiver's pointers to them share no byte, and the called routines leave them unchanged"}));

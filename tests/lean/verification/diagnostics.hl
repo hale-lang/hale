@@ -1,0 +1,13 @@
+// Int64.sub_le from the compiled declaration, with both hypotheses.
+fn lean_anchor() -> Int { return 0; }
+group lean_domain = { lean_anchor };
+main locus LeanTranslation {
+    claims {
+        sub_le: require ensures(
+            all lean_domain,
+            forall(p0, forall(p1, implies((0 <= p1), implies((p1 <= p0), ((p0 - p1) <= p0)))))
+        );
+        sibling: require ensures(all lean_domain, result == 0);
+    }
+}
+fn main() { LeanTranslation { }; }

@@ -1067,8 +1067,12 @@ pub fn resolve_imports(
             hale_types::mangle::seed_path_heads(&stem_prog_refs);
         // GH #774: the seed as a whole, for binding a claim group
         // reference no declaration in it answers.
+        let aliases: Vec<_> = parsed_files.iter()
+            .flat_map(|pf| pf.program.imports.iter().filter_map(|i| i.alias.clone()))
+            .collect();
         let seed_binding = hale_types::mangle::SeedBinding {
             seed_id: &lib_id,
+            aliases: &aliases,
             declares_main: hale_types::mangle::seed_declares_main(
                 &stem_prog_refs,
             ),

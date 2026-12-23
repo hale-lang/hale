@@ -133,7 +133,7 @@ inductive Cell where
   deriving DecidableEq, Repr
 
 /-- The receiver's pointer a cell is reached through, if it has one. -/
-def Cell.pointer : Cell → Option Int
+def Cell.through : Cell → Option Int
   | .direct _ => none
   | .behind f _ => some f
 
@@ -216,7 +216,7 @@ def Heap.meaning (h : Heap) (p : Pointer) (self : Nat) (scope : List Cell) (a : 
     if scope.contains c then (if bytes == 8 then some (.value (h.read c)) else none)
     else match c with
       | .direct f =>
-        if bytes == p.bytes && scope.any (fun d => d.pointer == some f) then some (.pointer f)
+        if bytes == p.bytes && scope.any (fun d => d.through == some f) then some (.pointer f)
         else none
       | .behind _ _ => none
   | none => none
@@ -291,14 +291,14 @@ def Val.eval (p : Pointer) (e : Env) (self : W) (m : Mem) : Val → W
     other or with the receiver's pointers to the records among them. -/
 structure Sep (p : Pointer) (rcv : W) (m : Mem) (scope : List Cell) : Prop where
   cells : ∀ c ∈ scope, ∀ d ∈ scope, c ≠ d → apartW (c.addr p rcv m) (d.addr p rcv m)
-  fields : ∀ c ∈ scope, ∀ d ∈ scope, ∀ f, d.pointer = some f →
+  fields : ∀ c ∈ scope, ∀ d ∈ scope, ∀ f, d.through = some f →
     apartP p (c.addr p rcv m) (rcv + BitVec.ofInt 64 f)
 
 /-- What a called routine has to leave alone: the state words in scope
     and the receiver's pointers to the records among them. -/
 def Keeps (p : Pointer) (self : W) (m0 : Mem) (scope : List Cell) (m m' : Mem) : Prop :=
   ∀ c ∈ scope,
-    (∀ f, c.pointer = some f →
+    (∀ f, c.through = some f →
       m'.pointer p (self + BitVec.ofInt 64 f) = m.pointer p (self + BitVec.ofInt 64 f)) ∧
     m'.word (c.addr p self m0) = m.word (c.addr p self m0)
 
@@ -325,7 +325,7 @@ structure Track (p : Pointer) (rcv : W) (scope : List Cell) (e : Env) (m0 m : Me
   value : ∀ s v, h.meanings.lookup s = some (.value v) →
     w s = 8 ∧ e.oracle s = v.eval p e rcv m0
   cells : ∀ c ∈ scope, m.word (c.addr p rcv m0) = (h.read c).eval p e rcv m0
-  fields : ∀ c ∈ scope, ∀ f, c.pointer = some f →
+  fields : ∀ c ∈ scope, ∀ f, c.through = some f →
     m.pointer p (rcv + BitVec.ofInt 64 f) = m0.pointer p (rcv + BitVec.ofInt 64 f)
 
 theorem mask_eight (x : W) : x &&& mask 8 = x := by
@@ -489,7 +489,7 @@ theorem Track.next {p : Pointer} {self : W} {scope : List Cell} {e : Env} {m0 m 
 theorem Track.memory {p : Pointer} {self : W} {scope : List Cell} {e : Env} {m0 m m' : Mem}
     {h : Heap} {w : Nat → Nat} (tr : Track p self scope e m0 m h w)
     (hc : ∀ c ∈ scope, m'.word (c.addr p self m0) = m.word (c.addr p self m0))
-    (hf : ∀ c ∈ scope, ∀ f, c.pointer = some f →
+    (hf : ∀ c ∈ scope, ∀ f, c.through = some f →
       m'.pointer p (self + BitVec.ofInt 64 f) = m.pointer p (self + BitVec.ofInt 64 f)) :
     Track p self scope e m0 m' h w :=
   ⟨tr.early, tr.pointer, tr.value, fun c hin => (hc c hin).trans (tr.cells c hin),
@@ -661,7 +661,7 @@ theorem update_sound (p : Pointer) (self : Nat) (calls : List Int) (scope : List
                     obtain ⟨hb, hany⟩ := hcond
                     subst hb
                     obtain ⟨d, hd, hdf⟩ := List.any_eq_true.mp hany
-                    have hdf : d.pointer = some f := by simpa using hdf
+                    have hdf : d.through = some f := by simpa using hdf
                     refine ⟨rfl, ?_⟩
                     rw [hval, cell_addr tr hk]
                     exact tr.fields d hd f hdf

@@ -239,6 +239,8 @@ pub struct SeedBinding<'a> {
     /// makes its constitution's group vocabulary the adopting
     /// entrypoint's to declare, and binding it would break that.
     pub declares_main: bool,
+    /// Import aliases visible to group members in this seed.
+    pub aliases: &'a [String],
 }
 
 /// `mangle_with_renames` with the seed's path heads supplied by the
@@ -1012,7 +1014,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                 // difference's exclusions are members too
                 // (`base except { lib::noisy }`).
                 for m in g.members.iter_mut().chain(g.except.iter_mut()) {
-                    if m.glob || m.role || m.segments.len() < 2 {
+                    if m.glob || m.role || m.head == GroupHead::Local || m.segments.len() < 2 {
                         continue;
                     }
                     let segs: Vec<String> = m
@@ -1020,13 +1022,18 @@ impl<'a> QualifiedRenameApplier<'a> {
                         .iter()
                         .map(|s| s.name.clone())
                         .collect();
-                    for (key, mangled) in self.renames {
-                        if key.len() == segs.len()
-                            && key.iter().zip(segs.iter()).all(|(k, p)| k == p)
+                    let span = m.segments[0].span;
+                    if let Some((_, raw)) = self.renames.iter().find(|(key,_)| key == &segs) {
+                        m.segments = vec![Ident::new(raw.clone(), span)];
+                    } else if segs.len() == 3 {
+                        // Resolve the whole path to the receiver. The last
+                        // segment belongs to that receiver's method table.
+                        if let Some((_, raw)) = self.renames.iter().find(|(key,_)|
+                            key.as_slice() == &segs[..segs.len()-1])
                         {
-                            let span = m.segments[0].span;
-                            m.segments = vec![Ident::new(mangled.clone(), span)];
-                            break;
+                            let method = m.segments.pop().unwrap();
+                            m.segments = vec![Ident::new(raw.clone(), span), method];
+                            m.head = GroupHead::Local;
                         }
                     }
                 }
@@ -1789,6 +1796,15 @@ impl<'a> Mangler<'a> {
                 for m in g.members.iter_mut().chain(&mut g.except) {
                     // A role is seed-global, never mangled.
                     if m.role {
+                        continue;
+                    }
+                    if self.mangling {
+                        let imported = m.segments.first().is_some_and(|h| self.seed.aliases.contains(&h.name));
+                        if let Some(owner) = m.bind_head(imported) {
+                            self.rewrite_claim_decl(&mut owner.name, true);
+                        }
+                    }
+                    if m.head == GroupHead::Local {
                         continue;
                     }
                     if m.segments.len() == 1 && !m.glob {

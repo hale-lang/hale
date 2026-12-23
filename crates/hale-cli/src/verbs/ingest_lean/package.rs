@@ -95,10 +95,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             } else {
                 row["verdict"].clone()
             };
-            let claim = json!({
+            let mut claim = json!({
                 "ordinal": id, "name": row["name"], "model": proof,
                 "bindings": [], "verdict": verdict, "reason": row["reason"]
             });
+            // Explanations are optional reporting metadata. Never derive
+            // a root, a binding or an admission decision from one.
+            if !emitted && verdict == "uncertified" {
+                if let Some(p) = row.get("proof") {
+                    if ordinal(p)? != id {
+                        return Err(format!("proof diagnostic belongs to another claim than {id}"));
+                    }
+                    claim["proof"] = p.clone();
+                }
+            }
             if claims.insert(id, claim).is_some() {
                 return Err(format!("duplicate claim ordinal {id}"));
             }
@@ -197,9 +207,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "exchange",
                 "dispatch",
                 "refinement",
+                "execution",
+                "ownership",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
+                }
+            }
+            for key in ["execution", "abort"] {
+                if entry["runtime"].get(key).is_some() {
+                    roots.insert(theorem(&entry["runtime"], key)?);
                 }
             }
             for key in ["runtime", "regions"] {
@@ -458,6 +475,21 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_rows_cannot_reassign_claims_or_close_an_obligation() {
+        let mut m=json!({"theorems":[],"not_emitted":[{"ordinal":7,"verdict":"uncertified",
+            "proof":{"ordinal":7,"kind":"unsupported","theorem":"c_7"}}]});
+        assert!(inventory(&m).unwrap_err().contains("no emitted theorem"));
+        m["theorems"]=json!([{"ordinal":8,"theorem":"c_8"}]);
+        let (roots,report)=inventory(&m).unwrap();
+        assert_eq!(roots.len(),1);
+        assert!(roots.contains("c_8"));
+        assert_eq!(report["open_ordinals"],json!([7]));
+        assert_eq!(report["claim_rows"][0]["proof"]["kind"],"unsupported");
+        m["not_emitted"][0]["proof"]["ordinal"]=json!(6);
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
     fn bindings_count_once_and_only_explicit_evidence_is_interpreted() {
         let mut manifest = json!({
             "files": {"Artifact.lean": "digest"},
@@ -474,6 +506,14 @@ mod tests {
         assert_eq!(summary["linked_claims"], 1);
         assert_eq!(summary["enclosing_proofs"], 1);
         assert!(roots.contains("owner"));
+        manifest["artifact"]["entries"][0]["execution"] = json!("commit_l1_m0");
+        manifest["artifact"]["entries"][0]["ownership"] = json!("owned_l1_m0");
+        manifest["artifact"]["entries"][1]["runtime"] =
+            json!({"execution":"c_3_runs", "abort":"c_3_abort"});
+        let (checked, _) = inventory(&manifest).unwrap();
+        for name in ["commit_l1_m0", "owned_l1_m0", "c_3_runs", "c_3_abort"] {
+            assert!(checked.contains(name));
+        }
         assert_eq!(
             summary["evidence"],
             json!({"instruction_semantics":0,"template":0,"unknown":4})

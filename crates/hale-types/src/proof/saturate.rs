@@ -8,7 +8,11 @@ use std::collections::BTreeSet;
 const LIMIT: usize = 64;
 const CHECKS: usize = 16384;
 
-pub(super) fn infer(initial: &[Vec<Term>], writes: &[Write]) -> Saturation {
+pub(super) fn infer(
+    initial: &[Vec<Term>],
+    writes: &[Write],
+    lengths: impl Iterator<Item = (usize, usize)>,
+) -> Saturation {
     let mut summary = Saturation::default();
     let Some(first) = initial.first() else {
         return summary;
@@ -39,6 +43,13 @@ pub(super) fn infer(initial: &[Vec<Term>], writes: &[Write]) -> Saturation {
         }
         true
     };
+    // A capacity is a candidate, checked against every constructor
+    // and transition exactly like the other inferred constants.
+    for (slot, cap) in lengths {
+        if !candidate(Term::Arg(slot), Term::Lit(cap as i64)) {
+            break;
+        }
+    }
     'bounds: for k in std::iter::once(0).chain(constants.into_iter().filter(|k| *k != 0)) {
         for i in 0..width {
             if !candidate(Term::Lit(k), Term::Arg(i)) || !candidate(Term::Arg(i), Term::Lit(k)) {

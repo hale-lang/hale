@@ -1,5 +1,9 @@
+#[path = "verification/bounded.rs"]
+mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/diagnostics.rs"]
+mod diagnostics;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/record.rs"]
@@ -8,8 +12,12 @@ mod record;
 mod session;
 #[path = "verification/setter.rs"]
 mod setter;
+#[path = "verification/subjects.rs"]
+mod subjects;
 #[path = "verification/system_linker.rs"]
 mod system_linker;
+#[path = "verification/wasm_calls.rs"]
+mod wasm_calls;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -344,6 +352,7 @@ fn linked_ordinary(wasm: bool) {
     // The source costs three abstract steps. The Wasm shift uses four
     // instructions including the end opcode.
     if wasm && lake().is_some() {
+        check_examples(&dir, "wasm-calls");
         fs::write(
             dir.join("tight.hl"),
             original.replace("500 ns, cost(2, 10)", "3 ns, cost(1, 0)"),
@@ -411,6 +420,11 @@ fn refinement_references_cannot_be_supplied_by_an_importer() {
         let m = manifest(&dir);
         let open = m["not_emitted"].as_array().unwrap();
         assert_eq!(open.len(), 3, "{m}");
+        for (row, name) in open.iter().zip(["twice", "next_balance", "doubled_law"]) {
+            let report = &row["proof"];
+            assert!(!report.to_string().contains("__unbound$"), "{report}");
+            assert!(report["obligation"].as_str().unwrap().ends_with(name), "{report}");
+        }
         assert!(
             open.iter().all(|row| row["verdict"] == "uncertified"),
             "{m}"
