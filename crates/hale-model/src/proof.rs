@@ -5,6 +5,7 @@ pub mod index;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
 pub mod logic;
+pub mod polymorphic;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
 
