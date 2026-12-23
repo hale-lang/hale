@@ -241,7 +241,7 @@ pub struct Config {
     /// says once. Off by default for every verb, `hale verify`'s
     /// included; `--warn-string-match` turns it on.
     pub string_match_advisory: bool,
-    /// Explicit proof work for standalone mathematical propositions.
+    /// Explicit proof work for standalone mathematical and algebraic propositions.
     pub derive_theorems: bool,
     /// Whether the lowering view waits for a check with no error. On
     /// for every entry point; off only for the test harness's snapshot
@@ -349,6 +349,7 @@ impl Config {
         d.flag(self.allow_unowned_subscriber);
         d.flag(self.wrap_main);
         d.flag(self.build_rules);
+        d.flag(self.derive_theorems);
         d.flag(self.alloc_advisory);
         d.flag(self.hot_path_advisory);
         d.flag(self.string_match_advisory);

@@ -5197,11 +5197,23 @@ For ordinals in `term_proofs`, `Proofs.lean` states a conjunction over the
 selected members directly. The `Claim` and `Cert` lists enumerate graph
 rows. A value theorem uses the projected operations over `BitVec 64` and
 universally quantified inputs. Lean checks the identity independently of
-the compiler's affine normalization. A range theorem quantifies over
-the declared bit width. A progress theorem checks the expression's
-control projection in `lean/Verification/Control.lean`. Source extraction,
-group selection and faithful projection remain trusted. These statements
-do not imply correspondence of machine results.
+the compiler's affine normalization. With opt-in `--lean-derive`, the
+value and product engines also construct and replay typed algebraic
+certificates (`lean/Verification/Algebra.lean`) over resolved parameter
+and expression meanings (`Meanings`): multivariate polynomial identities
+and odd-unit ideal reductions in `Z/2^64Z`, stratified `SignedFits`
+no-overflow bounds, linear Farkas / Chvátal-Gomory refutations, guarded
+integral cancellations, enforced `Kind::Range` hypotheses, and uniform
+`Kind::Quantity` unit obligations (`HaleIR.Quantity.ExactArithmetic`).
+Distinct identities, incompatible unit dimensions or denomination scales,
+incompatible point origins, descriptive quantity ranges, and overflowing
+or lossy conversions are rejected or refuted with concrete counterexamples
+rather than coerced to raw words; default `hale check` and `hale verify`
+without `--lean-derive` incur zero algebraic search overhead. A range
+theorem quantifies over the declared bit width. A progress theorem checks
+the expression's control projection in `lean/Verification/Control.lean`.
+Source extraction, group selection and faithful projection remain trusted.
+These statements do not imply correspondence of machine results.
 
 ### The trusted base
 
@@ -7319,6 +7331,13 @@ from the child's own layout: a child locus begins with its own header
 word, so its first signed word is not at its start, as a record's is.
 The compiler keeps the methods of a locus with a child, and the
 child's, in the linked file for the check to read.
+
+Before lifting a child's updates the record reader checks the child's
+own state machine. It refuses a composed machine with no child of its
+own. Such a machine can include a service method whose failure or reply
+uses a hidden result pointer. The record proof only accounts for the
+receiver and ordinary arguments. Projecting its fields into the parent
+does not establish that calling convention.
 
 The parent's own methods owe `Realizes`, as before. Where the compiler
 inlined a child's method into a parent's, the parent's tree stores to

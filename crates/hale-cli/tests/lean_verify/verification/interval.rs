@@ -89,6 +89,19 @@ fn right_factor_and_noncontiguous_masks() {
     let changed = src.replace("x & 74", "x & 98");
     let m = package(&dir, &changed, false);
     assert!(m.get("term_proofs").is_none(), "{m}");
+    let row = &m["not_emitted"][0];
+    assert_eq!(row["verdict"], "violated", "{m}");
+    // Recompute the residual at the reported inputs, independent of search order.
+    let reason = row["reason"].as_str().unwrap();
+    let [x, gain]: [i64; 2] =
+        serde_json::from_str(&reason[reason.find('[').unwrap()..=reason.find(']').unwrap()]).unwrap();
+    let residual = ((x & 95) - (x & 98)) * ((gain & 15) - 4);
+    assert!(!(-84..=231).contains(&residual), "{reason}");
+
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert!(m.get("term_proofs").is_none(), "{m}");
     assert_eq!(m["not_emitted"][0]["verdict"], "uncertified", "{m}");
     fs::remove_dir_all(dir).unwrap();
 }
