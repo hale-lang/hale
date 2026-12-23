@@ -3,6 +3,8 @@
 mod choice;
 #[path = "structural/dynamic.rs"]
 mod dynamic;
+#[path = "structural/scan.rs"]
+mod scan;
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 

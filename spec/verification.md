@@ -2035,6 +2035,13 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+For a single additive or multiplicative accumulator, the compiler can
+retain arbitrary public arguments and generalize the private starting
+value separately. The accumulator can appear at any argument position.
+Both the evolving public inputs and the accumulator must agree on each
+recursive step. The final specialization requires the matching identity
+element. `tests/lean/verification/weighted_scan.hl` exercises changing
+prices, positions and product factors.
 When wrappers unfold to a producer followed by a consumer, the
 induction hypothesis may relate the composed functions directly.
 After applying it to recursive children, the checker compares
