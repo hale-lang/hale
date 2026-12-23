@@ -12,6 +12,7 @@ use std::{
 
 mod inferred;
 mod lifecycle;
+mod wasm;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -716,6 +717,7 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
         }
     }
     for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        wasm::dependencies(m, entry, declarations)?;
         for segment in entry["caller_segments"].as_array().into_iter().flatten() {
             let root = theorem(segment, "theorem")?;
             let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;

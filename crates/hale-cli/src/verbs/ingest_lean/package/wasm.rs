@@ -1,0 +1,138 @@
+//! A caller and a repository session must use the same resolved
+//! operation as their source proof. Check the immediate proof terms
+//! before folding imports, even when both adapters have the same ABI.
+use super::{theorem, BTreeMap, Decl, Value};
+
+pub(super) fn dependencies(
+    m: &Value,
+    entry: &Value,
+    declarations: &BTreeMap<String, Decl>,
+) -> Result<(), String> {
+    let require = |root: &str, name: &str| {
+        if declarations
+            .get(root)
+            .is_some_and(|p| p.proof_uses.contains(name))
+        {
+            Ok(())
+        } else {
+            Err(format!("missing Wasm proof dependency {root} -> {name}"))
+        }
+    };
+    let session = if let Some(frame) = entry.get("frame_transfer") {
+        let id = entry["function"].as_u64().ok_or("missing Wasm method")?;
+        let retry = m["saturation"]["states"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["induction"]["transfers"].as_array())
+            .flatten()
+            .filter(|t| t["function"] == id)
+            .find_map(|t| t.get("retry"))
+            .ok_or_else(|| format!("missing source retry for Wasm method {id}"))?;
+        let root = theorem(entry, "execution")?;
+        let source = theorem(retry, "theorem")?;
+        if root != format!("service_{id}_session")
+            || frame["source"] != source
+            || frame["projection"] != retry["projection"]
+            || frame["operation"] != retry["session"]["operation"]
+        {
+            return Err(format!("mismatched Wasm session for method {id}"));
+        }
+        require(root, source)?;
+        require(root, &format!("WasmService{id}.answered"))?;
+        retry.get("session")
+    } else {
+        None
+    };
+    for pair in entry["caller_segments"].as_array().into_iter().flatten() {
+        let root = theorem(pair, "theorem")?;
+        let store = &pair["store"];
+        if let Some(reader) = pair.get("outcome") {
+            if reader != &format!("{root}_outcome") {
+                return Err(format!("mismatched Wasm outcome for {root}"));
+            }
+            require(root, "HaleWasm.Trace.Dispatch.Automatic.replayed")?;
+        } else if store.is_null() {
+            // Older conditional intervals have no automatic replay.
+            continue;
+        } else {
+            return Err(format!("missing Wasm outcome for {root}"));
+        }
+        match session {
+            Some(s)
+                if store["session"] == s["theorem"]
+                    && ["operation", "provider", "agreement"]
+                        .iter()
+                        .all(|k| store[*k] == s[*k]) =>
+            {
+                require(root, theorem(s, "agreement")?)?;
+            }
+            None if store.is_null() => {}
+            _ => return Err(format!("mismatched Wasm store for {root}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn wasm_store_requires_the_same_frame_and_adapter_in_the_proof() {
+        let m = json!({"saturation":{"states":[{"induction":{"transfers":[
+            {"function":4,"retry":{"theorem":"frame_retry_4","projection":"frame_projection_4",
+                "session":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
+                    "theorem":"frame_session_4"}}}
+        ]}}]}});
+        let entry = json!({"function":4,"execution":"service_4_session",
+            "frame_transfer":{"operation":6,"source":"frame_retry_4","projection":"frame_projection_4"},
+            "caller_segments":[{"theorem":"pair","outcome":"pair_outcome",
+                "store":{"operation":6,"provider":"reports_4","agreement":"retry_view_4",
+                "session":"frame_session_4"}}]});
+        let decl = |name: &str, uses: &[&str]| -> Decl {
+            serde_json::from_value(json!({
+                "name":name,"module":"Artifact","kind":"theorem","signature":"P",
+                "sorry":false,"unsafe":false,"native_decide":false,
+                "type_uses":["retry_view_4","frame_retry_4"],"proof_uses":uses
+            }))
+            .unwrap()
+        };
+        let replay = "HaleWasm.Trace.Dispatch.Automatic.replayed";
+        let mut proofs = BTreeMap::from([
+            (
+                "service_4_session".to_owned(),
+                decl(
+                    "service_4_session",
+                    &["frame_retry_4", "WasmService4.answered"],
+                ),
+            ),
+            ("pair".to_owned(), decl("pair", &[replay, "retry_view_4"])),
+        ]);
+        dependencies(&m, &entry, &proofs).unwrap();
+        for (path, other) in [
+            ("/frame_transfer/operation", json!(7)),
+            ("/frame_transfer/source", json!("frame_retry_3")),
+            ("/caller_segments/0/store/operation", json!(7)),
+            ("/caller_segments/0/store/agreement", json!("retry_view_3")),
+            ("/caller_segments/0/store/provider", json!("reports_3")),
+            ("/caller_segments/0/store/session", json!("frame_session_3")),
+            ("/caller_segments/0/outcome", json!("other_outcome")),
+        ] {
+            let mut bad = entry.clone();
+            *bad.pointer_mut(path).unwrap() = other;
+            assert!(dependencies(&m, &bad, &proofs).is_err(), "{path}");
+        }
+        for (root, dep) in [
+            ("pair", replay),
+            ("pair", "retry_view_4"),
+            ("service_4_session", "frame_retry_4"),
+            ("service_4_session", "WasmService4.answered"),
+        ] {
+            assert!(proofs.get_mut(root).unwrap().proof_uses.remove(dep));
+            assert!(dependencies(&m, &entry, &proofs).is_err(), "{dep}");
+            proofs.get_mut(root).unwrap().proof_uses.insert(dep.into());
+        }
+    }
+}
