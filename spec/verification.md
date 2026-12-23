@@ -2495,6 +2495,17 @@ bit. Length validation, skip count, malformed input and terminal
 statuses remain in the ordinary program. These bounds establish the
 byte condition on the projected readers.
 
+The independent `complement` claim uses the same stored block reader.
+It supplies the low 31 bits of an arbitrary word as the partial
+accumulator and bit 31 as the last input, followed by an arbitrary
+tape. The reference compares the high half of the low 32 bits to the
+16-bit complement of the low half. An invalid pair yields `Length`.
+A valid zero length yields `Boundary` with the exact unread suffix.
+A positive length starts the payload reader with the decoded count.
+Equality covers the whole returned plan. Both sides use the same
+payload reader. This claim starts at the last field transition and
+does not establish how earlier bits reached the accumulator.
+
 A signed upper test against a positive literal at most 256 contributes
 a byte proof only with an independent lower bound on the same lookup
 and arguments. For a word, an unsigned value below 2^63 establishes
@@ -2695,6 +2706,19 @@ Replay checks these bounds, the signed remainder, equality of the
 guards and both continuations. The two readers still share the
 trailer split and window calculation. Changing 31 to 29 in both
 original readers loses `checkBits` even though `header` still holds.
+
+The same opt-in comparison can align two word equality tests or two
+disequality tests. For operands `a, b` and `c, d`, either `a + d = b + c`
+or `a + c = b + d` suffices. All sums wrap at 64 bits. No order
+comparison follows from this cancellation. Search flattens at most
+eight addends on each side, respecting multiplicity, and greedily
+matches individual terms and pairs under the structural budget.
+Two disjoint operands sum to their bitwise union. A submask and
+its complement within a mask sum to that mask. Replay checks
+disjointness and the union, or containment and the exclusive-or,
+at every bit position. It checks the original guard equivalence
+and both continuations even when the test appears only in the
+reference's outer definition. A failed match supplies no evidence.
 
 If ordinary comparison fails, the compiler can factor out a small mask
 already present in either expression. It considers at most eight masks

@@ -264,6 +264,7 @@ fn induction(
     defs: &str,
     guards: &str,
 ) -> String {
+    let mut direct = String::new();
     let mut branches_checked = String::new();
     for (k, law) in lemma.guarded.iter().enumerate() {
         let name = format!("guarded_{i}_{k}");
@@ -271,8 +272,17 @@ fn induction(
         // Match the entire residual equation, before rewriting any of
         // its subexpressions. An induction may have several cases.
         let args = " _".repeat(law.slots.len());
+        write!(direct, "\n  all_goals try with_reducible exact {name}{args}").unwrap();
         write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
     }
+    // A failed reflexivity test or case match can unfold a recursive
+    // continuation. Try all the checked equations at low transparency
+    // first. Keep the ordinary conversions for remaining goals.
+    let close = if direct.is_empty() {
+        " <;> try rfl"
+    } else {
+        "\n  all_goals try rfl"
+    };
     let route = routes(out, i, &lemma.bits, guards);
     let vars = lemma
         .params
@@ -302,7 +312,7 @@ fn induction(
     writeln!(
         out,
         "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general}{stage} <;> simp (config := {{ decide := true }}) only [{defs}, *] <;> try rfl{branches_checked}{route}"
+  induction x0{general}{stage} <;> simp (config := {{ decide := true }}) only [{defs}, *]{direct}{close}{branches_checked}{route}"
     )
     .unwrap();
     args
@@ -712,8 +722,8 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         .entries
         .iter()
         .rev()
-        .fold("trivial".to_string(), |rest, (_, i, _)| {
-            format!("And.intro {ns}.returns_{i} ({rest})")
+        .fold("HaleIR.MembersAgree.nil".to_string(), |rest, (_, i, _)| {
+            format!("HaleIR.MembersAgree.cons {ns}.returns_{i} ({rest})")
         });
     let goal = format!(
         "(@HaleIR.ReturnsLike {domain} {result} model {} ⟨{}, {ns}.{spec_run}⟩ [{entries}])",

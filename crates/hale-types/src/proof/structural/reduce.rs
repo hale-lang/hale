@@ -3,6 +3,7 @@
 use super::*;
 use Value::*;
 
+mod balance;
 mod guarded;
 mod masked;
 mod offset;

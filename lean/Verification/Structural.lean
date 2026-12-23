@@ -79,6 +79,22 @@ def Certified (x y : A) (ok : BitVec 64) : Prop := ok = 1#64 → x = y
 
 namespace Certified
 
+theorem proven {x y : BitVec 64} (h : x = y) : Certified x y 1#64 := fun _ => h
+
+theorem join {x y z : BitVec 64} (apart : x &&& y = 0#64) (merge : x ||| y = z) :
+    x + y = z := (BitVec.add_eq_or_of_and_eq_zero x y apart).trans merge
+
+theorem complement {x y z : BitVec 64} (sub : x &&& z = x) (flip : x ^^^ z = y) :
+    x + y = z := by
+  rw [← flip]
+  apply join
+  all_goals
+    apply BitVec.eq_of_getLsbD_eq
+    intro i _
+    have h := congrArg (fun (v : BitVec 64) => v.getLsbD i) sub
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_xor, BitVec.getLsbD_zero] at *
+    cases hx : x.getLsbD i <;> cases hz : z.getLsbD i <;> simp_all
+
 theorem same (x : A) : Certified x x 1#64 := fun _ => rfl
 
 theorem skip (x y : A) : Certified x y 0#64 := by

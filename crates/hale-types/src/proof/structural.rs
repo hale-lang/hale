@@ -72,7 +72,21 @@ pub enum Comparison {
     /// A changed operand of the same comparison. Replay checks its
     /// signed remainder equality and both outcomes of the test.
     Aligned(Box<ResidueLaw>, Box<Self>, Box<Self>),
+    /// Recheck bit identities and cancel the sums in the original tests.
+    Balanced(Vec<WordFact>, Box<Self>, Box<Self>),
+    /// Result payloads that agree at all 64 bit positions.
+    Routed(Box<(Term, Term)>),
     Apply(Box<Self>, Box<Self>),
+}
+
+/// Unconditional equations over the compacted word inputs of a Guarded law.
+#[derive(Debug)]
+pub enum WordFact {
+    Equal(Term, Term),
+    /// Disjoint bits and their union.
+    Join(Term, Term, Term),
+    /// A submask and its complement within the third operand.
+    Complement(Term, Term, Term),
 }
 
 #[derive(Debug)]
@@ -83,13 +97,13 @@ pub struct ResidueLaw {
 }
 
 impl Comparison {
-    fn uses_residues(&self) -> bool {
+    fn uses_alignment(&self) -> bool {
         match self {
-            Self::Aligned(..) => true,
+            Self::Aligned(..) | Self::Balanced(..) => true,
             Self::Left(a, b) | Self::Right(a, b) | Self::Shared(a, b) | Self::Apply(a, b) => {
-                a.uses_residues() || b.uses_residues()
+                a.uses_alignment() || b.uses_alignment()
             }
-            Self::Same | Self::Impossible | Self::Words => false,
+            Self::Same | Self::Impossible | Self::Words | Self::Routed(..) => false,
         }
     }
 }

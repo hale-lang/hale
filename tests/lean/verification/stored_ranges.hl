@@ -1,6 +1,9 @@
 import "./deflate" as wire {
     Octets,
     Plan,
+    Action,
+    Tape,
+    bit,
     Output,
     bits,
     storedBlock,
@@ -27,8 +30,27 @@ claims { expansion: require refines(all consumers, expected); }
 group scanners = { clipped };
 claims { content: require refines(all scanners, whole); }
 
+// The first 31 bits have arrived. Check the parser's last transition
+// against the two little-endian halves, with any remaining input.
+fn lastBit(t: Tape, field: Int) -> Plan {
+    return storedBlock(bit(field >> 31, t), 0, 31, field & 2147483647, 2147483648, 0);
+}
+
+fn complementSpec(t: Tape, field: Int) -> Plan {
+    return if ((~field) & 65535) != ((field >> 16) & 65535) { Plan { node: Action::Length } }
+    else { if (field & 65535) == 0 { Plan { node: Action::Boundary(t) } }
+        else { storedBlock(t, 0, 0, 0, 1, (field & 65535)) } };
+}
+
+group finalChecks = { lastBit };
+claims { complement: require refines(all finalChecks, complementSpec); }
+
 fn main() {
     let empty = Octets { };
+    let rest = Tape { };
+    std::test::assert(status(fused(lastBit(rest, 4294901760), 1)) == 0, "empty block");
+    std::test::assert(status(fused(lastBit(rest, 2147418112), 1)) == 9, "lost high bit");
+    std::test::assert(status(fused(lastBit(rest, 65535), 1)) == 1, "max length, no payload");
     let body = put(257, put(-1, empty));
     let block = put(2, put(0, put(253, put(255, body))));
     std::test::assert(totalBytes(clipped(block, 2, 0)) == 256, "masked input");

@@ -60,7 +60,12 @@ fn compare(
         } else {
             None
         };
-        if paired && op == other && (args == tests || aligned.is_some()) {
+        let balanced = if paired && extended && op == other && args != tests && aligned.is_none() {
+            balance::guard(*op, args, tests, names, fuel)
+        } else {
+            None
+        };
+        if paired && op == other && (args == tests || aligned.is_some() || balanced.is_some()) {
             let (yes, t) = compare(a, c, names, paired, extended, fuel)?;
             let (no, f) = compare(b, d, names, paired, extended, fuel)?;
             return Some((
@@ -69,9 +74,10 @@ fn compare(
                     no.into(),
                     zero().into(),
                 ),
-                match aligned {
-                    Some(law) => C::Aligned(Box::new(law), t.into(), f.into()),
-                    None => C::Shared(t.into(), f.into()),
+                match (aligned, balanced) {
+                    (Some(law), _) => C::Aligned(Box::new(law), t.into(), f.into()),
+                    (_, Some(steps)) => C::Balanced(steps, t.into(), f.into()),
+                    _ => C::Shared(t.into(), f.into()),
                 },
             ));
         }
@@ -107,6 +113,9 @@ fn compare(
     }
     spend(fuel, size(x) + size(y)).ok()?;
     if let (Some(a), Some(b)) = (word(x, names), word(y, names)) {
+        if paired && extended && crate::proof::bits::agrees(&a, &b) {
+            return Some((one(), C::Routed(Box::new((a, b)))));
+        }
         return Some((
             Term::If(
                 Condition::Compare(Compare::Eq, a, b).into(),

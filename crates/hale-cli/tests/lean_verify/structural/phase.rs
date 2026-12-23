@@ -66,9 +66,19 @@ fn fixed_decoder_establishes_both_literal_intervals() {
 fn stored_payload_resets_and_alignment_are_checked_separately() {
     let dir = scratch("stored-ranges");
     let source = format!("{}\n{}", deflate_library(), deflate_entry("stored_ranges"));
+    fs::write(dir.join("main.hl"), &source).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 1, "{out} {err}");
+    let plain = manifest(&dir);
+    assert_eq!(plain["term_proofs"], serde_json::json!([0, 1]));
+    assert_eq!(plain["not_emitted"][0]["ordinal"], 2);
     let proof = check(&dir, &source);
-    execute(&dir);
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
     let m = manifest(&dir);
+    assert!(proof.contains("HaleIR.Structural.Certified.complement "));
+    assert!(proof.contains("HaleIR.Structural.Certified.join "));
+    assert!(proof.contains("theorem c_2_projection"));
     assert!(m["sequence_bounds"][0].get("word_fit").is_none());
     assert_eq!(
         m["sequence_bounds"][1]["word_fit"]["theorem"],
@@ -77,6 +87,23 @@ fn stored_payload_resets_and_alignment_are_checked_separately() {
     assert!(proof.contains("Band x3 0 127"));
     assert!(proof.contains("Band x4 128 128"));
     assert!(proof.contains("theorem c_1_capacity_bytes :"));
+    // Both bounded consumers call the same reader. Corrupting it
+    // preserves their agreement, while the independent comparison fails.
+    for (old, new) in [
+        ("x << 15) != 65535", "x << 14) != 65535"),
+        ("p >> 16) + (x << 15)", "p >> 15) + (x << 15)"),
+        ("x << 15) != 65535", "x << 15) != 65534"),
+        ("field >> 16) & 65535", "field >> 16) & 32767"),
+        ("(field & 65535)) } };", "(field & 32767)) } };"),
+        (
+            "Action::Boundary(t) } }\n        else { storedBlock(t, 0, 0, 0, 1, (field",
+            "Action::Boundary(bit(0, t)) } }\n        else { storedBlock(t, 0, 0, 0, 1, (field",
+        ),
+    ] {
+        let altered = source.replacen(old, new, 1);
+        assert_ne!(altered, source);
+        super::missing_comparisons(&dir, &altered, &[2], &[0, 1]);
+    }
     for (old, new) in [
         ("if n < 7 { storedBlock", "if n < 8 { storedBlock"),
         ("w * 2, left)", "w * 3, left)"),
@@ -129,5 +156,45 @@ fn counter_discovery_respects_order_initial_values_and_overflow() {
         "send(low(xs), n, 1, 0, 0)",
         "send(low(xs), n, 1, 0, 256)",
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sparse_gate_preserves_the_identity_of_both_inputs() {
+    let dir = scratch("partial-marks");
+    let program =
+        fs::read_to_string(repo().join("tests/lean/verification/ticket_marks.hl")).unwrap();
+    let source = program.as_str();
+    let proof = check(&dir, source);
+    assert!(proof.contains("HaleIR.Structural.Certified.join "));
+    assert!(proof.contains("HaleIR.Structural.Certified.complement "));
+    let (code, out, err) = run(&["run", "--lean-derive", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if let Some(lake) = lake() {
+        // Tamper only with the routing proof, retaining the claim,
+        // program, and proposed sum. The altered fields now overlap.
+        let bad = proof.replacen("(.lit (80 : BitVec 64))", "(.lit (81 : BitVec 64))", 1);
+        assert_ne!(proof, bad);
+        fs::write(dir.join("Overlap.lean"), bad).unwrap();
+        let check = Command::new(lake)
+            .args(["env", "lean", "../Overlap.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&check.stdout);
+        assert!(!check.status.success() && log.contains("decide"), "{log}");
+    }
+    for (a, b) in [
+        ("gate & 80", "gate & 81"),
+        ("gate & 5", "gate & 4"),
+        ("id & 85", "gate & 85"),
+        ("& 5) == 85", "& 5) == 84"),
+        ("& 5) == 85", "& 5) < 85"),
+        ("scan(t, gate))", "scan(t, gate + 1))"),
+    ] {
+        let changed = source.replacen(a, b, 1);
+        assert_ne!(changed, source);
+        super::loses_comparison(&dir, &changed, &[]);
+    }
     fs::remove_dir_all(dir).unwrap();
 }

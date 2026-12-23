@@ -27,7 +27,7 @@ pub(super) fn derive(ir: &Program, implementation: usize, reference: usize) -> O
         || !lemma
             .guarded
             .iter()
-            .any(|g| !g.offsets.is_empty() || g.structure.uses_residues())
+            .any(|g| !g.offsets.is_empty() || g.structure.uses_alignment())
     {
         return None;
     }

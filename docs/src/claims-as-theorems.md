@@ -918,6 +918,22 @@ accumulator is at most 127 and the next weight is 128. These proofs
 supply `c_0_capacity_bytes` for the fixed reader and
 `c_1_capacity_bytes` for the stored reader, for arbitrary wire inputs.
 
+The two bounded readers in `stored_ranges.hl` share their length
+check. Change the shift on the final length bit from 15 to 14 and
+both can still agree on the wrong answer. The separate `complement`
+claim checks the last step against two independently extracted
+16-bit fields. Hale proves that the last bit and the other 15 bits
+do not overlap, then checks the complement relation. The claim
+preserves rejection, the exact unread tape after an empty block and
+the payload count for a nonempty block. It assumes the supplied
+31-bit accumulator and reuses the payload reader. Plain verification
+leaves this claim open and keeps the two earlier comparisons.
+
+In `tests/lean/verification/ticket_marks.hl` the same reasoning filters
+an arbitrary list of bookings. It checks the even-numbered bits of the
+gate against the complementary bits of each booking. A collision
+between the two gate masks can produce a carry and loses the proof.
+
 The compiler must also prove how the parser enters and resets the
 counter and where the one-bit inputs come from. `packed_fields.hl`
 uses different argument and field orders to pack six low bits at a
