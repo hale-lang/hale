@@ -4483,6 +4483,34 @@ The original theorem proof remains outside this process.
 `correspondence.json`. Replay recompiles the fresh candidates. It
 does not load proof objects from the directory being checked.
 
+If Lean's meta-level comparison declines an inferred argument type
+against its application domain, ask the kernel for definitional equality
+in the same environment and local context. Only a positive kernel
+answer can recover that application. A mismatch or kernel exception
+keeps the original syntax with an annotation error. This fallback has
+no effect on execution eligibility or proof status by itself.
+
+### Surveying a kernel extraction
+
+`hale ingest-lean --survey-kernel EXPRESSIONS.jsonl -o NEW_FILE`
+consumes one kernel extraction record at a time. It checks the entire
+declaration's scope graph before dividing its syntax, context and
+occurrence tables into pages of at most 4096 entries each. The pages
+use the kernel record representation with declaration-wide handles.
+The Hale parser reads each page back. All pages and the reassembled
+graph must equal the input exactly. This checks structural round trips
+only. It does not elaborate an application for the complete stream.
+
+A successful command emits one JSON line per root with a digest of the
+input line without its newline. A syntax-only row keeps its annotation
+error. The theorem projection reports the position and head encountered
+at refusal where available. The shared verifier supplies discovery
+diagnostics. A candidate is unchecked until a separate compiled-module
+run establishes correspondence. The input cannot establish typing
+provenance or a proof verdict. Duplicate roots within a stream are
+errors. Across shards the caller must check the complete root inventory
+and all digests before counting results. Discard partial files on error.
+
 ### Auditing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
@@ -9103,3 +9131,85 @@ per call, and their aggregate growth is intended" — a cache insert per
 call is exactly that shape. The two decorators measure different
 things (per call vs. in aggregate), which is why only the zero case
 collides.
+
+### Structural kernel proof requests
+
+`--plan-structural INPUT... -o OUTPUT` streams scoped kernel graphs.
+Repeated root names are errors, including across files. Every theorem
+contributes one request. Definition bodies and original proof edges
+are unavailable to proof construction. Every input occurrence is
+checked against its syntax node and context before plan generation.
+An annotation failure has no proposed proof. The planner walks
+dependent products and lets by occurrence, retaining the entire
+statement syntax DAG in the request. A fully applied Lean equality
+permits a reflexivity attempt in the equality's own universe.
+
+The structural verifier is separate from the index verifier. It
+decodes graph data, checks postorder, level declarations, scope and
+module ownership, and requires the reconstructed type to be the same
+kernel expression as the original theorem type after erasing metadata.
+It uses the pinned environment for definitional equality. It interprets
+only fixed instructions. An introduction preserves the exact type,
+binder information and de Bruijn depth. A let retains its definition.
+Reflexivity applies `Eq.refl` to the original type and left operand.
+A successful term must be closed except for declared level parameters,
+free of unsafe and sorry references and the target theorem itself.
+A reflexivity step adds only the reflexivity constructor. No source theorem
+proof or proof-dependency relation supplies a step. A theorem constant
+already inside the statement can occur in the copied arguments. Such
+references are reported separately.
+
+The kernel checks a fresh theorem declaration with the original
+universe parameters, decoded type and generated term. Each check
+uses the immutable imported environment and discards the extension.
+A per-attempt limit of 200,000 raw kernel heartbeats and 2,048
+recursion levels bounds conversion. Earlier attempts cannot consume
+that allowance. Reordering requests preserves each declaration's verdict.
+Type mismatch, exhausted heartbeats and exhausted recursion have distinct
+reports. Other kernel failures abort replay. No failure proves the negation.
+Evidence consists of the statement and the accepted instruction with
+a separate theorem inventory. Replay reconstructs and rechecks every
+term using the verifier from the trusted checkout. Removing a theorem
+from the evidence without updating the inventory fails.
+
+### Local structural deductions
+
+In addition to the reflexivity attempt, the compiler assigns a key
+to each occurrence. A bound variable uses its introducing context,
+an application uses its ordered operand keys, and other open syntax
+retains its context. A repeated de Bruijn distance in different
+telescopes does not identify binders. Opaque heads need no domain
+interpretation. The deduction interface takes these local identities
+and the slots of proposition-valued binders. It has no declaration
+names or access to theorem bodies.
+
+The planner can discharge a hypothesis, project a conjunction,
+introduce a conjunction, equivalence, implication or disjunction, use
+a false premise, and construct truth. It searches a graph of local
+equalities in breadth-first binder order, recording slot and direction
+for each edge. Each path uses one scoped equality operator, including
+its universe and carrier. Congruence applies one common unary function to an
+equality path. A budget of 8,192 local work units and 32 levels bounds
+each search. Entering a goal and visiting an equality vertex each
+charge one unit plus the current number of slots.
+
+All steps are proposals until replay. In reverse order of binding,
+the verifier resolves each slot to a de Bruijn variable, retaining
+lets, types and data parameters. Only hypothesis slots may supply a
+local proof. Replay allows at most two attempts, each with at most
+8,192 instruction nodes and path edges combined and depth 32. It checks the endpoints, carrier and
+universe of each equality path. It constructs the corresponding
+eliminations with Eq.ndrec, including the motive for congruence.
+The only additional primitives are equality, its eliminator, the
+logical constructors and the false eliminator. Projections use kernel
+projection expressions. No trusted statement extension persists
+between candidates. The same kernel declaration check and exact source
+comparison apply to every result.
+
+When the local search cannot close a logical connective, a second
+pass under the same work budget may propose reflexivity at equality
+leaves and the identity in both directions of an equivalence. In each
+direction the identity refers to that direction's newly introduced
+slot. These proposals allow different syntax for convertible terms.
+The entire enclosing term must pass the original kernel check.
+A failed subterm gives no credit for the enclosing statement.

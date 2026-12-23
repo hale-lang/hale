@@ -85,6 +85,22 @@ fn open(reason: Error) -> Value {
     json!({"verdict":"uncertified","diagnostic":diagnostic})
 }
 
+pub(super) fn survey(row: &Value, record: &mut Value) {
+    match project::project(row) {
+        Err(why) => {
+            record["failure_stage"] = json!("projection");
+            record["reason"] = json!(why);
+        }
+        Ok(statement) => {
+            record["projected"] = json!(true);
+            match index::discover(&statement) {
+                Ok(_) => record["candidate"] = json!(true),
+                Err(e) => record["independent_proof"] = open(e),
+            }
+        }
+    }
+}
+
 pub(super) fn run(module: &str, dir: &Path, rows: &[Value], report: &mut Value) -> Result<()> {
     let mut src = format!("import Lean\nnamespace {MODULE}\n");
     let mut names = vec![];
