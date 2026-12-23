@@ -189,7 +189,7 @@ fn represent_case(text: &mut String, fields: &[Sort]) {
 /// Prove a decoder lemma by induction on the source family. The same
 /// index and field order used by the source equations determine both
 /// the memory relation and the induction hypotheses for pointer slots.
-fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32) {
+fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32, names: &str) {
     let variants = &program.families[family].variants;
     writeln!(
         text,
@@ -266,7 +266,7 @@ theorem represent {{heap : Trace.Storage}} (bound : Bounded heap) {{n p : Nat}} 
 {invert}end WasmCommand
 
 open WasmCommand HaleWasm HaleWasm.Heap HaleIR.Equations{ordinal} in
-theorem command_input {{fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
+theorem command_frame {{fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
     (bound : Bounded heap) :
     (decode fuel heap p = some x ↔ Stored heap 0 heap.next fuel (image x) p) ∧
     (∀ lo hi, Stored heap lo hi fuel (image x) p →
@@ -275,6 +275,18 @@ theorem command_input {{fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}
   refine ⟨⟨represent bound,readback⟩,?_⟩
   intro lo hi h c args frame
   simp [actual, args, readback (h.keep frame.keeps)]
+
+open WasmCommand HaleWasm HaleWasm.Heap HaleIR.Equations{ordinal} in
+theorem command_input {{r : Completion}} (run : execution artifactBytes {names} = some r)
+    {{c : WordCall}} (m : Mark.call c ∈ callsOf r) :
+    16 < c.before.next ∧ c.before.next ≤ 2^32 ∧
+    ∀ (p : Nat) (x : D{family}), c.args = [p] →
+      (actual (decode 64) (.call c) = some (.call c.target x c.result) ↔
+       Stored c.before 0 c.before.next 64 (image x) p) := by
+  obtain ⟨lo,hi,bound⟩ := call_range run m
+  refine ⟨lo,hi,fun p x args => ?_⟩
+  rw [← (command_frame (p := p) (fuel := 64) (x := x) bound).1]
+  cases h : decode 64 c.before p <;> simp [actual,args,h]
 
 namespace WasmCommand
 open HaleWasm HaleIR.Equations{ordinal}"
@@ -333,6 +345,7 @@ pub(super) fn emit(
             include_str!("../../../../../../../../lean/Verification/WasmPrint.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmLedger.lean"),
             include_str!("../../../../../../../../lean/Verification/WasmImage.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmBounds.lean"),
         ] {
             text.push_str(lib);
         }
@@ -349,7 +362,7 @@ open HaleWasm HaleIR.Equations{n}"
         )
         .unwrap();
         decoder(text, program, k);
-        input_frame(text, program, k, n);
+        input_frame(text, program, k, n, &names);
         // Keep the actual call ledger in terms of the original program.
         // Transport the optional word only after replaying its execution.
         let outcome = p.observation(source).map(|_| format!("c_{n}_outcome"));

@@ -56,6 +56,9 @@ fn accepts(dir: &Path, member: bool) {
         && e["execution"].is_string()
         && e["runtime"]["theorem"].is_string()));
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proof.contains("theorem command_frame"));
+    assert!(proof.contains("Mark.call c ∈ callsOf r"));
+    assert!(proof.contains("c.before.next ≤ 2^32"));
     assert!(proof.contains("HaleIR.Structural.Command.Executes"));
     assert!(proof.contains("c_0_command"));
     assert_eq!(a["command"]["reference_outcome"], "c_0_outcome");
@@ -125,6 +128,9 @@ fn checked_outcome(dir: &Path, checks: usize) {
     assert_eq!(a["command"]["input_frame"], "command_input");
     assert!(a["command"].get("prints").is_none());
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proof.contains("theorem command_frame"));
+    assert!(proof.contains("Mark.call c ∈ callsOf r"));
+    assert!(proof.contains("c.before.next ≤ 2^32"));
     assert!(proof.contains("Accounts artifactBytes checks (decode 64)"));
     assert!(proof.contains("c_0_command"));
     assert_eq!(a["command"]["reference_outcome"], "c_0_outcome");
