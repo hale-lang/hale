@@ -37,6 +37,45 @@ fn prove(dir: &std::path::Path) -> (i32, String, String) {
     )
 }
 
+// A halt proof must use this worker's linked execution. A successful
+// return proof in the same package cannot stand in for it.
+fn check_worker_abort(dir: &Path) {
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "audit",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let roots = fs::read_to_string(dir.join("audit/roots.txt")).unwrap();
+    for root in ["c_0_runs", "c_0_serves", "c_0_abort"] {
+        assert!(roots.lines().any(|name| name == root), "{root}");
+    }
+    let graph = fs::read_to_string(dir.join("audit/declarations.jsonl")).unwrap();
+    let halt = graph
+        .lines()
+        .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
+        .find(|row| row["name"] == "c_0_abort")
+        .unwrap();
+    for (kind, name) in [
+        ("type_uses", "HaleTrace.Stops"),
+        ("proof_uses", "c_0_runs"),
+        ("proof_uses", "HaleTrace.run_aborts"),
+    ] {
+        assert!(
+            halt[kind].as_array().unwrap().iter().any(|d| d == name),
+            "{name}"
+        );
+    }
+}
+
 fn handler(source: &str, tag: &str, changed: bool) {
     if !available() {
         return;
@@ -70,14 +109,14 @@ fn handler(source: &str, tag: &str, changed: bool) {
     assert_eq!(a["coverage"]["whole_program"], false);
     let entry = &a["entries"][0];
     assert_eq!(entry["abi"], "keyed-handler");
+    assert_eq!(entry["runtime"]["abort"], "c_0_abort");
+    if source == "retry.hl" {
+        check_worker_abort(&dir);
+    }
     assert_eq!(entry["subject"], subject);
     assert_eq!(entry["key"], key);
     assert_eq!(entry["runtime"]["execution"], "c_0_runs");
     assert_eq!(entry["runtime"]["theorem"], "c_0_serves");
-    assert_eq!(entry["runtime"]["abort"], "c_0_abort");
-    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
-    assert!(proof.contains("theorem c_0_abort "));
-    assert!(proof.contains("HaleTrace.Stops"));
     if changed || source == "retry.hl" {
         return;
     }
