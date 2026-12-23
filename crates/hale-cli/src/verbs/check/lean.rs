@@ -3228,6 +3228,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut structural_definitions = String::new();
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
+    let mut positions = false;
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3256,9 +3257,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             ));
             // The topology verdict gates admission. Reconstruct its operands
             // from the same model and refuse any disagreement.
-            let reason = match hale_types::proof::evaluate(&table, model, q) {
+            let reason = match hale_types::proof::evaluate_with_search(laws.derive_theorems, &table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     for (member, ev) in evidence.iter().enumerate() {
+                        positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }
@@ -3270,10 +3272,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             let functions: Vec<_> = p.order.iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
-                            projections.push(serde_json::json!({
+                            let mut projection = serde_json::json!({
                                 "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
                                 "functions":functions
-                            }));
+                            });
+                            let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
+                                if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {
+                                    Some(serde_json::json!({"index":index,"round":round}))
+                                } else {
+                                    None
+                                }
+                            }).collect();
+                            if !rounds.is_empty() {
+                                projection["closure"] = serde_json::json!(rounds);
+                            }
+                            projections.push(projection);
                             if let Some(bound) = &p.capacity {
                                 sequence_bounds.push(serde_json::json!({
                                     "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),
@@ -3836,6 +3849,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+    }
+    if positions {
+        pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();

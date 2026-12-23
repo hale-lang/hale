@@ -1904,6 +1904,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 | `require constant_time(all G, secret)` | Varying that parameter must preserve the observations of a target leakage model. This requires paired machine traces. |
 | `require step_bound(all G, n)` | At most `n` source steps per invocation of each selected function. Linked replay independently checks the same bound on decoded instructions. |
 | `require deadline(all G, n ns)` | Each invocation must finish within a positive literal number of nanoseconds. This requires target costs and scheduling bounds. |
+| `require theorem(P)` | A standalone mathematical proposition, checked on request with `--lean-derive`. |
 | `require theorem(all G, Lemma)` | The compiler proves that the named Boolean Hale function holds on the inputs and return of each member. |
 
 `theorem` resolves a non-fallible free Hale function with a single pure
@@ -2028,6 +2029,63 @@ addition, subtraction and multiplication. Bitwise operators have
 the same semantics as scalar word operations with literal logical
 shift counts from zero through 63. This semantics abstracts from
 sharing, allocation limits and the target call stack.
+
+An exact length obligation uses `hale_model::proof::index::Statement`.
+Natural binders range over all mathematical naturals. A finite binder
+ranges over positions strictly below an earlier natural, including
+the empty type at length zero. Hypotheses retain their place among the
+binders and do not count as value slots. Reversal is finite reversal
+at that length. Only a value projection yields a natural. Neither a
+word cast nor a bound on the possible length is implicit.
+
+`hale_types::proof::index::discover` checks the sorts and tries to
+contradict the hypotheses together with the negated conclusion.
+The supported propositions use equality, natural order, oddness and
+negation. Additions and scaling by a natural literal are linear. An
+odd number has form `2*k+1` for a natural witness, its complement
+`2*k`. Search splits disequalities, combines opposite bounds on a
+variable and rounds integer constraints by the common divisor.
+This elimination can lose information. An open branch, a coefficient
+overflow or exhaustion gives no proof. Discovery allows 256 input nodes
+and 4096 row operations. The generated candidate states the original
+proposition using Lean natural numbers and finite indices. The kernel
+must check it independently. A client using the candidate on another
+statement must also establish their correspondence.
+
+The standalone form `require theorem(P)` shares the index statement
+and arithmetic search with imported declarations. A typed `forall`
+introduces a list of binders. Implications can separate binder groups.
+A `Fin<s>` requires an earlier `s: Nat`. Unknown, duplicate or wrongly
+indexed variables are type errors. The explicit command-line opt-in
+`--lean-derive` requests discovery. Ordinary checks report a deferred
+standalone claim as unchecked. It contributes no fact. The topology
+keeps an uncertified row even when the command succeeds. A malformed
+proposition or an existing failed law still blocks the command.
+
+A natural literal can range through the unsigned 64-bit maximum. The
+computed values have unbounded natural semantics. `Odd(n)` abbreviates
+`exists(k: Nat, n == 2 * k + 1)` only when `k` is fresh for `n`.
+General existential goals retain their bodies. Search tries witnesses
+from in-scope natural arguments, finite values, constants and sums.
+Replay supplies each witness and proves the instantiated obligation.
+A missed witness leaves the row open. Arbitrary existential assumptions
+and quantifier alternation require additional reasoning. Source parsing
+and correspondence of the generated proposition to the typed statement
+remain compiler trust boundaries. No executable behavior follows from a
+standalone mathematical theorem alone.
+
+For a guarded position contract, discovery can use this judgment for
+a conjunction of signed strict or nonstrict inequalities. Its guard
+compares arguments and nonnegative literals. Every used argument must
+have a nonnegative lower bound, directly or by transitivity. Each
+addition and each multiplication by a nonnegative literal generates a
+separate natural bound below 2^63. The final comparisons have their
+own proofs. `HaleIR.Position.Fits` relates every mathematical value to
+the signed interpretation of the corresponding original word.
+An out-of-range intermediate defeats this proof even if the final
+comparison would hide the wrap. The guard restricts the statement
+alone. Execution has no inserted test. A position bound alone says
+nothing about allocation, ownership or the success of an access.
 
 For structural `refines`, the package reifies the typed equations before
 simplification. Lean checks their termination, the constructor cases

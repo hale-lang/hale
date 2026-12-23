@@ -108,6 +108,9 @@ fn checked<'a>(
     if let Some(limit) = window_limit {
         search.record_limit(limit);
     }
+    if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
+        return Ok(Evidence::Position(Box::new(proof)));
+    }
     Err(search.refusal(name, names))
 }
 

@@ -15,7 +15,7 @@ struct Rule {
 // Expose wrapper calls before reducing constructor matches. This keeps
 // intermediate functions visible even when the producer has a known
 // first constructor.
-fn expose(ir: &Program, v: Value, fuel: &mut usize, depth: u8) -> Checked<Value> {
+pub(in crate::proof::structural) fn expose(ir: &Program, v: Value, fuel: &mut usize, depth: u8) -> Checked<Value> {
     let d = depth.checked_sub(1).ok_or("wrapper depth exceeded")?;
     spend(fuel, 1)?;
     let Apply(i, args) = v else { return Ok(v) };
@@ -172,6 +172,7 @@ pub(in crate::proof::structural) fn search(
             deps = next;
             steps.push(Rewrite {
                 entry: rule.entry,
+                reverse: false,
                 reference: rule.spec,
                 context,
                 args,
