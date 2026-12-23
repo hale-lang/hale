@@ -4910,8 +4910,26 @@ indirect call or other service may intervene. The manifest names the
 interval computation. A missing or empty result provides no dispatch
 evidence and leaves the separate method theorems available.
 
-Control must reach the decoded start with the supplied locals. Both
-calls must return on the same live receiver. A caller-arena setter
+The optional entry replay starts from a fresh exported call with
+arguments (0, 0). It follows up to 4095 command instructions, including
+the branches before the first pair. It uses the same command frames,
+shadow stack, world and live allocation checks as the command proofs.
+It stops only on the active path at the first interval's start with an
+empty operand stack. The local values at that point supply the argument
+expressions. The request must be initialized and come from a local.
+At the join, the complete pointer and word loads in the allocation and
+stack logs must agree with the supplied byte memory. Both calls must
+honor the resulting caller-arena override.
+
+This prefix assumes enough memory growth for a monotone, 16-byte aligned
+schedule above the initial stack, including fresh opaque handle values
+and the effective fallback arena. Initialization and unwind registration
+must succeed without invoking teardown, revealing events or modifying
+application bytes. An unsupported prefix or a skipped pair provides no
+entry evidence. The general interval theorem remains available under
+an explicit reachability assumption with supplied locals.
+
+Both calls must return on the same live receiver. A caller-arena setter
 may update only the runtime override, with the same live handle, and
 must be silent for this observer. A separate byte replay checks loads
 and stores between the calls. The private-step proof requires each
@@ -4923,7 +4941,7 @@ that word. Equal requests yield one ordered retry history including
 both receipts. Each visible row also records the projected state at
 the return of that call, even on loss. Dropping a result does
 not establish transport loss. These intervals leave source-site
-matching, enclosing control flow and command completion open.
+matching, control flow after the first pair and command completion open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
