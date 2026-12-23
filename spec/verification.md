@@ -4801,8 +4801,8 @@ live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
 request, headers, child link and state words are protected across
 runtime calls. Allocations are fresh and successful, caller queries
 return the effective handle, and a successful subregion creation
-returns a nonzero handle. Clearing the override permits the next query
-to return the fallback. The routing proof checks the actual operands
+returns a nonzero handle. Clearing the override or releasing the active
+handle permits the next query to return the fallback. The routing proof checks the actual operands
 for creation, restoration, release and receipt allocation. The proof
 does not establish allocator correctness or availability.
 
