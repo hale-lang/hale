@@ -18,10 +18,13 @@ pub(crate) fn invocations(model: &ApplicationModel, table: &ClaimIrTable) -> BTr
                 function, method, ..
             } = item
             {
-                if method.arguments.len() == 1
-                    && method.reply_fields.as_ref().is_some_and(|r| r.len() == 1)
-                    && method.arguments[0].contains('.')
-                {
+                if method.arguments.len() != 1 || method.reply.len() != 1 {
+                    continue;
+                }
+                let word = method.reply_fields.is_none() && !method.arguments[0].contains('.');
+                let record = method.reply_fields.as_ref().is_some_and(|r| r.len() == 1)
+                    && method.arguments[0].contains('.');
+                if record || word {
                     roots.insert(function);
                 }
             }

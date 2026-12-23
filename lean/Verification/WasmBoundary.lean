@@ -206,16 +206,22 @@ structure History where
 def initialized (s : History) (p : W) : Prop :=
   p ∈ s.issued ∧ p ∈ s.written
 
-def routed (rt : Runtime) (l : Layout) (e : Env) (m : Mem) (p : W) :
+-- The scalar profile does not dereference the request or allocate
+-- a receipt. Both profiles must close every nested region and restore
+-- the effective caller before returning.
+def routed (rt : Runtime) (l : Layout) (e : Env) (m : Mem) (p : Option W) :
     History → List Did → Prop
   | s, [] =>
-    s.owner.isSome ∧ s.current = s.owner ∧ s.children = [] ∧ initialized s p
+    s.owner.isSome ∧ s.current = s.owner ∧ s.children = [] ∧
+      match p with
+      | some q => initialized s q
+      | none => s.issued = []
   | s, .store q k _ :: ds =>
     k = 8 ∧ (q ∈ l.words e m ∨ q ∈ s.issued) ∧
     routed rt l e m p {s with written := q :: s.written} ds
   | s, .load q k _ :: ds =>
     ((k = 4 ∧ (q = e.reg 0 ∨ q = l.link e)) ∨
-     (k = 8 ∧ (q = e.reg 1 ∨ q ∈ l.words e m ∨ initialized s q))) ∧
+     (k = 8 ∧ ((p.isSome ∧ q = e.reg 1) ∨ q ∈ l.words e m ∨ initialized s q))) ∧
     routed rt l e m p s ds
   | s, .call f args passed r :: ds =>
     passed = [] ∧

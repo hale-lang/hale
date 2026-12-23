@@ -4798,11 +4798,29 @@ receipt, the receiver points to a child whose word fields supply the
 state in model order. The Wasm reader starts at the named linked method.
 It follows the operand stack, locals, integer arithmetic, loads, stores,
 direct runtime calls and both successors of conditional control flow.
-The return theorem requires a pointer on every path. A separate proof
+For records the return theorem requires a pointer on every path. A separate proof
 uses the actual returned address to read the receipt after the last
 store, including the path that copies it into the caller's arena.
 
-Each invocation assumes a validated module and defined accesses to
+The scalar profile reads an i32 receiver followed by an i64 request
+and checks the i64 return on every path. The request can be zero or
+any other word. No allocation is needed for either argument or reply.
+`Scalar.Ready` replays loads and stores against a single memory and
+frames both headers, the child link and observed fields at runtime calls.
+The proof checks the parent passed to creation, the handles released
+and the restored caller. Every store must hit a declared field. The
+ordered history uses the returned word even on a completed loss.
+Caller-owned words held before the history remain readable.
+
+For a scalar reference the binding projects both the invocation and
+the group theorem. It evaluates the reference with the original field
+words in declaration order followed by the request. The index of a
+member in that theorem comes from the sorted group, independently of
+the position of its invocation in the evidence. A missing member
+leaves the claim at model level. This entry proof does not cover the
+caller's surrounding code.
+
+Each record invocation assumes a validated module and defined accesses to
 live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
 request, headers, child link and state words are protected across
 runtime calls. Allocations are fresh and successful, caller queries

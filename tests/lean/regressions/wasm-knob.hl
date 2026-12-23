@@ -1,0 +1,33 @@
+// Repeating the request replaces the reading but returns a different
+// prior value. The calibrated return is a scalar, not a receipt pointer.
+locus Knob {
+    params { reading: Int = 10; }
+    fn replace(next: Int) -> Int {
+        let before = self.reading;
+        self.reading = next;
+        return before + 2;
+    }
+}
+locus Board {
+    params { knob: Knob = Knob { }; }
+    fn tune(value: Int) -> Int {
+        return self.knob.replace(value + 3);
+    }
+}
+fn calibrated(previous: Int, requested: Int) -> Int { return previous + 2; }
+group adjustments = { Board::tune };
+group both = { Board::tune, Knob::replace };
+main locus Radio {
+    params { board: Board = Board { }; }
+    claims {
+        calibrated_return: require refines(all adjustments, calibrated);
+        assigned: require ensures(all adjustments, knob.reading == value + 3);
+        calibration: require refines(all both, calibrated);
+    }
+    run() {
+        let a = self.board.tune(1);
+        let b = self.board.tune(1);
+        std::test::assert(a == 12 && b == 6, "actual replies");
+    }
+}
+fn main() { Radio { }; }

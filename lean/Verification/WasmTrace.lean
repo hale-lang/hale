@@ -54,6 +54,7 @@ private structure Machine where
   pc : Nat
   result : Result := .unit
   structural : Bool := false
+  receiver : Bool := false
   locals : List Value
   stack : List Value := []
   labels : List Nat := []
@@ -189,9 +190,9 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   -- A scratch entry must report every effect. Reject mutable globals,
   -- private frame traffic and memory accesses in this profile.
   -- An answer replay must include every store. No global can provide
-  -- a supposedly private frame base in the record-reply profile.
-  if s.structural || s.result == .ptr then guard (op != 0x23 && op != 0x24)
-  if !s.structural && s.result == .word then
+  -- a supposedly private frame base in either receiver profile.
+  if s.structural || s.receiver || s.result == .ptr then guard (op != 0x23 && op != 0x24)
+  if !s.structural && !s.receiver && s.result == .word then
     guard (![0x23,0x24,0x28,0x29,0x2d,0x37,0x3a].contains op)
   let (a,q) ← immediate b op (s.pc+1)
   let t := {s with pc := q}

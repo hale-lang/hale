@@ -100,6 +100,22 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     }
     let dir = fixture("settings.hl", "wasm-service");
     check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let package = manifest(&dir);
+    let service = &package["artifact"];
+    assert!(service["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["ordinal"] == 2
+            && b["symbol"] == "Panel.commit"
+            && b["observation"] == "method-commit-and-word"));
+    assert!(service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["symbol"] == "Panel.commit"
+            && e["profile"] == "wasm-scalar"
+            && e["offsets"] == serde_json::json!([8, 24, 16])));
     check_examples(&dir, "wasm-service");
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
@@ -208,5 +224,55 @@ fn cleared_override_can_query_the_fallback_but_is_not_the_issued_subregion() {
         .unwrap();
     bytes[index + 2..index + 4].copy_from_slice(&[0x41, 0]);
     fs::write(path, bytes).unwrap();
+    reject(&dir);
+}
+
+#[test]
+fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-service-scalar");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-knob.hl")).unwrap();
+    fs::write(&path, &source).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let artifact = &package["artifact"];
+    let entry = artifact["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Board.tune")
+        .unwrap();
+    assert_eq!(entry["abi"], "hale-receiver");
+    assert_eq!(entry["profile"], "wasm-scalar");
+    assert_eq!(entry["offsets"], serde_json::json!([8]));
+    assert_eq!(entry["child_offset"], 4);
+    let ids: Vec<_> = artifact["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["observation"] == "method-commit-and-word")
+        .map(|b| b["ordinal"].as_u64().unwrap())
+        .collect();
+    // The second group also needs a direct method on Knob.
+    assert_eq!(ids, vec![0, 1], "{artifact}");
+    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proof.contains("HaleReference.member c_0.2.2"));
+    assert!(proof.contains("Scalar.attempts"));
+    // Same store, changed returned word. Check against the original law.
+    fs::write(
+        &path,
+        source
+            .replace("return before + 2", "return before + 5")
+            .replace("previous + 2", "previous + 5")
+            .replace("a == 12 && b == 6", "a == 15 && b == 9"),
+    )
+    .unwrap();
+    build(&dir);
+    fs::write(path, source).unwrap();
     reject(&dir);
 }

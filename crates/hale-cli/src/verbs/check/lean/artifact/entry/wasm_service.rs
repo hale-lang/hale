@@ -8,6 +8,8 @@ use hale_model::{proof::MethodSource, FunctionId};
 pub(super) struct Service {
     id: usize,
     symbol: String,
+    locus: usize,
+    scalar: bool,
     fields: Vec<String>,
     link: usize,
     offsets: Vec<usize>,
@@ -28,15 +30,14 @@ fn project(model: &ApplicationModel, root: FunctionId, repeated: bool) -> Option
     let [request] = start.arguments.as_slice() else {
         return None;
     };
-    let [reply] = start.reply_fields.as_deref()? else {
-        return None;
-    };
     let MethodSource::Call(adapter) = &start.program else {
         return None;
     };
-    if request.split_once('.').is_none() || adapter.result_field.as_ref()? != reply {
-        return None;
-    }
+    let scalar = match (start.reply_fields.as_deref(), adapter.result_field.as_ref()) {
+        (None, None) if !request.contains('.') => true,
+        (Some([reply]), Some(field)) if reply == field && request.contains('.') => false,
+        _ => return None,
+    };
     let mut visited = BTreeSet::new();
     let mut current = root;
     let mut slot = None;
@@ -97,6 +98,8 @@ fn project(model: &ApplicationModel, root: FunctionId, repeated: bool) -> Option
         .collect::<Option<Vec<_>>>()?;
     Some(Service {
         id: root.index(),
+        locus: parent.index(),
+        scalar,
         symbol: format!("{name}.{method}"),
         fields: start.fields.clone(),
         link: slot?,
@@ -155,7 +158,14 @@ pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<se
     text.push_str(include_str!(
         "../../../../../../../../lean/Verification/WasmHistory.lean"
     ));
+    if services.iter().any(|s| s.scalar) {
+        text.push_str(include_str!(
+            "../../../../../../../../lean/Verification/WasmScalar.lean"
+        ));
+    }
     for Service {
+        locus,
+        scalar,
         id,
         symbol,
         fields,
@@ -171,6 +181,24 @@ pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<se
             .collect::<Vec<_>>()
             .join(",");
         let positions = lean_list(offsets);
+        let state = "HaleTrace.W × ".repeat(offsets.len()) + "Unit";
+        let (reader, observe, answers, live, proof) = if *scalar {
+            (
+                "Scalar.readMethod",
+                format!("Functional.method_{id} s x"),
+                "Scalar.Answers",
+                "Scalar.Ready",
+                include_str!("../../../../../../../../lean/Verification/WasmScalarProof.lean"),
+            )
+        } else {
+            (
+                "HaleWasm.Trace.service",
+                format!("let out := Functional.method_{id} s x\n  (out.1,some out.2.1)"),
+                "Answers",
+                "Live",
+                include_str!("../../../../../../../../lean/Verification/WasmAnswerProof.lean"),
+            )
+        };
         writeln!(
             text,
             "
@@ -180,22 +208,17 @@ set_option cbv.maxSteps 600000
 
 def locations : HaleWasm.Trace.Layout := ⟨{link},{positions}⟩
 def view (e : Env) (m : Mem) := ({words},())
-def serviceTree := HaleWasm.Trace.service artifactBytes {args}
-def observe (s : {}) (x : HaleTrace.W × Unit) :=
-  let out := Functional.method_{id} s x
-  (out.1,some out.2.1)
+def serviceTree := {reader} artifactBytes {args}
+def observe (s : {state}) (x : HaleTrace.W × Unit) :=
+  {observe}
 
 theorem returns (e : Env) : ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p :=
   hasReply (by decide +kernel) e
 
-theorem answered : Answers locations view (runtime artifactBytes) serviceTree observe := by",
-            "HaleTrace.W × ".repeat(offsets.len()) + "Unit"
+theorem answered : {answers} locations view (runtime artifactBytes) serviceTree observe := by"
         )
         .unwrap();
-        text.push_str(
-            &include_str!("../../../../../../../../lean/Verification/WasmAnswerProof.lean")
-                .replace("PROJECTION", &format!("observe,Functional.method_{id}")),
-        );
+        text.push_str(&proof.replace("PROJECTION", &format!("observe,Functional.method_{id}")));
         writeln!(text,"
 theorem depends (e f : Env) (eq : e.reg 0 = f.reg 0) (m : Mem) :
     view e m = view f m := by
@@ -211,53 +234,85 @@ end WasmService{id}
 
 theorem service_{id}_runs (e : HaleTrace.Env) : ∃ p, WasmService{id}.serviceTree.value 128 e 0 (fun _ => 8) = some p := WasmService{id}.returns e
 open WasmService{id} HaleWasm.Trace in
-theorem service_{id}_answers : Answers locations view (runtime artifactBytes) serviceTree observe := WasmService{id}.answered
-
-open WasmService{id} HaleWasm.Trace HaleTrace in
-theorem service_{id}_invoke (e : Env) (m n : Mem)
-    (ok : Live locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
-    ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
-    Functional.invoke_{id} (view e m) (m.word (e.reg 1),()) = some (view e n, (n.word p,())) := by
-  obtain ⟨_,p,ret,_,_,call⟩ := answered e m n ok
-  refine ⟨p,ret,?_⟩
-  rw [HaleIR.ReturnsStep.at_call method_behavior_{id}.1]
-  unfold observe at call
-  simp only [Prod.mk.injEq,Option.some.injEq] at call
-  exact congrArg some (Prod.ext call.1 (Prod.ext call.2 (Subsingleton.elim _ _)))
+theorem service_{id}_answers : {answers} locations view (runtime artifactBytes) serviceTree observe := WasmService{id}.answered
 
 ").unwrap();
+        let invocation = if *scalar {
+            "Functional.invoke_ID (view e m) (e.reg 1,()) = some (view e n, some p) := by
+  obtain ⟨_,p,ret,_,call⟩ := answered e m n ok
+  refine ⟨p,ret,?_⟩
+  rw [HaleIR.ReturnsStep.at_call method_behavior_ID.1]
+  exact congrArg some call"
+        } else {
+            "Functional.invoke_ID (view e m) (m.word (e.reg 1),()) = some (view e n, (n.word p,())) := by
+  obtain ⟨_,p,ret,_,_,call⟩ := answered e m n ok
+  refine ⟨p,ret,?_⟩
+  rw [HaleIR.ReturnsStep.at_call method_behavior_ID.1]
+  unfold observe at call
+  simp only [Prod.mk.injEq,Option.some.injEq] at call
+  exact congrArg some (Prod.ext call.1 (Prod.ext call.2 (Subsingleton.elim _ _)))"
+        }.replace("_ID",&format!("_{id}"));
+        writeln!(
+            text,
+            "
+open WasmService{id} HaleWasm.Trace HaleTrace in
+theorem service_{id}_invoke (e : Env) (m n : Mem)
+    (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
+    ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
+    {invocation}
+"
+        )
+        .unwrap();
         if let Some(stable) = law {
+            let same = if *scalar {
+                "request"
+            } else {
+                "(by rw [request]; exact first.request (answered a m mid first).1)"
+            };
             writeln!(text,"
 open WasmService{id} HaleWasm.Trace HaleTrace in
 theorem service_{id}_retry (a b : Env) (m mid n : Mem)
     (receiver : b.reg 0 = a.reg 0) (request : b.reg 1 = a.reg 1)
-    (first : Live locations (runtime artifactBytes) a m mid (serviceTree.run 128 a 0 (fun _ => 8)).1)
-    (retry : Live locations (runtime artifactBytes) b mid n (serviceTree.run 128 b 0 (fun _ => 8)).1) :
+    (first : {live} locations (runtime artifactBytes) a m mid (serviceTree.run 128 a 0 (fun _ => 8)).1)
+    (retry : {live} locations (runtime artifactBytes) b mid n (serviceTree.run 128 b 0 (fun _ => 8)).1) :
     view b n = view a mid :=
-  answered.repeated {stable} depends a b m mid n receiver
-    (by rw [request]; exact first.request (answered a m mid first).1) first retry
+  answered.repeated {stable} depends a b m mid n receiver {same} first retry
 
 ").unwrap();
         }
-        let state = "HaleTrace.W × ".repeat(offsets.len()) + "Unit";
-        let action = "attempts locations (runtime artifactBytes) serviceTree a view o";
+        let (profile, attempts, retained, preserve) = if *scalar {
+            (
+                "wasm-scalar",
+                "Scalar.attempts",
+                "s.keeps t",
+                "Scalar.held_history reads path",
+            )
+        } else {
+            (
+                "wasm-service",
+                "attempts",
+                "s.keeps t ∧ Captured s.receipts log t.receipts",
+                "⟨held_history reads path,captured reads path⟩",
+            )
+        };
+        let action = format!("{attempts} locations (runtime artifactBytes) serviceTree a view o");
         let path = format!("HaleCore.Retry.History (HaleCore.Retry.steps ({action}) (inner locations a o)) x s log t");
         let history = if let Some(stable) = law {
             format!(
                 "HaleCore.Retry.PrivateService (seen view a) ({action}) (inner locations a o)
       observe (o.events observe) o.stopped ∧
-    ∀ x s log t, {path} → s.keeps t ∧ Captured s.receipts log t.receipts :=
+    ∀ x s log t, {path} → {retained} :=
   ⟨(answered.simulates depends a o).privateService (quiet reads a o) {stable},
-    fun _ _ _ _ path => ⟨held_history reads path,captured reads path⟩⟩"
+    fun _ _ _ _ path => {preserve}⟩"
             )
         } else {
             format!(
                 "∀ x s log t, {path} →
       (HaleCore.Retry.History (HaleCore.Retry.allowedWith observe (o.events observe) o.stopped)
         x (seen view a s) (HaleCore.Retry.visible log) (seen view a t) ∧
-        (HaleCore.Retry.visible log).flatMap Prod.snd = log.flatMap Prod.snd) ∧ s.keeps t ∧ Captured s.receipts log t.receipts :=
+        (HaleCore.Retry.visible log).flatMap Prod.snd = log.flatMap Prod.snd) ∧ {retained} :=
   fun _ _ _ _ path => ⟨(answered.simulates depends a o).explain (quiet reads a o) path,
-    held_history reads path,captured reads path⟩"
+    {preserve}⟩"
             )
         };
         writeln!(
@@ -269,13 +324,16 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
 "
         )
         .unwrap();
-        let mut meta = json!({"function":id,"symbol":symbol,"abi":"wasm-service","fields":fields,
+        let mut meta = json!({"function":id,"symbol":symbol,"abi":"hale-receiver","profile":profile,"locus":locus,"arity":1,"fields":fields,
           "offsets":offsets,"child_offset":link,"invocation":format!("service_{id}_invoke"),
           "update":format!("service_{id}_answers"),"storage":format!("service_{id}_history"),
           "runtime":{"theorem":format!("service_{id}_runs")},
           "evidence":"instruction-semantics",
           "observes":"ordered invocation observations from pre-state, request, post-state and receipt, or stopped observations, with distinct answer, refusal and loss notices",
           "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
+        if *scalar {
+            meta["requires"] = json!("validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries, fresh successful subregions, call frames protecting state and retained receipts, no additional visible runtime events");
+        }
         if law.is_some() {
             meta["refinement"] = json!(format!("service_{id}_retry"));
         }
@@ -308,41 +366,102 @@ pub(super) fn claims(
         let Ok(evidence) = evaluate(table, model, q) else {
             continue;
         };
-        let Some(rows) = evidence
-            .iter()
-            .map(|e| {
-                let Evidence::Invocation {
-                    function,
-                    method,
-                    inputs,
-                    post,
-                } = e
-                else {
-                    return None;
-                };
-                let entry = services.iter().find(|s| s.id == function.index())?;
-                let arity = entry.offsets.len() + 1;
-                (method.fields.len() + 1 == arity && method.reply.len() == 1 && *inputs >= arity)
-                    .then_some((entry, *inputs, post))
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        for (i, (entry, inputs, post)) in rows.into_iter().enumerate() {
-            let id = entry.id;
-            let label = format!("c_{n}_service_{id}_bytes");
+        let projection = |i: usize| {
             let mut law = format!("c_{n}{}", ".2".repeat(i));
             if i + 1 < evidence.len() {
                 law.push_str(".1");
             }
+            law
+        };
+        let mut rows = Vec::new();
+        let mut group = None;
+        let mut complete = true;
+        for (i, e) in evidence.iter().enumerate() {
+            match e {
+                Evidence::Invocation {
+                    function,
+                    method,
+                    inputs,
+                    post,
+                } => {
+                    let Some(entry) = services.iter().find(|s| s.id == function.index()) else {
+                        complete = false;
+                        break;
+                    };
+                    let arity = entry.offsets.len() + 1;
+                    if method.fields.len() + 1 != arity
+                        || method.reply.len() != 1
+                        || *inputs < arity
+                    {
+                        complete = false;
+                        break;
+                    }
+                    rows.push((entry, *inputs, post, projection(i)));
+                }
+                Evidence::Projection(_) => {}
+                Evidence::Refinement {
+                    inputs,
+                    reference,
+                    entries,
+                    ..
+                } if group.is_none() => {
+                    group = Some((*inputs, reference, entries, projection(i)));
+                }
+                _ => {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+        if !complete || rows.is_empty() {
+            continue;
+        }
+        if let Some((arity, _, members, _)) = &group {
+            // Every method must be present, even when selection rejects
+            // one adapter. A projection is not itself an invocation.
+            if rows.len() != members.len()
+                || members.iter().any(|(f, _)| {
+                    !rows.iter().any(|(s, inputs, _, _)| {
+                        s.scalar
+                            && s.id == f.index()
+                            && inputs == arity
+                            && *inputs == s.offsets.len() + 1
+                    })
+                })
+            {
+                continue;
+            }
+            if !text.contains(REFERENCE) {
+                text.push_str(REFERENCE);
+            }
+        }
+        for (entry, inputs, post, law) in rows {
+            let id = entry.id;
+            let label = format!("c_{n}_service_{id}_bytes");
+            let (live, request, reply, match_reply, observation) = if entry.scalar {
+                (
+                    "Scalar.Ready",
+                    "(e.reg 1)",
+                    "p",
+                    "rfl",
+                    "method-commit-and-word",
+                )
+            } else {
+                (
+                    "Live",
+                    "(m.word (e.reg 1))",
+                    "(n.word p)",
+                    "rfl,-",
+                    "method-commit-and-receipt",
+                )
+            };
             let d = entry.offsets.len();
             let mut args = entry
                 .offsets
                 .iter()
                 .map(|k| format!("(m.word (locations.base e m + {k}))"))
                 .collect::<Vec<_>>();
-            args.push("(m.word (e.reg 1))".into());
+            args.push(request.into());
             args.extend((d + 1..inputs).map(|k| format!("x{k}")));
             let binders = args[d + 1..]
                 .iter()
@@ -355,7 +474,7 @@ pub(super) fn claims(
                     .iter()
                     .map(|k| format!("(n.word (locations.base e n + {k}))")),
             );
-            args.push("(n.word p)".into());
+            args.push(reply.into());
             let mut lets = String::new();
             for (k, v) in args.iter().enumerate() {
                 if k <= d || k >= inputs {
@@ -366,6 +485,23 @@ pub(super) fn claims(
                 .map(|k| format!("x{k}"))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let (reference_goal, reference_proof) = if let Some((_, reference, members, claim)) =
+                &group
+            {
+                let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
+                let code = replay::refinement::word(members[index].1);
+                let spec = replay::refinement::word(reference.1);
+                let source = args[..inputs].join(", ");
+                let rho = format!("(fun i : Fin {inputs} => [{source}].getD i.val 0)");
+                (format!(" ∧ p = HaleIR.eval {rho} ({spec} : HaleIR.Expr {inputs} .word)"),
+                 format!("  constructor\n  · exact post\n  have agree : HaleIR.eval {rho} ({code} : HaleIR.Expr {inputs} .word) = _ :=
+    HaleReference.member {claim} {index} (by decide) (by decide +kernel) (by decide) {rho}
+  rw [← agree]
+  rw [HaleIR.ReturnsStep.at_call method_behavior_{id}.1] at call
+  exact (Option.some.inj (congrArg Prod.snd (Option.some.inj call))).symm"))
+            } else {
+                (String::new(), "  exact post".to_owned())
+            };
             let property = replay::condition(post, None);
             let eq = "rfl,".repeat(d);
             writeln!(
@@ -373,22 +509,22 @@ pub(super) fn claims(
                 "
 open WasmService{id} HaleWasm.Trace HaleTrace in
 theorem {label} (e : Env) (m n : Mem){binders}
-    (ok : Live locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
+    (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
     ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
-{lets}    {property} := by
+{lets}    ({property}){reference_goal} := by
   obtain ⟨p,ret,call⟩ := service_{id}_invoke e m n ok
   obtain ⟨{xs},spec,post⟩ := {law} {supplied}
   refine ⟨p,ret,?_⟩
   unfold view at call
   rw [call] at spec
   simp only [Option.some.injEq,Prod.mk.injEq] at spec
-  rcases spec with ⟨⟨{eq}-⟩,rfl,-⟩
-  exact post"
+  rcases spec with ⟨⟨{eq}-⟩,{match_reply}⟩
+{reference_proof}"
             )
             .unwrap();
             bindings.push(
                 json!({"ordinal":n,"function":id,"symbol":entry.symbol,"theorem":label,
-                "observation":"method-commit-and-receipt"}),
+                "observation":observation}),
             );
         }
     }

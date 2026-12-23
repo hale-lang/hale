@@ -9,7 +9,7 @@ def Answers {State : Type} (l : Layout) (view : Env → Mem → State)
     Live l rt e m n ds →
     Fits l rt.alloc e m ds ∧
     ∃ p, t.value 128 e 0 (fun _ => 8) = some p ∧ p ∈ allocated rt.alloc ds ∧
-      routed rt l e m p {} ds ∧
+      routed rt l e m (some p) {} ds ∧
       step (view e m) (m.word (e.reg 1),()) = (view e n,some (n.word p))
 
 
