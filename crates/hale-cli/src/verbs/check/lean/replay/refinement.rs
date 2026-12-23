@@ -189,6 +189,24 @@ fn eval_flag_iff(p: &Condition<usize>) -> String {
     }
 }
 
+/// Replay the two original expressions over the typed interpreter.
+/// For a finite window the kernel must also unify the independently
+/// substituted bodies with the exact requested equality.
+pub(super) fn bit_equality(inputs: usize, x: &Term, y: &Term) -> Option<String> {
+    use hale_types::proof::bits;
+    if bits::agrees(x, y) {
+        return Some(format!(
+            "@HaleIR.Bits.checked {inputs} {} {} (by decide +kernel)",
+            word(x), word(y)
+        ));
+    }
+    let w = bits::window(x, y)?;
+    Some(format!(
+        "@HaleIR.Bits.masked {inputs} {} ({} : BitVec 64) {} {} (by decide +kernel)",
+        word(&w.source), w.mask, word(&w.left), word(&w.right)
+    ))
+}
+
 pub(super) fn statement(
     definitions: &mut String,
     ordinal: u32,
@@ -233,8 +251,8 @@ pub(super) fn statement(
             } else {
                 entry_proofs.push(format!("by intro {intro_binder}; exact {helper}{args}"));
             }
-        } else if hale_types::proof::bits::agrees(actual, reference.1) {
-            entry_proofs.push("HaleIR.Bits.checked (by decide +kernel)".to_owned());
+        } else if let Some(term) = bit_equality(inputs, actual, reference.1) {
+            entry_proofs.push(format!("by have h := {term}; exact h"));
         } else {
             entry_proofs.push(format!(
                 "by intro ρ; simp only [HaleIR.eval] <;> exact ({})",

@@ -2,13 +2,31 @@
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
-use hale_types::proof::structural::Proof;
+use hale_types::proof::structural::{BitLaw, Derivation, Lemma, Prefix, Proof};
 use std::{collections::BTreeSet, fmt::Write};
+
+mod execution;
+mod guarded;
 
 fn sort(s: Sort) -> String {
     match s {
         Sort::Word => "BitVec 64".into(),
         Sort::Data(i) => format!("D{i}"),
+    }
+}
+
+// BitVec's identity lemmas use the explicit-width literal. Preserve
+// that form in both the equations and their payload rewrite rules.
+fn literal(x: i64) -> String {
+    format!("({}#64)", x as u64)
+}
+
+fn comparison(op: hale_model::proof::Compare, a: &str, b: &str) -> String {
+    use hale_model::proof::Compare;
+    match op {
+        Compare::Eq => format!("({a} = {b})"),
+        Compare::Ne => format!("({a} ≠ {b})"),
+        c => format!("(({a}).toInt {} ({b}).toInt)", c.symbol()),
     }
 }
 
@@ -20,12 +38,29 @@ fn term(v: &Value) -> String {
     };
     match v {
         Value::Slot(i) => format!("x{i}"),
-        Value::Lit(x) => format!("({}#64)", *x as u64),
+        Value::Lit(x) => literal(*x),
+        Value::Branch(op, test, yes, no) => format!(
+            "(if {} then {} else {})",
+            comparison(*op, &term(&test[0]), &term(&test[1])),
+            term(yes),
+            term(no)
+        ),
         Value::Binary(op, a, b) => {
             let sym = match op {
                 Op::Add => "+",
                 Op::Sub => "-",
                 Op::Mul => "*",
+                Op::Rem => return format!("(BitVec.srem {} {})", term(a), term(b)),
+                Op::BitAnd => "&&&",
+                Op::BitOr => "|||",
+                Op::BitXor => "^^^",
+                Op::Shl | Op::Shr => {
+                    let Value::Lit(k) = **b else {
+                        unreachable!("checked shift")
+                    };
+                    let shift = if matches!(op, Op::Shl) { "<<<" } else { ">>>" };
+                    return format!("({} {shift} ({k} : Nat))", term(a));
+                }
             };
             format!("({} {sym} {})", term(a), term(b))
         }
@@ -34,9 +69,221 @@ fn term(v: &Value) -> String {
     }
 }
 
+// Size counts nonterminal constructors, irrespective of payload.
+// The helper is selected in discovery, independently of this replay.
+fn capacity(out: &mut String, ordinal: u32, p: &Proof<'_>, ns: &str) {
+    let Some(c) = &p.capacity else { return };
+    let k = c.result;
+    let f = c.limiter;
+    let reference = p.spec.1;
+    let t = c.input;
+    writeln!(out, "namespace {ns}\ndef span : D{k} → Nat").unwrap();
+    for (tag, tail) in c.tails.iter().enumerate() {
+        let args = (0..p.program.families[k].variants[tag].1.len())
+            .map(|j| if *tail == Some(j) { " rest" } else { " _" })
+            .collect::<String>();
+        let rhs = if tail.is_some() { "span rest + 1" } else { "0" };
+        writeln!(out, "  | .c{tag}{args} => {rhs}").unwrap();
+    }
+    let inputs = &p.program.functions[reference].inputs;
+    let vars = (0..inputs.len())
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>();
+    let binders = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| format!("(x{i} : {})", sort(s)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let tuple = vars.join(", ");
+    let args = vars.join(" ");
+    let n = c.budget;
+    writeln!(
+        out,
+        "theorem consumes (xs : D{t}) (n : BitVec 64) :
+    span (f{f} xs n) ≤ n.toNat := by
+  induction xs generalizing n <;> simp only [f{f}]
+  all_goals repeat' split
+  all_goals try simp only [span]
+  all_goals solve_by_elim [HaleIR.boundStep, Nat.zero_le, Ne.symm]
+theorem referenceBound {binders} :
+    span (entry{reference} ({tuple})) ≤ x{n}.toNat := by
+  unfold entry{reference}
+  exact consumes _ x{n}
+end {ns}"
+    )
+    .unwrap();
+    let bound = |i| format!("(∀ {args}, {ns}.span ({ns}.entry{i} ({tuple})) ≤ x{n}.toNat)");
+    let mut goal = bound(reference);
+    let mut proof = format!("{ns}.referenceBound");
+    for (_, i, _) in p.entries.iter().rev() {
+        goal = format!("{} ∧ {goal}", bound(*i));
+        proof = format!("And.intro (fun {args} => by rw [{ns}.returns_{i} ({tuple}) trivial]; exact {ns}.referenceBound {args}) ({proof})");
+    }
+    writeln!(out, "theorem {} : {goal} := {proof}", c.theorem(ordinal)).unwrap();
+}
+
+fn routes(out: &mut String, i: &str, laws: &[BitLaw], guards: &str) -> String {
+    let mut rules = Vec::new();
+    for (k, law) in laws.iter().enumerate() {
+        let width = law.inputs;
+        let name = format!("route_{i}_{k}");
+        let args: Vec<_> = (0..width).map(|j| format!("x{j}")).collect();
+        let bind = if width > 0 {
+            format!(" ({} : BitVec 64)", args.join(" "))
+        } else {
+            String::new()
+        };
+        let env = args.join(", ");
+        let lhs = super::render_expr(&law.left, None, literal);
+        let rhs = super::render_expr(&law.right, None, literal);
+        let a = super::refinement::word(&law.left);
+        let b = super::refinement::word(&law.right);
+        let (relation, proof) = match law.different_at {
+                None => (
+                    "=",
+                    super::refinement::bit_equality(width, &law.left, &law.right)
+                        .expect("discovered word equality"),
+                ),
+                Some(bit) => (
+                    "≠",
+                    format!(
+                        "HaleIR.Bits.different {bit} (n := {width}) (x := {a}) (y := {b}) (by decide +kernel)"
+                    ),
+                ),
+            };
+        writeln!(out,"theorem {name}{bind} : {lhs} {relation} {rhs} := by
+  have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := by
+    have checked := {proof}
+    exact checked
+  have result := h (fun i => ([{env}] : List (BitVec 64)).get i)
+  first | exact result | simpa [HaleIR.eval] using result").unwrap();
+        rules.push((law.left.nodes(), name));
+    }
+    // First expose the case equations. Then try the whole word
+    // before its children. A route for a payload may otherwise
+    // rewrite part of the guard before the guard's own rule fires.
+    if rules.is_empty() {
+        String::new()
+    } else {
+        // The generic mask of x also matches a mask of a shift.
+        // Try structurally larger routes first, in separate passes.
+        rules.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        let mut passes = String::new();
+        for group in rules.chunk_by(|a, b| a.0 == b.0) {
+            let first = group
+                .iter()
+                .map(|(_, r)| format!("↓{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(passes, "\n  all_goals try simp only [{first}, {guards}, *]").unwrap();
+        }
+        format!("{passes}\n  all_goals try rfl")
+    }
+}
+
+// The equations compiler checks exhaustive coverage of all shorter
+// endings and structural decrease of the recursive theorem. Keep word
+// rewrite rules local to the prefix whose payloads they relate.
+fn prefixes(
+    out: &mut String,
+    i: usize,
+    reference: usize,
+    family: usize,
+    cases: &[Prefix],
+    defs: &str,
+    guards: &str,
+) {
+    let mut arms = String::new();
+    for (k, case) in cases.iter().enumerate() {
+        let id = format!("prefix_{i}_{k}");
+        let route = routes(out, &id, &case.laws, guards);
+        let mut binders = String::new();
+        let mut args = String::new();
+        for (j, t) in case.fields.iter().enumerate() {
+            let j = j + 1;
+            write!(binders, " (x{j} : {})", sort(*t)).unwrap();
+            write!(args, " x{j}").unwrap();
+        }
+        let mut prepare = String::new();
+        if let Some(j) = case.tail {
+            write!(binders, " (ih : f{i} x{j} = f{reference} x{j})").unwrap();
+            write!(args, " (induction_{i} x{j})").unwrap();
+            prepare = format!("\n  try simp only [{defs}] at ih");
+        }
+        let pat = term(&case.input);
+        writeln!(
+            out,
+            "theorem {id}{binders} : f{i} {pat} = f{reference} {pat} := by{prepare}
+  simp only [{defs}, *] <;> try rfl{route}"
+        )
+        .unwrap();
+        writeln!(arms, "  | {pat} => exact {id}{args}").unwrap();
+    }
+    writeln!(
+        out,
+        "theorem induction_{i} (x0 : D{family}) : f{i} x0 = f{reference} x0 := by
+  match x0 with
+{arms}termination_by structural x0"
+    )
+    .unwrap();
+}
+
+fn induction(
+    out: &mut String,
+    i: &str,
+    family: usize,
+    lemma: &Lemma,
+    stage: &str,
+    defs: &str,
+    guards: &str,
+) -> String {
+    let mut branches_checked = String::new();
+    for (k, law) in lemma.guarded.iter().enumerate() {
+        let name = format!("guarded_{i}_{k}");
+        guarded::emit(out, &name, law);
+        // Match the entire residual equation, before rewriting any of
+        // its subexpressions. An induction may have several cases.
+        let args = " _".repeat(law.slots.len());
+        write!(branches_checked, "\n  all_goals try exact {name}{args}").unwrap();
+    }
+    let route = routes(out, i, &lemma.bits, guards);
+    let vars = lemma
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, (t, _))| format!(" (x{} : {})", i + 1, sort(*t)))
+        .collect::<String>();
+    let args = lemma
+        .params
+        .iter()
+        .map(|(_, x)| format!(" {}", term(x)))
+        .collect::<String>();
+    let general = if lemma.params.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " generalizing{}",
+            (1..=lemma.params.len())
+                .map(|i| format!(" x{i}"))
+                .collect::<String>()
+        )
+    };
+    let (left, right) = (term(&lemma.left), term(&lemma.right));
+    writeln!(
+        out,
+        "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
+  induction x0{general}{stage} <;> simp only [{defs}, *] <;> try rfl{branches_checked}{route}"
+    )
+    .unwrap();
+    args
+}
+
 pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, String) {
     let ns = format!("HaleIR.Equations{n}");
-    writeln!(out, "\nnamespace {ns}").unwrap();
+    // Keep this local to the emitted equations. A single constructor
+    // can expose several layers of recursive conditionals.
+    writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
     let mut sorts = BTreeSet::new();
     for &i in &p.order {
         let f = &p.program.functions[i];
@@ -101,47 +348,180 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
         .map(|i| format!("f{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let family = p.family;
-    let (spec_id, reference) = p.spec;
-    for (_, i, lemma) in &p.entries {
-        let vars = lemma
-            .params
+    // The recursive argument of a consumer can be conditional. Keep
+    // the rewrite at that argument only. Splitting arbitrary parameters
+    // would duplicate unrelated state on both branches.
+    let mut cases = Vec::new();
+    let mut branches = String::new();
+    for &i in &p.order {
+        let f = &p.program.functions[i];
+        if !matches!(f.equations, Ok(Equations::Cases(_))) {
+            continue;
+        }
+        let ty = sort(f.inputs[0]);
+        let vars = f
+            .inputs
             .iter()
             .enumerate()
-            .map(|(i, (t, _))| format!(" (x{} : {})", i + 1, sort(*t)))
+            .skip(1)
+            .map(|(j, t)| format!(" (x{j} : {})", sort(*t)))
             .collect::<String>();
-        let args = lemma
-            .params
-            .iter()
-            .map(|(_, x)| format!(" {}", term(x)))
+        let args = (1..f.inputs.len())
+            .map(|j| format!(" x{j}"))
             .collect::<String>();
-        let general = if lemma.params.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " generalizing{}",
-                (1..=lemma.params.len())
-                    .map(|i| format!(" x{i}"))
-                    .collect::<String>()
-            )
-        };
-        let (left, right) = (term(&lemma.left), term(&lemma.right));
-        let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul");
         writeln!(
             out,
-            "theorem induction_{i} (x0 : D{family}){vars} : {left} = {right} := by
-  induction x0{general} <;> simp only [{defs}, *]
-theorem returns_{i} : HaleIR.SameWord f{i} f{reference} := by
-  intro x0 _
-  simpa only [{defs}] using induction_{i} x0{args}"
+            "private theorem branch_{i} (p : Prop) [Decidable p] (a b : {ty}){vars} :
+    f{i} (if p then a else b){args} = (if p then f{i} a{args} else f{i} b{args}) := by
+  split <;> rfl"
+        )
+        .unwrap();
+        // Keep word-valued lookups opaque until the surrounding
+        // producer and consumer have distributed over each guard.
+        if matches!(f.result, Sort::Data(_)) {
+            cases.push(format!("f{i}"));
+        }
+        write!(branches, ", branch_{i}").unwrap();
+    }
+    let family = p.family;
+    let (spec_id, reference) = p.spec;
+    let arity = p.program.functions[reference].inputs.len();
+    let mut domain = format!("{ns}.D{family}");
+    let mut intro = "intro x0 _".to_string();
+    let run = |i: usize| {
+        if arity == 1 {
+            format!("f{i}")
+        } else {
+            format!("entry{i}")
+        }
+    };
+    if arity > 1 {
+        // The observation compares functions on the same product. The
+        // structural equations stay curried for induction on the tree.
+        let inputs = &p.program.functions[reference].inputs;
+        let fields = inputs.iter().copied().map(sort).collect::<Vec<_>>();
+        let qualified = inputs
+            .iter()
+            .map(|t| match t {
+                Sort::Word => sort(*t),
+                Sort::Data(i) => format!("{ns}.D{i}"),
+            })
+            .collect::<Vec<_>>();
+        domain = format!("({})", qualified.join(" × "));
+        let vars = (0..arity).map(|j| format!("x{j}")).collect::<Vec<_>>();
+        intro = format!("rintro ⟨{}⟩ _", vars.join(", "));
+        for i in std::iter::once(reference)
+            .chain(p.entries.iter().map(|(_, i, _)| *i))
+            .collect::<BTreeSet<_>>()
+        {
+            writeln!(
+                out,
+                "def entry{i} : {} → {}\n  | ⟨{}⟩ => f{i} {}",
+                fields.join(" × "),
+                sort(p.program.functions[i].result),
+                vars.join(", "),
+                vars.join(" ")
+            )
+            .unwrap();
+        }
+    }
+    // Move the consumer through guards before simplifying the guard
+    // expressions. Unfolding a helper can otherwise change the Decidable
+    // instance visible to the rewrite matcher.
+    // The public definition can wrap the consumer. Expose that
+    // application before simplifying predicates buried in its input.
+    for i in std::iter::once(reference).chain(p.entries.iter().map(|(_, i, _)| *i)) {
+        if matches!(p.program.functions[i].equations, Ok(Equations::Return(_))) {
+            cases.push(format!("f{i}"));
+        }
+    }
+    let stage = if arity > 1 && !branches.is_empty() && !cases.is_empty() {
+        format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
+    } else {
+        String::new()
+    };
+    let spec_run = run(reference);
+    let (relation, result) = match p.program.functions[reference].result {
+        Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
+        Sort::Data(k) => ("SameResult", format!("{ns}.D{k}")),
+    };
+    writeln!(
+        out,
+        "private theorem maskAgain (x m : BitVec 64) : (x &&& m) &&& m = x &&& m := by
+  rw [BitVec.and_assoc, BitVec.and_self]
+private theorem notDifferent (x : BitVec 64) : ¬ (x ≠ x) := fun h => h rfl
+private theorem notGreater (x : Int) : ¬ (x > x) := Int.lt_irrefl x
+private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
+    )
+    .unwrap();
+    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
+    let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
+    for (_, i, derivation) in &p.entries {
+        let target = run(*i);
+        let extra = if arity > 1 {
+            format!(", {target}, {spec_run}")
+        } else {
+            String::new()
+        };
+        let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
+            induction(out, name, data, l, &stage, &defs, guards)
+        };
+        let evidence = match derivation {
+            Derivation::Prefixes(cases) => {
+                prefixes(out, *i, reference, family, cases, &defs, guards);
+                format!("exact induction_{i} x0")
+            }
+            Derivation::Direct(lemma) => {
+                let args = prove(out, &i.to_string(), family, lemma);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Precompose { producer, outer } => {
+                let Sort::Data(mid) = p.program.functions[*producer].result else {
+                    unreachable!()
+                };
+                let args = prove(out, &format!("input_{i}"), mid, outer);
+                format!(
+                    "simpa only [{defs}{extra}] using induction_input_{i} (f{producer} x0){args}"
+                )
+            }
+            Derivation::Compose(c) => {
+                let (h, k, m, a, b) = (
+                    c.consumer,
+                    c.reference_consumer,
+                    c.intermediate,
+                    c.producer,
+                    c.reference_producer,
+                );
+                let Sort::Data(mid) = p.program.functions[a].result else {
+                    unreachable!()
+                };
+                let outer = prove(out, &format!("outer_{i}"), mid, &c.outer);
+                let inner = prove(out, &format!("inner_{i}"), family, &c.inner);
+                let args = (1..arity).map(|j| format!(" x{j}")).collect::<String>();
+                format!(
+                    "have first : f{h} (f{a} x0){args} = f{k} (f{m} (f{a} x0)){args} := by
+    simpa only [{defs}] using induction_outer_{i} (f{a} x0){outer}
+  have second : f{m} (f{a} x0) = f{b} x0 := by
+    simpa only [{defs}] using induction_inner_{i} x0{inner}
+  exact first.trans (congrArg (fun z => f{k} z{args}) second)"
+                )
+            }
+        };
+        writeln!(
+            out,
+            "theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
+  {intro}
+  {evidence}"
         )
         .unwrap();
     }
     writeln!(out, "end {ns}\n").unwrap();
+    capacity(out, n, p, &ns);
+    execution::emit(out, p, n, &ns);
     let entries = p
         .entries
         .iter()
-        .map(|(id, i, _)| format!("⟨{}, {ns}.f{i}⟩", id.index()))
+        .map(|(id, i, _)| format!("⟨{}, {ns}.{}⟩", id.index(), run(*i)))
         .collect::<Vec<_>>()
         .join(", ");
     let agree = p
@@ -152,7 +532,7 @@ theorem returns_{i} : HaleIR.SameWord f{i} f{reference} := by
             format!("And.intro {ns}.returns_{i} ({rest})")
         });
     let goal = format!(
-        "(@HaleIR.ReturnsLike {ns}.D{family} model {} ⟨{}, {ns}.f{reference}⟩ [{entries}])",
+        "(@HaleIR.ReturnsLike {domain} {result} model {} ⟨{}, {ns}.{spec_run}⟩ [{entries}])",
         p.group.index(),
         spec_id.index()
     );

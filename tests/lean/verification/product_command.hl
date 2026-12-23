@@ -1,0 +1,22 @@
+type Tape { head: Chunk = Chunk::End; }
+type Chunk = enum { End, More(Int, Tape) };
+
+fn scan(t: Tape, n: Int) -> Int {
+    return match t.head {
+        Chunk::End -> n,
+        Chunk::More(v, tail) -> scan(tail, n + v),
+    };
+}
+fn baseline(t: Tape, n: Int) -> Int {
+    return match t.head {
+        Chunk::End -> n,
+        Chunk::More(v, tail) -> baseline(tail, n + v),
+    };
+}
+group readers = { scan, baseline };
+claims { sum: require refines(all readers, baseline); }
+fn main() {
+    let input = Tape { head: Chunk::More(5, Tape { head: Chunk::End }) };
+    std::test::assert(scan(input, 3) == baseline(input, 3), "sum");
+    println(scan(input, 3));
+}

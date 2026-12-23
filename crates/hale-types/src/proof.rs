@@ -895,11 +895,13 @@ pub fn evaluate_with_search<'a>(
                             m, fid, name, b, id, reference,
                         ) {
                             Ok(p) => p,
-                            Err(Missing(why)) if b.term.is_ok() && reference.term.is_ok() => {
-                                let _ = why;
-                                return Err(fast_err);
+                            Err(e) => {
+                                return Err(prefer_fast_refusal(
+                                    fast_err,
+                                    e,
+                                    b.term.is_ok() && reference.term.is_ok(),
+                                ));
                             }
-                            Err(e) => return Err(e),
                         };
                         // `HaleIR.Refines` asserts unconstrained agreement over all `Inputs n`.
                         // When a signature carries enforced `Kind::Range` refinements, verify
@@ -975,10 +977,13 @@ pub fn evaluate_with_search<'a>(
                     };
                     match algebra_equivalence(m, aid, an, ab, bid, bb) {
                         Ok(ev) => evidence.push(ev),
-                        Err(Missing(_)) if ab.term.is_ok() && bb.term.is_ok() => {
-                            return Err(fast_err);
+                        Err(e) => {
+                            return Err(prefer_fast_refusal(
+                                fast_err,
+                                e,
+                                ab.term.is_ok() && bb.term.is_ok(),
+                            ));
                         }
-                        Err(e) => return Err(e),
                     }
                 }
             }
@@ -1101,7 +1106,9 @@ pub fn evaluate_with_search<'a>(
                             &goal,
                             hale_model::proof::algebra::Limits::default(),
                         )
-                        .map_err(|f| algebra_refusal(name, &names, f))?;
+                        .map_err(|f| {
+                            prefer_fast_refusal(open_err, algebra_refusal(name, &names, f), true)
+                        })?;
                         evidence.push(algebra_admit(proof)?);
                     }
                     Err(e) => return Err(e),
@@ -1201,8 +1208,7 @@ pub fn evaluate_with_search<'a>(
                         }
                         Err(fast_err) => match algebra_contract(m, id, name, b, spec) {
                             Ok(ev) => evidence.push(ev),
-                            Err(Missing(_)) if b.term.is_ok() => return Err(fast_err),
-                            Err(e) => return Err(e),
+                            Err(e) => return Err(prefer_fast_refusal(fast_err, e, b.term.is_ok())),
                         },
                     }
                     continue;
@@ -1237,8 +1243,9 @@ pub fn evaluate_with_search<'a>(
                             };
                             match algebra_contract(m, id, name, b, &spec) {
                                 Ok(ev) => evidence.push(ev),
-                                Err(Missing(_)) if b.term.is_ok() => return Err(fast_err),
-                                Err(e) => return Err(e),
+                                Err(e) => {
+                                    return Err(prefer_fast_refusal(fast_err, e, b.term.is_ok()));
+                                }
                             }
                         }
                     }
@@ -1451,6 +1458,18 @@ fn algebra_refusal(name: &str, names: &[&str], failure: algebra::Failure) -> Ref
             }))
         }
     }
+}
+
+fn prefer_fast_refusal(fast_err: Refusal, alg_err: Refusal, has_fast_term: bool) -> Refusal {
+    if has_fast_term && matches!(alg_err, Missing(_)) {
+        return fast_err;
+    }
+    if matches!(&fast_err, Open(d) if d.kind == "exhausted")
+        && matches!(&alg_err, Open(ad) if ad.kind != "exhausted")
+    {
+        return fast_err;
+    }
+    alg_err
 }
 
 fn algebra_contract<'a>(
