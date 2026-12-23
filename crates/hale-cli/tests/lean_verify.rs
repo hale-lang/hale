@@ -19,6 +19,9 @@ mod indices;
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 
+#[path = "lean_verify/sampling.rs"]
+mod sampling;
+
 #[path = "lean_verify/structural.rs"]
 mod structural;
 
