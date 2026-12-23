@@ -166,3 +166,64 @@ example {S : Type} (rt : HaleWasm.Trace.Runtime) (body : Tree) (a : Env)
       (⟨fun _ _ _ _ => [],fun _ _ => [42],fun _ _ _ => []⟩ : Observer S Nat)
       s x u .refused [] := by
   rintro (⟨_,_,_,_,_,_,_,_,_,h,_⟩ | ⟨_,_,h⟩) <;> simp at h
+
+-- Exercise the scalar ABI independently of receipt pointers. At zero
+-- the request cannot serve as a live Wasm32 address. A negative request
+-- also exercises the signed select on a distinct stored word.
+namespace HaleWasm.Trace.Scalar
+open HaleTrace
+local instance (a p : W) : Decidable (misses a p) := by unfold misses; infer_instance
+
+def supply (l : Layout) (rt : Runtime) (body : Tree) (x : W) : Env :=
+  let a := trial l
+  let e := {a.env with reg := fun r => if r = 1 then x else a.env.reg r}
+  (exercise rt false body 0 (fun _ => 8) {a with env := e}).env
+
+theorem sample {l : Layout} {rt : Runtime} {body : Tree} {x : W}
+    (ok : let m := (trial l).mem
+          let e := supply l rt body x
+          let ds := (body.run 128 e 0 (fun _ => 8)).1
+          let pts := l.words e m
+          e.reg 1 = x ∧ correct rt none ds = true ∧ (playback m ds).isSome = true ∧
+          (e.reg 0 ≠ 0 ∧ (e.reg 0).toNat + l.child + 4 ≤ 2^32) ∧
+          (m.word (e.reg 0) &&& mask 4 ≠ 0) ∧
+          (m.word (l.base e m) &&& mask 4 ≠ 0) ∧
+          (l.base e m ≠ 0 ∧ (l.offsets.all fun k => decide ((l.base e m).toNat + k + 8 ≤ 2^32)) = true) ∧
+          ds.all proper = true ∧
+          (pts.all fun p => decide (misses p (e.reg 0))) = true ∧
+          (pts.all fun p => decide (misses p (l.base e m))) = true ∧
+          (pts.all fun p => decide (misses p (l.link e))) = true ∧
+          (pts.all fun p => pts.all fun q => decide (p ≠ q → apartW p q)) = true) :
+    ∃ (e : Env) (m n : Mem), e.reg 1 = x ∧ Ready l rt e m n (body.run 128 e 0 (fun _ => 8)).1 := by
+  obtain ⟨reg,qs,run,self,parent,ch,child,replies,header,cf,link,sep⟩ := ok
+  simp only [List.all_eq_true,decide_eq_true_eq] at child header cf link sep
+  obtain ⟨n,h⟩ := Option.isSome_iff_exists.mp run
+  refine ⟨supply l rt body x,(trial l).mem,n,reg,checked qs,?_,self,parent,ch,child,?_,header,cf,link,sep⟩
+  · suffices ∀ ds m, playback m ds = some n → Replay (keep l (supply l rt body x) (trial l).mem) m ds n from
+      this _ _ h
+    intro ds
+    induction ds with
+    | nil => intro m eq; cases eq; exact .done _
+    | cons d ds ih =>
+      intro m eq
+      cases d with
+      | call => exact .call ⟨rfl,rfl,rfl,fun _ _ => rfl⟩ (ih m eq)
+      | store => exact .store (ih _ eq)
+      | load =>
+        rw [playback] at eq
+        split at eq
+        · exact .load (by assumption) (ih m eq)
+        · contradiction
+  · intro f xs vs r mem
+    exact of_decide_eq_true (List.all_eq_true.mp replies _ mem)
+end HaleWasm.Trace.Scalar
+
+example : ∃ (e : Env) (m n : Mem), e.reg 1 = 0 ∧
+    Scalar.Ready WasmService2.locations (runtime artifactBytes) e m n
+      (WasmService2.serviceTree.run 128 e 0 (fun _ => 8)).1 :=
+  Scalar.sample (by decide +kernel)
+
+example : ∃ (e : Env) (m n : Mem), e.reg 1 = -4 ∧
+    Scalar.Ready WasmService5.locations (runtime artifactBytes) e m n
+      (WasmService5.serviceTree.run 128 e 0 (fun _ => 8)).1 :=
+  Scalar.sample (by decide +kernel)
