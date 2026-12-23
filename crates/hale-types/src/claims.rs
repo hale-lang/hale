@@ -64,6 +64,9 @@ use crate::effects::close;
 /// test entries) selects for itself through [`select_laws`].
 #[derive(Debug, Clone)]
 pub struct LawSelection {
+    /// Additional proof search requested by this judgment. It is not
+    /// part of a proposition or of the application model.
+    pub derive_theorems: bool,
     /// The clauses selected, in authored order: the world tier's, the
     /// adopted constitutions', then the library tier's.
     pub claims: Vec<ClaimDecl>,
@@ -651,6 +654,7 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
                         segments: prefix.split("::").map(|s| Ident::new(s.to_string(), at)).collect(),
                         glob: true,
                         role: false,
+                        head: GroupHead::Unbound,
                         span: at,
                     }],
                     None => Vec::new(),
@@ -1127,10 +1131,11 @@ fn render_form(f: &ClaimForm) -> String {
             *range,
             &g(group),
         ),
-        ClaimForm::Proof { predicate, groups, topics, operand, number, formula } => {
-            let p = match formula {
-                Some(e) => crate::proof::formula::lower(&predicate.name, e, *number),
-                None => hale_model::proof::Predicate::decode(
+        ClaimForm::Proof { predicate, groups, topics, operand, number, formula, proposition } => {
+            let p = match (proposition,formula) {
+                (Some(p),_) => crate::proof::proposition::lower(p),
+                (None,Some(e)) => crate::proof::formula::lower(&predicate.name, e, *number),
+                (None,None) => hale_model::proof::Predicate::decode(
                     &predicate.name, operand.as_ref().map(|x| x.name.as_str()), *number,
                 ).expect("parsed proof predicate"),
             };
@@ -1260,7 +1265,7 @@ fn resolve_member(
         let alias = &m.segments[0].name;
         let mut matched = false;
         for (key, mangled) in import_renames {
-            if key.len() == 2 && &key[0] == alias {
+            if m.head != GroupHead::Local && key.len() == 2 && &key[0] == alias {
                 matched = true;
                 // Only fn-bearing decls project into `reaches`;
                 // types/topics/consts in the seed are simply not
@@ -1288,6 +1293,46 @@ fn resolve_member(
             ));
         }
         return;
+    }
+    if let [owner, method] = m.segments.as_slice() {
+        if let Some(raw) = hale_syntax::ast::unbound_group_name(&owner.name) {
+            diags.push(Diag::ty(m.span, format!(
+                "group member `{raw}::{}` names no declared receiver in this seed",
+                method.name
+            )));
+            return;
+        }
+        // Qualified declarations have already resolved to one segment.
+        // Only an actual method declaration may supply a two-part path.
+        // In particular a lifecycle hook is not a method subject.
+        if !m.glob && locus_names.contains(&owner.name)
+            && (m.head == GroupHead::Local || (m.head == GroupHead::Unbound
+                && !import_renames.iter().any(|(path,_)| path.first() == Some(&owner.name))))
+        {
+            let mut declarations = programs.iter().flat_map(|p| &p.items).filter_map(|item| {
+                match item {
+                    TopDecl::Locus(l) if l.name.name == owner.name => Some(l),
+                    _ => None,
+                }
+            });
+            if let Some(l) = declarations.next() {
+                if declarations.next().is_none() && l.members.iter().filter(|member| {
+                    matches!(member, LocusMember::Fn(f) if f.name.name == method.name)
+                }).count() == 1 {
+                    rg.handlers.insert((owner.name.clone(), method.name.clone()));
+                    rg.decl_count += 1;
+                    return;
+                }
+            }
+            let label = import_renames.iter()
+                .find(|(_,raw)| raw == &owner.name)
+                .and_then(|(path,_)| path.last())
+                .unwrap_or(&owner.name);
+            diags.push(Diag::ty(m.span, format!(
+                "group member `{label}::{}` does not name a unique declared method", method.name
+            )));
+            return;
+        }
     }
     if m.segments.len() > 1 {
         // Qualified members are canonicalized to the mangled single
@@ -1381,6 +1426,7 @@ fn claims_report_inner(
     let mut diags = diags;
     let nothing_to_resolve = group_decls.is_empty() && claims.is_empty();
     let selection = |claims, diags, groups| LawSelection {
+        derive_theorems: false,
         claims,
         origins,
         library,

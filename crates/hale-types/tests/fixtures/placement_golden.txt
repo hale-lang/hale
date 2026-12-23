@@ -4306,6 +4306,18 @@ row	CapL@main1	CapL	main	default
 == crates/hale-codegen/tests/k_max_builtin.rs#c9480061
 row	CapL@main1	CapL	main	default
 
+== crates/hale-codegen/tests/k_max_builtin.rs#f10aefd0
+row	CapL@main1	CapL	main	default
+
+== crates/hale-codegen/tests/k_max_builtin.rs#6d400f1f
+row	CapL@main1	CapL	main	default
+row	CapL@main2	CapL	main	default
+row	CapL@main3	CapL	main	default
+row	CapL@main4	CapL	main	default
+
+== crates/hale-codegen/tests/k_max_builtin.rs#abaf3e9d
+row	CapL@main1	CapL	main	default
+
 == crates/hale-codegen/tests/library_shape_2026_05_16.rs#42bdfedd
 row	CountMap@main1	CountMap	main	default
 
@@ -9629,6 +9641,10 @@ shared	Keeper@main1	Keeper #cd111409
 
 == tests/hale/freed_keywords_test.hl
 row	Holder@main1	Holder	main	default
+
+== tests/hale/fs_list_dir_not_a_dir_test.hl
+root	App
+row	App@literal1	App	main	default
 
 == tests/hale/fs_mktemp_absolute_test.hl
 root	App

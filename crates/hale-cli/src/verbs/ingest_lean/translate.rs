@@ -6,7 +6,8 @@ use super::{
     roundtrip, sha, USAGE,
 };
 use crate::verbs::check::lean::{claim_expression, word_expression};
-use hale_model::proof::{Formula, Reference, Word};
+pub(super) mod application;
+use application::{constitution, Application, Body};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,7 +37,7 @@ fn io(e: std::io::Error) -> String {
 
 // Injective, independent of selection order, and outside the generated
 // scaffolding vocabulary. Binder names are scoped by declaration + position.
-fn symbol(name: &str) -> String {
+pub(super) fn symbol(name: &str) -> String {
     let mut s = String::from("lean_d_");
     for byte in name.bytes() {
         write!(s, "{byte:02x}").unwrap();
@@ -63,13 +64,16 @@ fn lean_name(s: &str) -> Result<String> {
         .map(|parts| parts.join("."))
 }
 
-fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)> {
+fn extract(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result<String> {
     let helper = dir.join("Expressions.lean");
     let output = dir.join("expressions.jsonl");
     fs::write(&helper, EXTRACTOR).map_err(io)?;
-    let ok = Command::new(lake().ok_or("lake not found")?)
-        .args(["env", "lean", "--run"])
-        .arg(&helper)
+    let mut cmd = Command::new(lake().ok_or("lake not found")?);
+    cmd.args(["env", "lean", "--run"]).arg(&helper);
+    if kernel {
+        cmd.arg("--kernel");
+    }
+    let ok = cmd
         .arg(module)
         .arg(&output)
         .args(roots)
@@ -78,7 +82,10 @@ fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)>
     if !ok.success() {
         return Err("failed to extract compiled declarations".into());
     }
-    let dump = fs::read_to_string(output).map_err(io)?;
+    fs::read_to_string(output).map_err(io)
+}
+
+fn word_rows(dump: &str, roots: &[String]) -> Result<Rows> {
     let mut rows = Rows::new();
     for (i, line) in dump.lines().enumerate() {
         let d: Declaration =
@@ -94,7 +101,7 @@ fn extract(module: &str, roots: &[String], dir: &Path) -> Result<(String, Rows)>
     if selected.len() != roots.len() || selected != roots.iter().collect() {
         return Err("compiled declaration selection mismatch".into());
     }
-    Ok((dump, rows))
+    Ok(rows)
 }
 
 // Compile the target *before* importing the user's module. A project can
@@ -274,75 +281,12 @@ fn certify(module: &str, dir: &Path, items: &mut Items, rejected: &mut Rejected)
     }
 }
 
-fn hale(items: &Items) -> Result<String> {
-    let mut functions = BTreeMap::new();
-    let mut claims = BTreeMap::new();
-    let mut src =
-        String::from("// Generated from compiled Lean. See coverage.json for source identities.\n");
-    for (name, item) in items {
-        let id = symbol(name);
-        let params = (0..item.parameters.len())
-            .map(|i| format!("p{i}"))
-            .collect::<Vec<_>>();
-        let mut bind = |i: &usize| {
-            params
-                .get(*i)
-                .cloned()
-                .map(|s| Word::Arg(Reference::Current(s)))
-                .ok_or("invalid parameter index")
-        };
-        match &item.translation {
-            Translation::Function(_, term) => {
-                let signature = params
-                    .iter()
-                    .map(|p| format!("{p}: Int"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let expr = term.bind(&mut bind)?;
-                writeln!(
-                    src,
-                    "@export\nfn {id}({signature}) -> Int {{ return {expr}; }}"
-                )
-                .unwrap();
-                functions.insert(id, (params, term.clone()));
-            }
-            Translation::Claim(p) => {
-                claims.insert(
-                    id,
-                    Formula {
-                        body: p.bind(&mut bind)?,
-                        binders: params,
-                    },
-                );
-            }
-        }
+fn translate(module: &str, roots: &[String], dir: &Path, kernel: bool) -> Result<()> {
+    let dump = extract(module, roots, dir, kernel)?;
+    if kernel {
+        return super::kernel::project(module, roots, dir, &dump);
     }
-    if !claims.is_empty() {
-        src.push_str(
-            "fn lean_anchor() -> Int { return 0; }\ngroup lean_domain = { lean_anchor };\n",
-        );
-    }
-    src.push_str("main locus LeanTranslation {\n");
-    if !claims.is_empty() {
-        src.push_str("    claims {\n");
-        for (name, formula) in &claims {
-            writeln!(
-                src,
-                "        {name}: require ensures(all lean_domain, {formula});"
-            )
-            .unwrap();
-        }
-        src.push_str("    }\n");
-    }
-    src.push_str("}\nfn main() { LeanTranslation { }; }\n");
-    let src = hale_syntax::fmt::format_source(&src)
-        .map_err(|e| format!("cannot format translated Hale: {e:?}"))?;
-    roundtrip::check(&src, &functions, &claims)?;
-    Ok(src)
-}
-
-fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
-    let (dump, rows) = extract(module, roots, dir)?;
+    let rows = word_rows(&dump, roots)?;
     let mut items = Items::new();
     let mut rejected = Rejected::new();
     for (name, d) in &rows {
@@ -361,8 +305,11 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
             }
         }
     }
+    let lowered: BTreeSet<_> = items.keys().cloned().collect();
     let checked = certify(module, dir, &mut items, &mut rejected)?;
-    let src = hale(&items)?;
+    let app = Application::new(&rows, &items)?;
+    let src = app.source()?;
+    let proofs = roundtrip::check(&src, &app)?;
     let mut declarations = vec![];
     let mut translated = 0;
     for (name, d) in &rows {
@@ -372,7 +319,20 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
                 translated += 1;
             }
             row["status"] = json!("translated");
-            row["symbol"] = json!(symbol(name));
+            let id = symbol(name);
+            let binding = &app.bindings[&id];
+            let locus = &app.tower.loci[binding.owner];
+            row["symbol"] = json!(id);
+            row["locus"] = json!(locus.symbol);
+            row["layer"] = json!(locus.layer);
+            row["method"] = json!(binding.method);
+            if matches!(binding.body, Body::Claim(_)) {
+                row["constitution"] = json!(constitution(binding.owner));
+                row["independent_proof"] = proofs
+                    .get(&id)
+                    .ok_or_else(|| format!("missing proof verdict for {name}"))?
+                    .clone();
+            }
             row["binders"]=json!(item.parameters.iter().enumerate().map(|(i,(original,ty))|
                 json!({"position":i,"lean":original,"source_type":ty.lean(),"hale":format!("p{i}"),"target_type":"Int","representation":if *ty==Scalar::Bool {"equals_one"}else{"bits64"}})
             ).collect::<Vec<_>>());
@@ -383,13 +343,19 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
         } else {
             row["status"] = json!("unsupported");
             row["reason"] = json!(rejected[name]);
+            row["failure_stage"] = json!(if lowered.contains(name) {
+                "correspondence"
+            } else {
+                "lowering"
+            });
         }
         declarations.push(row);
     }
     let report = json!({"schema":1,"mode":"translation","module":module,"roots":roots.len(),
         "translated_roots":translated,"unsupported_roots":roots.len()-translated,
         "proof_reconstructed":false,"expressions_sha256":sha(dump.as_bytes()),"hale_sha256":sha(src.as_bytes()),
-        "target_sha256":sha(targets(&items).as_bytes()), "correspondence_sha256":sha(checked.as_bytes()),"declarations":declarations});
+        "target_sha256":sha(targets(&items).as_bytes()), "correspondence_sha256":sha(checked.as_bytes()),"declarations":declarations,
+        "loci":app.tower.coverage(&app.symbols)});
     fs::write(dir.join("main.hl"), src).map_err(io)?;
     fs::write(dir.join("coverage.json"), format!("{report:#}\n")).map_err(io)?;
     println!(
@@ -401,13 +367,22 @@ fn translate(module: &str, roots: &[String], dir: &Path) -> Result<()> {
 }
 
 pub(super) fn run(args: &[String]) -> Result<()> {
+    let kernel = matches!(
+        args.first().map(String::as_str),
+        Some("--kernel" | "--check-kernel")
+    );
     let (dir, module, roots, check) = match args {
         [flag, m, module, roots @ .., o, dir]
-            if flag == "--translate" && m == "--module" && o == "-o" =>
+            if matches!(flag.as_str(), "--translate" | "--kernel")
+                && m == "--module"
+                && o == "-o" =>
         {
             (dir, module, roots, false)
         }
-        [flag, dir, m, module, roots @ ..] if flag == "--check-translation" && m == "--module" => {
+        [flag, dir, m, module, roots @ ..]
+            if matches!(flag.as_str(), "--check-translation" | "--check-kernel")
+                && m == "--module" =>
+        {
             (dir, module, roots, true)
         }
         _ => return Err(USAGE.into()),
@@ -419,7 +394,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let dir = Path::new(dir);
     if !check {
         fs::create_dir(dir).map_err(io)?;
-        return translate(module, roots, &dir.canonicalize().map_err(io)?);
+        return translate(module, roots, &dir.canonicalize().map_err(io)?, kernel);
     }
 
     // Replay only fresh sources, never execute anything in the supplied directory.
@@ -433,8 +408,18 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     }
     let scratch = std::env::temp_dir().join(format!("hale-translation-{}", std::process::id()));
     fs::create_dir(&scratch).map_err(io)?;
-    let result = translate(module, roots, &scratch).and_then(|()| {
-        for file in FILES {
+    let result = translate(module, roots, &scratch, kernel).and_then(|()| {
+        let files: &[&str] = if kernel {
+            &[
+                "Expressions.lean",
+                "expressions.jsonl",
+                "main.hl",
+                "coverage.json",
+            ]
+        } else {
+            &FILES
+        };
+        for file in files {
             if fs::read(dir.join(file)).map_err(io)? != fs::read(scratch.join(file)).map_err(io)? {
                 return Err(format!("translation mismatch in {file}"));
             }

@@ -19,6 +19,8 @@ pub(crate) fn usage() {
     eprintln!("    hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o DIR");
     eprintln!("    hale ingest-lean --translate --module NAME ROOT [ROOT ...] -o DIR");
     eprintln!("    hale ingest-lean --check-translation DIR --module NAME ROOT [ROOT ...]");
+    eprintln!("    hale ingest-lean --kernel --module NAME ROOT [ROOT ...] -o DIR");
+    eprintln!("    hale ingest-lean --check-kernel DIR --module NAME ROOT [ROOT ...]");
     eprintln!("    hale topology graph <artifact> render a --dump-topology artifact (svg|mermaid|dot; experimental)");
     eprintln!("    hale model dump <file.hl | dir> derive + print the canonical ApplicationModel (internal; experimental)");
     eprintln!("    hale model diff <a> <b>       semantic diff of two --dump-topology artifacts (--json|--text)");
@@ -505,7 +507,8 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 digests and `lake build` accepts every");
     println!("                                 theorem; a refused certificate is a");
     println!("                                 soundness bug, named at the claim.");
-    println!("  --lean-derive                   with --lean: state the lower rows the");
+    println!("  --lean-derive                   search for standalone theorem proofs.");
+    println!("                                 With --lean, state the lower rows the");
     println!("                                 model's relations derive from and");
     println!("                                 prove they derive to them (F.69, LN5).");
     println!("                                 Off by default; the kernel sorts every");
