@@ -79,6 +79,7 @@ def correct (rt : Runtime) (cur : Option W) : List Did → Bool
       decide (r ≠ 0 ∧ (cur = none ∨ cur = some r)) && correct rt (some r) ds
     else if f = rt.set then correct rt (if xs.head? = some 0 then none else xs.head?) ds
     else if f = rt.create then decide (r ≠ 0) && correct rt cur ds
+    else if f = rt.release then correct rt (if xs.head? = cur then none else cur) ds
     else correct rt cur ds
   | _ :: ds => correct rt cur ds
 
@@ -90,6 +91,7 @@ theorem checked {rt : Runtime} {cur : Option W} {ds : List Did} (h : correct rt 
     cases d with
     | call f xs passed r =>
       simp only [correct,truthful] at *
+      split at h <;> simp_all
       split at h <;> simp_all
       split at h <;> simp_all
       split at h <;> simp_all
@@ -142,6 +144,12 @@ example : Sample locations (runtime artifactBytes) serviceTree false := checkSam
 -- to fail at the call, not by eliminating this possible execution.
 example : truthful ⟨1,2,3,4,5,[6]⟩ (some 11)
     [.call 2 [0] [] 0,.call 1 [] [] 19] := by simp [truthful]
+-- Destroying the active override makes the fallback observable before
+-- the next setter. Releasing an unrelated child leaves the override.
+example : truthful ⟨1,2,3,4,5,[6]⟩ (some 11)
+    [.call 4 [11] [] 0,.call 1 [] [] 19] := by simp [truthful]
+example : ¬truthful ⟨1,2,3,4,5,[6]⟩ (some 11)
+    [.call 4 [12] [] 0,.call 1 [] [] 19] := by simp [truthful]
 example {s : Caller} {a : Env} {o : Observer Unit Nat} (f : Int)
     (xs : List HaleTrace.W) (r : HaleTrace.W) (visible : o.call f xs r ≠ []) :
     ¬Private locations a s s.mem [.call f xs [] r] := by

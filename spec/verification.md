@@ -5121,8 +5121,26 @@ operands. It proves equal requests when intervening stores also miss
 that word. Equal requests yield one ordered retry history including
 both receipts. Each visible row also records the projected state at
 the return of that call, even on loss. Dropping a result does
-not establish transport loss. These intervals leave source-site
-matching, control flow after the first pair and command completion open.
+not establish transport loss.
+
+With a derived caller proof, `caller_segments` names separate Wasm
+theorems for the hook's checked pairs. The caller must reach the pair on
+the specified child of the live owner. Given the hook mapping and
+preservation of direct call order, a check compares the count and
+ordinal among **all** direct uses of this target, including uses outside
+the supported intervals. It requires the two instruction addresses, a
+reused request local and the source's private update. The owner local
+is a parameter. A valid match requires the checked input, the child
+pointer at the projected offset, and runtime and store frames protecting
+the link and private word through each invocation.
+
+The resulting `Lifecycle.run` equation uses the actual child state and
+receipt bytes, both ordered observations, the source's saved replies
+and the projected private word at entry and exit. It describes the
+source bindings. Later use of saved values by the command is outside
+this interval. A separate loss history requires a transport observation.
+No match gives no caller result. Method proofs remain separate.
+Control flow after the first pair and command completion remain open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or

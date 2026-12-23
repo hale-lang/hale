@@ -2,6 +2,7 @@
 //! the receiver itself, or self adapters and one owned child to physical state.
 //! Receiver offsets come from lowering order. The returned tuple is in
 //! declaration order, as used by Functional.invoke.
+mod lifecycle;
 use super::*;
 use hale_model::{proof::MethodSource, FunctionId};
 
@@ -134,7 +135,13 @@ pub(super) fn select(
         .collect()
 }
 
-pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<serde_json::Value>) {
+pub(super) fn emit(
+    services: &[Service],
+    model: &ApplicationModel,
+    lifecycle: &[serde_json::Value],
+    text: &mut String,
+    entries: &mut Vec<serde_json::Value>,
+) {
     if services.is_empty() {
         return;
     }
@@ -170,14 +177,18 @@ pub(super) fn emit(services: &[Service], text: &mut String, entries: &mut Vec<se
         text.push_str(include_str!(
             "../../../../../../../../lean/Verification/WasmReach.lean"
         ));
-        writeln!(text, "\ndef wasmServiceCalls : List (List Nat × HaleCommand.Service) := {names}").unwrap();
+        writeln!(
+            text,
+            "\ndef wasmServiceCalls : List (List Nat × HaleCommand.Service) := {names}"
+        )
+        .unwrap();
     }
     if services.iter().any(|s| s.scalar) {
         text.push_str(include_str!(
             "../../../../../../../../lean/Verification/WasmScalar.lean"
         ));
     }
-    for Service {
+    for service @ Service {
         locus,
         scalar,
         id,
@@ -371,6 +382,7 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
 "
             )
             .unwrap();
+            lifecycle::emit(model, service, lifecycle, text, &mut meta);
             meta["dispatch"] = json!(format!("service_{id}_dispatch"));
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),

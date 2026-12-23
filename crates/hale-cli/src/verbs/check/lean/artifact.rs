@@ -20,11 +20,12 @@ pub(super) fn emit(
     theorems: &[Theorem],
     model_of: &BTreeMap<u32, String>,
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
+    lifecycle: &[serde_json::Value],
 ) -> Result<(String, String), String> {
     let target = snap
         .demand_target()
         .map_err(|_| "could not resolve artifact target")?;
-    if let Some(package) = entry::emit(target.effective, path, model, table, p, theorems, model_of, stable)?
+    if let Some(package) = entry::emit(target.effective, path, model, table, p, theorems, model_of, stable, lifecycle)?
     {
         return Ok(package);
     }

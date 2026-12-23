@@ -3927,9 +3927,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         && snap.demand_target().is_ok_and(|t| t.is_wasm32())
         && !crate::shared::wasm_service::invocations(model, &table).is_empty();
     let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation, linked_history);
-    extra.push_str(&idempotency::functional::emit(
+    let (methods, lifecycle) = idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
-    ));
+    );
+    extra.push_str(&methods);
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
         if has_structural_command {
@@ -4042,7 +4043,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable)?;
+        let (module, meta) = artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);
