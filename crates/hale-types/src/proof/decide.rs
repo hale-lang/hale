@@ -126,6 +126,9 @@ fn checked<'a>(
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
+    if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
+        return Ok(Evidence::Position(Box::new(proof)));
+    }
     if super::interval::candidate(&goal) {
         const INTERVAL_NODES: usize = 512;
         if goal.nodes() > INTERVAL_NODES {

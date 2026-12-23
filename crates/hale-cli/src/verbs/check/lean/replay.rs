@@ -56,6 +56,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
     }
 }
 
+mod position;
 mod structural;
 mod interval;
 pub(super) mod buffer;
@@ -203,6 +204,13 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 let member = first + rows.len() - goals.len() - 1;
                 let (goal, proof, extra) = buffer::statement(definitions, ordinal, member, function.index(), source, post, scalar);
                 adapters.extend(extra);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Position(p) => {
+                let member = first + rows.len() - goals.len() - 1;
+                let (goal, proof) = position::statement(definitions, ordinal, member, p);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

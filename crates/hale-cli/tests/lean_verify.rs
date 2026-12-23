@@ -13,6 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "lean_verify/indices.rs"]
+mod indices;
+
 #[path = "lean_verify/repetition.rs"]
 mod repetition;
 
@@ -1358,6 +1361,49 @@ fn lean_checks_every_theorem_and_refuses_a_forged_certificate() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn delivery_wildcard_carries_the_concrete_subject() {
+    let dir = scratch("incoming_subject");
+    let src = std::fs::read_to_string(repo().join("tests/lean/verification/watch.hl")).unwrap();
+    let check = |source: &str, clean| {
+        std::fs::write(dir.join("main.hl"), source).unwrap();
+        let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+        if clean && lake().is_some() { args.extend(["--check-lean", "pkg"]); }
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code == 0, clean, "{out} {err}");
+        let pkg = dir.join("pkg");
+        let proof = std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap();
+        assert!(proof.contains("Execution.topic_accounting"));
+        assert_eq!(proof.contains("Execution.depends_semantics"), clean, "{proof}");
+    };
+    check(&src, true);
+    let undeclared = src.replace("depends: { \"buoy.**\" }", "depends: {}");
+    assert_ne!(src, undeclared);
+    check(&undeclared, false);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn delivery_accounting_checks_every_claimed_group_route() {
+    let dir = scratch("group_accounting");
+    let mut args = vec!["verify", "families.hl", "--lean", dir.to_str().unwrap(), "--lean-derive"];
+    if lake().is_some() {
+        args.extend(["--check-lean", dir.to_str().unwrap()]);
+    }
+    let (code, out, err) = run(&args, &pilot());
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let ordinal = &m["theorems"].as_array().unwrap().iter()
+        .find(|t| t["name"] == "heard").unwrap()["ordinal"];
+    let account = m["derivation"]["runs"].as_array().unwrap().iter()
+        .find(|t| t["ordinal"] == *ordinal).unwrap();
+    assert_eq!(account["balance"], "conditional");
+    let proof = std::fs::read_to_string(dir.join("Derivation.lean")).unwrap();
+    assert!(proof.contains("Execution.group_accounting"));
+    assert!(proof.contains(&format!("theorem c_{ordinal}_runs : Execution.Delivery")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// F.69 (LN5): `--lean-derive` states the lower rows and the derivation
 /// theorem; it is off by default and skipped over its budget, and the
 /// manifest says which.
@@ -1404,17 +1450,27 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     assert!(derivation.contains("forbidReaches_semantics (P := prog) (m := full)"), "{derivation}");
     let runs: Vec<u64> = m["derivation"]["runs"].as_array().unwrap().iter().map(|r| r["ordinal"].as_u64().unwrap()).collect();
     let boundary = m["theorems"].as_array().unwrap().iter().find(|t| t["name"] == "boundary").unwrap()["ordinal"].as_u64().unwrap();
-    assert_eq!(runs, vec![isolated, boundary], "{}", m["derivation"]);
+    let lossless = m["theorems"].as_array().unwrap().iter()
+        .find(|t| t["name"] == "lossless").unwrap()["ordinal"].as_u64().unwrap();
+    assert_eq!(runs, vec![lossless, isolated, boundary], "{}", m["derivation"]);
+    let account = &m["derivation"]["runs"][0];
+    assert_eq!(account["loss_permissions"], "excluded");
+    assert_eq!(account["balance"], "conditional");
+    assert_eq!(account["requires"], serde_json::json!(["Execution.Journal.honors"]));
+    assert!(derivation.contains("Execution.topic_accounting"));
     assert!(derivation.contains("Execution.onlyEdges_semantics"), "{derivation}");
     assert_eq!(m["derivation"]["runs_skipped"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
     // Over the runs budget the reading is left unstated, and the manifest says so.
     let unread = dir.join("unread");
     let (code, out, _) = run(&["verify", "pilot.hl", "--lean", unread.to_str().unwrap(), "--lean-derive", "--lean-runs-budget", "1"], &pilot());
     assert_eq!(code, 0);
-    assert!(out.contains("0 graph theorem(s) read over the executions, 2 not (over budget"), "{out}");
+    assert!(out.contains("0 graph theorem(s) read over the executions, 3 not (over budget"), "{out}");
     let mu = manifest(&unread);
     assert_eq!(mu["derivation"]["runs"].as_array().unwrap().len(), 0, "{}", mu["derivation"]);
-    assert_eq!(mu["derivation"]["runs_skipped"][0]["ordinal"], isolated, "{}", mu["derivation"]);
+    let skipped: Vec<_> = mu["derivation"]["runs_skipped"].as_array().unwrap().iter()
+        .map(|r| r["ordinal"].as_u64().unwrap()).collect();
+    assert_eq!(skipped, runs);
+    assert!(!std::fs::read_to_string(unread.join("Derivation.lean")).unwrap().contains("Journal.honors"));
     assert!(!std::fs::read_to_string(unread.join("Derivation.lean")).unwrap().contains("_runs"));
     assert!(std::fs::read_to_string(derived.join("Main.lean")).unwrap().contains("import Derivation"));
     assert!(std::fs::read_to_string(derived.join("lakefile.toml")).unwrap().contains("\"Lower\", \"Derivation\""));
@@ -1451,17 +1507,29 @@ fn delivery_effects_require_a_checked_full_graph_closure() {
     assert_eq!(code, 0, "{out}\n{err}");
     let m = manifest(&pkg);
     let runs = m["derivation"]["runs"].as_array().unwrap();
-    assert_eq!(runs.len(), 1);
+    assert_eq!(runs.len(), 2);
     let n = runs[0]["ordinal"].as_u64().unwrap();
+    let dependency = runs[1]["ordinal"].as_u64().unwrap();
     assert_eq!(m["theorems"][n as usize]["name"], "Planner::kick");
     let file = pkg.join("Derivation.lean");
     let proof = std::fs::read_to_string(&file).unwrap();
     assert!(proof.contains(&format!("c_{n}_runs : Execution.Observes prog full claim_{n}")));
     assert!(proof.contains("Execution.causes_semantics"));
+    assert!(proof.contains(&format!("c_{dependency}_runs : Execution.Ingress prog claim_{dependency}")));
     if lake().is_some() {
         let check = || run(&["verify", "annotations.hl", "--check-lean", path], &pilot());
         let (code, out, err) = check();
         assert_eq!(code, 0, "{out}\n{err}");
+        let line = proof.lines().find(|s| s.contains("(declared := ") && s.contains("derivation_checked")).unwrap();
+        let prefix = &line[..line.find(") [").unwrap()+1];
+        let lost = proof.replace(line, &format!("{prefix} [] derivation_checked (by decide +kernel)"));
+        assert_ne!(lost, proof);
+        std::fs::write(pkg.join("Lost.lean"), lost).unwrap();
+        let rejected = Command::new(lake().unwrap()).current_dir(&pkg)
+            .args(["env", "lean", "Lost.lean"]).output().unwrap();
+        assert!(!rejected.status.success(), "an empty incoming closure hid the subscription");
+        std::fs::remove_file(pkg.join("Lost.lean")).unwrap();
+
         // Keep the valid sliced claim, but omit all reachable handlers
         // from the additional certificate for the execution theorem.
         let start = proof.find(&format!("check_sound claim_{n} full (.closure [")).unwrap();
@@ -1498,6 +1566,10 @@ fn lean_checks_the_derivation_and_refuses_a_forged_lower_row() {
     assert!(out.contains("and the derivation of its relations"), "{out}");
     // The reading over the executions was among what the kernel checked.
     assert!(std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap().contains("_runs :"), "the pilot's `isolated` is read over the executions");
+    let account = Command::new(lake().unwrap()).current_dir(&pkg)
+        .args(["env", "lean", "-DwarningAsError=true"])
+        .arg(repo().join("tests/lean/verification/delivery.lean")).output().unwrap();
+    assert!(account.status.success(), "{} {}", String::from_utf8_lossy(&account.stdout), String::from_utf8_lossy(&account.stderr));
     // Drop one typed call site from the lower rows: the stated edges then
     // hold a call the lower rows do not derive, and the kernel refuses
     // `derivation_checked`.

@@ -7,6 +7,7 @@ mod decide;
 pub mod diagnostic;
 mod execute;
 pub mod formula;
+pub mod index;
 mod history;
 pub mod interval;
 pub mod method;
@@ -554,6 +555,7 @@ pub enum Evidence<'a> {
         post: Condition<usize>,
         scalar: Box<Evidence<'a>>,
     },
+    Position(Box<index::word::Proof>),
     Refinement {
         group: GroupId,
         inputs: usize,
