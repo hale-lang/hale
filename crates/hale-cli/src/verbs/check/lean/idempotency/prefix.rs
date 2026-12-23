@@ -253,6 +253,9 @@ fn render(
     let mut layout = String::new();
     let mut cut = "i".to_owned();
     let mut complete = String::new();
+    let mut unchanged = String::new();
+    let mut witness = String::new();
+    let mut result = format!("frame_prefix_{id} s {request} h Functional.writes_{target}.length");
     let mut reduce = String::new();
     let mut proof_options = "";
     let mut fast = "first | rfl | ";
@@ -273,6 +276,14 @@ fn render(
         layout = format!(" {locals} [{lists}]");
         cut = format!("(HaleIR.committed (frame_steps_{id} s b) i)");
         complete = format!("(frame_checked_{id} s {request}).complete, ");
+        unchanged = format!(
+            " ∧
+    HaleIR.PrivateChange{layout}
+      (HaleIR.runWrites (Functional.writes_{target}.take i) (frame_input_{id} s b))
+      (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))"
+        );
+        witness = format!("refine ⟨?_, (frame_checked_{id} s b).privateChange i⟩\n  ");
+        result = format!("({result}).1");
         reduce = format!(", HaleIR.runWrites, Functional.writes_{target}, List.take, List.drop");
     }
     let holes = "_ ".repeat(caller.fields.len());
@@ -292,8 +303,8 @@ def frame_steps_{id} (s : {s}) (b : {b}) : List ({step_type}) :=
 
 theorem frame_prefix_{id} (s : {s}) (b : {b}) (h : frame_reachable_{locus} s) (i : Nat) :
     frame_reachable_{locus} (frame_view_{id} s b
-      (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))) := by
-  apply (frame_checked_{id} s b).prefix _ i
+      (HaleIR.runWrites (Functional.writes_{target}.take {cut}) (frame_input_{id} s b))){unchanged} := by
+  {witness}apply (frame_checked_{id} s b).prefix _ i
   first | exact h | (unfold frame_view_{id}; split <;> exact h)
 
 theorem frame_result_{id} (s : {s}) (a : {args}) (h : frame_reachable_{locus} s) :
@@ -301,7 +312,7 @@ theorem frame_result_{id} (s : {s}) (a : {args}) (h : frame_reachable_{locus} s)
     frame_reachable_{locus} (Functional.method_{id} s a).1 ∧
     frame_bounds_{locus} (Functional.method_{id} s a).1 := by
   have run := HaleIR.ReturnsStep.at_call method_behavior_{id}.1 s a
-  have result := frame_prefix_{id} s {request} h Functional.writes_{target}.length
+  have result := {result}
   rw [{complete}List.take_length] at result
   have link : (Functional.invoke_{id} s a).map Prod.fst = some (frame_view_{id} s {request}
       (HaleIR.runWrites Functional.writes_{target} (frame_input_{id} s {request}))) := by

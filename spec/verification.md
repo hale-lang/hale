@@ -2621,8 +2621,11 @@ its corresponding saved word. Each completed operation is checked
 against a lifted table transition, including all outer fields and
 the entry guard. `frame_prefix_F` uses `HaleIR.committed` to count the
 instructions through the last completed operation at an arbitrary
-instruction prefix. `Batches.complete` checks that the full frame ends
-on such a boundary, so `frame_result_F` observes the actual final state.
+instruction prefix. It also proves `HaleIR.PrivateChange`. Even at an
+intermediate instruction, the actual frame agrees with that public
+prefix on every scalar, request word and element of every other list.
+`Batches.complete` checks that the full frame ends on such a boundary,
+so `frame_result_F` observes the actual final state.
 
 For example, `catalog.hl` projects `Sensor::replace` through
 `Gauge::apply` and checks each clear and push. In `reservations.hl`

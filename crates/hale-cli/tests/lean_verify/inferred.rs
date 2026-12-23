@@ -191,6 +191,125 @@ fn an_ordinary_replacement_checks_the_child_at_its_own_offset() {
 }
 
 #[test]
+fn a_bounded_child_commits_on_the_last_install_only() {
+    let dir = scratch("bounded-prefixes");
+    for (example, owner, ranges, commits, count, claims) in [
+        (
+            "catalog",
+            "Gauge",
+            json!([[4, 10], [10, 16], [16, 22]]),
+            vec![(1, 6), (2, 7), (3, 8), (9, 9), (15, 10), (21, 11)],
+            22,
+            7,
+        ),
+        (
+            "reservations",
+            "Desk",
+            json!([[3, 9], [9, 15]]),
+            vec![(1, 0), (2, 1), (8, 2), (14, 3)],
+            15,
+            6,
+        ),
+    ] {
+        let source =
+            fs::read_to_string(repo().join(format!("tests/lean/verification/{example}.hl")))
+                .unwrap();
+        let m = emit(&dir, &source, false, 0);
+        let link = &receiver(&m, owner)["induction"]["prefixes"][0];
+        let mut writes = vec![Value::Null; count];
+        for (index, row) in commits {
+            writes[index] = json!(row);
+        }
+        assert_eq!(link["write_rows"], json!(writes));
+        assert_eq!(link["list_writes"], ranges);
+        let target = m["method_projections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["function"] == link["callee"])
+            .unwrap();
+        assert_eq!(target["list_writes"], ranges);
+        assert_eq!(target["instruction_count"], count);
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.contains("HaleIR.Batches frame_reachable_"));
+        assert!(proof.contains("HaleIR.PrivateChange "));
+        assert!(proof.contains(".complete, List.take_length] at result"));
+        assert_eq!(m["term_proofs"].as_array().unwrap().len(), claims);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
+    let dir = scratch("bounded-install");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/list_commit.hl")).unwrap();
+    assert!(!source.contains("invariant("));
+    let m = emit(&dir, &source, true, 0);
+    let state = receiver(&m, "Monitor");
+    let link = &state["induction"]["prefixes"][0];
+    assert_eq!(link["list_writes"], json!([[1, 5], [5, 7], [7, 11]]));
+    assert_eq!(
+        link["write_rows"],
+        json!([null, null, null, null, 0, null, 1, null, null, null, 2, 3])
+    );
+    assert!(state["inferred"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("(log.values.count() <= limit)")));
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        let pkg = dir.join("pkg");
+        let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+        let start = proof
+            .find(&format!("def frame_steps_{} ", link["function"]))
+            .unwrap();
+        let end = proof
+            .find(&format!("theorem {} ", link["prefix"].as_str().unwrap()))
+            .unwrap();
+        let actual = proof[start..end]
+            .replace("frame_steps_", "test_steps_")
+            .replace("frame_checked_", "test_checked_");
+        // Keep the machine, the complete endpoint and the total number of
+        // instructions. Move the first commit one put earlier, or move the
+        // observed list one slot past its actual count.
+        let premature = actual.replacen("(4, fun t =>", "(3, fun t =>", 1).replacen(
+            "(2, fun t =>",
+            "(3, fun t =>",
+            1,
+        );
+        let shifted = actual.replacen("[(0, 1)]", "[(1, 1)]", 1);
+        for (name, change) in [("Premature", premature), ("Shifted", shifted)] {
+            assert_ne!(change, actual);
+            let file = format!("{name}.lean");
+            let failed_line = change
+                .lines()
+                .position(|line| line.starts_with("  refine "))
+                .unwrap()
+                + 2;
+            fs::write(pkg.join(&file), format!("import Proofs\n{change}")).unwrap();
+            let result = Command::new(&lake)
+                .args(["env", "lean", &file])
+                .current_dir(&pkg)
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&result.stdout);
+            let first = log.lines().find(|l| l.contains("error:")).unwrap_or("");
+            assert!(
+                !result.status.success() && first.contains(&format!("{file}:{failed_line}:")),
+                "{name}: {first}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn stale_order_or_child_slice_fails_even_when_the_endpoint_proof_survives() {
     let dir = scratch("frame-prefix-lease");
     let source = fs::read_to_string(repo().join("tests/lean/verification/lease.hl")).unwrap();

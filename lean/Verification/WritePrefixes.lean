@@ -42,6 +42,8 @@ def listBatch (locals : Nat) (lists : List (Nat × Nat)) (ws : List (Put n)) : B
   let matched := (saves.zip puts).zipIdx
   0 < k && ws.length == 2 * k && lists.any fun (base, cap) =>
     (k == cap || k == cap + 1) && base + cap < locals &&
+    ws.all (fun w => locals ≤ w.slot.val ||
+      (base ≤ w.slot.val && w.slot.val ≤ base + cap)) &&
       matched.all fun ((save, put), i) =>
         locals ≤ save.slot.val && put.slot.val == base + cap + 1 - k + i &&
           match put.rhs with
@@ -106,5 +108,70 @@ theorem Batches.prefix (ok : Batches reachable view locals lists ws t steps)
     · rw [List.take_add, runWrites_append]
       exact ih covered (eq.symm ▸ closed _ start) _
     · exact start
+
+/-- Partial instructions can differ from the public state on locals
+    and at most one list. Other lists, scalar fields and request words
+    keep their actual values at every microstep. -/
+def PrivateChange (locals : Nat) (lists : List (Nat × Nat)) (u v : Inputs n) : Prop :=
+  u = v ∨ ∃ span ∈ lists, ∀ j : Fin n, j.val < locals →
+    (j.val < span.1 ∨ span.1 + span.2 < j.val) → u j = v j
+
+theorem runWrites_outside (j : Fin n) (free : ∀ p ∈ ws, j.val ≠ p.slot.val) :
+    runWrites ws t j = t j := by
+  induction ws generalizing t with
+  | nil => rfl
+  | cons p rest ih =>
+    rw [runWrites, ih (fun q member => free q (List.mem_cons_of_mem p member))]
+    exact ite_eq_right (free p (List.mem_cons_self))
+
+theorem listBatch.privateChange (ok : listBatch locals lists ws = true)
+    (i : Nat) : PrivateChange locals lists (runWrites (ws.take i) t) t := by
+  unfold listBatch at ok
+  simp only [Bool.and_eq_true, List.any_eq_true] at ok
+  obtain ⟨_, ⟨base, cap⟩, span, ⟨_, guard⟩, _⟩ := ok
+  refine Or.inr ⟨(base, cap), span, ?_⟩
+  intro j lt outside
+  apply runWrites_outside
+  intro p mem
+  have hp := List.all_eq_true.mp guard p (List.mem_of_mem_take mem)
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hp
+  change j.val < base ∨ base + cap < j.val at outside
+  omega
+
+theorem Batches.privateChange (ok : Batches reachable view locals lists ws t steps)
+    (i : Nat) : PrivateChange locals lists (runWrites (ws.take i) t)
+      (runWrites (ws.take (committed steps i)) t) := by
+  induction steps generalizing t ws i with
+  | nil =>
+    change ws = [] at ok
+    subst ws
+    exact Or.inl (by simp)
+  | cons pair rest ih =>
+    obtain ⟨k, f⟩ := pair
+    obtain ⟨len, shape, _, _, covered⟩ := ok
+    rw [committed]
+    split
+    next le =>
+      have split : ws.take i = ws.take k ++ (ws.drop k).take (i - k) := by
+        rw [← List.take_add, Nat.add_sub_of_le le]
+      rw [split, List.take_add, runWrites_append, runWrites_append]
+      exact ih covered _
+    next short =>
+      have shortPrefix := Nat.lt_of_not_ge short
+      have keep : (ws.take k).take i = ws.take i := by
+        rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt shortPrefix)]
+      suffices same : PrivateChange locals lists (runWrites ((ws.take k).take i) t) t by
+        rw [keep] at same
+        exact same
+      cases h : ws.take k with
+      | nil => exact Or.inl (by simp [runWrites])
+      | cons p tail =>
+        rw [h] at len shape
+        cases tail with
+        | nil =>
+          have zero : i = 0 := by simp at len; omega
+          subst i
+          exact Or.inl rfl
+        | cons q rest => exact listBatch.privateChange shape i
 
 end HaleIR

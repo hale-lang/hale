@@ -1,0 +1,35 @@
+// One atomic update per list operation. The final list is empty,
+// so inspecting the return state alone would miss an early install.
+locus Recorder {
+    params { values: bounded[Int; 1]; version: Int = 0; }
+    fn replace(n: Int) -> Int {
+        let previous = self.values.at(0) or 0;
+        self.values.push(n) or discard;
+        self.values.set(0, n + 2) or discard;
+        self.values.truncate(0);
+        self.version = n;
+        return previous;
+    }
+}
+
+locus Monitor {
+    params { offset: Int = 8; log: Recorder = Recorder { }; limit: Int = 1; }
+    fn record(n: Int) -> Int {
+        let previous = self.log.replace(n + self.offset);
+        return previous;
+    }
+}
+
+group updates = { Monitor::record };
+claims {
+    stored: require ensures(all updates, log.version == n + offset);
+    unchanged: require ensures(all updates, limit == old(limit));
+}
+fn main() {
+    let monitor = Monitor { };
+    let first = monitor.record(9);
+    let second = monitor.record(12);
+    std::test::assert(first == 0 && second == 0, "empty on entry");
+    std::test::assert(monitor.log.version == 20, "latest version");
+    std::test::assert(monitor.log.values.count() == 0, "truncated");
+}
