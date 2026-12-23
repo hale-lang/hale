@@ -282,6 +282,28 @@ impl TextOp {
     }
 }
 
+/// A finite rectangular sweep that prints one zero-seeded reduction
+/// per coordinate, consuming one fresh word at each update.
+#[derive(Clone, Debug)]
+pub struct SampledOutput {
+    /// A failed lexical projection leaves the reduction proof available.
+    pub source: Result<SampledCommand, &'static str>,
+    /// Literal lines emitted before visiting the index space.
+    pub prefix: Vec<String>,
+    /// Positive bounds in outer-to-inner order, all zero based.
+    pub axes: Vec<u64>,
+    /// Number of calls to the update function at each coordinate.
+    pub draws: u64,
+    /// Exclusive positive upper bound of the random word.
+    pub domain: u64,
+    /// Canonical resolved name of the update function.
+    pub callee: String,
+    /// Input replaced by the evolving accumulator.
+    pub slot: usize,
+    /// Word expressions over the draw followed by coordinate indices.
+    pub arguments: Vec<Term>,
+}
+
 /// Source literal passed to a header print, before decimal rendering.
 #[derive(Clone, Debug)]
 pub enum SampledLine {
@@ -307,28 +329,6 @@ pub struct SampledCommand {
     pub locals: Vec<SampledBinding>,
     pub arguments: Vec<Term>,
     pub output: Print,
-}
-
-/// A finite rectangular sweep that prints one zero-seeded reduction
-/// per coordinate, consuming one fresh word at each update.
-#[derive(Clone, Debug)]
-pub struct SampledOutput {
-    /// A failed lexical projection leaves the reduction proof available.
-    pub source: Result<SampledCommand, &'static str>,
-    /// Literal lines emitted before visiting the index space.
-    pub prefix: Vec<String>,
-    /// Positive bounds in outer-to-inner order, all zero based.
-    pub axes: Vec<u64>,
-    /// Number of calls to the update function at each coordinate.
-    pub draws: u64,
-    /// Exclusive positive upper bound of the random word.
-    pub domain: u64,
-    /// Canonical resolved name of the update function.
-    pub callee: String,
-    /// Input replaced by the evolving accumulator.
-    pub slot: usize,
-    /// Word expressions over the draw followed by coordinate indices.
-    pub arguments: Vec<Term>,
 }
 
 #[derive(Clone, Debug, Default)]
