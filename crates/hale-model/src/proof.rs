@@ -170,6 +170,9 @@ pub struct MethodProgram {
     pub width: usize,
     /// Each destination and unmodified right hand side in program order.
     pub writes: Vec<(usize, Term)>,
+    /// Half-open instruction ranges of complete bounded-list operations.
+    /// Each captures new words in private slots before installing them.
+    pub list_writes: Vec<(usize, usize)>,
     /// Final reply words evaluated in the last frame, empty for unit.
     pub returns: Vec<Term>,
 }
@@ -191,6 +194,8 @@ pub struct Rejection {
 pub struct Adapter {
     /// Resolved identity of the direct callee.
     pub target: crate::FunctionId,
+    /// Ordinal of this invocation in the caller's resolved call relation.
+    pub site: u32,
     /// None for a call on the same receiver.
     pub child: Option<String>,
     /// Position of the child among the caller fields, zero for self.

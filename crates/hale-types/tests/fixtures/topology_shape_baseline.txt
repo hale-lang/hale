@@ -2265,6 +2265,7 @@ crates/hale-types/tests/placement_domain_query.rs#3 38a16feee30f2bbd
 crates/hale-types/tests/placement_domain_query.rs#4 6e7cb77bb037547e
 crates/hale-types/tests/placement_pairings.rs#3 7fa08ae2a5239b16
 crates/hale-types/tests/placement_pairings.rs#6 19fbfff324159117
+crates/hale-types/tests/proof_lifecycle.rs#0 e497f1e75a21c633
 crates/hale-types/tests/publish_in_default.rs#4 658c10f7a760d581
 crates/hale-types/tests/quantitative_budgets.rs#0 019cf51d32100e79
 crates/hale-types/tests/quantitative_budgets.rs#7 b7feed6ffd7ea4b2

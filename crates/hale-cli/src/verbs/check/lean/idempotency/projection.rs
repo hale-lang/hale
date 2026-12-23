@@ -7,6 +7,15 @@ use super::{
 };
 use std::fmt::Write;
 
+pub(super) fn initial(m: &Method, n: usize, state: &str, args: &str) -> String {
+    let mut slots = Vec::new();
+    for (name, size) in [(state, m.fields.len()), (args, m.arguments.len())] {
+        slots.extend((0..size).map(|i| format!("{name}{}.1", ".2".repeat(i))));
+    }
+    slots.resize(n, "0".to_owned());
+    format!("fun i => ([{}] : List (BitVec 64)).get i", slots.join(", "))
+}
+
 pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) -> String {
     let hale_model::proof::MethodSource::Frame(frame) = &m.program else {
         unreachable!("call steps have their own projection");
@@ -14,14 +23,9 @@ pub(super) fn emit(out: &mut String, id: usize, m: &Method, abstracted: bool) ->
     let n = frame.width;
     let state = ty(m.fields.len());
     let args = ty(m.arguments.len());
-    let mut slots = Vec::new();
-    for (name, size) in [("s", m.fields.len()), ("a", m.arguments.len())] {
-        slots.extend((0..size).map(|i| format!("{name}{}.1", ".2".repeat(i))));
-    }
-    slots.resize(n, "0".to_owned());
     let initial = format!(
-        "  let start : HaleIR.Inputs {n} := fun i => ([{}] : List (BitVec 64)).get i",
-        slots.join(", ")
+        "  let start : HaleIR.Inputs {n} := {}",
+        initial(m, n, "s", "a")
     );
     let inputs = format!("(s : {state}) (a : {args})");
     let writes = frame

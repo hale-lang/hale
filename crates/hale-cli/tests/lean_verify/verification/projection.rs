@@ -1,6 +1,35 @@
 use super::{fixture, fs, lake, run};
 
 #[test]
+fn only_explicit_returns_escape_statement_arms() {
+    let dir = fixture("fallthrough.hl", "routine-fallthrough");
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(proof.matches("theorem replaces_").count(), 3);
+    assert!(proof.contains("(.save (.arg "));
+    if lake().is_some() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+    }
+    let src = dir.join("main.hl");
+    let changed = fs::read_to_string(&src)
+        .unwrap()
+        .replace("{ x }", "{ return x; }");
+    fs::write(src, changed).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "bad"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("falsifies"), "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn checked_program_substitution_preserves_calls_guards_and_saved_values() {
     let dir = fixture("routines.hl", "sequential-projection");
     let (code, out, err) = run(
