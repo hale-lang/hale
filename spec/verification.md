@@ -2184,6 +2184,10 @@ and any specialization to the original inputs. Discovery can abstract
 closed call arguments, then try well-typed arrangements of these values
 and the reference result, or an accumulator with an identity element.
 The induction hypotheses quantify over the abstracted arguments.
+A reference can also be a member. A hypothesis that leaves a reduced
+child unchanged stops rewriting there. Every other member still needs
+its own proof against that reference.
+
 For a single additive or multiplicative accumulator, the compiler can
 retain arbitrary public arguments and generalize the private starting
 value separately. The accumulator can appear at any argument position.
@@ -2666,9 +2670,17 @@ their rendering and the behavior of the target adapter open.
 Each `structural_projections` row lists these conditional roots in
 `word_transfers`, with indices into its `functions` table. The field
 is absent for constructor-valued returns. `ingest-lean --package`
-checks the indices and premise labels and audits the proof dependencies.
-The transfer contributes no linked binding. The target still owes both
-premises.
+checks the indices and premise labels. Before folding imports, it
+compares the full function index set with the projection's request
+types and direct execution proofs. A print transfer must use its
+stated request, reference and member equation. For a closed command,
+the request indices in its code must match the functions in its
+result and the execution proofs used directly. A transported outcome
+must use that command proof and the member equations for its
+replacements. The audit checks sets of dependencies. Lean checks the
+order, arguments and multiplicity of the supplied calls. Source names
+remain compiler-supplied labels. The transfer contributes no linked
+binding. The target still owes both premises.
 
 Parsing, typing, resolution, mapping the checked declarations to the
 request signatures and extracting their match arms and expressions

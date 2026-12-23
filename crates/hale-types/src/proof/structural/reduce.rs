@@ -253,6 +253,11 @@ fn reduce_with(
                             actual.push(v.clone());
                         }
                         let rhs = bind_with(mode, &h.lemma.right, &actual, fuel)?;
+                        // The child and arguments were already reduced. Reapplying
+                        // a reflexive hypothesis would consume depth without progress.
+                        if rhs == residual {
+                            return Ok(residual);
+                        }
                         return reduce_with(mode, ir, rhs, hyp, d, fuel);
                     }
                 }
