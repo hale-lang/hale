@@ -309,7 +309,7 @@ impl Replay<'_> {
             induction(out, name, data, l, &stage, &defs, guards)
         };
         match derivation {
-            Derivation::Rewrite(steps) => {
+            Derivation::Rewrite(steps) | Derivation::Closure {steps, ..} => {
                 let mut terms = vec![];
                 for (j, step) in steps.iter().enumerate() {
                     // Fresh names for auxiliary inductions. All steps use
@@ -342,8 +342,12 @@ end {ns}"
                         .collect::<String>();
                     let context = term(&step.context);
                     let ty = sort(entry.result);
+                    let mut equality = format!("({ns}.equality{actual})");
+                    if step.reverse {
+                        equality = format!("(Eq.symm {equality})");
+                    }
                     terms.push(format!(
-                        "(congrArg (fun x{arity} : {ty} => {context}) ({ns}.equality{actual}))"
+                        "(congrArg (fun x{arity} : {ty} => {context}) {equality})"
                     ));
                 }
                 let proof = terms

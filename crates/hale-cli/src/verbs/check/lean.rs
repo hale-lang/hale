@@ -3272,10 +3272,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                             let functions: Vec<_> = p.order.iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
-                            projections.push(serde_json::json!({
+                            let mut projection = serde_json::json!({
                                 "ordinal":row.ordinal,"theorem":format!("c_{}_projection",row.ordinal),
                                 "functions":functions
-                            }));
+                            });
+                            let rounds: Vec<_> = p.entries.iter().filter_map(|(_, index, proof)| {
+                                if let hale_types::proof::structural::Derivation::Closure {round, ..} = proof {
+                                    Some(serde_json::json!({"index":index,"round":round}))
+                                } else {
+                                    None
+                                }
+                            }).collect();
+                            if !rounds.is_empty() {
+                                projection["closure"] = serde_json::json!(rounds);
+                            }
+                            projections.push(projection);
                             if let Some(bound) = &p.capacity {
                                 sequence_bounds.push(serde_json::json!({
                                     "ordinal": row.ordinal, "theorem": bound.theorem(row.ordinal),

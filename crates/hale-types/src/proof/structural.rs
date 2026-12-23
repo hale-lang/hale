@@ -3,6 +3,7 @@ mod project;
 pub(super) use project::project;
 
 mod reduce;
+mod closure;
 use super::{Evidence, Refusal};
 use hale_model::{
     proof::structural::{Equations, Op, Program, Sort, Value},
@@ -61,6 +62,7 @@ pub struct Rewrite {
     pub reference: usize,
     pub context: Value,
     pub args: Vec<Value>,
+    pub reverse: bool,
     pub proof: Derivation,
 }
 
@@ -69,6 +71,8 @@ pub struct Rewrite {
 pub enum Derivation {
     Direct(Lemma),
     Rewrite(Vec<Rewrite>),
+    /// The last frontier used in this replayed equation.
+    Closure { round: usize, steps: Vec<Rewrite> },
     Prefixes(Vec<Prefix>),
     /// Prove equality on *every* intermediate input, then apply it to
     /// the common producer at the actual arguments of the claim.
@@ -84,7 +88,7 @@ impl Derivation {
         let uses = |l: &Lemma| !l.bits.is_empty() || !l.guarded.is_empty();
         match self {
             Self::Direct(l) | Self::Precompose { outer: l, .. } => uses(l),
-            Self::Rewrite(steps) => steps.iter().any(|s| s.proof.uses_bits()),
+            Self::Rewrite(steps) | Self::Closure { steps, .. } => steps.iter().any(|s| s.proof.uses_bits()),
             Self::Compose(c) => uses(&c.outer) || uses(&c.inner),
             Self::Prefixes(cs) => cs.iter().any(|c| !c.laws.is_empty()),
         }
@@ -364,6 +368,7 @@ fn hints(
 }
 
 pub(super) fn try_refinement<'a>(
+    search: bool,
     table: &hale_model::ClaimIrTable,
     model: &'a ApplicationModel,
     group: GroupId,
@@ -414,7 +419,9 @@ pub(super) fn try_refinement<'a>(
             visit(ir, f, &mut proof.order, &mut active)?;
             let lemma = reduce::discover(ir, f, spec, &mut proof.order)
                 .or_else(|why| {
-                    reduce::rewrite::search(ir, f, spec, &mut proof.order, &hints(model, table, ir))
+                    let rows = hints(model, table, ir);
+                    reduce::rewrite::search(ir, f, spec, &mut proof.order, &rows)
+                        .or_else(|| if search { closure::discover(ir, f, spec, &mut proof.order, &rows) } else { None })
                         .ok_or(why)
                 })
                 .map_err(|why| match reduce::witness(ir, *family, f, spec) {
