@@ -40,6 +40,28 @@ def routed (cell : Action A I V E) : Schedule (K → A) K I V E :=
     cell (s row.key) row.input (t row.key) row.notice events ∧
     ∀ j, j ≠ row.key → t j = s j
 
+/-- Record all projected receiver values after the very same attempt,
+    including refusal or lost acknowledgement. A label is separate from
+    application events and supplies no extra storage precondition. -/
+def stamp (read : T → K → S) (traffic : Schedule T K I V E)
+    (s : T) (i : Unit) (t : T) (entry : Row K I V × (K → S)) (es : List E) :=
+  traffic s i t entry.1 es ∧ entry.2 = read t
+
+theorem annotate {traffic : Schedule T K I V E} {inner : Internal T Unit E}
+    {s log t} (path : History (steps traffic inner) () s log t) (read : T → K → S) :
+    ∃ marked, History (steps (stamp read traffic) inner) () s marked t ∧
+      marked.map (fun e => (e.1.map Prod.fst, e.2)) = log := by
+  induction path with
+  | start => exact ⟨[], .start, rfl⟩
+  | @next log t u r es _ call ih =>
+    obtain ⟨prior, earlier, same⟩ := ih
+    cases r with
+    | none =>
+      exact ⟨_, .next (r := none) (events := es) earlier call, by simp [same]⟩
+    | some n =>
+      exact ⟨_, .next (r := some (n, read u)) (events := es) earlier ⟨call, rfl⟩,
+        by simp [same]⟩
+
 /-- An actual invocation with the acknowledgement optionally lost.
     The private journal is empty for this execution witness. -/
 def issued (p : Projection S I R) (emit : S → I → List E) : Action S I R E :=
@@ -187,6 +209,12 @@ structure Session [DecidableEq K] (p : Projection S I R) (encode : R → V)
     History (routed (observed p encode emit stopped)) () (read s) (visible log) (read t) ∧
     (visible log).flatMap Prod.snd = log.flatMap Prod.snd ∧
     ∀ k, p.reachable (read s k) → p.reachable (read t k) ∧ p.bounds (read t k)
+  record : ∀ s log t, History (steps traffic inner) () s log t →
+    ∃ marked, History (steps (stamp read traffic) inner) () s marked t ∧
+      marked.map (fun e => (e.1.map Prod.fst, e.2)) = log
+  states : ∀ s marked t, History (steps (stamp read traffic) inner) () s marked t →
+    History (stamp id (routed (HaleCore.Retry.Partition.observed p encode emit stopped))) ()
+      (read s) (visible marked) (read t)
   perKey : ∀ s log t, History (steps traffic inner) () s log t →
     ∀ key x, Repeating key x (visible log) →
       History (allowedWith (reply p encode) emit stopped) x (read s key)
@@ -206,15 +234,19 @@ theorem bind [DecidableEq K] {read : T → K → A} {traffic : Schedule T K I V 
       routed (allowedWith (reply p encode) emit stopped) (view s) input (view t) r e := by
     intro s _ t r e h
     exact ⟨store _ _ _ _ _ (routes.dispatch s t r e h), routes.independent s t r e h⟩
-  refine ⟨faithful, ?_, ?_⟩
+  have observedStep : ∀ a i b r e, traffic a i b r e →
+      routed (observed p encode emit stopped) (view a) i (view b) r e := by
+    intro a i b r e step
+    have called := run a i b r e step
+    exact ⟨ok.observedStep called.1, called.2⟩
+  refine ⟨faithful, ?_, ?_, ?_, ?_⟩
   · intro s log t h
-    have observedStep : ∀ a i b r e, traffic a i b r e →
-        routed (observed p encode emit stopped) (view a) i (view b) r e := by
-      intro a i b r e step
-      have called := run a i b r e step
-      exact ⟨ok.observedStep called.1, called.2⟩
     obtain ⟨global, ordered⟩ := liftPath observedStep silent h
     exact ⟨global, ordered, ok.bounds global⟩
+  · exact fun _ _ _ path => annotate path view
+  · intro s log t h
+    refine (liftPath (spec := stamp id (routed (observed p encode emit stopped))) ?_ silent h).1
+    exact fun a i b r es step => ⟨observedStep a i b r.1 es step.1, step.2⟩
   · intro s log t h key x same
     have path := restrict (liftPath run silent h).1 same
     exact ⟨path, path.classify (step := reply p encode) ok.repeatable⟩

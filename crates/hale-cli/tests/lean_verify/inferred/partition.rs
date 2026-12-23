@@ -130,6 +130,22 @@ fn mutations(lake: &Path, pkg: &Path, id: &Value) {
         file.push_str(&format!("namespace {name}\n{bad}\nend {name}\n"));
         spans.push((name, line..file.lines().count()));
     }
+    // Observe the entry state while replaying the labels actually
+    // attached to the post-state of this exact execution.
+    let vars = source
+        .lines()
+        .find(|l| l.starts_with("variable {K S I R "))
+        .unwrap();
+    let begin = source.find("def stamp (read :").unwrap();
+    let code = source[begin..]
+        .split_once("/-- An actual invocation")
+        .unwrap()
+        .0;
+    let stale = code.replacen("entry.2 = read t", "entry.2 = read s", 1);
+    assert_ne!(stale, code);
+    let line = file.lines().count() + 3;
+    file.push_str(&format!("namespace HaleCore.Retry.Partition.Stale\n{vars}\n{stale}\nend HaleCore.Retry.Partition.Stale\n"));
+    spans.push(("StaleLabel", line..file.lines().count()));
     fs::write(pkg.join("Altered.lean"), file).unwrap();
     let result = Command::new(lake)
         .args(["env", "lean", "Altered.lean"])
