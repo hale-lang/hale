@@ -65,8 +65,32 @@ fn fixed_alphabet_checks_every_prefix_and_binds_the_consumed_length() {
     let m = check_window(&dir, &src, true);
     assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
     let replay = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
-    assert_eq!(replay.matches("@HaleIR.Bits.masked").count(), 3);
-    assert!(replay.contains("@HaleIR.Bits.checked"));
+    // Count certificates on the actual law rows. A projected comparison
+    // also uses its certificate to transport agreement to both executions.
+    for (n, kind) in ["masked", "masked", "checked", "masked"].iter().enumerate() {
+        let law = replay
+            .lines()
+            .find(|line| line.starts_with(&format!("theorem c_{n} :")))
+            .unwrap();
+        let certificate = format!("@HaleIR.Bits.{kind} ");
+        assert_eq!(law.matches("@HaleIR.Bits.").count(), 1, "law {n}");
+        assert!(law.contains(&certificate), "law {n} needs {kind}");
+        if n < 3 {
+            let routines = format!("HaleIR.Routines{n}");
+            assert!(law.contains(&format!("HaleIR.SameWord {routines}.")));
+            assert!(law.contains(&format!("HaleIR.Replaces {routines}.")));
+            let (_, body) = replay
+                .split_once(&format!("namespace {routines}\n"))
+                .unwrap();
+            let (body, _) = body.split_once(&format!("end {routines}\n")).unwrap();
+            assert!(
+                body.lines().any(|line| {
+                    line.trim_start().starts_with("have agree :") && line.contains(&certificate)
+                }),
+                "execution {n} needs {kind}"
+            );
+        }
+    }
     // A single reserved prefix, well away from the boundary samples.
     let bad = src.replacen("if p >= 396", "if p > 396", 1);
     let m = check_window(&dir, &bad, false);
