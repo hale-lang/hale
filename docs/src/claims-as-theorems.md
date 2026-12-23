@@ -840,6 +840,13 @@ that the worker tried to publish once and left the marker unset.
 A reply can still have reached an observer unless the dispatch contract
 rules that out. This terminal result supplies no successor worker.
 
+In `retry.hl` the Wasm package also checks the method that submits
+the request. Look for `keyed-sender` in the manifest. It proves one
+request per successful call and checks that a failure goes to panic.
+The local dispatch contract must insert the request. A subsequent
+queue drain can change the queue again. The sender theorem does not
+prove how many times the application calls it.
+
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
 violation. `cd pkg && lake build` checks `counterexample_0`, which
