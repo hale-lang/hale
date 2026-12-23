@@ -304,6 +304,9 @@ pub struct Facts {
     pub unit_steps: std::collections::BTreeMap<crate::FunctionId, (String, usize, Vec<String>)>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
+    /// Nullary unit methods whose only operation is an unconditional
+    /// raising send. The Publish row supplies its topic and payload.
+    pub senders: std::collections::BTreeSet<crate::FunctionId>,
     /// Checked Boolean functions over positional inputs and the return word.
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.

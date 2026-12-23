@@ -10,6 +10,8 @@ mod commands;
 mod record;
 #[path = "verification/session.rs"]
 mod session;
+#[path = "verification/wasm_session.rs"]
+mod wasm_session;
 #[path = "verification/setter.rs"]
 mod setter;
 #[path = "verification/subjects.rs"]

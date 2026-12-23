@@ -3,6 +3,8 @@
 //! the wrapper's instructions and holds every path to the handler's
 //! rules: the guard, the payload, the route, the dispatch call and the
 //! ledger commit.
+#[path = "wasm_session.rs"]
+mod wasm;
 use super::*;
 use hale_types::proof::{evaluate, Evidence};
 
@@ -16,14 +18,16 @@ pub(super) struct Law {
     wrapper: String,
     key: i64,
     subject: String,
+    senders: Vec<crate::shared::wasm_sender::Sender>,
 }
 
-/// Linux x86-64 and macOS ARM64 have an interpreter for the wrapper.
-/// Wasm32 has none yet, and there the claim keeps its model theorem.
+/// Targets with an instruction reader for keyed handler wrappers.
 fn interpreted(target: TargetSpec) -> bool {
     matches!(
         (target.arch, target.os),
-        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+        (TargetArch::X86_64, TargetOs::Linux)
+            | (TargetArch::Aarch64, TargetOs::MacOs)
+            | (TargetArch::Wasm32, _)
     )
 }
 
@@ -44,9 +48,9 @@ pub(super) fn select(
         let ClaimIr::Proof(q) = &row.law else {
             continue;
         };
-        if !matches!(q.predicate, Predicate::SessionOnce(_)) {
+        let Predicate::SessionOnce(field) = &q.predicate else {
             continue;
-        }
+        };
         let evidence = evaluate(table, model, q).map_err(|_| "missing keyed session proof")?;
         let [Evidence::Session { key, .. }] = &evidence[..] else {
             return Err("missing keyed handler".into());
@@ -60,6 +64,14 @@ pub(super) fn select(
         let input = q.topics[0].topic.ok_or("missing request")?;
         let reply = q.topics[1].topic.ok_or("missing reply")?;
         let output = &model.entities.topics[reply.index()];
+        // The monitor checks a single eight-byte key. Filter by the
+        // declared payload, including fields defaulted at the send.
+        // Never recover a missing proof by inspecting the artifact.
+        if target.arch == TargetArch::Wasm32
+            && !crate::shared::wasm_sender::word_payload(model, reply, field)
+        {
+            continue;
+        }
         let subject = &model.entities.subjects[output.subject.index()].pattern;
         if subject.is_empty() || subject.as_bytes().contains(&0) {
             return Err("invalid subject".into());
@@ -83,6 +95,11 @@ pub(super) fn select(
             wrapper: format!("__hwrap_{owner}_{method}"),
             key: *key,
             subject: subject.clone(),
+            senders: if target.arch == TargetArch::Wasm32 {
+                crate::shared::wasm_sender::select(model, input, field)
+            } else {
+                vec![]
+            },
         });
     }
     Ok(laws)
@@ -110,6 +127,10 @@ pub(super) fn emit(
         return Ok(());
     }
     readers(text);
+    if target.arch == TargetArch::Wasm32 {
+        wasm::emit(laws, text, entries, bindings);
+        return Ok(());
+    }
     const DISPATCH: &str = "lotus_bus_dispatch_keyed_fallible_flat";
     const PANIC: &str = "lotus_root_panic";
     // What else the wrapper may call. The check resolves each call to
@@ -132,6 +153,7 @@ pub(super) fn emit(
         wrapper,
         key,
         subject,
+        ..
     } in laws
     {
         let mut literal = subject.as_bytes().to_vec();
