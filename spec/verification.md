@@ -4770,6 +4770,32 @@ For records the return theorem requires a pointer on every path. A separate proo
 uses the actual returned address to read the receipt after the last
 store, including the path that copies it into the caller's arena.
 
+For a record method, the conditional `dispatch` theorem also uses
+the exported entry's actual forwarding wrapper. It scans instruction
+boundaries in the forwarded command and interprets straight-line
+intervals between direct calls to the same linked method. The first
+arguments come from a pure prefix of at most 32 instructions. The
+reader follows at most 256 instructions through the second call and
+scans at most 4095 instructions in the caller. No branch, mutable global,
+indirect call or other service may intervene. The manifest names the
+interval computation. A missing or empty result provides no dispatch
+evidence and leaves the separate method theorems available.
+
+Control must reach the decoded start with the supplied locals. Both
+calls must return on the same live receiver. A caller-arena setter
+may update only the runtime override, with the same live handle, and
+must be silent for this observer. A separate byte replay checks loads
+and stores between the calls. The private-step proof requires each
+write to miss the protected headers, link, fields and retained receipts.
+The two invocation equations use the actual request words at the two
+boundaries. Reuse of a request local is derived from interpreted
+operands. It proves equal requests when intervening stores also miss
+that word. Equal requests yield one ordered retry history including
+both receipts. Each visible row also records the projected state at
+the return of that call, even on loss. Dropping a result does
+not establish transport loss. These intervals leave source-site
+matching, enclosing control flow and command completion open.
+
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
 any other word. No allocation is needed for either argument or reply.

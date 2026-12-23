@@ -76,18 +76,31 @@ private def start (b : Bytes) (body : Span) (args : List Nat) : Option Machine :
 
 -- Read immediates the same way during execution and when finding
 -- branch destinations. In particular, an 0x0b inside a LEB is data.
+private def jumpTable (b : Bytes) (p : Nat) : Option (List Nat × Nat × Nat) := do
+  let (n,q) ← read b p
+  guard (n ≤ 64)
+  let mut at_ := q
+  let mut arms := []
+  for _ in [0:n] do
+    let (d,next) ← read b at_
+    arms := d :: arms
+    at_ := next
+  let (last,next) ← read b at_
+  return (arms.reverse,last,next)
+
 private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
+  if op == 0x0e then return (0,(← jumpTable b p).2.2)
   if [0x02,0x0c,0x0d,0x10,0x20,0x21,0x22,0x23,0x24].contains op then return ← read b p
   if op == 0x42 || op == 0x41 then
     let bits := if op == 0x42 then 64 else 32
     let (v,q) ← leb b p (if bits == 32 then 5 else 10)
     let sign := if byte b (q-1) < 64 then 0 else (2^(7*(q-p))) % (2^bits)
     return ((v+2^bits-sign) % (2^bits),q)
-  if [0x28,0x29,0x37,0x2d,0x3a].contains op then
+  if [0x28,0x29,0x36,0x37,0x2d,0x3a].contains op then
     let (align,q) ← read b p
-    guard (align ≤ (if op == 0x28 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
+    guard (align ≤ (if op == 0x28 || op == 0x36 then 2 else if op == 0x2d || op == 0x3a then 0 else 3))
     return ← read b q
-  guard ([0x00,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x86].contains op)
+  guard ([0x00,0x0f,0x47,0x45,0x6a,0x6b,0x01,0x0b,0x1a,0x1b,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e,0x86].contains op)
   return (0,p)
 
 private def blockEnd (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
@@ -242,6 +255,7 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   let z ← match op with
     | 0x7c => some (Value.word (.add u v))
     | 0x7d => some (.word (.sub u v))
+    | 0x7e => some (.word (.mul u v))
     | 0x86 => do
       let .lit n := v | none
       guard (n%64 == 1)
