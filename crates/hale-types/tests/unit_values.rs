@@ -67,11 +67,17 @@ fn a_captured_routing_key_preserves_the_topic_identity() {
         } else {
             "Orders as received"
         };
+        let (record, watched) = if filter == "self.watched.serial" {
+            (format!("type WatchSpec {{ serial: {captured}; }}"), "WatchSpec = WatchSpec { serial: 3 }".to_string())
+        } else {
+            (String::new(), format!("{captured} = 3"))
+        };
         let src = format!("{DECLS}
+{record}
 type Payload {{ id: {key}; }}
 topic Orders {{ payload: Payload; subject: \"store.orders\"; keyed_by id; }}
 locus Listener {{
-    params {{ watched: {captured} = 3; }}
+    params {{ watched: {watched}; }}
     bus {{ subscribe {subscription} where key == {filter}; }}
     fn received(order: Payload) {{ println(1); }}
 }}
@@ -90,6 +96,15 @@ fn main() {{ App {{ }}; }}
     for (key, captured) in [("OrderId", "OrderId"), ("Int", "Int"), ("Session", "Lane")] {
         let found = check(key, captured, "self.watched", false);
         assert!(found.is_empty(), "{found:?}");
+    }
+    for wire in [false, true] {
+        let nested = "self.watched.serial";
+        let matched = check("OrderId", "OrderId", nested, wire);
+        assert!(matched.is_empty(), "{matched:?}");
+        let wrong = check("OrderId", "SeqNo", nested, wire);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert_eq!(wrong[0].0, nested);
+        assert!(wrong[0].1.contains("OrderId") && wrong[0].1.contains("SeqNo"), "{wrong:?}");
     }
     // Width inference still accepts a literal in the topic's domain.
     assert!(check("OrderId", "SeqNo", "3", false).is_empty());
