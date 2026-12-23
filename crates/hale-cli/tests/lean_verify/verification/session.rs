@@ -128,3 +128,159 @@ fn session_wrappers_are_followed_on_native_targets() {
         refused(&bytes);
     }
 }
+
+#[test]
+fn the_keyed_session_uses_actual_runtime_ids_and_one_shared_history() {
+    for (example, ordinal, distinct, equal) in [
+        ("session_keys.hl", 2, vec!["83", "-7"], vec!["43", "43"]),
+        ("stamps.hl", 0, vec!["83"], vec!["0"]),
+    ] {
+        let dir = fixture(example, "runtime-membership");
+        let (code, out, err) = run(&["build", "main.hl", "-o", "app"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let expect = |args: &[&str], want: &str| {
+            let p = std::process::Command::new(dir.join("app"))
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(p.status.success(), "{p:?}");
+            assert_eq!(String::from_utf8(p.stdout).unwrap(), want);
+        };
+        if ordinal == 2 {
+            expect(&distinct, "83\n-7\n");
+            expect(&equal, "43\n");
+            expect(
+                &["-9223372036854775808", "9223372036854775807"],
+                "-9223372036854775808\n9223372036854775807\n",
+            );
+        } else {
+            expect(&distinct, "83\n0\n");
+            expect(&equal, "0\n");
+        }
+        let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+        if lake().is_some() {
+            args.extend(["--check-lean", "pkg"]);
+        }
+        let (code, out, err) = run(&args, &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let report = manifest(&dir);
+        assert_eq!(report["theorems"].as_array().unwrap().len(), 3);
+        assert_eq!(report["term_proofs"], serde_json::json!([ordinal]));
+        assert!(report.get("artifact").is_none());
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(proof.contains(&format!("theorem c_{ordinal} : HaleHistory.Keyed.Checked")));
+        assert!(proof.contains(&format!("records_{ordinal}.keys")));
+        assert!(proof.contains(&format!("theorem records_{ordinal} : HaleHistory.Keyed.Records.Projects record_handler_{ordinal}")));
+        assert!(!proof.contains(&format!("theorem c_{ordinal}_runs")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_wrong_key_or_second_entry_loses_only_the_session_proof() {
+    let dir = fixture("session_keys.hl", "bad-membership");
+    let src = dir.join("main.hl");
+    let worker = fs::read_to_string(&src).unwrap();
+    let orders = fs::read_to_string(repo().join("tests/lean/verification/stamps.hl")).unwrap();
+    let decoy = worker
+        .replace(
+            "locus Gateway",
+            "topic Other { payload: Message; }\nlocus Gateway",
+        )
+        .replace("publish Replies;", "publish Replies; publish Other;")
+        .replace(
+            "subscribe Replies as complete",
+            "subscribe Other as extra; subscribe Replies as complete",
+        )
+        .replace(
+            "fn complete",
+            "fn extra(x: Message) { println(x.id); }\n    fn complete",
+        )
+        .replace("Replies <- Message", "Other <- Message")
+        .replace(
+            "self.sent.insert(msg);",
+            "self.sent.insert(msg); return; Replies <- Message { id: msg.id };",
+        );
+    for (ordinal, changed) in [
+        (
+            2,
+            worker
+                .replace("sent: Sent = Sent { }", "sent: Bool = false")
+                .replace("self.sent.contains(msg.id)", "self.sent")
+                .replace("self.sent.insert(msg);", "self.sent = true;"),
+        ),
+        (2, worker.replace("id: msg.id", "id: 7")),
+        (2, worker.replace("contains(msg.id)", "contains(0)")),
+        (
+            2,
+            worker.replace(
+                "self.sent.insert(msg);",
+                "self.sent.insert(Message { id: 42 });",
+            ),
+        ),
+        (
+            2,
+            worker.replace(
+                "self.gateway.send(b);",
+                "self.gateway.send(b); self.worker.sent.insert(Message { id: b });",
+            ),
+        ),
+        (
+            2,
+            format!("{worker}\napi External {{ rpc Worker::handle; }}\n"),
+        ),
+        (2, decoy),
+        (
+            0,
+            orders.replace(
+                "serial: ticket, destination: item.lane",
+                "serial: item.lane, destination: ticket",
+            ),
+        ),
+        (
+            0,
+            orders.replace(
+                "lane: item.lane, serial: ticket",
+                "lane: ticket, serial: item.lane",
+            ),
+        ),
+        (0, orders.replace("indexed_by serial", "indexed_by lane")),
+        (0, orders.replace("has(ticket)", "has(item.lane)")),
+    ] {
+        assert_ne!(changed, worker);
+        assert_ne!(changed, orders);
+        fs::write(&src, &changed).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}\n{changed}");
+        let report = manifest(&dir);
+        assert_eq!(report["not_emitted"][0]["ordinal"], ordinal, "{err}");
+        assert_eq!(report["not_emitted"][0]["verdict"], "uncertified", "{err}");
+        assert_eq!(report["theorems"].as_array().unwrap().len(), 2, "{err}");
+        assert!(report.get("term_proofs").is_none());
+        let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+        assert!(!proof.contains(&format!("theorem c_{ordinal} :")));
+    }
+    fs::write(&src, worker.replace("id, session", "id")).unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out} {err}");
+    assert!(err.contains("recovery counterexample for any id"), "{err}");
+    assert_eq!(manifest(&dir)["not_emitted"][0]["verdict"], "violated");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.contains("theorem counterexample_2") && proof.contains("Keyed.recovery_iff"));
+    if let Some(lake) = lake() {
+        let p = std::process::Command::new(lake)
+            .arg("build")
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        assert!(p.status.success(), "{}", String::from_utf8_lossy(&p.stdout));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
