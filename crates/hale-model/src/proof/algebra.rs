@@ -24,6 +24,10 @@ pub enum DomainError {
     NonArithmetic(String),
     UnsupportedCarrierWidth(u32),
     InvalidRange { name: String, lo: i128, hi: i128 },
+    IncompatibleRange {
+        left: Option<(i128, i128)>,
+        right: Option<(i128, i128)>,
+    },
     IncompatibleCarrier { left: Carrier, right: Carrier },
     IncompatibleKind { left: Option<Kind>, right: Option<Kind> },
     IncompatibleDimension { left: Option<String>, right: Option<String> },
@@ -50,6 +54,9 @@ impl std::fmt::Display for DomainError {
             Self::UnsupportedCarrierWidth(w) => write!(f, "unsupported integer width {w}"),
             Self::InvalidRange { name, lo, hi } => {
                 write!(f, "invalid enforced range [{lo}, {hi}) on `{name}`")
+            }
+            Self::IncompatibleRange { left, right } => {
+                write!(f, "incompatible enforced ranges {left:?} and {right:?}")
             }
             Self::IncompatibleCarrier { left, right } => {
                 write!(f, "incompatible carriers {left:?} and {right:?}")
@@ -280,6 +287,20 @@ impl InputDomain {
                 left_origin: self.origin.clone(),
                 right_frame: other.frame.clone(),
                 right_origin: other.origin.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Signature-level domain equality for function equivalence: requires
+    /// compatible carrier, scalar kind, unit dimension, denomination scale,
+    /// point origin and identical enforced runtime range `[lo, hi)`.
+    pub fn check_signature_compatible(&self, other: &Self) -> Result<(), DomainError> {
+        self.check_compatible(other)?;
+        if self.range != other.range {
+            return Err(DomainError::IncompatibleRange {
+                left: self.range,
+                right: other.range,
             });
         }
         Ok(())

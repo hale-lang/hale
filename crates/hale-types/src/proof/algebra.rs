@@ -2027,8 +2027,9 @@ pub fn prove_function_contract(
 }
 
 /// Prove algebraic equivalence between two resolved functions in `Meanings`,
-/// rejecting incompatible carriers, distinct identities, unit dimensions,
-/// denomination scales or point origins even when raw 64-bit terms coincide.
+/// rejecting incompatible carriers, distinct identities, enforced ranges,
+/// unit dimensions, denomination scales or point origins even when raw 64-bit
+/// terms coincide.
 pub fn prove_function_equivalence(
     meanings: &Meanings,
     lhs_id: FunctionId,
@@ -2045,14 +2046,16 @@ pub fn prove_function_equivalence(
         return Err(Failure::InvalidFormula("different parameter counts".into()));
     }
     for (lp, rp) in lhs_params.iter().zip(&rhs_params) {
-        lp.check_compatible(rp).map_err(Failure::InvalidDomain)?;
+        lp.check_signature_compatible(rp)
+            .map_err(Failure::InvalidDomain)?;
     }
     let (Some(lr), Some(rr)) = (&lhs_ret, &rhs_ret) else {
         return Err(Failure::InvalidFormula(
             "function has no arithmetic return value".into(),
         ));
     };
-    lr.check_compatible(rr).map_err(Failure::InvalidDomain)?;
+    lr.check_signature_compatible(rr)
+        .map_err(Failure::InvalidDomain)?;
 
     let lhs_term = resolve_function_term(meanings, lhs_id, lhs_body)?;
     let rhs_term = resolve_function_term(meanings, rhs_id, rhs_body)?;
@@ -2677,6 +2680,13 @@ mod tests {
             @export fn order_keep(id: OrderId) -> OrderId { return id; }
             @export fn pct_id(x: Percent) -> Percent { return x; }
             @export fn add_percent(a: Percent, b: Percent) -> Int { return a + b; }
+            @export fn guarded_add_percent(a: Percent, b: Percent) -> Int {
+                return ((a + 7) + b) - 7;
+            }
+            @export fn wide_add(a: Int, b: Int) -> Int {
+                if a < 0 { return 0; }
+                return a + b;
+            }
             @export fn clamp_percent(x: Int) -> Percent { return Percent(x) or clamp; }
             @export fn settle_usd(x: Money) -> Dollars { return Dollars(x) or half_even; }
             @export fn cancel_i32(x: I32, y: I32) -> I32 { return (x + y) - y; }
@@ -2831,6 +2841,31 @@ mod tests {
         )
         .expect("enforced range bounds prove 0 <= a + b <= 200");
         assert!(replay(&pct_proof).is_ok());
+
+        // Function equivalence rejects mismatched enforced parameter ranges in BOTH argument orders
+        // (never fabricating out-of-domain counterexamples or ignoring the wider signature), while
+        // proving equivalence symmetrically when both functions share `(Percent, Percent) -> Int`!
+        let (wide_id, wide_b) = fn_of("wide_add");
+        let (gpct_id, gpct_b) = fn_of("guarded_add_percent");
+        for ((lid, lb), (rid, rb)) in [
+            ((wide_id, wide_b), (pct_id, pct_b)),
+            ((pct_id, pct_b), (wide_id, wide_b)),
+        ] {
+            assert!(matches!(
+                prove_function_equivalence(meanings, lid, lb, rid, rb, Limits::default()),
+                Err(Failure::InvalidDomain(DomainError::IncompatibleRange { .. }))
+            ));
+        }
+        for ((lid, lb), (rid, rb)) in [
+            ((gpct_id, gpct_b), (pct_id, pct_b)),
+            ((pct_id, pct_b), (gpct_id, gpct_b)),
+        ] {
+            let eq_pct = prove_function_equivalence(meanings, lid, lb, rid, rb, Limits::default())
+                .expect("symmetric Percent equivalence");
+            assert!(replay(&eq_pct).is_ok());
+            let (eq_stmt, _) = emit_lean_statement_and_proof(&eq_pct).unwrap();
+            assert!(eq_stmt.contains("((0 : Int) ≤ x0.toInt)"));
+        }
 
         let (head_id, head_b) = fn_of("headroom_id");
         assert!(matches!(
