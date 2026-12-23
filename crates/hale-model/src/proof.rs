@@ -262,6 +262,15 @@ pub struct StateMachine {
     pub writes: Vec<Write>,
 }
 
+/// A payload operand of a single unconditional method send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendWord {
+    /// Zero-based argument index in the resolved signature, excluding the receiver.
+    Param(usize),
+    /// Checked signed literal at this field.
+    Literal(i64),
+}
+
 /// A word in a typed delivery. Names belong to the input record, not
 /// to a local variable of the handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -427,6 +436,12 @@ pub struct Facts {
     pub text: std::collections::BTreeMap<String, Vec<TextOp>>,
     /// Complete command projection when every statement is supported.
     pub command: Option<Command>,
+    /// Declared field order of the entire record on one unconditional publication.
+    /// Join both the resolved function and the publication provenance to Publish.
+    pub sends: std::collections::BTreeMap<
+        (crate::FunctionId, crate::ProvenanceId),
+        Vec<(String, SendWord)>,
+    >,
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,

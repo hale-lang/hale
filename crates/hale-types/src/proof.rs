@@ -41,34 +41,45 @@ pub(crate) fn derive(
     renames: &[(Vec<String>, String)],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
+    publishes: &[hale_model::Publish],
+    function: impl Fn(hale_syntax::ast::NodeId) -> Option<hale_model::FunctionId>,
     project_meanings: impl FnOnce() -> hale_model::proof::meaning::Meanings,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
-    let needed = |rows: &[ClaimDecl]| {
-        rows.iter().any(|c| match &c.form {
-            ClaimForm::Proof { .. } => true,
-            ClaimForm::ForbidReaches {
-                dst: ClaimSet::Effects { name, .. },
-                ..
-            } => name == "syscall",
-            _ => false,
-        })
+    let mut terms = false;
+    let mut routing = false;
+    let mut select = |rows: &[ClaimDecl]| {
+        for c in rows {
+            match &c.form {
+                ClaimForm::RequireNoSilentLossTopic { .. }
+                | ClaimForm::RequireNoSilentLossGroup { .. } => routing = true,
+                ClaimForm::Proof { .. } => terms = true,
+                ClaimForm::ForbidReaches {
+                    dst: ClaimSet::Effects { name, .. },
+                    ..
+                } if name == "syscall" => terms = true,
+                _ => {}
+            }
+        }
     };
-    let terms = programs
-        .iter()
-        .flat_map(|p| &p.items)
-        .any(|item| match item {
-            TopDecl::Constitution(c) => needed(&c.entries),
-            TopDecl::Claims(c) => needed(&c.entries),
-            TopDecl::Locus(l) => l
-                .members
-                .iter()
-                .any(|m| matches!(m, LocusMember::Claims(c) if needed(&c.entries))),
-            _ => false,
-        });
+    for item in programs.iter().flat_map(|p| &p.items) {
+        match item {
+            TopDecl::Constitution(c) => select(&c.entries),
+            TopDecl::Claims(c) => select(&c.entries),
+            TopDecl::Locus(l) => {
+                for member in &l.members {
+                    if let LocusMember::Claims(c) = member {
+                        select(&c.entries);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let senders = !publishes.is_empty() && (terms || routing);
     let mut facts = Facts::default();
-    if terms || programs.iter().flat_map(|p| &p.items).any(|d| {
+    if terms || senders || programs.iter().flat_map(|p| &p.items).any(|d| {
         matches!(d, TopDecl::Fn(f) if f.export)
             || matches!(d, TopDecl::Type(t) if matches!(t.body, hale_syntax::ast::TypeDeclBody::Scalar(_)))
     }) {
@@ -93,18 +104,21 @@ pub(crate) fn derive(
             })
             .collect(),
     ).with_imports(renames, typed);
-    let sites = if terms {
-        let s = state::Sites::collect(programs, renames);
-        facts.structural = structural::project(programs, &s, typed);
-        for (id, span) in publication_spans {
-            if let Some(fields) = s.sent_fields(*span) {
-                facts.published.insert(*id, fields);
-            }
-        }
-        s
+    // A routing-only claim needs payload sources without enabling any
+    // structural, arithmetic or state proof search.
+    let sites = if terms || senders {
+        state::Sites::collect(programs, renames)
     } else {
         state::Sites::default()
     };
+    if terms {
+        facts.structural = structural::project(programs, &sites, typed);
+        for (id, span) in publication_spans {
+            if let Some(fields) = sites.sent_fields(*span) {
+                facts.published.insert(*id, fields);
+            }
+        }
+    }
     for item in programs.iter().flat_map(|p| &p.items) {
         match item {
             TopDecl::Fn(f) if terms || f.export => {
@@ -153,7 +167,17 @@ pub(crate) fn derive(
                     },
                 );
             }
-            TopDecl::Locus(l) if terms => {
+            TopDecl::Locus(l) if terms || senders => {
+                if l.generics.is_empty() && senders {
+                    for member in &l.members {
+                        if let LocusMember::Fn(f) = member {
+                            if let Some(id) = function(f.id) {
+                                history::keyed::send::project(f, id, &mut facts, &sites, publishes, publication_spans);
+                            }
+                        }
+                    }
+                }
+                if !terms { continue; }
                 if let Some((name, rule)) = history::keyed::project(l, &sites, typed, publication_spans, &facts.meanings) {
                     facts.keyed_ledgers.insert(name, rule);
                 }

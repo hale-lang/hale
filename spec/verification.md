@@ -2042,6 +2042,7 @@ Reading rows does not start proof search or invoke Lean.
 | Linear `quantity Int` | Same-denomination additive bodies and claims using parameters, zero, negation, addition, subtraction and comparisons. The proof retains the dimension and unit, relates the counts to rational readings, and characterizes when addition and subtraction are exact. |
 | Conversion between linear quantities | A checked narrowing by an exact factor `1/d`, with zero offset, `2 ≤ d < 2^63` and `half_even`. Both direct conversion and a change of unit followed by a checked count-preserving widening are supported. |
 | Unrestricted `distinct Int` | Session identity, routing and equality as described below. No arithmetic follows from this representation. |
+| Records, monomorphic enum variants and collection elements | Field and payload domains retain their nominal identity. A variant lookup is scoped to the declaration and the selected case. A recursive field refers to its declaration. The lookup alone proves neither which case is active nor how the target represents the tag. |
 | Points, frames, other carriers and range constraints | Metadata alone gives no new arithmetic proof. Existing independent claims retain their own rules. |
 
 `HaleIR.Quantity.Accepts` compares a source and a target reading in the

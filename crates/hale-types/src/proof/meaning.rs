@@ -218,6 +218,9 @@ impl Reader<'_> {
                     Some(TopSymbol::Type(t)) if matches!(t.kind, TypeKind::Struct(_)) => {
                         return Meaning::Record(n.clone())
                     }
+                    Some(TopSymbol::Type(t)) if matches!(t.kind, TypeKind::Enum(_)) => {
+                        return Meaning::Enum(n.clone())
+                    }
                     Some(TopSymbol::Locus(_)) => return Meaning::Locus(n.clone()),
                     _ => {}
                 }
@@ -459,6 +462,18 @@ pub(crate) fn derive(
                     let Some(TopSymbol::Type(info)) = top.lookup(&t.name.name) else {
                         continue;
                     };
+                    if let TypeKind::Enum(cases) = &info.kind {
+                        let variants = cases
+                            .iter()
+                            .map(|v| Variant {
+                                name: v.name.clone(),
+                                provenance: (reader.source)(v.span),
+                                fields: v.fields.iter().map(|ty| reader.meaning(ty)).collect(),
+                            })
+                            .collect();
+                        reader.out.enums.insert(info.name.clone(), variants);
+                        continue;
+                    }
                     let TypeKind::Struct(fields) = &info.kind else {
                         continue;
                     };
@@ -725,6 +740,43 @@ mod tests {
             .unwrap();
         assert_eq!(serial.ty, b.result.ty);
         assert_ne!(serial.provenance, b.result.provenance);
+    }
+
+    #[test]
+    fn recursive_variant_payloads_are_scoped_and_keep_their_domains() {
+        let src = include_str!("../../../../tests/lean/verification/variant_domains.hl");
+        let checked = model(src);
+        let m = &checked.analyses.proof_bodies.meanings;
+        let bus = &m.signature("deliver").unwrap().params[0].ty;
+        let event = &m.field(bus, &["head"]).unwrap().ty;
+        let payment = m.variant(event, "Accepted").unwrap();
+        assert_eq!(&payment.fields[2], bus);
+        let serial = &payment.fields[0];
+        let amount = &payment.fields[1];
+        assert_eq!(
+            m.scalar(serial).unwrap().identity.as_deref(),
+            Some("OrderId")
+        );
+        assert_eq!(m.scalar(amount).unwrap().unit.as_deref(), Some("cent"));
+        assert_eq!(m.carrier(serial), m.carrier(amount));
+        assert_ne!(serial, amount);
+        assert!(m.variant(event, "Empty").unwrap().fields.is_empty());
+        assert!(m.variant(bus, "Accepted").is_none());
+        assert!(m.variant(event, "Other").is_none());
+        let reply = &m.signature("deliver").unwrap().result.ty;
+        let result = m.variant(reply, "Accepted").unwrap();
+        assert_ne!(payment.provenance, result.provenance);
+        assert_eq!(result.fields.len(), 1);
+        assert_ne!(result.fields[0], *serial);
+        assert_eq!(m.carrier(&result.fields[0]), m.carrier(serial));
+        let changed = model(
+            &src.replace("Accepted(OrderId,", "Accepted(RouteId,")
+                .replace("OrderId(7)", "RouteId(7)"),
+        );
+        let other = &changed.analyses.proof_bodies.meanings;
+        let alternate = other.variant(event, "Accepted").unwrap();
+        assert_ne!(alternate.fields[0], *serial);
+        assert_eq!(alternate.fields[1], *amount);
     }
 
     #[test]

@@ -20342,12 +20342,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A captured field is compared by its bits at dispatch. Check the
-    /// nominal domain while the declaring topic and field are still known.
+    /// Dispatch compares bits. Check the resolved domain of the entire
+    /// filter expression, including nested fields and inferred literals.
     fn check_identity_filter(&mut self, subject: &BusSubject, expr: &Expr, got: &Ty) {
-        if self.scalars.is_empty()
-            || !matches!(expr, Expr::Field { receiver, .. } if matches!(&**receiver, Expr::KwSelf(_)))
-        {
+        if self.scalars.is_empty() {
             return;
         }
         let name = match subject {
