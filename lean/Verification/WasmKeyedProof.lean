@@ -26,7 +26,7 @@
     all_goals
       simp (config := {maxSteps := 500000}) [Ordered,Packet,Published,contents,Input.resolve,Input.atOffset,Placement,indexAt,initialized,
         Worker.important,Input.handle,sent,spec,
-        Spec.good,low,mask,and_assoc, *]
+        Spec.good,low,mask,and_assoc,BitVec.add_assoc, *]
     all_goals grind [BitVec.and_allOnes]
   · intro s k other
     by_cases hit : k ∈ s.ledger <;>
