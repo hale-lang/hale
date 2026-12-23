@@ -175,13 +175,13 @@ projection, `edges`). -/
 def derivedBus (L : Lower) : List Edge :=
   L.sends.flatMap (fun s => L.subs.filterMap (fun q =>
       if (L.pattern s.subject).overlaps (L.pattern q.subject)
-      then some ⟨.bus, s.owner, q.handler, L.topicOf s.topic s.subject⟩ else none))
+      then some ⟨.bus, s.owner, q.handler, s.topic⟩ else none))
   ++ L.absorbedSends.flatMap (fun a => L.subs.filterMap (fun q =>
       if a.wire.overlaps (L.pattern q.subject)
       then some ⟨.bus, a.src, q.handler, a.topic⟩ else none))
   ++ L.bindings.flatMap (fun b =>
       L.sends.filterMap (fun s =>
-        if b.takes (L.pattern s.subject) then some ⟨.bus, s.owner, b.send, L.topicOf s.topic s.subject⟩ else none)
+        if b.takes (L.pattern s.subject) then some ⟨.bus, s.owner, b.send, s.topic⟩ else none)
       ++ L.absorbedSends.filterMap (fun a =>
         if b.takes a.wire then some ⟨.bus, a.src, b.send, a.topic⟩ else none))
   ++ L.absorbedHoles.flatMap (fun h => h.patterns.flatMap (fun pat =>
@@ -219,12 +219,17 @@ theorem mem_canonEdges {L : Lower} {e : Edge} : e ∈ L.canonEdges ↔ e ∈ L.d
 def derivedFnPublishes (L : Lower) : List FnPublish :=
   L.sends.filterMap (fun s => (L.topicOf s.topic s.subject).map (fun t => ⟨s.owner, t⟩))
 
-/-- A locus subscribes a topic: a subscription site whose wire has one,
-through its handler's locus. -/
+/-- A named subscription, through its handler's locus. -/
 def derivedSubscribersAt (L : Lower) : List EndpointRow :=
-  L.subs.filterMap (fun q => match L.topicOf q.topic q.subject, L.locusOf q.handler with
+  L.subs.filterMap (fun q => match q.topic, L.locusOf q.handler with
     | some t, some l => some ⟨t, l⟩
     | _, _ => none)
+
+/-- A literal endpoint may take the same route without naming the topic. -/
+def derivedLiteralSubscribers (L : Lower) : List EndpointRow :=
+  L.subs.filterMap (fun q => match q.topic, L.topicOf none q.subject, L.locusOf q.handler with
+    | none, some t, some l => some ⟨t, l⟩
+    | _, _, _ => none)
 
 /-- The wire subjects a locus's functions subscribe, a bound adapter's
 `send` as a subscription of its locus. -/
@@ -256,7 +261,8 @@ def derivationOk (L : Lower) (m : Model) : Bool :=
   L.wf
   && L.canonEdges == m.edges
   && setEq FnPublish.le L.derivedFnPublishes m.fnPublishes
-  && setEq EndpointRow.le L.derivedSubscribersAt m.subscribersAt
+  && (setEq EndpointRow.le L.derivedSubscribersAt m.subscribersAt
+      && setEq EndpointRow.le L.derivedLiteralSubscribers m.literalSubscribers)
   && setEq LocusSubject.le L.derivedLocusSubjects m.locusSubjects
   && L.derivedRoutes == m.routes
 
@@ -280,7 +286,12 @@ theorem derivationOk_fnPublishes {L : Lower} {m : Model} (h : derivationOk L m =
 theorem derivationOk_subscribersAt {L : Lower} {m : Model} (h : derivationOk L m = true) :
     ∀ r, r ∈ L.derivedSubscribersAt ↔ r ∈ m.subscribersAt := by
   simp only [derivationOk, Bool.and_eq_true] at h
-  exact setEq_mem h.1.1.2
+  exact setEq_mem h.1.1.2.1
+
+theorem derivationOk_literalSubscribers {L : Lower} {m : Model} (h : derivationOk L m = true) :
+    ∀ r, r ∈ L.derivedLiteralSubscribers ↔ r ∈ m.literalSubscribers := by
+  simp only [derivationOk, Bool.and_eq_true] at h
+  exact setEq_mem h.1.1.2.2
 
 theorem derivationOk_locusSubjects {L : Lower} {m : Model} (h : derivationOk L m = true) :
     ∀ r, r ∈ L.derivedLocusSubjects ↔ r ∈ m.locusSubjects := by

@@ -212,6 +212,10 @@ pub struct Saturation {
 pub struct StateMachine {
     /// The signed paths include fields stored in separate child receivers.
     pub composed: bool,
+    /// Each child receiver's parameter and the locus it is an instance
+    /// of. A linked proof reads the child's words from that locus's
+    /// own layout.
+    pub children: Vec<(String, String)>,
     /// Inferred facts and convergence information for the signed projection.
     pub saturation: Saturation,
     /// Signed fields in declaration order. Resolve the corresponding

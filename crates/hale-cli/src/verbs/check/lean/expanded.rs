@@ -223,6 +223,24 @@ fn combined_closure(
     Ok(closure)
 }
 
+// A contracted exclusion describes a property of one frame only.
+// Keep the original running-frame theorem as the public root. Its
+// checked dependency also covers a sender retained in the queue.
+pub(super) fn contracted(out: &mut String, n: u32, property: &str, proof: &str) {
+    out.push_str(&format!(
+        "
+theorem c_{n}_visible : ∀ c, Exec prog c → ∀ fr, Execution.Visible c fr →
+    {property} :=
+  Execution.visible_of_running (P := prog) (Q := fun fr => {property})
+    (fun _ he => {proof} he)
+
+theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running,
+    {property} :=
+  fun c he fr active => c_{n}_visible c he fr (.inl active)
+"
+    ));
+}
+
 pub(super) fn execution(
     out: &mut String,
     p: &Projection,
