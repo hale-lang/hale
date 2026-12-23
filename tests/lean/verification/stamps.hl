@@ -1,0 +1,67 @@
+// A warehouse uses the serial for correlation. The routing lane is
+// intentionally independent. The private map also keeps the full order.
+type Order { lane: Int; serial: Int; }
+type Stamp { serial: Int; destination: Int; }
+
+topic Orders {
+    payload: Order;
+    keyed_by serial;
+    on_unmatched: fallback;
+}
+
+topic Stamps {
+    payload: Stamp;
+    keyed_by serial;
+    on_unmatched: fallback;
+}
+
+@form(hashmap)
+locus OrdersBySerial {
+    capacity { pool rows of Order indexed_by serial; }
+}
+
+locus Warehouse {
+    params { fulfilled: OrdersBySerial = OrdersBySerial { }; }
+
+    bus {
+        subscribe Orders as process where key == _;
+        publish Stamps;
+    }
+
+    fn process(item: Order) {
+        let ticket = item.serial;
+        if !self.fulfilled.has(ticket) {
+            Stamps <- Stamp { serial: ticket, destination: item.lane };
+            self.fulfilled.set(Order { lane: item.lane, serial: ticket });
+        }
+    }
+}
+
+locus Counter {
+    bus { subscribe Stamps as print_stamp where key == _; }
+    fn print_stamp(stamp: Stamp) { println(stamp.serial); }
+}
+
+main locus Floor {
+    params {
+        counter: Counter = Counter { };
+        warehouse: Warehouse = Warehouse { };
+    }
+    bus { publish Orders; }
+
+    run() {
+        let serial = std::str::parse_int(std::env::arg(1)) or raise;
+        Orders <- Order { lane: 2, serial: serial };
+        Orders <- Order { lane: 3, serial: 0 };
+        Orders <- Order { lane: 9, serial: serial };
+        Orders <- Order { lane: 3, serial: 0 };
+    }
+
+    claims {
+        stamped: require exactly_once(topic Orders, topic Stamps, serial, session);
+        accepted: require no_silent_loss(topic Orders);
+        recorded: require no_silent_loss(topic Stamps);
+    }
+}
+
+fn main() { Floor { }; }
