@@ -5,6 +5,8 @@ mod choice;
 mod dynamic;
 #[path = "structural/measure.rs"]
 mod measure;
+#[path = "structural/scalar.rs"]
+mod scalar;
 #[path = "structural/scan.rs"]
 mod scan;
 use super::{lake, repo, run, scratch};

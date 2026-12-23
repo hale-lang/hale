@@ -1,0 +1,59 @@
+import "./deflate" as wire {
+    Octets,
+    Output,
+    put,
+    status,
+    totalBytes,
+    scalar,
+    encode,
+    baseline,
+    compress,
+    observed,
+    padded,
+    unpacked,
+    relative,
+    tokens,
+    restored,
+    payload,
+    openFrame,
+    contents,
+    stamped,
+    original
+};
+
+// Each round trip uses the full scalar expansion followed by a limit.
+// The reference observes every byte of the prefix and its terminal tag.
+fn rawScalar(xs: Octets, n: Int) -> Output { return scalar(encode(xs), n); }
+fn frameScalar(xs: Octets, n: Int) -> Output { return baseline(compress(xs), n); }
+
+group octetReaders = { unpacked };
+group emitted = { tokens };
+group literalReaders = { restored };
+group frameReaders = { openFrame };
+group sums = { stamped };
+group raw = { rawScalar };
+group framed = { frameScalar };
+claims {
+    padding: require refines(all octetReaders, padded);
+    valid: require refines(all emitted, relative);
+    content: require refines(all literalReaders, payload);
+    envelope: require refines(all frameReaders, contents);
+    stamp: require refines(all sums, original);
+    rawRound: require refines(all raw, observed);
+    frameRound: require refines(all framed, observed);
+}
+
+fn main() {
+    let end = Octets { };
+    let xs = put(399, put(400, put(-1, put(256, end))));
+    std::test::assert(status(rawScalar(end, 0)) == 0, "empty raw block");
+    std::test::assert(status(frameScalar(end, 0)) == 0, "empty frame");
+    std::test::assert(status(rawScalar(xs, 4)) == 0, "raw exact fit");
+    std::test::assert(status(frameScalar(xs, 4)) == 0, "framed exact fit");
+    std::test::assert(totalBytes(rawScalar(xs, 4)) == 542, "raw low bytes");
+    std::test::assert(totalBytes(frameScalar(xs, 4)) == 542, "framed low bytes");
+    std::test::assert(status(rawScalar(xs, 2)) == 5, "raw limit");
+    std::test::assert(status(frameScalar(xs, 2)) == 5, "framed limit");
+    std::test::assert(totalBytes(rawScalar(xs, 2)) == 287, "raw prefix");
+    std::test::assert(totalBytes(frameScalar(xs, 2)) == 287, "framed prefix");
+}
