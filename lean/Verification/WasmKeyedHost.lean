@@ -61,7 +61,8 @@ theorem Ordered.realizes (diff : w.separate) (ne : w.has ≠ w.insert)
     simp [HaleHistory.Keyed.step,direct,present]
 
 def Realizable (l : Layout) (a : Sender) (w : Worker) (owner child queue : W) : Prop :=
-  ∀ (s : State) (k : W), ∃ p, p.send.reg 1 = k ∧
+  ∀ (s : State) (k : W) (args : Nat → W), ∃ p, p.send.reg l.keyLocal = k ∧
+    (∀ j, 1 ≤ j → j ≤ 32 → j ≠ l.keyLocal → p.send.reg j = args j) ∧
     Live l a w owner child queue p s (HaleHistory.Keyed.step direct s k .deliver)
 
 theorem Realizable.matchAll {l : Layout} {a : Sender} {w : Worker} {owner child queue : W}
@@ -74,7 +75,7 @@ theorem Realizable.matchAll {l : Layout} {a : Sender} {w : Worker} {owner child 
     obtain ⟨actual,prev⟩ := ih
     by_cases delivery : ev = .deliver
     · subst ev
-      obtain ⟨p,rfl,live⟩ := possible (HaleHistory.Keyed.run direct tail) k
+      obtain ⟨p,rfl,_,live⟩ := possible (HaleHistory.Keyed.run direct tail) k (fun _ => 0)
       exact ⟨_, .delivery prev live⟩
     · exact ⟨_,.transport prev delivery rfl⟩
 end HaleWasm.Trace.Keyed
@@ -103,15 +104,25 @@ def startEnv (owner key : W) : Env :=
   ⟨fun i => if i = 0 then owner else if i = 1 then key else if i = 128 then 0x10000 else 0,
     fun _ => 0,fun _ => 0⟩
 
-def submitEnv (a : Sender) (k : W) : Env :=
-  proposal (fun _ => 0x24000) a.tree (startEnv 0x25000 k) 0 (fun _ => 8)
+def arguments (l : Layout) (k : W) (args : Nat → W) : Env :=
+  let initial := startEnv 0x25000 0
+  {initial with reg := fun j => if j = l.keyLocal then k else
+    if 1 ≤ j ∧ j ≤ 32 then args j else initial.reg j}
 
-def CanSubmit (a : Sender) : Prop :=
-  ∀ k : W, let e := submitEnv a k
-           e.reg 1 = k ∧
-           Queue 0x24000 (fun f => f = a.rt.dispatch ∨ f = a.drain)
-             (a.tree.run 128 e 0 (fun _ => 8)).1 ∧
-           Copied a e ⟨0x20000,0x23000,0x22000,k,fun _ => 0⟩
+def submitEnv (l : Layout) (a : Sender) (k : W) (args : Nat → W) : Env :=
+  proposal (fun _ => 0x24000) a.tree (arguments l k args) 0 (fun _ => 8)
+
+def extraWords (l : Layout) (k : W) (args : Nat → W) (off : Nat) :=
+  (l.words (arguments l k args))[off/8]?.getD 0
+
+def CanSubmit (l : Layout) (a : Sender) : Prop :=
+  ∀ (k : W) (args : Nat → W),
+    let e := submitEnv l a k args
+    e.reg l.keyLocal = k ∧
+    (∀ j, 1 ≤ j → j ≤ 32 → j ≠ l.keyLocal → e.reg j = args j) ∧
+    Queue 0x24000 (fun f => f = a.rt.dispatch ∨ f = a.drain)
+      (a.tree.run 128 e 0 (fun _ => 8)).1 ∧
+    Copied l a e ⟨0x20000,0x23000,0x22000,k,extraWords l k args⟩
 
 def handleEnv (l : Layout) (w : Worker) (k present : W) (other : Nat → W) : Env :=
   let answer : Did → W := fun d => match d with
@@ -147,19 +158,19 @@ theorem admits (exec : Follows l w) (diff : w.has ≠ w.insert)
     (exec.2 e x active).2.realizes exec.1 diff rfl answers⟩
 
 theorem realize {a : Sender} {l : Layout} {w : Worker}
-    (send : CanSubmit a) (receive : CanHandle l w) (exec : Follows l w)
+    (send : CanSubmit l a) (receive : CanHandle l w) (exec : Follows l w)
     (diff : w.has ≠ w.insert) : Realizable l a w 0x20000 0x22000 0x24000 := by
-  intro s k
-  let x : Input := ⟨0x20000,0x23000,0x22000,k,fun _ => 0⟩
-  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) (fun _ => 0)
-  obtain ⟨same,d,c⟩ := send k
-  obtain ⟨q,active,answers⟩ := receive s k (fun _ => 0)
-  exact ⟨⟨submitEnv a k,e,x,fun _ => k⟩,same,
+  intro s k args
+  let x : Input := ⟨0x20000,0x23000,0x22000,k,extraWords l k args⟩
+  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0) (extraWords l k args)
+  obtain ⟨same,rest,d,c⟩ := send k args
+  obtain ⟨q,active,answers⟩ := receive s k (extraWords l k args)
+  exact ⟨⟨submitEnv l a k args,e,x,fun _ => k⟩,same,rest,
     ⟨rfl,rfl,by decide,d,q,c,rfl,active,(exec.2 e x active).2.realizes exec.1 diff rfl answers⟩⟩
 
 theorem realizations {a : Sender} {l : Layout} {w : Worker}
-    (source : Checked direct) (send : Submits a) (receive : Follows l w)
-    (outgoing : CanSubmit a) (incoming : CanHandle l w) (diff : w.has ≠ w.insert)
+    (source : Checked direct) (send : Submits l a) (receive : Follows l w)
+    (outgoing : CanSubmit l a) (incoming : CanHandle l w) (diff : w.has ≠ w.insert)
     (h : History) :
     ∃ owner child queue actual, Matched l a w owner child queue direct h
         (HaleHistory.Keyed.run direct h) actual ∧

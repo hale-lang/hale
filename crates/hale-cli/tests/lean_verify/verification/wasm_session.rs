@@ -540,3 +540,84 @@ fn wasm_set_can_copy_its_key_and_pair_a_wider_reply() {
     assert_eq!(worker["runtime"]["theorem"], "c_2_paired");
     assert_eq!(a["bindings"][0]["theorem"], "c_2_bytes");
 }
+
+#[test]
+fn wasm_sender_checks_the_complete_request_by_argument_position() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-warehouse");
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(repo().join("tests/lean/regressions/wasm-warehouse.hl")).unwrap();
+    fs::write(&path, &src).unwrap();
+    build(&dir);
+    if let Ok(run) = std::process::Command::new("node")
+        .arg("app.mjs")
+        .current_dir(&dir)
+        .output()
+    {
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8(run.stdout).unwrap(), "7\n-18\n");
+    }
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    let sender = &a["entries"][0];
+    assert_eq!(sender["key_local"], 3);
+    assert_eq!(sender["arity"], 3);
+    assert_eq!(
+        sender["words"],
+        serde_json::json!([{"local":2},{"local":1},{"local":3}])
+    );
+    assert_eq!(sender["execution"], "c_0_submit");
+    assert_eq!(sender["invocation"], "c_0_arguments");
+    let worker = &a["entries"][1];
+    assert_eq!(worker["ledger"]["key_offset"], 16);
+    assert_eq!(worker["ledger"]["value_bytes"], 24);
+    assert_eq!(worker["runtime"]["theorem"], "c_0_paired");
+    assert_eq!(a["bindings"][0]["theorem"], "c_0_identity");
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([1, 2])
+    );
+
+    // Keep the linked module unchanged. Swap two RequestId arguments
+    // only in the source method, without changing its signature.
+    let changed = src.replace(
+        "alternate: backup, lane: route, serial: ticket",
+        "alternate: ticket, lane: route, serial: backup",
+    );
+    assert_ne!(src, changed);
+    fs::write(&path, changed).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+
+    // An unprojected method leaves the delivered worker step available.
+    let unsupported = src.replace(
+        "Orders <- Order { alternate: backup",
+        "let saved = backup; Orders <- Order { alternate: saved",
+    );
+    fs::write(&path, unsupported).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(a["entries"][0]["runtime"]["execution"], "c_0_receives");
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    fs::write(path, src).unwrap();
+
+    // The queue still receives the correct routing key and the reply
+    // does not use alternate. Swap only its store to the other RequestId.
+    let reject = edits(&dir);
+    reject(&[0x20, 4, 0x20, 2, 0x37, 3, 8, 0x23], 3, &[3]);
+    // Leave every payload word intact but route by the other RequestId.
+    reject(&[0x6a, 0x20, 3, 0x42, 0, 0x10], 2, &[2]);
+}

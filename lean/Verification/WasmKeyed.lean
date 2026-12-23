@@ -20,9 +20,10 @@ def worker (b : Bytes) (name reclaim subject : List Nat) : Option Worker := do
   return ⟨w,← privateIndex b has,← privateIndex b put,← privateIndex b reclaim,
     ← privateIndex b (symbol "lotus_bus_stop_failed_self")⟩
 
-def sender (b : Bytes) (name subject : List Nat) : Option Sender := do
+def sender (b : Bytes) (name subject : List Nat) (arity : Nat) : Option Sender := do
   let drain := symbol "lotus_bus_queue_drain"
-  let w ← readDispatch false b name subject [127,126] [(drain,[127],false)]
+  guard (arity ≤ 32)
+  let w ← readDispatch false b name subject (127 :: List.replicate arity 126) [(drain,[127],false)]
   return ⟨w.rt,← privateIndex b drain,w.tree⟩
 
 end HaleWasm.Trace.Keyed
@@ -36,6 +37,10 @@ inductive Origin where
   | field (offset : Nat)
   | literal (bits : W)
 
+inductive Operand where
+  | localId (k : Nat)
+  | literal (bits : W)
+
 structure Layout where
   child : Nat
   retired : Nat
@@ -46,6 +51,8 @@ structure Layout where
   replySize : Nat
   replyOffset : Nat
   reply : List Origin
+  keyLocal : Nat
+  request : List Operand
 
 -- The input copy belongs to the queue. Its address need not equal the
 -- earlier sender's scratch slot. A table is inside the live collection.
@@ -63,13 +70,11 @@ def Input.resolve (x : Input) (l : Layout) : Origin → W
   | .field i => x.atOffset l i
   | .literal v => v
 
--- The host supplies a stable record. Constrain each actual read
--- of a field used by the checked projection, regardless of its type.
-def Input.agrees (x : Input) (l : Layout) (p v : W) : List Origin → Prop
-  | [] => True
-  | .field i :: rest =>
-    (p = x.message + BitVec.ofNat 64 i → v = x.atOffset l i) ∧ x.agrees l p v rest
-  | .literal _ :: rest => x.agrees l p v rest
+-- Constrain actual reads at every declared word in the queue copy.
+def Input.agrees (x : Input) (l : Layout) (p v : W) : Nat → Prop
+  | 0 => True
+  | n+1 =>
+    (p = x.message + BitVec.ofNat 64 (8*n) → v = x.atOffset l (8*n)) ∧ x.agrees l p v n
 
 def Input.handle (x : Input) (l : Layout) : W := x.child + BitVec.ofNat 64 l.table
 
@@ -80,8 +85,7 @@ def Reads (l : Layout) (x : Input) : List Did → Prop
   | .load p n v :: ds =>
     (n = 8 → p = x.parent + BitVec.ofNat 64 l.retired → v = 0) ∧
     (n = 8 → p = x.parent + BitVec.ofNat 64 l.drain → v = 0) ∧
-    (n = 8 → p = x.message + BitVec.ofNat 64 l.keyOffset → v = x.id) ∧
-    (n = 8 → x.agrees l p v l.reply) ∧
+    (n = 8 → x.agrees l p v (l.requestSize / 8)) ∧
     (n = 4 → p = x.parent + BitVec.ofNat 64 l.child → v = x.child) ∧
     Reads l x ds
   | _ :: ds => Reads l x ds
@@ -323,30 +327,61 @@ open HaleTrace hiding State W
 open HaleWord (W)
 open HaleHistory.Keyed
 
-def specFor (a : Sender) (e : Env) := spec a.rt 0 ⟨0,0,(e.reg 1).toNat,(e.reg 1).toNat⟩ e
-def outgoing (a : Sender) (e : Env) :=
-  publications (specFor a e) (a.tree.run 128 e 0 (fun _ => 8)).1
+def Layout.words (l : Layout) (e : Env) : List W :=
+  l.request.map fun source => match source with
+    | .localId k => e.reg k
+    | .literal v => v
 
-def Submits (a : Sender) : Prop :=
+def Input.row (x : Input) (l : Layout) : List W :=
+  (List.range (l.requestSize / 8)).map fun i => x.atOffset l (8*i)
+
+-- Read from the actual frame and base pointer passed to dispatch.
+-- The callback has to preserve every word, even when the receiving
+-- worker observes only the key or the queue moves the message.
+def readRow (frame : List (W × Nat × W)) (ptr : W) : Nat → Option (List W)
+  | 0 => some []
+  | n+1 => do
+    let slot ← indexAt (fun _ => 0) ptr frame
+    return slot :: (← readRow frame (ptr+8) n)
+
+def recordAt (l : Layout) (args : List W) (frame : List (W × Nat × W)) :
+    Option (W × List W) :=
+  match args,frame with
+  | _ :: _ :: ptr :: _, _ :: _ => do
+    let key ← indexAt (fun _ => 0) (ptr + BitVec.ofNat 64 l.keyOffset) frame
+    return (key, ← readRow frame ptr (l.requestSize / 8))
+  | _,_ => none
+
+def specFor (l : Layout) (a : Sender) (e : Env) :=
+  let k := (e.reg l.keyLocal).toNat
+  spec a.rt 0 ⟨0,0,k,k⟩ e
+
+def outgoing (l : Layout) (a : Sender) (e : Env) :=
+  publications (specFor l a e) (a.tree.run 128 e 0 (fun _ => 8)).1
+
+-- Project only the key slice for the existing one-word call monitor.
+-- Packet and recordAt separately check the unmodified arguments.
+def submission (l : Layout) (a : Sender) (e : Env) (d : Did) :=
+  let slice := match d with
+    | .call f [q,s,p,_,ser,k,hi] frame r =>
+      if f = a.rt.dispatch then
+        Did.call f [q,s,p + BitVec.ofNat 64 l.keyOffset,8,ser,k,hi] frame r
+      else d
+    | _ => d
+  observe (specFor l a e) a.drain slice
+
+def Submits (l : Layout) (a : Sender) : Prop :=
   ∀ e, let run := a.tree.run 128 e 0 (fun _ => 8)
        run.2 = .ret ∧
-       (∃ r, run.1.flatMap (observe (specFor a e) a.drain) = [.request true r,.drain]) ∧
-       ∃ args frame, outgoing a e = [(args,frame)] ∧ sent a.rt e (e.reg 1) args frame
+       (∃ r, run.1.flatMap (submission l a e) = [.request true r,.drain]) ∧
+       ∃ args frame, outgoing l a e = [(args,frame)] ∧
+         Packet {l with replySize := l.requestSize, replyOffset := l.keyOffset}
+           a.rt e (e.reg l.keyLocal) args frame ∧
+         recordAt l args frame = some (e.reg l.keyLocal,l.words e)
 
--- Queue contract for this pairing. The input copy may have moved.
--- Its bytes must be the bytes passed at the actual dispatch pointer.
-def Copied (a : Sender) (e : Env) (x : Input) : Prop :=
-  ∀ args frame, (args,frame) ∈ outgoing a e → ∀ p k, args[2]? = some p →
-    (p,8,k) ∈ frame → x.id = k
-
-theorem sent.payload {rt : HaleTrace.Runtime} {e : Env} {k : W} {args : List W}
-    {frame : List (W × Nat × W)} (ok : sent rt e k args frame) :
-    ∃ p, args[2]? = some p ∧ (p,8,k) ∈ frame := by
-  unfold sent Spec.good at ok
-  split at ok
-  · simp [spec] at ok
-    simp [ok]
-  · contradiction
+def Copied (l : Layout) (a : Sender) (e : Env) (x : Input) : Prop :=
+  ∀ args frame, (args,frame) ∈ outgoing l a e → ∀ k row,
+    recordAt l args frame = some (k,row) → x.id = k ∧ x.row l = row
 
 structure Pair where
   send : Env
@@ -371,7 +406,7 @@ structure Live (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
     (a.tree.run 128 p.send 0 (fun _ => 8)).1
   publications : Queue queue (· = w.wrapper.rt.dispatch)
     (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
-  copy : Copied a p.send p.input
+  copy : Copied l a p.send p.input
   stable : p.value (p.input.message + BitVec.ofNat 64 l.keyOffset) = p.input.id
   reads : Active l p.input p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
   host : Contract w (p.input.handle l) p.value (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1 s t
@@ -379,22 +414,24 @@ structure Live (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
 variable {l : Layout} {a : Sender} {w : Worker} {r : Rule} {owner child queue : W}
   {s t : State} {p : Pair}
 
-theorem Live.delivers (source : Checked r) (send : Submits a) (exec : Follows l w)
+theorem Live.delivers (source : Checked r) (send : Submits l a) (exec : Follows l w)
     (live : Live l a w owner child queue p s t) :
-    let k := p.send.reg 1
-    p.input.id = k ∧
-    (∃ args frame, outgoing a p.send = [(args,frame)] ∧ args[5]? = some k) ∧
+    let k := p.send.reg l.keyLocal
+    p.input.id = k ∧ p.input.row l = l.words p.send ∧
+    (∃ args frame, outgoing l a p.send = [(args,frame)] ∧ args[5]? = some k ∧
+      recordAt l args frame = some (k,l.words p.send)) ∧
+    (∀ d ∈ packets w p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1,
+      Published l p.input d.1 d.2) ∧
     (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).2 = .ret ∧
     t = HaleHistory.Keyed.step r s k .deliver ∧
     (∀ y, k ≠ y → t.atKey y = s.atKey y) ∧
     t.replies.map some = replies w p ++ s.replies.map some := by
-  obtain ⟨_,_,args,frame,h,request⟩ := send p.send
-  obtain ⟨ptr,loc,key⟩ := request.payload
-  have same := live.copy args frame (by simp [h]) ptr _ loc key
+  obtain ⟨_,_,args,frame,h,request,read⟩ := send p.send
+  obtain ⟨same,row⟩ := live.copy args frame (by simp [h]) _ _ read
   obtain ⟨ret,order⟩ := exec.2 p.handle p.input live.reads
   have result := order.delivery exec.1 live.stable live.host source
   rw [same] at result
-  exact ⟨same,⟨args,frame,h,request.key⟩,ret,result⟩
+  exact ⟨same,row,⟨args,frame,h,request.key,read⟩,order.published exec.1,ret,result⟩
 
 -- Newest first, like the shared history. The transport must account
 -- separately for refusal, acknowledgement, loss and session resumption.
@@ -403,11 +440,11 @@ inductive Matched (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
   | start : Matched l a w owner child queue r [] empty []
   | delivery {h s t p actual} : Matched l a w owner child queue r h s actual →
       Live l a w owner child queue p s t →
-      Matched l a w owner child queue r ((p.send.reg 1,.deliver) :: h) t (replies w p ++ actual)
+      Matched l a w owner child queue r ((p.send.reg l.keyLocal,.deliver) :: h) t (replies w p ++ actual)
   | transport {h s t k ev actual} : Matched l a w owner child queue r h s actual → ev ≠ .deliver →
       t = HaleHistory.Keyed.step r s k ev → Matched l a w owner child queue r ((k,ev) :: h) t actual
 
-theorem histories (source : Checked r) (send : Submits a) (exec : Follows l w)
+theorem histories (source : Checked r) (send : Submits l a) (exec : Follows l w)
     {h : History} {actual : List (Option W)}
     (matched : Matched l a w owner child queue r h t actual) :
     t = run r h ∧ actual = t.replies.map some ∧ t.replies = t.ledger ∧ t.ledger.Nodup ∧
@@ -418,7 +455,7 @@ theorem histories (source : Checked r) (send : Submits a) (exec : Follows l w)
   induction matched with
   | start => exact ⟨rfl,rfl⟩
   | delivery _ live ih =>
-    obtain ⟨_,_,_,effect,_,calls⟩ := live.delivers source send exec
+    obtain ⟨_,_,_,_,_,effect,_,calls⟩ := live.delivers source send exec
     exact ⟨by rw [effect,ih.1]; rfl, by rw [calls,ih.2]⟩
   | @transport h s t k ev actual _ skip effect ih =>
     refine ⟨by rw [effect,ih.1]; rfl, ?_⟩
@@ -433,7 +470,7 @@ open HaleHistory.Keyed
     kernel checks this correspondence against the actual reply words. -/
 theorem identifiedHistory {l : Layout} {a : Sender} {w : Worker} {r : Rule}
     {owner child queue : HaleTrace.W} {domain : String}
-    (source : Identified domain r) (send : Submits a) (exec : Follows l w)
+    (source : Identified domain r) (send : Submits l a) (exec : Follows l w)
     {h : List (Identity domain × HaleHistory.Event)} {t : State}
     {actual : List (Option HaleTrace.W)}
     (matched : Matched l a w owner child queue r (forget h) t actual) :
