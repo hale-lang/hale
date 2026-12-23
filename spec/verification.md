@@ -2500,6 +2500,16 @@ reply. This fragment covers acyclic call graphs and branches where
 both paths yield a result. General joins and loops may retain only
 their separate expression-level guarantees.
 
+For a qualified direct call, the word evaluator requires the complete
+import path, including the alias in its declaring seed. The import
+table must resolve to one canonical free declaration. Its numeric
+declaration id must agree with the typechecker's unique answer at
+the call site on the ordinary evaluation path. The sequenced program
+checks that same identity for all recorded calls. A receiver, function
+value, missing argument or ambiguous binding cannot select an
+imported free body by its leaf name. The proof table carries the
+resolved function index separately from any display spelling.
+
 `HaleIR.Program.correct` proves by induction that substituting bindings
 and call arguments preserves execution. `HaleIR.Projects` checks the
 function identity and agreement with a separately projected expression.
@@ -2509,6 +2519,38 @@ available projection theorems are explicit conjuncts of the claim.
 Parsing, typing, the mapping to resolved IDs and extraction of the
 sequenced program remain trusted. The checked substitution step makes
 no assertion about target effects, allocation or finite stack depth.
+
+`lean/Verification/Resolution.lean` checks bindings independently
+of the return projection. The `declarations` table is local
+to a claim. It maps each distinct function index to its arity and
+ordered program. `Program.Resolved` checks the binding at every call
+in that program, including nested calls, calls whose return is ignored,
+and both branches. A changed target can leave the projected value
+unchanged while invalidating that evidence.
+
+`substitution_<id>` proves that replacing calls to a resolved dependency
+preserves the caller's projection whenever the replacement returns the
+same word for all arguments. `Program.redirect` traverses saved locals,
+branches, callees and continuations. A matching call keeps its argument
+expressions and uses the supplied replacement as a whole. The proof
+uses `Program.run` on both programs. It does not infer equivalence from
+common postconditions. For each executed comparison, `replaces_<id>`
+checks the member and reference declarations and applies the
+substitution theorem to the actual execution equality. Its `inCaller`
+field specializes this guarantee to any certified caller in the table.
+
+When the lower derivation fits its budget, `calls_<id>` also checks
+that every sequenced call has the exact owner and callee in
+`lower.callSites` and a direct call edge in `full`. A carried dispatch
+edge alone is insufficient. The proof covers all arms, retains the
+outer owner for continuations and changes owner inside a callee. It
+derives the corresponding call steps in the stated model and in every
+model checked against these lower rows. These tables are sets of
+resolved pairs. They do not distinguish two sites with the same pair
+or establish argument order. The separate routine projection checks
+the latter. An unavailable pair blocks this additional evidence for
+that caller and its users. An absent or skipped derivation leaves the
+pure substitution evidence intact.
 
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
@@ -3212,6 +3254,52 @@ This result does not prove that a particular runtime
 identifies all attempts correctly, that a private write never aliases
 observed storage, or that a store committed merely because a request
 lost its acknowledgement.
+
+### A reached pair in a run hook
+
+With `--lean-derive`, a `lifecycle_pairs` row selects a contiguous
+interval in an explicit run hook. The row records the hook and owning
+locus, the start statement, the ordinal in the hook's ordered typed
+calls, both source site identifiers, the handler and receiver path,
+the request binding and signed word, reply destinations and optional
+private increment. A binding number is local to this trace. A null
+destination means that the source discards this result. A site number
+can skip because calls outside this relation also receive site numbers.
+
+The extractor joins direct calls by source provenance and resolved
+declaration. It checks each receiver field against typed parameter
+accesses. Record literals must name all their fields. Unknown operations,
+aliases, control flow and assertions form barriers. An unsupported
+statement can separate two independently checkable intervals. A write
+through a local field invalidates previously recorded record bindings.
+The original method projection can still refuse the entire method when
+it cannot rule out writes through borrowed fields.
+
+`lifecycle_H_P_F` checks the chosen interval against `lifecycleTrace_H`,
+the exact successive sites and the edge from H to F in both
+`lower.callSites` and `full.edges`. This first execution rule supports
+one immutable literal word or single-word record, two calls on the same
+receiver using that binding and an optional addition to a disjoint
+sibling word. The caller interpreter reads that slot, executes the
+resolved invocation twice, saves just the requested replies and applies
+the actual wrapping increment. For every entry state and selected event
+function it preserves both ordered outcomes, including a discarded
+result. The final receiver state equals the first post-state. The
+theorem uses `method_behavior_F`, `invocations_F` and `lost_retry_F`
+directly. The last proof also supplies a possible delivery with the
+first acknowledgement lost when the caller discards it, performs the
+private write and saves the next result.
+
+In `tests/lean/verification/settings.hl`, the calls with level 18 and
+the later pair with level 27 each qualify. The reset and late write
+have different inputs. Dropping a reply alone cannot establish a
+transport failure. The caller must reach this segment with serialized
+access to the receiver. Hiding the private write in a delivery history
+requires that its state and events are outside the declared observation.
+The execution result still records the write. Source extraction, the
+mapping of binding and site identifiers, and the association of the
+selected state with a concrete receiver remain trusted until bound by
+a target proof. No lifecycle row increases claim or linked coverage.
 
 ## Claims as theorems: the generated Lean package (F.69)
 

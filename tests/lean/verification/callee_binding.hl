@@ -1,0 +1,18 @@
+fn bump() -> Int { return 4; }
+fn combine_words(x: Int, y: Int) -> Int { return x + y; }
+fn shifted(x: Int) -> Int { return combine_words(bump(), x); }
+fn shifted_gap(x: Int, y: Int) -> Int { return shifted(x - y); }
+fn conditional(x: Int) -> Int {
+    if x <= 0 { return shifted_gap(x, 0); }
+    return shifted(x);
+}
+fn reference(x: Int) -> Int { return x + 4; }
+
+group variants = { shifted, conditional };
+claims {
+    translation: require refines(all variants, reference);
+}
+
+fn main() {
+    std::test::assert(conditional(-6) == -2 && conditional(7) == 11, "both call paths");
+}

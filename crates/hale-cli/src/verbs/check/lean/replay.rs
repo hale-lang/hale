@@ -4,6 +4,7 @@ use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
 mod program;
+pub(super) use program::binds_calls;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -195,7 +196,8 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String,
+    routine_sites: Option<&[(usize, usize)]>) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
@@ -208,7 +210,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 continue;
             }
             Evidence::Projection(p) => {
-                let (goal, proof) = program::statement(definitions, ordinal, p, rows);
+                let (goal, proof) = program::statement(definitions, ordinal, p, rows, routine_sites);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;
