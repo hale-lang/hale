@@ -22,7 +22,9 @@ claims {
     preserve: require refines(all aggregators, total);
 }
 fn main() {
-    let w = Weights { arm: Shape::Omit(Weights { arm: Shape::Parcel(8) }, Weights { arm: Shape::Parcel(21) }) };
+    let w = Weights {
+        arm: Shape::Omit(Weights { arm: Shape::Parcel(8) }, Weights { arm: Shape::Parcel(21) }),
+    };
     std::test::assert(measure(w) == total(w), "tally");
     println(measure(w));
 }
