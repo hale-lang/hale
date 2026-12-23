@@ -24,6 +24,11 @@ one() {
   src=$1; cpu=$2; dir=$out/$src-$cpu
   mkdir -p "$dir"; cd "$dir" || return
   cp "$fixtures/$src.hl" main.hl
+  # Preserve sibling seed imports in each isolated build directory.
+  for seed in "$fixtures"/*; do
+    [[ -d "$seed" ]] && compgen -G "$seed/*.hl" >/dev/null || continue
+    cp -R "$seed" . || return
+  done
   flag=(); [ "$cpu" != native ] && flag=(--target-cpu "$cpu")
   if ! "$hale" build main.hl "${flag[@]}" -o app >build.log 2>&1; then
     echo "$src $cpu BUILD-FAIL"; return

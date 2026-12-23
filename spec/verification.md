@@ -2139,6 +2139,31 @@ and at most 64 active dependencies along one path. Reusing a callee
 does not count it a second time. See [dynamic DEFLATE block evidence](dynamic-deflate.md)
 for a parser, dictionary builder and bounded decoder checked together.
 
+The framed example in `tests/lean/verification/zlib.hl` passes a packed
+body to a shared parser for stored, fixed and dynamic blocks. To bound
+recursion, the parser consumes one cell of a second copy of the input
+tape per block. Each continuation starts after at least the three block
+header bits. A stored block checks the complementary length fields after
+alignment. An invalid pair reports `Length`. A compressed block can end
+mid-byte. The unread suffix determines the next header or, after a final
+block, whether more than seven padding bits remain. Only successful
+boundaries permit continuation. Copies use the entire prior output
+history up to distance 32768.
+
+`boundedFrame` compares bounded expansion and checksum inspection with
+the limited full result for every packed input and every room word.
+Errors include invalid headers, a requested preset dictionary, truncation,
+invalid lengths, forbidden codes, unavailable history, trailing data and
+checksum mismatch. The buffered split reserves the final four bytes for
+the checksum. The shared parser is in the extracted execution equations.
+The comparison assumes no well-formed input, but cannot detect errors
+common to both uses of the parser. `transferred` checks the framed writer
+and reader together for arbitrary input octets and output capacity.
+The writer emits one final fixed block of literals. This profile supplies
+no dictionary and does not enforce a smaller advertised history window.
+Capacity counts emitted bytes only. Physical buffer and runtime resource
+bounds need separate evidence.
+
 Ordered guards in constructor equations compare signed 64-bit words
 after evaluating both operands in source order. The execution trace
 evaluates only the chosen arm. Constructor induction can discharge a

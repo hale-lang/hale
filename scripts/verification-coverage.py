@@ -60,6 +60,10 @@ def measure(src, backend, root, hale, cpu, check_terms):
     work = root / backend / src.stem
     work.mkdir(parents=True)
     shutil.copyfile(src, work / "main.hl")
+    # Keep local seed imports relative to the isolated entry point.
+    for seed in src.parent.iterdir():
+        if seed.is_dir() and any(seed.glob("*.hl")):
+            shutil.copytree(seed, work / seed.name)
     target = ["--target", "wasm32"] if backend == "wasm32" else []
     binary = "app.wasm" if target else "app"
     status = {}

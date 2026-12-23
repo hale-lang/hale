@@ -1,0 +1,219 @@
+// Shared representations for stored and compressed DEFLATE blocks.
+// Emit one action per requested byte, including overlapping matches.
+type Octets { node: Item = Item::End; }
+type Item = enum { End, More(Int, Octets) };
+type Tape { node: Bit = Bit::End; }
+type Bit = enum { End, Next(Int, Tape) };
+type Plan { node: Action = Action::End; }
+type Action = enum {
+    End,
+    Short,
+    Header,
+    Reserved,
+    Length,
+    Trailing,
+    Boundary(Tape),
+    Literal(Int, Plan),
+    Copy(Int, Plan)
+};
+type Output { node: ResultCode = ResultCode::End; }
+type ResultCode = enum {
+    End,
+    Short,
+    Header,
+    Reserved,
+    Distance,
+    Full,
+    Checksum,
+    Dictionary,
+    Trailing,
+    Length,
+    Byte(Int, Output)
+};
+
+fn put(x: Int, t: Octets) -> Octets { return Octets { node: Item::More(x, t) }; }
+fn bit(x: Int, t: Tape) -> Tape { return Tape { node: Bit::Next(x & 1, t) }; }
+fn bits(xs: Octets) -> Tape {
+    return match xs.node {
+        Item::End -> Tape { node: Bit::End },
+        Item::More(x, t) -> bit(x, bit(x >> 1, bit(x >> 2, bit(x >> 3,
+            bit(x >> 4, bit(x >> 5, bit(x >> 6, bit(x >> 7, bits(t))))))))),
+    };
+}
+
+// Match lengths fit in nine bits. Appending a power of two copies
+// uses the same distance for each byte, with a fresh lookup each time.
+fn span1(d: Int, t: Plan) -> Plan { return Plan { node: Action::Copy(d, t) }; }
+fn span2(d: Int, t: Plan) -> Plan { return span1(d, span1(d, t)); }
+fn span4(d: Int, t: Plan) -> Plan { return span2(d, span2(d, t)); }
+fn span8(d: Int, t: Plan) -> Plan { return span4(d, span4(d, t)); }
+fn span16(d: Int, t: Plan) -> Plan { return span8(d, span8(d, t)); }
+fn span32(d: Int, t: Plan) -> Plan { return span16(d, span16(d, t)); }
+fn span64(d: Int, t: Plan) -> Plan { return span32(d, span32(d, t)); }
+fn span128(d: Int, t: Plan) -> Plan { return span64(d, span64(d, t)); }
+fn span256(d: Int, t: Plan) -> Plan { return span128(d, span128(d, t)); }
+
+fn add1(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 1) == 0 { t } else { span1(d, t) };
+}
+fn add2(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 2) == 0 { t } else { span2(d, t) };
+}
+fn add4(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 4) == 0 { t } else { span4(d, t) };
+}
+fn add8(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 8) == 0 { t } else { span8(d, t) };
+}
+fn add16(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 16) == 0 { t } else { span16(d, t) };
+}
+fn add32(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 32) == 0 { t } else { span32(d, t) };
+}
+fn add64(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 64) == 0 { t } else { span64(d, t) };
+}
+fn add128(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 128) == 0 { t } else { span128(d, t) };
+}
+fn add256(n: Int, d: Int, t: Plan) -> Plan {
+    return if (n & 256) == 0 { t } else { span256(d, t) };
+}
+fn copies(n: Int, d: Int, t: Plan) -> Plan {
+    return add256(
+        n,
+        d,
+        add128(
+            n,
+            d,
+            add64(
+                n,
+                d,
+                add32(n, d, add16(n, d, add8(n, d, add4(n, d, add2(n, d, add1(n, d, t)))))),
+            ),
+        ),
+    );
+}
+
+fn extra(c: Int) -> Int {
+    return if c < 265 { 0 } else { if c == 285 { 0 } else { 1 + ((c - 265) >> 2) } };
+}
+fn lengthBase(c: Int) -> Int {
+    return if c < 265 { c - 254 }
+    else { if c < 269 { 11 + (c - 265) * 2 }
+        else { if c < 273 { 19 + (c - 269) * 4 }
+            else { if c < 277 { 35 + (c - 273) * 8 }
+                else { if c < 281 { 67 + (c - 277) * 16 }
+                    else { if c < 285 { 131 + (c - 281) * 32 }
+                        else { 258 } } } } } };
+}
+fn distanceExtra(c: Int) -> Int {
+    return if c < 4 { 0 } else { (c >> 1) - 1 };
+}
+fn power(e: Int) -> Int {
+    return (if (e & 1) == 0 { 1 } else { 2 })
+        * (if (e & 2) == 0 { 1 } else { 4 })
+        * (if (e & 4) == 0 { 1 } else { 16 })
+        * (if (e & 8) == 0 { 1 } else { 256 });
+}
+fn distanceBase(c: Int) -> Int {
+    return if c < 4 { c + 1 } else { (2 + (c & 1)) * power(distanceExtra(c)) + 1 };
+}
+
+// A framed stream has at most seven bits between its last symbol
+// and the checksum. Unframed decoding reports only the first block.
+fn paddingEnd(xs: Tape, room: Int) -> Plan {
+    return match xs.node {
+        Bit::End -> Plan { node: Action::End },
+        Bit::Next(x, t) -> if room == 0 { Plan { node: Action::Trailing } }
+        else { paddingEnd(t, room - 1) },
+    };
+}
+
+fn at(h: Octets, d: Int) -> Int {
+    return match h.node {
+        Item::End -> 256,
+        Item::More(b, t) -> if d == 1 { b & 255 } else { at(t, d - 1) },
+    };
+}
+fn load(h: Octets, d: Int) -> Int {
+    return if ((d - 1) & 32767) == d - 1 { at(h, d) } else { 256 };
+}
+fn expand(s: Plan, h: Octets) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> Output { node: ResultCode::End },
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> Output { node: ResultCode::Byte(x, expand(t, put(x, h))) },
+        Action::Copy(d, t) -> if load(h, d) == 256 {
+            Output { node: ResultCode::Distance }
+        } else {
+            Output { node: ResultCode::Byte(load(h, d), expand(t, put(load(h, d), h))) }
+        },
+    };
+}
+fn limit(xs: Output, room: Int) -> Output {
+    return match xs.node {
+        ResultCode::End -> Output { node: ResultCode::End },
+        ResultCode::Length -> Output { node: ResultCode::Length },
+        ResultCode::Short -> Output { node: ResultCode::Short },
+        ResultCode::Header -> Output { node: ResultCode::Header },
+        ResultCode::Reserved -> Output { node: ResultCode::Reserved },
+        ResultCode::Distance -> Output { node: ResultCode::Distance },
+        ResultCode::Full -> Output { node: ResultCode::Full },
+        ResultCode::Trailing -> Output { node: ResultCode::Trailing },
+        ResultCode::Checksum -> Output { node: ResultCode::Checksum },
+        ResultCode::Dictionary -> Output { node: ResultCode::Dictionary },
+        ResultCode::Byte(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(x, limit(t, room - 1)) } },
+    };
+}
+
+// Fuse the output check into expansion, updating the history on
+// success only. A bad distance must be reported before a full buffer.
+fn stream(s: Plan, room: Int, h: Octets) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> Output { node: ResultCode::End },
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> if room == 0 { Output { node: ResultCode::Full } }
+        else { Output { node: ResultCode::Byte(x, stream(t, room - 1, put(x, h))) } },
+        Action::Copy(d, t) -> if load(h, d) == 256 {
+            Output { node: ResultCode::Distance }
+        } else { if room == 0 { Output { node: ResultCode::Full } }
+            else { Output { node: ResultCode::Byte(load(h, d),
+                stream(t, room - 1, put(load(h, d), h))) } } },
+    };
+}
+fn expected(s: Plan, n: Int) -> Output { return limit(expand(s, Octets { node: Item::End }), n); }
+fn fused(s: Plan, n: Int) -> Output { return stream(s, n, Octets { node: Item::End }); }
+fn status(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::End -> 0,
+        ResultCode::Length -> 9,
+        ResultCode::Short -> 1,
+        ResultCode::Header -> 2,
+        ResultCode::Reserved -> 3,
+        ResultCode::Distance -> 4,
+        ResultCode::Full -> 5,
+        ResultCode::Checksum -> 6,
+        ResultCode::Dictionary -> 7,
+        ResultCode::Trailing -> 8,
+        ResultCode::Byte(x, t) -> status(t),
+    };
+}
+fn totalBytes(xs: Output) -> Int {
+    return match xs.node {
+        ResultCode::Byte(x, t) -> x + totalBytes(t),
+        _ -> 0,
+    };
+}

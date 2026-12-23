@@ -323,10 +323,33 @@ fn grouped_induction_covers_all_early_endings_and_the_remaining_input() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Mutation tests must alter the actual imported definition. Assemble
+// the five library files and the chosen entry's declarations in a
+// single seed so each change is local to that test's scratch directory.
+fn deflate_library() -> String {
+    let dir = repo().join("tests/lean/verification/deflate");
+    ["shared", "fixed", "envelope", "dynamic", "streams"]
+        .map(|part| fs::read_to_string(dir.join(format!("{part}.hl"))).unwrap())
+        .join("\n")
+}
+
+fn deflate_entry(name: &str) -> String {
+    let raw =
+        fs::read_to_string(repo().join(format!("tests/lean/verification/{name}.hl"))).unwrap();
+    let (import, tail) = raw.split_once("};").unwrap();
+    assert!(import.starts_with("import \"./deflate\""));
+    tail.to_owned()
+}
+
 #[test]
 fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     let dir = scratch("fixed-block");
-    let source = fs::read_to_string(repo().join("tests/lean/verification/fixed_block.hl")).unwrap();
+    // Keep a single set of common claims and the original 13 ordinals.
+    let fixed = deflate_entry("fixed_block");
+    let framed = deflate_entry("zlib");
+    let raw = fixed.split_once("fn main()").unwrap().0;
+    let wrapper = framed.split_once("group frameReaders").unwrap().1;
+    let source = format!("{}\n{raw}\ngroup frameReaders{wrapper}", deflate_library());
     let proof = check(&dir, &source);
     assert!(proof.contains("theorem induction_input_"));
     assert!(proof.contains("theorem c_0_projection"));
@@ -350,6 +373,21 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         .unwrap();
     for name in ["parse", "bits", "copies", "load", "expand", "stream"] {
         assert!(functions.iter().any(|f| f["name"] == name), "{name}");
+    }
+    let framed = rows["structural_projections"][11]["functions"]
+        .as_array()
+        .unwrap();
+    for name in [
+        "framedBlock",
+        "blocks",
+        "joinBlocks",
+        "storedBlock",
+        "parse",
+        "header",
+        "body",
+        "lengths",
+    ] {
+        assert!(framed.iter().any(|f| f["name"] == name), "{name}");
     }
     // Record the affected ordinals. Preserve every other result,
     // including independent capacity and malformed-input guarantees.
@@ -494,6 +532,28 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
             "uncertified",
             &[11, 12],
         ),
+        // Incorrectly turn a stored length error or a successful block
+        // boundary into truncation. The plan-level law has a counterexample.
+        (
+            "Action::Length -> Output { node: ResultCode::Length }",
+            "Action::Length -> Output { node: ResultCode::Short }",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        (
+            "Action::Boundary(t) -> Output { node: ResultCode::End }",
+            "Action::Boundary(t) -> Output { node: ResultCode::Short }",
+            "uncertified",
+            &[0, 5, 10, 11, 12],
+        ),
+        // A fixed-only reader can round trip the writer and still fail
+        // to refine the general decoder on a mixed stream.
+        (
+            "fused(framedBlock(compressed(p)), n)",
+            "fused(block(compressed(p)), n)",
+            "uncertified",
+            &[11],
+        ),
         (
             "Item::More(x, t) -> pushBack(split(t), x)",
             "Item::More(x, t) -> pushBack(split(t), 0)",
@@ -508,6 +568,16 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
         refuse(&dir, &bad, verdict, &kept);
         let expected: Vec<_> = bounded.into_iter().filter(|n| kept.contains(n)).collect();
         let rows = inventory();
+        if from.starts_with("Action::Length") || from.starts_with("Action::Boundary") {
+            assert!(
+                rows["not_emitted"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["ordinal"] == 10 && r["verdict"] == "violated"),
+                "{from}"
+            );
+        }
         let actual: Vec<_> = rows["sequence_bounds"]
             .as_array()
             .into_iter()

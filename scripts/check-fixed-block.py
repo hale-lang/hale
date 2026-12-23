@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Compare both packed fixed-block readers with host zlib on two targets."""
+"""Compare both DEFLATE readers with host zlib on two targets."""
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "tests/lean/verification/fixed_block.hl"
+LIBRARY = ROOT / "tests/lean/verification/deflate"
 
 # Words 0..255 are octets. A larger word terminates one observation.
 DRIVER = """
+import "./deflate" as wire {
+    Octets, Item, put, Output, ResultCode, status, scalar, decode, baseline, inflate, encode, compress
+};
 fn show(xs: Output) {
     match xs.node {
         ResultCode::Byte(x, t) -> { println(x); show(t); },
@@ -108,6 +112,96 @@ def frames():
     yield bytes([120, 32]), 0, b"", 7
 
 
+def mixed():
+    # A fixed block can end in the middle of an octet. Z_BLOCK
+    # preserves that position, Z_SYNC_FLUSH inserts a stored block,
+    # and level zero forces stored payloads with LEN and NLEN.
+    skewed = bytes.fromhex("010101010101020000000001010000020002010002010001000200010102"
+                           "000001010100000201020001010100010000010200010101000100000102"
+                           "0001010100010000")
+    for level, flush, pieces, first in [
+        (0, zlib.Z_BLOCK, [b"stored", b"", b"raw"], 0),
+        (0, zlib.Z_SYNC_FLUSH, [b"z", b"y", b"x"], 0),
+        (9, zlib.Z_BLOCK, [b"first", b"firstfirst", b"first"], 1),
+        (9, zlib.Z_SYNC_FLUSH, [b"xyzxyz", b"xyz" * 5], 1),
+        (6, zlib.Z_BLOCK, [skewed, skewed[:23]], 2),
+        (6, zlib.Z_SYNC_FLUSH, [skewed, b"tail"], 2),
+        (6, zlib.Z_BLOCK, [skewed], 2),
+        (0, zlib.Z_BLOCK, [b""], 0),
+    ]:
+        encoder = zlib.compressobj(level)
+        stream = b"".join(encoder.compress(x) + encoder.flush(flush) for x in pieces[:-1])
+        stream += encoder.compress(pieces[-1]) + encoder.flush()
+        payload = b"".join(pieces)
+        if ((stream[2] >> 1) & 3 != first or (stream[2] & 1) != (len(pieces) == 1)
+                or zlib.decompress(stream) != payload):
+            raise ValueError(f"unexpected block selection {stream!r}")
+        end = len(payload)
+        for room in sorted({0, end // 2, end, end + 1}):
+            yield stream, room, payload[:room], 5 if room < end else 0
+        # Walk truncated block transitions independently of the wrapper.
+        for n in sorted({3, len(stream) // 2, len(stream) - 5}):
+            prefix = zlib.decompressobj(-15).decompress(stream[2:n])
+            yield stream[:n] + stream[-4:], end, prefix, 1
+    # A failing block must preserve bytes from earlier blocks. A bad
+    # length pair is rejected before accepting any stored payload.
+    stored = b"\x00\x01\x00\xfe\xffQ"
+    for raw, status in [(b"\x07", 2), (b"\x01\x01\x00\xff\xffx", 9),
+                        (b"\x01\x00\x00\xff\xfe", 9), (b"\x1b\x03", 3)]:
+        stream = b"\x78\x01" + stored + raw + zlib.adler32(b"Q").to_bytes(4, "big")
+        try:
+            zlib.decompress(stream)
+        except zlib.error:
+            yield stream, 4, b"Q", status
+        else:
+            raise ValueError("host accepted a damaged second block")
+
+    # This final dynamic block starts with a match of length three at
+    # distance one. Its only available history was the preceding stored
+    # block. A per-block reset would incorrectly reject it.
+    first = b"\x78\x01" + stored
+    copy = bytes.fromhex("0dc0b70d00000cc3b0ffbf2619")
+    stream = first + copy + zlib.adler32(b"QQQQ").to_bytes(4, "big")
+    if zlib.decompress(stream) != b"QQQQ":
+        raise ValueError("host did not carry history across the stored/dynamic boundary")
+    for room in range(6):
+        yield stream, room, b"QQQQ"[:room], 5 if room < 4 else 0
+    for damaged, code in [
+        (stream[:-1] + bytes([stream[-1] ^ 1]), 6),
+        (stream[:-4] + b"\x00" + stream[-4:], 8),
+    ]:
+        try:
+            zlib.decompress(damaged)
+        except zlib.error:
+            yield damaged, 4, b"QQQQ", code
+            yield damaged, 2, b"QQ", 5
+        else:
+            raise ValueError("host accepted a damaged mixed frame")
+
+    # The same first byte survives malformed trees, a repeat without
+    # a previous width, an empty distance alphabet used for a match
+    # and a distance beyond all prior blocks. No bytes are available
+    # when capacity ran out before that first byte.
+    for raw, code in [
+        ("05009200", 2),                     # oversubscribed code-length tree
+        ("05000004", 2),                     # incomplete code-length tree
+        ("05c0b70d00000cc3b002", 2),         # repeat 16 at position zero
+        ("05c0b70d00000cc3b0ffff07", 2),     # repeat exceeds both alphabets
+        ("05c0b70d00000cc330f2ffab01", 2),   # absent end symbol
+        ("0dc0b70d00000cc3b0ffbf2611", 3),   # empty distance alphabet
+        ("0dc1b70d00000cc3b0ffbf26c100", 4), # only one prior byte, distance two
+    ]:
+        stream = first + bytes.fromhex(raw) + zlib.adler32(b"Q").to_bytes(4, "big")
+        try:
+            zlib.decompress(stream)
+        except zlib.error:
+            yield stream, 0, b"", 5
+            yield stream, 1, b"Q", code
+            yield stream, 4, b"Q", code
+        else:
+            raise ValueError("host accepted a damaged dynamic continuation")
+
+
 def octets(data):
     xs = "Octets { }"
     for b in reversed(data):
@@ -125,7 +219,7 @@ def main():
         calls.append(f"    checkBlock({octets(block)}, {room});")
         expected.extend([*prefix, 256 + status] * 2)
     num_reads = len(calls)
-    for frame, room, prefix, status in frames():
+    for frame, room, prefix, status in [*frames(), *mixed()]:
         calls.append(f"    checkFrame({octets(frame)}, {room});")
         expected.extend([*prefix, 256 + status] * 2)
     num_frames = len(calls) - num_reads
@@ -136,10 +230,10 @@ def main():
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
     calls.extend(f"    outputBytes(encode({octets(m)}));" for m in messages)
     calls.extend(f"    outputBytes(compress({octets(m)}));" for m in messages)
-    source, _ = SOURCE.read_text().rsplit("fn main()", 1)
     with tempfile.TemporaryDirectory() as path:
+        shutil.copytree(LIBRARY, Path(path) / "deflate")
         (Path(path) / "main.hl").write_text(
-            source + DRIVER + "\nfn main() {\n" + "\n".join(calls) + "\n}\n")
+            DRIVER + "\nfn main() {\n" + "\n".join(calls) + "\n}\n")
         subprocess.run([hale, "build", "main.hl", "--target", "wasm32", "-o", "main.wasm"],
                        cwd=path, check=True)
         for target, command in [("native", [hale, "run", "main.hl"]), ("wasm", ["node", "main.mjs"])]:

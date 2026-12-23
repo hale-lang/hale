@@ -2,16 +2,18 @@
 
 [`dynamic_block.hl`](../tests/lean/verification/dynamic_block.hl) reads one
 dynamic DEFLATE block. `dynamic` accepts a `Tape` beginning at BFINAL.
-`block` starts at bit zero of the packed `Octets` and uses the low
+`dynBlock` starts at bit zero of the packed `Octets` and uses the low
 eight bits of each cell. Both produce a `Plan`. A literal emits a byte.
 Each copy reads one byte from the current history at the specified
-distance, including any bytes just copied. `decode` returns the bounded
+distance, including any bytes just copied. `dynDecode` returns the bounded
 prefix followed by its status.
 
-The parser accepts either final flag and stops at the end marker. It
-does not return the remaining input. History starts empty. Previous
-blocks, preset dictionaries, wrapper bytes and the checksum are outside
-this interface.
+The parser accepts either final flag and stores the unread suffix at a
+successful `Action::Boundary`. The standalone observation stops at that
+marker and starts with an empty history. The [framed reader](../tests/lean/verification/zlib.hl)
+uses the same [library](../tests/lean/verification/deflate) with the
+stricter count check. It resumes from the suffix of a nonfinal block
+and shares history across blocks.
 
 ## Format and errors
 
@@ -63,6 +65,7 @@ The law names identify observations rather than proof strategies.
 | `contribution`, `kraft` | Each four-bit width's weight agrees with the reference table. Accumulator traversal agrees with recursive summation over arbitrary lists. |
 | `malformed` | The area, singleton count and alphabet kind determine the same complete, oversubscribed or incomplete status. |
 | `checked_runs` | Repeat tags, extra bits, previous width and remaining room determine the same failure or packed count and width for every signed input. |
+| `shorter_area`, `earlier_symbols` | For every list and queried width, the running area and rank agree with recursive summation over all shorter entries and preceding equal-width symbols respectively. |
 | `canonical_entries`, `matched` | Sparse construction agrees with the canonical entry traversal. Lookup preserves the selected symbol, pending prefix or invalid code. |
 | `width_limit` | Literal prefix extraction preserves every returned width and is bounded by the requested count. |
 | `bounded` | For every packed input, including malformed input, and every room word, streaming agrees with scalar expansion followed by truncation. The output length is bounded by the unsigned room. |
@@ -98,3 +101,6 @@ cargo test --release -p hale-cli --test lean_verify -- structural::dynamic
 The regression changes eight independent aspects of the reader and
 checks the surviving certificates. A separate zlib-produced stream
 checks each prefix sum and status against the uncompressed bytes.
+`python3 scripts/check-fixed-block.py` also checks mixed frames on native
+and Wasm, including distance-one copies from a preceding stored block,
+malformed later trees and truncation.

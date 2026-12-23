@@ -1,12 +1,11 @@
-use super::{check, fs, repo, run, scratch};
+use super::{check, deflate_entry, deflate_library, fs, run, scratch};
 use serde_json::Value;
 use std::fmt::Write;
 
 #[test]
 fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let dir = scratch("dynamic-proof");
-    let source =
-        fs::read_to_string(repo().join("tests/lean/verification/dynamic_block.hl")).unwrap();
+    let source = format!("{}\n{}", deflate_library(), deflate_entry("dynamic_block"));
     let proof = check(&dir, &source);
     for root in ["c_1_capacity", "c_9_capacity", "c_1_projection"] {
         assert!(proof.contains(&format!("theorem {root} ")), "{root}");
@@ -17,7 +16,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let m = manifest();
     assert_eq!(
         m["term_proofs"],
-        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
     );
     let decoder = &m["structural_projections"][0];
     assert_eq!(decoder["ordinal"], 1);
@@ -60,7 +59,7 @@ fn dynamic_codes_bind_the_reader_and_reject_changed_policies() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_ne!(code, 0, "{out} {err}");
     let m = manifest();
-    assert_eq!(m["term_proofs"], serde_json::json!([1, 2]));
+    assert_eq!(m["term_proofs"], serde_json::json!([1, 2, 10, 11]));
     assert_eq!(m["sequence_bounds"].as_array().unwrap().len(), 1);
     assert_eq!(m["sequence_bounds"][0]["ordinal"], 1);
     let rejected = m["not_emitted"].as_array().unwrap();
@@ -90,8 +89,7 @@ fn zlib_dynamic_stream_has_every_expected_prefix() {
         0, 1, 1, 1, 0, 1, 0, 0,
     ];
     let dir = scratch("dynamic-zlib");
-    let source =
-        fs::read_to_string(repo().join("tests/lean/verification/dynamic_block.hl")).unwrap();
+    let source = format!("{}\n{}", deflate_library(), deflate_entry("dynamic_block"));
     let mut test = String::from("let end = Octets { };\n");
     let packed = input
         .iter()
@@ -101,12 +99,12 @@ fn zlib_dynamic_stream_has_every_expected_prefix() {
     for n in 0..=payload.len() {
         let total: i32 = payload[..n].iter().sum();
         let expected = if n == payload.len() { 0 } else { 5 };
-        writeln!(test, "    let row{n} = decode(sample, {n});").unwrap();
+        writeln!(test, "    let row{n} = dynDecode(sample, {n});").unwrap();
         writeln!(test, "    std::test::assert(status(row{n}) == {expected} && totalBytes(row{n}) == {total}, \"prefix {n}\");").unwrap();
     }
     writeln!(
         test,
-        "    std::test::assert(status(decode(take(sample, 30), 68)) == 1, \"short body\");"
+        "    std::test::assert(status(dynDecode(take(sample, 30), 68)) == 1, \"short body\");"
     )
     .unwrap();
     fs::write(

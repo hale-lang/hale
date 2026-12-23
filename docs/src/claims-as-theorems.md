@@ -410,12 +410,27 @@ standard.
 
 ### A buffered zlib frame
 
-The same program accepts a two-byte header, one final fixed block and
-a four-byte checksum. `baseline` checks the full output before limiting
-it. `inflate` checks the bounded expansion. Both retain the same prefix
-and status for all inputs. An end marker with at least eight bits left
-before the checksum is a trailing-data error. The raw reader still stops
-at the first end marker. A preset dictionary is reported separately.
+```sh
+hale verify tests/lean/verification/dynamic_block.hl --lean dynamic --lean-derive --check-lean dynamic
+hale verify tests/lean/verification/zlib.hl --lean framed --lean-derive --check-lean framed
+hale ingest-lean --fold-imports --package framed -o framed-audit
+```
+
+The three programs import the same ordinary Hale library in
+`tests/lean/verification/deflate`. The dynamic reader has separate
+claims for code lengths, tree validation, canonical codes, lookup and
+bounded expansion. The framed reader can switch between stored, fixed
+and dynamic blocks within one frame. A successful nonfinal block passes
+its unread bits to the next reader. Only stored blocks skip to the next
+byte boundary. Joining the plans before expansion lets a copy read bytes
+produced in an earlier block.
+
+In `zlib.hl`, `baseline` checks the full output before limiting it.
+`inflate` checks the bounded expansion. The `boundedFrame` claim compares
+the entire prefix and status and checks the output count against the
+unsigned room for every packed input. Both use the same block parser.
+An end marker with at least eight bits left before the checksum is a
+trailing-data error. A preset dictionary is reported separately.
 The buffered interface reserves the last four bytes before parsing the
 body, even for cuts inside the trailer. A streaming host that starts
 producing data before obtaining those bytes may report a different
@@ -426,15 +441,16 @@ sequence and the low 32 bits of the supplied checksum. The checksum
 induction covers arbitrary initial accumulator words. The final
 `transferred` equation composes the physical write, split, payload
 decoding, expansion, output check and checksum. It checks every byte
-and whether the capacity suffices. This comparison needs no axiom
-about another claim. The compiler proves all seven substitutions
-again within the package. A context may use the same intermediate in
-multiple fields only at identical arguments.
+and whether the capacity suffices. The compiler proves all seven
+substitutions again within the package. A context may use the same
+intermediate in multiple fields only at identical arguments.
 
-The fixed writer emits literal codes. Multiple blocks, dynamic trees,
-preset dictionary contents and policing distances against a smaller
-window advertised by a peer are outside this profile. Input extraction,
-target layout, resource limits and host integration remain separate.
+The writer produces one final fixed block of literal codes. The round
+trip covers that writer's image. The host checks also exercise mixed
+blocks, malformed continuations and overlapping copies across blocks.
+Preset dictionary contents and enforcing smaller advertised windows
+remain outside this profile. Input extraction, target layout, resource
+limits and host integration remain separate.
 
 A constructor can now hold other supported inductive values. The
 projection resolves up to 32 layers in dependency order. Self-recursion
