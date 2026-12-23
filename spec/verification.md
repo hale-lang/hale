@@ -3673,8 +3673,8 @@ fixture across a list of target CPUs.
   An `i64.shr_u` with a constant count uses the low six bits of
   that word and shifts in zeros. It consumes two words and leaves
   one. Signed right shifts and variable counts remain outside the
-  fragment. Each
-  frame admits up to 64 extra locals in at most 64 groups. The whole
+  fragment. Each frame admits up to 64 extra locals in at most 64
+  groups. The whole
   straight-line path has a 4096-instruction decoding limit including
   nested calls and returns. Progress assumes sufficient engine call
   stack for those activations. The public wrapper's optional leading void
