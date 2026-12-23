@@ -41,6 +41,8 @@ const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -681,7 +683,13 @@ pub(super) fn emit(
                 let decoder = if b.export { "exported" } else { "internal" };
                 format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
             };
-            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value")
+            // The fallback proves a word. Only the fixed path can also
+            // establish a trace, and neither path replaces a region proof.
+            let mut value = format!("entry_{f}.map HaleWord.Entry.value");
+            if !b.export && !b.scratch {
+                value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
+            }
+            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
         } else if b.export {
             // select() leaves these unbound on native targets.
             return Err(format!(

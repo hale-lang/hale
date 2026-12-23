@@ -3874,6 +3874,14 @@ fixture across a list of target CPUs.
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
+* For the value of a private Wasm word function without a scratch
+  region, `WasmBranch.lean` also interprets empty blocks, `br` and
+  `br_if`. Branch depths count active blocks in the current function.
+  Each arm runs to completion with its own locals, operands and caller
+  frames. The shared word comparison selects the returned value.
+  Each path allows up to 512 instructions and six conditional branches.
+  Both arms must check. A value derived this way supplies no fixed
+  instruction trace for constant-time, step or deadline proofs.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -3881,8 +3889,9 @@ fixture across a list of target CPUs.
   `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
   effects(syscall))` binding checks host freedom directly. A function
   returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
+  `terminates` and `deadlock_free` use totality of the decoded word
+  expression. This includes private Wasm entries where both arms of a
+  structured branch have a checked result.
 * A linked `noninterference` law produces a theorem comparing the results
   of the linked function when only the named argument varies. An `equivalent`
   law requires two eligible functions in the same linked file. Both symbols

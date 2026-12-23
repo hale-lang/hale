@@ -505,7 +505,10 @@ the physical call under a live arena premise. An optimized helper can
 be inlined into the checked instructions. If a direct call remains on
 Wasm, Lean follows its arguments into a fresh set of locals and puts
 the returned word back on the caller's stack. The step count includes
-the callee. Both bodies have to decode in full. For scratch regions
+the callee. Both bodies have to decode in full. A private word
+calculation can also branch. Lean checks both paths, including any
+caller that resumes after a return. The resulting value proof supplies
+no fixed instruction count or constant-time guarantee. For scratch regions
 Lean also checks that the handle passed to the release routine is the
 one returned by the creation call, even when it travels through a local.
 
