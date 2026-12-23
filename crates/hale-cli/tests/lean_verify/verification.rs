@@ -2,6 +2,8 @@
 mod bounded;
 #[path = "verification/build_record.rs"]
 mod build_record;
+#[path = "verification/bits.rs"]
+mod bits;
 #[path = "verification/diagnostics.rs"]
 mod diagnostics;
 #[path = "verification/commands.rs"]
@@ -12,6 +14,8 @@ mod record;
 mod wasm_record;
 #[path = "verification/session.rs"]
 mod session;
+#[path = "verification/wasm_session.rs"]
+mod wasm_session;
 #[path = "verification/setter.rs"]
 mod setter;
 #[path = "verification/subjects.rs"]
