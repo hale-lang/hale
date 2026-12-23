@@ -40,6 +40,8 @@ const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmEntry.lean"),
+    "\n",
+    include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
@@ -683,7 +685,13 @@ pub(super) fn emit(
                 let decoder = if b.export { "exported" } else { "internal" };
                 format!("HaleWasm.{decoder} artifactBytes {name} {arity}")
             };
-            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value")
+            // Structured branches can prove a returned value, but the
+            // trace-based theorems below still require a fixed-path entry.
+            let mut value = format!("entry_{f}.map HaleWord.Entry.value");
+            if !b.export && !b.scratch {
+                value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
+            }
+            format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
         } else if b.export {
             // select() leaves these unbound on native targets.
             return Err(format!(
@@ -988,6 +996,16 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .unwrap();
         bindings.push(record);
     }
+    // The record reader also consumes the session reader's event
+    // semantics. Include that interpreter only once in a mixed package.
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
     heap::emit(
         &states,
         model,
@@ -998,14 +1016,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    session::emit(
-        &sessions,
-        target,
-        &bytes,
-        &mut text,
-        &mut entries,
-        &mut bindings,
-    )?;
     let only_text = bindings.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);

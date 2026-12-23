@@ -124,11 +124,17 @@ fn replay_rejects_constructor_writes_and_print_result_branches() {
             &dir,
         );
         assert_eq!(code == 0, should_pass, "{out} {err}");
-        if !should_pass {
+        if should_pass {
+            let m = manifest(&dir);
+            assert_eq!(m["artifact"]["command"]["prints"], "command_prints");
+            let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+            assert!(proof.contains("HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status"));
+        } else {
             assert!(err.contains("Artifact.lean"), "{out} {err}");
         }
     };
     check(&original, "-1", true);
+    check_examples(&dir, "wasm-print");
 
     // Spill argv to a local before running the constructors and the
     // result to a different local afterwards. Both are i32.
