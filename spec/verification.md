@@ -2574,6 +2574,39 @@ projection theorems do not prove that this table captures every possible
 source transition. The result assumes serialized calls and no outside
 mutation, and supplies no storage or runtime contract.
 
+For a direct owned-child call into a scalar method frame, the optional
+`induction.prefixes` entries give a stronger connection to execution.
+They identify the caller, callee and child slot offset, and list a
+zero-based transition index for each frame instruction. A private local
+has a null index and must leave the observed receiver unchanged. The
+compiler matches the resolved callee to candidate rows, supplies the
+original request and earlier field values as witnesses, and emits
+three separately auditable results for caller F.
+
+* `frame_checked_F` proves `HaleIR.Covers` for every initial receiver
+  and child request. Each observed store must equal the nominated
+  update on the previous observation. Closure of that update uses its
+  conjunct in the same constructor and transition table. The observation
+  keeps all outer fields and checks admission on the entry state.
+  Rejection observes the unchanged parent at every prefix.
+* `frame_prefix_F` applies `Covers.prefix` to an arbitrary instruction
+  count. Every prefix reached from a reachable state is reachable.
+* `frame_result_F` instantiates the actual request adapter, checks the
+  full child frame against the direct invocation's final receiver, and
+  applies the inferred bounds to that receiver. The caller's existing
+  method proof still checks the full result and call edge separately.
+
+For example, `lease.hl` matches a saved local and three stores in
+`Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
+the eight-write receiver table. This transfer covers only that call.
+Other table entries, extraction of the typed frame and constructor
+vectors, and the source ownership model remain trusted. A bounded list
+may take several private puts per logical write. Such frames, or a
+mismatch in the number of entry witnesses, omit the prefix transfer.
+The induction over the extracted table and method proofs remain
+separately available. No result here identifies native storage offsets
+or establishes persistence.
+
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
 facts are needed, the compiler emits a joint invariant consisting of P
