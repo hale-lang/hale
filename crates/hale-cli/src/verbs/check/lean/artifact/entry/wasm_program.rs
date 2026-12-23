@@ -141,6 +141,51 @@ def decode : Nat → HaleWasm.Trace.Storage → Nat → Option D{family}
     writeln!(text, "    | _ => none").unwrap();
 }
 
+/// Invert each successful monadic read in order. The field index in a
+/// node is independent of both the payload tag and the byte address.
+fn represent_case(text: &mut String, fields: &[Sort]) {
+    if fields.is_empty() {
+        writeln!(text, "        · subst x").unwrap();
+    } else {
+        write!(text, "        · obtain ⟨").unwrap();
+        for (i, f) in fields.iter().enumerate() {
+            write!(text, "v{i},h{i},").unwrap();
+            if matches!(f, Sort::Data(_)) {
+                write!(text, "z{i},sub{i},").unwrap();
+            }
+        }
+        writeln!(text, "rfl⟩ := ok").unwrap();
+    }
+    text.push_str(
+        "          simp only [image]
+          refine .node (field_of_read bound wr) (field_of_read bound tag) ?_
+          intro j y hy
+",
+    );
+    for (i, f) in fields.iter().enumerate() {
+        text.push_str(
+            "          rcases j with _|j
+          · simp at hy
+            subst y
+",
+        );
+        match f {
+            Sort::Data(_) => writeln!(
+                text,
+                "            exact .ref (field_of_read bound h{i}) (ih sub{i})"
+            ),
+            Sort::Word => writeln!(
+                text,
+                "            apply Stored.word
+            rw [value_of_read h{i}]
+            exact field_of_read bound h{i}"
+            ),
+        }
+        .unwrap();
+    }
+    writeln!(text, "          simp at hy").unwrap();
+}
+
 /// Prove a decoder lemma by induction on the source family. The same
 /// index and field order used by the source equations determine both
 /// the memory relation and the induction hypotheses for pointer slots.
@@ -152,7 +197,9 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
     )
     .unwrap();
     let mut cases = String::new();
+    let mut invert = String::new();
     for (tag, (_, fields)) in variants.iter().enumerate() {
+        represent_case(&mut invert, fields);
         let mut args = String::new();
         let mut hypotheses = String::new();
         let mut slots = String::new();
@@ -202,15 +249,31 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
 theorem readback {{lo hi fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
     (h : Stored heap lo hi fuel (image x) p) : decode fuel heap p = some x := by
   induction x generalizing p fuel with
-{cases}end WasmCommand
+{cases}
+theorem represent {{heap : Trace.Storage}} (bound : Bounded heap) {{n p : Nat}} {{x : D{family}}}
+    (ok : decode n heap p = some x) : Stored heap 0 heap.next n (image x) p := by
+  induction n generalizing p x with
+  | zero => contradiction
+  | succ n ih =>
+    cases wr : getField heap p 4 with
+    | none => simp [decode,wr] at ok
+    | some q =>
+      cases tag : getField heap q 4 with
+      | none => simp [decode,wr,tag] at ok
+      | some t =>
+        simp [decode,wr,tag] at ok
+        split at ok <;> simp [Option.bind_eq_some_iff] at ok
+{invert}end WasmCommand
 
 open WasmCommand HaleWasm HaleWasm.Heap HaleIR.Equations{ordinal} in
-theorem command_input {{lo hi fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
-    (h : Stored heap lo hi fuel (image x) p)
-    (c : WordCall) (args : c.args = [p]) (frame : Outside lo hi heap c.before) :
-    decode fuel heap p = some x ∧
-    actual (decode fuel) (.call c) = some (.call c.target x c.result) := by
-  refine ⟨readback h,?_⟩
+theorem command_input {{fuel p : Nat}} {{heap : Trace.Storage}} {{x : D{family}}}
+    (bound : Bounded heap) :
+    (decode fuel heap p = some x ↔ Stored heap 0 heap.next fuel (image x) p) ∧
+    (∀ lo hi, Stored heap lo hi fuel (image x) p →
+      ∀ c : WordCall, c.args = [p] → Outside lo hi heap c.before →
+        actual (decode fuel) (.call c) = some (.call c.target x c.result)) := by
+  refine ⟨⟨represent bound,readback⟩,?_⟩
+  intro lo hi h c args frame
   simp [actual, args, readback (h.keep frame.keeps)]
 
 namespace WasmCommand

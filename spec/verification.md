@@ -2411,11 +2411,14 @@ the final printed word must be read from the active stack frame.
 The separate Wasm `command_input` theorem quantifies over represented
 trees of the projected family and a bounded interval of live storage.
 It follows the four-byte wrapper and tag, the active word fields and
-the pointers to child wrappers. Given enough decoder depth, the call
-ledger recovers the same input after successful reservations and writes
-wholly outside that interval. This includes a wrapper initialized below
-a child after constructing it. A partial overlapping store or a released
-arena falls outside this guarantee. This is an input representation
+the pointers to child wrappers. If each block ends by the allocation
+cursor, a successful decode is equivalent to this representation below
+that cursor at the same depth. Given a representation over an interval,
+the ledger recovers the same input across reservations, disjoint writes
+and the release of a scratch arena whose blocks miss that interval.
+This includes a wrapper initialized below a child after constructing it.
+A partial overlapping store or release of a containing block falls
+outside this guarantee. This is an input representation
 theorem. It does not prove a recursive compiler correct on every input.
 
 A successful check sequence must reach a signed print of the projected
