@@ -428,6 +428,32 @@ fn signed_observations_follow_each_coordinate_of_the_actual_loop() {
         "c_1_sampling_1_output"
     );
     replay(&dir);
+    // Preserve lexical order across the draw even when it is preceded
+    // by a local that the remaining assignment uses.
+    let early = src
+        .replace("let demand =", "let origin = threshold + 1; let demand =")
+        .replace("demand - 1", "demand - origin");
+    let m = emit(&dir, &early, true, true);
+    let command = &m["sampling"][0]["output"]["source"];
+    assert_eq!(command["status"], "checked");
+    assert_eq!(command["bindings"], 3);
+    replay(&dir);
+
+    // An oversized lexical block still has a small closed reduction.
+    let locals: String = (0..129).map(|i| format!("let v{i} = {i}; ")).collect();
+    let many = src.replace("let demand =", &format!("{locals}let demand ="));
+    let m = emit(&dir, &many, true, true);
+    let image = &m["sampling"][0]["output"];
+    assert_eq!(
+        image["source"],
+        serde_json::json!({
+            "status":"open","reason":"sampled_command_depth"
+        })
+    );
+    assert_eq!(image["frames"]["status"], "conditional");
+    assert_eq!(image["variance"]["status"], "checked");
+    assert_eq!(image["theorem"], "c_1_sampling_1_output");
+
     // The same pointwise proofs still hold if the command duplicates
     // a draw, prints a different value, or exceeds its signed capacity.
     let hoist = src
