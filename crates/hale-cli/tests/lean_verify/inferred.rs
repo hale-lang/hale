@@ -389,6 +389,52 @@ fn a_premature_commit_or_wrong_list_slot_fails_the_frame_proof() {
         );
         assert_eq!(code, 0, "{out} {err}");
         let pkg = dir.join("pkg");
+        let audit = |output| {
+            run(
+                &[
+                    "ingest-lean",
+                    "--fold-imports",
+                    "--package",
+                    "pkg",
+                    "-o",
+                    output,
+                ],
+                &dir,
+            )
+        };
+        let (code, out, err) = audit("real");
+        assert_eq!(code, 0, "{out} {err}");
+        // Both lengths are legal at capacity one. Preserve all source
+        // digests, the total instruction count and the transition order.
+        let file = pkg.join("MANIFEST.json");
+        let original = fs::read(&file).unwrap();
+        let mut edited = m.clone();
+        let target = edited["method_projections"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["function"] == link["callee"])
+            .unwrap();
+        target["list_writes"] = json!([[1, 3], [3, 7], [7, 11]]);
+        let state = edited["saturation"]["states"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["locus"] == "Monitor")
+            .unwrap();
+        let prefix = &mut state["induction"]["prefixes"][0];
+        prefix["list_writes"] = json!([[1, 3], [3, 7], [7, 11]]);
+        prefix["write_rows"][2] = json!(0);
+        prefix["write_rows"][4] = Value::Null;
+        fs::write(&file, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let (code, out, err) = audit("premature");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            err.contains("list commit boundaries do not match the imported frame"),
+            "{err}"
+        );
+        assert!(!dir.join("premature/coverage.json").exists());
+        fs::write(file, original).unwrap();
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
         let start = proof
             .find(&format!("def frame_steps_{} ", link["function"]))
@@ -546,7 +592,8 @@ fn a_method_only_service_keeps_inference_when_a_different_receiver_is_unsupporte
     assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
         .unwrap()
         .contains("theorem inferred_state_"));
-    let other = fs::read_to_string(repo().join("tests/lean/regressions/partial_receiver.hl")).unwrap();
+    let other =
+        fs::read_to_string(repo().join("tests/lean/regressions/partial_receiver.hl")).unwrap();
     let partial = source
         .replace("group changes", &format!("{other}\ngroup changes"))
         .replace(

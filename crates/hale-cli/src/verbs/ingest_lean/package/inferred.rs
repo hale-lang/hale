@@ -2,6 +2,7 @@
 //! proof root only for an emitted induction over the extracted table.
 use super::{rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
+pub(super) mod batches;
 mod partition;
 mod transfers;
 

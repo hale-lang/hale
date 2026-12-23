@@ -2627,6 +2627,16 @@ prefix on every scalar, request word and element of every other list.
 `Batches.complete` checks that the full frame ends on such a boundary,
 so `frame_result_F` observes the actual final state.
 
+During package ingestion the compiler reconstructs the entire sequence
+of batch lengths from those half-open ranges, including single steps
+between the list operations. Lean compares that sequence for every
+receiver and input with `frame_steps_F` in the imported proof. It checks
+the instruction count, layout and selected callee against the
+`frame_checked_F` witness. Changing two ranges to different legal
+lengths can preserve the total count and transition order while
+falsely moving a commit into the saves. This fails the comparison
+before coverage is reported.
+
 For example, `catalog.hl` projects `Sensor::replace` through
 `Gauge::apply` and checks each clear and push. In `reservations.hl`
 a rejected fill leaves the entire parent state unchanged. This rule
