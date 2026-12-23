@@ -1,6 +1,8 @@
 //! Proof requirements share selection, provenance and admission with the
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
+pub mod closure;
+pub mod index;
 pub mod logic;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};

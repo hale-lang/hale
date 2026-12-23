@@ -2,11 +2,13 @@
 //! projects bodies once. Selection and proof consumers use model rows only.
 mod algebra;
 pub mod bits;
+pub mod closure;
 mod command;
 mod decide;
 pub mod diagnostic;
 mod execute;
 pub mod formula;
+pub mod index;
 mod history;
 pub mod method;
 mod progress;
@@ -541,6 +543,7 @@ fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
 #[derive(Debug)]
 pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
+    Position(Box<index::word::Proof>),
     Refinement {
         group: GroupId,
         inputs: usize,

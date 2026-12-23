@@ -3228,6 +3228,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut structural_definitions = String::new();
     let mut sequence_bounds = Vec::new();
     let mut projections = Vec::new();
+    let mut positions = false;
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
@@ -3259,6 +3260,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             let reason = match hale_types::proof::evaluate(&table, model, q) {
                 Ok(evidence) if verdict == "holds" => {
                     for (member, ev) in evidence.iter().enumerate() {
+                        positions |= matches!(ev, hale_types::proof::Evidence::Position(_));
                         if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }
@@ -3836,6 +3838,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if !structural_definitions.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Structural.lean"));
+    }
+    if positions {
+        pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
