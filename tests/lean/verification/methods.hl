@@ -1,0 +1,22 @@
+locus Ledger {
+    params { balance: Int = 0; other: Int = 3; }
+    fn apply(n: Int) -> Int {
+        let prior = self.balance;
+        self.balance = self.balance + n;
+        return prior;
+    }
+    fn log(n: Int) { println(n); }
+}
+fn previous(total: Int, rest: Int, n: Int) -> Int { return total; }
+group handlers = { Ledger::apply };
+claims {
+    previous_value: require refines(all handlers, previous);
+    balance_updated: require ensures(all handlers, balance == old(balance) + n);
+    prior_reply: require ensures(all handlers, result == old(balance));
+    frame: require ensures(all handlers, other == old(other));
+    quiet: forbid reaches(handlers, effects(stdio));
+}
+fn main() {
+    let ledger = Ledger { balance: 4 };
+    std::test::assert(ledger.apply(9) == 4 && ledger.balance == 13, "stored");
+}

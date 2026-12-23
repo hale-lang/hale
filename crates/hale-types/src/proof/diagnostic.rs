@@ -34,7 +34,7 @@ impl Refusal {
                 return p;
             }
             Self::Missing(s) => ("unresolved", s),
-            Self::Violated(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
+            Self::Violated(s) | Self::KeyedRestart(s) | Self::Restart { reason: s, .. } => ("counterexample", s),
             Self::Invalid(s) => ("invalid", s),
         };
         let (law, arg, bound) = goal.predicate.parts();
@@ -165,6 +165,31 @@ mod tests {
     }
 
     #[test]
+    fn a_later_index_limit_preserves_the_first_unresolved_comparison() {
+        let lower = Condition::Compare(Compare::Le, Term::Lit(0), Term::Arg(0));
+        let mut guard = lower.clone();
+        for _ in 0..65 {
+            guard = Condition::And(guard.into(), lower.clone().into());
+        }
+        let post = Condition::Compare(
+            Compare::Le,
+            Term::Arg(0),
+            Term::Add(Term::Arg(0).into(), Term::Lit(0).into()),
+        );
+        let mut search = Search::new(true);
+        search.fail(&post, true, &[(lower, true)], vec![]);
+        let goal = Condition::Implies(guard.into(), post.into());
+        assert!(crate::proof::index::word::prove(1, &goal, &mut search).is_none());
+        let report = search.refusal("index", &[]).report(0, &row());
+        assert_eq!(report["kind"], "exhausted");
+        assert_eq!(report["assumptions"].as_array().unwrap().len(), 1);
+        assert_eq!(report["budgets"][1]["name"], "index_projection_nodes");
+        assert_eq!(report["budgets"][1]["configured"], 256);
+        assert_eq!(report["budgets"][1]["consumed"], 0);
+        assert_eq!(report["budgets"][1]["requested"], goal.nodes());
+    }
+
+    #[test]
     fn polynomial_limits_are_distinct_from_case_search() {
         let mut lhs = Term::Arg(0);
         for _ in 1..17 {
@@ -286,6 +311,11 @@ impl Search {
             });
         }
         false
+    }
+    pub fn record_limit(&mut self, budget: Budget) {
+        if let Some(leaf) = &mut self.first {
+            leaf.limits.push(budget);
+        }
     }
     pub fn refusal(self, name: &str, names: &[&str]) -> Refusal {
         let leaf = self.first.expect("an unresolved search has a failed leaf");

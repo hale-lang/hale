@@ -1,0 +1,29 @@
+// Reversing the order of a finite sequence has at most one fixed
+// position. When such a position exists the size must be odd.
+claims {
+    mirror: require theorem(
+        forall(s: Nat, b: Fin<s>, implies(b == b.rev(), exists(k: Nat, s == 2 * k + 1)))
+    );
+    unique_middle: require theorem(forall(n: Nat, x: Fin<n>, y: Fin<n>,
+        implies(x == x.rev(), implies(y == y.rev(), x == y))));
+    no_center: require theorem(forall(n: Nat, implies(!(exists(m: Nat, n == 2 * m + 1)),
+        forall(i: Fin<n>, i != i.rev()))));
+    reversed_position: require theorem(
+        forall(count: Nat, j: Fin<count>, j.rev().val + j.val + 1 == count)
+    );
+    widen: require theorem(
+        forall(lo: Nat, hi: Nat, implies(lo <= hi, forall(x: Fin<lo>, x.val < hi)))
+    );
+    shifted: require theorem(forall(n: Nat, exists(k: Nat, k == n + 4)));
+    exact: require theorem(18446744073709551615 + 1 > 18446744073709551615);
+}
+
+// Existing executable claims and machine arithmetic remain unchanged.
+fn twice(x: Int) -> Int { return x + x; }
+fn doubling(x: Int, y: Int) -> Bool { return y - x == x; }
+group doubles = { twice };
+claims {
+    named: require theorem(all doubles, doubling);
+    even_step: require ensures(all doubles, forall(k, implies(k == x, result == k * 2)));
+}
+fn main() { println(twice(9)); }

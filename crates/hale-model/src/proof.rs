@@ -1,6 +1,9 @@
 //! Proof requirements share selection, provenance and admission with the
 //! other claims. A predicate specifies a property, never a proof strategy.
 use crate::{GroupRef, TopicIrRef};
+pub mod index;
+#[path = "proof/index/surface.rs"]
+mod index_surface;
 pub mod logic;
 pub mod structural;
 pub use logic::{Compare, Condition, Formula, Reference, Word};
@@ -25,6 +28,8 @@ pub enum Predicate {
     Deadline(i64),
     Budget { ns: i64, step: i64, delay: i64 },
     Theorem(String),
+    Index(index::Statement),
+    InvalidIndex(String),
     /// The resolved source name of an ordinary reference definition.
     Refines(String),
 }
@@ -214,12 +219,54 @@ pub struct StateMachine {
     /// Neighboring scalar defaults (byte width, low bits). Only closed
     /// commands observe these values. Method proofs quantify over them.
     pub framed: std::collections::BTreeMap<String, (u32, u64)>,
+    /// Count slot and fixed capacity of each inline signed list. Its
+    /// elements follow the count in increasing index order.
+    pub bounded: std::collections::BTreeMap<String, (usize, usize)>,
     /// Defaults followed by all distinct constructor vectors.
     pub initial: Vec<Vec<Term>>,
     /// Complete sequential effect of each serialized method, including no-ops.
     pub updates: Vec<Write>,
     /// All assignments, in source order.
     pub writes: Vec<Write>,
+}
+
+/// A word in a typed delivery. Names belong to the input record, not
+/// to a local variable of the handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryWord {
+    Field(String),
+    Literal(i64),
+}
+
+/// Both operations must resolve to the same private, initially empty
+/// non-evicting collection. Payloads are observed by their index only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Set,
+    HashMap,
+}
+
+/// The transition on a missing key publishes first, then records the
+/// key. The already-present path returns without publishing or writing.
+/// The three word sources are kept distinct until a claim is selected.
+#[derive(Clone, Debug)]
+pub struct KeyedLedger {
+    /// Site of the observed send on the miss path.
+    pub publication: crate::ProvenanceId,
+    /// Private receiver parameter shared by the lookup and insertion.
+    pub slot: String,
+    /// Resolved collection locus stored in the private parameter.
+    pub collection: String,
+    /// Checked implementation of membership in the collection.
+    pub storage: Membership,
+    /// Field that indexes the stored record.
+    pub index: String,
+    /// Request value tested for membership on both paths.
+    pub guard: DeliveryWord,
+    /// Published field values on a miss, keyed by reply field name.
+    pub reply: std::collections::BTreeMap<String, DeliveryWord>,
+    /// Value installed as the stored record’s index on a miss.
+    pub insert: DeliveryWord,
 }
 
 /// A guarded publish followed by a local ledger update.
@@ -293,8 +340,18 @@ pub struct Facts {
     /// Integer literals of explicit message fields, by publication site.
     pub published:
         std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
+    /// Selected method steps outside the retry table. An unsupported
+    /// outcome can also block a functional claim independently of retry.
+    pub subjects: std::collections::BTreeMap<crate::FunctionId, Result<Method, &'static str>>,
+    /// Unit method to receiver, complete update index and input names.
+    pub unit_steps: std::collections::BTreeMap<crate::FunctionId, (String, usize, Vec<String>)>,
+    /// Checked private membership transitions by canonical handler name.
+    pub keyed_ledgers: std::collections::BTreeMap<String, KeyedLedger>,
     /// Checked session ledgers indexed by canonical handler name.
     pub ledgers: std::collections::BTreeMap<String, Ledger>,
+    /// Nullary unit methods whose only operation is an unconditional
+    /// raising send. The Publish row supplies its topic and payload.
+    pub senders: std::collections::BTreeSet<crate::FunctionId>,
     /// Checked Boolean functions over positional inputs and the return word.
     pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
     /// State machines or projection refusals by canonical locus name.
@@ -358,6 +415,8 @@ impl Predicate {
             StepBound(n) => ("step_bound", None, Some(*n)),
             Deadline(ns) => ("deadline", None, Some(*ns)),
             Theorem(x) => ("theorem", Some(x), None),
+            Index(_) => ("theorem", None, None),
+            InvalidIndex(_) => ("invalid_theorem", None, None),
             Refines(x) => ("refines", Some(x), None),
         }
     }
@@ -365,6 +424,7 @@ impl Predicate {
     pub fn operand_expression(&self) -> Option<String> {
         match self {
             Self::Budget { step, delay, .. } => Some(format!("cost({step}, {delay})")),
+            Self::Index(s) => Some(s.to_string()),
             _ => self.formula().map(ToString::to_string),
         }
     }
@@ -380,6 +440,7 @@ impl Predicate {
         match self {
             Self::ExactlyOnce(_) | Self::SessionOnce(_) => (0, 2),
             Self::Equivalent => (2, 0),
+            Self::Index(_) | Self::InvalidIndex(_) => (0, 0),
             _ => (1, 0),
         }
     }
@@ -390,6 +451,8 @@ impl Predicate {
         }
         let (word, _, _) = self.parts();
         let args = match self {
+            Self::Index(s) => s.to_string(),
+            Self::InvalidIndex(_) => String::new(),
             Self::SessionOnce(x) => {
                 return Some(format!(
                     "require exactly_once(topic {}, topic {}, {x}, session)",

@@ -24,18 +24,18 @@ use std::{
 pub(crate) const USAGE: &str =
     "hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY
 hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY
+hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR
+hale ingest-lean --check-architecture PROOF_DIR APP ROOT
 hale ingest-lean --translate --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-translation DIR --module MODULE ROOT [ROOT ...]
 hale ingest-lean --kernel --module MODULE ROOT [ROOT ...] -o NEW_DIRECTORY
 hale ingest-lean --check-kernel DIR --module MODULE ROOT [ROOT ...]
-hale ingest-lean --verify-architecture APP ROOT -o NEW_PROOF_DIR
-hale ingest-lean --check-architecture PROOF_DIR APP ROOT
-  --verify-architecture checks the complete canonical closed single-root audit.
-  --check-architecture regenerates the proof inputs and checks them with Lean.
   --kernel projects scoped expression graphs as ordinary Hale data.
   --check-kernel re-extracts and compares the graph, source and inventory.
   --translate checks word functions and claims against a trusted compiled module.
   --check-translation regenerates the selection and compares all six files.
+  --verify-architecture checks the complete canonical closed single-root audit.
+  --check-architecture regenerates the proof inputs and checks them with Lean.
   --package builds a trusted emitted Lake package and follows every manifest theorem.
   --artifact also checks the linked file digest against that package.
   --fold-imports groups foreign declarations by top-level module and unions all edges and effects.
@@ -340,6 +340,12 @@ fn project(
 }
 
 fn ingest(args: &[String]) -> Result<(), String> {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")
+    ) {
+        return translate::run(args);
+    }
     match args {
         [flag, app, root, out, dir] if flag == "--verify-architecture" && out == "-o" => {
             return verify_tower::run(app, root, dir, false)
@@ -348,12 +354,6 @@ fn ingest(args: &[String]) -> Result<(), String> {
             return verify_tower::run(app, root, dir, true)
         }
         _ => (),
-    }
-    if matches!(
-        args.first().map(String::as_str),
-        Some("--translate" | "--check-translation" | "--kernel" | "--check-kernel")
-    ) {
-        return translate::run(args);
     }
     let fold = args.first().is_some_and(|s| s == "--fold-imports");
     let args = &args[usize::from(fold)..];

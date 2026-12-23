@@ -114,6 +114,20 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    if m.get("sampling").is_some() {
+        for row in rows(m, "sampling")? {
+            let id = ordinal(row)?;
+            let slot = row["slot"].as_u64().ok_or("missing accumulator slot")?;
+            let inputs = row["inputs"].as_u64().ok_or("missing input count")?;
+            let name = theorem(row, "theorem")?;
+            if slot >= inputs || name != format!("c_{id}_sampling_{slot}")
+                || !claims.get(&id).is_some_and(|c| c["model"].is_string())
+                || !roots.insert(name)
+            {
+                return Err(format!("invalid sampling proof for claim {id}"));
+            }
+        }
+    }
     let d = &m["derivation"];
     if !d.is_null() && d.get("theorem").is_some() {
         if !m["files"]["Derivation.lean"].is_string() {
@@ -182,6 +196,9 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         }
         if let Some(command) = a.get("command") {
             roots.insert(theorem(command, "theorem")?);
+            if command.get("prints").is_some() {
+                roots.insert(theorem(command, "prints")?);
+            }
             tally(&mut evidence, command);
         }
         if let Some(allocator) = a.get("allocator") {
@@ -207,9 +224,16 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "exchange",
                 "dispatch",
                 "refinement",
+                "execution",
+                "ownership",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
+                }
+            }
+            for key in ["execution", "abort"] {
+                if entry["runtime"].get(key).is_some() {
+                    roots.insert(theorem(&entry["runtime"], key)?);
                 }
             }
             for key in ["runtime", "regions"] {
@@ -303,7 +327,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "idempotency":m["idempotency"],
+        "idempotency":m["idempotency"],"sampling":m["sampling"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
@@ -411,6 +435,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sampling_inventory_records_each_slot_once_under_a_proved_claim() {
+        let mut m = json!({
+            "theorems": [{"ordinal":3, "name":"add", "theorem":"c_3"}],
+            "not_emitted": [{"ordinal":0, "name":"open", "verdict":"uncertified"}],
+            "sampling": [{"ordinal":3, "inputs":2, "slot":1, "theorem":"c_3_sampling_1"}]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["c_3", "c_3_sampling_1"]));
+        assert_eq!(summary["model_theorems"], 1);
+        assert_eq!(summary["sampling"], m["sampling"]);
+        let valid = m["sampling"][0].clone();
+        m["sampling"] = json!([valid, valid]);
+        assert!(inventory(&m).is_err());
+        m["sampling"] = json!([valid]);
+        m["sampling"][0]["inputs"] = json!(1);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["inputs"] = json!(2);
+        m["sampling"][0]["ordinal"] = json!(0);
+        m["sampling"][0]["theorem"] = json!("c_0_sampling_1");
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
     fn method_proofs_and_refutations_are_roots_but_never_claim_ordinals() {
         let mut m = json!({
             "theorems": [], "not_emitted": [],
@@ -483,6 +530,31 @@ mod tests {
     }
 
     #[test]
+    fn signed_command_observation_is_an_independent_root() {
+        let mut manifest = json!({
+            "files": {"Artifact.lean": "digest"},
+            "theorems": [{"ordinal": 1, "theorem": "c_1"}],
+            "not_emitted": [],
+            "artifact": {
+                "bindings": [], "entries": [],
+                "command": {"theorem": "command_checked"},
+                "coverage": {"call_sites": []}
+            }
+        });
+        let (base, _) = inventory(&manifest).unwrap();
+        assert!(base.contains("command_checked"));
+        assert!(!base.contains("command_prints"));
+        let old_count = base.len();
+        manifest["artifact"]["command"]["prints"] = json!("command_prints");
+        let (roots, summary) = inventory(&manifest).unwrap();
+        assert!(roots.contains("command_prints"));
+        assert_eq!(roots.len(), old_count + 1);
+        assert_eq!(summary["linked_claims"], 0);
+        manifest["artifact"]["command"]["prints"] = Value::Null;
+        assert!(inventory(&manifest).unwrap_err().contains("invalid prints"));
+    }
+
+    #[test]
     fn bindings_count_once_and_only_explicit_evidence_is_interpreted() {
         let mut manifest = json!({
             "files": {"Artifact.lean": "digest"},
@@ -499,6 +571,14 @@ mod tests {
         assert_eq!(summary["linked_claims"], 1);
         assert_eq!(summary["enclosing_proofs"], 1);
         assert!(roots.contains("owner"));
+        manifest["artifact"]["entries"][0]["execution"] = json!("commit_l1_m0");
+        manifest["artifact"]["entries"][0]["ownership"] = json!("owned_l1_m0");
+        manifest["artifact"]["entries"][1]["runtime"] =
+            json!({"execution":"c_3_runs", "abort":"c_3_abort"});
+        let (checked, _) = inventory(&manifest).unwrap();
+        for name in ["commit_l1_m0", "owned_l1_m0", "c_3_runs", "c_3_abort"] {
+            assert!(checked.contains(name));
+        }
         assert_eq!(
             summary["evidence"],
             json!({"instruction_semantics":0,"template":0,"unknown":4})
