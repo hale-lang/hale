@@ -6,7 +6,7 @@
 //! method calls keep the records. Ownership supplies both from a live
 //! layout and a bound on the calls’ writes.
 use super::*;
-use hale_model::proof::StateMachine;
+use hale_model::proof::{StateMachine, Term, Write as Update};
 
 const RECORD: &str = include_str!("../../../../../../../../lean/Verification/Record.lean");
 
@@ -23,9 +23,75 @@ const PANIC: &str = "lotus_root_panic";
 /// Signed state with a field in a record behind one of the receiver's
 /// pointers. The receiver's own signed words can sit beside it. A
 /// child locus's field has a dotted name as well, so this is also true
-/// of a locus with a child, which `cells` refuses.
+/// of a locus with a child.
 pub(super) fn applies(machine: &StateMachine) -> bool {
     machine.fields.iter().any(|f| f.contains('.'))
+}
+
+/// The reader of a method's instructions, the register the receiver
+/// arrives in, the stack pointer's number and the registers the
+/// arguments arrive in. The reader is told which routines a method may
+/// call: they take their arguments in registers, so a frame word kept
+/// across one of them is still there afterwards. Both targets have
+/// eight-byte pointers, which is the `.eight` in the theorems. The
+/// proofs themselves also take four-byte ones.
+pub(super) fn reader(target: TargetSpec) -> Option<(&'static str, u32, u32, &'static [u32])> {
+    match (target.arch, target.os) {
+        (TargetArch::X86_64, TargetOs::Linux) => Some(("followSysV", 7, 4, &[6, 2, 1, 8, 9])),
+        (TargetArch::Aarch64, TargetOs::MacOs) => {
+            Some(("followARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7]))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the target has a reader for methods that keep state behind
+/// a pointer: `emit` refuses every other.
+pub(super) fn followed(target: TargetSpec) -> bool {
+    target.arch == TargetArch::Wasm32 || reader(target).is_some()
+}
+
+/// The readers and the analysis of a method's tree. They need nothing
+/// of the session model, so a package with no claim can hold them.
+pub(super) fn base(text: &mut String) {
+    session::events(text);
+    if !text.contains(RECORD) {
+        text.push_str(RECORD);
+    }
+}
+
+/// The Lean a record method's linked proof stands on: the same, and
+/// the ownership layout its second theorem is stated over.
+pub(super) fn prelude(text: &mut String) {
+    session::readers(text);
+    base(text);
+    let owned = include_str!("../../../../../../../../lean/Verification/Owned.lean");
+    if !text.contains(owned) {
+        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
+        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
+        // Artifact imports Proofs, which already imports HaleCore.
+        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
+        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
+        text.push_str(owned);
+    }
+}
+
+/// The address of the routine that does not return, and of each
+/// routine a method may call that the link kept.
+pub(super) fn routines(
+    target: TargetSpec,
+    bytes: &[u8],
+) -> Result<(u64, BTreeMap<String, u64>), String> {
+    let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
+    let panic = address(PANIC)?;
+    let mut targets = BTreeMap::new();
+    for c in CALLS {
+        // A routine the link left out cannot be called.
+        if let Ok(a) = address(c) {
+            targets.insert(c.to_owned(), a);
+        }
+    }
+    Ok((panic, targets))
 }
 
 /// Where a signed field is: a word of the receiver itself, or a word
@@ -37,19 +103,58 @@ pub(super) enum Cell {
 }
 
 impl Cell {
-    fn lean(self) -> String {
+    pub(super) fn lean(self) -> String {
         match self {
             Cell::Direct(o) => format!(".direct {o}"),
             Cell::Behind(p, i) => format!(".behind {p} {i}"),
         }
     }
 
-    fn json(self) -> serde_json::Value {
+    pub(super) fn json(self) -> serde_json::Value {
         match self {
             Cell::Direct(o) => json!([o]),
             Cell::Behind(p, i) => json!([p, i]),
         }
     }
+}
+
+/// The word a parameter has in a locus, after its header word. A
+/// parameter with no size of its own is a pointer where `pointer`
+/// says so, and anything else unsized ends what can be laid out.
+pub(super) fn slot(
+    model: &ApplicationModel,
+    locus: &str,
+    param: &str,
+    pointer: &dyn Fn(&str) -> bool,
+    pointer_bytes: usize,
+) -> Result<usize, String> {
+    let layout = model
+        .analyses
+        .proof_bodies
+        .layouts
+        .get(locus)
+        .ok_or_else(|| format!("missing layout of {locus}"))?;
+    let mut cursor = pointer_bytes;
+    for (key, size) in layout {
+        let n = match size {
+            Some(n) => *n as usize,
+            None if pointer(key) => pointer_bytes,
+            None => return Err(format!("unsupported storage before {locus}.{param}")),
+        };
+        cursor = cursor
+            .checked_next_multiple_of(n)
+            .ok_or("oversized receiver")?;
+        if key == param {
+            // A four-byte scalar can never stand in for a pointer.
+            let expected = if pointer(param) { None } else { Some(8) };
+            if *size != expected {
+                return Err(format!("{locus}.{param} has an inconsistent record layout"));
+            }
+            return Ok(cursor);
+        }
+        cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
+    }
+    Err(format!("missing receiver field {locus}.{param}"))
 }
 
 /// The word of each signed field. A field of the receiver is one of
@@ -61,61 +166,24 @@ impl Cell {
 /// against these offsets, so a method that keeps its state anywhere
 /// else is refused there.
 ///
-/// A child locus is not a record. Its words follow its own header, its
-/// methods are reached by dispatch, and nothing here says where either
-/// is. A locus whose signed state includes a child's is refused before
-/// any offset is assigned: a method that leaves a mistaken word alone
-/// would otherwise pass against it.
+/// A child locus uses its own layout, including its header. Its
+/// methods are checked independently against the full parent state.
 pub(super) fn cells(
     model: &ApplicationModel,
     name: &str,
     machine: &StateMachine,
     pointer_bytes: usize,
 ) -> Result<Vec<Cell>, String> {
-    if machine.composed {
-        return Err("child receiver offsets require a linked storage proof".into());
+    if machine.composed && machine.children.is_empty() {
+        return Err("composed updates require a linked storage proof".into());
     }
-    let layout = model
-        .analyses
-        .proof_bodies
-        .layouts
-        .get(name)
-        .ok_or("missing receiver layout")?;
-    // The record each dotted field is in.
+    // The record or the child each dotted field is in.
     let rows = machine
         .fields
         .iter()
         .map(|f| f.split_once('.').map(|(row, _)| row))
         .collect::<Vec<_>>();
-    // The receiver's word for a parameter: a signed word of its own, or
-    // its pointer to a record.
-    let slot = |param: &str| -> Result<usize, String> {
-        let mut cursor = pointer_bytes;
-        for (key, size) in layout {
-            let n = match size {
-                Some(n) => *n as usize,
-                None if rows.contains(&Some(key.as_str())) => pointer_bytes,
-                None => return Err(format!("unsupported storage before {name}.{param}")),
-            };
-            cursor = cursor
-                .checked_next_multiple_of(n)
-                .ok_or("oversized receiver")?;
-            if key == param {
-                // A four-byte scalar can never stand in for a pointer.
-                let expected = if rows.contains(&Some(param)) {
-                    None
-                } else {
-                    Some(8)
-                };
-                if *size != expected {
-                    return Err(format!("{name}.{param} has an inconsistent record layout"));
-                }
-                return Ok(cursor);
-            }
-            cursor = cursor.checked_add(n).ok_or("oversized receiver")?;
-        }
-        Err(format!("missing receiver field {name}.{param}"))
-    };
+    let pointer = |key: &str| rows.contains(&Some(key));
     machine
         .fields
         .iter()
@@ -123,12 +191,108 @@ pub(super) fn cells(
         .enumerate()
         .map(|(i, (field, row))| match row {
             Some(row) => {
-                let inner = rows[..i].iter().filter(|r| *r == &Some(*row)).count();
-                Ok(Cell::Behind(slot(row)?, 8 * inner))
+                let at = slot(model, name, row, &pointer, pointer_bytes)?;
+                let inner = match machine.children.iter().find(|(param, _)| param == row) {
+                    // A child locus has a header word and its own
+                    // physical order. Its signed words are its own.
+                    Some((_, child)) => {
+                        let (_, inside) = field.split_once('.').expect("a dotted field");
+                        slot(model, child, inside, &|_| false, pointer_bytes)?
+                    }
+                    // A record is a flat row of words in declaration order.
+                    None => 8 * rows[..i].iter().filter(|r| *r == &Some(*row)).count(),
+                };
+                Ok(Cell::Behind(at, inner))
             }
-            None => Ok(Cell::Direct(slot(field)?)),
+            None => Ok(Cell::Direct(slot(
+                model,
+                name,
+                field,
+                &pointer,
+                pointer_bytes,
+            )?)),
         })
         .collect()
+}
+
+/// A child's method as an update of its parent's state.
+pub(super) struct Lift {
+    /// The child's locus and the method's name in it.
+    child: String,
+    method: String,
+    /// The parent's pointer to the child.
+    field: usize,
+    /// The parent's position of each of the child's words.
+    at: Vec<usize>,
+    /// The child's words, as its own.
+    cells: Vec<Cell>,
+}
+
+/// The parent's updates, then each child's, lifted into the parent's
+/// field space: a child's method changes the child's words and leaves
+/// the parent's other words. A child can be called on its own, so a
+/// claim over the parent has to hold across these too.
+pub(super) fn lifted(
+    model: &ApplicationModel,
+    machine: &StateMachine,
+    placed: &[Cell],
+    pointer_bytes: usize,
+) -> Result<(StateMachine, Vec<Option<Lift>>), String> {
+    let mut extended = machine.clone();
+    let mut lifts: Vec<Option<Lift>> = machine.updates.iter().map(|_| None).collect();
+    let d = machine.fields.len();
+    for (param, child) in &machine.children {
+        let inner = model
+            .analyses
+            .proof_bodies
+            .states
+            .get(child)
+            .and_then(|r| r.as_ref().ok())
+            .ok_or_else(|| format!("missing signed projection of the child `{child}`"))?;
+        let own = cells(model, child, inner, pointer_bytes)?;
+        if !own.iter().all(|c| matches!(c, Cell::Direct(_))) {
+            return Err(format!(
+                "the child `{child}` keeps state outside its own words"
+            ));
+        }
+        let at = inner
+            .fields
+            .iter()
+            .map(|f| {
+                let path = format!("{param}.{f}");
+                machine
+                    .fields
+                    .iter()
+                    .position(|g| *g == path)
+                    .ok_or_else(|| format!("missing parent field {path}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(Cell::Behind(field, _)) = at.first().map(|i| placed[*i]) else {
+            return Err(format!("the child `{child}` has no word behind `{param}`"));
+        };
+        let n = inner.fields.len();
+        for u in &inner.updates {
+            let mut after: Vec<Term> = (0..d).map(Term::Arg).collect();
+            for (i, value) in u.after.iter().enumerate() {
+                after[at[i]] = value.bind(&mut |x| {
+                    Ok::<_, String>(Term::Arg(if *x < n { at[*x] } else { d + *x - n }))
+                })?;
+            }
+            extended.updates.push(Update {
+                method: format!("{param}.{}", u.method),
+                parameters: u.parameters,
+                after,
+            });
+            lifts.push(Some(Lift {
+                child: child.clone(),
+                method: u.method.clone(),
+                field,
+                at: at.clone(),
+                cells: own.clone(),
+            }));
+        }
+    }
+    Ok((extended, lifts))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -141,50 +305,28 @@ pub(super) fn emit(
     l: usize,
     s: &StateMachine,
     cells: &[Cell],
+    lifts: &[Option<Lift>],
 ) -> Result<(), String> {
     let name = &model.entities.loci[l].name;
     // The Wasm receiver and signed arguments are numbered locals.
     // Index 128 cannot be a local in the accepted method profile.
     let locals = (1..=32).collect::<Vec<u32>>();
     let (decode, receiver, stack, registers): (Option<&str>, u32, u32, &[u32]) =
-        match (target.arch, target.os) {
-            (TargetArch::X86_64, TargetOs::Linux) => (Some("decodeSysV"), 7, 4, &[6, 2, 1, 8, 9]),
-            (TargetArch::Aarch64, TargetOs::MacOs) => {
-                (Some("decodeARM"), 0, 31, &[1, 2, 3, 4, 5, 6, 7])
-            }
-            (TargetArch::Wasm32, _) => (None, 0, 128, &locals),
-            _ => {
-                return Err(format!(
-                    "no linked record reader for `{name}` on this target"
-                ))
-            }
+        if let Some((decode, receiver, stack, args)) = reader(target) {
+            (Some(decode), receiver, stack, args)
+        } else if target.arch == TargetArch::Wasm32 {
+            (None, 0, 128, &locals)
+        } else {
+            return Err(format!("no linked record reader for `{name}` on this target"));
         };
     let (width, pointer_bytes) = if decode.is_some() {
         (".eight", 8)
     } else {
         (".four", 4)
     };
-    session::readers(text);
-    if !text.contains(RECORD) {
-        text.push_str(RECORD);
-        let handles = include_str!("../../../../../../../../lean/HaleCore/Language/Handles.lean");
-        let regions = include_str!("../../../../../../../../lean/HaleCore/Language/Regions.lean");
-        // Artifact imports Proofs, which already imports HaleCore.
-        text.push_str(handles.strip_prefix("import HaleCore.Semantics\n").unwrap());
-        text.push_str(regions.strip_prefix("import Language.Handles\n").unwrap());
-        text.push_str(include_str!(
-            "../../../../../../../../lean/Verification/Owned.lean"
-        ));
-    }
+    prelude(text);
     let native = if let Some(decode) = decode {
-        let address = |s: &str| window(target, bytes, s, true).map(|w| w.address);
-        let panic = address(PANIC)?;
-        let mut targets = BTreeMap::new();
-        for c in CALLS {
-            if let Ok(a) = address(c) {
-                targets.insert(c.to_owned(), a);
-            }
-        }
+        let (panic, mut targets) = routines(target, bytes)?;
         let calls = lean_list(&targets.values().copied().collect::<Vec<_>>());
         targets.insert(PANIC.to_owned(), panic);
         Some((decode, panic, calls, targets))
@@ -221,8 +363,12 @@ def scope_l{l} : List HaleTrace.Cell := {}",
                 u.method
             ));
         }
-        let symbol = format!("{name}.{}", u.method);
-        let method_name = format!("{name}::{}", u.method);
+        let (owner, method) = match &lifts[i] {
+            Some(lift) => (lift.child.as_str(), lift.method.as_str()),
+            None => (name.as_str(), u.method.as_str()),
+        };
+        let symbol = format!("{owner}.{method}");
+        let method_name = format!("{owner}::{method}");
         let id = model
             .entities
             .functions
@@ -250,7 +396,7 @@ def scope_l{l} : List HaleTrace.Cell := {}",
                 text,
                 "
 def method_{k} : List Nat := {}
-def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} ⟨0, {panic}, [], []⟩ method_{k}",
+def tree_{k} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {calls} method_{k}",
                 lean_list(w.bytes),
                 w.address
             )
@@ -277,10 +423,27 @@ def tree_{k} : HaleTrace.Tree := method_{k}.1",
                 }),
             )
         };
+        let (program, realizes, derive_run) = if let Some(lift) = &lifts[i] {
+            let own = lean_list(&lift.cells.iter().map(|c| c.lean()).collect::<Vec<_>>());
+            let at = lean_list(&lift.at);
+            let field = lift.field;
+            (
+                format!("HaleTrace.under {d} {at} (HaleTrace.program {width} {receiver} {calls} {own} {regs} tree_{k})"),
+                format!("HaleTrace.RealizesUnder {width} {field} scope_l{l} {receiver} {stack} {regs} tree_{k}"),
+                format!("HaleTrace.realizes_under_of_program (calls := {calls}) (C := {own}) (at_ := {at}) {stack} (HaleTrace.scalar_of_direct (by decide))
+    (by decide) (by decide) fun _ _ _ => update_{k} {holes}"),
+            )
+        } else {
+            (
+                format!("HaleTrace.program {width} {receiver} {calls} scope_l{l} {regs} tree_{k}"),
+                format!("HaleTrace.Realizes {width} {receiver} {stack} scope_l{l} {regs} tree_{k}"),
+                format!("HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}"),
+            )
+        };
         writeln!(
             text,
             "def code_{k} : Option (List HaleTrace.Pos) :=
-  HaleTrace.program {width} {receiver} {calls} scope_l{l} {regs} tree_{k}
+  {program}
 
 /-- The projected transition of `{symbol}`: the state words after it,
     from the state words at entry followed by the arguments. It comes
@@ -302,28 +465,49 @@ theorem update_{k} ({vars} : W) : HaleTrace.run {d} code_{k} {list} = some {expe
     it, replayed on the memory it started with, returns and leaves the
     state words as the transition gives them: whatever the registers
     at entry and whatever each untracked load and each call returns.
-    The premises are in `HaleTrace.Realizes`: the record words and the
-    receiver's pointers to them share no byte, and the called routines
-    leave them unchanged. The statement names no instruction. -/
+    The state words and their pointers share no byte, and calls
+    preserve both. For a child entry the receiver must equal the
+    pointer loaded from the parent. -/
 theorem commit_{k} :
-    HaleTrace.Realizes {width} {receiver} {stack} scope_l{l} {regs} tree_{k} transition_{k} :=
-  HaleTrace.realizes_of_program {stack} fun _ _ => update_{k} {holes}
-
+    {realizes} transition_{k} :=
+  {derive_run}",
+        )
+        .unwrap();
+        let ownership = match &lifts[i] {
+            Some(lift) if native.is_none() => Some((
+                format!("HaleWasm.Trace.OwnedUnder {}", lift.field),
+                "HaleWasm.Trace.ownedUnder",
+            )),
+            Some(_) => None,
+            None => Some((ownership, derive)),
+        };
+        if let Some((ownership, derive)) = &ownership {
+            writeln!(
+                text,
+                "
 /-- The same transition given the allocation map and a bound on the
     bytes that may change during each call. -/
 theorem owned_{k} :
     {ownership} scope_l{l} {regs} tree_{k} transition_{k} :=
   {derive} commit_{k} (by decide)",
-        )
-        .unwrap();
+            )
+            .unwrap();
+        }
         let mut info = json!({"function":id,"abi":"hale-record-receiver",
             "evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,
             "fields":s.fields,"cells":places,"pointer_bytes":pointer_bytes,"registers":&registers[..arity],
             "transition":format!("transition_{k}"),"update":format!("update_{k}"),
             "execution":format!("commit_{k}"),
-            "ownership":format!("owned_{k}"),
-            "ownership_requires":"live receiver, allocation map covering each pointer and record byte, and called routines confined to other allocations",
             "requires":"the record words and the receiver's pointers to them share no byte, and the called routines leave them unchanged"});
+        if let Some(lift) = &lifts[i] {
+            info["under"] = json!({"child":lift.child,"field":lift.field,"positions":lift.at,
+                "cells":lift.cells.iter().map(|c| c.json()).collect::<Vec<_>>()});
+            info["requires"] = json!("child receiver loaded from the parent at the indicated field, disjoint parent state words and pointers preserved by called routines");
+        }
+        if ownership.is_some() {
+            info["ownership"] = json!(format!("owned_{k}"));
+            info["ownership_requires"] = json!("live receiver, allocation map covering each pointer and record byte, and called routines confined to other allocations");
+        }
         info.as_object_mut()
             .unwrap()
             .extend(source.as_object().unwrap().clone());

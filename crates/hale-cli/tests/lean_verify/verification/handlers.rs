@@ -1,0 +1,456 @@
+//! A method with a model step is held to that step on its linked body,
+//! on Linux x86-64 and macOS ARM64: the state every run leaves and the
+//! word it returns are what the model's `method_N` gives. A method the
+//! linked check does not read keeps its model evidence and is listed
+//! as open. Where the model proves the step idempotent, the linked
+//! method is proved to repeat. An edit of a linked method is refused.
+use super::*;
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_method_with_a_model_step_is_held_to_it_on_its_linked_body() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("store.hl", "method-steps");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = check();
+    assert_eq!(code, 0, "{out} {err}");
+    let a = manifest(&dir)["artifact"].clone();
+    let rows = a["methods"].as_array().unwrap();
+    let entries = a["entries"].as_array().unwrap();
+    let row = |name: &str| {
+        rows.iter()
+            .find(|r| r["method"] == name)
+            .unwrap_or_else(|| panic!("no row for `{name}`: {a}"))
+    };
+    let entry = |name: &str| {
+        let f = &row(name)["function"];
+        entries
+            .iter()
+            .find(|e| e["function"] == *f)
+            .unwrap_or_else(|| panic!("no entry for `{name}`: {a}"))
+    };
+    // Five methods are read. The theorem of each is stated against the
+    // model's own step, and a unit method owes its state alone.
+    for (name, reply) in [
+        ("Store::set", false),
+        ("Store::swap", true),
+        ("Store::raise", false),
+        ("Store::clamp", true),
+        ("Store::rekey", true),
+    ] {
+        let r = row(name);
+        let f = r["function"].as_u64().unwrap();
+        assert_eq!(r["status"], "linked", "{r}");
+        assert_eq!(r["reply"], reply, "{r}");
+        assert_eq!(r["theorem"], format!("handles_{f}"), "{r}");
+        let e = entry(name);
+        assert_eq!(e["abi"], "hale-method", "{e}");
+        assert_eq!(e["model"], format!("method_{f}"), "{e}");
+        assert_eq!(e["execution"], r["theorem"], "{e}");
+        // Four words of the receiver's own.
+        let cells = e["cells"].as_array().unwrap();
+        assert_eq!(cells.len(), 4, "{e}");
+        assert!(cells.iter().all(|c| c.as_array().unwrap().len() == 1), "{e}");
+        // The model proves each of these steps idempotent, and the
+        // linked method inherits the law.
+        assert_eq!(r["repetition"], format!("repeats_{f}"), "{r}");
+        assert_eq!(e["repetition"], r["repetition"], "{e}");
+    }
+    // A method that can fail writes its result through a pointer, which
+    // is not read yet. It keeps its model evidence and nothing is
+    // refused on its account.
+    for name in ["Store::create", "Store::put", "Store::remove"] {
+        let r = row(name);
+        assert_eq!(r["status"], "open", "{r}");
+        assert!(r["reason"].as_str().unwrap().contains("can fail"), "{r}");
+        assert!(entries.iter().all(|e| e["function"] != r["function"]), "{a}");
+    }
+    // `get` asserts no `@idempotent`, so the model gives it no step.
+    assert!(rows.iter().all(|r| r["method"] != "Store::get"), "{a}");
+    assert_eq!(rows.len(), 8, "{a}");
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(artifact.matches("    HaleTrace.Answers .eight ").count(), 5);
+    assert_eq!(artifact.matches("HaleTrace.Reply.ofOption (method_").count(), 3);
+    assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 5);
+    // What the analysis reads and refuses, on trees built by hand.
+    check_examples(&dir, "method-steps");
+
+    // Two edits of linked methods, each refused. `swap` replies the
+    // word of another field in place of the old level, and `set`
+    // stores its argument in another field.
+    let path = dir.join("app");
+    let original = fs::read(&path).unwrap();
+    for (name, load) in [("Store::swap", true), ("Store::set", false)] {
+        let e = entry(name);
+        let at = e["offset"].as_u64().unwrap() as usize;
+        let window = e["window"].as_u64().unwrap() as usize;
+        let mut bytes = original.clone();
+        let code = &mut bytes[at..at + window];
+        let edited = if arm {
+            // ldr/str x_, [x0, #8]: the offset is bits 10..22, in words,
+            // and the low five bits name the register.
+            let op: u32 = if load { 0xf940_0400 } else { 0xf900_0400 };
+            (0..window / 4).find_map(|i| {
+                let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
+                (word & 0xffff_ffe0 == op).then(|| {
+                    let other = (word & !0x003f_fc00) | (2 << 10);
+                    code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+                })
+            })
+        } else {
+            // mov rax, [rdi+8] or mov [rdi+8], rsi: the last byte is the offset.
+            let op: [u8; 3] = if load {
+                [0x48, 0x8b, 0x47]
+            } else {
+                [0x48, 0x89, 0x77]
+            };
+            (0..window - 3).find_map(|i| {
+                (code[i..i + 3] == op).then(|| {
+                    code[i + 3] = if code[i + 3] == 0x10 { 0x18 } else { 0x10 };
+                })
+            })
+        };
+        assert!(edited.is_some(), "no instruction to edit in `{name}`: {e}");
+        fs::write(&path, &bytes).unwrap();
+        let (code, out, err) = check();
+        assert_ne!(code, 0, "{name}: {out} {err}");
+        assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The model composes a step for a caller that adapts a request, makes
+/// one call to a method with a step and adapts the reply. `settings.hl`
+/// has the method (`Register::install`), a seam into it from a parent
+/// (`Panel::commit`) and an API handler over the seam (`Panel::apply`),
+/// which takes its request as a record and replies with one. Each is
+/// held to its step on its linked body, and each repeats.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_handler_over_a_repository_is_held_to_its_composed_step() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("settings.hl", "composed-steps");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = check();
+    assert_eq!(code, 0, "{out} {err}");
+    let a = manifest(&dir)["artifact"].clone();
+    let rows = a["methods"].as_array().unwrap();
+    let entries = a["entries"].as_array().unwrap();
+    let entry = |name: &str| {
+        let r = rows
+            .iter()
+            .find(|r| r["method"] == name)
+            .unwrap_or_else(|| panic!("no row for `{name}`: {a}"));
+        let f = r["function"].as_u64().unwrap();
+        assert_eq!(r["status"], "linked", "{r}");
+        assert_eq!(r["theorem"], format!("handles_{f}"), "{r}");
+        assert_eq!(r["repetition"], format!("repeats_{f}"), "{r}");
+        entries
+            .iter()
+            .find(|e| e["function"] == f)
+            .unwrap_or_else(|| panic!("no entry for `{name}`: {a}"))
+    };
+    // The method's state is three words of its own. Its callers' state
+    // is the same three words, behind the parent's pointer to the child.
+    let own = entry("Register::install")["cells"].as_array().unwrap().clone();
+    assert!(own.iter().all(|c| c.as_array().unwrap().len() == 1), "{a}");
+    for name in ["Panel::commit", "Panel::apply"] {
+        let behind = entry(name)["cells"].as_array().unwrap().clone();
+        assert_eq!(behind.len(), 3, "{a}");
+        for (c, o) in behind.iter().zip(&own) {
+            assert_eq!(c[0], 8, "{a}");
+            assert_eq!(c[1], o[0], "{a}");
+        }
+    }
+    // The three methods that can fail stay with the model.
+    for name in ["Register::create", "Register::put", "Register::remove"] {
+        let r = rows.iter().find(|r| r["method"] == name).unwrap();
+        assert_eq!(r["status"], "open", "{r}");
+    }
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(artifact.matches("    HaleTrace.Answers .eight ").count(), 3);
+    assert_eq!(artifact.matches("    HaleTrace.Repeats .eight ").count(), 3);
+    // The handler's request record is a given word, and its reply a
+    // record of the one word the model replies.
+    assert!(artifact.contains("HaleTrace.Reply.ofRecord (method_"), "{artifact}");
+
+    // An edit of the handler is refused: `install` stores the key 7, and
+    // the handler, which has it inlined, is made to store 6.
+    let apply = entry("Panel::apply");
+    let at = apply["offset"].as_u64().unwrap() as usize;
+    let window = apply["window"].as_u64().unwrap() as usize;
+    let path = dir.join("app");
+    let mut bytes = fs::read(&path).unwrap();
+    let code = &mut bytes[at..at + window];
+    let edited = if arm {
+        // mov w_, #7
+        (0..window / 4).find_map(|i| {
+            let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
+            (word & 0xffff_ffe0 == 0x5280_00e0).then(|| {
+                let other = (word & 0x1f) | 0x5280_00c0;
+                code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+            })
+        })
+    } else {
+        // mov qword ptr [r_+0x18], 7: the key's offset, then the value.
+        (0..window - 5)
+            .find_map(|i| (code[i..i + 5] == [0x18, 7, 0, 0, 0]).then(|| code[i + 1] = 6))
+    };
+    assert!(edited.is_some(), "no store of the key in the handler: {apply}");
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = check();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A caller of another shape than the reference program's, to hold the
+/// check to more than one example. `desk.hl` has a method with two
+/// arguments, and a caller that keeps a field of its own beside the
+/// child, takes a request record of two words, calls the child's
+/// method directly and replies a word it computes from the result.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_caller_with_a_kept_field_and_a_two_word_request_is_held_to_its_step() {
+    if lake().is_none() {
+        return;
+    }
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("desk.hl", "composed-desk");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let check = || {
+        run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                "app",
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = check();
+    assert_eq!(code, 0, "{out} {err}");
+    let a = manifest(&dir)["artifact"].clone();
+    let rows = a["methods"].as_array().unwrap();
+    let entries = a["entries"].as_array().unwrap();
+    let entry = |name: &str| {
+        let r = rows
+            .iter()
+            .find(|r| r["method"] == name)
+            .unwrap_or_else(|| panic!("no row for `{name}`: {a}"));
+        let f = r["function"].as_u64().unwrap();
+        assert_eq!(r["status"], "linked", "{r}");
+        assert_eq!(r["repetition"], format!("repeats_{f}"), "{r}");
+        entries
+            .iter()
+            .find(|e| e["function"] == f)
+            .unwrap_or_else(|| panic!("no entry for `{name}`: {a}"))
+    };
+    let hold = entry("Shelf::hold");
+    assert_eq!(hold["arity"], 2, "{hold}");
+    // The caller's state is the field it keeps, one of its own words,
+    // then the child's three, behind its pointer to the child.
+    let place = entry("Desk::place");
+    assert_eq!(place["arity"], 2, "{place}");
+    let cells = place["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 4, "{place}");
+    assert_eq!(cells[0].as_array().unwrap().len(), 1, "{place}");
+    let at = cells[1][0].clone();
+    for (c, own) in cells[1..].iter().zip(hold["cells"].as_array().unwrap()) {
+        assert_eq!(c[0], at, "{place}");
+        assert_eq!(c[1], own[0], "{place}");
+    }
+    // Both words of the request are given words of one pointer.
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    let given = if arm { "[(1, 0), (1, 8)]" } else { "[(6, 0), (6, 8)]" };
+    assert!(
+        artifact.contains(&format!("hscope_{} [] {given} htree_", place["function"])),
+        "{artifact}"
+    );
+
+    // An edit of the caller is refused: the child's method marks the
+    // shelf filled with 1, and the caller, which has it inlined, is
+    // made to store 2.
+    let offset = place["offset"].as_u64().unwrap() as usize;
+    let window = place["window"].as_u64().unwrap() as usize;
+    let path = dir.join("app");
+    let mut bytes = fs::read(&path).unwrap();
+    let code = &mut bytes[offset..offset + window];
+    let edited = if arm {
+        // mov w_, #1
+        (0..window / 4).find_map(|i| {
+            let word = u32::from_le_bytes(code[4 * i..4 * i + 4].try_into().unwrap());
+            (word & 0xffff_ffe0 == 0x5280_0020).then(|| {
+                let other = (word & 0x1f) | 0x5280_0040;
+                code[4 * i..4 * i + 4].copy_from_slice(&other.to_le_bytes());
+            })
+        })
+    } else {
+        // mov qword ptr [r_+0x8], 1: the field's offset, then the value.
+        (0..window - 5).find_map(|i| (code[i..i + 5] == [0x08, 1, 0, 0, 0]).then(|| code[i + 1] = 2))
+    };
+    assert!(edited.is_some(), "no store of the mark in the caller: {place}");
+    fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = check();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// An open row says the linked file does not define the method. It
+/// must not be what a file that is no linked artifact of the target
+/// turns into: that would write a package with every method open and
+/// nothing checked. Such a file is refused. And where every method is
+/// open for a real reason, with no claim bound either, there is no
+/// artifact proof to write.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn a_file_that_is_no_artifact_is_refused_and_open_methods_alone_write_no_proof() {
+    let arm = cfg!(target_arch = "aarch64");
+    let dir = fixture("store.hl", "method-artifacts");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    if !arm {
+        build.extend(["--target-cpu", "portable"]);
+    }
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let against = |file: &str| {
+        let _ = fs::remove_dir_all(dir.join("pkg"));
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-artifact", file],
+            &dir,
+        );
+        (code, format!("{out}{err}"), dir.join("pkg/Artifact.lean").exists())
+    };
+    // The real artifact: an artifact proof is written.
+    let (code, said, wrote) = against("app");
+    assert_eq!(code, 0, "{said}");
+    assert!(wrote, "{said}");
+
+    // An empty file.
+    fs::write(dir.join("empty"), []).unwrap();
+    let (code, said, wrote) = against("empty");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("cannot read native artifact"), "{said}");
+    assert!(!wrote, "{said}");
+
+    // A well-formed object of the other target: an ELF x86-64 header on
+    // macOS ARM64, a Mach-O ARM64 header on Linux x86-64.
+    let other: Vec<u8> = if arm {
+        let mut h = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.extend(2u16.to_le_bytes()); // executable
+        h.extend(0x3eu16.to_le_bytes()); // x86-64
+        h.extend(1u32.to_le_bytes());
+        h.extend([0u8; 24]); // entry, program headers, section headers
+        h.extend(0u32.to_le_bytes());
+        h.extend(64u16.to_le_bytes());
+        h.extend(56u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h.extend(64u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h.extend(0u16.to_le_bytes());
+        h
+    } else {
+        let mut h = vec![];
+        h.extend(0xfeed_facfu32.to_le_bytes());
+        h.extend(0x0100_000cu32.to_le_bytes()); // ARM64
+        h.extend(0u32.to_le_bytes());
+        h.extend(2u32.to_le_bytes()); // executable
+        h.extend([0u8; 16]); // no load commands
+        h
+    };
+    fs::write(dir.join("other"), other).unwrap();
+    let (code, said, wrote) = against("other");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("does not match the effective target"), "{said}");
+    assert!(!wrote, "{said}");
+
+    // Every method open for a real reason: the five plain methods no
+    // longer assert `@idempotent`, so the model gives them no step, and
+    // the three left can fail. Nothing is linked and no claim is bound,
+    // so no artifact proof is written, as for a program with no such
+    // method.
+    let source = fs::read_to_string(dir.join("main.hl")).unwrap();
+    let plain = "@effects(is: { mutates(Reading) }) @idempotent";
+    assert_eq!(source.matches(plain).count(), 5);
+    let open = source.replace(plain, "@effects(is: { mutates(Reading) }) @not_idempotent");
+    fs::write(dir.join("main.hl"), open).unwrap();
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, said, wrote) = against("app");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("no artifact proof profile"), "{said}");
+    assert!(!wrote, "{said}");
+    fs::remove_dir_all(dir).unwrap();
+}

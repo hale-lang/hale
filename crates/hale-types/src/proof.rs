@@ -10,12 +10,15 @@ pub mod formula;
 pub mod index;
 pub mod proposition;
 mod history;
+pub(crate) mod lifecycle;
 pub mod method;
 mod progress;
 pub(crate) mod subject;
 mod saturate;
 mod state;
+pub mod projection;
 pub mod structural;
+mod sweep;
 mod text;
 use crate::{
     judgment::{domain_is_judgable, span_of, Judged},
@@ -27,7 +30,8 @@ use hale_model::{
 };
 use hale_syntax::{
     ast::{
-        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusMember, PrimType, Program, Stmt,
+        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusDecl, LocusMember, PrimType, Program,
+        Stmt,
         TopDecl, TypeExpr,
     },
     Diag,
@@ -82,7 +86,7 @@ pub(crate) fn derive(
                 _ => None,
             })
             .collect(),
-    );
+    ).with_imports(renames, typed);
     let sites = if terms {
         let s = state::Sites::collect(programs, renames);
         facts.structural = structural::project(programs, &s, typed);
@@ -110,6 +114,11 @@ pub(crate) fn derive(
                 let projection_issue = evaluator.issue.take();
                 let straight_line = term.is_ok() && straight_line(f);
                 let scratch = evaluator.scratch;
+                if terms && term.is_ok() && !scratch {
+                    if let Some(code) = evaluator.routine(f, typed) {
+                        facts.routines.insert(f.name.name.clone(), code);
+                    }
+                }
                 let ranked_value = if terms && term.is_err() && !scratch {
                     evaluator.ranked_value(f)
                 } else {
@@ -148,19 +157,11 @@ pub(crate) fn derive(
                 facts
                     .states
                     .insert(l.name.name.clone(), sites.project(l, &mut evaluator, Some(typed)));
-                let mut layout = vec![];
                 for member in &l.members {
                     let LocusMember::Params(block) = member else {
                         continue;
                     };
                     for p in &block.params {
-                        let size = match &p.ty {
-                            Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
-                            Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
-                            Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
-                            _ => None,
-                        };
-                        layout.push((p.name.name.clone(), size));
                         let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
                             continue;
                         };
@@ -176,20 +177,39 @@ pub(crate) fn derive(
                             .insert((l.name.name.clone(), p.name.name.clone()), width);
                     }
                 }
-                let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-                let order = crate::locus_layout::physical_order(l, &names);
-                facts.layouts.insert(
-                    l.name.name.clone(),
-                    order.into_iter().map(|i| layout[i].clone()).collect(),
-                );
+                facts.layouts.insert(l.name.name.clone(), layout(l));
             }
             _ => {}
         }
     }
     if terms || !facts.text.is_empty() {
         facts.command = command::project(programs, &facts, &mut evaluator);
+        facts.sampled_output = sweep::project(programs, &mut evaluator, typed);
     }
     facts
+}
+
+/// A locus's params in physical order, each with its size in bytes
+/// where it is a scalar.
+pub(crate) fn layout(l: &LocusDecl) -> Vec<(String, Option<u32>)> {
+    let mut layout = vec![];
+    for member in &l.members {
+        let LocusMember::Params(block) = member else {
+            continue;
+        };
+        for p in &block.params {
+            let size = match &p.ty {
+                Some(TypeExpr::Primitive(PrimType::Bool, _)) => Some(1),
+                Some(TypeExpr::Primitive(PrimType::Float, _)) => Some(8),
+                Some(TypeExpr::Primitive(t, _)) => t.machine_int().map(|(n, _)| n / 8),
+                _ => None,
+            };
+            layout.push((p.name.name.clone(), size));
+        }
+    }
+    let names = layout.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let order = crate::locus_layout::physical_order(l, &names);
+    order.into_iter().map(|i| layout[i].clone()).collect()
 }
 
 /// Match the private source load to the linked field operation even
@@ -266,8 +286,15 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                     }
                 }
                 if let Some(Ok(state)) = model.analyses.proof_bodies.states.get(name) {
-                    if !state.composed {
-                        roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    roots.extend(state.updates.iter().map(|w| format!("{name}.{}", w.method)));
+                    // A child's methods change the parent's state too, so
+                    // a linked proof of the parent needs their bodies.
+                    for (_, child) in &state.children {
+                        if let Some(Ok(inner)) = model.analyses.proof_bodies.states.get(child) {
+                            roots.extend(
+                                inner.updates.iter().map(|w| format!("{child}.{}", w.method)),
+                            );
+                        }
                     }
                 }
             }
@@ -285,6 +312,25 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
         {
             roots.insert(f.name.clone());
         }
+    }
+    // A method with a model step is held to it on its linked body,
+    // whether or not a claim names its locus.
+    let facts = &model.analyses.proof_bodies;
+    let stepped = facts
+        .methods
+        .iter()
+        .filter(|(_, step)| step.is_ok())
+        .map(|(id, _)| id)
+        .chain(
+            // A caller the model composes a step for is held to it too.
+            facts
+                .adapters
+                .iter()
+                .filter(|(_, step)| step.is_ok())
+                .map(|(id, _)| id),
+        );
+    for id in stepped {
+        roots.insert(model.entities.functions[id.index()].name.replace("::", "."));
     }
     roots.extend(inline_callers(model, &roots));
     roots.into_iter().collect()
@@ -550,6 +596,14 @@ pub enum Evidence<'a> {
     Index(index::Candidate),
     Structural(Box<structural::Proof<'a>>),
     Position(Box<index::word::Proof>),
+    Projection(Box<projection::Projection<'a>>),
+    /// Projected outcome variables follow the entry words and binders.
+    Invocation {
+        function: hale_model::FunctionId,
+        method: &'a hale_model::proof::Method,
+        inputs: usize,
+        post: Condition<usize>,
+    },
     Refinement {
         group: GroupId,
         inputs: usize,
@@ -750,11 +804,21 @@ pub fn evaluate_with_search<'a>(
                     return Err(Invalid(format!("different parameter counts for `{name}` and `{label}`")));
                 }
                 equivalence(name, inputs, actual, expected.clone())?;
+                if let Some(step) = subject::get(m, *member) {
+                    let (_, method) = step?;
+                    let post = Condition::Compare(hale_model::proof::Compare::Eq,
+                        Term::Arg(inputs + method.fields.len()), expected.clone());
+                    evidence.push(Evidence::Invocation { function: f, method, inputs, post });
+                }
                 entries.push((f, actual));
             }
             // The group table in the package is in FunctionId order.
             entries.sort_by_key(|(f, _)| f.index());
             entries.dedup_by_key(|(f, _)| f.index());
+            let roots = std::iter::once(id).chain(entries.iter().map(|(f,_)| *f));
+            if let Some(p) = projection::collect(m, roots) {
+                evidence.push(Evidence::Projection(Box::new(p)));
+            }
             evidence.push(Evidence::Refinement {
                 group: q.groups[0].group.expect("resolved before evaluation"),
                 inputs,
@@ -937,7 +1001,8 @@ pub fn evaluate_with_search<'a>(
                 }
                 if let Some(step) = subject::get(m, *x) {
                     let (name, step) = step?;
-                    evidence.push(subject::contract(name, step, &q.predicate)?);
+                    let EntityRef::Function(id) = *x else { unreachable!() };
+                    evidence.push(subject::contract(name, id, step, &q.predicate)?);
                     continue;
                 }
                 let (name, b) = free(m, *x)?;

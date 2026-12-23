@@ -59,6 +59,137 @@ fn a_selected_method_has_distinct_result_state_and_effect_observations() {
 }
 
 #[test]
+fn through_a_middle_child_the_reply_and_writes_have_separate_observations() {
+    let dir = scratch("observed-call");
+    let source = fs::read_to_string(repo().join("tests/lean/verification/station.hl")).unwrap();
+    let verify = |src: &str, success| {
+        fs::write(dir.join("main.hl"), src).unwrap();
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code == 0, success, "{out} {err}");
+        manifest(&dir)
+    };
+    let m = verify(&source, true);
+    let methods = &m["method_projections"];
+    assert!(m["idempotency"].is_null());
+    assert_eq!(m["inferred_repetition"][0]["method"], "Cell::exchange");
+    assert_eq!(m["inferred_repetition"][0]["status"], "refuted");
+    assert!(methods[2]["retry"].is_null());
+    for caller in [&methods[1], &methods[2]] {
+        assert_eq!(caller["direct_repetition"]["status"], "refuted");
+        assert_eq!(
+            caller["direct_repetition"]["theorem"],
+            format!("retry_witness_{}", caller["function"])
+        );
+    }
+    assert_eq!(methods[1]["offset"], 1);
+    assert_eq!(
+        methods[2]["fields"],
+        serde_json::json!(["multiplier", "slot.saved", "slot.tag", "bias"])
+    );
+    assert_eq!(
+        methods[2]["arguments"],
+        serde_json::json!(["input.amount", "input.offset"])
+    );
+    assert_eq!(methods[2]["reply_fields"], serde_json::json!(["old_value"]));
+    let pkg = dir.join("pkg");
+    let original = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    let id = methods[2]["function"].as_u64().unwrap();
+    let result = original
+        .lines()
+        .find(|s| s.starts_with("theorem c_1 :"))
+        .unwrap();
+    assert!(result.contains(&format!("Functional.invoke_{id} ")));
+    assert!(result.contains(&format!("method_behavior_{id}.1")));
+    assert!(result.contains("∃"));
+    let inner = methods[1]["function"].as_u64().unwrap();
+    assert!(original.contains(&format!("def capture_{inner} ")));
+    assert!(original.contains(&format!("def request_{inner} ")));
+    assert!(original.contains(&format!("def resume_{inner} ")));
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--lean-derive", "--check-lean", "pkg"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        // Keep the body projection intact but change the field observed
+        // by the claim. A valid proof must depend on its actual post-state.
+        let wrong = result.replacen("x10 =", "x9 =", 1);
+        assert_ne!(wrong, result, "{result}");
+        fs::write(pkg.join("Stale.lean"), original.replace(result, &wrong)).unwrap();
+        let check = std::process::Command::new(&lake)
+            .args(["env", "lean", "Stale.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            !check.status.success(),
+            "an arbitrary field replaced the reply"
+        );
+        // Misroute the callee's result to the first input slot. The
+        // same final observation still has to follow from the actual call.
+        let broken = original.replacen(
+            "let resumed := HaleIR.write ⟨⟨4, by decide⟩, .lit v⟩ saved",
+            "let resumed := HaleIR.write ⟨⟨0, by decide⟩, .lit v⟩ saved",
+            1,
+        );
+        assert_ne!(broken, original);
+        fs::write(pkg.join("LostReply.lean"), broken).unwrap();
+        let check = std::process::Command::new(lake)
+            .args(["env", "lean", "LostReply.lean"])
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(!check.status.success(), "a misrouted reply was accepted");
+        let mut changed = m.clone();
+        changed["method_projections"][2]["callee"] = methods[0]["function"].clone();
+        fs::write(
+            pkg.join("MANIFEST.json"),
+            serde_json::to_vec(&changed).unwrap(),
+        )
+        .unwrap();
+        let (code, out, err) = run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                "changed",
+            ],
+            &dir,
+        );
+        assert_eq!(code, 1, "{out} {err}");
+        assert!(err.contains("direct callee mismatch"), "{err}");
+    }
+    for (from, to, missing) in [
+        ("res - input.offset", "res + input.offset", 1),
+        ("self.saved = z;", "self.saved = z + 1;", 2),
+        ("self.tag + 1", "self.tag + 2", 3),
+    ] {
+        let m = verify(&source.replace(from, to), false);
+        let kept: Vec<_> = (0..5).filter(|&i| i != missing).collect();
+        assert_eq!(m["term_proofs"], serde_json::json!(kept), "{m}");
+        assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    }
+    let m = verify(&source.replace("result.old_value", "result.other"), false);
+    assert_eq!(m["not_emitted"][0]["verdict"], "invalid");
+    let m = verify(
+        &source.replace("let res =", "println(input.amount); let res ="),
+        false,
+    );
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    assert!(m["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["verdict"] == "uncertified"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_transitive_alias_cannot_replace_a_method_or_exclusion() {
     let dir = scratch("method-transitive");
     for seed in ["entry", "bridge", "leaf"] {

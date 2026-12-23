@@ -8,7 +8,7 @@ mod package;
 mod roundtrip;
 mod tower;
 mod translate;
-use super::check::lean::lake;
+use super::{check::lean::lake, lean_evidence::sha};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -165,13 +165,6 @@ fn flags(name: &str, d: Option<&Decl>) -> Vec<&'static str> {
         tags.push("hole");
     }
     tags
-}
-
-fn sha(data: &[u8]) -> String {
-    openssl::sha::sha256(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn declarations(input: &str) -> Result<BTreeMap<String, Decl>, String> {

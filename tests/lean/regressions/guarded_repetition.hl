@@ -1,0 +1,81 @@
+// A one-slot driver with deliberately false annotations. The checker
+// must report exactly the evidence it has for each individual method.
+type Item { id: Int `db:"id,key"`; value: Int; }
+type Fault = enum { @not_found Missing, @conflict Taken };
+
+@repo(Item)
+locus Shelf {
+    params { occupied: Int = 0; key: Int = 0; amount: Int = 0; }
+
+    @effects(is: { reads(Item) })
+    fn get(id: Int) -> Item fallible(Fault) {
+        if self.occupied == 0 || self.key != id { fail Fault::Missing; }
+        return Item { id: self.key, value: self.amount };
+    }
+
+    @effects(is: { creates(Item) }) @idempotent
+    fn create(o: Item) -> Item fallible(Fault) {
+        if self.occupied != 0 { fail Fault::Taken; }
+        self.key = o.id;
+        self.amount = o.value;
+        self.occupied = 1;
+        return o;
+    }
+
+    @effects(is: { writes(Item) }) @idempotent
+    fn put(id: Int, o: Item) -> Item fallible(Fault) {
+        if self.occupied == 0 || self.key != id || o.id != id { fail Fault::Missing; }
+        self.amount = o.value;
+        return o;
+    }
+
+    @effects(is: { deletes(Item) }) @idempotent
+    fn remove(id: Int) fallible(Fault) {
+        if self.occupied == 0 || self.key != id { fail Fault::Missing; }
+        self.occupied = 0;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn revise(pair: Item) -> Item fallible(Fault) {
+        if pair.id < 0 { fail Fault::Missing; }
+        if pair.value == 0 { fail Fault::Taken; }
+        let prior = self.amount;
+        self.key = pair.id;
+        self.amount = pair.value * 2;
+        return Item { value: prior, id: self.key };
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn drift(x: Int) -> Int fallible(Fault) {
+        if x == 0 { fail Fault::Missing; }
+        self.amount = self.amount + x;
+        return self.amount;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn close_once(x: Int) fallible(Fault) {
+        if self.occupied != 0 { fail Fault::Taken; }
+        self.occupied = 1;
+        self.amount = self.amount + x;
+    }
+
+    @effects(is: { mutates(Item) }) @idempotent
+    fn late(x: Int) -> Int fallible(Fault) {
+        if x < 0 { fail Fault::Missing; }
+        self.amount = x;
+        if x == 0 { fail Fault::Taken; }
+        return x;
+    }
+}
+
+fn main() {
+    let shelf = Shelf { };
+    let first = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
+    let repeat = shelf.revise(Item { id: 2, value: 8 }) or Item { id: 0, value: 0 };
+    let denied = shelf.revise(Item { id: -1, value: 0 }) or Item { id: -1, value: 1 };
+    std::test::assert(first.value == 0 && repeat.value == 16, "different replies");
+    std::test::assert(denied.id == -1 && shelf.amount == 16 && shelf.key == 2, "rejection");
+    let one = shelf.drift(1) or 0;
+    let two = shelf.drift(1) or 0;
+    std::test::assert(one == 17 && two == 18, "non-idempotent update");
+}

@@ -1,0 +1,61 @@
+// Each receiver instance owns a single parcel and a local audit code.
+// A repeat returns the conflict receipt while preserving the parcel.
+type Denied = enum { AlreadyHeld, NoSpace };
+
+locus Locker {
+    params { held: Int = 0; label: Int = 0; }
+
+    fn claim(label: Int) -> Int fallible(Denied) {
+        if self.held != 0 { fail Denied::AlreadyHeld; }
+        if label < 1 { fail Denied::NoSpace; }
+        self.held = 1;
+        self.label = label;
+        return label;
+    }
+}
+
+type Parcel { tag: Int; }
+type Slip { code: Int; }
+
+locus Pickup {
+    params { fee: Int = 2; bin: Locker = Locker { }; limit: Int = 1; }
+
+    fn hold(tag: Int) -> Int {
+        let ticket = tag + self.fee;
+        let answer = self.bin.claim(ticket) or(ticket - 3);
+        return answer + 1;
+    }
+    seam relay(tag: Int) -> Int {
+        tag
+            -> self.hold;
+    }
+    fn receive(p: Parcel) -> Slip {
+        let word = self.relay(p.tag + 5);
+        return Slip { code: word };
+    }
+}
+
+group requests = { Pickup::receive };
+claims {
+    owner: require ensures(all requests, fee == old(fee) && limit == old(limit));
+    receipt: require ensures(
+        all requests,
+        result.code == choose(
+            old(bin.held) != 0 || p.tag + 5 + fee < 1,
+            p.tag + 5 + fee - 3,
+            p.tag + 5 + fee
+        )
+            + 1
+    );
+}
+
+fn main() {
+    let left = Pickup { };
+    let right = Pickup { };
+    let parcel = Parcel { tag: 4 };
+    let _ = left.receive(parcel);
+    let other = right.receive(Parcel { tag: 2 });
+    let retry = left.receive(parcel);
+    std::test::assert(other.code == 10 && right.bin.label == 9, "second pickup");
+    std::test::assert(retry.code == 9 && left.bin.label == 11, "held pickup");
+}

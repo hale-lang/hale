@@ -3,6 +3,8 @@
 use hale_model::proof::{Compare, Condition, Term};
 use hale_types::proof::Evidence;
 
+mod program;
+pub(super) use program::binds_calls;
 pub(super) mod refinement;
 pub(super) mod sampling;
 
@@ -59,6 +61,7 @@ pub(crate) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String 
 
 mod position;
 mod structural;
+mod invocation;
 
 // Retry without the global hint database when expansion of nonlinear
 // signed guards into remainders exhausts recursion before a case split.
@@ -114,32 +117,80 @@ pub(super) fn induction_witness(
     if !strengthened {
         return format!("h (fun {fields} => {property}) ({proof})");
     }
-    let support = machine
+    let support = basis(machine);
+    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+}
+
+pub(super) fn basis(machine: &hale_model::proof::StateMachine) -> String {
+    machine
         .saturation
         .basis
         .iter()
         .map(|p| condition(p, None))
         .collect::<Vec<_>>()
-        .join(" ∧ ");
-    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+        .join(" ∧ ")
+}
+
+/// Check the entire nonempty fixed point as the reachable property.
+/// This uses exactly the constructors and writes of explicit state laws.
+pub(super) fn inferred(machine: &hale_model::proof::StateMachine) -> (String, String) {
+    induction(false, machine, machine.fields.len(), basis(machine))
 }
 
 fn induction(
     strengthened: bool,
     machine: &hale_model::proof::StateMachine,
     inputs: usize,
-    property: &Condition<usize>,
+    property: String,
 ) -> (String, String) {
-    let vars = |n| {
-        (0..n)
-            .map(|i| format!("x{i}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let fields = vars(machine.fields.len());
+    let args = vars(inputs);
+    let table = table(machine);
+    let statement = format!("(∀ {args} : BitVec 64, HaleHistory.reachable {table} (fun inv => inv {fields}) → {property})");
+    let proof = (1..machine.initial.len() + machine.writes.len())
+        .fold("by grind".to_owned(), |rest, _| {
+            format!("And.intro (by grind) ({rest})")
+        });
+    (
+        statement,
+        format!(
+            "fun {args} h => {}",
+            induction_witness(machine, strengthened, &fields, &property, &proof)
+        ),
+    )
+}
+
+fn vars(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Give the prefix certificate a list of individually addressable write
+/// rules. Folding this list recovers the induction table by reduction.
+pub(super) fn frame_rules(machine: &hale_model::proof::StateMachine, locus: usize) -> String {
+    let (predicate, mut cases) = table_cases(machine);
+    let writes = cases.split_off(machine.initial.len());
+    let rules = writes
+        .iter()
+        .map(|w| format!("fun inv => {w}"))
+        .collect::<Vec<_>>()
+        .join(",\n    ");
+    cases.push(format!("HaleIR.frameRules frame_rules_{locus} inv"));
+    format!("def frame_rules_{locus} : List (({predicate}) → Prop) :=\n  [ {rules} ]\n\
+        def frame_closed_{locus} (inv : {predicate}) : Prop :=\n  {}", cases.join(" ∧ "))
+}
+
+fn table(machine: &hale_model::proof::StateMachine) -> String {
+    let (predicate, cases) = table_cases(machine);
+    format!("(fun inv : {predicate} => {})", cases.join(" ∧ "))
+}
+
+/// The same initial states and visible transitions for every consumer.
+fn table_cases(machine: &hale_model::proof::StateMachine) -> (String, Vec<String>) {
     let d = machine.fields.len();
     let fields = vars(d);
-    let args = vars(inputs);
-    let property = condition(property, None);
     let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
     let app = |values: &[Term]| {
         let words = values
@@ -157,17 +208,7 @@ fn induction(
             app(&w.after)
         ));
     }
-    let statement=format!("(∀ {args} : BitVec 64, HaleHistory.reachable (fun inv : {predicate_type} => {}) (fun inv => inv {fields}) → {property})",cases.join(" ∧ "));
-    let proof = (1..cases.len()).fold("by grind".to_owned(), |rest, _| {
-        format!("And.intro (by grind) ({rest})")
-    });
-    (
-        statement,
-        format!(
-            "fun {args} h => {}",
-            induction_witness(machine, strengthened, &fields, &property, &proof)
-        ),
-    )
+    (predicate_type, cases)
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
@@ -182,7 +223,8 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String) -> (String, String) {
+pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String,
+    routine_sites: Option<&[(usize, usize)]>) -> (String, String) {
     assert!(!rows.is_empty());
     let mut goals = Vec::new();
     let mut proofs = Vec::new();
@@ -196,6 +238,18 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
             Evidence::Position(p) => {
                 let member = rows.len() - goals.len() - 1;
                 let (goal, proof) = position::statement(definitions, ordinal, member, p);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Invocation { function, method, inputs, post } => {
+                let (goal, proof) = invocation::statement(function.index(), method, *inputs, post);
+                goals.push(goal);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Projection(p) => {
+                let (goal, proof) = program::statement(definitions, ordinal, p, rows, routine_sites);
                 goals.push(goal);
                 proofs.push(proof);
                 continue;
@@ -293,7 +347,7 @@ pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut S
                 property,
                 strengthened,
             } => {
-                let (statement, proof) = induction(*strengthened, state, *inputs, property);
+                let (statement, proof) = induction(*strengthened, state, *inputs, condition(property, None));
                 goals.push(statement);
                 proofs.push(proof);
                 continue;

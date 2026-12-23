@@ -1,6 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
+mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
 use std::{
@@ -9,6 +10,11 @@ use std::{
     path::{Component, Path},
     process::Command,
 };
+
+mod inferred;
+mod lifecycle;
+mod wasm;
+mod wasm_receiver;
 
 fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
     let files = manifest["files"]
@@ -37,6 +43,27 @@ fn check_files(dir: &Path, manifest: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn repetition_rows(m: &Value) -> Result<Vec<&Value>, String> {
+    let mut rows = Vec::new();
+    for key in ["idempotency", "inferred_repetition"] {
+        if let Some(xs) = m.get(key) {
+            let xs = xs.as_array().ok_or("invalid repetition inventory")?;
+            if key == "inferred_repetition" {
+                for r in xs {
+                    let projection = m["method_projections"].as_array().into_iter().flatten()
+                        .find(|p| p["function"] == r["function"])
+                        .ok_or("missing method projection for inferred repetition")?;
+                    if projection["callee"] != r["callee"] {
+                        return Err("direct callee mismatch for inferred repetition".into());
+                    }
+                }
+            }
+            rows.extend(xs);
+        }
+    }
+    Ok(rows)
 }
 
 fn theorem<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -125,6 +152,143 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 || !roots.insert(name)
             {
                 return Err(format!("invalid sampling proof for claim {id}"));
+            }
+            if let Some(cap) = row.get("capacity") {
+                let t = theorem(cap, "theorem")?;
+                let range = cap["range_ordinal"].as_u64().ok_or("missing range claim")?;
+                if t != format!("{name}_capacity") || range == id
+                    || !claims.get(&range).is_some_and(|c| c["model"].is_string())
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid chunk proof for claim {id}"));
+                }
+            }
+            if let Some(output) = row.get("output") {
+                let t = theorem(output, "theorem")?;
+                let n = output["draws"].as_u64().ok_or("missing sample count")?;
+                let limit = row["capacity"]["max_chunk"].as_u64().ok_or("missing chunk limit")?;
+                if t != format!("{name}_output") || n == 0 || n > limit
+                    || !roots.insert(t)
+                {
+                    return Err(format!("invalid sampled output for claim {id}"));
+                }
+                if let Some(trace) = output.get("trace") {
+                    let t = theorem(trace, "theorem")?;
+                    if t != format!("{name}_trace") || trace["status"] != "conditional"
+                        || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled trace for claim {id}"));
+                    }
+                }
+                if let Some(source) = output.get("source") {
+                    match source["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(source, "theorem")?;
+                            if t != format!("{name}_command")
+                                || source["entry"] != format!("sweep_{id}_{slot}_source")
+                                || output.get("trace").is_none() || !roots.insert(t)
+                            {
+                                return Err(format!("invalid sampled command for claim {id}"));
+                            }
+                        }
+                        Some("open") if source.get("theorem").is_none()
+                            && source.get("entry").is_none()
+                            && source["reason"].is_string() => {}
+                        _ => return Err(format!("invalid sampled command status for claim {id}")),
+                    }
+                }
+                if let Some(frames) = output.get("frames") {
+                    let t = theorem(frames, "theorem")?;
+                    if t != format!("{name}_frames") || frames["status"] != "conditional"
+                        || output.get("trace").is_none() || !roots.insert(t)
+                    {
+                        return Err(format!("invalid sampled frames for claim {id}"));
+                    }
+                }
+                if let Some(v) = output.get("visibility") {
+                    match v["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(v, "theorem")?;
+                            if t != format!("{name}_visibility")
+                                || !roots.insert(t)
+                                || ["first", "later", "missed", "overlap", "boundary"]
+                                    .iter()
+                                    .any(|k| v[*k].as_u64().is_none())
+                            {
+                                return Err(format!("invalid visibility proof for claim {id}"));
+                            }
+                            if let Some(depth) = v.get("depth") {
+                                let name_in_package = theorem(depth, "theorem")?;
+                                if name_in_package != format!("{name}_depth")
+                                    || !roots.insert(name_in_package)
+                                    || depth["gap_upper_bound"].as_u64().is_none()
+                                {
+                                    return Err(format!("invalid depth proof for claim {id}"));
+                                }
+                            }
+                            if let Some(scene) = v.get("scene") {
+                                match scene["status"].as_str() {
+                                    Some("checked") => {
+                                        let t = theorem(scene, "theorem")?;
+                                        let axes = rows(output, "axes")?;
+                                        let steps = rows(scene, "steps")?;
+                                        if t != format!("{name}_scene")
+                                            || !roots.insert(t)
+                                            || v.get("depth").is_none()
+                                            || axes.is_empty() || steps.len() != axes.len()
+                                            || axes.iter().chain(steps).any(|n| n.as_u64().is_none_or(|d| d == 0))
+                                            || rows(scene, "objects")?.is_empty()
+                                            || scene["slab_half_width"].as_u64().is_none()
+                                            || scene["background"].as_i64().is_none()
+                                        {
+                                            return Err(format!("invalid camera for claim {id}"));
+                                        }
+                                        if let Some(host) = scene.get("host") {
+                                            let t = theorem(host, "theorem")?;
+                                            if t != format!("{name}_marginal")
+                                                || !roots.insert(t)
+                                                || host["status"] != "conditional"
+                                            {
+                                                return Err(format!("invalid marginal law for claim {id}"));
+                                            }
+                                        }
+                                        if let Some(recording) = scene.get("recording") {
+                                            let t = theorem(recording, "theorem")?;
+                                            if t != format!("{name}_recorded")
+                                                || !roots.insert(t)
+                                                || recording["status"] != "conditional"
+                                                || scene.get("host").is_none()
+                                                || output.get("frames").is_none()
+                                            {
+                                                return Err(format!("invalid recorded image for claim {id}"));
+                                            }
+                                        }
+                                    }
+                                    Some("open") if scene.get("theorem").is_none()
+                                        && scene.get("host").is_none()
+                                        && scene.get("recording").is_none() => {}
+                                    _ => return Err(format!("invalid camera status for claim {id}")),
+                                }
+                            }
+                        }
+                        Some("open") if ["theorem", "depth", "scene"].iter().all(|k| v.get(*k).is_none()) => {}
+                        _ => return Err(format!("invalid visibility status for claim {id}")),
+                    }
+                }
+                if let Some(v) = output.get("variance") {
+                    match v["status"].as_str() {
+                        Some("checked") => {
+                            let t = theorem(v, "theorem")?;
+                            if t != format!("{name}_error") || v["numerator"].as_u64().is_none()
+                                || v["denominator"].as_u64().unwrap_or(0) == 0 || !roots.insert(t)
+                            {
+                                return Err(format!("invalid error coefficient for claim {id}"));
+                            }
+                        }
+                        Some("symbolic") if v.get("theorem").is_none() => {}
+                        _ => return Err(format!("invalid variance status for claim {id}")),
+                    }
+                }
             }
         }
     }
@@ -219,6 +383,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
             for key in [
                 "invocation",
+                "commit",
+                "routed",
                 "update",
                 "storage",
                 "exchange",
@@ -226,9 +392,38 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 "refinement",
                 "execution",
                 "ownership",
+                "repetition",
             ] {
                 if entry.get(key).is_some() {
                     roots.insert(theorem(entry, key)?);
+                }
+            }
+            if entry.get("caller_segments").is_some() {
+                for segment in rows(entry, "caller_segments")? {
+                    let source = theorem(segment, "source")?;
+                    let root = theorem(segment, "theorem")?;
+                    if root != format!("wasm_{source}")
+                        || !rows(m, "lifecycle_pairs")?.iter().any(|row| {
+                            row["function"] == entry["function"] && row["theorem"] == source
+                                && ["hook", "position", "ordinal"].iter().all(|&k| row[k] == segment[k])
+                                && segment["sites"] == json!([row["first_site"], row["second_site"]])
+                        })
+                        || !roots.insert(root)
+                    {
+                        return Err(format!("unmatched caller segment {root}"));
+                    }
+                    if segment["store"].is_object() {
+                        let routed = theorem(&segment["store"], "routed")?;
+                        if routed != format!("{root}_routed") || !roots.insert(routed) {
+                            return Err(format!("unmatched Wasm routed interval {routed}"));
+                        }
+                    }
+                    if segment.get("verified").is_some() {
+                        let checked = theorem(segment, "verified")?;
+                        if checked != format!("{root}_verified") || !roots.insert(checked) {
+                            return Err(format!("unmatched Wasm execution witness {checked}"));
+                        }
+                    }
                 }
             }
             for key in ["execution", "abort"] {
@@ -257,13 +452,110 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             enclosed += 1;
         }
     }
+    let repetitions = repetition_rows(m)?;
+    if let Some(projections) = m.get("method_projections") {
+        let mut checked = BTreeSet::new();
+        for row in projections.as_array().ok_or("invalid method projections")? {
+            let id = row["function"].as_u64().ok_or("missing function identity")?;
+            let root = theorem(row, "theorem")?;
+            if let Some(callee) = row.get("callee") {
+                let target = callee.as_u64().ok_or("invalid projected callee")?;
+                let source = if d["theorem"].is_null() { "slice" } else { "full" };
+                if !checked.contains(&target) || row["edge_source"] != source {
+                    return Err(format!("invalid projection dependency {id} -> {target}"));
+                }
+            }
+            if let Some(view) = row.get("retry") {
+                let linked = repetitions.iter()
+                    .find(|r| r["function"] == id && r["status"] == "proved")
+                    .ok_or_else(|| format!("missing repetition proof for method {id}"))?;
+                let same = theorem(view, "agreement")?;
+                let stable = theorem(view, "theorem")?;
+                if linked["callee"] != row["callee"] {
+                    return Err(format!("direct callee mismatch for retry correspondence {id}"));
+                }
+                if same != format!("retry_view_{id}") || !roots.insert(same)
+                    || stable != format!("functional_retry_{id}") || !roots.insert(stable)
+                    || view["pack"] != format!("pack_{id}") || view["unpack"] != format!("unpack_{id}")
+                {
+                    return Err(format!("invalid retry correspondence for method {id}"));
+                }
+                for key in ["invocations", "lost_retry"] {
+                    if view.get(key).is_some() {
+                        let runs = theorem(view, key)?;
+                        if runs != format!("{key}_{id}") || !roots.insert(runs) {
+                            return Err(format!("invalid invocation history for method {id}"));
+                        }
+                    }
+                }
+                if let Some(history) = view.get("history") {
+                    let trace = theorem(history, "theorem")?;
+                    if history["status"] != "conditional"
+                        || history["provider"] != format!("reports_{id}")
+                        || history["provider"] != linked["storage"]["history"]["reports"]
+                        || trace != format!("functional_history_{id}") || !roots.insert(trace)
+                    {
+                        return Err(format!("invalid functional history for method {id}"));
+                    }
+                    if let Some(inner) = history.get("internal") {
+                        let hidden = theorem(inner, "theorem")?;
+                        if inner["status"] != "conditional"
+                            || hidden != format!("private_history_{id}") || !roots.insert(hidden)
+                        {
+                            return Err(format!("invalid private history for method {id}"));
+                        }
+                    }
+                }
+            }
+            if let Some(direct) = row.get("direct_repetition") {
+                let pending = repetitions.iter().any(|r| r["function"] == id &&
+                    r["callee"] == row["callee"] && r["source"] == "composition" &&
+                    r["status"] == "unresolved");
+                if row.get("retry").is_some() || row.get("callee").is_none() || !pending {
+                    return Err(format!("invalid direct repetition for method {id}"));
+                }
+                if direct.get("lost_retry").is_some() {
+                    let lost = theorem(direct, "lost_retry")?;
+                    if direct["status"] != "proved" || lost != format!("lost_retry_{id}") || !roots.insert(lost) {
+                        return Err(format!("invalid direct loss history for method {id}"));
+                    }
+                }
+                let name = match direct["status"].as_str() {
+                    Some("proved") => Some(format!("invocations_{id}")),
+                    Some("refuted") => {
+                        let witness = &direct["counterexample"];
+                        for (key, fields) in [("state", "fields"), ("arguments", "arguments")] {
+                            let values = rows(witness, key)?;
+                            if values.len() != rows(row, fields)?.len() || values.iter().any(|x| !x.is_i64()) {
+                                return Err(format!("invalid retry witness for method {id}"));
+                            }
+                        }
+                        Some(format!("retry_witness_{id}"))
+                    }
+                    Some("unresolved") if direct["theorem"].is_null() => None,
+                    _ => return Err(format!("invalid direct repetition for method {id}")),
+                };
+                if let Some(expected) = name {
+                    let t = theorem(direct, "theorem")?;
+                    if t != expected || !roots.insert(t) {
+                        return Err(format!("invalid direct repetition theorem for method {id}"));
+                    }
+                }
+            }
+            if !checked.insert(id) || root != format!("method_behavior_{id}") || !roots.insert(root) {
+                return Err(format!("invalid method projection {id}"));
+            }
+        }
+    }
     // Method annotations have resolved function identities of their
     // own. Both a proof and a counterexample can supply a theorem root.
     // Neither belongs in the denominator of claims-block ordinals.
-    if let Some(methods) = m.get("idempotency") {
+    if !repetitions.is_empty() {
         let mut functions = BTreeSet::new();
         let mut proved = BTreeSet::new();
-        for method in methods.as_array().ok_or("invalid idempotency inventory")? {
+        let mut stores = BTreeMap::new();
+        let mut guarded = BTreeSet::new();
+        for method in repetitions {
             let id = method["function"]
                 .as_u64()
                 .ok_or("missing method identity")?;
@@ -284,6 +576,52 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                 {
                     return Err(format!("invalid failure theorem for function {id}"));
                 }
+                guarded.insert(id);
+            }
+            if let Some(storage) = method.get("storage") {
+                let leaf = if method["source"] == "composition" {
+                    let target = method["callee"].as_u64().ok_or("missing callee")?;
+                    *stores.get(&target).ok_or("missing callee storage contract")?
+                } else {
+                    id
+                };
+                let projection = theorem(storage, "projection")?;
+                let after = theorem(storage, "theorem")?;
+                if method["status"] != "proved" || storage["status"] != "conditional"
+                    || storage["operation"] != leaf || projection != format!("implements_{id}")
+                    || after != format!("after_commit_{id}") || !roots.insert(projection)
+                    || !roots.insert(after)
+                {
+                    return Err(format!("invalid storage evidence for function {id}"));
+                }
+                if let Some(history) = storage.get("history") {
+                    let reports = theorem(history, "reports")?;
+                    let trace = theorem(history, "theorem")?;
+                    // Prior packages had no separate refusal trace. If a
+                    // route is supplied, it must follow this method and
+                    // the guard of the resolved storage operation.
+                    if history.get("events").is_some() || history.get("uncommitted_rejection").is_some() {
+                        let gate = if guarded.contains(&leaf) {
+                            json!(format!("admission_{leaf}"))
+                        } else {
+                            Value::Null
+                        };
+                        if history["events"]["completed"] != "events"
+                            || history["events"]["refused"] != "stopped"
+                            || history["events"]["route"] != format!("events_{id}")
+                            || history.get("uncommitted_rejection") != Some(&gate)
+                        {
+                            return Err(format!("invalid history evidence for function {id}"));
+                        }
+                    }
+                    if history["status"] != "conditional" || reports != format!("reports_{id}")
+                        || trace != format!("history_{id}") || !roots.insert(reports)
+                        || !roots.insert(trace)
+                    {
+                        return Err(format!("invalid history evidence for function {id}"));
+                    }
+                }
+                stores.insert(id, leaf);
             }
             match method["status"].as_str() {
                 Some(status @ ("proved" | "refuted")) => {
@@ -312,6 +650,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             }
         }
     }
+    inferred::inventory(m, &mut roots)?;
+    lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
     }
@@ -324,18 +664,22 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             model_only.push(id)
         }
     }
-    let summary = json!({
+    let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
-        "idempotency":m["idempotency"],"sampling":m["sampling"],
+        "idempotency":m["idempotency"],"sampling":m["sampling"],"inferred_repetition":m["inferred_repetition"],
+        "method_projections":m["method_projections"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
     });
+    if let Some(pairs) = m.get("lifecycle_pairs") {
+        summary["lifecycle_pairs"] = pairs.clone();
+    }
     Ok((roots, summary))
 }
 
@@ -343,10 +687,60 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
 /// constants before walking dependencies or folding imported modules.
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
-    let Some(methods) = m["idempotency"].as_array() else {
-        return Ok(());
-    };
-    for method in methods {
+    for row in m["method_projections"].as_array().into_iter().flatten() {
+        let name = theorem(row, "theorem")?;
+        let proof = declarations.get(name).ok_or_else(|| format!("missing theorem `{name}`"))?;
+        let expected = row.get("callee").map(|c| format!("method_behavior_{c}"));
+        let direct = proof.proof_uses.iter().filter(|dep| dep.strip_prefix("method_behavior_")
+            .is_some_and(|id| id.parse::<u64>().is_ok()));
+        if !direct.eq(expected.iter()) {
+            return Err(format!("direct callee mismatch for {name}"));
+        }
+        let result = &row["direct_repetition"];
+        for direct in ["theorem", "lost_retry"].into_iter().filter_map(|key| result[key].as_str()) {
+            let uses = &declarations.get(direct).ok_or_else(|| format!("missing theorem `{direct}`"))?.proof_uses;
+            let stable = format!("Functional.idempotent_{}", row["function"]);
+            if !uses.contains(name) || (result["status"] == "proved" && !uses.contains(&stable)) {
+                return Err(format!("direct repetition dependency mismatch for {name}"));
+            }
+        }
+        if let Some(view) = row.get("retry") {
+            let same = theorem(view, "agreement")?;
+            let stable = theorem(view, "theorem")?;
+            let agreement = declarations.get(same).ok_or_else(|| format!("missing theorem `{same}`"))?;
+            let law = declarations.get(stable).ok_or_else(|| format!("missing theorem `{stable}`"))?;
+            let expected = row.get("callee").map(|c| format!("retry_view_{c}"));
+            let direct = agreement.proof_uses.iter().filter(|dep| dep.strip_prefix("retry_view_")
+                .is_some_and(|id| id.parse::<u64>().is_ok()));
+            let source = format!("idempotent_{}", row["function"]);
+            if !direct.eq(expected.iter()) || !law.proof_uses.iter().any(|dep| dep == same)
+                || !law.proof_uses.iter().any(|dep| dep == &source)
+                || !law.proof_uses.iter().any(|dep| dep == name)
+            {
+                return Err(format!("retry correspondence dependency mismatch for {name}"));
+            }
+            for key in ["invocations", "lost_retry"] {
+                if view.get(key).is_none() {
+                    continue;
+                }
+                let runs = theorem(view, key)?;
+                let terms = declarations.get(runs).ok_or_else(|| format!("missing theorem `{runs}`"))?;
+                if !terms.proof_uses.contains(name) || !terms.proof_uses.contains(stable) {
+                    return Err(format!("invocation history dependency mismatch for {name}"));
+                }
+            }
+            if let Some(history) = view.get("history") {
+                for part in std::iter::once(history).chain(history.get("internal")) {
+                    let trace = theorem(part, "theorem")?;
+                    let terms = declarations.get(trace).ok_or_else(|| format!("missing theorem `{trace}`"))?;
+                    if !terms.proof_uses.contains(same) || !terms.proof_uses.contains(stable) {
+                        return Err(format!("functional history dependency mismatch for {name}"));
+                    }
+                }
+            }
+        }
+    }
+    for method in repetition_rows(m)? {
         let Some(name) = method["theorem"].as_str() else {
             continue;
         };
@@ -365,6 +759,87 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
         if !direct.eq(expected.iter()) || method.get("callee").is_some() != expected.is_some() {
             return Err(format!("direct callee mismatch for {name}"));
         }
+        if let Some(storage) = method.get("storage") {
+            let project = theorem(storage, "projection")?;
+            let root = theorem(storage, "theorem")?;
+            let id = method["function"].as_u64().ok_or("missing storage operation")?;
+            let step = match method["callee"].as_u64() {
+                Some(target) => format!("implements_{target}"),
+                None => format!("method_projection_{id}"),
+            };
+            let mut dependencies = vec![(project, step.as_str()), (root, project), (root, name)];
+            let prior;
+            if let Some(history) = storage.get("history") {
+                let reports = theorem(history, "reports")?;
+                let trace = theorem(history, "theorem")?;
+                match method["callee"].as_u64() {
+                    Some(target) => {
+                        prior = format!("reports_{target}");
+                        dependencies.push((reports, &prior));
+                    }
+                    None => {
+                        dependencies.extend([(reports, step.as_str()), (reports, project)]);
+                    }
+                }
+                dependencies.extend([(trace, reports), (trace, name)]);
+            }
+            for (src, needed) in dependencies {
+                if !declarations.get(src).is_some_and(|d| d.proof_uses.iter().any(|dep| dep == needed)) {
+                    return Err(format!("storage dependency mismatch for {src} -> {needed}"));
+                }
+            }
+        }
+    }
+    for entry in m["artifact"]["entries"].as_array().into_iter().flatten() {
+        wasm::dependencies(m, entry, declarations)?;
+        for segment in entry["caller_segments"].as_array().into_iter().flatten() {
+            let root = theorem(segment, "theorem")?;
+            let proof = declarations.get(root).ok_or_else(|| format!("missing theorem `{root}`"))?;
+            for dep in [theorem(segment, "source")?, theorem(entry, "dispatch")?] {
+                if !proof.proof_uses.contains(dep) {
+                    return Err(format!("missing direct caller dependency {root} -> {dep}"));
+                }
+            }
+        }
+    }
+    inferred::dependencies(m, declarations)?;
+    lifecycle::dependencies(m, declarations)
+}
+
+// Share one invocation for inventory checks that need imported terms.
+fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut text = String::new();
+    inferred::batches::statements(m, &mut text)?;
+    let frame_end = text.len();
+    lifecycle::statements(m, &mut text)?;
+    let calls_end = text.len();
+    text.push_str(&wasm_receiver::statements(m)?);
+    wasm::statements(m, &mut text)?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("FrameInventory.lean");
+    std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        let frames = "commit boundaries do not match the imported frame";
+        let calls = "lifecycle rows do not match the imported calls";
+        let mut reasons = Vec::new();
+        if frame_end > 0 {
+            reasons.push(frames);
+        }
+        if calls_end > frame_end {
+            reasons.push(calls);
+        }
+        if text.len() > calls_end {
+            reasons.push("Wasm caller layouts do not match the imported cursors or Wasm receiver layouts do not match the imported methods");
+        }
+        return Err(reasons.join(" or "));
     }
     Ok(())
 }
@@ -408,7 +883,8 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         return Err("Lean did not build the package".into());
     }
     check_files(dir, &manifest)?;
-    if !Command::new(lake)
+    check_inventory(&manifest, &lake, dir, &path)?;
+    if !Command::new(&lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])
         .arg(&helper)
@@ -424,6 +900,9 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let input = fs::read_to_string(dump).map_err(io)?;
     let rows = declarations(&input)?;
     check_callees(&manifest, &rows)?;
+    sampling::check(&manifest, &rows)?;
+    sampling::confirm(&manifest, &lake, dir, &path)?;
+    wasm_receiver::histories(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
@@ -450,6 +929,116 @@ mod tests {
         assert_eq!(summary["model_theorems"], 1);
         assert_eq!(summary["sampling"], m["sampling"]);
         let valid = m["sampling"][0].clone();
+        m["sampling"][0]["capacity"] =
+            json!({"range_ordinal":0,"theorem":"c_3_sampling_1_capacity"});
+        assert!(inventory(&m).is_err());
+        m["theorems"].as_array_mut().unwrap().push(json!({"ordinal":5,"name":"range","theorem":"c_5"}));
+        m["sampling"][0]["capacity"]["range_ordinal"] = json!(5);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_capacity"));
+        m["sampling"][0]["output"] = json!({"theorem":"c_3_sampling_1_output","draws":4});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["capacity"]["max_chunk"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_output"));
+        m["sampling"][0]["output"]["trace"] =
+            json!({"theorem":"c_3_sampling_1_trace","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_trace"));
+        m["sampling"][0]["output"]["trace"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["status"] = json!("conditional");
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_0_trace");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["trace"]["theorem"] = json!("c_3_sampling_1_trace");
+        m["sampling"][0]["output"]["source"] =
+            json!({"status":"open","reason":"unsupported"});
+        assert!(!inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        m["sampling"][0]["output"]["source"] = json!({
+            "theorem":"c_3_sampling_1_command","entry":"sweep_3_1_source","status":"checked"
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_command"));
+        for (key, value) in [
+            ("status", "open"), ("entry", "sweep_3_2_source"), ("theorem", "c_3_sampling_0_command")
+        ] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["source"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["frames"] =
+            json!({"theorem":"c_3_sampling_1_frames","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_frames"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_3_sampling_0_frames")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["frames"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("trace");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["visibility"] = json!({"status":"checked","theorem":"c_3_sampling_1_visibility","first":1,"later":0,"missed":0,"overlap":0,"boundary":0});
+        assert!(inventory(&m)
+            .unwrap()
+            .0
+            .contains("c_3_sampling_1_visibility"));
+        m["sampling"][0]["output"]["visibility"]["depth"] =
+            json!({"theorem":"c_3_sampling_1_depth","gap_upper_bound":10});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_depth"));
+        m["sampling"][0]["output"]["axes"] = json!([2]);
+        m["sampling"][0]["output"]["visibility"]["scene"] = json!({
+            "theorem":"c_3_sampling_1_scene","status":"checked","steps":[3],
+            "objects":[{"center":[1],"value":3,"squared_radius":1,"depth":5,"closed":true}],
+            "background":0,"slab_half_width":4
+        });
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_scene"));
+        for axes in [json!([]), json!([0]), json!([2, 1]), json!([-1])] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["axes"] = axes;
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut wrong = m.clone();
+        wrong["sampling"][0]["output"]["visibility"]["scene"]["steps"] = json!([0]);
+        assert!(inventory(&wrong).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"] =
+            json!({"theorem":"c_3_sampling_1_marginal","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_marginal"));
+        m["sampling"][0]["output"]["visibility"]["scene"]["recording"] =
+            json!({"theorem":"c_3_sampling_1_recorded","status":"conditional"});
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_recorded"));
+        for (key, value) in [("status", "checked"), ("theorem", "c_2_sampling_1_recorded")] {
+            let mut wrong = m.clone();
+            wrong["sampling"][0]["output"]["visibility"]["scene"]["recording"][key] = json!(value);
+            assert!(inventory(&wrong).is_err());
+        }
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"].as_object_mut().unwrap().remove("frames");
+        assert!(inventory(&missing).is_err());
+        let mut missing = m.clone();
+        missing["sampling"][0]["output"]["visibility"]["scene"]
+            .as_object_mut().unwrap().remove("host");
+        assert!(inventory(&missing).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("unconditional");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"]["host"]["status"] = json!("conditional");
+        m["sampling"][0]["output"]["visibility"]["scene"]["status"] = json!("open");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["scene"] =
+            json!({"status":"open","reason":"no_regular_grid_fit"});
+        m["sampling"][0]["output"]["visibility"]["depth"]["gap_upper_bound"] = json!(-1);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"]["status"] = json!("open");
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["visibility"] =
+            json!({"status":"open","reason":"integer_overflow"});
+        m["sampling"][0]["output"]["variance"] = json!({"status":"checked","numerator":1,"denominator":0,"theorem":"c_3_sampling_1_error"});
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["variance"]["denominator"] = json!(4);
+        assert!(inventory(&m).unwrap().0.contains("c_3_sampling_1_error"));
+        m["sampling"][0]["output"]["draws"] = json!(5);
+        assert!(inventory(&m).is_err());
+        m["sampling"][0]["output"]["draws"] = json!(4);
+        m["sampling"][0]["capacity"]["theorem"] = json!("c_3_sampling_2_capacity");
+        assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid, valid]);
         assert!(inventory(&m).is_err());
         m["sampling"] = json!([valid]);
@@ -494,6 +1083,45 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["idempotency"][1]["status"] = json!("refuted");
         m["idempotency"][0]["theorem"] = Value::Null;
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn inferred_history_uses_the_actual_route_and_leaf_guard() {
+        let mut m = json!({
+            "theorems": [], "not_emitted": [],
+            "method_projections":[
+                {"function":9, "theorem":"method_behavior_9"},
+                {"function":3, "theorem":"method_behavior_3", "callee":9, "edge_source":"slice"}
+            ],
+            "inferred_repetition":[
+                {"function":9,"status":"proved","theorem":"idempotent_9",
+                 "rejections":["Fault::Denied"], "failure_theorem":"failure_preserves_9",
+                 "storage":{"status":"conditional","operation":9,"projection":"implements_9",
+                            "theorem":"after_commit_9"}},
+                {"function":3,"status":"proved","theorem":"idempotent_3",
+                 "callee":9,"source":"composition","edge_source":"slice",
+                 "storage":{"status":"conditional","operation":9,"projection":"implements_3",
+                            "theorem":"after_commit_3","history":{
+                     "status":"conditional","reports":"reports_3","theorem":"history_3",
+                     "events":{"route":"events_3","completed":"events","refused":"stopped"},
+                     "uncommitted_rejection":"admission_9"
+                 }}}
+            ]
+        });
+        assert!(inventory(&m).unwrap().0.contains("history_3"));
+        for (pointer, value) in [
+            ("/storage/history/events/route", json!("events_9")),
+            ("/storage/history/events/refused", json!("events")),
+            ("/storage/history/uncommitted_rejection", Value::Null),
+            ("/storage/history/uncommitted_rejection", json!("admission_3")),
+            ("/callee", json!(7)),
+        ] {
+            let mut bad = m.clone();
+            *bad["inferred_repetition"][1].pointer_mut(pointer).unwrap() = value;
+            assert!(inventory(&bad).is_err(), "{pointer}");
+        }
+        m["method_projections"].as_array_mut().unwrap().pop();
         assert!(inventory(&m).is_err());
     }
 

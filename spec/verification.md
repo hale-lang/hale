@@ -2100,6 +2100,30 @@ For each discovered position, `Proofs.lean` includes
 These additional roots are included in `ingest-lean` coverage without
 increasing the number of claims or the linked count.
 
+For each listed row, package ingestion requires a direct dependency
+from `c_N_sampling_i` to `sampling_evidence_<digest>`, the theorem
+that applies `HaleIR.Sampling.checked` to the refinement. The digest
+is lowercase SHA-256 of the UTF-8 prefix `hale:sampling:v1:` followed
+by the complete compact JSON row with object keys sorted recursively.
+Array order matters. Before folding imports, the importer checks the
+claim and range dependencies and the supporting theorem arguments.
+It independently validates the reported assumptions and observations
+against the contract schema used for emission.
+
+The importer also asks Lean to compare the inventory with the compiled
+definitions and theorem types. This includes the signature, chunk bounds
+and membership, header code points, loop extents, draw count and domain,
+update and accumulator, source binding count and printed slot, variance,
+visibility counts, depth bound and camera geometry wherever present.
+Changing the same header in both the source and the sweep still fails
+if it differs from the reported lines. The comparison runs only for
+packages with sampling rows. Any disagreement stops coverage generation.
+
+Regenerate older sampling packages with `--lean-derive`. Source
+extraction remains a compiler obligation. The manifest selects the roots,
+and successful ingestion does not authenticate source files, establish
+the random generator law or discharge host and backend premises.
+
 * An observation is one complete input vector. The evaluator overwrites
   the running total at every call. The signal is the signed result of the
   reference at zero. Folding any group member over any finite batch from
@@ -2129,10 +2153,333 @@ increasing the number of claims or the linked count.
   absolute error tends to zero too. A fixed positive tolerance gives
   only the finite error bound.
 
+**Checked chunk capacity.** For a scalar sampling proof, discovery can
+use a second proved claim with one universal result and a pair of
+inclusive comparisons against signed constants. The comparisons must
+bound exactly the same word from below and above. The compiler sets
+the accumulator of a selected member to zero and removes additions
+and subtractions of zero. It matches the remaining word to the bounded
+term by positional renaming, preserving repeated arguments. This can
+match a call whose parameters were reordered during projection.
+
+A match emits `c_N_sampling_i_capacity` and records the proof, source
+range ordinal, member, endpoints and `max_chunk` in the sampling row's
+`capacity` field. Lean checks the selected member against the model and
+the refinement, applies the independent bound theorem, and checks both
+endpoint products. For a signed lower bound L and upper bound U, the
+chosen limit K satisfies
+
+```text
+-2^63 <= K * min(L, 0)
+          K * max(U, 0) < 2^63
+```
+
+The count is capped at 2^64 - 1 even if every contribution is zero.
+Every zero-seeded batch of length at most K has a representable signed
+sum. The same holds for each prefix. A segmentation with this length
+bound and a permutation of all samples satisfies the exact partition
+requirement. The caller still must establish the segmentation, its
+lengths and exact widening. An unavailable or unrelated bound leaves
+the original fold and expectation proofs intact.
+
 Source extraction, scene selection, actual sampling, target arithmetic,
 the batch driver, image encoding and the link to the backend remain
 outside this model theorem. The typed expression, the folded calls and
 their observations are checked separately from those obligations.
+
+**Sampled commands.** The optional `sampling[].output` record is
+available only if the compiler projects the whole body of an ordinary
+command. The projection starts with an optional sequence of literal
+`println` calls and follows zero-based ranges in source order. At each
+coordinate, a zero-initialized word accumulates the results of a
+positive fixed number of calls. Each update consumes a fresh
+`std::rand::next_int` with a fixed positive upper bound. The arguments
+can use pure word expressions over the draw and coordinate indices.
+The accumulator is passed unchanged in its inferred position. The
+iteration index cannot be observed, and the final statement prints
+the accumulator once. Call identities come from the type checker.
+Unprojected commands leave any independent refinement, exposure
+statistics and capacity theorems available.
+
+`HaleIR.Sampling.Sweep` records the index space, argument expressions,
+resolved member and draw contract in the application model.
+`c_N_sampling_i_output` is a replay root of type
+`HaleIR.Sampling.Rendered`. Its checked premises include a capacity
+proof covering the draw count and membership of the actual callee.
+The kernel evaluates the arguments and the selected update body. It
+proves exact signed totals for every input tape of the required shape.
+`MatchesOutput` observes the whole ordered list of printed lines,
+including literal lines and repeated observations. A failed execution
+has no successful observation. The theorem preserves the prefix lines
+as data. Interpreting a header as metadata for an external image
+format requires a separate format check.
+
+The optional `c_N_sampling_i_command` theorem checks the typed entry
+against that sweep. In `HaleIR.Sampling.Command.Source`, a header print
+retains its string or signed literal. Each nested range has its own
+bound. Inside the ranges, a mutable word starts at the source initializer.
+A counted loop introduces the actual counter and retains local expressions
+on either side of the draw. Slots follow lexical order. The assignment
+contains the resolved body and *all* of its original operands, including
+the running word. A final signed print reads the designated word slot.
+
+`Command.Projects` proves that exactly the valid tapes can supply the
+entry. On those tapes it preserves request order, returned draws and
+printed lines. `Command.Executes` uses the same driver and result type
+as the ordered trace. Its outcomes agree with the specification even
+when a driver refuses a request and changes its state.
+`Command.Projects.histories` proves that successive invocations on
+a valid multi-frame tape produce exactly the records consumed by
+the numerical reader, including any stopped frame. Tape rejection
+is distinct from a host refusal on a valid tape. The proof is by
+induction over the nested ranges and the iteration count. At every
+iteration the kernel checks the arguments obtained by evaluating the
+lexical bindings against those of the closed reduction for arbitrary
+coordinates, counter, draw and accumulator.
+
+This check caps the combined number of axes, bindings and arguments at
+128 and charges 32,768 nodes for local terms and their substitutions.
+An unsupported substitution or a limit leaves just `output.source`
+open. Resolution of typed calls, extraction of pure word terms, matching
+the supported statement forms and serialization remain trusted.
+
+For each coordinate, a fixed population consists of the integers from
+zero up to the exclusive bound. The reference maps each integer and
+the coordinate to a contribution. Statistical guarantees assume
+independent uniform draws with replacement at this coordinate across
+all frames. No independence between coordinates is needed. For F
+positive frames of D draws each, split the tape into F consecutive
+groups, execute the same word reduction on each, widen the printed
+totals and divide their sum by F × D exactly. Each normalized pixel is
+unbiased. The expected sum of squared errors over the image is the sum
+of the population variances divided by F × D. The expected sum of
+absolute errors converges to zero as F increases.
+
+`WithinImage` accepts other decoded observations that succeed within
+a nonnegative absolute tolerance d on every supported tape. The
+theorem transfers that relation to the reference. For P coordinates
+the expected sum of squared errors is at most twice the exact error
+expectation plus 2 × d² × P. This statement does not require independent
+rounding errors. A nonzero fixed display tolerance need not vanish.
+
+For a chain of ordered comparisons, `c_N_sampling_i_visibility`
+checks the alternatives at every coordinate and draw in the support.
+The relation uses mathematical integers. It checks that every input
+expression, guard operand, candidate and fallback fits a signed word,
+including hidden alternatives. The first satisfied comparison wins.
+The conclusion relates this selection to the exact contribution used
+for the image. For `x < y` or `x ≤ y` the
+signed margin is `y - x`. A zero margin satisfies only the closed
+comparison. The manifest records how often
+the first candidate, a later candidate or the fallback wins. Separate
+counts report multiple satisfied comparisons and any zero margin.
+
+A numerical implementation can supply the scores and candidate values
+through `Visibility.Errors`. For each score, require exact agreement or
+absolute perturbation strictly below the magnitude of the margin. This
+forces exact agreement at tangencies. Selection is then identical. If
+each selected value is within η of the exact value and normalization
+and display add at most δ per pixel, `Certified.numerical` establishes
+the image bound above with d = η + δ. All samples and pixels must be
+present. The model imposes no particular mechanism for computing or
+rounding approximate scores. When that total tolerance tends to zero
+with more frames, `Certified.converges` preserves convergence of the
+expected sum of absolute errors over the entire image.
+
+The conditional interpretation in `c_N_sampling_i_depth` treats a layer
+as a solid along the positive ray. At rational depth t, compare the
+squared distance from its center depth with its signed margin, using
+the layer's own strict or closed comparison. For projected spheres
+the margin is r² − dx² − dy². The kernel checks the resulting equivalence
+to the three-coordinate squared distance test. For other applications
+this geometric interpretation is optional.
+
+The compiler proposes a nonnegative upper bound B on every margin,
+including hidden alternatives. The kernel rechecks it over the full
+support. Let w be a nonnegative slab half-width with w² ≥ B. Assume
+center depths at least w, in layer order, separated by more than 2w.
+For example, the proof constructs equally spaced centers starting at
+w + 1 with spacing 2w + 1. Each ray either misses every solid or the
+selected layer has an intersection and all its intersections precede
+those of all other layers. The selected value agrees with the signed
+contribution in the output theorem. This relation uses solid membership
+and requires no computation of a surface root. Interleaved depth ranges,
+perspective projection and continuous pixel integrals need separate
+specifications.
+
+For a regular grid the compiler attempts an independent geometric
+witness. The candidates are ordered integer factorizations of the
+number of possible draws, one subpixel stride per axis. The last axis
+varies fastest, for both pixels and their subpixels. For a signed
+margin g and unit vector eᵢ, the candidate center component Cᵢ
+satisfies `2 Cᵢ = g(eᵢ) − g(0) + 1`. The squared radius is
+`g(0) + sum(Cᵢ²)`. The search requires at least two points per axis,
+integer centers, nonnegative squared radii and constant layer values
+and background. It checks every coordinate, draw and layer against
+the candidate, even after an earlier success. It tries multiple grid
+shapes within 262,144 work units, charging for every divisor attempted
+and for support size times rank times one plus the number of layers.
+The first complete fit supplies one possible scene. No uniqueness or
+agreement off the finite grid is implied.
+
+The kernel checks `c_N_sampling_i_scene` against the original expression.
+Its `Camera` contains the extents, strides, centers, squared radii, tie
+rules, layer values, background and a slab half-width w. The compiler
+chooses the smallest integer w covering every radius. The theorem
+checks coverage and supplies center depths w + 1, 3w + 2 and so on.
+The camera layout and image relations require at least one spatial
+axis with every extent positive. A header without pixels cannot
+satisfy these relations by ranging over an empty grid.
+At every supported position and draw the reconstructed contact scores
+and values agree with the full list of alternatives. The theorem
+certifies the frontmost intersection or miss, the ordered output
+lines, the expected pixel values and the equality of squared image
+error with the reduction proof. Expected absolute image error tends
+to zero under the same sampling law, including for successful
+observations with vanishing tolerance.
+
+The optional `c_N_sampling_i_marginal` theorem takes a nonempty finite
+population of seeds. Repeated entries have multiplicity. For each
+coordinate, map the population to tapes of length n and supply a
+permutation to a fixed number of copies of the Cartesian product of
+the one-draw list with itself n times. `HaleIR.Sampling.Marginal.Histogram` expresses
+this finite check. Its proof implies that every emitted tape is valid
+and its expectation on every statistic agrees with the product law.
+The number of independent draws required at one coordinate is the
+number of frames times the number of draws per frame.
+
+The population may vary with the number of frames. For example, four
+draws per frame from four alternatives require support for 4^(4f)
+different tapes at each coordinate after f frames. A deterministic
+driver with a single initial 64-bit state and no fresh inputs could
+supply at most 2^64 tapes, insufficient by nine frames. A backend must
+justify its own draw law to transfer the expectation guarantee. Exact
+per-tape results remain available independently of that law.
+
+This suffices for the ordered single-frame observation and transfers
+unbiasedness and expected squared error to normalized output over
+the seed population. A constructed witness reuses a single product
+tape across coordinates. No independence between coordinates is
+needed. Numerical observations may depend on all seed state. The
+`Reads` premise requires them to succeed at every supported seed and
+pixel and differ from the exact camera average by at most a uniform
+absolute tolerance. The aggregate squared error bound and convergence
+of expected absolute error at vanishing tolerance apply to that
+joint population.
+
+The `substitute` field compares two commands certified independently
+against one explicit camera. Require equal headers and draws per pixel.
+Then the coordinate order, requested bound, valid tape set and ordered
+outputs over every valid tape agree. Two commands can have the same
+refinement and range claims while printing different headers. This
+relation requires the separate camera proofs and interface equalities.
+This successful-output relation also supplies the premises for
+the ordered call comparison below.
+
+The host theorem is conditional. A fixed finite seed space may
+fail the multiplicity test even for one frame. For a nontrivial
+draw domain it cannot cover all finite tape lengths. The limit
+quantifies over populations indexed by frame count. The compiler
+neither enumerates those populations during verification nor assumes
+that a particular random generator satisfies the premise.
+
+The object at `sampling[].output.visibility.scene` records the inferred
+parameters or the reason reconstruction remained open. In particular
+a failed fit does not affect the ordered comparisons, the independently
+proved range or the statistical error law.
+
+For each projected sweep, `c_N_sampling_i_trace` gives a
+`HaleIR.Sampling.Host.Certified` contract. It uses the same update and
+argument mapping as the image theorem. The required sequence is defined
+by the header, ordered coordinates, bound, tape and specified signal.
+Each draw precedes its coordinate's line. The full schedule contains
+the header length plus the coordinate count times one plus the number
+of draws per coordinate. Filtering the successful schedule for writes
+recovers the command output. This proof uses no distributional or
+geometric assumptions.
+
+A backend supplies a `Host.Driver` over its own state and error types.
+On a draw the driver sees the exclusive upper bound. On a write it sees
+the requested text. A success commits the event, including the answer
+from the tape for a draw, and advances the state. A refusal has its own
+post-state and error. The `outcomes` field proves that running the
+projected schedule gives exactly `Host.Observed` on the required
+sequence. The `failure` field applies to every decomposition into a
+successful prefix, one refused request and an arbitrary suffix. Only
+the prefix is committed. A failed draw supplies no answer.
+
+The manifest records this conditional result in `sampling[].output.trace`.
+The host must bind successful draws to a valid tape, preserve call order,
+write complete lines atomically and stop on the first error. A partial
+run can use any valid tape extending the answers it observed. Byte
+encoding, actual device behavior, runtime error handling and linked
+execution remain open. For substitution, give the trace theorem's
+`substitute` field the `lines`, `order`, `requests`, `domain` and
+`output` fields from `Marginal.Agreement`, or prove them separately.
+The result preserves accepted tapes and every outcome for the same
+driver and initial state, including error states.
+
+For repeated invocations, `c_N_sampling_i_frames` checks the signed
+lines of each frame in the ordered trace. The host state carries across
+frame boundaries. A failed request ends the sequence and retains the
+last frame's completed prefix, refusal and post-state. The reader
+rejects histories with a failure or the wrong frame count. It checks
+the header and line count of every frame and verifies that every
+data line is a canonical signed decimal before reading a coordinate.
+A malformed line invalidates every reading from that history, even
+at other coordinates. The proof relates exact
+integer addition of these values and rational division by the total
+number of draws per coordinate to the normalized estimate. A valid
+tape supplies that many in-range values to each coordinate.
+
+When camera inference succeeds, `c_N_sampling_i_recorded` proves
+unbiasedness, the exact expected total squared error and convergence
+of the expected total absolute error for these decoded readings. It
+requires a positive frame count, the product law at each coordinate
+and completion for **every** seed in the population. No premise about
+the numeric value observed on a successful run is needed. The
+`observed` field proves the decoded values satisfy `Marginal.Reads`
+for this camera with zero tolerance. Every seed supplies a reading at
+the all-zero coordinate and at every other position in the grid. One
+witness uses the product tape shared across all coordinates with an
+always-accepting driver. This witness does not discharge the random
+generator law or the host contract for a concrete runtime. A host
+using rounded values still owes the corresponding error bound.
+Two implementations with the same checked camera, header and draws
+per coordinate preserve entire histories under this driver interface,
+including failures. Their declared claims alone are insufficient.
+
+For small finite spaces, discovery also proposes a reduced rational
+value for the sum of coordinate variances. With D possible draws and
+signed signal values x, each coordinate contributes
+`(D × sum(x²) - sum(x)²) / D²`. The calculator evaluates the projected
+words using their wrapping semantics and accumulates these moments
+with checked integers. `c_N_sampling_i_error` checks the coefficient
+again by kernel evaluation of the rational definition. Its conclusion
+covers every positive number of frames. The manifest records the
+numerator and denominator in `sampling[].output.variance`. The expected
+sum of squared errors equals that coefficient divided by the total
+draws per coordinate. The number of possible draw values can differ
+from the number of draws per frame.
+
+The optional calculation limits the index space to 32 axes and
+131,072 units of work. The estimate multiplies the number of
+coordinates and possible draws by the sum of the expression sizes,
+rank, coordinate count and population size. A data-dependent loop,
+excess work or a moment outside the calculator's range leaves a
+symbolic error identity with the reason recorded. These limits
+apply to the optional variance and visibility checks. Integer overflow,
+an unsupported comparison or an absent ordered choice leaves visibility
+open with a reason in `sampling[].output.visibility`. The word-level
+proof and any independently checked variance remain available.
+
+The application model treats a random call as a request for one
+answer on its input tape and a print as a successful line event. The
+generator's distribution, host failures, byte encoding, exact
+normalization by the consumer and linked execution require their own
+evidence. Extraction from checked syntax to the lexical command
+remains trusted. When `output.source` is open, the further projection
+to the sampled sweep also remains trusted.
 
 The structural fragment accepts one inductive argument and an `Int`
 result. A family is a monomorphic record wrapping one nonoptional enum
@@ -2231,6 +2578,67 @@ an output proof, `PrintsWord.transfer` also requires a target execution
 under its own explicit precondition, decoded stdout equal to the signed
 decimal word followed by a newline, and a successful exit with status
 zero. A failed or nonreturning command cannot count as success.
+
+For eligible free functions in a word refinement, the application model
+also retains a routine with saved locals, ordered calls, returns and
+conditional exits. Each write introduces a fresh slot. A direct call
+needs one typed target and all its positional arguments. Its callee
+executes on those arguments before the continuation observes the
+reply. This fragment covers acyclic call graphs and branches where
+both paths yield a result. General joins and loops may retain only
+their separate expression-level guarantees.
+
+For a qualified direct call, the word evaluator requires the complete
+import path, including the alias in its declaring seed. The import
+table must resolve to one canonical free declaration. Its numeric
+declaration id must agree with the typechecker's unique answer at
+the call site on the ordinary evaluation path. The sequenced program
+checks that same identity for all recorded calls. A receiver, function
+value, missing argument or ambiguous binding cannot select an
+imported free body by its leaf name. The proof table carries the
+resolved function index separately from any display spelling.
+
+`HaleIR.Program.correct` proves by induction that substituting bindings
+and call arguments preserves execution. `HaleIR.Projects` checks the
+function identity and agreement with a separately projected expression.
+When both routines qualify, `HaleIR.Projects.transfer` compares their
+executions using the proven result equality. The routines and all
+available projection theorems are explicit conjuncts of the claim.
+Parsing, typing, the mapping to resolved IDs and extraction of the
+sequenced program remain trusted. The checked substitution step makes
+no assertion about target effects, allocation or finite stack depth.
+
+`lean/Verification/Resolution.lean` checks bindings independently
+of the return projection. The `declarations` table is local
+to a claim. It maps each distinct function index to its arity and
+ordered program. `Program.Resolved` checks the binding at every call
+in that program, including nested calls, calls whose return is ignored,
+and both branches. A changed target can leave the projected value
+unchanged while invalidating that evidence.
+
+`substitution_<id>` proves that replacing calls to a resolved dependency
+preserves the caller's projection whenever the replacement returns the
+same word for all arguments. `Program.redirect` traverses saved locals,
+branches, callees and continuations. A matching call keeps its argument
+expressions and uses the supplied replacement as a whole. The proof
+uses `Program.run` on both programs. It does not infer equivalence from
+common postconditions. For each executed comparison, `replaces_<id>`
+checks the member and reference declarations and applies the
+substitution theorem to the actual execution equality. Its `inCaller`
+field specializes this guarantee to any certified caller in the table.
+
+When the lower derivation fits its budget, `calls_<id>` also checks
+that every sequenced call has the exact owner and callee in
+`lower.callSites` and a direct call edge in `full`. A carried dispatch
+edge alone is insufficient. The proof covers all arms, retains the
+outer owner for continuations and changes owner inside a callee. It
+derives the corresponding call steps in the stated model and in every
+model checked against these lower rows. These tables are sets of
+resolved pairs. They do not distinguish two sites with the same pair
+or establish argument order. The separate routine projection checks
+the latter. An unavailable pair blocks this additional evidence for
+that caller and its users. An absent or skipped derivation leaves the
+pure substitution evidence intact.
 
 `lean/Verification/Refinement.lean` gives the typed execution semantics
 of the projected expression trees. The two sorts correspond to the
@@ -2398,6 +2806,41 @@ failure leaves dependent functional obligations open. Selection and
 effect reachability still use the resolved method identity.
 The projection from checked statements to symbolic updates is trusted.
 
+For a total method returning a flat record, `result.field` names one
+field of that record. A record with one field still requires the selector.
+A scalar return comparison does not coerce a record. A request record
+contributes its declared fields in order. The receiver fields of a
+direct child occupy the child's position in the parent. Receiver
+and request words are read from the same input in the comparison.
+
+An ordinary wrapper may make one resolved, non-looping direct call
+on itself or an owned child, including a seam after expansion. It may
+compute the request from arguments and framed fields and transform
+the returned word into an Int or a one-field record. The caller's
+other storage is preserved. The call requires explicit Int parameters
+and an Int reply. For a fallible callee, the caller must supply a
+pure substitute reply on rejection as described below. An unmodeled
+call, an unhandled failure exit or an unresolved implementation keeps
+dependent comparisons open.
+
+For projected frame and call subjects, a postcondition asserts the
+existence of the actual invocation outcome and the condition on that
+outcome. The checker derives an arithmetic witness by substitution.
+The emitted proof applies `HaleIR.ReturnsStep` on the original frame or
+the immediate callee, then checks that witness. The `method_projections`
+inventory identifies each `method_behavior_<id>` root. Each composed
+root includes the immediate edge from the derived graph or, without
+derivation, the projected slice. Ingestion checks its immediate proof
+dependency before folding imports.
+
+The functional guarantee observes the result and specified state
+fields on one successful invocation. Effect restrictions, failure
+handling, repetition and linked correspondence require separate
+evidence. A shared postcondition alone gives no replacement rule.
+Extraction of the checked call, its frame and the typed expressions
+remains trusted. The kernel checks execution of the emitted frame,
+argument substitution, reply transformation and the observed result.
+
 A signed state machine admits closed non-exported loci with one to 64
 `Int` fields, closed defaults and constructor overrides, and ordinary
 unit methods composed of assignments to `self.field`. A single assignment
@@ -2413,8 +2856,9 @@ A direct child locus can contribute signed fields to this same
 induction. For example, `probe.peak` names a child field and
 `old(probe.peak)` its value before the current write. Every parent
 default and override must create the child with a fresh literal and
-closed inputs. The child has one to 64 signed scalar fields and the
-combined state fits the same 64-slot bound. A reference, replacement,
+closed inputs. A direct child may include flat records and bounded
+lists. Their paths carry the child's name, and the list offsets move
+with the child. The combined state fits the 64-slot bound. A reference, replacement,
 unknown alias, deeper child, or unresolved call prevents this projection.
 
 Each individual child write is a transition on the joint state,
@@ -2428,6 +2872,26 @@ bindings may depend on request words and pure calculations. Callees
 must agree with the type checker's resolved call sites. State proofs
 still quantify over individual writes. The receiver layout for a
 linked proof needs separate child storage and dispatch evidence.
+
+For an operation with a result or an explicit admission decision, the
+projector captures each visible update from the method frame described
+below. At a given write, each field already overwritten has a fresh input
+for its original value. All other fields still have their entry values.
+The write is enabled when the original inputs pass admission and the
+preceding prefix produces the current receiver. Otherwise the observation
+is unchanged. Thus local values survive writes, a rejection performs no
+writes and every intermediate value is subject to induction. One list
+operation is a single logical update. Its temporary slots are internal.
+These transitions assume serialized execution with no intervening writer.
+
+For a pure caller, the resolved call contributes the entire callee update
+to the method outcome. Its child writes already occur in the joint
+relation. The invariant proof must cover them even if no claim mentions
+the method directly. The kernel checks the property by induction
+over the supplied constructors and transitions. Enumeration of the visible
+statement boundaries and lifting those transitions into the parent are
+trusted extraction steps. An unsupported member prevents that whole
+receiver induction. Independent method observations can still be proved.
 
 A signed state can include initially empty `bounded[Int; N]` fields,
 with capacities 1 through 16 and at most 64 slots overall. Each list
@@ -2494,6 +2958,218 @@ Exhausting the 16,384 transition checks discards the unfinished basis.
 facts, limits and strengthened claim members under `saturation`. A fixed
 point concerns this finite search domain only.
 
+For a composed receiver selected by a proof claim's resolved group,
+`--lean` and `--lean-derive` also emit `inferred_state_L`, where L is the
+locus index. Selection includes a method's canonical owner. This proof
+states the whole nonempty fixed point as one conjunction over reachable
+states, even when the source requests only a method postcondition or
+a separate preservation law. It uses the same constructor and write
+obligations as an explicit invariant. Unsupported receivers, empty bases
+and interrupted elimination passes have no such theorem. Independent
+receivers and explicit claim judgments keep their own evidence.
+
+The optional `saturation.states[].induction` entry gives the root, locus
+index, positional field paths and `extracted_transition_table` boundary.
+Its status `emitted` records a proof to replay. `inferred` alone describes
+search results. Neither grants a claim verdict or linked coverage.
+`--check-lean` compares the fresh source emission and checks the package.
+`ingest-lean --package` audits this root separately from the authored
+claim ordinals. Replay checks the initial vectors and each write in
+the stated table. Source extraction of these vectors, visible write
+prefixes, guards and child offsets remains trusted. In particular the
+table is extracted separately from the executable method frames. Their
+projection theorems do not prove that this table captures every possible
+source transition. The result assumes serialized calls and no outside
+mutation, and supplies no storage or runtime contract.
+
+For a direct owned-child call into a scalar method frame, the optional
+`induction.prefixes` entries give a stronger connection to execution.
+They identify the caller, callee and child slot offset, and list a
+zero-based transition index for each frame instruction. A private local
+has a null index and must leave the observed receiver unchanged. The
+compiler matches the resolved callee to candidate rows, supplies the
+original request and earlier field values as witnesses, and emits
+three separately auditable results for caller F.
+
+* `frame_checked_F` proves `HaleIR.IndexedFrame` for every initial
+  receiver and child request. It contains `HaleIR.Covers` and the exact
+  transition indices. Each observed store must equal the nominated
+  update on the previous observation. In addition to closure under the
+  complete table, each update must preserve any predicate closed under
+  its selected rule alone. Private steps must be identities. The observation
+  keeps all outer fields and checks admission on the entry state.
+  Rejection observes the unchanged parent at every prefix.
+* `frame_prefix_F` applies `Covers.prefix` to an arbitrary instruction
+  count. Every prefix reached from a reachable state is reachable.
+* `frame_result_F` instantiates the actual request adapter, checks the
+  full child frame against the direct invocation's final receiver, and
+  applies the inferred bounds to that receiver. The caller's existing
+  method proof still checks the full result and call edge separately.
+
+For example, `lease.hl` matches a saved local and three stores in
+`Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
+the eight-write receiver table. The prefix proof covers that call.
+Other table entries, extraction of the typed frame and constructor
+vectors, and the source ownership model remain trusted. A mismatch in
+the number of entry witnesses omits the prefix transfer. The induction
+over the extracted table and method proofs remain separately available.
+
+For a bounded child, `method_projections[].list_writes` records half-open
+ranges of frame instructions, indexed from zero, and `instruction_count`
+gives the frame length. The caller's `induction.prefixes` row repeats the
+ranges. Each list operation saves the new words in private frame slots,
+then installs those words in the list. Only the last install has a
+transition index in `write_rows`. A null index inside a range marks a
+private intermediate instruction. The logical receiver at that point is
+the last completed state, even if a physical slot has already changed.
+
+`HaleIR.Batches` checks the entire ordered frame against that partition.
+A single instruction may update a scalar or local outside the list
+intervals. A list operation must save and install all elements of one
+list in order, optionally including its count. Every install must read
+its corresponding saved word. Each completed operation is checked
+against a lifted table transition, including all outer fields and
+the entry guard. `frame_prefix_F` uses `HaleIR.committed` to count the
+instructions through the last completed operation at an arbitrary
+instruction prefix. It also proves `HaleIR.PrivateChange`. Even at an
+intermediate instruction, the actual frame agrees with that public
+prefix on every scalar, request word and element of every other list.
+`Batches.complete` checks that the full frame ends on such a boundary,
+so `frame_result_F` observes the actual final state.
+
+During package ingestion the compiler reconstructs the entire sequence
+of batch lengths from those half-open ranges, including single steps
+between the list operations. Lean compares that sequence for every
+receiver and input with `frame_steps_F` in the imported proof. It checks
+the instruction count, layout and selected callee against the
+`frame_checked_F` witness. Every prefix must match the imported
+witness. Without list ranges, Lean requires `HaleIR.Covers` for the
+same receiver, input, steps and callee. The importer also checks the
+receiver and argument widths against the callee and compares each
+reported commit position with the destination of the last instruction
+at that boundary. Lean checks the number of writes and matches the
+ordered indices against the imported theorem type. Each completed
+batch contributes one index. A private step contributes `none`.
+Replacing rows 5–7 with 0–2 in `lease.hl` fails even though the commit
+positions and lengths stay the same. Deleting the list inventory,
+moving an installation into the saves or reporting a local write as
+a scalar commit also fails before coverage is reported.
+
+For example, `catalog.hl` projects `Sensor::replace` through
+`Gauge::apply` and checks each clear and push. In `reservations.hl`
+a rejected fill leaves the entire parent state unchanged. This rule
+assumes exclusive serialized access, with no observation, callback or
+failure between a list operation's internal instructions. Extraction of
+the source operation boundaries and list layout is trusted. The result
+concerns logical storage and establishes neither native offsets nor
+persistence.
+
+**Callers and rejection outcomes.** After checking a direct child
+frame, the compiler may also emit `induction.transfers`. A transfer
+identifies the calling function F, the resolved site ordinal I within
+that function, and the direct target T. It records its immediate
+prerequisite in `prior`. The first step uses `frame_result_F`. Each
+successive step consumes the preceding transfer at the request
+computed by its own adapter. Caller and callee must have the same
+receiver and list layout at each such step. These adapters may bind
+pure locals or transform the reply. Each must make exactly one
+direct, non-looping call and leave the receiver to that callee.
+
+`frame_transfer_F_I_T` checks the site triple against the caller's
+projected call table and checks the complete invocation against its
+method result. With `--lean-derive` it also checks the typed endpoint
+pair in `lower.callSites`. The source ordinal comes from the model's
+call relation. Extracting that relation remains trusted.
+`HaleIR.sameReceiver` transfers reachability and the inferred bounds
+across an equality of receiver observations. It allows different
+result types on the two sides. Each caller's own method proof still
+checks its actual returned value.
+
+For fallible leaves, `frame_rejection_F` evaluates the first matching
+leaf guard on the original receiver and the successively adapted
+request. Its ordered alternatives are recorded in `rejections`.
+For every selected tag, the transfer proves membership in those
+alternatives and an invocation returning the **unchanged complete
+receiver** and the exact fallback, including every enclosing reply
+transformation. `frame_recovery_F` retains that calculation even when
+the public caller returns an ordinary record. For example,
+`Kiosk::submit` in `lease.hl` reaches `Vault::reserve` through
+`Kiosk::forward` and `Kiosk::open`. A full store and a negative
+quantity can select different failures while producing the same
+public ticket. Both alternatives preserve every field.
+
+`ingest-lean` checks the site, immediate dependency, compatible layout
+and ordered failure data for each row. It checks the prior result and
+the caller's method proof in the term dependencies before folding
+imports. A missing transfer leaves independently checked frame and
+claim results available. These results concern serialized invocations
+of projected methods. Durable storage, crash behavior, delivery and
+visible external effects continue to require their own contracts.
+An inferred bound gives no independent evidence of retry stability.
+
+**Interleaved requests on independent receivers.** A transfer can also
+carry `retry` when its own caller has a checked repetition law. Its
+`frame_projection_F` bundles references to the invocation, method step,
+reachability predicate, inferred bounds and ordered guard and fallback
+adapters. The compiler generates `frame_retry_F` from that transfer,
+`inferred_state_L`, the repetition law and `lost_retry_F`. The result
+retains the complete outcome of each source invocation. A typed
+rejection selects an actual alternative, leaves every field unchanged
+and computes its fallback receipt. Repeating a request can change the
+receipt even when the state is already stable.
+
+The same root proves a possible three-attempt execution for any pair
+of distinct keys and any two request values on independent receiver
+instances. The first invocation executes and loses its acknowledgement.
+An invocation at a second key returns its own receipt. The retry at the
+first key answers from the first post-state. All three lists of selected
+events remain in order. Both touched receivers end at their respective
+single-step states. Every other receiver remains unchanged. The
+single-receiver `LostRetry` component also permits a private journal
+change. Executing a call and discarding its result in source does not
+by itself establish an acknowledgement loss.
+
+When the compiler can also compose a storage contract through the
+actual call chain, `retry.session` names a separate conditional theorem,
+`frame_session_F`. It consumes the same named store operation and
+`Implements` and `ReportsWith` premises as `reports_F`, the checked
+state and reply conversion in `retry_view_F`, and a routing contract
+for the session. The key addresses a complete receiver. A field inside
+one repository row or an unrelated correlation claim supplies no
+evidence of independent routing. `Routes` requires the following facts.
+
+* Each visible attempt runs the selected receiver's action at its actual
+  input with its actual notice and complete ordered list of events.
+* Every other key's observed receiver remains unchanged.
+* Each private step omits the notice, emits nothing and preserves
+  **every** key's observed receiver. Unobserved journals can change.
+
+For every finite serialized history in one live session the result
+preserves the global order of keys, inputs, notices, observations and
+event lists in a single execution. `Session.record` can annotate every
+visible attempt with the complete receiver map **after** that attempt.
+`Session.states` preserves all those labels along the same abstract
+execution, including on loss or refusal. A label is distinct from a
+public event. Receipt encoding must be injective.
+An application rejection, a refusal before execution, and a lost
+acknowledgement remain distinct. Loss alone permits either execution
+or a stop before execution. A reachable initial receiver stays
+reachable and satisfies its bounds at the end. For any key whose
+attempts all carry one identical input, restricting that same history
+to the key yields the ordinary retry classification. An intervening
+different input at that key removes the classification premise. The
+global execution and reachability result still apply.
+
+`parcel_slots.hl` runs a pair of receivers with an intervening pickup.
+Sharing one locker under two addresses breaks the second receipt.
+The theorem supplies no routing implementation, delivery progress,
+restart guarantee or exactly-once publication law. In particular the
+keyed worker's membership ledger and notice stream require their own
+proof. A repetition proof specific to a restricted caller can yield
+`frame_retry_F` without any storage theorem. `ingest-lean` audits both
+roots independently and checks the immediate operation, loss, transfer,
+state conversion and report dependencies before folding imports.
+
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
 facts are needed, the compiler emits a joint invariant consisting of P
@@ -2534,6 +3210,38 @@ array in `MANIFEST.json` identifies each method by its model function
 and owning locus. `@not_idempotent` asserts no such law. The report
 leaves ordinary checking, builds and claim verdicts unchanged.
 
+A selected, successfully projected chain of ordinary method calls
+can expose the same proof opportunity without a repository. For each
+such chain with no marker the compiler checks the terminal operation
+and attempts composition through each resolved call. These results
+appear in `inferred_repetition`, separately from `idempotency`, with
+the same statuses, proof rules and conditional contracts. Discovery
+introduces no claim ordinal. A refuted leaf can still have a proved
+postcondition and independent evidence of preserved state on failure.
+The leaf counterexample does not automatically refute a caller that
+can supply only a subset of the inputs.
+
+When the callee proof is unavailable, the compiler still checks
+repetition on the complete argument substitution and post-state
+of each selected caller. `method_projections[].direct_repetition`
+reports this result separately from the unresolved composition.
+A positive result gives `invocations_F` and `lost_retry_F` on the
+functional caller, including a private step before the retry.
+A counterexample gives `retry_witness_F`, a theorem that the two
+actual invocations on a concrete state and request have distinct
+post-states. Its arguments appear on the theorem itself. The
+application-level result supplies no store simulation or external
+history contract. This check reuses the same repetition search, including
+the preconditions on admissible list counterexamples.
+
+An admission test can select several post-state words, such as a
+list count and the corresponding element. When a comparison and
+one of its result branches both read words selected by the same
+condition, the existing case split resolves the shared condition
+first. Substitution then applies to the comparison and the selected
+value. This ordering also applies to ordinary scalar conditionals.
+The compiler emits the original obligation with its original guards.
+
 The scalar projection uses a monomorphic repository whose state consists
 of `Int` fields. Explicit arguments and replies may be words or flat
 records of required words. Methods may also return unit. Record paths
@@ -2544,6 +3252,24 @@ captures the value at its definition. Every write sees earlier writes.
 The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
+
+A receiver can combine signed words with owned flat records and
+`bounded[Int; N]` fields of capacity 1 to 16. Each list occupies a
+count and logical elements in order. Zero represents inactive elements.
+This convention gives a unique observation and does not assert physical
+erasure. `lists` identifies each path, count slot and capacity in the
+corresponding projection. The entry count must lie between zero and
+capacity, as reflected in the postcondition's premise.
+
+The list operations use the same update terms as `invariant` and
+`preserves`. A method captures all changed words of one operation
+before installing any of them. A failed discarded push or set has
+no effect. `clear` and `truncate` retire inaccessible elements. A
+repetition proof covers the stronger step over arbitrary input slots.
+A refutation must start with valid counts and the canonical inactive
+elements. Potential aliasing between a record argument and a receiver
+record, or an external list mutation, prevents this projection.
+Logical fields must correspond to separate runtime storage.
 
 For every projected method, including a refuted or unresolved retry,
 the package also states the sequential frame program. Each
@@ -2583,7 +3309,7 @@ original step and a concrete state and request.
 |---|---|
 | `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
 | `refuted` | A theorem of its negation, using the recorded state and arguments. The witness may be outside the states reachable from the constructors. |
-| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and collections require further evidence. |
+| `assumed` | An unprojected marker and a reason. Calls including external stores, late failures, error payloads and unsupported collections require further evidence. |
 | `unresolved` | A projected step with no proof or counterexample within the search budget. |
 
 Only the first two statuses name repetition roots in `Proofs.lean`. The kernel
@@ -2612,6 +3338,68 @@ returns one word. The adapter returns a word or a one-field record.
 The input to the callee cannot depend on mutable child storage.
 These conditions are sufficient for composition, not necessary.
 
+A fallible callee must have a substitute reply in the caller, written
+`or expression`. It may use the captured inputs and preceding locals.
+The emitted `adapt_F` selects the success word or evaluates the
+substitute on a typed rejection, then passes that word to `resume_F`.
+The manifest names this choice in `rejection_handler`. The caller
+postcondition covers both branches. A direct scalar observation of
+the fallible callee remains open. A refusal to execute and a lost
+reply are separate observations in the storage contract.
+
+`capture_F` runs the request-side bindings in order with
+`HaleIR.runWrites`. `request_F` reads the callee inputs from that
+frame. `resume_F` saves the reply into its own slot, runs the
+remaining bindings and evaluates the final result. The retry and
+functional proofs refer to these same definitions. This checks the
+substitution of locals and the reply used in postconditions against
+the actual call frame. It assumes that the ordered bindings, their
+slots and the call target were extracted from the checked source.
+
+When the two projections meet, `method_projections[].retry` names
+`pack_F`, `unpack_F`, `retry_view_F` and `functional_retry_F`.
+The first two convert the declaration-order receiver and the nested
+parent/child state in both directions. `HaleRetry.Agrees` requires both
+round trips and equality of the whole post-state and the adapted reply
+for every input. At a call this uses the corresponding callee theorem.
+A one-field record reply becomes a present word. An admission error at
+the operation keeps its typed tag.
+
+`functional_retry_F` transports repetition along that correspondence
+and checks the result of `Functional.invoke_F` against `method_F`.
+The backend can therefore establish the same observed execution for
+the functional and retry proofs through a single binding. The theorem
+gives no evidence about external events. The store and history
+contracts below remain separate obligations. Two isolated proofs of
+repetition alone could not establish this correspondence.
+
+The unconditional `method_projections[].retry.invocations` root
+`invocations_F` characterizes the finite histories of completed
+`Functional.invoke_F` calls on the same request, including an empty
+history. For each positive length, the first reply and state are
+the projected method outcome at entry. All later calls preserve that
+state and produce the reply at that state. This reply can differ from
+the first. The equivalence proves both that every such history occurs
+in the model and that no other completed history occurs. It includes
+typed errors at an operation and the transformed replies of a caller.
+
+The observer may record any function of the logical entry state,
+request, post-state and reply. This is distinct from observing physical
+I/O. An external attempt may never reach the method, or an answer may
+be lost after execution. Those cases require a simulation.
+
+The conditional `method_projections[].retry.history` theorem
+`functional_history_F` consumes a simulation of every attempt. Its
+`provider` names a sufficient theorem, `reports_F`, under the store
+contract below. A different implementation may supply the simulation
+directly. The theorem uses `Simulates.reindex` to transport the whole
+history and state classification through the checked conversion.
+It observes the functional post-state in declaration order and the
+specified reply encoding. Both event functions compose with `pack_F`,
+including the refusal trace. Every notice keeps its position. The
+simulation premise supplies the event and failure guarantees. It does
+not follow from matching return values or retry laws.
+
 `HaleIR.eval` evaluates the adapters. The emitted step applies the
 selected callee's definition once, keeps its entire resulting state
 and adapts its reply. `HaleCore.Retry.throughChild_repeat` and
@@ -2632,6 +3420,177 @@ body. A transitively reachable method cannot stand in for that callee.
 The checked body, its projection and the mapping of
 logical fields to runtime storage remain inputs. Neither a linked
 dispatch proof nor an external commit follows from the model.
+
+### Moving the retry theorem to a store
+
+A proved method also carries a conditional `storage` row. Its
+`operation` is the resolved leaf function. Its `projection` names
+`implements_F`, and `theorem` names `after_commit_F`. Ingestion checks
+the leaf identity at each hop and audits both proof bodies. These are
+additional roots, separate from the ordinary claim ordinals.
+
+The store supplies `HaleCore.Retry.Boundary`, a view of physical state
+and a commit relation indexed by function and input. The premise
+`Implements` requires every commit of that operation to yield the
+observed state of its ordered execution, including any admission
+guard. The projection proof rewrites this execution to the logical
+step. Caller boundaries adapt the actual request along each checked
+edge. At a child call the parent frame must be preserved. The result
+allows the journal and replies to change.
+
+`AfterCommit` starts with a **known commit**. It covers any finite
+number of immediate retries with the same request. At each retry,
+evidence must establish either a commit of the same operation or an
+unchanged observed state. This disjunction can cover an uncertain
+acknowledgement. A failure code by itself establishes neither case.
+A request that never took effect can still change the state on retry.
+Intervening writes and durable recovery are outside this theorem.
+
+`Implements.agree` compares two implementations on commits with the
+same initial observation, input and specified transition. It says
+nothing about equality of replies, failures or other effects. Matching
+claim verdicts alone do not establish the transition premise.
+
+### Replies, effects and loss over a retry history
+
+The separate conditional `storage.history` roots are `reports_F` and
+`history_F`. A physical action relates a store, input, resulting store,
+notice and ordered list of externally selected events. A notice is an
+answer, a refusal before execution, or loss of the reply. An answer
+can contain a source-level rejection such as a conflict. Such a
+rejection follows the guarded method and preserves the logical state.
+
+In addition to `Implements`, these roots require `ReportsWith` at
+the named operation. The runtime must establish which transition
+and ordered event sequence each attempt realizes.
+
+- An executed operation produces its actual reply unless the reply
+  was lost. Its physical transition must be a named commit, or an
+  admission rejection with unchanged observed state. Only the actual
+  pre-write guard named by `uncommitted_rejection` qualifies. The
+  compiler proves the read-only result from that guard. An operation
+  without a guard requires a commit for this branch.
+- An attempt stopped before execution can be refused or lost. Its
+  observed state must be unchanged.
+
+The trace functions `events` and `stopped` select the ordered events
+for these two cases. Both are routed through the same captured
+request to the operation. Choosing empty traces imposes silence on
+that observation. It makes no statement about unobserved effects.
+The runtime must realize the lifted call, including its reply and
+the preservation of the parent frame. The simpler `Reports` contract
+requires commits for all executions and silence before execution.
+
+`Simulates` is inclusion of observed actions. It composes with a further
+projection and lifts through a child or a call on the same receiver.
+It does not assert that another implementation allows all the same
+actions. For every finite history of immediate attempts, `ServiceWith`
+preserves the notice and event list of each attempt, with multiplicity.
+The last observed state is either the initial one (all attempts were
+refused or lost) or the single-step result (some attempt was answered
+or lost). An answer forces the single-step result. Loss alone does not.
+These results include the empty history and assume no intervening
+operation. They impose no progress or eventual delivery condition.
+
+### Private steps in one service history
+
+The additional `method_projections[].retry.lost_retry` root
+`lost_retry_F` uses the actual `Functional.invoke_F` twice. In the
+model, the first call executes, its acknowledgement is lost, the
+private journal changes, and the retry produces the receipt at the
+first post-state. For every journal type and every two journal
+values, both this concrete history and its visible history exist.
+The hidden value never occurs in the method signature or the
+author's claims. The journal projection `Prod.fst` already determines
+the abstract state at each step. The proof needs no search over
+relations between private and abstract states.
+
+The additional conditional root `private_history_F` is named in
+`method_projections[].retry.history.internal`. It accepts the same
+visible simulation as `functional_history_F`, including `reports_F`
+under the store contract. It also requires `Silent observe inner`.
+For every internal transition the state observation must remain
+equal and the selected ordered event list must be empty.
+
+The backend supplies a history of `HaleCore.Retry.steps run inner`
+on the same serialized request. Each visible attempt is tagged
+`some` with its actual notice. In particular `some .lost` is distinct
+from `none`, the absence of any notice on an internal transition.
+The binding must preserve the tags as well as the state and event
+observations. Reclassifying an attempted dispatch as internal requires
+evidence that no specified observation, including loss, occurred.
+
+`Simulates.explain` extends one abstract history by induction. Each
+visible step starts at the abstract post-state of its predecessor,
+transported across any private steps by the very same projection.
+`PrivateService` keeps the notice and event sequence per attempt,
+checks equality of the concatenated traces and classifies the final
+state. Its `record` proof can annotate every visible row with the
+projected post-state of that transition, even on refusal or loss.
+For every such annotated concrete execution the `states` proof
+preserves all those observations together in one abstract execution.
+The state labels stay separate from the ordered events. No observation
+may be discarded solely because the state was unchanged.
+
+This result does not prove that a particular runtime
+identifies all attempts correctly, that a private write never aliases
+observed storage, or that a store committed merely because a request
+lost its acknowledgement.
+
+### A reached pair in a run hook
+
+With `--lean-derive`, a `lifecycle_pairs` row selects a contiguous
+interval in an explicit run hook. The row records the hook and owning
+locus, the start statement, the ordinal in the hook's ordered typed
+calls, both source site identifiers, the handler and receiver path,
+the request binding and signed word, reply destinations and optional
+private increment. A binding number is local to this trace. A null
+destination means that the source discards this result. A site number
+can skip because calls outside this relation also receive site numbers.
+
+The extractor joins direct calls by source provenance and resolved
+declaration. It checks each receiver field against typed parameter
+accesses. Record literals must name all their fields. Unknown operations,
+aliases, control flow and assertions form barriers. An unsupported
+statement can separate two independently checkable intervals. A write
+through a local field invalidates previously recorded record bindings.
+The original method projection can still refuse the entire method when
+it cannot rule out writes through borrowed fields.
+
+`lifecycle_H_P_F` checks the chosen interval against `lifecycleTrace_H`,
+the exact successive sites and the edge from H to F in both
+`lower.callSites` and `full.edges`. This first execution rule supports
+one immutable literal word or single-word record, two calls on the same
+receiver using that binding and an optional addition to a disjoint
+sibling word. The caller interpreter reads that slot, executes the
+resolved invocation twice, saves just the requested replies and applies
+the actual wrapping increment. For every entry state and selected event
+function it preserves both ordered outcomes, including a discarded
+result. The final receiver state equals the first post-state. The
+theorem uses `method_behavior_F`, `invocations_F` and `lost_retry_F`
+directly. The last proof also supplies a possible delivery with the
+first acknowledgement lost when the caller discards it, performs the
+private write and saves the next result.
+
+In `tests/lean/verification/settings.hl`, the calls with level 18 and
+the later pair with level 27 each qualify. The reset and late write
+have different inputs. Dropping a reply alone cannot establish a
+transport failure. The caller must reach this segment with serialized
+access to the receiver. Hiding the private write in a delivery history
+requires that its state and events are outside the declared observation.
+The execution result still records the write. Source extraction, the
+mapping of binding and site identifiers, and the association of the
+selected state with a concrete receiver remain trusted until bound by
+a target proof. No lifecycle row increases claim or linked coverage.
+
+`ingest-lean --package` checks each reported interval against the
+imported `Lifecycle.Checked` proposition for its exact method, trace,
+segment and request. It reads the owner, hook, positions, sites, slots,
+receiver, reply uses and optional private increment from those same
+definitions. A different request, changed receipt binding or relabeled
+journal write fails the audit even if the proof dependencies match.
+These checks relate the report to the package. Independent source
+comparison still requires a fresh projection with `--check-lean`.
 
 ## Claims as theorems: the generated Lean package (F.69)
 
@@ -4227,19 +5186,21 @@ sequence needs a checked interpretation before it can pass.
 ### The parts of a linked proof
 
 The linked proofs below, of a `refines` claim, of an entry in a scratch
-subregion, of record state and of a session handler, have four parts,
-and each is named apart from the others.
+subregion, of record state, of a method's model step and of a session
+handler, have four parts, and each is named apart from the others.
 
 * The **reference** is a term of the application model. It comes from
   the source and is the same for every artifact built from it: the
   reference function's typed body for a `refines` claim,
-  `transition_lL_mM` for a method, and `HaleSession`'s worker for a
-  keyed handler.
+  `transition_lL_mM` for a method under a state claim, `method_N` for
+  a method with a model step, and `HaleSession`'s worker for a keyed
+  handler.
 * The **obligation** is a statement that relates a run of the linked
   code to the reference: `HaleReference.Computes` for a `refines`
   claim, `HaleTrace.Scratch` for an entry in a scratch subregion,
-  `HaleTrace.Realizes` for a method, and `HaleTrace.accepts` with
-  `run_serves` for a handler. It names no instruction, no analysis and
+  `HaleTrace.Realizes` for a method under a state claim,
+  `HaleTrace.Answers` for a method with a model step, and
+  `HaleTrace.accepts` with `run_serves` for a keyed handler. It names no instruction, no analysis and
   no target, and it covers what a run does that an observer can tell:
   the word it returns, the state it leaves, the calls it makes with
   their arguments, their order, and whether it returns.
@@ -4253,6 +5214,13 @@ and each is named apart from the others.
   convention for every routine the code calls: the routine returns to
   its caller, and it leaves the callee-saved registers, the registers
   the caller saved on its stack and the return address as they were.
+  A record method's reader is also told which routines the method may
+  call, the arena routines, and takes it that each has its arguments
+  in registers: across a call to one of them a word the method keeps
+  in its frame is still there, unless an address in the frame was
+  handed to a call or stored to memory before. An x86-64 method spills
+  to its frame across these calls where an ARM64 one has a register to
+  spare, so without this the first is not followed.
 
 The trees are defined in three files. `Events.lean` has the tree, its
 terms and `Tree.run`, which is what a tree means: the events of one
@@ -4262,8 +5230,10 @@ returning run leaves in the return register. Nothing in that file
 reads an instruction, and every obligation above that mentions a tree
 is a statement about `Tree.run` and `Tree.value`. `NativeEvents.lean`
 has the x86-64 and ARM64 readers that build a tree from linked bytes.
-`Trace.lean` has the session protocol and its check. A reader for
-another target has to produce a tree and nothing else.
+`Trace.lean` has the session protocol and its check. `Record.lean` and
+`Reply.lean` have the analyses of a method's tree and what they owe,
+and need nothing of the session protocol. A reader for another target
+has to produce a tree and nothing else.
 
 Another compiler, another optimization or another target changes the
 bytes the discharge is run on and nothing else. Two artifacts that
@@ -4401,6 +5371,270 @@ register shifted left by up to three bits, `LSL` by one to three, and
 analysis of the next section still refuses a product stored to a state
 word.
 
+### Linked Wasm service histories
+
+A method projection retains its displayed `method` and the resolved
+`canonical_method`. The Wasm symbol uses the canonical owner and
+method, even when the source refers to an imported locus through
+an alias. The importer checks the reader on those symbol bytes.
+
+The importer checks each history name against the projected method
+and its symbol, then checks the ordered offsets and method reader
+against the imported definitions. The history must use that receiver's
+tree, layout and answer proof. Record histories must also retain the
+allocated receipts. A scalar history with identical state offsets
+cannot supply that guarantee.
+
+For a supported service with one word in the request and one in the
+receipt, the state words live on the receiver itself or on a child
+reached through a single link. The Wasm reader starts at the named linked method.
+It follows the operand stack, locals, integer arithmetic, loads, stores,
+direct runtime calls and both successors of conditional control flow.
+For records the return theorem requires a pointer on every path. A separate proof
+uses the actual returned address to read the receipt after the last
+store, including the path that copies it into the caller's arena.
+
+For a record method, the conditional `dispatch` theorem also uses
+the exported entry's actual forwarding wrapper. It scans instruction
+boundaries in the forwarded command and interprets straight-line
+intervals between direct calls to the same linked method. The first
+arguments come from a pure prefix of at most 32 instructions. The
+reader follows at most 256 instructions through the second call and
+scans at most 4095 instructions in the caller. No branch, mutable global,
+indirect call or other service may intervene. The manifest names the
+interval computation. A missing or empty result provides no dispatch
+evidence and leaves the separate method theorems available.
+
+The optional entry replay starts from a fresh exported call with
+arguments (0, 0). It follows up to 4095 command instructions, including
+the branches before the selected pair. It uses the same command frames,
+shadow stack, world and live allocation checks as the command proofs.
+It stops only on the active path at the selected interval's start with an
+empty operand stack. The local values at that point supply the argument
+expressions. The request must be initialized and come from a local.
+At the join, initialized pointer, word and byte loads from the
+allocation and stack logs must agree with the supplied byte memory.
+Both calls must honor the resulting caller-arena override. The proof
+derives agreement of intervening setter operands with this override
+from the interpreted events and the values of the entry locals.
+The joined caller arena must be live. Below the active stack, replay
+records only distinct aligned registrations of the initial root handle,
+queue or frame pointer. The host must identify these slots as reserved
+and disjoint from runtime-private state.
+
+This prefix assumes enough memory growth for a monotone, 16-byte aligned
+schedule above the initial stack, including fresh opaque handle values
+and the effective fallback arena. The installed queue must stay idle.
+Initialization and unwind registration must succeed without invoking
+teardown, revealing events or modifying application bytes. Runtime-private
+storage, including TLS, must be disjoint from application accesses.
+An unsupported prefix or a skipped pair provides no entry evidence.
+The general interval theorem remains
+available under an explicit reachability assumption with supplied locals.
+
+The manifest's entry computation selects the first decoded interval.
+Replaying to a later interval executes earlier calls to the same linked
+method against the evolving allocation log. It records their arguments,
+return addresses and receipt words, including discarded results. This
+requires initialized reads, truthful arena membership, balanced releases
+and a restored caller arena. A linked assertion must take the success
+path and record exactly one pass at its position among the calls. The test
+state must start clear and the host must honor the pass and status calls.
+The prefix alone gives no retry or transport evidence for earlier calls.
+
+Both calls must return on the same live receiver. A caller-arena setter
+may update only the runtime override, with the same live handle, and
+must be silent for this observer. A separate byte replay checks loads
+and stores between the calls. The private-step proof requires each
+write to miss the protected headers, link, fields and retained receipts.
+The two invocation equations use the actual request words at the two
+boundaries. Reuse of a request local is derived from interpreted
+operands. It proves equal requests when intervening stores also miss
+that word. Equal requests yield one ordered retry history including
+both receipts. Each visible row also records the projected state at
+the return of that call, even on loss. Dropping a result does
+not establish transport loss. These intervals leave source-site
+matching and command completion open.
+
+Where the inferred parent frame has a checked retry projection,
+`service_F_session` applies `Partition.bind` to the linked method's
+simulation. A single live receiver has one routing key. Every attempt
+carries its own input and the actual receipt observation, including
+when the transport loses the acknowledgement. A returned record
+contributes its word at the result pointer. A scalar seam contributes
+its returned word. Injectivity is proved for each reply encoding.
+A private step has to preserve the observed state and emit nothing.
+Bounds require a reachable initial state. Classification of a retry
+requires the same input throughout that history. This gives no routing
+guarantee for different receivers and assumes no durable store.
+
+When the frame names a store operation, `service_F_commit` uses the
+same invocation for the projected update and the word returned by the
+linked method. The additional `service_F_routed` theorem takes a
+provider attempt starting at that projection with the same request.
+It applies the source's `frame_session_F`, which requires `Implements`
+and `ReportsWith` for the resolved operation and `Routes` for the
+queue. A completed attempt gives the linked post-state at the routed
+key, the returned word or a loss notice, and the provider's ordered
+completion events. An attempt stopped before entry leaves that key
+unchanged and carries a refusal or loss and its own event sequence.
+Every other key keeps its projected state in both cases. A lost
+notice alone cannot distinguish these outcomes. These assumptions
+neither supply a physical provider nor cover restarts.
+
+With a derived caller proof, `caller_segments` names separate Wasm
+theorems for the hook's checked pairs. The caller must reach the pair on
+the specified child of the live owner. Given the hook mapping and
+preservation of direct call order, a check compares the count and
+ordinal among **all** direct uses of this target, including uses outside
+the supported intervals. It requires the two instruction addresses, a
+reused request local and the source's private update. The `registered` reader
+finds the unique stack address registered at startup and the unique
+i32 local holding the outer frame base. It adds their displacement to
+the source layout, checks the live owner header and requires the child
+pointer to be the start of a block allocated in that arena. The child
+has its own live header. This assumes faithful startup registration.
+The reader also reloads the root, queue and owner pointers from their
+registered slots. A missing or ambiguous registration leaves the
+conditional interval proof with a supplied owner local available.
+
+For each selected pair the execution theorem connects the two
+actual requests and receipts, ordered events, source reply bindings
+and optional private increment to the checked source trace. It requires
+an execution satisfying the interval's memory and runtime contracts.
+A lost acknowledgement requires a separate transport observation.
+The importer matches the hook, target, ordinal and both call sites to
+the source row. It checks that row against the imported trace and
+segment, including the request, reply bindings and private increment.
+It checks the caller link, private field and offset against the imported
+cursor for every frame local. These extra roots add no claim credit.
+An unavailable interval leaves the method proofs intact.
+
+A service execution needs its own frame transfer and the corresponding
+session theorem, even if a sibling already uses that theorem as a root.
+
+The optional `outcome` continues through both calls and the gap. It
+checks the request and owner link at entry, executes the linked method
+for each call, and reads both replies from the returned addresses.
+Each initialized read used at the join must agree with the individual
+bytes of the allocation log or stack. This supplies a concrete initial
+byte memory. The theorem also applies to every memory agreeing on these
+reads. It replays the stores on a single memory, checks the repository
+fields in declaration order at entry and after each call, and checks
+that the first reply remains readable after the second call. Each
+earlier receipt must still be readable at its own address at the join
+and at exit. The two new receipts extend that list in return order
+even if the transport loses a reply. A private increment requires
+the initial and final journal words. Replay checks
+the intermediate and final fields against the interpreter's heaps.
+
+The kernel checks whether the linked reader returned an outcome.
+The generated `verified` theorem is a separate replay root. On success
+it supplies the decoded intervals, the concrete outcome and the
+execution proof. Otherwise it establishes that the outcome is absent.
+Independent method evidence is available in either case.
+The importer also checks that selection, arrival and registration
+names refer to this segment.
+
+For the same receiver, every earlier call in the prefix now contributes
+its actual request, reply and repository post-state to one ordered
+`Partition.stamp` history through both attempts. The checker compares
+the child pointer and projected words at each join. Intervening caller
+writes must miss the headers, link, observed words and retained receipts.
+The history takes a notice for each earlier return and both attempts.
+A later request may change the state again. Only the selected repeated
+pair receives the source retry classification. The history covers the
+method observations under a silent host for the intervening operations.
+It does not establish execution of the rest of the enclosing command.
+
+With a composed retry view, the same steps give the nested repository
+update and actual reply at each call. An external store still needs `Implements`
+and `ReportsWith` for the named operation and a routed schedule needs
+`Routes`. The direct-call replay assumes a quiescent installed queue,
+serialized execution, fresh aligned allocations and live arenas.
+The named runtime calls preserve application bytes and emit no events
+under the chosen observer. Runtime metadata is separate. Unavailable
+outcomes leave the interval and independent method proofs intact.
+
+For a caller segment with that provider contract, `store.routed`
+specializes the verified outcome to two attempts for the selected key
+and request. At entry the provider projection must equal the linked
+receiver state. Between attempts, a history with no visible rows must
+preserve every key and have an empty event list. These properties
+follow from the routed session. Both attempts preserve every other
+key. A first completion uses the first linked receipt and makes the
+second linked receipt available on a completed retry. A first stop
+leaves the state unchanged, so a completed retry uses the first
+receipt instead. A lost notice admits both cases. Each attempt keeps
+the corresponding ordered completion or stop events. This comparison
+does not turn a dropped local return into a transport observation.
+
+The resulting `Lifecycle.run` equation uses the actual child state and
+receipt bytes, both ordered observations, the source's saved replies
+and the projected private word at entry and exit. It describes the
+source bindings. Later use of saved values by the command is outside
+this interval. A separate loss history requires a transport observation.
+No match gives no caller result. Method proofs remain separate.
+The later retry in `settings.hl` observes receipts 18 and 27 and
+advances the private journal word from 0 to 1. Whole-command
+completion and restart behavior remain open.
+
+The scalar profile reads an i32 receiver followed by an i64 request
+and checks the i64 return on every path. The request can be zero or
+any other word. No allocation is needed for either argument or reply.
+`Scalar.Ready` replays loads and stores against a single memory and
+frames both headers, the child link and observed fields at runtime calls.
+The proof checks the parent passed to creation, the handles released
+and the restored caller. Every store must hit a declared field. The
+ordered history uses the returned word even on a completed loss.
+Caller-owned words held before the history remain readable.
+
+A direct method has a null child offset in the inventory. Its first
+four bytes hold the arena header. Offsets are measured from the actual
+receiver, with no implicit pointer read. A method which never changes
+the caller need not query it. When an adapter calls a scalar write
+method, the independent write entry has its own checked history and,
+where proved, repetition theorem. These checks stand separately from
+the enclosing adapter proof, including after inlining.
+
+For a scalar reference the binding projects both the invocation and
+the group theorem. It evaluates the reference with the original field
+words in declaration order followed by the request. The index of a
+member in that theorem comes from the sorted group, independently of
+the position of its invocation in the evidence. A missing member
+leaves the claim at model level. This entry proof does not cover the
+caller's surrounding code.
+
+Each record invocation assumes a validated module and defined accesses to
+live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
+request, headers, child link and state words are protected across
+runtime calls. Allocations are fresh and successful, caller queries
+return the effective handle, and a successful subregion creation
+returns a nonzero handle. Clearing the override or releasing the active
+handle permits the next query to return the fallback. The routing proof checks the actual operands
+for creation, restoration, release and receipt allocation. The proof
+does not establish allocator correctness or availability.
+
+One linked history threads a single memory and a list of retained
+receipts through finite serialized attempts at the same receiver.
+The same request word may arrive at different addresses. Completion
+records the actual post-state and receipt even if the acknowledgement
+is lost. A refusal or loss before entry leaves memory unchanged.
+`Captured` relates the final list of readable words to those attempts
+in newest-first order. The caller must retain the allocations, runtime
+calls must frame them, and method stores must stay away from them.
+
+The observer selects ordered events from the two states, request and
+receipt, or a separate sequence for a stopped attempt. Runtime calls
+must contribute no additional visible events. A private step has no
+notice. Its byte replay rules out calls and checks that every store
+misses the observed locations, headers, link and retained receipts.
+Consequently the state projection and event sequence justify each
+stutter. The claim neither hides transport loss nor infers exactly-once
+delivery. The single-call and history results remain available without
+an idempotency theorem. Where repetition is proved, the same history
+also satisfies `HaleCore.Retry.PrivateService`.
+
 ### Record state behind the receiver's pointers
 
 A locus with a signed slot in a value record keeps each record behind
@@ -4436,8 +5670,11 @@ and the method's arguments:
   word in scope. A store to any other word of the receiver, a pointer
   to a record among them, through an argument, or to a word outside
   the scope is refused.
-* A test has to compare two followed values as whole words, for
-  equality or signed order. The two sides are joined word by word.
+* A test that compares two followed values as whole words, for
+  equality or signed order, joins its two sides word by word. Any
+  other test, of a word the analysis does not follow or of less than a
+  whole word, is accepted only where its two sides leave every state
+  word with the same value, so that what it compared does not matter.
 * A call has to be to `lotus_arena_create_subregion`,
   `lotus_caller_arena_or_global`, `lotus_arena_destroy` or
   `lotus_set_caller_arena`.
@@ -4573,6 +5810,200 @@ is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
 since the initial vectors are the model's, and so are the callers,
 concurrent observers and an interruption in the middle of a method.
+
+### A child locus's state
+
+A locus can hold another locus as a parameter. The child's signed
+words are state of the parent too, named through the parameter
+(`probe.peak`), and the projection lifts each of the child's methods
+into the parent's state. The linked check follows both on Linux
+x86-64, macOS ARM64 and Wasm32. A parent with no method of its own
+still has the child's transitions to check.
+
+`cells` gives a child's word as the offset of the parent's pointer to
+the child and the offset of the word in the child. The second is read
+from the child's own layout: a child locus begins with its own header
+word, so its first signed word is not at its start, as a record's is.
+The compiler keeps the methods of a locus with a child, and the
+child's, in the linked file for the check to read.
+
+The parent's own methods owe `Realizes`, as before. Where the compiler
+inlined a child's method into a parent's, the parent's tree stores to
+the child's word through the pointer and the analysis follows that. A
+parent's method that calls a child's method as a routine of its own is
+refused: the call is not to an arena routine, and nothing yet carries
+a callee's proved effect into its caller.
+
+A child can be called on its own, so a claim over the parent has to
+hold across the child's methods as well. Each is an entry of the
+parent with an `under` object, which names the child's locus, the
+parent's pointer to it, the child's own cells and the parent's
+position of each. The child's method is read with the child as its
+receiver, over its own words. `HaleTrace.under d at code` puts its
+program in the parent's positions: the child's word `i` is the
+parent's word `at[i]`, and the parent's other words stay. What it owes
+is
+
+```lean
+def HaleTrace.RealizesUnder (p : Pointer) (field : Int) (S : List Cell) (self sp : Nat)
+    (regs : List Nat) (t : Tree) (F : List W → List W) : Prop :=
+  ∀ (e : Env) (P : W) (m0 m' : Mem), e.reg self = m0.pointer p (P + BitVec.ofInt 64 field) →
+    Sep p P m0 S → Replay (Keeps p P m0 S) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    (t.run sp e 0 fun _ => 8).2 = .ret ∧
+    state p P m0 m' S = F (state p P m0 m0 S ++ regs.map e.reg)
+```
+
+For a parent at `P` whose pointer at `field` is the child the method
+is run on: under the parent's separation, and with calls that keep the
+parent's state, every run returns and leaves the parent's state words
+as `F` gives them, where `F` is the lifted transition from the source.
+`commit_lL_mM` proves it from `realizes_under_of_program`, which rests
+on two facts about a method the analysis accepts. `under_runs`: it
+leaves the child's words as the analysis says. `update_frame`: it
+stores to nothing but its own state words, so a word that shares no
+byte with them, and that its calls keep, is as it was. That second
+fact is what leaves the rest of the parent's state alone. The package
+decides the side conditions on the two scopes: the child's cells are
+words of its own, each is the parent's cell at the stated position,
+and the parent names each word once.
+
+`c_N_lL_bytes` then runs over the parent's updates and the lifted
+ones. On Wasm32, the receiver in local zero must equal the four-byte
+pointer loaded from the parent. `HaleWasm.Trace.OwnedUnder` derives
+separation and call preservation from the live allocation map and
+the restriction that runtime calls write outside these allocations.
+The child uses its own field layout, including its arena header.
+
+Assumed, beyond the two premises of the record proof, which are now
+about the parent's state: that the child a method runs on is the one
+this parent points to. A child reached from two parents, and a method
+run on another instance of the child's locus, are outside the
+statement. Not covered: a child that keeps records or children of its
+own, a `linearizable` law, a parent's call to a child's method that
+was not inlined, and callers of either.
+
+### A method's model step on its linked body
+
+The model gives each `@idempotent` method one step, `method_N`: the
+state after it and its reply, from the state before it and the request
+(see [Immediate repetition of a repository method](#immediate-repetition-of-a-repository-method)).
+It composes a step for a caller that adapts a request, makes one call
+to such a method and adapts the reply: a seam into a child's method,
+or an API handler over that seam. On Linux x86-64 and macOS ARM64 the
+linked check holds each of these methods' instructions to its step,
+whether or not a claim names its locus. The compiler keeps such a
+method in the linked file for the check to read.
+
+The method is read as a tree of events, as a record method is, and
+`HaleTrace.respond` gives what every run of it leaves in its state
+words and what it returns. Three things a handler does are followed
+beyond what a record method does.
+
+- It reads a request record. A record argument arrives as a pointer,
+  and its fields are *given words*: the register the pointer arrives
+  in, and an offset. A whole-word load of a given word is that word as
+  it was at entry. The method stores to none of them.
+- It makes a reply record. A call to an allocating arena routine
+  returns a fresh object, whose size is the call's second argument. A
+  store through that pointer is recorded, and returning the pointer
+  replies the record's words. Every word of the record has to have
+  been stored.
+- Its state can be its child's. A caller's state words are its
+  callee's: behind the caller's pointer to the child where the call
+  goes through one, with the fields the caller keeps beside them.
+
+What the method owes is
+
+```lean
+def HaleTrace.Answers (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) (F : List W → List W)
+    (G : List W → Reply W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)).delivered m'
+      (t.value sp e 0 fun _ => 8)
+```
+
+On every run replayed on the memory it started with, the method leaves
+the state words as `F` gives them, leaves the receiver's pointers to
+them as they were, and delivers the reply `G` gives. `F` and `G` are
+over the state words at entry followed by the method's inputs: the
+words its argument registers hold, then the given words. A `Reply` is
+a word, the words of a fresh record, or `other`, which says only that
+the run returned. A record is delivered where the run returns an
+address and the words at that address are the record's.
+
+`handles_N` is `Answers` with `F` and `G` taken from `method_N` itself:
+`hstate_N` is the state half of `method_N` on the listed words, and
+`hreply_N` its reply. A method that returns nothing owes its state
+alone. The statement names no instruction, and the model's definition
+is the one the model's own theorems are about. For a composed caller
+`method_N` is the composition the model wrote, so its `handles_N` is
+about the whole handler: the request adapted, the callee's step, the
+reply adapted.
+
+Where the model proved the step idempotent, the linked method inherits
+the law:
+
+```lean
+def HaleTrace.Repeats (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) : Prop :=
+  ∀ (e e' : Env) (m0 m1 m2 : Mem), e'.reg self = e.reg self →
+    inputs e' m1 regs givens = inputs e m0 regs givens → Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Apart p (e.reg self) m1 scope e' givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m1 →
+    Lives p (e.reg self) m1 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
+      (t.run sp e' 0 fun _ => 8).1 m2 →
+    state p (e.reg self) m1 m2 scope = state p (e.reg self) m1 m1 scope
+```
+
+Two runs in a row on the same receiver with the same inputs, the
+second starting on the memory the first left: the second leaves every
+state word as the first left it. The two runs may differ in everything
+else, where the request record is among them. `repeats_N` is
+`HaleTrace.Answers.repeats` applied to `handles_N` and to
+`idempotent_N`, the model's theorem. Nothing about idempotence is
+proved a second time on the instructions: the linked method owes the
+step, the step repeats, and the first run left the pointers to the
+state where the second run finds them.
+
+`artifact.methods` has a row for every method with a model step. A row
+with `"status": "linked"` names `handles_N`, and `repeats_N` under
+`repetition` where there is one. A row with `"status": "open"` gives a
+reason: the method keeps its model evidence, the linked check says
+nothing of it, and nothing is refused on its account. Read today: a
+method with no rejection whose reply is nothing or one integer, on a
+receiver whose signed fields are its own words, and a caller the model
+composes a step for over such a method. Open: a method that can fail,
+which writes its result through a pointer, a method of its own that
+replies a record, a record inside a request record, a child of a
+child, and a seam the compiler folded into its caller, which has no
+body of its own to read.
+
+A method in a read shape whose instructions the readers do not follow,
+or whose linked body does not agree with its step, refuses the
+artifact proof, as every linked entry does.
+
+Assumed: the premises of `Answers`. `Sep`: the state words share no
+byte with each other or with the receiver's pointers to them. `Apart`:
+no given word shares a byte with either. `Lives`: the routines the
+method calls leave the state, the pointers and the given words
+unchanged, and an allocation returns memory that shares no byte with
+any of them or with an earlier allocation, which later calls leave
+unchanged. That last is the allocator's contract and is not proved
+here. A given word is taken to be a word of the record the model
+names: that the pointer in the register is the request the caller
+meant is the caller's. Not covered: the method's callers, the dispatch
+that reaches it, a second request that arrives while the first is
+running, and Wasm32.
 
 ### Linked session handlers
 

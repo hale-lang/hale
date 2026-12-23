@@ -54,6 +54,8 @@ crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use-stdlib.hl 69ff94
 crates/hale-cli/tests/fixtures/bounded-annotation/unbounded-use.hl f1f18f8a2ba00029
 crates/hale-cli/tests/fixtures/claims-program/policy/policy.hl 5c26d41736ae0271
 crates/hale-cli/tests/fixtures/claims-program/shout/shout.hl 33515435be967f5c
+crates/hale-cli/tests/fixtures/corrections/main.hl 6245e9efef197ea5
+crates/hale-cli/tests/fixtures/demand_thresholds/main.hl 8fef8923603a1d6e
 crates/hale-cli/tests/fixtures/deploy/bare/main.hl de659712f90cbb84
 crates/hale-cli/tests/fixtures/deploy/demo/fleet.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/deploy/served/main.hl 041f02a49777f3ab
@@ -148,6 +150,7 @@ crates/hale-cli/tests/fixtures/xseed-own-warning/lib/quiet/q.hl 11667eb8874f013c
 crates/hale-cli/tests/fixtures/xseed-user-effects/app/main.hl e3135ddc8c784c58
 crates/hale-cli/tests/fixtures/xseed-user-effects/lib/pay/p.hl cec1c9e841766648
 crates/hale-cli/tests/fixtures/xseed-user-effects/lib/pii/p.hl 799b953b71426dd2
+crates/hale-cli/tests/fixtures/zero_signal/main.hl c4a9d1f30aab5d6c
 crates/hale-cli/tests/fleet_compose.rs#1 ec648850d46bf684
 crates/hale-cli/tests/fleet_compose.rs#2 a5da7acd381174a1
 crates/hale-cli/tests/fleet_compose.rs#3 03717487ef49826d
@@ -2265,6 +2268,7 @@ crates/hale-types/tests/placement_domain_query.rs#3 38a16feee30f2bbd
 crates/hale-types/tests/placement_domain_query.rs#4 6e7cb77bb037547e
 crates/hale-types/tests/placement_pairings.rs#3 7fa08ae2a5239b16
 crates/hale-types/tests/placement_pairings.rs#6 19fbfff324159117
+crates/hale-types/tests/proof_lifecycle.rs#0 e497f1e75a21c633
 crates/hale-types/tests/publish_in_default.rs#4 658c10f7a760d581
 crates/hale-types/tests/quantitative_budgets.rs#0 019cf51d32100e79
 crates/hale-types/tests/quantitative_budgets.rs#7 b7feed6ffd7ea4b2

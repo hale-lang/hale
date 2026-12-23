@@ -146,6 +146,7 @@ pub(super) fn select<'a>(
     model: &'a ApplicationModel,
     table: &'a ClaimIrTable,
     theorems: &[Theorem],
+    target: TargetSpec,
 ) -> Result<(Vec<Law<'a>>, Vec<ReadField>), String> {
     let mut out = vec![];
     let mut reads = vec![];
@@ -223,7 +224,19 @@ pub(super) fn select<'a>(
                 .get(name)
                 .and_then(|s| s.as_ref().ok())
                 .ok_or("missing state transitions")?;
-            if machine.updates.is_empty() {
+            // A child's methods are transitions of this state too, so
+            // a locus with no method of its own can still have some.
+            // That holds where a child's method can be read. Anywhere
+            // else such a locus has nothing to bind, as before.
+            let states = &model.analyses.proof_bodies.states;
+            let inherited = record::followed(target)
+                && machine.children.iter().any(|(_, child)| {
+                    states
+                        .get(child)
+                        .and_then(|s| s.as_ref().ok())
+                        .is_some_and(|s| !s.updates.is_empty())
+                });
+            if machine.updates.is_empty() && !inherited {
                 missing.push(name);
                 continue;
             }
@@ -511,12 +524,22 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     "`{name}` keeps its state in records, and a linearizable law over them has no linked proof yet"
                 ));
             }
-            let cells = record::cells(model, name, s, if wasm { 4 } else { 8 })?;
+            let width = if wasm { 4 } else { 8 };
+            let cells = record::cells(model, name, s, width)?;
+            // A child's methods are updates of this state too.
+            let (extended, lifts) = record::lifted(model, s, &cells, width)?;
             if emitted.insert(l) {
-                record::emit(model, target, bytes, text, entries, l, s, &cells)?;
+                record::emit(model, target, bytes, text, entries, l, &extended, &cells, &lifts)?;
             }
             claim(
-                law,
+                &Law {
+                    ordinal: law.ordinal,
+                    locus: law.locus,
+                    machine: &extended,
+                    invariant: law.invariant.clone(),
+                    linear: law.linear,
+                    spec: law.spec,
+                },
                 text,
                 bits,
                 &[],
