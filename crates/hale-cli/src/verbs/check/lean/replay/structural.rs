@@ -448,10 +448,13 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     writeln!(
         out,
         "private theorem maskAgain (x m : BitVec 64) : (x &&& m) &&& m = x &&& m := by
-  rw [BitVec.and_assoc, BitVec.and_self]"
+  rw [BitVec.and_assoc, BitVec.and_self]
+private theorem notDifferent (x : BitVec 64) : ¬ (x ≠ x) := fun h => h rfl
+private theorem notGreater (x : Int) : ¬ (x > x) := Int.lt_irrefl x
+private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
     )
     .unwrap();
-    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
+    let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
     let defs = format!("{defs}, BitVec.add_assoc, BitVec.add_zero, BitVec.zero_add, BitVec.mul_assoc, BitVec.mul_one, BitVec.one_mul, {guards}{branches}");
     for (_, i, derivation) in &p.entries {
         let target = run(*i);

@@ -96,7 +96,30 @@ pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Resul
         // member equation supplies no replacement in the observation.
         for i in members.intersection(&calls) {
             let agreement = get(&format!("{ns}returns_{i}"))?;
-            if indices(&agreement.type_uses, "f")? != BTreeSet::from([*i]) {
+            // Unary agreements compare curried functions directly. For
+            // product inputs the theorem compares two entry wrappers.
+            // Never erase the distinction by following arbitrary helpers.
+            let direct = indices(&agreement.type_uses, "f")?;
+            let entries = indices(&agreement.type_uses, "entry")?;
+            let targets = match (direct.is_empty(), entries.is_empty()) {
+                (false, true) => direct,
+                (true, false) => {
+                    for j in &entries {
+                        let wrapper = get(&format!("{ns}entry{j}"))?;
+                        if indices(&wrapper.proof_uses, "f")? != BTreeSet::from([*j]) {
+                            return Err(format!("structural wrapper mismatch for entry{j}"));
+                        }
+                    }
+                    entries
+                }
+                _ => return Err(format!("structural member type mismatch for returns_{i}")),
+            };
+            if !targets.contains(i) || targets.len() > 2 || !targets.is_subset(&projected) {
+                return Err(format!(
+                    "structural member dependency mismatch for returns_{i}"
+                ));
+            }
+            if targets.len() == 2 {
                 replaced.insert(*i);
             }
         }
@@ -164,6 +187,35 @@ mod tests {
             "word_transfers":[{"request":1,"reference":2,"theorem":"c_4_print_1_as_2",
                 "conditional":true,"requires":["member_execution","prints_word"]}]});
         check(&row, &declarations()).unwrap();
+        let products = || {
+            let mut product = declarations();
+            for i in [1, 2] {
+                let mut wrapper = declarations().remove(&qualify("commandResult")).unwrap();
+                wrapper.proof_uses = BTreeSet::from([qualify(&format!("f{i}"))]);
+                product.insert(qualify(&format!("entry{i}")), wrapper);
+                let member = product.get_mut(&qualify(&format!("returns_{i}"))).unwrap();
+                member.type_uses = (i..=2).map(|j| qualify(&format!("entry{j}"))).collect();
+            }
+            product
+        };
+        let mut product = products();
+        check(&row, &product).unwrap();
+        for (name, wrong) in [
+            ("returns_2", "HaleIR.Equations8.entry2"),
+            ("returns_2", "f2"),
+            ("returns_1", "entry7"),
+        ] {
+            let mut forged = products();
+            forged
+                .get_mut(&qualify(name))
+                .unwrap()
+                .type_uses
+                .insert(qualify(wrong));
+            assert!(check(&row, &forged).is_err(), "{name}: {wrong}");
+        }
+        product.get_mut(&qualify("entry2")).unwrap().proof_uses = BTreeSet::from([qualify("f1")]);
+        assert!(check(&row, &product).is_err());
+
         let mut wrong = row.clone();
         wrong["functions"][2]["index"] = json!(9);
         // Distinct indices and correct root names still pass inventory.
