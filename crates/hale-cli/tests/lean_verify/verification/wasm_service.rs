@@ -94,6 +94,33 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
         entry["dispatch_scope"]["entry"],
         format!("service_{id}_entry")
     );
+    let callers = entry["caller_segments"].as_array().unwrap();
+    assert_eq!(
+        callers.len(),
+        pkg["lifecycle_pairs"].as_array().unwrap().len()
+    );
+    assert!(!callers.is_empty());
+    let mut evidence = String::new();
+    for (row, base) in callers
+        .iter()
+        .zip(pkg["lifecycle_pairs"].as_array().unwrap())
+    {
+        assert_eq!(row["source"], base["theorem"]);
+        assert_eq!(row["receiver_offset"], 4);
+        assert_eq!(
+            row["registered"],
+            format!("{}_registered", row["theorem"].as_str().unwrap())
+        );
+        let pairs = row["pairs"].as_str().unwrap();
+        assert_eq!(
+            row["arrival"],
+            format!("{}_arrival", row["theorem"].as_str().unwrap())
+        );
+        let count = usize::from(expected.iter().any(|&reuse| reuse));
+        evidence.push_str(&format!(
+            "example : ({pairs} 2).map List.length = some {count} := by decide +kernel\n"
+        ));
+    }
     let request = request.map_or_else(|| "none".to_owned(), |word| format!("some {word}"));
     let check = format!(
         "import Artifact
@@ -104,7 +131,7 @@ example : service_{id}_intervals.map (List.map Dispatch.reuse) = some {expected:
   decide +kernel
 example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
   decide +kernel
-
+{evidence}
 #eval [(service_{id}_intervals.getD []).map Interval.last,
        (service_{id}_entry.map (fun row => row.1.branches)).getD [],
        ((service_{id}_intervals.getD []).head?.bind fun i => do
@@ -114,6 +141,10 @@ example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
          return [pc,body.hi]).getD []]
 "
     );
+    serde_json::from_slice(&check_interval_lean(dir, &check)).unwrap()
+}
+
+fn check_interval_lean(dir: &Path, check: &str) -> Vec<u8> {
     fs::write(dir.join("Intervals.lean"), check).unwrap();
     let checked = std::process::Command::new(lake().unwrap())
         .args(["env", "lean", "../Intervals.lean"])
@@ -126,7 +157,93 @@ example : service_{id}_entry.map (fun row => row.2.toNat) = {request} := by
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
-    serde_json::from_slice(&checked.stdout).unwrap()
+    checked.stdout
+}
+
+// The application observation can hide a journal write only after
+// showing it leaves the selected state and receipts intact. Its own
+// effect can be checked independently using the record interpreter.
+fn check_journal(dir: &Path, bytes: &[u8], end: usize) {
+    // Flip the earlier comparison inside the caller, keeping every
+    // receipt pointer, method and retry site unchanged.
+    let cmp = bytes[..end]
+        .windows(7)
+        .position(|w| w == [0x29, 3, 0, 0x42, 18, 0x51, 0x21])
+        .unwrap()
+        + 5;
+    // The helper calls fail on one arm and pass on the other. Redirect
+    // the latter to the former, keeping the Boolean and signature intact.
+    let mut arms = bytes.windows(16).enumerate().filter(|(_, w)| {
+        w[0] == 0x10
+            && w[2..10] == [128, 128, 128, 0, 12, 1, 11, 16]
+            && w[11..16] == [128, 128, 128, 0, 11]
+    });
+    let (at, calls) = arms.next().unwrap();
+    assert!(arms.next().is_none());
+    let pass = at + 10;
+    let flip = calls[1] ^ calls[10];
+    assert_ne!(flip, 0);
+    let inc = bytes[..end]
+        .windows(4)
+        .rposition(|w| w == [0x42, 1, 0x7c, 0x37])
+        .unwrap()
+        + 1;
+    let check = format!(
+        "import Artifact
+open HaleWasm HaleWasm.Trace HaleWasm.Trace.Dispatch
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+def journalEffects (b : Bytes) :=
+  (Dispatch.linked b {:?}).map (List.map fun i => betweenCalls i (runtime b) 2 [.direct 8] [])
+def changed : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{inc}))}}
+example : byte changed {inc} = 2 := by decide +kernel
+example : journalEffects artifactBytes =
+    some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 1)]] := by decide +kernel
+def selection (b : Bytes) (segment : HaleCore.Retry.Lifecycle.Pair) (cursor : Cursor) :=
+  (Dispatch.linked b {:?}).map (List.map (selected b lifecycleTrace_0 segment cursor))
+example : (wasm_lifecycle_0_0_1_arrival 2).map Prod.snd = some none := by decide +kernel
+def earlier (b : Bytes) :=
+  (Dispatch.linked b {:?}).bind fun xs =>
+    (Dispatch.capture b wasmServiceCalls lifecycleTrace_0 lifecycle_0_10_1_segment
+      (27,()) (wasm_lifecycle_0_10_1_cursor 2) xs).map fun row =>
+      (row.1.prior.reverse.map (fun call => (call.request,call.receipt)),row.1.passes.reverse,row.2)
+example : wasm_lifecycle_0_10_1_registered.map (fun (c,_,j) => (c.localId,c.link,c.offset,j)) =
+    some (2,4,8,some 0) := by decide +kernel
+example : wasm_lifecycle_0_0_1_registered.map (fun (c,_,j) => (c.link,j)) =
+    some (4,none) := by decide +kernel
+def staleRegistration := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
+  anchored artifactBytes {{z with slots := []}} (wasm_lifecycle_0_0_1_cursor 0) false
+example : staleRegistration.isNone = true := by decide +kernel
+def missingBus := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
+  anchored artifactBytes {{z with slots := z.slots.filter fun row => z.bus != some row.2}}
+    (wasm_lifecycle_0_0_1_cursor 0) false
+example : missingBus.isNone = true := by decide +kernel
+example : earlier artifactBytes =
+    some ([(18,0),(18,18),(2^64-9,18),(18,0)],[2,2,4,4],some 0) := by decide +kernel
+def switched : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{cmp}))}}
+example : byte switched {cmp} = 0x52 := by decide +kernel
+example : earlier switched = none := by decide +kernel
+def wrongNotice : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ ({flip} <<< (8*{pass}))}}
+example : earlier wrongNotice = none := by decide +kernel
+example : ((Dispatch.linked wrongNotice {:?}).bind fun xs =>
+    (Dispatch.capture wrongNotice wasmServiceCalls lifecycleTrace_0 lifecycle_0_0_1_segment
+      (18,()) (wasm_lifecycle_0_0_1_cursor 2) xs).map Prod.snd) = some none := by decide +kernel
+example : selection switched lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,true] := by decide +kernel
+example : selection artifactBytes lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
+    some [true,false,false] := by decide +kernel
+example : selection artifactBytes lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,true] := by decide +kernel
+example : selection changed lifecycle_0_10_1_segment (wasm_lifecycle_0_10_1_cursor 2) =
+    some [false,false,false] := by decide +kernel
+example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor 2) =
+    some [true,false,false] := by decide +kernel
+example : journalEffects changed =
+    some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
+",
+        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
+    );
+    check_interval_lean(dir, &check);
 }
 
 fn reject(dir: &Path) {
@@ -146,6 +263,144 @@ fn dial(tag: &str) -> PathBuf {
     )
     .unwrap();
     dir
+}
+
+#[test]
+fn wasm_service_reaches_the_journal_with_the_checked_request_and_receiver() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-reached-journal");
+    let source = dir.join("main.hl");
+    let mut text = fs::read_to_string(&source).unwrap();
+    let begin = text.find("let request = Change").unwrap();
+    let end = text.find("let update = Change").unwrap();
+    text.replace_range(begin..end, "");
+    fs::write(&source, text).unwrap();
+    check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let [sites, _, _] = dispatches(&dir, &[true], Some(27));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : (wasm_lifecycle_0_0_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : (wasm_lifecycle_0_0_1_arrival 0).isNone = true := by decide +kernel
+",
+    );
+    // Both calls still consume the same local, but the actual word
+    // now differs from the source request. Keep the method proof.
+    let wasm = dir.join("app.wasm");
+    let mut bytes = fs::read(&wasm).unwrap();
+    let at = bytes[..sites[0]]
+        .windows(5)
+        .rposition(|w| w == [0x42, 27, 0x37, 3, 0])
+        .unwrap()
+        + 1;
+    bytes[at] = 28;
+    fs::write(wasm, bytes).unwrap();
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    dispatches(&dir, &[true], Some(28));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
+example : wasm_lifecycle_0_0_1_registered.isNone = true := by decide +kernel
+",
+    );
+}
+
+#[test]
+fn wasm_service_carries_the_prior_receipts_and_heap_into_a_later_retry() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("settings.hl", "wasm-prior-calls");
+    let source = dir.join("main.hl");
+    let mut text = fs::read_to_string(&source).unwrap();
+    let begin = text.find("let row = self.panel.store.get").unwrap();
+    let end = text.find("let update = Change").unwrap();
+    text.replace_range(begin..end, "");
+    fs::write(source, text).unwrap();
+    check(&dir, "Panel.apply", &[8, 24, 16], 3, true);
+    let [sites, _, _] = dispatches(&dir, &[true, true], Some(18));
+    let bytes = fs::read(dir.join("app.wasm")).unwrap();
+    // Change only the earlier request, before the first retry.
+    let at = bytes[..sites[0]]
+        .windows(5)
+        .rposition(|w| w == [0x42, 18, 0x37, 3, 0])
+        .unwrap()
+        + 1;
+    let check = format!(
+        r#"import Artifact
+open HaleWasm HaleWasm.Trace HaleWasm.Trace.Dispatch
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+def changed : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (1 <<< (8*{at}))}}
+def prior (b : Bytes) : Option (List (Nat × Nat) × Nat × Option (BitVec 64)) := do
+  let xs ← Dispatch.linked b {:?}
+  let (z,j) ← Dispatch.capture b wasmServiceCalls lifecycleTrace_0 lifecycle_0_3_1_segment
+    (27,()) (wasm_lifecycle_0_3_1_cursor 2) xs
+  let panel ← z.load (z.reg 2 + 4) 4
+  let store ← z.load (panel+4) 4
+  let level ← z.load (store+16) 8
+  return (z.prior.reverse.map (fun p => (p.request,p.receipt)),level.toNat,j)
+example : (wasm_lifecycle_0_3_1_arrival 2).map Prod.snd = some (some 0) := by decide +kernel
+example : prior artifactBytes = some ([(18,0),(18,18)],18,some 0) := by decide +kernel
+example : prior changed = some ([(19,0),(19,19)],19,some 0) := by decide +kernel
+"#,
+        b"Panel.apply",
+    );
+    check_interval_lean(&dir, &check);
+}
+
+// Swapping private state with the child link leaves all application
+// proofs and the artifact digest intact. Compare the inventory with the
+// compiled caller definition before accepting that attribution.
+fn check_caller_layout(dir: &Path) {
+    let audit = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                out,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("original-caller");
+    assert_eq!(code, 0, "{out} {err}");
+    let path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&path).unwrap();
+    let mut edited = manifest(dir);
+    let segment = edited["artifact"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|entry| entry.get_mut("caller_segments")?.as_array_mut())
+        .flatten()
+        .find(|pair| pair["journal"].is_array())
+        .unwrap();
+    let link = segment["receiver_offset"].take();
+    assert_ne!(link, segment["journal"][1]);
+    segment["receiver_offset"] = segment["journal"][1].take();
+    segment["journal"][1] = link;
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    let (code, out, err) = audit("swapped-caller");
+    fs::write(&path, original).unwrap();
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("Wasm caller layouts do not match"), "{err}");
+    assert!(!dir.join("swapped-caller/coverage.json").exists());
 }
 
 #[test]
@@ -180,10 +435,12 @@ fn wasm_service_checks_record_state_reply_and_parent() {
     assert_eq!(write["profile"], "wasm-direct");
     assert!(write["refinement"].is_string());
     assert!(write["storage"].is_string());
+    check_caller_layout(&dir);
     check_examples(&dir, "wasm-service");
     let [sites, branches, span] = dispatches(&dir, &[true, false, true], Some(18));
     let path = dir.join("app.wasm");
     let mut bytes = fs::read(&path).unwrap();
+    check_journal(&dir, &bytes, sites[2]);
     // The body still contains the same pairs. Flip the guard that
     // controls whether the run hook is entered. A scan alone cannot
     // prove the first pair reachable. The method proofs still stand.
@@ -226,6 +483,16 @@ fn wasm_service_checks_inferred_repetition_and_arithmetic_receipts() {
     let dir = dial("wasm-dial");
     check(&dir, "Relay.rotate", &[8], 2, true);
     let [sites, _, _] = dispatches(&dir, &[true], Some(4));
+    check_interval_lean(
+        &dir,
+        "
+import Artifact
+set_option maxRecDepth 8192
+set_option maxHeartbeats 6000000
+example : wasm_lifecycle_2_0_1_registered.map (fun (c,_,j) => (c.localId,c.link,j)) =
+    some (2,28,none) := by decide +kernel
+",
+    );
     // Redirect just the second request from the original pointer to
     // the first receipt in local 3. Both are i32 and point to one word.
     // The method still checks but the two request operands now differ.

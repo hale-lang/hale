@@ -795,6 +795,14 @@ available. The prefix assumes a quiescent queue, successful allocations
 and the stated runtime contracts. It does not prove that a reply was
 lost or that the whole command completed.
 
+When the source proof also supplies a pair of call sites, inspect
+`caller_segments`. Each segment names a `registered` computation.
+It checks which child the startup frame points to, the request read
+from that call and the initial journal word, if present. In the
+later pair in `settings.hl` the request is 27. Changing that journal
+increment can invalidate this match while leaving the earlier pair
+intact.
+
 In `tests/lean/verification/station.hl` the method on a child increments
 a tag on every call. It has no retry marker. The same checks apply
 with parent fields on both sides of the child, request fields in a

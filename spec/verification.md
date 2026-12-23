@@ -4832,6 +4832,32 @@ the return of that call, even on loss. Dropping a result does
 not establish transport loss. These intervals leave source-site
 matching and command completion open.
 
+With a derived caller proof, `caller_segments` names separate Wasm
+theorems for the hook's checked pairs. The caller must reach the pair on
+the specified child of the live owner. Given the hook mapping and
+preservation of direct call order, a check compares the count and
+ordinal among **all** direct uses of this target, including uses outside
+the supported intervals. It requires the two instruction addresses, a
+reused request local and the source's private update. The `registered` reader
+finds the unique stack address registered at startup and the unique
+i32 local holding the outer frame base. It adds their displacement to
+the source layout, checks the live owner header and requires the child
+pointer to be the start of a block allocated in that arena. The child
+has its own live header. This assumes faithful startup registration.
+The reader also reloads the root, queue and owner pointers from their
+registered slots. A missing or ambiguous registration leaves the
+conditional interval proof with a supplied owner local available.
+
+For each selected pair the execution theorem connects the two
+actual requests and receipts, ordered events, source reply bindings
+and optional private increment to the checked source trace. It requires
+an execution satisfying the interval's memory and runtime contracts.
+A lost acknowledgement requires a separate transport observation.
+The importer matches each hook, target and both call sites to the
+source row and checks the caller link, private field and offset against
+the imported cursor for every frame local. These extra roots add no
+claim credit. An unavailable interval leaves the method proofs intact.
+
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or
 any other word. No allocation is needed for either argument or reply.

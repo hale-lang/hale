@@ -3869,9 +3869,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         && !crate::shared::wasm_service::invocations(model, &table).is_empty();
     let (mut extra, mut idempotency, stable) =
         idempotency::emit(model, &mut pr, with_derivation, linked_history);
-    extra.push_str(&idempotency::functional::emit(
+    let (methods, lifecycle) = idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
-    ));
+    );
+    extra.push_str(&methods);
     pr.push_str(&inferred);
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
@@ -3959,7 +3960,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
     }
     if let Some(path) = opts.artifact {
         let (module, meta) =
-            artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable)?;
+            artifact::emit(snap, path, model, &table, &p, &theorems, &model_of, &stable, &lifecycle)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);
