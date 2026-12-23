@@ -6667,9 +6667,10 @@ The kernel checks a fresh theorem declaration with the original
 universe parameters, decoded type and generated term. Each check
 uses the immutable imported environment and discards the extension.
 A per-attempt limit of 200,000 raw kernel heartbeats and 2,048
-recursion levels bounds conversion. Type mismatch, exhausted heartbeats
-and exhausted recursion have distinct reports. Other kernel failures
-abort replay. Neither proves the negation.
+recursion levels bounds conversion. Earlier attempts cannot consume
+that allowance. Reordering requests preserves each declaration's verdict.
+Type mismatch, exhausted heartbeats and exhausted recursion have distinct
+reports. Other kernel failures abort replay. No failure proves the negation.
 Evidence consists of the statement and the accepted instruction with
 a separate theorem inventory. Replay reconstructs and rechecks every
 term using the verifier from the trusted checkout. Removing a theorem
