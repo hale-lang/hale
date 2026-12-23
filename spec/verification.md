@@ -5524,11 +5524,9 @@ i32 local holding the outer frame base. It adds their displacement to
 the source layout, checks the live owner header and requires the child
 pointer to be the start of a block allocated in that arena. The child
 has its own live header. This assumes faithful startup registration.
-A missing or ambiguous registration leaves the conditional interval
-proof with a supplied owner local available. A valid match requires
-the checked input, the child
-pointer at the projected offset, and runtime and store frames protecting
-the link and private word through each invocation.
+The reader also reloads the root, queue and owner pointers from their
+registered slots. A missing or ambiguous registration leaves the
+conditional interval proof with a supplied owner local available.
 
 The `entry` result describes the first decoded interval. Each
 `arrival` replays from the command entry to the interval selected by
@@ -5541,13 +5539,28 @@ Destroying the active arena clears the override. A query before the
 next setter is unsupported. A concrete prefix under those assumptions
 does not prove a prior source history or its transport notices.
 
-The first call must receive the child pointer read at the given owner
-local and offset. Its request word must equal the source operand.
-If a private increment intervenes, replay also reads the initial
-journal word. The proof derives these facts from known memory and
-the call operands. It still requires a live owner, successful setup,
-defined runtime calls, agreement on known bytes and the stated frames.
-If these checks fail, conditional interval and method proofs survive.
+The optional `outcome` continues through both calls and the gap. It
+checks the request and owner link at entry, executes the linked method
+for each call, and reads both replies from the returned addresses.
+Each initialized read used at the join must agree with the individual
+bytes of the allocation log or stack. This supplies a concrete initial
+byte memory. The theorem also applies to every memory agreeing on these
+reads. It replays the stores on a single memory, checks the repository
+fields in declaration order at entry and after each call, and checks
+that the first reply remains readable after the second call. A private
+increment requires the initial and final journal words. Replay checks
+the intermediate and final fields against the interpreter's heaps.
+
+A successful outcome supplies execution and frame evidence to the
+conditional interval proof. When the application supplies a composed
+retry view, the same two steps give the nested repository update and
+actual reply at each call. An external store still needs `Implements`
+and `ReportsWith` for the named operation and a routed schedule needs
+`Routes`. The direct-call replay assumes a quiescent installed queue,
+serialized execution, fresh aligned allocations and live arenas.
+The named runtime calls preserve application bytes and emit no events
+under the chosen observer. Runtime metadata is separate. Unavailable
+outcomes leave the interval and independent method proofs intact.
 
 The resulting `Lifecycle.run` equation uses the actual child state and
 receipt bytes, both ordered observations, the source's saved replies
@@ -5562,8 +5575,11 @@ among method calls. The test state must start clear and the runtime
 must honor the pass and status contracts. A report or unwind stops
 this replay. In `settings.hl` the later journal pair requires four
 earlier calls, a lookup and four passes. The source keeps assertions
-as barriers. This result covers reaching the pair under the prefix
-assumptions. Whole-command completion is open.
+as barriers. Each pair has its own prefix. The later pair changes
+the level from 18 to 27 and then leaves it at 27. The respective
+receipts are 18 and 27. Its journal advances from 0 to 1. Discarding
+the first receipt supplies no evidence of transport loss.
+Whole-command completion and restart behavior remain open.
 
 The scalar profile reads an i32 receiver followed by an i64 request
 and checks the i64 return on every path. The request can be zero or

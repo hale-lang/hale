@@ -100,6 +100,7 @@ def Agrees (invoke : Invoke S) (step : MethodResult S) (t : Lifecycle.Trace)
     ((t.code.drop c.position).take (Lifecycle.segment c).length) none initial before =
     some (final,after,save c.first.reply left ++ save c.second.reply right,log) ∧
   HaleCore.Retry.History (completed invoke (emit o)) x initial log final ∧ first = final ∧
+  step initial x = (first,left) ∧ step first x = (final,right) ∧
   (∀ w, c.change = some w → c.first.reply = .discard → c.second.reply ≠ .discard →
     r = .lost → r' = .answer (some right.1) →
     HaleCore.Retry.History (steps (delivery invoke (o.events (wrap step))) journal) x (initial,before)
@@ -124,7 +125,7 @@ theorem agree {invoke : Invoke S} {step : MethodResult S} {l : Lower} {m : Model
   have fixed := stable initial x
   simp only [one,two] at fixed
   subst final
-  refine ⟨exactRun,path,rfl,?_⟩
+  refine ⟨exactRun,path,rfl,one,two,?_⟩
   intro w change discard saved _ _
   have loss := source.loss w change discard saved (o.events (wrap step)) o.stopped initial before
   rw [change] at frame
@@ -303,6 +304,12 @@ def capture (b : Bytes) (names : List (List Nat × HaleCommand.Service))
   let (z,v) ← enter b names [i]
   return (z,← sample c x cursor i z v)
 
+-- Read the actual static registrations independently of the command
+-- frame's local values. The host must keep the installed queue idle.
+def Arrival.registered (z : Arrival) (ptr : Nat) : Bool :=
+  z.slots.any fun (addr,v) =>
+    v == ptr && HaleCommand.load addr 4 z.frame.world.memory == some ptr
+
 -- One stack registration identifies the hook owner. Its base may
 -- follow spills or temporaries in the outer command's frame. Use the
 -- unique i32 local holding that frame, never a coincident i64 value.
@@ -312,8 +319,11 @@ def anchored (b : Bytes) (z : Arrival) (source : Cursor) (journal : Bool) : Opti
   let candidates := initial.locals.zipIdx.filter fun (v,i) =>
     v.ty == 127 && z.frame.locals[i]? == some z.frame.sp
   let [(_,k)] := candidates | none
+  let root ← z.root
+  let queue ← z.bus
+  guard (root != queue && z.heap.live.contains root && z.registered root && z.registered queue)
   let [(_,base)] := z.slots.filter (fun row : Nat × Nat => row.2 < z.top) | none
-  guard (z.frame.sp ≤ base && base % 4 == 0 && base + source.link + 4 ≤ z.top)
+  guard (z.registered base && z.frame.sp ≤ base && base % 4 == 0 && base + source.link + 4 ≤ z.top)
   guard (!journal || base + source.offset + 8 ≤ z.top)
   let owner ← z.load (BitVec.ofNat 64 base) 4
   guard (owner != 0 && z.heap.live.contains owner.toNat)

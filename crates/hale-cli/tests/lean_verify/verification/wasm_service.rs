@@ -111,6 +111,10 @@ fn dispatches(dir: &Path, expected: &[bool], request: Option<u64>) -> [Vec<usize
             row["registered"],
             format!("{}_registered", row["theorem"].as_str().unwrap())
         );
+        assert_eq!(
+            row["outcome"],
+            format!("{}_outcome", row["theorem"].as_str().unwrap())
+        );
         let pairs = row["pairs"].as_str().unwrap();
         assert_eq!(
             row["arrival"],
@@ -209,13 +213,25 @@ example : wasm_lifecycle_0_0_1_registered.map (fun (c,_,j) => (c.link,j)) =
 def staleRegistration := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
   anchored artifactBytes {{z with slots := []}} (wasm_lifecycle_0_0_1_cursor 0) false
 example : staleRegistration.isNone = true := by decide +kernel
+def missingBus := wasm_lifecycle_0_0_1_registered.bind fun (_,z,_) =>
+  anchored artifactBytes {{z with slots := z.slots.filter fun row => z.bus != some row.2}}
+    (wasm_lifecycle_0_0_1_cursor 0) false
+example : missingBus.isNone = true := by decide +kernel
 example : earlier artifactBytes =
     some ([(18,0),(18,18),(2^64-9,18),(18,0)],[2,2,4,4],some 0) := by decide +kernel
 def switched : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ (3 <<< (8*{cmp}))}}
 example : byte switched {cmp} = 0x52 := by decide +kernel
 example : earlier switched = none := by decide +kernel
+open WasmService1 in
+def latePair (b : Bytes) :=
+  (Dispatch.linked b {:?}).bind (Dispatch.replayPair b wasmServiceCalls
+    locations (HaleWasm.Trace.service b {:?}) lifecycleTrace_0 lifecycle_0_10_1_segment
+    (27,()) (wasm_lifecycle_0_10_1_cursor 0))
+example : latePair changed = none := by decide +kernel
+example : latePair switched = none := by decide +kernel
 def wrongNotice : Bytes := {{artifactBytes with data := artifactBytes.data ^^^ ({flip} <<< (8*{pass}))}}
 example : earlier wrongNotice = none := by decide +kernel
+example : latePair wrongNotice = none := by decide +kernel
 example : ((Dispatch.linked wrongNotice {:?}).bind fun xs =>
     (Dispatch.capture wrongNotice wasmServiceCalls lifecycleTrace_0 lifecycle_0_0_1_segment
       (18,()) (wasm_lifecycle_0_0_1_cursor 2) xs).map Prod.snd) = some none := by decide +kernel
@@ -232,7 +248,7 @@ example : selection changed lifecycle_0_0_1_segment (wasm_lifecycle_0_0_1_cursor
 example : journalEffects changed =
     some [some [.state 0],some [.state 0],some [.add (.state 0) (.lit 2)]] := by decide +kernel
 ",
-        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
+        b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply", b"Panel.apply"
     );
     check_interval_lean(dir, &check);
 }
@@ -302,6 +318,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : (wasm_lifecycle_0_0_1_arrival 2).isNone = true := by decide +kernel
 example : wasm_lifecycle_0_0_1_registered.isNone = true := by decide +kernel
+example : wasm_lifecycle_0_0_1_outcome = none := by decide +kernel
 ",
     );
 }
@@ -399,6 +416,18 @@ fn wasm_service_checks_record_state_reply_and_parent() {
         );
         assert_eq!(entry["frame_transfer"]["operation"], write["function"]);
     }
+    let panel = service["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["symbol"] == "Panel.apply")
+        .unwrap();
+    for row in panel["caller_segments"].as_array().unwrap() {
+        assert_eq!(row["store"]["operation"], write["function"]);
+        assert_eq!(row["store"]["agreement"], "retry_view_1");
+        assert_eq!(row["store"]["provider"], "reports_1");
+        assert_eq!(row["store"]["session"], "frame_session_1");
+    }
     assert!(write["frame_transfer"].is_null());
     check_examples(&dir, "wasm-service");
     let [sites, branches] = dispatches(&dir, &[true, false, true], Some(18));
@@ -456,6 +485,8 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 6000000
 example : wasm_lifecycle_2_0_1_registered.map (fun (c,_,j) => (c.localId,c.link,j)) =
     some (2,28,none) := by decide +kernel
+example : wasm_lifecycle_2_0_1_outcome =
+    some ⟨11,7,none,[10],[6],[6]⟩ := by decide +kernel
 ",
     );
     // Redirect just the second request from the original pointer to

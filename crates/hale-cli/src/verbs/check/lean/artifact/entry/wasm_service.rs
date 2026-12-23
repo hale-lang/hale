@@ -364,6 +364,12 @@ theorem service_{id}_history (a : Env) {{Event : Type}} (o : Observer ({state}) 
           "evidence":"instruction-semantics",
           "observes":"ordered invocation observations from pre-state, request, post-state and receipt, or stopped observations, with distinct answer, refusal and loss notices",
           "requires":"validated Wasm32 with defined accesses, serialized attempts on one live receiver, truthful caller queries including fallback after clearing the override, fresh successful allocations and subregions, call frames protecting state, request and retained receipts, no additional visible runtime events"});
+        let retry = states
+            .iter()
+            .filter_map(|s| s["induction"]["transfers"].as_array())
+            .flatten()
+            .filter(|hop| hop["function"] == *id)
+            .find_map(|hop| hop.get("retry"));
         if !*scalar {
             writeln!(
                 text,
@@ -383,7 +389,7 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
 "
             )
             .unwrap();
-            lifecycle::emit(model, service, lifecycle, text, &mut meta);
+            lifecycle::emit(model, service, lifecycle, retry, text, &mut meta);
             meta["dispatch"] = json!(format!("service_{id}_dispatch"));
             meta["dispatch_scope"] = json!({
                 "intervals":format!("service_{id}_intervals"),
@@ -405,19 +411,15 @@ theorem service_{id}_dispatch (xs : List Interval) (found : service_{id}_interva
         }
         // Only an emitted induction transfer can supply this frame.
         // Ordinary invocation and repetition remain independent.
-        if let Some(retry) = states
-            .iter()
-            .filter_map(|s| s["induction"]["transfers"].as_array())
-            .flatten()
-            .filter(|hop| hop["function"] == *id)
-            .find_map(|hop| hop.get("retry"))
-        {
+        if let Some(retry) = retry {
             const PARTITION: &str =
                 include_str!("../../../../../../../../lean/Verification/WasmPartition.lean");
             if !text.contains(PARTITION) {
                 text.push_str(PARTITION);
             }
-            let projection = retry["projection"].as_str().expect("emitted frame projection");
+            let projection = retry["projection"]
+                .as_str()
+                .expect("emitted frame projection");
             let checked = retry["theorem"].as_str().expect("emitted retry proof");
             let (encode, faithful) = if *scalar {
                 ("id", "fun _ _ h => h")
