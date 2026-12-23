@@ -7,7 +7,7 @@ use hale_model::proof::structural::{Equations, Op, Sort, Value};
 use hale_types::proof::{evaluate, Evidence};
 
 pub(super) struct Fold {
-    ordinal: u32,
+    pub(super) ordinal: u32,
     function: usize,
     index: usize,
     symbol: String,

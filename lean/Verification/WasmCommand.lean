@@ -257,9 +257,9 @@ private def forward (m : Module) (size p stop : Nat) (s : WrapperFrame) :
       let stack := if op == 0x21 then rest else s.stack
       forward m size q stop {s with locals := s.locals.set i x, stack} fuel
 
-def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+private def prepared (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
     (literal : Option HaleText.Text) :
-    Option HaleCommand.Result := do
+    Option (Driver × Nat × Nat × Frame) := do
   let m ← openModule b
   let i ← findSection b 2 8 64
   let sig := [96,2,127,127,1,127]
@@ -290,6 +290,11 @@ def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat ×
   let calls ← resolveCalls m literal.isSome names
   let d := Driver.mk m top limit layout calls boot.writes
   let world : World := {literal}
-  runCommand d p body.hi ⟨world,top,List.replicate (n+2) 0,[],0,0⟩ 2048
+  return (d,p,body.hi,⟨world,top,List.replicate (n+2) 0,[],0,0⟩)
+
+def command (b : Bytes) (layout : HaleCommand.Layout) (names : List (List Nat × Service))
+    (literal : Option HaleText.Text) : Option HaleCommand.Result := do
+  let (d,p,stop,initial) ← prepared b layout names literal
+  runCommand d p stop initial 2048
 
 end HaleWasm

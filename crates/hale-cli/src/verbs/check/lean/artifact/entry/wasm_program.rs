@@ -1,0 +1,196 @@
+//! A free command over constructor values. Read the resolved source
+//! calls and their arguments independently of the command interpreter.
+//! A successful observation does not discharge an all-input binding.
+use super::*;
+use hale_model::proof::structural::{Program, Sort, Value};
+use hale_types::proof::{evaluate, Evidence};
+
+/// Only closed data made from one recursive family and literal words.
+/// The model reader already resolved all sorts and field positions.
+fn data(v: &Value, family: usize) -> Option<String> {
+    match v {
+        Value::Lit(x) => Some(format!("({}#64)", *x as u64)),
+        Value::Construct(k, tag, xs) if *k == family => {
+            let mut s = format!("(D{k}.c{tag}");
+            for x in xs {
+                write!(s, " {}", data(x, family)?).unwrap();
+            }
+            Some(s + ")")
+        }
+        _ => None,
+    }
+}
+
+struct Call {
+    index: usize,
+    input: String,
+    label: String,
+}
+
+impl Call {
+    fn read(program: &Program, order: &[usize], family: usize, v: &Value) -> Option<Self> {
+        let Value::Apply(index, args) = v else {
+            return None;
+        };
+        let [x] = args.as_slice() else { return None };
+        let f = program.functions.get(*index)?;
+        if !order.contains(index) || f.inputs != [Sort::Data(family)] || f.result != Sort::Word {
+            return None;
+        }
+        Some(Self {
+            index: *index,
+            input: data(x, family)?,
+            label: lean_list(f.name.as_bytes()),
+        })
+    }
+
+    fn event(&self) -> String {
+        format!(
+            "⟨{}, {}, f{} {}⟩",
+            self.label, self.input, self.index, self.input
+        )
+    }
+}
+
+/// A decoding failure provides no witness. Only follow the fields of
+/// the selected constructor. A depth bound excludes cyclic inputs.
+fn decoder(text: &mut String, program: &Program, family: usize) {
+    writeln!(
+        text,
+        "
+deriving instance DecidableEq for D{family}
+def decode : Nat → HaleWasm.Trace.Storage → Nat → Option D{family}
+  | 0,_,_ => none
+  | fuel+1,heap,p => do
+    let q ← getField heap p 4
+    let t ← getField heap q 4
+    match t with"
+    )
+    .unwrap();
+    for (tag, (_, fields)) in program.families[family].variants.iter().enumerate() {
+        writeln!(text, "    | {tag} =>").unwrap();
+        let mut inputs = String::new();
+        for (i, sort) in fields.iter().enumerate() {
+            let off = 4 + 8 * i;
+            match sort {
+                Sort::Data(_) => writeln!(
+                    text,
+                    "      let x{i} ← decode fuel heap (← getField heap (q+{off}) 4)"
+                ),
+                Sort::Word => writeln!(
+                    text,
+                    "      let x{i} := BitVec.ofNat 64 (← getField heap (q+{off}) 8)"
+                ),
+            }
+            .unwrap();
+            write!(inputs, " x{i}").unwrap();
+        }
+        writeln!(text, "      return .c{tag}{inputs}").unwrap();
+    }
+    writeln!(text, "    | _ => none").unwrap();
+}
+
+pub(super) fn emit(
+    model: &ApplicationModel,
+    table: &ClaimIrTable,
+    folds: &[wasm_fold::Fold],
+    text: &mut String,
+    target: TargetSpec,
+    checked: &mut BTreeMap<usize, String>,
+) -> Option<serde_json::Value> {
+    let program = &model.analyses.proof_bodies.structural;
+    let source = program.command.as_ref()?;
+    let main = model
+        .entities
+        .functions
+        .iter()
+        .position(|f| f.kind == FunctionKind::Free && f.name == "main")?;
+    let Value::Apply(printed, _) = &source.printed else {
+        return None;
+    };
+    for fold in folds {
+        let n = fold.ordinal;
+        let row = table.rows.iter().find(|r| r.ordinal == n)?;
+        let ClaimIr::Proof(q) = &row.law else {
+            continue;
+        };
+        let proofs = evaluate(table, model, q).ok()?;
+        let [Evidence::Structural(p)] = proofs.as_slice() else {
+            continue;
+        };
+        if !p.entries.iter().any(|(_, i, _)| i == printed)
+            || !source.order.iter().all(|i| p.order.contains(i))
+        {
+            continue;
+        }
+        let k = p.family;
+        let reference = p.spec.1;
+        let read = |x| Call::read(program, &source.order, k, x);
+        let last = read(&source.printed)?;
+        let pairs = source
+            .equalities
+            .iter()
+            .map(|(x, y)| Some(format!("({}, {})", read(x)?.event(), read(y)?.event())))
+            .collect::<Option<Vec<_>>>()?;
+        if pairs.is_empty() {
+            return None;
+        }
+        command::machine(text, target);
+        for lib in [
+            command::WASM,
+            include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmProgram.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmPrint.lean"),
+            include_str!("../../../../../../../../lean/Verification/WasmLedger.lean"),
+        ] {
+            text.push_str(lib);
+        }
+        let names = command::runtime_symbols()
+            .into_iter()
+            .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
+            .collect::<Vec<_>>();
+        writeln!(
+            text,
+            "
+namespace WasmCommand
+open HaleWasm HaleIR.Equations{n}"
+        )
+        .unwrap();
+        decoder(text, program, k);
+        let input = &last.input;
+        writeln!(
+            text,
+            "
+def script : Script D{k} := ⟨{}, {}⟩
+def report := HaleWasm.program artifactBytes {}
+end WasmCommand
+
+open WasmCommand HaleWasm in
+theorem command_checked : Observed artifactBytes (decode 64) script report :=
+  observed _ _ _ _ (by decide +kernel)
+
+open WasmCommand HaleWasm HaleIR.Equations{n} in
+theorem command_prints :
+    HaleIR.PrintsWord stdout status (fun _ : Unit => True)
+      (fun _ => report.map Report.output) (fun _ => f{reference} {input}) :=
+  c_{n}_print_{printed}_as_{reference} (fun _ => {input})
+    (word := fun _ => f{printed} {input})
+    (fun _ _ => run_{printed} {input}) command_checked.print
+",
+            lean_list(&pairs),
+            last.event(),
+            lean_list(&names)
+        )
+        .unwrap();
+        checked.insert(main, "command_checked".into());
+        return Some(
+            json!({"function":main,"symbol":"main","theorem":"command_checked",
+            "prints":"command_prints","evidence":"instruction-semantics","ordinal":n,
+            "assertions":pairs.len(),"dependencies":source.order,"reference":reference,
+            "observation":"closed invocation, ordered calls with decoded inputs and results, passing assertions, signed output and zero exit",
+            "requires":"validated Wasm32, fresh invocation with clear test flag, separated stack and runtime storage, sufficient memory, successful arena calls with aligned monotone fresh addresses as in Trace.reserve, correct handle slots, no extra effects",
+            "host":"successful decimal rendering of the signed argument with one newline and no other output"}),
+        );
+    }
+    None
+}

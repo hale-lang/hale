@@ -25,6 +25,7 @@ mod text;
 mod wasm_service;
 mod wasm_scratch;
 mod wasm_fold;
+mod wasm_program;
 const MEMORY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/Spans.lean"),
     "\n",
@@ -1075,6 +1076,12 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &subjects,
         !strings.is_empty(),
     )?;
+    let command = command.or_else(|| {
+        if folds.is_empty() || !strings.is_empty() {
+            return None;
+        }
+        wasm_program::emit(model, table, &folds, &mut text, target, &mut checked)
+    });
     let sites = model
         .relations
         .calls
