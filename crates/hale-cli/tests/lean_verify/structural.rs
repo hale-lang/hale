@@ -1132,6 +1132,171 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
 }
 
 #[test]
+fn word_fit_is_optional_and_checks_the_reference_before_the_byte_view() {
+    let dir = scratch("byte-fit");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/ledger_bytes.hl")).unwrap();
+    let manifest = || -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
+    };
+    let execute = || {
+        let (code, out, err) = run(&["run", "main.hl"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+    };
+    fs::write(dir.join("main.hl"), &src).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest();
+    let bound = &m["sequence_bounds"][0];
+    assert_eq!(bound["theorem"], "c_0_capacity_arg2");
+    assert_eq!(bound["byte_output"]["conditional"], true);
+    assert!(bound.get("word_fit").is_none());
+    assert!(!fs::read_to_string(dir.join("pkg/Proofs.lean"))
+        .unwrap()
+        .contains("theorem c_0_capacity_arg2_bytes :"));
+
+    let mask = "(x ^ key) & 255";
+    assert_eq!(src.matches(mask).count(), 3);
+    let proof = check(&dir, &src);
+    execute();
+    assert!(proof.contains("(rightExact (by decide +kernel))"));
+    assert!(proof.contains("(headExact hx)") && proof.contains("(tailExact hx)"));
+    let ready = proof
+        .split_once("theorem c_0_capacity_arg2_bytes :")
+        .unwrap()
+        .1;
+    // Include both implementations and the reference itself.
+    assert_eq!(
+        ready
+            .matches("HaleIR.Structural.Output.Ready source")
+            .count(),
+        3
+    );
+    let m = manifest();
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    assert_eq!(
+        m["sequence_bounds"][0]["word_fit"],
+        serde_json::json!({
+            "adapter":"c_0_capacity_arg2_buffer", "theorem":"c_0_capacity_arg2_bytes",
+            "proves":"each_word_fits_one_byte", "scope":"model"
+        })
+    );
+
+    let left = src
+        .replace(mask, "127 & (x ^ key)")
+        .replace("== 250,", "== 122,");
+    let proof = check(&dir, &left);
+    execute();
+    assert!(proof.contains("(leftExact (by decide +kernel))"));
+    assert!(proof.contains("theorem c_0_capacity_arg2_bytes :"));
+
+    // A common wide mask preserves refinement and the capacity theorem.
+    // The observed 506 and 260 need more than one byte each.
+    let wide = src
+        .replace(mask, "(x ^ key) & 511")
+        .replace("== 250,", "== 506,")
+        .replace("== 4,", "== 260,");
+    let proof = check(&dir, &wide);
+    execute();
+    let m = manifest();
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    assert_eq!(m["sequence_bounds"][0]["byte_output"]["conditional"], true);
+    assert!(m["sequence_bounds"][0].get("word_fit").is_none());
+    assert!(proof.contains("theorem c_0_capacity_arg2_buffer :"));
+    assert!(!proof.contains("theorem c_0_capacity_arg2_bytes :"));
+
+    // The literal rule has an inclusive upper endpoint. An out-of-range
+    // value can still be carried unchanged in a terminal.
+    for (literal, fits) in [("255", true), ("256", false)] {
+        let plain = src
+            .replace(mask, literal)
+            .replace("== 250,", &format!("== {literal},"))
+            .replace("== 4,", &format!("== {literal},"));
+        let proof = check(&dir, &plain);
+        execute();
+        assert_eq!(proof.contains("theorem c_0_capacity_arg2_bytes :"), fits);
+        assert!(proof.contains("theorem c_0_capacity_arg2_buffer :"));
+    }
+
+    // A wrong terminal in the reference invalidates the refinement.
+    // Even its full-width metadata is an observation.
+    let wrong = src.replacen("Code::Closed(c) }", "Code::Closed(c + 1) }", 1);
+    assert_ne!(wrong, src);
+    refuse(&dir, &wrong, "violated", &[]);
+    assert!(manifest().get("sequence_bounds").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn word_fit_ingestion_rejects_a_different_range_proof_for_just_one_entry() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("byte-fit-audit");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/ledger_bytes.hl")).unwrap();
+    let proof = check(&dir, &src);
+    let ingest = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = ingest("graph");
+    assert_eq!(code, 0, "{out} {err}");
+    let read =
+        |f| serde_json::from_slice::<serde_json::Value>(&fs::read(dir.join(f)).unwrap()).unwrap();
+    let m = read("graph/coverage.json");
+    let row = &m["package"]["claim_rows"][0]["sequence_bound"];
+    assert_eq!(m["package"]["linked_claims"], 0);
+    assert_eq!(row["byte_output"]["conditional"], true);
+    assert_eq!(row["word_fit"]["theorem"], "c_0_capacity_arg2_bytes");
+    for key in ["byte_output", "word_fit"] {
+        assert!(m["roots"]
+            .as_array()
+            .unwrap()
+            .contains(&row[key]["theorem"]));
+    }
+
+    // Copy the generated lemma under a distinct name and use it for one
+    // conjunct. The remaining two still mention the expected producer.
+    let header = "theorem c_0_capacity_arg2_bytes :";
+    let (before, after) = proof.split_once(header).unwrap();
+    let name = after
+        .split_whitespace()
+        .find(|s| s.starts_with("octets_"))
+        .unwrap();
+    let index = before.find(&format!("theorem {name} ")).unwrap();
+    let (lemma, _) = before[index..]
+        .split_once("\nend HaleIR.Equations0")
+        .unwrap();
+    let alias = lemma.replacen(name, "other_fit", 1);
+    let changed = before.replace(lemma, &format!("{lemma}\n{alias}"))
+        + header
+        + &after.replacen(name, "other_fit", 1);
+    let mut package = read("pkg/MANIFEST.json");
+    let digest: String = openssl::sha::sha256(changed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    package["files"]["Proofs.lean"] = serde_json::json!(digest);
+    fs::write(dir.join("pkg/Proofs.lean"), changed).unwrap();
+    fs::write(dir.join("pkg/MANIFEST.json"), package.to_string()).unwrap();
+    let (code, out, err) = ingest("mixed");
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("byte range dependency mismatch"),
+        "{out} {err}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn caller_buffer_retains_every_word_and_terminal_or_refuses_the_request() {
     let dir = scratch("caller-buffer");
     let src = fs::read_to_string(repo().join("tests/lean/verification/measurements.hl")).unwrap();

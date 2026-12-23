@@ -197,6 +197,18 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
                     return Err(format!("invalid byte output for claim {id}"));
                 }
             }
+            if let Some(fit) = bound.get("word_fit") {
+                let proof = theorem(fit, "theorem")?;
+                if bound.get("byte_output").is_none()
+                    || *fit != json!({
+                        "theorem": format!("{name}_bytes"), "adapter": format!("{name}_buffer"),
+                        "proves": "each_word_fits_one_byte", "scope": "model"
+                    })
+                    || !roots.insert(proof)
+                {
+                    return Err(format!("invalid word fit for claim {id}"));
+                }
+            }
             claim["sequence_bound"] = bound.clone();
         }
     }
@@ -270,7 +282,8 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             let t = theorem(binding, "theorem")?;
             // Omitting the optional contract cannot turn its model
             // theorem into evidence about the linked executable.
-            if t.starts_with("c_") && t.contains("_capacity") && t.ends_with("_buffer") {
+            if t.starts_with("c_") && t.contains("_capacity")
+                && (t.ends_with("_buffer") || t.ends_with("_bytes")) {
                 return Err(format!("byte output is not an artifact binding {t}"));
             }
             if !roots.insert(t) {

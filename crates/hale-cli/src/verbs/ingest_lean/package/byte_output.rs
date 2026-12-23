@@ -111,6 +111,46 @@ pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> 
         {
             return Err(format!("byte output dependency mismatch for {name}"));
         }
+        if let Some(fit) = bound.get("word_fit") {
+            let root = theorem(fit, "theorem")?;
+            let ready = get(root)?;
+            let references = indices(ready.type_uses.iter(), &format!("{ns}.f"));
+            // Ready.mk is a constructor. Its argument positions do not
+            // appear in the theorem-to-theorem binding inventory. Check
+            // the complete set of proof-only constants from the generated
+            // module. One correct conjunct cannot stand in for a sibling
+            // whose adapter or producer came from a different proof.
+            let direct: BTreeSet<_> = ready
+                .proof_uses
+                .difference(&ready.type_uses)
+                .filter(|n| {
+                    declarations.get(*n).is_some_and(|d| {
+                        d.module == "Proofs"
+                            && !matches!(d.kind.as_str(), "constructor" | "inductive")
+                    })
+                })
+                .cloned()
+                .collect();
+            let expected: BTreeSet<_> = references
+                .iter()
+                .map(|i| format!("{ns}.octets_{i}"))
+                .chain(std::iter::once(name.to_owned()))
+                .collect();
+            if !ready.type_uses.contains("HaleIR.Structural.Output.Ready")
+                || !ready.type_uses.contains(&format!("{ns}.source"))
+                || !ready.type_uses.contains(&format!("{ns}.stream"))
+                || indices(ready.type_uses.iter(), &format!("{ns}.Request.r")) != requests
+                || references.len() != 1
+                || references != indices(proof.type_uses.iter(), &format!("{ns}.f"))
+                || !ready
+                    .proof_uses
+                    .contains("HaleIR.Structural.Output.Ready.mk")
+                || direct != expected
+                || !direct.iter().all(|dep| get(dep).is_ok())
+            {
+                return Err(format!("byte range dependency mismatch for {root}"));
+            }
+        }
     }
     Ok(())
 }
@@ -156,6 +196,29 @@ mod tests {
             bad["sequence_bounds"][0]["byte_output"][key] = value;
             assert!(inventory(&bad).is_err(), "{key}");
         }
+        let mut fitted = m.clone();
+        fitted["sequence_bounds"][0]["word_fit"] = json!({
+            "theorem":"c_7_capacity_arg2_bytes", "adapter":"c_7_capacity_arg2_buffer",
+            "proves":"each_word_fits_one_byte", "scope":"model"
+        });
+        let (all, checked) = inventory(&fitted).unwrap();
+        assert!(all.contains("c_7_capacity_arg2_bytes"));
+        assert_eq!(checked["linked_claims"], 0);
+        for (key, value) in [
+            ("theorem", json!("c_7_capacity_bytes")),
+            ("scope", json!("linked")),
+            ("adapter", json!("c_6_capacity_arg2_buffer")),
+            ("proves", json!("owned_writable_span")),
+        ] {
+            let mut changed = fitted.clone();
+            changed["sequence_bounds"][0]["word_fit"][key] = value;
+            assert!(inventory(&changed).is_err());
+        }
+        fitted["sequence_bounds"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("byte_output");
+        assert!(inventory(&fitted).is_err());
         let mut missing = m.clone();
         missing["structural_projections"] = json!([]);
         assert!(inventory(&missing).is_err());
@@ -169,6 +232,10 @@ mod tests {
         relabelled["artifact"] = json!({
             "entries": [], "bindings": [{"ordinal": 7, "theorem": "c_7_capacity_arg2_buffer"}]
         });
+        assert!(inventory(&relabelled)
+            .unwrap_err()
+            .contains("not an artifact binding"));
+        relabelled["artifact"]["bindings"][0]["theorem"] = json!("c_7_capacity_arg2_bytes");
         assert!(inventory(&relabelled)
             .unwrap_err()
             .contains("not an artifact binding"));

@@ -135,4 +135,46 @@ theorem provides {Req : Type → Type} {body : Bodies Req} {r : Req A} {v : View
     refine ⟨_, ?_, written bound fit exact m⟩
     rw [publish, ite_eq_left ⟨fit, room, exact⟩, v.length]
 
+theorem nilExact : Exact [] := by simp [Exact]
+
+theorem consExact {x : BitVec 64} {xs : List (BitVec 64)}
+    (head : x.toNat < 256) (tail : Exact xs) : Exact (x :: xs) := by
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | h
+  · exact head
+  · exact tail w h
+
+theorem headExact {x : BitVec 64} {xs : List (BitVec 64)} (h : Exact (x :: xs)) :
+    x.toNat < 256 := h x (by simp)
+
+theorem tailExact {x : BitVec 64} {xs : List (BitVec 64)} (h : Exact (x :: xs)) :
+    Exact xs := fun w hw => h w (List.mem_cons_of_mem _ hw)
+
+theorem leftExact {x y : BitVec 64} (h : x.toNat < 256) : (x &&& y).toNat < 256 := by
+  rw [BitVec.toNat_and]
+  exact Nat.lt_of_le_of_lt Nat.and_le_left h
+
+theorem rightExact {x y : BitVec 64} (h : y.toNat < 256) : (x &&& y).toNat < 256 := by
+  rw [BitVec.toNat_and]
+  exact Nat.lt_of_le_of_lt Nat.and_le_right h
+
+theorem choiceExact (read : A → List (BitVec 64)) (p : Prop) [Decidable p] (x y : A)
+    (l : Exact (read x)) (r : Exact (read y)) : Exact (read (if p then x else y)) := by
+  split <;> assumption
+
+/-- A caller with a fitting byte span needs no range assumption about
+the result. The backend still has to implement the specified writes. -/
+structure Ready {Req : Type → Type} (body : Bodies Req) (r : Req A)
+    (v : View A) (spec : A) (n : Nat) : Prop where
+  adapter : Provides body r v spec n
+  exact : Exact (v.words spec)
+
+theorem Ready.write {Req : Type → Type} {body : Bodies Req} {r : Req A}
+    {v : View A} {spec y : A} {bits off n : Nat} {b : Span}
+    (h : Ready body r v spec n) (call : Runs body (.call r) y)
+    (m : Bytes) (fit : Fits bits b off n) :
+    ∃ after, publish v y m bits b off n = some (after, v.span spec, v.terminal spec) ∧
+      Written v spec m after bits b off n :=
+  (h.adapter.observation y call m bits b off).2 fit h.exact
+
 end HaleIR.Structural.Output

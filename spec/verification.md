@@ -2293,6 +2293,53 @@ argument K. Ingestion rejects disagreement between name and position.
 Ingestion checks it as a separate root. An unbounded reference may
 still admit a refinement proof without this additional theorem.
 
+A bounded result with a single recursive constructor carrying one word
+and one tail also admits a lossless byte-buffer view. The payload and
+tail can appear in either order. Reading back the written bytes with
+the returned count and complete terminal must recover the reference,
+including a late error and any terminal metadata. The `_buffer` root
+on the capacity theorem couples each projected implementation and
+the reference to this view. `sequence_bounds[].byte_output` retains
+two conditions. `Fits` requires the destination span, address and
+unsigned room to fit the address width, and the full room to fit at
+the stated offset. `Exact` requires each payload word's unsigned value
+to be below 256. An invalid request yields no memory update. A valid
+publication preserves all bytes outside the emitted prefix. A disjoint
+update commutes with publication.
+
+With `--lean-derive`, the compiler also attempts to prove `Exact` by
+structural induction over the projected reference equations. It accepts
+literals from 0 through 255 and a bitwise AND with such a literal on
+either side. A terminal contributes no payload words. Both branches
+of a choice must preserve the bound. A helper can require that its
+first input already satisfies `Exact`, then reuse its head, tail or
+whole stream. A call to such a helper must prove that premise at the
+actual argument. Recursive calls use the existing structural decrease,
+generalizing the remaining arguments. Only a reference whose bound
+has no outstanding input premise receives a `_bytes` root. Result
+equality transfers that bound to each implementation.
+
+The optional `sequence_bounds[].word_fit` identifies the model theorem
+and its `_buffer` adapter. It discharges only `each_word_fits_one_byte`.
+The original conditional theorem remains intact. `Ready.write` applies
+the stronger contract to a projected call and a fitting destination.
+Ingestion checks the request set, reference and direct proof dependencies
+before folding imports. A missing range proof leaves the capacity and
+conditional output guarantees available. No additional claim ordinal
+or linked result follows. Source extraction remains trusted. A backend
+must still supply input correspondence, live writable ownership,
+separation from other live data and agreement of the actual stores,
+count and terminal with the model.
+
+For `zlib.hl`, `observed(xs, n)` applies the limit to a stream whose
+payload words are masked with 255. The round-trip theorem
+`c_9_capacity_bytes` covers arbitrary finite input and all unsigned
+budgets. This range proof covers the round trip through the writer.
+Arbitrary malformed input is a separate decoder obligation. In
+`ledger_bytes.hl`, two implementations refine a reference that skips
+input cells, masks a transformed signal and may report exhaustion.
+Its budget is argument 2 and its terminal payload can exceed 255.
+
 `tests/lean/verification/stored.hl` instantiates these rules for a
 zlib stream of stored DEFLATE blocks. The decoded prefix is a sequence
 of low bytes followed by a status. The writer emits one block per
