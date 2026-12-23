@@ -1,5 +1,5 @@
-//! Compare the reported commit offsets to the checked instruction batches.
-//! Two matching inventories can otherwise move a commit to a private save.
+//! Check each reported prefix against the imported instruction witness.
+//! A missing list inventory must still supply a scalar proof.
 use super::super::{rows, Command, Path, Value};
 use std::fmt::Write;
 
@@ -17,7 +17,60 @@ fn compare(m: &Value, proof: &Value, link: &Value, text: &mut String) -> Result<
         .iter()
         .find(|t| t["function"] == callee)
         .ok_or("missing child frame")?;
-    let count = rows(link, "write_rows")?.len();
+    let writes = rows(link, "write_rows")?;
+    let count = writes.len();
+    let fields = rows(target, "fields")?.len();
+    let args = rows(target, "arguments")?.len();
+    // Check the receiver/argument split used to classify destinations
+    // against the callee itself. Changing both slot counts can preserve
+    // the total width while relabeling a receiver field as an argument.
+    let state = "BitVec 64 × ".repeat(fields);
+    let input = "BitVec 64 × ".repeat(args);
+    writeln!(
+        text,
+        "
+example (s : {state}Unit) (a : {input}Unit) : {state}Unit :=
+  (Functional.execute_{callee} s a).1"
+    )
+    .unwrap();
+    let mut boundaries = vec![true; count];
+    if link.get("list_writes").is_some() {
+        batches(target, link, id, callee, locus, &mut boundaries, text)?;
+    } else {
+        writeln!(
+            text,
+            "
+example : ∀ s b, HaleIR.Covers frame_reachable_{locus} (frame_view_{id} s b)
+    Functional.writes_{callee} (frame_input_{id} s b)
+    (frame_steps_{id} s b) := frame_checked_{id}"
+        )
+        .unwrap();
+    }
+    // Even a correct partition can mislabel a local as a commit. At each
+    // boundary consult the destination of the actual last instruction.
+    let commits = writes.iter().map(|row| !row.is_null()).collect::<Vec<_>>();
+    writeln!(
+        text,
+        "
+example : Functional.writes_{callee}.length = {count} := by decide +kernel
+example : List.zipWith Bool.and {boundaries:?}
+    (Functional.writes_{callee}.map fun w => decide (w.slot.val < {fields})) =
+    {commits:?} := by decide +kernel"
+    )
+    .unwrap();
+    Ok(())
+}
+
+fn batches(
+    target: &Value,
+    link: &Value,
+    id: usize,
+    callee: usize,
+    locus: usize,
+    boundaries: &mut [bool],
+    text: &mut String,
+) -> Result<(), String> {
+    let count = boundaries.len();
     // Include ordinary one-instruction steps and private saves. The
     // inventory has already checked nonoverlap and the final transition.
     let mut widths = Vec::new();
@@ -28,6 +81,7 @@ fn compare(m: &Value, proof: &Value, link: &Value, text: &mut String) -> Result<
             return Err("invalid list batch".into());
         }
         widths.resize(widths.len() + a - cursor, 1);
+        boundaries[a..b - 1].fill(false);
         widths.push(b - a);
         cursor = b;
     }
@@ -47,8 +101,7 @@ example : ∀ s b, HaleIR.Batches frame_reachable_{locus} (frame_view_{id} s b)
     (frame_steps_{id} s b) := frame_checked_{id}
 example : ∀ s b, (frame_steps_{id} s b).map Prod.fst = {widths:?} := by
   intros
-  rfl
-example : Functional.writes_{callee}.length = {count} := by decide +kernel"
+  rfl"
     )
     .unwrap();
     Ok(())
@@ -64,9 +117,7 @@ pub(in crate::verbs::ingest_lean::package) fn check(
     for state in m["saturation"]["states"].as_array().into_iter().flatten() {
         let proof = &state["induction"];
         for link in proof["prefixes"].as_array().into_iter().flatten() {
-            if link.get("list_writes").is_some() {
-                compare(m, proof, link, &mut text)?;
-            }
+            compare(m, proof, link, &mut text)?;
         }
     }
     if text.is_empty() {
@@ -81,7 +132,7 @@ pub(in crate::verbs::ingest_lean::package) fn check(
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {
-        return Err("list commit boundaries do not match the imported frame".into());
+        return Err("commit boundaries do not match the imported frame".into());
     }
     Ok(())
 }

@@ -2632,9 +2632,13 @@ of batch lengths from those half-open ranges, including single steps
 between the list operations. Lean compares that sequence for every
 receiver and input with `frame_steps_F` in the imported proof. It checks
 the instruction count, layout and selected callee against the
-`frame_checked_F` witness. Changing two ranges to different legal
-lengths can preserve the total count and transition order while
-falsely moving a commit into the saves. This fails the comparison
+`frame_checked_F` witness. Every prefix must match the imported
+witness. Without list ranges, Lean requires `HaleIR.Covers` for the
+same receiver, input, steps and callee. The importer also checks the
+receiver and argument widths against the callee and compares each
+reported commit position with the destination of the last instruction
+at that boundary. Deleting the list inventory, moving an installation
+into the saves or reporting a local write as a scalar commit fails
 before coverage is reported.
 
 For example, `catalog.hl` projects `Sensor::replace` through
