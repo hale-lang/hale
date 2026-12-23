@@ -22,11 +22,7 @@ mod imports;
 mod record;
 mod session;
 mod text;
-const MEMORY: &str = concat!(
-    include_str!("../../../../../../../lean/Verification/Spans.lean"),
-    "\n",
-    include_str!("../../../../../../../lean/Verification/Memory.lean"),
-);
+const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");

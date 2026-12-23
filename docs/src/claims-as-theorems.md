@@ -671,7 +671,7 @@ The script tests the emitted octets against the host zlib on native and
 Wasm, including a checksum wrap and a block with a nonzero high length
 byte. These are interoperability tests. The proofs quantify over every
 finite payload in the constructor model. They leave fixed and dynamic
-Huffman coding, physical buffers and target execution open.
+Huffman coding, allocation and target execution open.
 
 The bounded reader in the same example accepts an output capacity
 as its second argument. The reference limits the result after decoding.
@@ -683,11 +683,43 @@ is still checked when the last payload byte uses the last slot.
 
 The generated `c_2_capacity` also proves that neither result contains
 more elements than the unsigned slot count. A slot holds one byte here.
-The measurement log in `crates/hale-cli/tests/fixtures/measurements`
+The measurement log in `tests/lean/verification/measurements.hl`
 instead counts emitted readings and skips resets. A shared mistake in
 the two implementations can leave equality intact while losing this
-independent length bound. Physical allocation and stores require
-separate evidence.
+independent length bound.
+
+### A caller-owned byte buffer
+
+Open `c_2_capacity_buffer` in `stored/Proofs.lean`. It combines
+`c_2_capacity` with the typed call executions and their agreement.
+The same projection applies to other bounded results with one recursive
+constructor containing exactly one word and one tail in either order.
+It preserves each terminal constructor with all its fields. An extra
+payload or a choice of recursive tags leaves the original length and
+equality proofs intact.
+
+`HaleIR.Structural.Output.publish` specifies a checked adapter. It
+takes an arbitrary initial `HaleMemory.Bytes` heap, address width,
+caller span and byte offset. The span must fit the address space. The
+first address and the unsigned room count must be representable, and
+the **entire** advertised room must fit at that offset. The caller
+also needs `Exact`, meaning each emitted word fits one byte. This
+condition matters for general logs where a reading might be 256.
+Invalid requests have no update. There is no implicit narrowing or
+shortening.
+
+For valid requests, `Written` gives the exact output span, nonwrapping
+address of every slot and byte contents in order. Reading back those
+bytes with the returned count and terminal recovers the complete
+reference result. Even a late checksum error returns its prefix. Every
+other byte retains its initial value, including unused room. A write
+to a disjoint span commutes with the output update.
+
+The backend must establish the input mapping, live writable ownership,
+separation from live inputs and any concurrent writers, and that the
+actual stores, count and status implement this adapter. The theorem
+supplies a memory contract. Allocation, temporary storage and linked
+execution remain separate obligations.
 
 ### Reusing checked equalities
 

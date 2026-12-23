@@ -558,6 +558,8 @@ fn packed_blocks_check_expansion_on_every_plan_before_specializing() {
     for i in [5, 8, 9, 10, 11, 12] {
         assert!(proof.contains(&format!("theorem c_{i}_capacity")));
     }
+    assert!(proof.contains("theorem c_0_capacity_buffer :"));
+    assert_eq!(proof.matches("abbrev Bytes := Nat → BitVec 8").count(), 1);
     let inventory = || -> serde_json::Value {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
     };
@@ -1130,6 +1132,119 @@ fn nested_streams_preserve_accumulators_and_detect_an_inverted_bit() {
 }
 
 #[test]
+fn caller_buffer_retains_every_word_and_terminal_or_refuses_the_request() {
+    let dir = scratch("caller-buffer");
+    let src = fs::read_to_string(repo().join("tests/lean/verification/measurements.hl")).unwrap();
+    let proof = check(&dir, &src);
+    assert!(proof.contains("theorem c_0_capacity_buffer :"));
+    if let Some(lake) = lake() {
+        let controls = repo().join("tests/lean/verification/caller_buffer.lean");
+        let done = Command::new(&lake)
+            .args(["env", "lean", "-M1400"])
+            .arg(controls)
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+
+        // A late error cannot be mapped to success, even when both
+        // terminals have zero length and every emitted byte agrees.
+        let changed = proof.replace("  | x => x\ndef stream :", "  | _ => .c0\ndef stream :");
+        assert_ne!(changed, proof);
+        fs::write(dir.join("Changed.lean"), changed).unwrap();
+        let done = Command::new(&lake)
+            .args(["env", "lean", "../Changed.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&done.stdout);
+        assert!(
+            !done.status.success() && log.contains("unsolved goals"),
+            "{log}"
+        );
+    }
+
+    // Neither the position of the tail nor a payload on the terminal
+    // is fixed. Retain the latter without counting it as an output byte.
+    let reversed = src
+        .replace(
+            "More(Int, Report), Incomplete",
+            "More(Report, Int), Incomplete(Int)",
+        )
+        .replace("Row::Incomplete", "Row::Incomplete(8)")
+        .replace("Row::Incomplete(8) ->", "Row::Incomplete(e) ->")
+        .replace(
+            "Row::More(x + 2, readings(rest))",
+            "Row::More(readings(rest), x + 2)",
+        )
+        .replace("Row::More(x, rest)", "Row::More(rest, x)")
+        .replace(
+            "Row::More(x, take(rest, n - 1))",
+            "Row::More(take(rest, n - 1), x)",
+        )
+        .replace(
+            "Row::More(v + 2, project(rest, n - 1))",
+            "Row::More(project(rest, n - 1), v + 2)",
+        )
+        .replace("Row::More(v, rest)", "Row::More(rest, v)");
+    let swapped = check(&dir, &reversed);
+    assert!(swapped.contains("theorem c_0_capacity_buffer :"));
+
+    // An extra field would be lost by a one-byte view. Preserve the
+    // structural equality and capacity evidence on this richer family.
+    let tagged = src
+        .replace("More(Int, Report)", "More(Int, Int, Report)")
+        .replace("Row::More(x + 2,", "Row::More(x + 2, 42,")
+        .replace("Row::More(x, rest)", "Row::More(x, tag, rest)")
+        .replace("Row::More(x, take(", "Row::More(x, tag, take(")
+        .replace("Row::More(v + 2,", "Row::More(v + 2, 42,")
+        .replace("Row::More(v, rest)", "Row::More(v, tag, rest)");
+    let wide = check(&dir, &tagged);
+    assert!(wide.contains("theorem c_0_capacity :"));
+    assert!(!wide.contains("theorem c_0_capacity_buffer"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn linked_scalar_and_bounded_sequence_share_one_heap() {
+    let dir = scratch("shared-byte-memory");
+    let path = repo().join("tests/lean/verification");
+    let measurements = fs::read_to_string(path.join("measurements.hl")).unwrap();
+    let ordinary = fs::read_to_string(path.join("ordinary.hl")).unwrap();
+    let (decls, bounds) = measurements.split_once("claims {").unwrap();
+    let law = bounds.split_once('}').unwrap().0;
+    let entry = ordinary.replace("claims {", &format!("claims {{ {law}"));
+    fs::write(dir.join("main.hl"), format!("{decls}\n{entry}")).unwrap();
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let mut flags = vec![
+        "verify",
+        "main.hl",
+        "--target",
+        "wasm32",
+        "--lean",
+        "pkg",
+        "--lean-artifact",
+        "app.wasm",
+        "--lean-derive",
+    ];
+    if lake().is_some() {
+        flags.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&flags, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let proofs = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert!(proofs.contains("theorem c_0_capacity_buffer :"));
+    assert_eq!(proofs.matches("abbrev Bytes := Nat → BitVec 8").count(), 1);
+    assert!(!artifact.contains("abbrev Bytes := Nat → BitVec 8"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn equal_but_unbounded_projections_do_not_establish_capacity() {
     let dir = scratch("output-capacity");
     let source =
@@ -1172,6 +1287,7 @@ fn overlapping_copies_update_the_history_and_bound_the_emitted_prefix() {
         .find(|s| s.starts_with("theorem c_0_capacity_arg2 :"))
         .unwrap();
     assert_eq!(bound.matches("≤ x2.toNat").count(), 2);
+    assert!(proof.contains("theorem c_0_capacity_arg2_buffer :"));
     let manifest = || -> serde_json::Value {
         serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
     };
