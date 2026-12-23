@@ -1,0 +1,69 @@
+// A desk over a shelf. The shelf is a repository with one extra write
+// method, and the desk's method adapts an order into a call of it: it
+// reads both words of the order, calls the shelf, and replies a word.
+// The desk keeps a field of its own beside the shelf.
+type Sample { id: Int `db:"id,key"`; value: Int; }
+type Fault = enum { @not_found Missing, @conflict Taken };
+
+@repo(Sample)
+locus Shelf {
+    params { filled: Int = 0; key: Int = 0; level: Int = 0; }
+
+    @effects(is: { reads(Sample) })
+    fn get(id: Int) -> Sample fallible(Fault) {
+        if self.filled == 0 || self.key != id { fail Fault::Missing; }
+        return Sample { id: self.key, value: self.level };
+    }
+
+    @effects(is: { creates(Sample) }) @idempotent
+    fn create(o: Sample) -> Sample fallible(Fault) {
+        if self.filled != 0 { fail Fault::Taken; }
+        self.key = o.id;
+        self.level = o.value;
+        self.filled = 1;
+        return o;
+    }
+
+    @effects(is: { writes(Sample) }) @idempotent
+    fn put(id: Int, o: Sample) -> Sample fallible(Fault) {
+        if self.filled == 0 || self.key != id || o.id != id { fail Fault::Missing; }
+        self.level = o.value;
+        return o;
+    }
+
+    @effects(is: { deletes(Sample) }) @idempotent
+    fn remove(id: Int) fallible(Fault) {
+        if self.filled == 0 || self.key != id { fail Fault::Missing; }
+        self.filled = 0;
+    }
+
+    // Keep a level, and never one under the floor. Reply the level
+    // that was there.
+    @effects(is: { mutates(Sample) }) @idempotent
+    fn hold(floor: Int, level: Int) -> Int {
+        let was = self.level;
+        if level < floor { self.level = floor; } else { self.level = level; }
+        self.filled = 1;
+        return was;
+    }
+}
+
+type Order { floor: Int; level: Int; }
+
+locus Desk {
+    params { served: Int = 0; shelf: Shelf = Shelf { }; }
+
+    fn place(order: Order) -> Int {
+        let was = self.shelf.hold(order.floor, order.level);
+        return was + 1;
+    }
+}
+
+fn main() {
+    let desk = Desk { };
+    let first = desk.place(Order { floor: 5, level: 9 });
+    let again = desk.place(Order { floor: 5, level: 9 });
+    let low = desk.place(Order { floor: 5, level: 2 });
+    std::test::assert(first == 1 && again == 10 && low == 10, "replies");
+    std::test::assert(desk.shelf.level == 5 && desk.served == 0, "state");
+}
