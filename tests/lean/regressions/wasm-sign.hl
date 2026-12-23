@@ -1,0 +1,11 @@
+fn owes(balance: Int) -> Int {
+    if balance < 0 { return 1; }
+    return 0;
+}
+group balances = { owes };
+claims {
+    flag: require ensures(all balances, result == choose(balance < 0, 1, 0));
+}
+fn main() {
+    println(owes(-42));
+}

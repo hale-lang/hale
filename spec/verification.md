@@ -3939,7 +3939,13 @@ fixture across a list of target CPUs.
   above SP. ARM64 has no theorem over every state yet.
   On Wasm32 it follows constants, the parameter and `i32.store` on an
   operand stack and checks that the address is aligned and in bounds.
-  Wasm32 has no theorem over every state yet.
+  `arenaSlot_runs` proves that on every initial byte heap and every
+  i32 argument the decoded operations finish with an empty stack,
+  install the argument in that four-byte slot and preserve all bytes
+  outside it. The effective address adds the offset without wrapping.
+  The checker uses the module's minimum memory size. Identification of
+  that slot as the runtime's caller arena still depends on the linker
+  name and runtime layout.
 * Wasm packages include the entire validated v1 module up to 32 KiB.
   A package with a keyed session claim admits up to 64 KiB to
   accommodate the bus runtime, including when the reply layout
@@ -3959,10 +3965,18 @@ fixture across a list of target CPUs.
   in Wasm order, and starts a fresh frame. The callee receives up to
   32 words, optionally preceded by the original parent arena. Its one
   word result goes back on the saved caller stack. Local moves preserve
-  the distinction between words, comparisons and arena handles. Each
-  frame admits up to 64 extra locals in at most 64 groups. The whole
+  the distinction between words, comparisons and arena handles.
+  An `i64.shr_u` with a constant count uses the low six bits of
+  that word and shifts in zeros. It consumes two words and leaves
+  one. Signed right shifts and variable counts remain outside the
+  fragment. Each frame admits up to 64 extra locals in at most 64
+  groups. The whole
   straight-line path has a 4096-instruction decoding limit including
-  nested calls and returns. Progress assumes sufficient engine call
+  nested calls and returns. For an `i64.mul` with a negative literal
+  on top of the stack, `product_eval` proves that subtracting the
+  product of the negated coefficient from zero gives the same wrapping
+  result. This keeps coefficients small during arithmetic replay and
+  still charges one instruction. Progress assumes sufficient engine call
   stack for those activations. The public wrapper's optional leading void
   initializer is checked separately over a finite tree of calls, blocks,
   arithmetic and constant-offset memory accesses within the declared
@@ -4055,6 +4069,15 @@ independent entry claims.
 `artifact.command` records the theorem, receiver layouts, call count
 and assumptions. `command_checked` equates two observations for one
 invocation on a fresh process or instance with no external inputs.
+
+For a signed Wasm command, `artifact.command.prints` separately inventories
+`command_prints`. It derives `HaleIR.PrintsWord` for that closed invocation
+from the linked result and the word selected by the source projection.
+The target observation requires a signed word in range and status zero.
+A missing result or a text result has no successful status. The host
+must render that signed argument in decimal with a trailing newline and
+no other output. Relating the word to a separate specification for a
+particular input still needs a proof of that relation.
 
 * The source computation produces the word passed to signed decimal
   printing, the private field values in projection order at that point, the
@@ -4280,12 +4303,11 @@ term for, such as a failed publication in `HaleSession`.
 
 A locus with a signed slot in a value record keeps each record behind
 a pointer in its receiver, and the receiver decoder above reads only
-the receiver's own words. On Linux x86-64 and macOS ARM64 the methods
+the receiver's own words. On Linux x86-64, macOS ARM64 and Wasm32 the methods
 of such a locus are read by the instruction readers of the session
 proof below, and their entries have `"abi": "hale-record-receiver"`.
-Its other signed slots can be the receiver's own words. Wasm32 has no
-reader for these methods and the linked check refuses the claim there.
-A `linearizable` law over such a locus is refused as well.
+Its other signed slots can be the receiver's own words. A
+`linearizable` law over such a locus remains outside this proof.
 
 `cells` in the entry gives the word of each slot in field order. A
 slot of the receiver itself is one offset. A slot in a record is the
@@ -4304,8 +4326,8 @@ and the method's arguments:
   word's current value, which is the stored value after a store.
 * A load of the whole of one of the receiver's record pointers is that
   record's address, and an eight-byte load through it is the word's
-  current value in the same way. A pointer is eight bytes on both
-  targets that are read today.
+  current value in the same way. A pointer is eight bytes on the two native
+  targets and four bytes on Wasm32.
 * Any other load is not followed. A test or a store that uses its
   value is refused.
 * A store has to be a whole word, of a followed value, to a state
@@ -4323,9 +4345,9 @@ and the method's arguments:
 A value is a record word at entry, an argument, a literal, a sum or a
 difference of two values, a value plus a literal, or a choice between
 two values by a whole-word comparison. Sums and differences wrap, as
-the projected transition's do. The readers have no multiplication,
-division or shift, so a method that needs one is refused and its claim
-has no linked proof.
+the projected transition's do. The Wasm reader also interprets a
+left shift by one as a wrapping sum. The record analysis does not
+admit general multiplication or division.
 
 For these methods the readers also read the signed orders on a
 whole-word compare, a compare of two registers, a store of a register
@@ -4385,9 +4407,19 @@ either width. A record's address is the pointer's bytes read as an
 unsigned number, a load is a pointer load only when it reads exactly
 those bytes, and separation is stated over them: a state word may
 begin where a four-byte pointer ends. The entry gives the width as
-`pointer_bytes`. Both native targets use `.eight`. The four-byte case
-is proved and exercised on trees written by hand, and no reader
-produces one from a linked file yet.
+`pointer_bytes`. Both native targets use `.eight`. Wasm32 uses `.four`.
+
+`WasmRecord.lean` resolves the body and its arena callees in the
+linked module. The receiver is the first i32 local and the arguments
+are the following i64 locals. The manifest records these local indices
+in `registers`. The reader checks the function types, interprets local
+and stack operations, follows both successors of conditional branches
+and reads memory through the shared event tree. This profile admits
+up to 32 signed arguments, 128 locals including parameters and 512
+instructions on an acyclic path. It refuses global access, including
+any use of the shadow stack. The module must validate, its accesses
+must be defined in one Wasm32 memory, and the arena routines must
+return normally.
 
 The package then proves, for each method:
 
@@ -4401,12 +4433,22 @@ The package then proves, for each method:
 `HaleCore.Ownership.WordAt` locates all eight bytes in one allocation
 and numbers them by their index within it. An address has at most one
 allocation and byte index at a time. The allocation identity includes
-the arena generation. The layout labels the receiver allocation zero
+the arena generation. The native layout labels the receiver allocation zero
 and each record by its pointer slot plus one. It ties each offset to a
 whole word. Two distinct slots cannot overlap, even across modular
 address wrap. This yields both fields of `HaleTrace.Sep`.
 
-`HaleTrace.Frame` bounds each call's changed bytes by allocations
+On Wasm32 two pointers may share an eight-byte slot.
+`HaleWasm.Trace.Mapped` uses the four actual bytes at the pointer's
+offset and names the record by that byte offset plus one. It uses
+`WordAt` for the eight-byte state words. `clear` checks that logical
+word slots are distinct and direct words avoid every pointer range.
+The uniqueness of the allocation and byte index at an address then
+implies `Sep .four`. `CallsOutside` bounds runtime writes to other
+allocations. The proof uses this bound on the four pointer bytes
+and all eight bytes of every state word to derive `Keeps .four`.
+
+On native targets `HaleTrace.Frame` bounds each call's changed bytes by allocations
 outside the protected set. `Layout.keeps` derives the two equalities
 of `Keeps` from this bound and the same layout. A different instance
 confined to bytes it has permission to reach also satisfies `Keeps`
@@ -4423,7 +4465,7 @@ run to return. The analysis refuses a path that halts.
 `c_N_lL_bytes` is the claim over the linked programs, in the form it
 has for a receiver's own words. What stays trusted is the readers'
 translation of each instruction and the offsets in `cells`. The
-readers keep a method's stack words to themselves: a store through a
+native readers keep a method's stack words to themselves: a store through a
 record's address is taken not to write them, and a store to the stack
 is no event of the run, so the stack is taken to share no byte with
 the records or the receiver. Construction is outside these theorems,
@@ -4578,6 +4620,52 @@ zero or one. `c_N_runs` is about the original tree. `c_N_serves` applies
 `run_serves` to each normal return under that same premise. The dispatch
 implementation, transport and any observation after a terminal panic
 remain outside this result.
+
+On Wasm32 a request sender is an independent entry. The projection
+records the resolved function id of a local, parameterless unit method
+whose only statement sends a literal message or raises. It excludes
+conditional sends. The session check supplies the request topic,
+subject and integer key. A called method with exactly that one field
+in its payload is retained under its ordinary receiver ABI. Selection
+uses the same model rows at build and proof time. Unsupported senders
+leave the worker binding intact. A missing or damaged selected entry
+fails the check.
+
+`WasmSubmit.lean` uses the wrapper reader on the method's own body.
+For arbitrary load values and call results, `c_N_sF_runs` proves one
+dispatch with the checked request subject, length, key, high half and
+shadow-frame payload. It uses `HaleTrace.Spec.good` and
+`HaleTrace.publications`. Other than arena calls and loads, the allowed
+success path is a dispatch returning nonzero in its low four bytes,
+then a queue drain and a normal return. The failure path has a zero
+result, root panic and a terminal outcome. The method cannot store
+outside its private frame.
+
+Under the local insertion contract, `c_N_sF_submit` relates that
+successful dispatch to `HaleSession.advance .submit`. One request
+becomes pending at the insertion point, with the visible history
+unchanged. The drain can change the state before the method returns.
+`c_N_sF_stop` records the failed attempt without making any assertion
+about visible delivery. Both statements require a stable subject and
+local route, correct queue and serializer, preservation of the private
+frame and stack pointer, and the arena and runtime call contracts.
+The entry theorem does not count invocations by a caller or prove
+that a drain schedules a worker. The manifest keeps each call site
+separate from the proof of the called entry.
+
+`c_N_sF_paired` counts the actual calls to the dispatch routine in
+any finite list of matched, returning sender and worker invocations.
+The checker traces the queue argument of each dispatch and drain to
+a four-byte load from a common address. The runtime must keep the
+correct queue in that slot and supply the serializer. The receiver starts
+idle with no pending work. Each drain is assumed
+to schedule its corresponding handler before the next send, on the
+same live receiver. The first marker read of each worker agrees with
+the state after the previous commit. Under those premises the request
+count is the list length. The reply count is one for a nonempty list
+starting with an unset marker and zero otherwise. This uses the shared
+submission, acquisition, publication and storage transitions. It gives
+no scheduling guarantee and makes no claim about intervening writers.
 
 The linked theorem, `HaleTrace.live`, says three things: the wrapper
 decodes to the handler for the claim's key, the source rule is that
