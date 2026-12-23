@@ -111,7 +111,7 @@ impl Entry<'_> {
                 "(fun _ _ => none)".to_owned(),
                 format!("(fun s x _ => (Functional.method_{id} s x).2)"),
                 format!("{step}.2"),
-                "by intro s x e h; cases h".to_owned(),
+                "(by intro s x e h; cases h)".to_owned(),
             )
         } else {
             let response = if method.reply_fields.is_some() {

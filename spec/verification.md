@@ -2718,7 +2718,11 @@ evidence of independent routing. `Routes` requires the following facts.
 
 For every finite serialized history in one live session the result
 preserves the global order of keys, inputs, notices, observations and
-event lists in a single execution. Receipt encoding must be injective.
+event lists in a single execution. `Session.record` can annotate every
+visible attempt with the complete receiver map **after** that attempt.
+`Session.states` preserves all those labels along the same abstract
+execution, including on loss or refusal. A label is distinct from a
+public event. Receipt encoding must be injective.
 An application rejection, a refusal before execution, and a lost
 acknowledgement remain distinct. Loss alone permits either execution
 or a stop before execution. A reachable initial receiver stays
