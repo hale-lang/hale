@@ -265,6 +265,7 @@ fn wasm_runtime_keys_use_the_whole_word_and_a_private_ledger() {
     assert_eq!(a["entries"][0]["execution"], "c_2_submit");
     assert_eq!(a["entries"][0]["dispatch"], "c_2_queue");
     assert_eq!(a["entries"][1]["execution"], "c_2_runs");
+    assert_eq!(a["entries"][1]["invocation"], "c_2_possible");
     assert_eq!(a["entries"][1]["runtime"]["theorem"], "c_2_paired");
     assert_eq!(a["entries"][1]["ledger"]["slot"], "sent");
     assert_eq!(a["bindings"][0]["theorem"], "c_2_bytes");

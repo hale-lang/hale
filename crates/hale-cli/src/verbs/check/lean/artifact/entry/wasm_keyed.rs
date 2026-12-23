@@ -108,6 +108,7 @@ pub(super) fn emit(
         include_str!("../../../../../../../../lean/Verification/WasmSession.lean"),
         include_str!("../../../../../../../../lean/Verification/WasmSubmit.lean"),
         include_str!("../../../../../../../../lean/Verification/WasmKeyed.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmKeyedHost.lean"),
     ] {
         if !text.contains(reader) {
             text.push_str(reader);
@@ -137,9 +138,12 @@ def layout_{n} : Layout := ⟨4,24,40,96⟩
 def worker_{n} := (Keyed.worker artifactBytes {wrapper} {reclaim} {rep}).getD
   ⟨⟨⟨0,0,[],[]⟩,.stuck 0⟩,0,0,0,0⟩
 set_option cbv.maxSteps 900000 in
-theorem c_{n}_runs : Follows layout_{n} worker_{n} := by
+theorem c_{n}_handler : Follows layout_{n} worker_{n} ∧ worker_{n}.has ≠ worker_{n}.insert ∧
+    CanHandle layout_{n} worker_{n} := by
   unfold layout_{n}
 {prove}
+theorem c_{n}_runs : Follows layout_{n} worker_{n} := c_{n}_handler.1
+
 theorem c_{n}_receives {{e : HaleTrace.Env}} {{x : Input}}
     {{s t : HaleHistory.Keyed.State}} {{value : HaleTrace.W → HaleTrace.W}}
     (active : Active layout_{n} x e (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1)
@@ -185,8 +189,16 @@ def sender_{n} := (Keyed.sender artifactBytes {send} {req}).getD
   ⟨⟨0,0,[],[]⟩,0,.stuck 0⟩
 
 set_option cbv.maxSteps 900000 in
-theorem c_{n}_submit : Submits sender_{n} := by
+theorem c_{n}_publisher : Submits sender_{n} ∧ CanSubmit sender_{n} := by
 {submit}
+theorem c_{n}_submit : Submits sender_{n} := c_{n}_publisher.1
+
+theorem c_{n}_possible (h : HaleHistory.Keyed.History) :
+    ∃ owner child queue actual, Matched layout_{n} sender_{n} worker_{n} owner child queue
+        HaleHistory.Keyed.direct h (HaleHistory.Keyed.run HaleHistory.Keyed.direct h) actual ∧
+      actual = (HaleHistory.Keyed.run HaleHistory.Keyed.direct h).replies.map some :=
+  realizations {raw} c_{n}_submit c_{n}_runs c_{n}_publisher.2 c_{n}_handler.2.2 c_{n}_handler.2.1 h
+
 theorem c_{n}_queue : Route.sameQueue sender_{n} worker_{n}.wrapper = true := by
   decide +kernel
 
@@ -241,6 +253,7 @@ end").unwrap();
             "execution":format!("c_{n}_submit"),"dispatch":format!("c_{n}_queue"),
             "requires":"validated module, defined accesses, stable subject data and queue, preserved private shadow stack with 4096 bytes headroom, successful arena calls, correct local dispatch and serializer"
         }));
+        worker["invocation"] = json!(format!("c_{n}_possible"));
         worker["refinement"] = json!(format!("c_{n}_bytes"));
         worker["runtime"]["theorem"] = json!(format!("c_{n}_paired"));
         entries.push(worker);

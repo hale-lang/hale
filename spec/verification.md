@@ -5663,6 +5663,14 @@ The driver supplies examples. No proof depends on their values or order.
   list of actual reply key operands. Both lists are newest first.
   An absent operand has its own observation. Each key has exactly one
   publication if delivered and none otherwise.
+* `c_N_possible` constructs matching runs for every finite history.
+  A traversal proposes host replies at the actual loads and calls.
+  The existing tree interpreter checks the resulting environments,
+  including queue operands, payload copies and membership outcomes.
+  The witness uses disjoint addresses. The refinement theorem still
+  quantifies over all addresses and runs satisfying its assumptions.
+  Existence in the abstract interface proves no real scheduler,
+  allocator, transport or set implementation correct.
 
 For a distinct request ID, the checked source rule carries the
 identity of the topic fields and collection index. The publisher's

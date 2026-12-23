@@ -1,0 +1,151 @@
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding State W
+open HaleWord (W)
+open HaleHistory.Keyed
+
+theorem Visible.contract {w : Worker} {table : W} {value : W → W} {ds : List Did}
+    {s t : State} (host : Visible w table value ds s t) : Contract w table value ds s t := by
+  unfold Contract
+  unfold Visible at host
+  induction ds generalizing s with
+  | nil => exact host
+  | cons d tail ih =>
+    cases ok : w.important d <;> simp only [ok, Bool.false_eq_true, ite_true, ite_false,
+      List.filter_cons, List.foldr_cons] at host ⊢
+    · exact ⟨s,rfl,ih host⟩
+    · obtain ⟨u,effect,rest⟩ := host
+      exact ⟨u,effect,ih rest⟩
+
+variable {w : Worker} {x : Input} {l : Layout} {e : Env} {ds : List Did}
+  {s t : State} {value : W → W}
+
+def Answered (w : Worker) (s : State) (k : W) (ds : List Did) : Prop :=
+  ∀ args frame r, Did.call w.has args frame r ∈ ds → (low 4 r = 0 ↔ k ∉ s.ledger)
+
+theorem Ordered.realizes (diff : w.separate) (ne : w.has ≠ w.insert)
+    (order : Ordered l w x e ds) (key : value x.message = x.id)
+    (answers : Answered w s x.id ds) :
+    Contract w (x.handle l) value ds s (HaleHistory.Keyed.step direct s x.id .deliver) := by
+  apply Visible.contract
+  unfold Visible
+  obtain ⟨p,r,rest,trace,choice⟩ := order
+  have absent := answers [x.handle l,p] [(p,8,x.id)] r
+    (List.mem_filter.mp (show Did.call w.has [x.handle l,p] [(p,8,x.id)] r ∈
+      ds.filter w.important by rw [trace]; exact List.mem_cons_self)).1
+  rw [trace]
+  obtain ⟨different,other⟩ := diff
+  simp only [List.foldr_cons,Responds]
+  refine ⟨s,⟨?_,fun h => (different h).elim,fun h => (ne h).elim⟩,?_⟩
+  · intro _ a k args mem
+    simp only [List.cons.injEq] at args
+    obtain ⟨_,rfl,_⟩ := args
+    simp only [List.mem_singleton, Prod.mk.injEq] at mem
+    exact ⟨by rw [mem.2.2]; exact absent,rfl⟩
+  split at choice
+  · rename_i zero
+    obtain ⟨args,frame,out,done,rfl,reply⟩ := choice
+    simp only [List.foldr_cons,List.foldr_nil]
+    refine ⟨publish direct s x.id,⟨fun h => (different h.symm).elim,?_,fun h =>
+      (other h.symm).elim⟩,mark direct (publish direct s x.id) x.id,
+      ⟨fun h => (ne h.symm).elim,fun h => (other h).elim,?_⟩,?_⟩
+    · intro _ _ k _ arg
+      rw [reply.key] at arg
+      rw [Option.some.inj arg]
+    · intro _ a b arg
+      simp only [List.cons.injEq] at arg
+      rw [← arg.2.1,key]
+    · simp [HaleHistory.Keyed.step,direct,absent.mp zero]
+  · subst rest
+    have present := Classical.byContradiction (fun miss => ‹low 4 r ≠ 0› (absent.mpr miss))
+    simp [HaleHistory.Keyed.step,direct,present]
+
+def Realizable (l : Layout) (a : Sender) (w : Worker) (owner child queue : W) : Prop :=
+  ∀ (s : State) (k : W), ∃ p, p.send.reg 1 = k ∧
+    Live l a w owner child queue p s (HaleHistory.Keyed.step direct s k .deliver)
+
+theorem Realizable.matchAll {l : Layout} {a : Sender} {w : Worker} {owner child queue : W}
+    (possible : Realizable l a w owner child queue) (h : History) :
+    ∃ actual, Matched l a w owner child queue direct h (HaleHistory.Keyed.run direct h) actual := by
+  induction h with
+  | nil => exact ⟨[],.start⟩
+  | cons h tail ih =>
+    obtain ⟨k,ev⟩ := h
+    obtain ⟨actual,prev⟩ := ih
+    by_cases delivery : ev = .deliver
+    · subst ev
+      obtain ⟨p,rfl,live⟩ := possible (HaleHistory.Keyed.run direct tail) k
+      exact ⟨_, .delivery prev live⟩
+    · exact ⟨_,.transport prev delivery rfl⟩
+end HaleWasm.Trace.Keyed
+
+namespace HaleWasm.Trace.Keyed
+open HaleTrace hiding State W
+open HaleWord (W)
+open HaleHistory.Keyed
+
+-- Witnesses for the abstract host assumptions. Only Tree.run checks
+-- the resulting environment. Non-map call results are opaque here.
+def proposal (answer : Did → W) : Tree → Env → Nat → (Nat → Nat) → Env
+  | .branch c yes no,e,i,widths =>
+    if c.holds 128 widths e then proposal answer yes e i widths
+    else proposal answer no e i widths
+  | .step ev rest,e,i,widths =>
+    let result := answer (ev.did 128 widths e i)
+    proposal answer rest {e with oracle := fun j => if i = j then result else e.oracle j}
+      (i+1) (fun j => if i = j then ev.width else widths j)
+  | _,e,_,_ => e
+
+-- One separated address assignment witnesses satisfiability. These
+-- addresses are never used in the universal refinement statements.
+-- The receiver, child, message, queue, sender and stack are distinct.
+def startEnv (owner key : W) : Env :=
+  ⟨fun i => if i = 0 then owner else if i = 1 then key else if i = 128 then 0x10000 else 0,
+    fun _ => 0,fun _ => 0⟩
+
+def submitEnv (a : Sender) (k : W) : Env :=
+  proposal (fun _ => 0x20400) a.tree (startEnv 0x20500 k) 0 (fun _ => 8)
+
+def CanSubmit (a : Sender) : Prop :=
+  ∀ k : W, let e := submitEnv a k
+           e.reg 1 = k ∧
+           Queue 0x20400 (fun f => f = a.rt.dispatch ∨ f = a.drain)
+             (a.tree.run 128 e 0 (fun _ => 8)).1 ∧
+           Copied a e ⟨0x20000,0x20300,0x20200,k⟩
+
+def handleEnv (l : Layout) (w : Worker) (k present : W) : Env :=
+  let answer : Did → W := fun d => match d with
+    | .load p 8 _ => if p = 0x20300 then k else 0
+    | .load p 4 _ => if p = 0x20000 + BitVec.ofNat 64 l.child then 0x20200 else 0x20400
+    | .call f .. => if f = w.has then present else 1
+    | _ => 0
+  proposal answer w.wrapper.tree (startEnv 0x20000 0x20300) 0 (fun _ => 8)
+
+def CanHandle (l : Layout) (w : Worker) : Prop :=
+  ∀ (s : State) (k : W),
+    let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0)
+    let ds := (w.wrapper.tree.run 128 e 0 (fun _ => 8)).1
+    Queue 0x20400 (· = w.wrapper.rt.dispatch) ds ∧
+    Active l ⟨0x20000,0x20300,0x20200,k⟩ e ds ∧ Answered w s k ds
+
+theorem realize {a : Sender} {l : Layout} {w : Worker}
+    (send : CanSubmit a) (receive : CanHandle l w) (exec : Follows l w)
+    (diff : w.has ≠ w.insert) : Realizable l a w 0x20000 0x20200 0x20400 := by
+  intro s k
+  let x : Input := ⟨0x20000,0x20300,0x20200,k⟩
+  let e := handleEnv l w k (if k ∈ s.ledger then 1 else 0)
+  obtain ⟨same,d,c⟩ := send k
+  obtain ⟨q,active,answers⟩ := receive s k
+  exact ⟨⟨submitEnv a k,e,x,fun _ => k⟩,same,
+    ⟨rfl,rfl,by decide,d,q,c,rfl,active,(exec.2 e x active).2.realizes exec.1 diff rfl answers⟩⟩
+
+theorem realizations {a : Sender} {l : Layout} {w : Worker}
+    (source : Checked direct) (send : Submits a) (receive : Follows l w)
+    (outgoing : CanSubmit a) (incoming : CanHandle l w) (diff : w.has ≠ w.insert)
+    (h : History) :
+    ∃ owner child queue actual, Matched l a w owner child queue direct h
+        (HaleHistory.Keyed.run direct h) actual ∧
+      actual = (HaleHistory.Keyed.run direct h).replies.map some := by
+  obtain ⟨actual,matched⟩ := (realize outgoing incoming receive diff).matchAll h
+  exact ⟨_,_,_,actual,matched,(histories source send receive matched).2.1⟩
+
+end HaleWasm.Trace.Keyed
