@@ -24,6 +24,7 @@ mod session;
 mod text;
 mod wasm_service;
 mod wasm_keyed;
+mod wasm_count;
 mod wasm_scratch;
 mod wasm_fold;
 mod wasm_program;
@@ -473,6 +474,7 @@ pub(super) fn emit(
     let sessions = session::select(model, table, theorems, target)?;
     let strings = text::select(model, p, theorems)?;
     let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let services = if wasm { wasm_service::select(model, table, stable) } else { Vec::new() };
     let folds = if wasm { wasm_fold::select(model, table, theorems) } else { Vec::new() };
     if selected.is_empty()
@@ -481,6 +483,7 @@ pub(super) fn emit(
         && states.is_empty()
         && reads.is_empty()
         && keyed.is_empty()
+        && counts.is_empty()
         && sessions.is_empty()
         && strings.is_empty()
     {
@@ -1014,6 +1017,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut entries,
         &mut bindings,
     )?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     heap::emit(
         &states,

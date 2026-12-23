@@ -212,3 +212,81 @@ fn wasm_receiver_continues_after_a_conditional_store() {
         bytes[i] = 0x7d;
     });
 }
+
+// Keep the Hale and Wasm types and all section lengths unchanged.
+fn quantity_edit(tag: &str, before: &[u8], after: &[u8]) {
+    edit("wasm-quantity.hl", tag, |a, bytes| {
+        assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
+        assert_eq!(a["entries"][0]["quantity"], "measure_0_0");
+        assert_eq!(a["entries"][1]["conversion"]["denominator"], 10);
+        assert_eq!(a["entries"][1]["conversion"]["rounding"], "half_even");
+        assert_eq!(a["bindings"][1]["theorem"], "c_1_bytes");
+        let mut sites = bytes
+            .windows(before.len())
+            .enumerate()
+            .filter_map(|(i, w)| (w == before).then_some(i));
+        let i = sites.next().unwrap();
+        assert!(sites.next().is_none());
+        bytes[i..i + before.len()].copy_from_slice(after);
+    });
+}
+
+#[test]
+fn wasm_quantity_operands_keep_their_order() {
+    quantity_edit(
+        "wasm-quantity-order",
+        &[0x20, 0, 0x20, 1, 0x7d, 0xb],
+        &[0x20, 1, 0x20, 0, 0x7d, 0xb],
+    );
+}
+
+#[test]
+fn wasm_quantity_checks_the_actual_divisor() {
+    quantity_edit("wasm-quantity-scale", &[0x42, 10, 0x7f], &[0x42, 11, 0x7f]);
+}
+
+#[test]
+fn wasm_quantity_cannot_ignore_a_division_trap() {
+    quantity_edit("wasm-quantity-zero", &[0x42, 10, 0x7f], &[0x42, 0, 0x7f]);
+}
+
+#[test]
+fn wasm_quantity_checks_rounding_at_ties() {
+    // Mask out parity, changing 15 / 10 and -15 / 10.
+    quantity_edit(
+        "wasm-quantity-parity",
+        &[0xa7, 0x41, 1, 0x71],
+        &[0xa7, 0x41, 0, 0x71],
+    );
+}
+
+#[test]
+fn wasm_quantity_requires_the_actual_parent_slot() {
+    // Read the queue instead of the parent. Both are i32 and arithmetic
+    // results are unchanged.
+    quantity_edit(
+        "wasm-quantity-parent",
+        &[0x6a, 0x28, 2, 0, 0x22, 1],
+        &[0x6a, 0x28, 2, 4, 0x22, 1],
+    );
+}
+
+#[test]
+fn wasm_quantity_checks_each_of_several_exports_and_wrappers() {
+    // Reassociate the subtraction, change the scale, and reverse the
+    // declaration order relative to the selected FunctionIds.
+    edit("wasm-denominations.hl", "wasm-denominations", |a, bytes| {
+        let entries = a["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(a["bindings"].as_array().unwrap().len(), 4);
+        for symbol in ["usd", "bill"] {
+            let e = entries.iter().find(|e| e["symbol"] == symbol).unwrap();
+            assert_eq!(e["conversion"]["denominator"], 100);
+        }
+        // Keep the same callee. Change the incoming amount and cost
+        // positions in a forwarding frame, before the actual call.
+        let args = [0x20, 0, 0x20, 1, 0x20, 2, 0x10];
+        let i = bytes.windows(args.len()).position(|w| w == args).unwrap();
+        bytes.swap(i + 1, i + 3);
+    });
+}

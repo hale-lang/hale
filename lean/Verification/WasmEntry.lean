@@ -75,6 +75,7 @@ private def signedCmp : Nat → Option Cmp
 -- pointers distinct also rules out releasing the parent or passing a
 -- zero-initialized local in place of a live arena.
 private inductive Slot where
+  | bits (value : Expr)
   | receiver
   | parent
   | child
