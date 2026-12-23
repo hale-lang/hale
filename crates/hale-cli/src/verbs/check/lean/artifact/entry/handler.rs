@@ -237,10 +237,18 @@ fn plan(
         format!("method_{id}"),
         format!("prepare_{id}"),
         format!("reply_{id}"),
+        format!("request_{id}"),
+        format!("resume_{id}"),
+        format!("capture_{id}"),
     ]);
     // The two ways the model composes a step. A package has them only
     // where it has a composed step.
-    for rule in ["HaleCore.Retry.throughChild", "HaleCore.Retry.throughSelf"] {
+    for rule in [
+        "HaleCore.Retry.throughChild",
+        "HaleCore.Retry.throughSelf",
+        "HaleIR.runWrites",
+        "HaleIR.write",
+    ] {
         if !unfold.iter().any(|u| u == rule) {
             unfold.push(rule.to_owned());
         }
@@ -492,6 +500,13 @@ fn prove(text: &mut String, id: usize, symbol: &str, p: &Plan, decoded: Decoded<
     let step = format!("method_{id} {} {}", p.shape.pack(&state), tuple(&request));
     let after = lean_list(&p.shape.unpack("r"));
     let unfold = p.unfold.join(", ");
+    // The Wasm reader resolves symbols and signatures from the module.
+    // Limit the larger reduction budget to that closed calculation.
+    let reduce = if width == ".four" {
+        "set_option cbv.maxSteps 600000 in\n    "
+    } else {
+        ""
+    };
     // A unit method's return register holds nothing the model
     // speaks of, so it owes the state alone. `code` is where the
     // analysis's result stands in the left side of `hrun`, to
@@ -557,7 +572,7 @@ def hstate_{id} (all : List W) : List W :=
     the model's step, for every state and every request. -/
 theorem hrun_{id} ({vars} : W) :
     {run} := by
-  conv => {code}; cbv
+  {reduce}conv => {code}; cbv
   simp [HaleTrace.reply, HaleTrace.Reply.map, HaleTrace.Reply.ofOption, HaleTrace.Reply.ofRecord,
     hstate_{id}, hreply_{id}, {unfold},
     HaleIR.eval, HaleTrace.Pos.eval, HaleTrace.Rel.holds, List.getD, BitVec.slt, BitVec.sle] <;>
