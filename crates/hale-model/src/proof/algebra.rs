@@ -292,6 +292,27 @@ impl InputDomain {
         Ok(())
     }
 
+    /// Human-readable label of this domain's resolved meaning for diagnostics.
+    pub fn meaning_label(&self) -> String {
+        match &self.meaning {
+            Meaning::Integer(c) => {
+                format!("{}{}", if c.signed { "I" } else { "U" }, c.bits)
+            }
+            Meaning::Scalar(s)
+            | Meaning::Record(s)
+            | Meaning::Enum(s)
+            | Meaning::Locus(s) => s.clone(),
+            Meaning::Array(_, _) => "array".to_string(),
+            Meaning::Bounded(_, _) => "bounded".to_string(),
+            Meaning::Tuple(_) => "tuple".to_string(),
+            Meaning::Decimal(scale) => format!("decimal({scale})"),
+            Meaning::Float => "Float".to_string(),
+            Meaning::Bool => "Bool".to_string(),
+            Meaning::Unit => "Unit".to_string(),
+            Meaning::Unknown => "unknown".to_string(),
+        }
+    }
+
     /// Signature-level domain equality for function equivalence: requires
     /// compatible carrier, scalar kind, unit dimension, denomination scale,
     /// point origin and identical enforced runtime range `[lo, hi)`.

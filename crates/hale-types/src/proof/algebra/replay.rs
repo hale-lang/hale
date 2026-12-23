@@ -1562,7 +1562,7 @@ pub fn replay(proof: &Proof) -> Result<(), ReplayError> {
         if let Some((lo, hi)) = dom.range {
             if lo >= hi || lo < cmin || hi - 1 > cmax {
                 return Err(ReplayError::Domain(DomainError::InvalidRange {
-                    name: format!("{:?}", dom.meaning),
+                    name: dom.meaning_label(),
                     lo,
                     hi,
                 }));
