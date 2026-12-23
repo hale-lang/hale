@@ -102,7 +102,7 @@ pub(super) struct Law {
     sender: Option<wasm_sender::Sender>,
     input: Payload,
     output: Payload,
-    copied: bool,
+    storage: Membership,
     projection: Vec<String>,
 }
 
@@ -145,9 +145,7 @@ pub(super) fn select(
             let collection = &model.entities.loci[child.decl?.index()];
             let request = layout(model, input, key, Some(&rule.cell))?;
             let response = layout(model, output, key, None)?;
-            let copied = rule.storage == Membership::HashMap;
-            if (!copied && request.bytes != 8)
-                || child.name != rule.slot
+            if child.name != rule.slot
                 || collection.name != rule.collection
                 || !collection.params.is_empty()
                 || rule.index != *key
@@ -170,13 +168,11 @@ pub(super) fn select(
                 index: rule.index.clone(),
                 cell: rule.cell.clone(),
                 identity: rule.identity.clone(),
-                sender: (!copied && response.bytes == 8)
-                    .then(|| wasm_sender::keyed(model, input, key, requests))
-                    .flatten(),
+                sender: wasm_sender::keyed(model, input, key, requests),
                 projection: projection(&request, &response, &rule.reply)?,
                 input: request,
                 output: response,
-                copied,
+                storage: rule.storage,
             })
         })
         .collect()
@@ -214,12 +210,16 @@ pub(super) fn emit(
         let reclaim = lean_list(law.reclaim.as_bytes());
         let rep = lean_list(law.reply.as_bytes());
         let prove = include_str!("../../../../../../../../lean/Verification/WasmKeyedProof.lean")
-            .replace("workerEntry", &format!("worker_{n}"));
+            .replace("workerEntry", &format!("worker_{n}"))
+            .replace("LAYOUTKEY", &law.input.offset.to_string());
         let request_size = law.input.bytes;
         let key_offset = law.input.offset;
         let reply_size = law.output.bytes;
         let reply_offset = law.output.offset;
-        let copied = law.copied;
+        let storage = match law.storage {
+            Membership::Set => "set",
+            Membership::HashMap => "hashmap",
+        };
         let fields = law.projection.join(", ");
         // Cooperative Wasm32 ABI. The single child pointer follows the
         // arena. The child has no ordinary params and one inline table.
@@ -229,7 +229,7 @@ pub(super) fn emit(
 section
 open HaleTrace HaleWasm.Trace HaleWasm.Trace.Keyed
 
-def layout_{n} : Layout := ⟨4,24,40,96,{request_size},{key_offset},{reply_size},{reply_offset},{copied},[{fields}]⟩
+def layout_{n} : Layout := ⟨4,24,40,96,{request_size},{key_offset},{reply_size},{reply_offset},[{fields}]⟩
 def worker_{n} := (Keyed.worker artifactBytes {wrapper} {reclaim} {rep}).getD
   ⟨⟨⟨0,0,[],[]⟩,.stuck 0⟩,0,0,0,0⟩
 set_option cbv.maxSteps 900000 in
@@ -245,7 +245,7 @@ theorem c_{n}_accepts : Admits layout_{n} worker_{n} :=
 theorem c_{n}_receives {{e : HaleTrace.Env}} {{x : Input}}
     {{s t : HaleHistory.Keyed.State}} {{value : HaleTrace.W → HaleTrace.W}}
     (active : Active layout_{n} x e (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1)
-    (key : layout_{n}.copied = false → value x.message = x.id)
+    (key : value (x.message + BitVec.ofNat 64 layout_{n}.keyOffset) = x.id)
     (host : Contract worker_{n} (x.handle layout_{n}) value
       (worker_{n}.wrapper.tree.run 128 e 0 (fun _ => 8)).1 s t) :
     t = HaleHistory.Keyed.step HaleHistory.Keyed.direct s x.id .deliver ∧
@@ -270,7 +270,7 @@ end"
             "subject":law.reply,"evidence":"instruction-semantics","message_local":1,
             "ledger":{"slot":law.slot,"collection":law.collection,"index":law.index,
                 "child_offset":4,"table_offset":96,"cell":law.cell,"identity":law.identity,"key_bytes":8,
-                "key_offset":key_offset,"value_bytes":request_size,"copied":copied},
+                "key_offset":key_offset,"value_bytes":request_size,"storage":storage},
             "reply_bytes":reply_size,"reply_offset":reply_offset,
             "invocation":format!("c_{n}_accepts"),
             "retired_offset":24,"drain_offset":40,"execution":format!("c_{n}_runs"),

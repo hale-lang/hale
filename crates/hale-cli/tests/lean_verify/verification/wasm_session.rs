@@ -440,7 +440,7 @@ fn warehouse(name: &str, tag: &str, offset: usize, first: &str, expected: &str) 
     assert_eq!(worker["runtime"]["execution"], "c_0_receives");
     assert_eq!(worker["ledger"]["key_offset"], offset);
     assert_eq!(worker["ledger"]["value_bytes"], offset + 8);
-    assert_eq!(worker["ledger"]["copied"], true);
+    assert_eq!(worker["ledger"]["storage"], "hashmap");
     assert_eq!(worker["reply_bytes"], 16);
     assert_eq!(worker["reply_offset"], 0);
     dir
@@ -479,4 +479,64 @@ fn wasm_map_keeps_same_typed_fields_distinct() {
     );
     // Clobber the adjacent word, leaving the first slot uninitialized.
     reject(&[0x20, 1, 0x29, 3, 0, 0x37, 3, 24, 0x20, 2], 7, &[32]);
+}
+
+#[test]
+fn wasm_map_can_pass_the_original_message_and_its_interior_key() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("identity_session.hl", "wasm-map-original");
+    let path = dir.join("main.hl");
+    let mut source = fs::read_to_string(&path)
+        .unwrap()
+        .replace("std::str::parse_int(std::env::arg(1)) or raise", "41")
+        .replace("std::str::parse_int(std::env::arg(2)) or raise", "43");
+    let begin = source.find("self.fulfilled.set(").unwrap();
+    let end = source[begin..].find(");").unwrap() + begin + 2;
+    source.replace_range(begin..end, "self.fulfilled.set(item);");
+    fs::write(&path, source).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    assert_eq!(a["entries"][0]["runtime"]["execution"], "c_0_receives");
+    assert_eq!(a["entries"][0]["ledger"]["key_offset"], 16);
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    // The call still passes an aligned field of the same record.
+    edits(&dir)(&[0x20, 1, 0x41, 16, 0x6a, 0x20, 1, 0x10], 3, &[0]);
+}
+
+#[test]
+fn wasm_set_can_copy_its_key_and_pair_a_wider_reply() {
+    if !available() {
+        return;
+    }
+    let dir = runtime_keys("wasm-set-copy");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "self.sent.insert(msg);",
+            "self.sent.insert(Message { id: msg.id });",
+        )
+        .replace(
+            "topic Replies {\n    payload: Message;",
+            "type Ack { receipt: Int; id: Int; }\n\ntopic Replies {\n    payload: Ack;",
+        )
+        .replace(
+            "Replies <- Message { id: msg.id };",
+            "Replies <- Ack { receipt: 19, id: msg.id };",
+        )
+        .replace("complete(msg: Message)", "complete(msg: Ack)");
+    fs::write(&path, source).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let a = &manifest(&dir)["artifact"];
+    let worker = &a["entries"][1];
+    assert_eq!(worker["reply_offset"], 8);
+    assert_eq!(worker["ledger"]["storage"], "set");
+    assert_eq!(worker["runtime"]["theorem"], "c_2_paired");
+    assert_eq!(a["bindings"][0]["theorem"], "c_2_bytes");
 }

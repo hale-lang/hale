@@ -45,7 +45,6 @@ structure Layout where
   keyOffset : Nat
   replySize : Nat
   replyOffset : Nat
-  copied : Bool
   reply : List Origin
 
 -- The input copy belongs to the queue. Its address need not equal the
@@ -129,24 +128,23 @@ def indexAt (value : W → W) (p : W) (frame : List (W × Nat × W)) : Option W 
     (frame.find? fun a => a.1 == p && a.2.1 == 8).map fun a => a.2.2
 
 def Placement (l : Layout) (x : Input) (p v : W) (frame : List (W × Nat × W)) : Prop :=
-  if l.copied then
-    p = v + BitVec.ofNat 64 l.keyOffset ∧ l.keyOffset + 8 ≤ l.requestSize ∧
-    initialized v frame (l.requestSize / 8) = true ∧ frame ≠ [] ∧
-    indexAt (fun _ => 0) p frame = some x.id
-  else l.keyOffset = 0 ∧ l.requestSize = 8 ∧ p = x.message ∧ v = x.message ∧ frame = []
+  p = v + BitVec.ofNat 64 l.keyOffset ∧ l.keyOffset + 8 ≤ l.requestSize ∧
+    match frame with
+    | [] => v = x.message
+    | _ :: _ => initialized v frame (l.requestSize / 8) = true ∧
+        indexAt (fun _ => 0) p frame = some x.id
 
 theorem Placement.index {l : Layout} {x : Input} {p v : W} {frame : List (W × Nat × W)}
     {value : W → W} (place : Placement l x p v frame)
-    (stable : l.copied = false → value x.message = x.id) : indexAt value p frame = some x.id := by
-  unfold Placement at place
-  split at place
-  · obtain ⟨_,_,_,ne,key⟩ := place
-    cases frame with
-    | nil => contradiction
-    | cons => exact key
-  · rename_i direct
-    obtain ⟨_,_,rfl,_,rfl⟩ := place
-    simp [indexAt,stable (by simpa using direct)]
+    (stable : value (x.message + BitVec.ofNat 64 l.keyOffset) = x.id) :
+    indexAt value p frame = some x.id := by
+  obtain ⟨rfl,_,place⟩ := place
+  cases frame with
+  | nil =>
+    change v = x.message at place
+    subst v
+    exact congrArg some stable
+  | cons => exact place.2
 
 def contents (frame : List (W × Nat × W)) (ptr : W) : List W → Prop
   | [] => True
@@ -286,7 +284,7 @@ theorem Ordered.published (diff : w.separate) (order : Ordered l w x e ds) :
     simp [packets,publications,spec,different]
 
 theorem Ordered.delivery (diff : w.separate) (order : Ordered l w x e ds)
-    (key : l.copied = false → value x.message = x.id)
+    (key : value (x.message + BitVec.ofNat 64 l.keyOffset) = x.id)
     (host : Contract w (x.handle l) value ds s t) (source : Checked r) :
     t = HaleHistory.Keyed.step r s x.id .deliver ∧
     (∀ y, x.id ≠ y → t.atKey y = s.atKey y) ∧
@@ -374,7 +372,7 @@ structure Live (l : Layout) (a : Sender) (w : Worker) (owner child queue : W)
   publications : Queue queue (· = w.wrapper.rt.dispatch)
     (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
   copy : Copied a p.send p.input
-  stable : l.copied = false → p.value p.input.message = p.input.id
+  stable : p.value (p.input.message + BitVec.ofNat 64 l.keyOffset) = p.input.id
   reads : Active l p.input p.handle (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1
   host : Contract w (p.input.handle l) p.value (w.wrapper.tree.run 128 p.handle 0 (fun _ => 8)).1 s t
 
