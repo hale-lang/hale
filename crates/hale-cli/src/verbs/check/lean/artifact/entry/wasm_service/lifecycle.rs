@@ -1,6 +1,7 @@
 //! Consume the same checked caller rows that the application proof emits.
 //! Only a direct child and an optional private Int on the hook owner
 //! have a layout here. An unknown field size may never be guessed.
+use super::super::super::super::lean_string;
 use super::*;
 use serde_json::Value;
 
@@ -93,7 +94,7 @@ pub(super) fn emit(
         let word = row["request"].as_i64().unwrap() as u64;
         let theorem = format!("wasm_{source}");
         let cursor = match &journal {
-            Some((field, at)) => format!("⟨k,{link},{at},[{field:?}]⟩"),
+            Some((field, at)) => format!("⟨k,{link},{at},[{}]⟩", lean_string(field)),
             None => format!("⟨k,{link},0,[]⟩"),
         };
         let check = format!("Dispatch.selected artifactBytes lifecycleTrace_{hook} {source}_segment ({theorem}_cursor k)");
