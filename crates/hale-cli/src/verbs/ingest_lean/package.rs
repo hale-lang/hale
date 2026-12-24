@@ -871,6 +871,37 @@ fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(),
     lifecycle::dependencies(m, declarations)
 }
 
+// Share one invocation for inventory checks that need imported terms.
+fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut text = String::new();
+    inferred::batches::statements(m, &mut text)?;
+    let frame_end = text.len();
+    lifecycle::statements(m, &mut text)?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("FrameInventory.lean");
+    std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        let frames = "commit boundaries do not match the imported frame";
+        let calls = "lifecycle rows do not match the imported calls";
+        return Err(if frame_end == 0 {
+            calls.into()
+        } else if frame_end == text.len() {
+            frames.into()
+        } else {
+            format!("{frames} or {calls}")
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     let (dir, artifact, out) = match args {
         [dir, flag, out] if flag == "-o" => (dir, None, out),
@@ -928,6 +959,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         }
     }
     check_files(dir, &manifest)?;
+    check_inventory(&manifest, &lake, dir, &path)?;
     if !Command::new(&lake)
         .current_dir(dir)
         .args(["env", "lean", "--run"])

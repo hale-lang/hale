@@ -138,7 +138,9 @@ pub(super) fn project_writes(
     let mut fuel = 4096usize;
     let (rejections, body) = outcome::prefix(sites, l, f, stmts, &mut eval, &scope)?;
     let mut writes = Vec::new();
+    let mut list_writes = Vec::new();
     for stmt in body {
+        let start = writes.len();
         if layout::write(
             stmt,
             &bounded,
@@ -149,6 +151,7 @@ pub(super) fn project_writes(
             &mut writes,
             &mut fuel,
         )? {
+            list_writes.push((start, writes.len()));
             observe(&slots[..fields.len()]);
             continue;
         }
@@ -193,6 +196,7 @@ pub(super) fn project_writes(
     let program = MethodProgram {
         width: slots.len(),
         writes,
+        list_writes,
         returns,
     };
     slots.truncate(fields.len());

@@ -5,7 +5,11 @@ use hale_model::{proof::Word, ApplicationModel, EntityRef, GroupId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn emit(model: &ApplicationModel, groups: &BTreeSet<GroupId>) -> (Vec<Value>, String) {
+pub(super) fn emit(
+    model: &ApplicationModel,
+    groups: &BTreeSet<GroupId>,
+    lower: Option<&[(usize, usize)]>,
+) -> (Vec<Value>, String) {
     let selected: BTreeMap<_, _> = model
         .relations
         .group_members
@@ -63,6 +67,7 @@ pub(super) fn emit(model: &ApplicationModel, groups: &BTreeSet<GroupId>) -> (Vec
                 s,
                 &mut row["induction"],
                 &mut included,
+                lower,
             );
         }
         states.push(row);

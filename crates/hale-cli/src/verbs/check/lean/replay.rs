@@ -180,8 +180,28 @@ fn vars(n: usize) -> String {
         .join(" ")
 }
 
+/// Give the prefix certificate a list of individually addressable write
+/// rules. Folding this list recovers the induction table by reduction.
+pub(super) fn frame_rules(machine: &hale_model::proof::StateMachine, locus: usize) -> String {
+    let (predicate, mut cases) = table_cases(machine);
+    let writes = cases.split_off(machine.initial.len());
+    let rules = writes
+        .iter()
+        .map(|w| format!("fun inv => {w}"))
+        .collect::<Vec<_>>()
+        .join(",\n    ");
+    cases.push(format!("HaleIR.frameRules frame_rules_{locus} inv"));
+    format!("def frame_rules_{locus} : List (({predicate}) → Prop) :=\n  [ {rules} ]\n\
+        def frame_closed_{locus} (inv : {predicate}) : Prop :=\n  {}", cases.join(" ∧ "))
+}
+
+fn table(machine: &hale_model::proof::StateMachine) -> String {
+    let (predicate, cases) = table_cases(machine);
+    format!("(fun inv : {predicate} => {})", cases.join(" ∧ "))
+}
+
 /// The same initial states and visible transitions for every consumer.
-pub(super) fn table(machine: &hale_model::proof::StateMachine) -> String {
+fn table_cases(machine: &hale_model::proof::StateMachine) -> (String, Vec<String>) {
     let d = machine.fields.len();
     let fields = vars(d);
     let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
@@ -201,7 +221,7 @@ pub(super) fn table(machine: &hale_model::proof::StateMachine) -> String {
             app(&w.after)
         ));
     }
-    format!("(fun inv : {predicate_type} => {})", cases.join(" ∧ "))
+    (predicate_type, cases)
 }
 
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {

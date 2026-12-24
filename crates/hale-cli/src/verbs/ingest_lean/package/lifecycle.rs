@@ -84,6 +84,81 @@ pub(super) fn inventory<'a>(m: &'a Value, roots: &mut BTreeSet<&'a str>) -> Resu
     Ok(())
 }
 
+// Only numbers and fixed syntax go into the checker. A path is data,
+// including when a manifest component happens to contain Lean syntax.
+fn path(v: &Value, key: &str) -> Result<String, String> {
+    let mut components = Vec::new();
+    for item in rows(v, key)? {
+        let value = item.as_str().ok_or("invalid path component")?;
+        let codes = value.chars().map(u32::from).collect::<Vec<_>>();
+        components.push(format!("String.ofList ({codes:?}.map Char.ofNat)"));
+    }
+    Ok(format!("[{}]", components.join(", ")))
+}
+
+fn word(v: &Value) -> Result<u64, String> {
+    Ok(v.as_i64().ok_or("expected a signed request or increment")? as u64)
+}
+
+fn reply(v: &Value) -> Result<String, String> {
+    if v.is_null() {
+        Ok(".discard".into())
+    } else {
+        Ok(format!(".bind {}", v.as_u64().ok_or("invalid reply slot")?))
+    }
+}
+
+// Called after inventory. The name and proof dependencies alone cannot
+// distinguish two uses of the same endpoint. Check the full proposition
+// against the imported declaration and read every reported field back
+// from that same trace and segment. Checked.selected ties the second
+// receiver and captured request to the first.
+pub(super) fn statements(m: &Value, text: &mut String) -> Result<(), String> {
+    use std::fmt::Write;
+    for pair in m["lifecycle_pairs"].as_array().into_iter().flatten() {
+        let owner = index(pair, "owner")?;
+        let hook = index(pair, "hook")?;
+        let function = index(pair, "function")?;
+        let position = index(pair, "position")?;
+        let ordinal = index(pair, "ordinal")?;
+        let slot = index(pair, "slot")?;
+        let request = word(&pair["request"])?;
+        let receiver = path(pair, "receiver")?;
+        let first = index(pair, "first_site")?;
+        let second = index(pair, "second_site")?;
+        let a = reply(&pair["first_reply"])?;
+        let b = reply(&pair["second_reply"])?;
+        let increment = &pair["increment"];
+        let change = if increment.is_null() {
+            "none".into()
+        } else {
+            format!(
+                "some ⟨{}, ({} : BitVec 64)⟩",
+                path(increment, "path")?,
+                word(&increment["by"])?
+            )
+        };
+        let root = format!("lifecycle_{hook}_{position}_{function}");
+        writeln!(
+            text,
+            "
+example : HaleCore.Retry.Lifecycle.Checked Functional.invoke_{function} Functional.method_{function}
+    lower full lifecycleTrace_{hook} {root}_segment {function} (({request} : BitVec 64), ()) :=
+  @{root}
+example :
+    let t := lifecycleTrace_{hook}
+    let p := {root}_segment
+    t.owner = {owner} ∧ t.hook = {hook} ∧ p.position = {position} ∧
+    p.ordinal = {ordinal} ∧ p.slot = {slot} ∧
+    p.first.site = {first} ∧ p.second.site = {second} ∧
+    p.first.receiver = {receiver} ∧ p.first.reply = {a} ∧ p.second.reply = {b} ∧
+    p.change = {change} := by decide +kernel"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
 pub(super) fn dependencies(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     for pair in m["lifecycle_pairs"].as_array().into_iter().flatten() {
         let name = theorem(pair, "theorem")?;

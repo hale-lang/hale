@@ -16,6 +16,7 @@ use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
 pub(super) mod prefix;
+pub(super) mod partition;
 mod projection;
 mod storage;
 mod lifecycle;

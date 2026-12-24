@@ -4113,10 +4113,12 @@ compiler matches the resolved callee to candidate rows, supplies the
 original request and earlier field values as witnesses, and emits
 three separately auditable results for caller F.
 
-* `frame_checked_F` proves `HaleIR.Covers` for every initial receiver
-  and child request. Each observed store must equal the nominated
-  update on the previous observation. Closure of that update uses its
-  conjunct in the same constructor and transition table. The observation
+* `frame_checked_F` proves `HaleIR.IndexedFrame` for every initial
+  receiver and child request. It contains `HaleIR.Covers` and the exact
+  transition indices. Each observed store must equal the nominated
+  update on the previous observation. In addition to closure under the
+  complete table, each update must preserve any predicate closed under
+  its selected rule alone. Private steps must be identities. The observation
   keeps all outer fields and checks admission on the entry state.
   Rejection observes the unchanged parent at every prefix.
 * `frame_prefix_F` applies `Covers.prefix` to an arbitrary instruction
@@ -4128,14 +4130,167 @@ three separately auditable results for caller F.
 
 For example, `lease.hl` matches a saved local and three stores in
 `Vault::reserve` under `Kiosk::open` to the identity and writes 5–7 of
-the eight-write receiver table. This transfer covers only that call.
+the eight-write receiver table. The prefix proof covers that call.
 Other table entries, extraction of the typed frame and constructor
-vectors, and the source ownership model remain trusted. A bounded list
-may take several private puts per logical write. Such frames, or a
-mismatch in the number of entry witnesses, omit the prefix transfer.
-The induction over the extracted table and method proofs remain
-separately available. No result here identifies native storage offsets
-or establishes persistence.
+vectors, and the source ownership model remain trusted. A mismatch in
+the number of entry witnesses omits the prefix transfer. The induction
+over the extracted table and method proofs remain separately available.
+
+For a bounded child, `method_projections[].list_writes` records half-open
+ranges of frame instructions, indexed from zero, and `instruction_count`
+gives the frame length. The caller's `induction.prefixes` row repeats the
+ranges. Each list operation saves the new words in private frame slots,
+then installs those words in the list. Only the last install has a
+transition index in `write_rows`. A null index inside a range marks a
+private intermediate instruction. The logical receiver at that point is
+the last completed state, even if a physical slot has already changed.
+
+`HaleIR.Batches` checks the entire ordered frame against that partition.
+A single instruction may update a scalar or local outside the list
+intervals. A list operation must save and install all elements of one
+list in order, optionally including its count. Every install must read
+its corresponding saved word. Each completed operation is checked
+against a lifted table transition, including all outer fields and
+the entry guard. `frame_prefix_F` uses `HaleIR.committed` to count the
+instructions through the last completed operation at an arbitrary
+instruction prefix. It also proves `HaleIR.PrivateChange`. Even at an
+intermediate instruction, the actual frame agrees with that public
+prefix on every scalar, request word and element of every other list.
+`Batches.complete` checks that the full frame ends on such a boundary,
+so `frame_result_F` observes the actual final state.
+
+During package ingestion the compiler reconstructs the entire sequence
+of batch lengths from those half-open ranges, including single steps
+between the list operations. Lean compares that sequence for every
+receiver and input with `frame_steps_F` in the imported proof. It checks
+the instruction count, layout and selected callee against the
+`frame_checked_F` witness. Every prefix must match the imported
+witness. Without list ranges, Lean requires `HaleIR.Covers` for the
+same receiver, input, steps and callee. The importer also checks the
+receiver and argument widths against the callee and compares each
+reported commit position with the destination of the last instruction
+at that boundary. Lean checks the number of writes and matches the
+ordered indices against the imported theorem type. Each completed
+batch contributes one index. A private step contributes `none`.
+Replacing rows 5–7 with 0–2 in `lease.hl` fails even though the commit
+positions and lengths stay the same. Deleting the list inventory,
+moving an installation into the saves or reporting a local write as
+a scalar commit also fails before coverage is reported.
+
+For example, `catalog.hl` projects `Sensor::replace` through
+`Gauge::apply` and checks each clear and push. In `reservations.hl`
+a rejected fill leaves the entire parent state unchanged. This rule
+assumes exclusive serialized access, with no observation, callback or
+failure between a list operation's internal instructions. Extraction of
+the source operation boundaries and list layout is trusted. The result
+concerns logical storage and establishes neither native offsets nor
+persistence.
+
+**Callers and rejection outcomes.** After checking a direct child
+frame, the compiler may also emit `induction.transfers`. A transfer
+identifies the calling function F, the resolved site ordinal I within
+that function, and the direct target T. It records its immediate
+prerequisite in `prior`. The first step uses `frame_result_F`. Each
+successive step consumes the preceding transfer at the request
+computed by its own adapter. Caller and callee must have the same
+receiver and list layout at each such step. These adapters may bind
+pure locals or transform the reply. Each must make exactly one
+direct, non-looping call and leave the receiver to that callee.
+
+`frame_transfer_F_I_T` checks the site triple against the caller's
+projected call table and checks the complete invocation against its
+method result. With `--lean-derive` it also checks the typed endpoint
+pair in `lower.callSites`. The source ordinal comes from the model's
+call relation. Extracting that relation remains trusted.
+`HaleIR.sameReceiver` transfers reachability and the inferred bounds
+across an equality of receiver observations. It allows different
+result types on the two sides. Each caller's own method proof still
+checks its actual returned value.
+
+For fallible leaves, `frame_rejection_F` evaluates the first matching
+leaf guard on the original receiver and the successively adapted
+request. Its ordered alternatives are recorded in `rejections`.
+For every selected tag, the transfer proves membership in those
+alternatives and an invocation returning the **unchanged complete
+receiver** and the exact fallback, including every enclosing reply
+transformation. `frame_recovery_F` retains that calculation even when
+the public caller returns an ordinary record. For example,
+`Kiosk::submit` in `lease.hl` reaches `Vault::reserve` through
+`Kiosk::forward` and `Kiosk::open`. A full store and a negative
+quantity can select different failures while producing the same
+public ticket. Both alternatives preserve every field.
+
+`ingest-lean` checks the site, immediate dependency, compatible layout
+and ordered failure data for each row. It checks the prior result and
+the caller's method proof in the term dependencies before folding
+imports. A missing transfer leaves independently checked frame and
+claim results available. These results concern serialized invocations
+of projected methods. Durable storage, crash behavior, delivery and
+visible external effects continue to require their own contracts.
+An inferred bound gives no independent evidence of retry stability.
+
+**Interleaved requests on independent receivers.** A transfer can also
+carry `retry` when its own caller has a checked repetition law. Its
+`frame_projection_F` bundles references to the invocation, method step,
+reachability predicate, inferred bounds and ordered guard and fallback
+adapters. The compiler generates `frame_retry_F` from that transfer,
+`inferred_state_L`, the repetition law and `lost_retry_F`. The result
+retains the complete outcome of each source invocation. A typed
+rejection selects an actual alternative, leaves every field unchanged
+and computes its fallback receipt. Repeating a request can change the
+receipt even when the state is already stable.
+
+The same root proves a possible three-attempt execution for any pair
+of distinct keys and any two request values on independent receiver
+instances. The first invocation executes and loses its acknowledgement.
+An invocation at a second key returns its own receipt. The retry at the
+first key answers from the first post-state. All three lists of selected
+events remain in order. Both touched receivers end at their respective
+single-step states. Every other receiver remains unchanged. The
+single-receiver `LostRetry` component also permits a private journal
+change. Executing a call and discarding its result in source does not
+by itself establish an acknowledgement loss.
+
+When the compiler can also compose a storage contract through the
+actual call chain, `retry.session` names a separate conditional theorem,
+`frame_session_F`. It consumes the same named store operation and
+`Implements` and `ReportsWith` premises as `reports_F`, the checked
+state and reply conversion in `retry_view_F`, and a routing contract
+for the session. The key addresses a complete receiver. A field inside
+one repository row or an unrelated correlation claim supplies no
+evidence of independent routing. `Routes` requires the following facts.
+
+* Each visible attempt runs the selected receiver's action at its actual
+  input with its actual notice and complete ordered list of events.
+* Every other key's observed receiver remains unchanged.
+* Each private step omits the notice, emits nothing and preserves
+  **every** key's observed receiver. Unobserved journals can change.
+
+For every finite serialized history in one live session the result
+preserves the global order of keys, inputs, notices, observations and
+event lists in a single execution. `Session.record` can annotate every
+visible attempt with the complete receiver map **after** that attempt.
+`Session.states` preserves all those labels along the same abstract
+execution, including on loss or refusal. A label is distinct from a
+public event. Receipt encoding must be injective.
+An application rejection, a refusal before execution, and a lost
+acknowledgement remain distinct. Loss alone permits either execution
+or a stop before execution. A reachable initial receiver stays
+reachable and satisfies its bounds at the end. For any key whose
+attempts all carry one identical input, restricting that same history
+to the key yields the ordinary retry classification. An intervening
+different input at that key removes the classification premise. The
+global execution and reachability result still apply.
+
+`parcel_slots.hl` runs a pair of receivers with an intervening pickup.
+Sharing one locker under two addresses breaks the second receipt.
+The theorem supplies no routing implementation, delivery progress,
+restart guarantee or exactly-once publication law. In particular the
+keyed worker's membership ledger and notice stream require their own
+proof. A repetition proof specific to a restricted caller can yield
+`frame_retry_F` without any storage theorem. `ingest-lean` audits both
+roots independently and checks the immediate operation, loss, transfer,
+state conversion and report dependencies before folding imports.
 
 Each default vector and explicit constructor gives a base obligation.
 Induction tries the requested property P alone first. When supporting
@@ -4549,6 +4704,15 @@ The execution result still records the write. Source extraction, the
 mapping of binding and site identifiers, and the association of the
 selected state with a concrete receiver remain trusted until bound by
 a target proof. No lifecycle row increases claim or linked coverage.
+
+`ingest-lean --package` checks each reported interval against the
+imported `Lifecycle.Checked` proposition for its exact method, trace,
+segment and request. It reads the owner, hook, positions, sites, slots,
+receiver, reply uses and optional private increment from those same
+definitions. A different request, changed receipt binding or relabeled
+journal write fails the audit even if the proof dependencies match.
+These checks relate the report to the package. Independent source
+comparison still requires a fresh projection with `--check-lean`.
 
 ### Saturation over selected laws
 
