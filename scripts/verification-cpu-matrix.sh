@@ -10,13 +10,13 @@
 # the compiler selected, so a CPU that passes here is one whose builds
 # the decoders accept, and nothing more.
 #
-# Seven fixtures are not expected to pass on any CPU. logging.hl needs
+# Six fixtures are not expected to pass on any CPU. logging.hl needs
 # its adapter. obligations.hl is a negative fixture, and diagnostics.hl
 # carries a claim the model does not certify, for the diagnostics
 # tests, so it does not build. lists.hl carries claims over state in a
 # bounded collection, which have no linked proof yet. rays.hl fails at
-# its first linked entry, `refine_0`. methods.hl and watch.hl have no
-# claim the linked check binds, so there is no artifact proof to make.
+# its first linked entry, `refine_0`. watch.hl has no claim the linked
+# check binds, so there is no artifact proof to make.
 set -u
 hale=$(realpath "$1"); out=$2; shift 2
 cpus=${*:-native x86-64 x86-64-v3 portable skylake-avx512 znver3 znver4}

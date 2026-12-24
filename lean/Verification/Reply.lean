@@ -1410,4 +1410,45 @@ theorem Answers.repeats {p : Pointer} {self sp : Nat} {allocs : List Int} {scope
   · simp [HaleTrace.state]
   · simp [inputs]
 
+/-! ## A claim about one invocation
+
+The model proves a claim about one invocation of a method from the
+method's step: the state after it and its reply stand in the claim's
+relation to the state before it and the request. A linked method that
+owes that step is held to the same relation on the words of its own
+run. -/
+
+/-- Every run of a linked method stands in relation `P`: between the
+    state words at entry followed by the inputs, the state words the
+    run leaves, and a reply the run delivers. A claim about one
+    invocation is such a relation, and this is that claim on the
+    linked body. The premises are those of `Answers`. The statement
+    names no instruction. -/
+def Upholds (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree)
+    (P : List W → List W → Reply W → Prop) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    ∃ r : Reply W, r.delivered m' (t.value sp e 0 fun _ => 8) ∧
+      P (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)
+        (state p (e.reg self) m0 m' scope) r
+
+/-- A linked method that owes a step upholds every relation the step
+    satisfies: the relation is proved of the model's step alone, and
+    the method inherits it. -/
+theorem Answers.upholds {p : Pointer} {self sp : Nat} {allocs : List Int} {scope : List Cell}
+    {regs : List Nat} {givens : List (Nat × Int)} {t : Tree} {F : List W → List W}
+    {G : List W → Reply W} {P : List W → List W → Reply W → Prop}
+    (h : Answers p self sp allocs scope regs givens t F G)
+    (law : ∀ s a : List W, s.length = scope.length → a.length = regs.length + givens.length →
+      P (s ++ a) (F (s ++ a)) (G (s ++ a))) :
+    Upholds p self sp allocs scope regs givens t P := by
+  intro e m0 m' sep apart run
+  obtain ⟨step, _, delivered⟩ := h e m0 m' sep apart run
+  refine ⟨_, delivered, ?_⟩
+  rw [step]
+  exact law _ _ (by simp [HaleTrace.state]) (by simp [inputs])
+
 end HaleTrace

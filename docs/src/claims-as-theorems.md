@@ -2686,6 +2686,58 @@ composed step: that request, that state, that reply.
 keeps a field of its own beside the child, takes a request of two
 words and replies a word it computes from the callee's.
 
+A claim about one invocation of such a method follows it to the linked
+code. `settings.hl` makes four. Three are about the handler:
+
+```hale,fragment
+receipt: require ensures(all changes, result.previous == old(store.level));
+stored: require ensures(all changes, store.key == 7 && store.present == 1);
+value: require ensures(
+    all changes,
+    store.level == choose(change.level < 0, 0, change.level)
+);
+```
+
+and `prior: require refines(all commits, previous_level)` holds the
+seam to a reference function. The model proves each from the method's
+step, as `c_N`. The linked method does that step, so every run of it
+satisfies the claim's condition on its own words:
+`c_N_method_M_linked` is an `HaleTrace.Upholds`, which says that the
+state words the run started with, its inputs, the state words it
+leaves and the reply it delivers stand in the claim's relation. For
+`receipt` that reads: the word of the record the run returns is the
+level the child held when the run began. The claim is not proved again
+on the instructions. `handles_M` ties the instructions to the step,
+and the model's theorem ties the step to the claim.
+
+The manifest lists each under `artifact.bindings`, with the claim's
+ordinal, the method and an `observation` that says what the method
+returns: a word, a record of one word, or nothing. A claim about a
+method the linked check does not hold to its step stays with the
+model, and its ordinal is in `coverage.model_only_ordinals`. What the
+theorem is about is one run of one method. It does not follow the
+claim through the method's callers or through the dispatch that
+reaches it.
+
+None of this needs an annotation. `tests/lean/regressions/wasm-dial.hl`
+has a handler over a child's method and no `@idempotent` anywhere. Its
+two `ensures` claims select the handler, the model finds the child
+method's step and composes the handler's from it, and both methods are
+held to their steps on the linked code, with both claims bound. If the
+child's method does not repeat (make it add to its field instead of
+setting it), the claims are still bound: the handler is held to the
+form of its step the claims are stated over, and the package simply
+has no `repeats_N` for it.
+
+The same goes for a method that claims name directly.
+`tests/lean/verification/methods.hl` has a locus with one method,
+`Ledger::apply`, and four claims about its invocation: what it returns
+against a reference function, the field it updates, the word it
+replies and the field it leaves alone. All four are bound to the linked
+method. A native build would normally inline a small private method
+like that and drop its body, so the compiler keeps the methods such
+claims select for the check to read.
+
 `artifact.methods` in the manifest has a row for each method with a
 step. `"status": "linked"` names the theorems. `"status": "open"`
 gives a reason, and means the linked check says nothing of that
