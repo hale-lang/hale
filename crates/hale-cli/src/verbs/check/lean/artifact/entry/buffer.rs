@@ -31,6 +31,33 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<usize>
     replay::buffer::ordered(model)
 }
 
+/// The code with the displacements of its calls to runtime routines
+/// cleared on x86-64. They depend on where the linker put things, and
+/// their bytes are no instructions.
+fn uncalled(
+    target: TargetSpec,
+    address: u64,
+    code: &[u8],
+    runtime: &BTreeMap<String, u64>,
+) -> Vec<u8> {
+    let mut code = code.to_vec();
+    if target.arch != TargetArch::X86_64 {
+        return code;
+    }
+    for i in 0..code.len().saturating_sub(4) {
+        let Ok(near) = code[i + 1..i + 5].try_into().map(i32::from_le_bytes) else {
+            continue;
+        };
+        let to = address
+            .wrapping_add(i as u64 + 5)
+            .wrapping_add_signed(near.into());
+        if code[i] == 0xe8 && runtime.values().any(|r| *r == to) {
+            code[i + 1..i + 5].fill(0);
+        }
+    }
+    code
+}
+
 /// The opcodes of the two-byte map that work on vector registers.
 fn wide(op: u8) -> bool {
     matches!(op, 0x10..=0x17 | 0x28..=0x2f | 0x50..=0x7f | 0xc2..=0xc6 | 0xd0..=0xff)
@@ -116,7 +143,7 @@ pub(super) fn emit(
             ));
             continue;
         }
-        if vectors(target, w.bytes) {
+        if vectors(target, &uncalled(target, w.address, w.bytes, &runtime)) {
             rows.push(buffer_reports::unlinked(
                 id,
                 name,
@@ -191,6 +218,13 @@ mod tests {
         ] {
             assert!(!x86(code), "{code:x?}");
         }
+        // A call whose displacement reads as punpcklbw is no vector
+        // instruction where a runtime routine is what it reaches.
+        let linux = TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap();
+        let call = [0xe8, 0x0f, 0x63, 0x03, 0x00, 0xc3];
+        let reach = |to| BTreeMap::from([("lotus_set_caller_arena".to_owned(), to)]);
+        let seen = |to| vectors(linux, &uncalled(linux, 0x29c4c, &call, &reach(to)));
+        assert!(!seen(0x5ff60) && seen(0x5ff61));
         let arm = |w: u32| {
             vectors(
                 TargetSpec::parse("aarch64-apple-darwin").unwrap(),
