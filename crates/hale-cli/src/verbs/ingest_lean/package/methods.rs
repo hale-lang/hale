@@ -4,6 +4,9 @@ use super::{ordinal, rows, theorem, BTreeMap, BTreeSet, Decl, Value};
 
 pub(super) fn check(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<(), String> {
     let a = &m["artifact"];
+    let wasm = a["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32-"));
     let mut groups = BTreeMap::new();
     for row in a["bindings"].as_array().into_iter().flatten() {
         groups
@@ -44,36 +47,43 @@ pub(super) fn check(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<(), String
                 .ok_or("missing method binding function")?;
             let matching = |r: &&Value| r["function"] == f;
             let mut entries = rows(a, "entries")?.iter().filter(matching);
-            let mut methods = rows(a, "methods")?.iter().filter(matching);
+            let mut methods = a["methods"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(matching);
             let entry = entries
                 .next()
                 .ok_or_else(|| format!("missing method entry for {root}"))?;
-            let method = methods
-                .next()
-                .ok_or_else(|| format!("missing method step for {root}"))?;
+            // An invocation can be linked on Wasm without a separate
+            // repetition step. wasm::check_step already checks the
+            // obligation to supply that step and any explicit open row.
+            let method = methods.next().filter(|m| m["status"] == "linked");
             let step = format!("handles_{f}");
+            let valid_step = match method {
+                Some(m) => m["theorem"] == step && (!wasm || entry["method_step"] == step),
+                None => wasm && entry.get("method_step").is_none(),
+            };
             if !expected.remove(&f)
                 || entries.next().is_some()
                 || methods.next().is_some()
                 || !entry["symbol"].is_string()
                 || entry["symbol"] != row["symbol"]
-                || method["status"] != "linked"
-                || method["theorem"] != step
+                || !valid_step
                 || !proof.proof_uses.contains(&claim)
                 || model.type_uses.contains("HaleIR.Refines")
                     != proof.proof_uses.contains("HaleReference.member")
             {
                 return Err(format!("method binding mismatch for {root} and {claim}"));
             }
-            let observed = if a["target"]
-                .as_str()
-                .is_some_and(|t| t.starts_with("wasm32-"))
-            {
-                wasm_observation(f, entry, proof)?
+            let observed = if wasm {
+                wasm_observation(f, entry, proof, ds)?
             } else {
                 native_observation(id, f, entry, row, proof, ds)?
             };
-            if row["observation"] != observed || method["reply"] != (observed != "method-commit") {
+            if row["observation"] != observed
+                || method.is_some_and(|m| m["reply"] != (observed != "method-commit"))
+            {
                 return Err(format!(
                     "method observation mismatch for {root}, expected {observed}"
                 ));
@@ -90,12 +100,22 @@ pub(super) fn check(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<(), String
 
 // A scalar invocation observes a word. A live record invocation observes
 // the receipt stored in memory. In both cases the method owns the tree.
-fn wasm_observation(f: u64, entry: &Value, proof: &Decl) -> Result<&'static str, String> {
+fn wasm_observation(
+    f: u64,
+    entry: &Value,
+    proof: &Decl,
+    ds: &BTreeMap<String, Decl>,
+) -> Result<&'static str, String> {
     let root = &proof.name;
-    let step = format!("handles_{f}");
     let invoke = format!("service_{f}_invoke");
-    if entry["method_step"] != step
+    if !matches!(
+        entry["profile"].as_str(),
+        Some("wasm-service" | "wasm-scalar" | "wasm-direct")
+    ) || entry["abi"] != "hale-receiver"
         || entry["invocation"] != invoke
+        || !ds
+            .get(&invoke)
+            .is_some_and(|d| d.type_uses.contains(&format!("Functional.invoke_{f}")))
         || !proof.proof_uses.contains(&invoke)
         || !proof
             .type_uses
@@ -113,8 +133,8 @@ fn wasm_observation(f: u64, entry: &Value, proof: &Decl) -> Result<&'static str,
             proof.type_uses.contains("HaleWasm.Trace.Scalar.Ready"),
             proof.type_uses.contains("HaleWasm.Trace.Live"),
         ) {
-            (true, false) => "method-commit-and-word",
-            (false, true) => "method-commit-and-receipt",
+            (true, false) if entry["parameter"] == "word" => "method-commit-and-word",
+            (false, true) if entry["parameter"] == "record" => "method-commit-and-receipt",
             _ => {
                 return Err(format!(
                     "missing or ambiguous Wasm method observation for {root}"

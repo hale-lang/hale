@@ -1101,6 +1101,17 @@ fn direct_receiver_retains_the_old_word_and_the_untouched_field() {
             "{artifact}"
         );
     }
+    // This direct service has an invocation but no separate step.
+    assert!(entry.get("method_step").is_none());
+    let (code, out, err) = audit_methods(&dir, "app.wasm", &package, "valid");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut changed = package.clone();
+    changed["artifact"]["bindings"][0]["observation"] = "method-commit-and-receipt".into();
+    let (code, out, err) = audit_methods(&dir, "app.wasm", &changed, "receipt");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("method observation mismatch"), "{out} {err}");
+    assert!(!dir.join("receipt/coverage.json").exists());
+    fs::write(dir.join("pkg/MANIFEST.json"), package.to_string()).unwrap();
     // Redirect the actual store to the other valid, aligned field.
     // The value returned from the original load is unchanged.
     let file = dir.join("app.wasm");

@@ -8381,8 +8381,10 @@ refuses nothing.
 
 For each bound invocation claim, package ingestion compares the complete
 set of `Functional.invoke_M` occurrences in the imported model statement
-with the method IDs in its bindings. Each ID needs a unique linked
-method and entry. Before folding, the linked theorem must use the model
+with the method IDs in its bindings. Each ID needs a unique entry.
+Native entries require a linked step. Wasm can prove an invocation
+directly without a separate step. A step required by a repetition
+proof still has to be present. The linked theorem must use the model
 claim directly and, for a refinement, the reference member proof.
 On native targets the audit follows the method tree, the claim relation,
 `handles_M` and its reply definition. On Wasm it checks the service tree,
