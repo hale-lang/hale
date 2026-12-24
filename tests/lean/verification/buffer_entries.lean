@@ -83,6 +83,56 @@ example : ok (.store 0 (lit 2) (lit 1) (.pure (.result (lit 0))))
 example : ok (.store 0 (.lit (-1)) (lit 1) (.pure (.result (lit 0))))
     (store (a (-8)) 8 (.lit 1) (.ret (.lit 0))) = false := by decide +kernel
 
+/-! Guards. `i` is the word argument in register 6, and a path knows how
+    its tests went. A routine whose access no test confines has no result
+    for every input, so nothing carries it out. -/
+
+private def fourth (code : Code 1) (t : Tree) : Bool :=
+  settles (s := ⟨[some 4, none], [], []⟩) [77] [1,6] ⟨[1], code⟩ t
+private def i : HaleIR.Expr 1 .word := .arg ⟨0, by decide⟩
+private def cell (x : Term) : Term := .add (.arg 1) (.shl x 3)
+private def refusal : Code 1 := .pure (.result (lit 9))
+private def below (n : Nat) (rel : Rel := .lt) (yes no : Tree) : Tree :=
+  .branch ⟨8, .arg 6, .lit n, rel⟩ yes no
+
+-- if i < 0 { return 9; } if i >= 4 { return 9; } a[i] = 1; return 0;
+private def guarded (n : Nat) (write : Code 1) : Code 1 :=
+  .branch (.lt i (lit 0)) refusal (.branch (.lt i (lit n)) write refusal)
+private def write (x : HaleIR.Expr 1 .word) : Code 1 := .store 0 x (lit 1) (.pure (.result (lit 0)))
+private def wrote (x : Term) : Tree := store (cell x) 8 (.lit 1) (.ret (.lit 0))
+private def nine : Tree := .ret (.lit 9)
+-- The compiler's one unsigned test for the two of the source.
+private def once (n : Nat) (yes : Tree) : Tree :=
+  .branch ⟨8, (Term.arg 6).flipped, (Term.lit n).flipped, .lt⟩ yes nine
+
+example : [
+    fourth (guarded 4 (write i)) (below 0 .lt nine (below 4 .lt (wrote (.arg 6)) nine)),
+    fourth (guarded 4 (write i)) (once 4 (wrote (.arg 6))),
+    -- An entry that guards one word less or one word more.
+    fourth (guarded 4 (write i)) (once 3 (wrote (.arg 6))),
+    fourth (guarded 4 (write i)) (once 5 (wrote (.arg 6))),
+    -- The arms exchanged, no test for a negative index, and no guard.
+    fourth (guarded 4 (write i)) (.branch ⟨8, (Term.arg 6).flipped, (Term.lit 4).flipped, .lt⟩ nine
+      (wrote (.arg 6))),
+    fourth (guarded 4 (write i)) (below 4 .lt (wrote (.arg 6)) nine),
+    fourth (guarded 4 (write i)) (wrote (.arg 6)),
+    -- A write before the refusal.
+    fourth (guarded 4 (write i)) (store (cell (.lit 0)) 8 (.lit 1) (once 4 (wrote (.arg 6))))
+  ] = [true,true,false,false,false,false,false,false] := by decide +kernel
+-- A source that admits a fifth index, and one that tests nothing.
+example : [
+    fourth (guarded 5 (write i)) (once 5 (wrote (.arg 6))),
+    fourth (write i) (wrote (.arg 6))
+  ] = [false,false] := by decide +kernel
+-- The last word but i, as `3 - i` and as the compiler's `3 ^ i`, which
+-- is the same word under the guard alone. `2 ^ i` is another word.
+example : [
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.sub (.lit 3) (.arg 6)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.bxor (.arg 6) (.lit 3)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.bxor (.arg 6) (.lit 2)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.arg 6)))
+  ] = [true,true,false,false] := by decide +kernel
+
 /-! The instructions these entries use, on words. The registers hold `x`
     and `y`, and a load answers `z`. -/
 
