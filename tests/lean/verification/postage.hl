@@ -1,0 +1,44 @@
+// Dispatch fees use the low four bits of an arbitrary ticket number.
+// Codes 8 through 15 are unassigned. Fees are in cents.
+fn postage(ticket: Int) -> Int {
+    let zone = ticket & 15;
+    if zone == 0 { return 115; }
+    if zone == 1 { return 175; }
+    if zone == 2 { return 185; }
+    if zone == 3 { return 295; }
+    if zone == 4 { return 305; }
+    if zone == 5 { return 410; }
+    if zone == 6 { return 535; }
+    if zone == 7 { return 580; }
+    return -1;
+}
+
+fn quoted(ticket: Int) -> Int {
+    let zone = ticket & 15;
+    if zone > 7 { return -1; }
+    if zone < 4 {
+        if zone < 2 {
+            if zone == 0 { return 115; }
+            return 175;
+        }
+        if zone == 2 { return 185; }
+        return 295;
+    }
+    if zone < 6 {
+        if zone == 4 { return 305; }
+        return 410;
+    }
+    if zone == 6 { return 535; }
+    return 580;
+}
+
+group charges = { postage };
+claims {
+    rate: require refines(all charges, quoted);
+}
+
+fn main() {
+    std::test::assert(postage(16) == 115, "first zone");
+    std::test::assert(postage(23) == 580, "last zone");
+    std::test::assert(postage(-1) == -1, "unassigned");
+}

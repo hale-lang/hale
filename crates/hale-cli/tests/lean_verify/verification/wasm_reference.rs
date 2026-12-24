@@ -189,3 +189,73 @@ fn wasm_length_fields_bind_all_members_and_reject_a_changed_complement() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wasm_fixed_codes_bind_packed_results_and_reserved_prefixes() {
+    if !ready() {
+        return;
+    }
+    let dir = artifact(
+        "fixed_codes.hl",
+        "wasm-fixed-codes",
+        &[
+            ("read_back", "valid_symbol"),
+            ("lookup", "decode"),
+            ("restore", "field"),
+            ("fast_wire", "read_wire"),
+        ],
+    );
+    let path = dir.join("app.wasm");
+    let mut bytes = fs::read(&path).unwrap();
+    // The first reserved nine-bit prefix is 396. Move the unsigned
+    // comparison against 395 by one without changing a section size.
+    let guard = [0x42, 0x8b, 0x03, 0x56, 0x0d];
+    let at = bytes.windows(guard.len()).position(|w| w == guard).unwrap();
+    bytes[at + 1] = 0x8c;
+    fs::write(path, bytes).unwrap();
+    let (code, out, err) = check(&dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wasm_table_reads_check_both_segment_contents_and_access_coverage() {
+    if !ready() {
+        return;
+    }
+    let dir = artifact("postage.hl", "wasm-postage", &[("postage", "quoted")]);
+    let path = dir.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    let manifest = manifest(&dir);
+    let entry = &manifest["artifact"]["entries"][0];
+    assert!(entry["requires"].as_str().unwrap().contains("table bytes"));
+
+    // A different domain and table layout. First change a fee that the
+    // program's main never asks for. Then widen the guard to admit an
+    // extra index. Recheck each edited artifact against the same source.
+    let prices = [295u64, 305, 410]
+        .into_iter()
+        .flat_map(u64::to_le_bytes)
+        .collect::<Vec<_>>();
+    let guard = [0x42, 7, 0x56, 0x0d];
+    for (pattern, offset) in [(&prices[..], 8), (&guard[..], 1)] {
+        let at = original
+            .windows(pattern.len())
+            .position(|w| w == pattern)
+            .unwrap();
+        let mut bytes = original.clone();
+        bytes[at + offset] += 1;
+        fs::write(&path, bytes).unwrap();
+        let (code, out, err) = check(&dir);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("Artifact.lean"),
+            "{out} {err}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -58,6 +58,19 @@ const WASM_ENTRY: &str = concat!(
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
+const WASM_TABLE: &str = include_str!("../../../../../../../lean/Verification/WasmTable.lean");
+const WASM_AGREEMENT: &str =
+    include_str!("../../../../../../../lean/Verification/WasmAgreement.lean");
+// Unfold a typed comparison directly to the source conditional. A
+// large choice table need not be split into paths again after replay.
+fn model_tactic(wasm_value: bool) -> &'static str {
+    if wasm_value {
+        "simp only [HaleIR.eval, ↓HaleWasm.choose_eq, ↓HaleWasm.choose_ne, ↓HaleWasm.choose_lt, ↓HaleWasm.choose_le, gt_iff_lt, ge_iff_le] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
+    } else {
+        "simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
+    }
+}
+
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
 
@@ -794,6 +807,24 @@ pub(super) fn emit<'a>(
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
+        // A table read and a successful arena call are conditional value
+        // evidence. Neither can discharge a progress, isolation or cost law.
+        let checked_value = wasm
+            && !b.export
+            && !scratch
+            && refined.contains(&f)
+            && by_values(f)
+            && selected.iter().filter(|s| s.function == f).all(|s| {
+                matches!(
+                    s.property,
+                    Property::Result(..)
+                        | Property::Named(_)
+                        | Property::Contract(_)
+                        | Property::Independent(_)
+                        | Property::Pair(_)
+                        | Property::Reference { .. }
+                )
+            });
         let definitions = if wasm && b.scratch && b.term.as_ref().is_ok_and(wasm_scratch::supported) {
             let name = lean_list(entry.name.as_bytes());
             wasm_scratch::emit(&mut text, &mut info, f, &name, arity, CREATE, RELEASE)
@@ -812,7 +843,15 @@ pub(super) fn emit<'a>(
             // Structured branches can prove a returned value, but the
             // trace-based theorems below still require a fixed-path entry.
             let mut value = format!("entry_{f}.map HaleWord.Entry.value");
-            if !b.export && !b.scratch {
+            if checked_value {
+                for lib in [WORD_FINITE, WASM_TABLE, WASM_AGREEMENT] {
+                    if !text.contains(lib) {
+                        text.push_str(lib);
+                    }
+                }
+                info["requires"] = json!("if reached, active table bytes unchanged at entry and preserved by successful arena create, destroy and caller-slot operations with fresh children");
+                value = format!("({value}).orElse (fun _ => HaleWasm.checkedValue artifactBytes {name} {arity})");
+            } else if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
             }
             format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
@@ -928,13 +967,19 @@ theorem scratch_{f} :
                     .map(|line| format!("    {line}"))
                     .collect::<Vec<_>>()
                     .join("\n");
+                let convert = model_tactic(checked_value);
+                let agreement = if checked_value && arity > 1 {
+                    "HaleWasm.agrees_run"
+                } else {
+                    "HaleWord.finite_agree"
+                };
                 tactic = format!(
                     "  first
     | have model : ∀ ρ : HaleIR.Inputs {arity}, (fun {vars} : W => {source}) {applied} =
           HaleIR.eval ρ ({body} : HaleIR.Expr {arity} .word) := by
         intro ρ
-        simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]
-      have agreed := HaleWord.finite_agree (code := linked_{f})
+        {convert}
+      have agreed := {agreement} (code := linked_{f})
         (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
         (fun i : Fin {arity} => [{list}].getD i.val 0)
       exact agreed.trans (congrArg some (model _).symm)
@@ -1084,6 +1129,7 @@ theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}
                         .map_err(|why| format!("`{name}` {why}"))
                 };
                 let (code, spec) = (word(&entry.name)?, word(&reference.name)?);
+                let convert = model_tactic(wasm && text.contains(WASM_AGREEMENT));
                 // The model's theorem lists the group's entries by
                 // function id, each once: `at_entry` is this member's.
                 let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
@@ -1097,7 +1143,7 @@ theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}
                 writeln!(text,"
 theorem {label}_model (ρ : HaleIR.Inputs {arity}) :
     {body} = HaleIR.eval ρ ({code} : HaleIR.Expr {arity} .word) := by
-  simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]
+  {convert}
 
 theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR.Expr {arity} .word) :=
   HaleReference.computes (code := {code})
