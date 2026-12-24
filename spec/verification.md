@@ -6817,12 +6817,20 @@ right by a constant, and the bit-field moves `BFM` and `UBFM`, which
 arithmetic shift, a rotation and the sign-extending `SBFM` are not
 read.
 
+The Wasm32 word reader follows `i64.and`, `i64.or`, `i64.xor`, `i64.shl`
+and `i64.shr_u`. Both shifts require a constant count and use its low
+six bits. Multiplication can duplicate a field. For a word masked by
+`m` and a factor `1 + 2^s`, the reader checks that `m` and `m << s`
+have no set bit in common. Only then can it express the product as
+the bitwise or of the word and its shifted copy. The proof of
+`product_eval` checks this equality for every input with wrapping
+64-bit arithmetic. The instruction trace still counts one multiply.
+
 `lengths.hl` has five such entries under four claims, and all four are
-bound on Linux x86-64 and macOS ARM64. Assumed, as for every linked
-entry: the reading of each instruction. Not covered: bit operations
-under a choice, which `fixed_codes.hl` has, or in a scratch subregion,
-which `tariff.hl` has, and the Wasm32 reader, which does not produce
-the three new operations yet.
+bound on Linux x86-64, macOS ARM64 and Wasm32. These results assume
+the instruction semantics of the readers. Bit operations under a choice
+in `fixed_codes.hl` and inside a scratch subregion in `tariff.hl`
+remain open.
 
 ### A choice over a few input bits
 

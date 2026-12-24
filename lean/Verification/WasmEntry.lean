@@ -141,20 +141,56 @@ private def localOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation 
 -- Keep large negative coefficients small in the word identities
 -- supplied to the arithmetic prover. This changes neither the single
 -- i64.mul instruction in the trace nor the wrapping product.
-private def product (x y : Expr) : Expr :=
+private def signedProduct (x y : Expr) : Expr :=
   match y with
   | .lit k => if k.msb then .sub (.lit 0) (.mul x (.lit (-k))) else .mul x y
   | _ => .mul x y
 
-private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
-    (product x y).eval args = (Expr.mul x y).eval args := by
-  unfold product
+private theorem signedProduct_eval (args : List HaleWord.W) (x y : Expr) :
+    (signedProduct x y).eval args = (Expr.mul x y).eval args := by
+  unfold signedProduct
   split
   · split
     · simp only [Expr.eval]
       cases x.eval args <;> simp [BitVec.mul_neg]
     · rfl
   · rfl
+
+-- Multiplication by 1 + 2^s copies a masked word into two fields if
+-- the fields do not overlap. Check disjointness on the actual mask.
+private def product (x y : Expr) : Expr :=
+  match x, y with
+  | .band _ (.lit mask), .lit k =>
+    let s := k.toNat.log2
+    if k = 1#64 + BitVec.twoPow 64 s ∧ mask &&& (mask <<< s) = 0 then
+      .bor x (.shl x s)
+    else signedProduct x y
+  | _, _ => signedProduct x y
+
+private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
+    (product x y).eval args = (Expr.mul x y).eval args := by
+  unfold product
+  split
+  · rename_i a mask k
+    dsimp only
+    split
+    · rename_i h
+      let s := k.toNat.log2
+      simp only [Expr.eval]
+      cases a.eval args with
+      | none => rfl
+      | some w =>
+        change (some ((w &&& mask) ||| ((w &&& mask) <<< s))) =
+          some ((w &&& mask) * k)
+        have disjoint : (w &&& mask) &&& ((w &&& mask) <<< s) = 0 := by
+          rw [BitVec.shiftLeft_and_distrib, BitVec.and_assoc, ← BitVec.and_assoc mask,
+              BitVec.and_comm mask, BitVec.and_assoc _ mask, h.2]
+          simp
+        rw [← BitVec.add_eq_or_of_and_eq_zero _ _ disjoint,
+            BitVec.shiftLeft_eq_mul_twoPow]
+        rw [h.1, BitVec.mul_add, BitVec.mul_one]
+    · apply signedProduct_eval
+  · apply signedProduct_eval
 
 private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
   if [0x20,0x21,0x22].contains op then return ← localOp b op s
@@ -179,12 +215,12 @@ private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation :
     | 0x7d => some (Expr.sub x y)
     | 0x7e => some (product x y)
     | 0x83 => some (Expr.band x y)
-    | 0x88 => do
+    | 0x84 => some (Expr.bor x y)
+    | 0x85 => some (Expr.bxor x y)
+    | 0x86 | 0x88 => do
       let .lit shift := y | none
-      pure (Expr.shr x (shift.toNat % 64))
-    | 0x86 => do
-      let .lit shift := y | none
-      pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
+      let k := shift.toNat % 64
+      pure (if op == 0x86 then Expr.shl x k else Expr.shr x k)
     | _ => none
   return {s with pc := p, stack := .word z :: xs}
 
