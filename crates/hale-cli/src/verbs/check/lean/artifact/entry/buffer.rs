@@ -169,7 +169,10 @@ def array_tree_{id} : HaleTrace.Tree := HaleTrace.{follow} {address} [] {quiet} 
     byte of a declared array. -/
 theorem carries_{id} :
     HaleTrace.Carries {quiet} {stack} {regs} source_{id} array_tree_{id} :=
-  HaleTrace.settled_carries (by decide +kernel) {stack}",
+  HaleTrace.settled_carries (by
+    first
+    | decide +kernel
+    | fail \"the linked entry of `{name}` is not shown to carry out its routine\") {stack}",
             code = lean_list(w.bytes),
             address = w.address,
         )
