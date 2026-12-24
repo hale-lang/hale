@@ -215,6 +215,30 @@ fn main() {}
         assert_eq!(bound["kind"], "unsupported");
         assert_eq!(bound["unsupported"], json!(["dynamic_range_bounds"]));
         assert_eq!(bound["budgets"], json!([]));
+
+        // A zero lower bound takes the additive path. The increment must
+        // be independent of the induction variable and the accumulator.
+        for (increment, why) in [
+            ("i", "input_dependent_loop_update"),
+            ("x", "input_dependent_loop_update"),
+            ("n / 2", "integer_division"),
+        ] {
+            let changed = source.replace("1..n { x += i;", &format!("0..n {{ x += {increment};"));
+            fs::write(&path, changed).unwrap();
+            let (code, out, err) = run(&args, &dir);
+            assert_eq!(code, 1, "{out} {err}");
+            let m = manifest(&dir);
+            let row = &m["not_emitted"][1];
+            assert_eq!(row["verdict"], "uncertified", "{out}");
+            let reported: Value = serde_json::from_str(out.lines().nth(1).unwrap()).unwrap();
+            assert_eq!(reported["proof"], row["proof"]);
+            assert_eq!(row["proof"]["ordinal"], 1);
+            assert_eq!(row["proof"]["kind"], "unsupported");
+            assert_eq!(row["proof"]["unsupported"], json!([why]));
+            assert_eq!(row["proof"]["budgets"], json!([]));
+            assert_eq!(m["term_proofs"], json!([2]));
+        }
+        fs::write(&path, source).unwrap();
     }
     let (_, _, err) = run(&["verify", "main.hl"], &dir);
     assert!(

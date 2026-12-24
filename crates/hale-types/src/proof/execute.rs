@@ -376,7 +376,12 @@ impl<'a> Evaluator<'a> {
                         // Neither the induction variable nor the changing
                         // accumulator is available to the increment.
                         let before = self.accesses.as_ref().map(buffer::Accesses::writes);
-                        let rate = self.word(value, &scope, next)?;
+                        let rate = self.word(value, &scope, next).inspect_err(|_| {
+                            // Preserve a more specific refusal inside the increment.
+                            self.issue.get_or_insert(ProjectionIssue::Unsupported(
+                                "input_dependent_loop_update",
+                            ));
+                        })?;
                         if before != self.accesses.as_ref().map(buffer::Accesses::writes) {
                             self.issue = Some(ProjectionIssue::Unsupported("repeated_array_store"));
                             return Err("a repeated update cannot be evaluated only once");
