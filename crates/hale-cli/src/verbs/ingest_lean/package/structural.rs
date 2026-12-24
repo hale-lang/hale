@@ -171,8 +171,19 @@ pub(super) fn check(row: &Value, declarations: &BTreeMap<String, Decl>) -> Resul
 /// linked run: what it printed, that the printed word is the claim's
 /// own outcome, and that the source makes the listed calls. Each has to
 /// be about this run and this source, so follow the direct uses.
-pub(super) fn linked(command: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
-    if command.get("calls").is_none() {
+pub(super) fn linked(
+    artifact: &Value,
+    declarations: &BTreeMap<String, Decl>,
+) -> Result<(), String> {
+    let command = &artifact["command"];
+    let wasm = artifact["target"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("wasm32"));
+    let structural_wasm = wasm
+        && (artifact["profile"] == "hale-command-v1"
+            || command.get("input_frame").is_some()
+            || command.get("reference_outcome").is_some());
+    if !structural_wasm && command.get("calls").is_none() {
         return Ok(());
     }
     let id = ordinal(command)?;
@@ -195,6 +206,93 @@ pub(super) fn linked(command: &Value, declarations: &BTreeMap<String, Decl>) -> 
     let name = |x: &str| format!("{ns}{x}");
     let [source, program, list, word] =
         ["source", "command", "commandCalls", "sourcePrinted"].map(name);
+    uses(
+        calls,
+        &[
+            "HaleIR.Structural.Command.Traced",
+            &source,
+            &program,
+            &list,
+            &word,
+        ],
+        &[],
+    )?;
+    if wasm {
+        let input = theorem(command, "input_frame")?;
+        let outcome = theorem(command, "reference_outcome")?;
+        let i = command["printed"]
+            .as_u64()
+            .ok_or("missing printed request")?;
+        let r = command["reference"]
+            .as_u64()
+            .ok_or("missing print reference")?;
+        if (run, calls, prints, input)
+            != (
+                "command_checked",
+                "command_calls",
+                "command_prints",
+                "command_input",
+            )
+            || outcome != format!("c_{id}_outcome")
+        {
+            return Err("invalid Wasm structural command roots".into());
+        }
+        // Follow the linked bytes, ordered calls, decoder and print
+        // transfer independently. A model theorem cannot fill any slot.
+        uses(
+            "WasmCommand.report",
+            &[],
+            &["artifactBytes", "HaleWasm.program"],
+        )?;
+        uses(
+            "WasmCommand.expand",
+            &[],
+            &[&name(&format!("Request.r{i}")), &name(&format!("calls{i}"))],
+        )?;
+        uses(
+            input,
+            &[
+                "HaleWasm.actual",
+                "WasmCommand.decode",
+                "HaleWasm.Heap.Stored",
+                "WasmCommand.image",
+            ],
+            &["WasmCommand.represent", "WasmCommand.readback"],
+        )?;
+        uses(
+            run,
+            &[
+                "artifactBytes",
+                "HaleWasm.Observed",
+                "WasmCommand.script",
+                "WasmCommand.report",
+                "WasmCommand.decode",
+                "HaleWasm.Script.requests",
+                "WasmCommand.expand",
+                "HaleIR.Structural.Command.Traced",
+                &source,
+                &program,
+                &list,
+                &name("specifiedResult"),
+            ],
+            &["HaleWasm.observed", calls, outcome],
+        )?;
+        return uses(
+            prints,
+            &[
+                "HaleIR.PrintsWord",
+                "HaleWasm.stdout",
+                "HaleWasm.status",
+                "WasmCommand.report",
+                &name(&format!("f{r}")),
+            ],
+            &[
+                run,
+                &format!("c_{id}_print_{i}_as_{r}"),
+                &name(&format!("run_{i}")),
+            ],
+        );
+    }
     uses(run, &["targetCommand", "sourceCommand"], &[])?;
     uses("sourceCommand", &[], &[&word])?;
     // The linked calls are compared with the list the source is proved
@@ -202,11 +300,6 @@ pub(super) fn linked(command: &Value, declarations: &BTreeMap<String, Decl>) -> 
     uses("targetCommand", &[], &["commandProgram", "commandImage"])?;
     uses("commandProgram", &[], &[&name("fromSource")])?;
     uses(&name("fromSource"), &[], &[&list])?;
-    uses(
-        calls,
-        &["HaleIR.Structural.Command.Traced", &source, &program, &list, &word],
-        &[],
-    )?;
     uses(prints, &["HaleIR.PrintsWord", "targetCommand"], &[run])?;
     if command.get("reference_outcome").is_some() {
         let outcome = theorem(command, "reference_outcome")?;
@@ -250,6 +343,30 @@ pub(super) fn observations(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Re
             )
             .unwrap();
         }
+    }
+    let command = &m["artifact"]["command"];
+    if command.get("input_frame").is_some()
+        && m["artifact"]["target"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("wasm32"))
+    {
+        let id = ordinal(command)?;
+        let ns = format!("HaleIR.Equations{id}");
+        let r = command["reference"]
+            .as_u64()
+            .ok_or("missing print reference")?;
+        let count = command["assertions"]
+            .as_u64()
+            .ok_or("missing assertion count")?;
+        writeln!(
+            checks,
+            "
+example : WasmCommand.script.assertions.length = {count} := rfl
+example : HaleIR.PrintsWord HaleWasm.stdout HaleWasm.status (fun _ : Unit => True)
+    (fun _ => WasmCommand.report.map HaleWasm.Report.output)
+    (fun _ => {ns}.f{r} WasmCommand.script.finalCall.input) := command_prints"
+        )
+        .unwrap();
     }
     if checks.is_empty() {
         return Ok(());

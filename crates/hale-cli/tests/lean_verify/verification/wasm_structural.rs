@@ -1,0 +1,270 @@
+//! Keep the closed command and the all-input member separate. The
+//! whole printed word can be right even when a decoded input is wrong.
+use super::*;
+
+fn available() -> bool {
+    lake().is_some()
+        && std::process::Command::new("wasm-ld")
+            .arg("--version")
+            .output()
+            .is_ok()
+}
+
+fn build(dir: &Path) {
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+}
+
+fn verify(dir: &Path) -> (i32, String, String) {
+    run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "--lean",
+            "pkg",
+            "--lean-artifact",
+            "app.wasm",
+            "--check-lean",
+            "pkg",
+        ],
+        dir,
+    )
+}
+
+// Observe the exported result itself. The usual Node launcher does
+// not translate this i32 into a process exit status.
+fn execute(dir: &Path, word: i64, status: i32) {
+    let js = r#"
+const mod = new WebAssembly.Module(require("fs").readFileSync("app.wasm"));
+const app = new WebAssembly.Instance(mod, {env: {printf(fmt, arg) {
+    const memory = app.exports.memory.buffer;
+    const format = Buffer.from(memory,fmt,6).toString();
+    if (format !== "%lld\n\0") throw Error("unexpected print");
+    console.log(new DataView(memory).getBigInt64(arg,true).toString());
+    return 0;
+}}});
+console.log(app.exports.main(0,0));
+"#;
+    let result = std::process::Command::new("node")
+        .args(["-e", js])
+        .current_dir(dir)
+        .output();
+    if matches!(&result,Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return;
+    }
+    let result = result.unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, format!("{word}\n{status}\n").as_bytes());
+}
+
+fn accepts(dir: &Path, word: i64) {
+    build(dir);
+    execute(dir, word, 0);
+    let (code, out, err) = verify(dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(dir);
+    let a = &m["artifact"];
+    let c = &a["command"];
+    assert_eq!(a["profile"], "hale-command-v1");
+    assert_eq!(c["theorem"], "command_checked");
+    assert_eq!(c["input_frame"], "command_input");
+    assert_eq!(c["prints"], "command_prints");
+    assert_eq!(c["calls"], "command_calls");
+    assert_eq!(c["reference_outcome"], "c_0_outcome");
+    assert_eq!(c["assertions"], 1);
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    assert_eq!(a["entries"], serde_json::json!([]));
+
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "graph",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+}
+
+fn rejects(dir: &Path) {
+    let (code, out, err) = verify(dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Artifact.lean"),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn lowered_expression_command_checks_even_the_last_invocation() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("expression.hl", "wasm-pipeline");
+    accepts(&dir, 17);
+    // A valid package cannot be repurposed as evidence for a
+    // different number of successful assertions.
+    let manifest_path = dir.join("pkg/MANIFEST.json");
+    let original = fs::read(&manifest_path).unwrap();
+    let mut m = manifest(&dir);
+    m["artifact"]["command"]["assertions"] = serde_json::json!(2);
+    fs::write(&manifest_path, serde_json::to_vec(&m).unwrap()).unwrap();
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "bad-count",
+        ],
+        &dir,
+    );
+    assert_ne!(code, 0);
+    assert!(
+        format!("{out}{err}").contains("could not confirm structural observations"),
+        "{out} {err}"
+    );
+    fs::write(manifest_path, original).unwrap();
+
+    // Redirect just the printed call to the extensionally equal
+    // reference. The assertion, arithmetic and printed bytes agree.
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    let other = source.replace("println(compiled(t))", "println(interpret(t))");
+    assert_ne!(source, other);
+    fs::write(&path, other).unwrap();
+    build(&dir);
+    execute(&dir, 17, 0);
+    fs::write(path, source).unwrap();
+    rejects(&dir);
+}
+
+#[test]
+fn structural_entry_rejects_different_data_with_the_same_print() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-weights");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(repo().join("tests/lean/regressions/wasm-weights.hl")).unwrap();
+    fs::write(&path, &source).unwrap();
+    accepts(&dir, -13);
+    let file = dir.join("app.wasm");
+    let original = fs::read(&file).unwrap();
+
+    // The same signed word is printed. Change only main's return
+    // from local.get to i32.const 1 after restoring the stack.
+    let mut bytes = original.clone();
+    let i = bytes
+        .windows(9)
+        .position(|w| w[..7] == [0x24, 0x80, 0x80, 0x80, 0x80, 0, 0x20] && w[8] == 0x0b)
+        .unwrap();
+    bytes[i + 6..i + 8].copy_from_slice(&[0x41, 1]);
+    fs::write(&file, bytes).unwrap();
+    execute(&dir, -13, 1);
+    rejects(&dir);
+
+    // Invert just the assertion branch (i64.eq to i64.ne).
+    let mut bytes = original.clone();
+    let i = bytes.windows(3).position(|w| w == [0x51, 0x0d, 0]).unwrap();
+    bytes[i] = 0x52;
+    fs::write(&file, bytes).unwrap();
+    rejects(&dir);
+
+    // An unsigned conversion is observably different on a negative word.
+    let mut bytes = original;
+    let i = bytes.windows(6).position(|w| w == b"%lld\n\0").unwrap();
+    bytes[i + 3] = b'u';
+    fs::write(&file, bytes).unwrap();
+    rejects(&dir);
+
+    // Both recursive entries still return -13. An all-input theorem
+    // about either entry alone would accept this different invocation.
+    let other = source
+        .replace("Parcel(8)", "Parcel(9)")
+        .replace("Parcel(21)", "Parcel(22)");
+    assert_ne!(source, other);
+    fs::write(&path, other).unwrap();
+    build(&dir);
+    execute(&dir, -13, 0);
+    fs::write(path, source).unwrap();
+    rejects(&dir);
+}
+
+#[test]
+fn command_selection_preserves_search_and_independent_bindings() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-structural-search");
+    let packets =
+        fs::read_to_string(repo().join("tests/lean/verification/packet_prefix.hl")).unwrap();
+    let (claims, _) = packets.split_once("fn main()").unwrap();
+    let weights = fs::read_to_string(repo().join("tests/lean/regressions/wasm-weights.hl"))
+        .unwrap()
+        .replace("total(l) + total(r)", "twice(total(l)) + total(r)")
+        .replace("measure(l) + measure(r)", "twice(measure(l)) + measure(r)");
+    // An earlier packet claim needs the search. A word function
+    // reached by the recursive members has its own all-input binding.
+    fs::write(
+        dir.join("main.hl"),
+        format!(
+            "{claims}
+fn twice(x: Int) -> Int {{ return x + x; }}
+fn double(x: Int) -> Int {{ return x * 2; }}
+group doubles = {{ twice }};
+claims {{ doubled: require refines(all doubles, double); }}
+{weights}"
+        ),
+    )
+    .unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 2, 3]));
+    let (code, out, err) = run(
+        &[
+            "build",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean-derive",
+            "-o",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = verify(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3]));
+    let a = &m["artifact"];
+    assert_eq!(a["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(a["bindings"][0]["ordinal"], 2);
+    assert_eq!(a["command"]["ordinal"], 3);
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!([0, 1, 3])
+    );
+}
