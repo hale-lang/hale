@@ -16,15 +16,19 @@ fn linked(which: &str, tag: &str) -> PathBuf {
 
 fn linked_for(cpu: &[&str], which: &str, tag: &str) -> PathBuf {
     let dir = fixture(which, tag);
+    build_and_run(&dir, cpu);
+    dir
+}
+
+fn build_and_run(dir: &Path, cpu: &[&str]) {
     let mut args = vec!["build", "main.hl", "-o", "app"];
     args.extend(cpu);
-    let (code, out, err) = run(&args, &dir);
+    let (code, out, err) = run(&args, dir);
     assert_eq!(code, 0, "{out} {err}");
     let ran = std::process::Command::new(dir.join("app"))
         .output()
         .unwrap();
     assert!(ran.status.success(), "{ran:?}");
-    dir
 }
 
 fn verify(dir: &Path, app: &str, check: bool) -> (i32, String) {
@@ -177,21 +181,45 @@ fn copies_and_nested_calls_keep_their_linked_entries() {
     if lake().is_none() {
         return;
     }
-    for (which, symbol, open) in [
+    for (which, symbol, split) in [
         ("word_copy.hl", "measure", None),
-        ("buffer_calls.hl", "combine", Some("split")),
+        ("buffer_calls.hl", "combine", Some(true)),
+        ("buffer_calls.hl", "combine", Some(false)),
     ] {
-        let dir = linked(which, symbol);
+        let dir = fixture(which, symbol);
+        if split == Some(false) {
+            // Exceed only the ordered projection budget in the sibling.
+            let path = dir.join("main.hl");
+            let src = fs::read_to_string(&path).unwrap();
+            let prefix = (0..129)
+                .map(|i| format!("let local{i} = {i}; "))
+                .collect::<String>();
+            let long = src.replace("let saved =", &format!("{prefix}let saved ="));
+            assert_ne!(src, long);
+            fs::write(path, long).unwrap();
+        }
+        build_and_run(&dir, tuning(true));
         let (code, text) = verify(&dir, "app", true);
         assert_eq!(code, 0, "{text}");
         let m = manifest(&dir);
         assert_eq!(row(&m, symbol)["status"], "linked");
         // The word claims beside it keep their own linked proofs.
         assert_eq!(m["artifact"]["bindings"].as_array().unwrap().len(), 1);
-        // A function without an ordered source has nothing to be held to.
-        if let Some(open) = open {
+        if split == Some(true) {
+            assert_eq!(row(&m, "split")["status"], "linked");
+        } else if split == Some(false) {
+            // No linked credit without the ordered source. Independent
+            // arithmetic and the full write footprint still hold.
+            let b = &m["buffers"][1];
+            assert_eq!(b["execution"]["status"], "open");
+            assert!(b["execution"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("128-operation limit"));
+            assert!(b["store"]["theorem"].is_string());
+            assert_eq!(b["bounds"], "proved");
             let rows = m["artifact"]["buffers"].as_array().unwrap();
-            assert!(rows.iter().all(|r| r["symbol"] != open));
+            assert!(rows.iter().all(|r| r["symbol"] != "split"));
         }
         let (code, text) = audit(&dir, "app", "graph");
         assert_eq!(code, 0, "{text}");

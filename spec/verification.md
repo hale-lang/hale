@@ -3963,15 +3963,27 @@ whole return and post-state pair for every view, round-trip codec and
 input memory, including the possibility of a failed access. It also
 specializes to the same `HaleMemory` observation as `bytes_F`.
 
+An intermediate load may read a word already assigned in the same
+output before later stores to distinct words. The compiler uses
+`Scatter.written` for both the prefix ending at the load and the
+whole list of stores. The two observations agree because the stores
+are pairwise disjoint. Calls share the prefix count. When a destination
+is observed at a single prefix, `Scatter.atReads` can select that
+prefix per word and check the ordered execution once. The prefix must
+include the word's own store. For different observation times of the
+same word, `Scatter.readbacks` substitutes each individual load. Both
+proofs check the return and final memory, including failed accesses.
+This rule requires all store values to depend only on inputs. It does not allow reading a future
+destination, overwriting a word, or assuming another array is disjoint.
+
 The `buffers[].execution` row records a separate proof or an open
-projection. An unavailable callee, an input-dependent range, a store
-after a readback, or more than 128 ordered operations leaves this
-extra projection open. Independent arithmetic and footprint proofs
-remain available. An array function that these projections refuse can
-have an ordered routine of its own, described next. Selecting the
-checked declarations, resolving
-parameter ports and copying the loop body into the source routine
-remain trusted. The proof checks evaluation of those steps and calls,
+projection. An unavailable callee, an input-dependent range, or more
+than 128 ordered operations leaves this extra projection open.
+Independent arithmetic and footprint proofs remain available.
+An array function that these projections refuse can have an ordered
+routine of its own, described next. Selecting the checked declarations,
+resolving parameter ports and copying the loop body into the source
+routine remain trusted. The proof checks evaluation of those steps and calls,
 including argument substitution, against the actual projected values
 and effects.
 
