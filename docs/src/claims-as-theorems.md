@@ -534,13 +534,22 @@ covers the nonempty group in `Model.lean`, then checks equal returns
 under the same input assignment. The compiler still supplies the
 mapping from source definitions to expressions.
 
-With `--lean-artifact` the claim is also checked on the linked file.
-For each member `F` of the group, `c_N_bytes` in `Artifact.lean` is
-`HaleReference.Computes (run linked_F) spec`: on every argument list
-the linked function returns what the reference's body evaluates to.
-The reference itself is not looked for in the file, since the
-optimizer may have removed it. Change the member's machine code or the
-reference's source and the package stops building.
+When the target supports every member, `--lean-artifact` also checks
+the linked functions. In `Artifact.lean`, look for `c_N_bytes` for a
+single member or `c_N_fF_bytes` for member `F` of a larger group.
+Each theorem states `HaleReference.Computes (run linked_F) spec`.
+For every input assignment the linked function returns what the
+reference body evaluates to. The optimizer may remove the reference
+itself. If a member lacks target support, the group retains its
+model proof and gets no scalar binding.
+
+For example, in `tests/lean/verification/refinement.hl`, `folded` and
+`scale` both implement `triple`. They share the model claim `agreed`.
+Run `hale ingest-lean --package pkg --artifact app -o audit` on a
+linked package. In `audit/coverage.json`, the claim has one row and
+two bindings. Reordering the bindings is fine. Swapping their proof
+names or dropping one member fails the audit. Use `--lean-check` to
+check that the package still matches your Hale source.
 
 `MANIFEST.json` lists the typed requirements in `obligations`, the
 emitted term ordinals in `term_proofs` and refusals in `not_emitted`.

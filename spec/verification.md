@@ -5768,6 +5768,18 @@ may include model and derivation proofs from other modules. Module
 ownership alone does not check the meaning of an artifact theorem
 or establish which executable supplied its bytes.
 
+For a linked scalar `refines` group, the importer checks the complete
+set of member IDs against `groupFns` in the imported `HaleIR.Refines`
+law. A binding must identify one matching entry and use the model law
+and that member's refinement directly. Its `HaleReference.Computes`
+type must name the exact `run linked_F` and agree with the reference
+expression in the law. The imported reference ID must match the
+reported ID. The member and reference spellings are cross-checked
+against the entry and the claim operand within the manifest.
+Binding order is immaterial. A group without any bindings remains
+model-only. This check does not infer a link from equal return values
+or establish equivalence of other observations.
+
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
 their verdicts and reasons in `claim_rows`. `model_only_ordinals` lists

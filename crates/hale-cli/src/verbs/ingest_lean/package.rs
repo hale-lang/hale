@@ -1483,7 +1483,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         structural::check(row, &rows)?;
     }
     structural::linked(&manifest["artifact"], &rows)?;
-    structural::observations(&manifest, &lake, dir, &path)?;
+    structural::observations(&manifest, &rows, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
     byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     components::links(&manifest, &rows)?;
