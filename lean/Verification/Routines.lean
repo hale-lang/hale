@@ -104,6 +104,17 @@ def clearLanes (s : State) (first : Nat) : State :=
   {s with regs := s.regs.map fun (r,t) =>
     if r ≥ 10000 && (r-10000)%8 ≥ first then (r,.lit 0) else (r,t)}
 
+/-- A step of the shared readers, unless it names a vector register
+    there. They keep those in `State.lanes` and the rules here keep them
+    in `State.regs`, so a program that used both could read a word that
+    the other had replaced. -/
+def scalar (n : Option Next) : Option Next :=
+  let plain (s : State) := s.lanes.isEmpty
+  match n with
+  | some (.go _ s) | some (.emit _ _ s) | some (.emit2 _ _ _ s) | some (.emits _ _ s)
+  | some (.fork _ _ _ s) => if plain s then n else none
+  | n => n
+
 /-- One of the words a wider load or store moves. -/
 def lift (n : Option Next) : Option (List Event × State) :=
   match n with
@@ -574,7 +585,7 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     return ← condition s (b0%16) (← c.near ((pc+2 : Nat) + signed (← code[1]?) 8)) (pc+2)
   if b0 == 0x0f && (code[1]?).any (·/16 == 8) then
     return ← condition s ((← code[1]?)%16) (← c.near ((pc+6 : Nat) + signed (← le32 code 2) 32)) (pc+6)
-  if let some n := HaleTrace.step (c.base+pc) [] quiet code 0 s then return .next n
+  if let some n := scalar (HaleTrace.step (c.base+pc) [] quiet code 0 s) then return .next n
   if b0 == 0xc5 || b0 == 0xc4 then return ← vex c code pc s
   more c code pc s
 
@@ -796,7 +807,7 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     let t := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get (w%32)) 0
     let yes ← c.near ((pc : Int) + 4*field w 5 19)
     return if w >>> 24 % 2 == 0 then .fork t yes (pc+4) s else .fork t (pc+4) yes s
-  if let some n := HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s then return .next n
+  if let some n := scalar (HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s) then return .next n
   more c w pc s
 
 end Arm
@@ -832,6 +843,7 @@ def follow (c : Code) (step : Nat → State → Option Move) : Nat → Nat → S
     | some (.next (.go p s)) => go (pc+p) s
     | some (.next (.emit e p s)) => .step e (go (pc+p) s)
     | some (.next (.emit2 e f p s)) => .step e (.step f (go (pc+p) s))
+    | some (.next (.emits es p s)) => es.foldr .step (go (pc+p) s)
     | some (.next (.fork ..)) => .stuck pc
     | some (.next (.done t)) => t
     | some (.fork t yes no s) => .branch t (go yes s) (go no s)

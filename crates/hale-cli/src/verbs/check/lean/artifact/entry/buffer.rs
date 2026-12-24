@@ -80,8 +80,11 @@ fn followed(code: &[u8], at: usize) -> bool {
         0xf2 => false,
         0xf3 => matches!(op, 0x6f | 0x7e | 0x7f) && !constant,
         0x66 => match op {
-            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6e | 0x6f | 0x7e | 0x7f | 0xd6 => !constant,
-            0x54 | 0x56 | 0x57 | 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef | 0xfb => registers,
+            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6f | 0x7f | 0xd6 => !constant,
+            // MOVD and MOVQ are read between registers. MOVQ has the
+            // forms F3 0F 7E and 66 0F D6 for memory.
+            0x6e | 0x7e | 0x54 | 0x56 | 0x57 | 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef
+            | 0xfb => registers,
             0x70 => {
                 registers
                     && code
@@ -284,11 +287,16 @@ mod tests {
     fn vector_instructions_are_told_from_the_scalar_ones_beside_them() {
         let x86 =
             |code: &[u8]| vectors(TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap(), code);
-        // pmuludq; movdqa of a constant; pshufd by halves of a word;
+        // pmuludq; movq xmm0,[rdi], movd xmm0,[rdi] and movq [rdi],xmm0
+        // in the forms that are read between registers alone;
+        // movdqa of a constant; pshufd by halves of a word;
         // vmovdqu ymm with vzeroupper; vpbroadcastq ymm, map 2;
         // vextracti128, map 3; vmovdqu64 zmm.
         for code in [
             &[0x66, 0x0f, 0xf4, 0xcd, 0xc3][..],
+            &[0x66, 0x48, 0x0f, 0x6e, 0x07, 0xc3],
+            &[0x66, 0x0f, 0x6e, 0x07, 0xc3],
+            &[0x66, 0x48, 0x0f, 0x7e, 0x07, 0xc3],
             &[0x66, 0x0f, 0x6f, 0x0d, 0xdf, 0x9a, 0xeb, 0xff, 0xc3],
             &[0x66, 0x0f, 0x70, 0xc1, 0xf5, 0xc3],
             &[
@@ -300,12 +308,15 @@ mod tests {
         ] {
             assert!(x86(code), "{code:x?}");
         }
-        // movdqu; movups to [r15]; movq r14,xmm0; pshufd by words; andn;
+        // movdqu; movups to [r15]; movq xmm0,[rdi] and movq [rdi],xmm0 in
+        // the forms for memory; movq r14,xmm0; pshufd by words; andn;
         // shlx; rorx; add rsp,16 with pop rbx; mov r13,rax with a
         // load; imul; cmovl.
         for code in [
             &[0xf3, 0x0f, 0x6f, 0x06, 0xc3][..],
             &[0x41, 0x0f, 0x11, 0x07, 0xc3],
+            &[0xf3, 0x0f, 0x7e, 0x07, 0xc3],
+            &[0x66, 0x0f, 0xd6, 0x07, 0xc3],
             &[0x66, 0x49, 0x0f, 0x7e, 0xc6, 0xc3],
             &[0x66, 0x0f, 0x70, 0xc1, 0xee, 0xc3],
             &[0xc4, 0xe2, 0xf8, 0xf2, 0xc6, 0xc3],
