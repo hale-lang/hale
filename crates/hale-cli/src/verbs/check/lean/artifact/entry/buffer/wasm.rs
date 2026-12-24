@@ -135,9 +135,9 @@ pub(super) fn emit(
     model: &ApplicationModel,
     bytes: &[u8],
     text: &mut String,
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, BTreeSet<usize>) {
     if functions.is_empty() {
-        return Vec::new();
+        return (Vec::new(), BTreeSet::new());
     }
     session::events(text);
     for lib in [
@@ -151,20 +151,7 @@ pub(super) fn emit(
             text.push_str(lib);
         }
     }
-    let buffers = replay::buffer::selected(model);
-    let multi = |id| {
-        buffers
-            .get(&id)
-            .is_some_and(|b| replay::buffer::multiple(b))
-    };
-    if functions.iter().copied().any(multi) {
-        text.push_str(include_str!(
-            "../../../../../../../../../lean/Verification/WasmArrayRange.lean"
-        ));
-        text.push_str(include_str!(
-            "../../../../../../../../../lean/Verification/WasmArrayBytes.lean"
-        ));
-    }
+    let mut linked = BTreeSet::new();
     let index = Bodies::read(bytes);
     let mut rows = Vec::new();
     for &id in functions {
@@ -187,44 +174,41 @@ pub(super) fn emit(
         let registers: Vec<_> = (1..=ports as u32).collect();
         let regs = lean_list(&registers);
         let symbol = lean_list(name.as_bytes());
-        let carries = format!("HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id}");
         writeln!(
             text,
-            "\ndef array_entry_{id} := HaleWasm.Trace.arrayEntry artifactBytes {symbol} shape_{id}.widths"
-        )
-        .unwrap();
-        let check = if multi(id) {
-            "HaleWasm.ArrayRange.sound"
-        } else {
-            "HaleTrace.Arrays.settled_carries"
-        };
-        let routine = format!(
-            "HaleWasm.array_carries (by decide +kernel)
-    ({check} (by
+            "
+def array_entry_{id} := HaleWasm.Trace.arrayEntry artifactBytes {symbol} shape_{id}.widths
+
+theorem carries_{id} : HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id} :=
+  HaleWasm.array_carries (by decide +kernel)
+    (HaleTrace.Arrays.settled_carries (by
       first
       | decide +kernel
       | fail \"the linked Wasm entry is not shown to carry out its ordered routine\") 128)"
-        );
-        if multi(id) {
-            // The ordinary carries root includes both additional byte
-            // proofs in its dependencies. Keep its type and ABI stable.
-            writeln!(
-                text,
-                "
-theorem wasm_checked_{id} : {carries} ∧
-    HaleWasm.Words array_entry_{id} {regs} assign_{id} expanded_{id} ∧
-    HaleWasm.OutputOnly array_entry_{id} {regs} assign_{id} := by
-  have carried : {carries} := {routine}
-  exact ⟨carried, HaleWasm.ArrayCarries.words carried (by decide +kernel) execution_{id} bytes_{id},
-    HaleWasm.outputOnly (by decide +kernel) (by decide +kernel)⟩
-
-theorem carries_{id} : {carries} := wasm_checked_{id}.1"
-            )
-            .unwrap();
-        } else {
-            writeln!(text, "\ntheorem carries_{id} : {carries} :=\n  {routine}").unwrap();
-        }
+        )
+        .unwrap();
+        linked.insert(id);
         rows.push(buffer_reports::linked_wasm(id, name, &registers));
     }
-    rows
+    (rows, linked)
+}
+
+pub(in crate::verbs::check::lean::artifact::entry) fn emit_run(
+    id: usize,
+    _name: &str,
+    text: &mut String,
+) {
+    const ADAPTER: &str =
+        include_str!("../../../../../../../../../lean/Verification/WasmLinked.lean");
+    if !text.contains(ADAPTER) {
+        text.push_str(ADAPTER);
+    }
+    writeln!(
+        text,
+        "
+def linked_run_{id} :
+    HaleTrace.Quantized.LinkedRun shape_{id} assign_{id}.port source_{id} :=
+  HaleWasm.linkedRun carries_{id} (by decide +kernel) (by decide +kernel)"
+    )
+    .unwrap();
 }

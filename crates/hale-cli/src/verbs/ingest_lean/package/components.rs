@@ -565,6 +565,9 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
             entry(row, artifact["target"].as_str().unwrap_or_default(), &mut checks)?;
         }
     }
+    if artifact["target"].as_str().is_some_and(|t| t.starts_with("wasm32-")) {
+        super::wasm::array_runs(artifact, &mut checks)?;
+    }
     for row in artifact["quantized_transfers"].as_array().into_iter().flatten() {
         let id = index(row, "function")?;
         let transfer_thm = super::theorem(row, "transfer")?;

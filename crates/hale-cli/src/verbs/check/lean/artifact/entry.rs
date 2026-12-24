@@ -766,8 +766,6 @@ pub(super) fn emit<'a>(
     // of its own is a refinement, uses a bit certificate, or carries
     // buffer projections.
     let typed_ready = bits_ready
-        || !replay::buffer::selected(model).is_empty()
-        || !replay::buffer::sequences(model).is_empty()
         || theorems.iter().any(|t| {
             table
                 .rows
@@ -780,9 +778,14 @@ pub(super) fn emit<'a>(
                     _ => false,
                 })
         });
+    // Array siblings may use the typed comparison. On Wasm this alone
+    // must not enable the conditional table and runtime reader.
+    let compare_typed = typed_ready
+        || !replay::buffer::selected(model).is_empty()
+        || !replay::buffer::sequences(model).is_empty();
     let by_values = |f: usize| {
         let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
-        typed_ready && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
+        compare_typed && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
     };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
@@ -898,6 +901,7 @@ pub(super) fn emit<'a>(
         // A table read and a successful arena call are conditional value
         // evidence. Neither can discharge a progress, isolation or cost law.
         let checked_value = wasm
+            && typed_ready
             && !b.export
             && !scratch
             && refined.contains(&f)
@@ -1516,14 +1520,27 @@ theorem {label}_bytes : noHost linked_{f} ∧
     );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     let (buffers, linked_buffers) = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
-    let (quantized_transfers, linked_mapped, linked_pipelines) = buffer::quantized::emit(
-        &linked_buffers,
-        model,
-        transfers,
-        mapped_weights,
-        buffer_pipelines,
-        &mut text,
-    )?;
+    let (quantized_transfers, linked_mapped, linked_pipelines) = if wasm {
+        buffer::quantized::emit_with_runs(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            true,
+            buffer::wasm::emit_run,
+            &mut text,
+        )?
+    } else {
+        buffer::quantized::emit(
+            &linked_buffers,
+            model,
+            transfers,
+            mapped_weights,
+            buffer_pipelines,
+            &mut text,
+        )?
+    };
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.

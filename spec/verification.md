@@ -7885,25 +7885,22 @@ The caller also supplies `live_layout`. The three named runtime calls
 above must return and preserve declared arrays. The proof assumes no
 separation between array parameters.
 
-For a supported multi-word assignment, `wasm_checked_F` proves three
-results. Its first projection is the ordinary `carries_F`. The second,
-`HaleWasm.Words`, relates the return value to the typed expression and
-reads each reported component from the final linear memory. Applying
-the source transfer gives its signed error bounds, including the
-direction of subtraction. Unreported components receive no error bound.
-Declared bytes outside the destination words are unchanged. The third,
-`HaleWasm.OutputOnly`, confines every explicit store, including temporary
-stores, to the output span. This check supports a constant byte offset
-from the output parameter. With weight spans disjoint from the output,
+For a supported quantized transfer, `WasmLinked.lean` instantiates
+`HaleTrace.Quantized.LinkedRun` from `carries_F`. The shared store
+checker restricts writes to the output port. The Wasm proof transports
+that restriction to the actual 32-bit addresses, including intermediate
+stores in a helper. With a mapped weight span disjoint from the output,
 no such store targets the weights. Quiet runtime calls still require
-their frame contract. Host mapping permissions and accelerator behavior
-remain external.
+their frame contract.
 
-`WasmArrayRange.lean` discharges remaining word equalities after the
-ordered access check. It proves the range conditions for removing a
-saturation guard, combines successive logical shifts and distributes
-centered products modulo 2^64. It cannot discharge a missing access
-bound or assume a branch unreachable.
+`linked_run_F` uses `Placed` and `WasmFits` for the invocation and
+`MeetsRW` for execution on the truncated tree. Ingestion checks both
+definitions against the original bytes. Linked transfers read the
+reported signed component bounds from the resulting heap. A pipeline
+requires both linked stages and the declared placement and frame
+premises. Accelerator success still requires a device discrepancy
+contract for an end-to-end error bound. The physical mapping, device
+implementation and host behavior remain external.
 
 A linked row records the Wasm ABI, argument locals, runtime roles and
 premises. Ingestion checks `carries_F` against the symbol bytes and

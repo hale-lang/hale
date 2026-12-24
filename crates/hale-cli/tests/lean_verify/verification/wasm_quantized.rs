@@ -57,17 +57,36 @@ fn checked(name: &str, tag: &str, symbols: &[&str]) -> PathBuf {
     let coverage: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("graph/coverage.json")).unwrap()).unwrap();
     let roots = coverage["roots"].as_array().unwrap();
-    let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+    assert_eq!(
+        a["quantized_transfers"].as_array().unwrap().len(),
+        symbols.len()
+    );
+    assert_eq!(a["mapped_weights"].as_array().unwrap().len(), symbols.len());
     for symbol in symbols {
         let row = rows.iter().find(|r| r["symbol"] == *symbol).unwrap();
         let id = row["function"].as_u64().unwrap();
         assert_eq!(row["status"], "linked");
         assert_eq!(row["abi"], "wasm32");
         assert!(roots.contains(&row["theorem"]));
-        for role in ["trajectory", "mapped_transfer_buffer"] {
+        for role in [
+            "trajectory",
+            "linked_transfer_buffer",
+            "linked_mapped_transfer_buffer",
+        ] {
             assert!(roots.contains(&serde_json::json!(format!("{role}_{id}"))));
         }
-        assert!(proof.contains(&format!(":= wasm_checked_{id}.1")));
+        let linked = a["quantized_transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["function"] == id)
+            .unwrap();
+        assert_eq!(linked["write_confinement"], "proved");
+        assert!(linked["requires"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "declared_bytes_inside_initial_wasm_memory"));
     }
     dir
 }
@@ -96,13 +115,14 @@ def linkedArray (b : HaleWasm.Bytes) :=
   HaleWasm.Trace.arrayEntry b [{name}] shape_{id}.widths
 def agreesWithSource (b : HaleWasm.Bytes) :=
   let code := linkedArray b
-  HaleWasm.ArrayRange.verified code.quiet [1,2,3] source_{id} code.tree
+  HaleTrace.Arrays.settles code.quiet [1,2,3] source_{id} code.tree
 def withinOutput (b : HaleWasm.Bytes) :=
-  HaleWasm.storeBounds 3 (8 * shape_{id}.widths[2]?.join.getD 0) (linkedArray b).tree
+  let code := linkedArray b
+  HaleTrace.Quantized.storesOnly code.quiet [1,2,3] assign_{id}.port source_{id} code.tree
 example : agreesWithSource artifactBytes = true := by decide +kernel
 example : withinOutput artifactBytes = true := by decide +kernel
-example : HaleWasm.OutputOnly array_entry_{id} [1,2,3] assign_{id} := wasm_checked_{id}.2.2
-example : HaleWasm.Words array_entry_{id} [1,2,3] assign_{id} expanded_{id} := wasm_checked_{id}.2.1
+example : HaleTrace.Quantized.LinkedScatterTransfer linked_run_{id} execution_{id}
+    transfer_buffer_{id} := linked_transfer_buffer_{id}
 "
     );
     test.push_str(
@@ -171,6 +191,13 @@ fn wasm_quantized_channels_check_width_and_store_destinations() {
         "wasm-filter",
         &["stage1_subbands", "stage2_mixer"],
     );
+    let m = manifest(&dir);
+    let pipeline = &m["artifact"]["buffer_pipelines"][0];
+    assert_eq!(
+        pipeline["independent_stage2"]["scope"],
+        "any_intermediate_heap"
+    );
+    assert_eq!(pipeline["status"], "conditional");
     mutations(&dir, "stage2_mixer", |bytes, change| {
         // First zero-extended byte from the intermediate port.
         let load = bytes
@@ -189,6 +216,34 @@ fn wasm_quantized_channels_check_width_and_store_destinations() {
         change(base + 3, 16, true); // one past the two-word output
     });
     fs::remove_dir_all(dir).unwrap();
+}
+
+// Keep the same source, module bytes, proof dependencies and proof
+// conclusions. This extra precondition narrows the invocation contexts.
+// The package still builds, but fails the imported LinkedRun check.
+fn narrowed_invocation(dir: &Path) {
+    let file = dir.join("pkg/Artifact.lean");
+    let original = fs::read_to_string(&file).unwrap();
+    let edited = original
+        .replace("∧ WasmFits s v code", "∧ WasmFits s v code ∧ e.reg 0 = 0")
+        .replace(
+            "obtain ⟨placed,fits⟩ := ready",
+            "obtain ⟨placed,fits,_⟩ := ready",
+        );
+    assert_ne!(edited, original);
+    fs::write(&file, &edited).unwrap();
+    let mut m = manifest(dir);
+    let digest: String = openssl::sha::sha256(edited.as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    m["files"]["Artifact.lean"] = digest.into();
+    let (code, out, err) = audit_methods(dir, "app.wasm", &m, "narrowed");
+    assert_ne!(code, 0);
+    assert!(
+        format!("{out}{err}").contains("could not confirm component coverage"),
+        "{out} {err}"
+    );
 }
 
 #[test]
@@ -211,5 +266,6 @@ fn wasm_quantized_helper_checks_the_callee_and_actual_arguments() {
             .unwrap();
         change(args + 3, 3, false);
     });
+    narrowed_invocation(&dir);
     fs::remove_dir_all(dir).unwrap();
 }
