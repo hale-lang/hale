@@ -41,6 +41,9 @@ inductive Expr where
   | sub (x y : Expr)
   | mul (x y : Expr)
   | band (x y : Expr)
+  | bor (x y : Expr)
+  | bxor (x y : Expr)
+  | shl (x : Expr) (amount : Nat)
   | shr (x : Expr) (amount : Nat)
   | host
 
@@ -54,15 +57,19 @@ def Expr.eval (arg : List W) : Expr → Option W
   | .sub p q => do return (← p.eval arg) - (← q.eval arg)
   | .mul p q => do return (← p.eval arg) * (← q.eval arg)
   | .band p q => do return (← p.eval arg) &&& (← q.eval arg)
+  | .bor p q => do return (← p.eval arg) ||| (← q.eval arg)
+  | .bxor p q => do return (← p.eval arg) ^^^ (← q.eval arg)
+  | .shl p k => do return (← p.eval arg) <<< k
   | .shr p k => do return (← p.eval arg) >>> k
   | .pick op a b x y => do
     return op.select (← a.eval arg) (← b.eval arg) (← x.eval arg) (← y.eval arg)
   | .host => none
 
 def Expr.hostFree : Expr → Bool
-  | .clip e | .shr e _ => e.hostFree
+  | .clip e | .shl e _ | .shr e _ => e.hostFree
   | .input _ | .lit _ => true
-  | .add p q | .sub p q | .mul p q | .band p q => p.hostFree && q.hostFree
+  | .add p q | .sub p q | .mul p q | .band p q | .bor p q | .bxor p q =>
+    p.hostFree && q.hostFree
   | .pick _ a b x y => a.hostFree && b.hostFree && x.hostFree && y.hostFree
   | .host => false
 
@@ -81,6 +88,9 @@ theorem total (code : Option Expr) (h : noHost code) (x : List W) :
     | shr e k ih =>
       obtain ⟨w,hw⟩ := ih h
       exact ⟨w >>> k, by simp [Expr.eval,hw]⟩
+    | shl e k ih =>
+      obtain ⟨w,hw⟩ := ih h
+      exact ⟨w <<< k, by simp [Expr.eval,hw]⟩
     | clip e ih =>
       obtain ⟨w,hw⟩ := ih h
       exact ⟨clearNegative w, by simp [Expr.eval,hw]⟩
@@ -91,7 +101,8 @@ theorem total (code : Option Expr) (h : noHost code) (x : List W) :
       obtain ⟨p,hp⟩ := hx h.1.2
       obtain ⟨q,hq⟩ := hy h.2
       simp [Expr.eval, hu, hv, hp, hq]
-    | add p q hp hq | sub p q hp hq | mul p q hp hq | band p q hp hq =>
+    | add p q hp hq | sub p q hp hq | mul p q hp hq | band p q hp hq | bor p q hp hq
+        | bxor p q hp hq =>
       simp [Expr.hostFree] at h
       obtain ⟨a, ha⟩ := hp h.1
       obtain ⟨b, hb⟩ := hq h.2
