@@ -45,7 +45,7 @@ example : Upholds .eight 0 31 [] scope [1] [] swap exchanged := by
 -- run returned the word the receiver held, and holds the request now.
 example (e : Env) (m0 m' : Mem) (sep : Sep .eight (e.reg 0) m0 scope)
     (apart : Apart .eight (e.reg 0) m0 scope e [])
-    (run : Lives .eight (e.reg 0) m0 scope [] (fun b => ∃ g ∈ ([] : List (Nat × Int)), b = givenAt e g)
+    (run : Lives .eight (e.reg 0) m0 scope [] [] (fun b => ∃ g ∈ ([] : List (Nat × Int)), b = givenAt e g)
       m0 (swap.run 31 e 0 fun _ => 8).1 m')
     (h : Upholds .eight 0 31 [] scope [1] [] swap exchanged) :
     swap.value 31 e 0 (fun _ => 8) = some (m0.word (e.reg 0 + 8)) ∧

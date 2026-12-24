@@ -2114,7 +2114,7 @@ struct NotEmitted {
 }
 
 /// A Lean string literal.
-fn lean_string(s: &str) -> String {
+pub(crate) fn lean_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
