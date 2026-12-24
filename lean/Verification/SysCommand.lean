@@ -56,6 +56,7 @@ def cond (s : CPU) (cc : Nat) : Option Bool := do
   if cc == 5 then return c != .eq
   guard (!s.equalityOnly)
   match cc with
+  | 12 => return c == .lt
   | 13 => return c != .lt
   | 14 => return c != .gt
   | 15 => return c == .gt
@@ -71,7 +72,7 @@ def vector (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
   if pre == 0x77f8c5 then return {s with pc := pc+3}
   let w ← im.fetch pc 4
   if w == 0xc057f8c5 || w == 0xc957f0c5 || w == 0xc057fcc5 || w == 0xc957f4c5 then
-    return {s with pc := pc+4, zeros := (if w >>> 24 == 0xc0 then 0 else 1,64) :: s.zeros}
+    return {s with pc := pc+4, vector := none, zeros := (if w >>> 24 == 0xc0 then 0 else 1,64) :: s.zeros}
   let (p,n,scale) ← if pre == 0x11f8c5 then some (pc+3,16,1)
     else if pre == 0x11fcc5 then some (pc+3,32,1)
     else if (← im.fetch pc 5) == 0x11487cf162 then some (pc+5,64,64)
@@ -116,6 +117,18 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     let x ← read im s a n
     guard (x < 2*queue)
     return {s with order := some (if x ≥ queue then .gt else compare (signed x (8*n)) 0), equalityOnly := x ≥ queue}
+  if op == 0x89 && !wide then
+    -- The low half of a word. A register move clears the upper half.
+    let v ← s.get a.reg
+    guard (v < queue)
+    if a.direct then return s.put a.rm (v % 2^32)
+    return ← s.store im (← s.get 4) a.rm 4 (v % 2^32)
+  if op == 0x39 || op == 0x3b then
+    let x ← read im s a n
+    let y ← s.get a.reg
+    guard (x < queue && y < queue)
+    let (x,y) := (signed (x % 2^(8*n)) (8*n),signed (y % 2^(8*n)) (8*n))
+    return {s with order := some (if op == 0x39 then compare x y else compare y x), equalityOnly := false}
   guard wide
   -- ADD r64,[rip+disp32] in the initial-exec TLS sequence. Only a
   -- known word may displace a symbolic base. ADD invalidates flags.
@@ -124,6 +137,12 @@ def scalar (im : Image) (s : CPU) (pc rex op : Nat) : Option CPU := do
     guard (d < queue)
     let v ← plus (← s.get a.reg) (signed d 64)
     return ({s with order := none} : CPU).put a.reg v
+  if op == 0x03 || op == 0x2b then
+    let x ← s.get a.reg
+    let y ← read im s a 8
+    guard (x < queue && y < queue)
+    return ({s with order := none} : CPU).put a.reg
+      ((if op == 0x03 then x+y else queue+x-y) % queue)
   if op == 0x8d && !a.direct then return s.put a.reg a.rm
   if op == 0x89 then return ← write im s a (← s.get a.reg)
   if bytes != 0 then
@@ -169,6 +188,9 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
     guard (r != 4)
     let s := {s with pc := p}
     if op < 0x58 then
+      -- An unknown word is pushed to align the stack. It stays unknown.
+      if (s.get r).isNone then
+        return {(s.put 4 (sp-8)) with world := s.world.forget (sp-8) sp}
       return ← (s.put 4 (sp-8)).store im (sp-8) (sp-8) 8 (← s.get r)
     return (s.put r (← s.read im sp 8)).put 4 (sp+8)
   if op == 0x0f then
@@ -178,16 +200,41 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
     if rex == 0 && ext == 0x57 then
       let a ← operand im s (p+1) rex 0
       guard (a.direct && a.reg == a.rm)
-      return {s with pc := a.next, zeros := (a.reg,16) :: s.zeros}
+      let vector := if a.reg == 0 then none else s.vector
+      return {s with pc := a.next, zeros := (a.reg,16) :: s.zeros, vector}
     if rex == 0 && ext == 0x11 then
       let a ← operand im s (p+1) rex 0
+      if a.reg == 0 && !a.direct then
+        if let some (lo,hi) := s.vector then
+          let s ← s.store im sp a.rm 8 lo
+          let s ← s.store im sp (a.rm+8) 8 hi
+          return {s with pc := a.next}
       guard (!a.direct && (s.zeros.lookup a.reg).getD 0 ≥ 16)
       let v ← s.store im sp a.rm 16 0
       return {v with pc := a.next}
+    if ext ≥ 0x90 && ext ≤ 0x9f then
+      -- SETcc of the low byte of a known word.
+      let a ← operand im s (p+1) rex 0
+      guard (a.direct && a.rm != 4 && (rex != 0 || a.rm < 4))
+      let x ← s.get a.rm
+      guard (x < queue)
+      let bit := if ← cond s (ext%16) then 1 else 0
+      return ({s with pc := a.next} : CPU).put a.rm (x - x%256 + bit)
+    if rex == 0 && (ext == 0x28 || ext == 0x10) then
+      -- MOVAPS and MOVUPS of two known words into XMM0.
+      let a ← operand im s (p+1) rex 0
+      guard (!a.direct && a.reg == 0)
+      let lo ← s.read im a.rm 8
+      let hi ← s.read im (a.rm+8) 8
+      return {s with pc := a.next, zeros := s.zeros.filter (·.1 != 0), vector := some (lo,hi)}
     if ext ≥ 0x80 && ext ≤ 0x8f then return ← jump im s (p+1) 4 (ext%16)
-    guard (rex ≥ 0x48 && ext ≥ 0x40 && ext ≤ 0x4f)
+    guard (rex ≥ 0x48 && (ext == 0xaf || ext ≥ 0x40 && ext ≤ 0x4f))
     let a ← operand im s (p+1) rex 0
     let v ← read im s a 8
+    if ext == 0xaf then
+      let x ← s.get a.reg
+      guard (x < queue && v < queue)
+      return ({s with pc := a.next, order := none} : CPU).put a.reg (x*v % queue)
     let s := {s with pc := a.next}
     return if ← cond s (ext%16) then s.put a.reg v else s
   scalar im s p rex op
@@ -203,9 +250,11 @@ def run (im : Image) : Nat → CPU → Option Result
 
 end Sys
 
-def sys (im : Image) (tlsOffsets : List (Nat × Nat)) (literal : Option HaleText.Text) :=
-  Sys.run im 1024
-  {pc := im.start, tlsOffsets, world := {literal, memory := [⟨stack-8,8,some (saved 16)⟩]},
+def sys (im : Image) (tlsOffsets : List (Nat × Nat)) (literal : Option HaleText.Text)
+    (enter : Option (Nat → List (Option Nat) → Heap → Option (Option Nat × Heap)) := none)
+    (checks : Nat := 0) (fuel : Nat := 1024) (data : List (Nat × Nat × Nat) := []) :=
+  Sys.run im fuel
+  {pc := im.start, enter, checks, data, tlsOffsets, world := {literal, memory := [⟨stack-8,8,some (saved 16)⟩]},
    regs := (4,stack-8) :: Sys.preserved.map (fun r => (r,saved r))}
 
 end HaleCommand

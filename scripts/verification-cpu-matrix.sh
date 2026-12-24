@@ -10,12 +10,11 @@
 # the compiler selected, so a CPU that passes here is one whose builds
 # the decoders accept, and nothing more.
 #
-# Eight fixtures are not expected to pass on any CPU. logging.hl needs
+# Seven fixtures are not expected to pass on any CPU. logging.hl needs
 # its adapter. obligations.hl is a negative fixture, and diagnostics.hl
 # carries a claim the model does not certify, for the diagnostics
-# tests, so it does not build. expression.hl and lists.hl carry claims
-# that have no linked proof yet: a structural refinement over a
-# recursive type, and state in a bounded collection. rays.hl fails at
+# tests, so it does not build. lists.hl carries claims over state in a
+# bounded collection, which have no linked proof yet. rays.hl fails at
 # its first linked entry, `refine_0`. methods.hl and watch.hl have no
 # claim the linked check binds, so there is no artifact proof to make.
 set -u
