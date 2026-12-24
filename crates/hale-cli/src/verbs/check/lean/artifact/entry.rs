@@ -468,10 +468,11 @@ fn ranked_source(
     Ok(source)
 }
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     target: TargetSpec,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -485,7 +486,9 @@ pub(super) fn emit(
     let strings = text::select(model, p, theorems)?;
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
+    let program = command::program::select(checks, table, theorems, target);
     if selected.is_empty()
+        && program.is_none()
         && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
@@ -1027,7 +1030,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
-    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+    let unbound =
+        entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
+    if unbound && program.is_none() {
         return Ok(None);
     }
     let only_text = bindings.is_empty();
@@ -1043,7 +1048,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if !strings.is_empty() {
+    let profile = if unbound {
+        "hale-command-v1"
+    } else if !strings.is_empty() {
         if only_text {
             "hale-string-v1"
         } else {
@@ -1079,6 +1086,33 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &subjects,
         !strings.is_empty(),
     )?;
+    // A command that cannot be followed leaves the other bindings as
+    // they are, with the reason. Alone, it is the package's only linked
+    // evidence, and there is no package without it.
+    let mut open = None;
+    let command = match (command, &program) {
+        (None, Some(source)) => {
+            let machine = !strings.is_empty();
+            let mut proof = String::new();
+            std::mem::swap(&mut proof, &mut text);
+            let kept = proof.clone();
+            match command::program::emit(source, model, target, &bytes, &mut proof, &mut checked, machine) {
+                Ok(info) => {
+                    text = proof;
+                    Some(info)
+                }
+                Err(reason) if unbound => {
+                    return Err(format!("the linked command has no proof: {reason}"))
+                }
+                Err(reason) => {
+                    text = kept;
+                    open = Some(reason);
+                    None
+                }
+            }
+        }
+        (command, _) => command,
+    };
     let sites = model
         .relations
         .calls
@@ -1095,8 +1129,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .filter(|t| !bindings.iter().any(|b| b["ordinal"] == t.ordinal))
         .map(|t| t.ordinal)
         .collect::<Vec<_>>();
-    let coverage =
+    let mut coverage =
         json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
+    if let Some(reason) = open {
+        coverage["open_command"] = json!(reason);
+    }
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
