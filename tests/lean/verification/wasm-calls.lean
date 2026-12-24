@@ -27,6 +27,24 @@ example : observe (image (caller 5 2)) = none := by decide +kernel
 -- A reachable memory access cannot certify a pure word.
 example : observe (image (caller 0 2) [0,32,0,41,3,0,11]) = none := by decide +kernel
 
+-- Two distinct 64-bit operands. The high bit must survive both
+-- logical operations. Shift counts use only their low six bits.
+private def bits (ops : List Nat) : Option W := do
+  let e ← internal (image ([0,32,1] ++ ops ++ [11])) [102] 3
+  e.value.eval [0x800000000000001f, 0x23, 0]
+
+example : bits [32,2,0x84] = some 0x800000000000003f := by decide +kernel
+example : bits [32,2,0x85] = some 0x800000000000003c := by decide +kernel
+example : bits [66,0xc1,0,0x86] = some 62 := by decide +kernel
+example : bits [66,0x7f,0x86] = some 0x8000000000000000 := by decide +kernel
+example : bits [32,2,0x86] = none := by decide +kernel
+
+-- A four-bit field can be replicated with a product by 17. A fifth
+-- bit introduces a carry, so replacing the addition with or is wrong.
+example : bits [66,15,0x83,66,17,0x7e] = some 255 := by decide +kernel
+example : bits [66,31,0x83,66,17,0x7e] = some 527 := by decide +kernel
+example : bits [66,15,0x83,66,19,0x7e] = some 285 := by decide +kernel
+
 -- The callee exits two nested blocks when its first word is smaller.
 -- With a different branch depth it always returns the second word.
 -- Padding the index tests instruction boundaries in the skipped code.

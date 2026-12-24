@@ -10,6 +10,9 @@ private def term : Expr → Option Term
   | .add a b => do return .add (← term a) (← term b)
   | .sub a b => do return .sub (← term a) (← term b)
   | .mul a b => do return .mul (← term a) (← term b)
+  -- wordOp already reduced the i64 shift count modulo 64. Keep
+  -- its wrapping product in the arithmetic event language.
+  | .shl a k => do return .mul (← term a) (.lit (2^k))
   | .pick op a b x y => do
     let u ← term a
     let v ← term b
