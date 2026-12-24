@@ -203,7 +203,7 @@ pub(super) fn sequence(out: &mut String, m: &ApplicationModel, id: usize, s: &Se
 def shape_{id} : HaleIR.Buffer.Shape := ⟨[{widths}], [], []⟩
 def source_{id} : HaleIR.Buffer.Source.Routine shape_{id} :=
   ⟨[{params}], {}⟩
-theorem returns_{id} : HaleTrace.Returns source_{id} := HaleTrace.returns (by
+theorem returns_{id} : HaleTrace.Arrays.Returns source_{id} := HaleTrace.Arrays.returns (by
     first
     | decide +kernel
     | fail \"the routine of source_{id} is not shown to stay in bounds\")",

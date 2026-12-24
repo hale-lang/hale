@@ -1,5 +1,5 @@
 import Artifact
-open HaleTrace HaleIR HaleIR.Buffer.Source
+open HaleTrace HaleTrace.Arrays HaleIR HaleIR.Buffer.Source
 
 /-! Small routines beside trees that do and do not carry them out. Two
     arrays `a` and `b` of two words arrive in registers 1 and 2. Nothing
