@@ -39,9 +39,9 @@ fn tests(p: &mut Condition<usize>, replace: &mut impl FnMut(&mut Term) -> bool) 
     }
 }
 
-const VALUES: usize = 1024;
+pub(in crate::proof) const VALUES: usize = 1024;
 const WORK: usize = 524_288;
-const CANDIDATES: usize = 8;
+pub(in crate::proof) const CANDIDATES: usize = 8;
 
 use hale_syntax::error::ProofBudget;
 

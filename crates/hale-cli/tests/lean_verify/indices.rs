@@ -176,9 +176,32 @@ fn source_offset_claims_check_every_intermediate() {
         fs::read_to_string(repo().join("crates/hale-cli/tests/fixtures/stride/main.hl")).unwrap();
     check(&other, true);
     // Multiplying an overflowing intermediate by zero hides it from
-    // the final comparison. The position proof may not omit that node.
+    // the final comparison. The position proof may not omit that node:
+    // default checking leaves it uncertified, and `--lean-derive` closes
+    // the wrapping `Int` claim via `algebra_0_0` rather than `HaleIR.Position`.
     let hidden = other.replace("5 + j * 3", "5 + j * 3 + (j * 9223372036854775807) * 0");
     assert_ne!(other, hidden);
-    check(&hidden, false);
+    fs::write(dir.join("main.hl"), &hidden).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let m: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(m["not_emitted"][0]["ordinal"], 0, "{m}");
+    assert!(!proof.contains("theorem c_0 :"));
+
+    let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert_eq!(m["term_proofs"], serde_json::json!([0]));
+    assert!(!proof.contains("HaleIR.Position"));
+    assert!(!proof.contains("theorem position_0_0 :"));
+    assert!(proof.contains("theorem algebra_0_0 :"));
     fs::remove_dir_all(dir).unwrap();
 }

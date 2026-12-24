@@ -14,6 +14,7 @@ pub(crate) mod options;
 pub(crate) mod process;
 pub(crate) use hale_frontend::source;
 pub(crate) mod stale;
+pub(crate) mod wasm_quantity;
 pub(crate) mod wasm_sender;
 pub(crate) mod wasm_service;
 pub(crate) mod workspace;

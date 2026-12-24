@@ -13,6 +13,8 @@ def condition (s : CPU) (cc : Nat) : Option Bool := do
   match cc with
   | 0 => return c == .eq
   | 1 => return c != .eq
+  | 10 => return c != .lt
+  | 11 => return c == .lt
   | 12 => return c == .gt
   | 13 => return c != .gt
   | _ => none
@@ -53,6 +55,11 @@ def memory (im : Image) (s : CPU) (w sp rn rd : Nat) : Option CPU := do
   let off := w >>> 10 % 4096
   let unscaled := offset base (signed (w >>> 12 % 512) 9)
   if op == 0xf9000000 then s.store im sp (base+8*off) 8 (← scalar s rd)
+  else if w &&& 0xffe00c00 == 0xf8000000 then s.store im sp unscaled 8 (← scalar s rd)
+  else if w &&& 0xffe00c00 == 0xb8000000 then
+    let v ← scalar s rd
+    guard (v < queue)
+    s.store im sp unscaled 4 (v%2^32)
   else if op ∈ [0x39000000,0x79000000,0xb9000000] then
     let n := 2^(w >>> 30)
     let v ← scalar s rd
@@ -79,6 +86,8 @@ def memory (im : Image) (s : CPU) (w sp rn rd : Nat) : Option CPU := do
       else if op == 0xb9400000 then s.read im (base+4*off) 4
       else if w &&& 0xfffffc00 == 0xf8bfc000 then s.read im base 8
       else if w &&& 0xffe00c00 == 0xd9400000 then s.read im unscaled 8
+      else if w &&& 0xffe00c00 == 0xf8400000 then s.read im unscaled 8
+      else if w &&& 0xffe00c00 == 0xb8400000 then s.read im unscaled 4
       else none
     return s.put rd v
 
@@ -118,7 +127,7 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     return s.put rd (← s.read im addr 8)
   if w == 0x6f00e400 then return {s with vector := some (0,0)}
   if w >>> 24 ∈ [0xa8,0xa9,0xad] then return ← pair im s w sp rn rd
-  if w >>> 24 ∈ [0x39,0x79,0xf9,0xf8,0xb9,0xd9,0x3c,0x3d] then return ← memory im s w sp rn rd
+  if w >>> 24 ∈ [0x39,0x79,0xf9,0xf8,0xb9,0xb8,0xd9,0x3c,0x3d] then return ← memory im s w sp rn rd
   if op == 0x91000000 || op == 0xd1000000 then
     let d := (w >>> 10 % 4096 : Nat)
     let v ← plus (← s.get rn) (if op == 0x91000000 then (d:Int) else -(d:Int))
@@ -129,6 +138,12 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     guard (x < queue)
     let d := (w >>> 10 % 4096 : Nat)
     return {s with order := some (compare (signed x 64) (if op == 0xf1000000 then (d:Int) else -(d:Int)))}
+  if w &&& 0xffe0fc1f == 0xeb00001f then
+    -- CMP of two whole registers.
+    let x ← scalar s rn
+    let y ← scalar s rm
+    guard (x < queue && y < queue)
+    return {s with order := some (compare (signed x 64) (signed y 64))}
   guard (rd != 31 && rd != 18)
   if w &&& 0x9f000000 == 0x90000000 then
     let i := w >>> 5 % 524288 * 4 + w >>> 29 % 4
@@ -143,6 +158,13 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
       guard (x < queue)
       return s.put rd (x - ((x >>> shift % 65536) <<< shift) + d)
     return s.put rd (if wide == 0x92800000 then queue-1-d else d)
+  if w &&& 0xffe00c00 == 0x9a800400 || w &&& 0xffe00c00 == 0x1a800400 then
+    -- CSINC of known words, and with it CSET.
+    let y ← scalar s rm
+    let x ← scalar s rn
+    guard (x < queue && y < queue)
+    let v := if ← condition s (w >>> 12 % 16) then x else (y+1) % queue
+    return s.put rd (if w ≥ 2^31 then v else v % 2^32)
   if w &&& 0xffe00c00 == 0x9a800000 then
     let r := if ← condition s (w >>> 12 % 16) then rn else rm
     return s.put rd (← scalar s r)
@@ -161,6 +183,11 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     return s.put rd ((x <<< l) % queue)
   let y ← scalar s rm
   guard (y < queue)
+  if w &&& 0xffe00000 == 0x9b000000 then
+    -- MADD and MSUB.
+    let a ← scalar s (w >>> 10 % 32)
+    guard (a < queue)
+    return s.put rd (if w >>> 15 % 2 == 0 then (a+x*y)%queue else (a+queue*queue-x*y)%queue)
   let z := y <<< (w >>> 10 % 64) % queue
   match w &&& 0xffe00000 with
   | 0x8b000000 => return s.put rd ((x+z)%queue)
@@ -177,7 +204,9 @@ def run (im : Image) : Nat → CPU → Option Result
 
 end Arm
 
-def arm (im : Image) (literal : Option HaleText.Text) := Arm.run im 1024
-  {pc := im.start, world := {literal}, regs := (31,stack) :: Arm.preserved.map (fun r => (r,saved r))}
+def arm (im : Image) (literal : Option HaleText.Text)
+    (enter : Option (Nat → List (Option Nat) → Heap → Option (Option Nat × Heap)) := none)
+    (checks : Nat := 0) (fuel : Nat := 1024) (data : List (Nat × Nat × Nat) := []) := Arm.run im fuel
+  {pc := im.start, enter, checks, data, world := {literal}, regs := (31,stack) :: Arm.preserved.map (fun r => (r,saved r))}
 
 end HaleCommand

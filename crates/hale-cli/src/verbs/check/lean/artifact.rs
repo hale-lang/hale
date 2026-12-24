@@ -11,10 +11,11 @@ const WASM: &str = include_str!("../../../../../../lean/Verification/Wasm.lean")
 const TRANSFER: &str = include_str!("../../../../../../lean/Verification/Transfer.lean");
 const LIMIT: u64 = 32768;
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     snap: &Snapshot,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &hale_model::ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -30,6 +31,7 @@ pub(super) fn emit(
         target.effective,
         path,
         model,
+        checks,
         table,
         p,
         theorems,

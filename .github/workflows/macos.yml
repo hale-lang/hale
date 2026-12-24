@@ -15,34 +15,16 @@ name: macos
 #   (d) builds + RUNS a `where async_io` .hl — the kqueue backend,
 #   and then cross-builds a Linux binary and runs the whole DNA suite.
 #
-# It runs on every push to main, nightly, and on demand; a pull request
-# and a merge group skip it, and `required (macos)` passes them. Over
-# 2026-10-11..12 it failed 1 of 46 merge groups and 1 of 118 pull
-# requests while its Apple Silicon runners added up to 20 minutes of
-# queueing to a merge group, so it gates main after the fact (a push run
-# on every merge, at most one merge behind) instead of every merge
-# before it. The plan runs two macOS jobs at a time, and every PR run was
-# queueing behind the others for an hour on 2026-09-26.
-#
-# Kept in its own workflow so it runs on push/PR without gating the
-# Linux-only required checks in tests.yml.
-
-# One run per commit. A push to a PR branch used to trigger this
-# twice — once as `push` (every branch) and once as `pull_request`
-# — in two concurrency groups, so neither cancelled the other:
-# 140 of 140 pull_request runs over 2026-09-18..20 had a twin push
-# run on the same SHA. Push runs are for main only now; a branch
-# gets its run through its PR.
+# Main PRs and merge groups keep the lightweight required check. On main
+# pushes, verification gets ARM64 replay and compiler changes get both
+# jobs. Promotions, nightly and manual runs always require both.
 on:
   push:
     branches: [main]
-  # A pull request and a merge group still trigger the workflow so the
-  # required `required (macos)` check reports; the matrix skips them.
   pull_request:
-    branches: [main]
+    branches: [main, releases]
   merge_group:
-  schedule:
-    - cron: "17 7 * * *"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -57,25 +39,19 @@ jobs:
     name: scope (macos)
     runs-on: ubuntu-24.04
     outputs:
-      dna: ${{ steps.classify.outputs.dna }}
+      matrix: ${{ steps.classify.outputs.matrix }}
+      proofs: ${{ steps.classify.outputs.proofs }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - id: classify
         shell: bash
-        run: |
-          set -euo pipefail
-          base=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          fi
-          # No base (or an unusable one) classifies as everything.
-          bash scripts/ci-scope.sh "$base" HEAD | grep '^dna=' | tee -a "$GITHUB_OUTPUT"
+        run: bash scripts/ci-scope.sh --event | tee -a "$GITHUB_OUTPUT"
 
   macos:
     name: build + run (macos-15, Apple Silicon, ${{ matrix.part }}/4)
     needs: scope
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: needs.scope.outputs.matrix == 'true'
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -433,13 +409,11 @@ jobs:
   # the matrix above installs no Lean, so there `lean_verify` emits the
   # packages and skips `--check-lean`. Without this job the ARM64
   # decoders would only be exercised when checking another target.
-  # This job reports separately from required (macos).
-  # Same triggers as the matrix, for the same
-  # runner-queue reason; run it on a branch with workflow_dispatch.
+  # This also runs on verification-only main pushes without the DNA matrix.
   lean-arm64:
     name: lean (linked proofs, macos-15, Apple Silicon)
     needs: scope
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: needs.scope.outputs.proofs == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -497,14 +471,17 @@ jobs:
   required-macos:
     name: required (macos)
     runs-on: ubuntu-24.04
-    needs: [scope, macos]
+    needs: [scope, macos, lean-arm64]
     if: always()
     steps:
       - name: every job green or scoped out
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"'
-          must=$(echo "$RESULTS" | jq -r 'select(.scope.result != "success") | "scope"')
-          bad=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
-          if [ -n "$must$bad" ]; then echo "::error::not green: $must $bad"; exit 1; fi
+          printf '%s\n' "$RESULTS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"'
+          printf '%s\n' "$RESULTS" | jq -e '
+            def expected($flag): if $flag == "true" then "success" elif $flag == "false" then "skipped" else error("missing scope") end;
+            .scope.result == "success" and
+            .macos.result == expected(.scope.outputs.matrix) and
+            .["lean-arm64"].result == expected(.scope.outputs.proofs)
+          '

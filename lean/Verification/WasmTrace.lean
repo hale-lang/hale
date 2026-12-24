@@ -153,6 +153,12 @@ private def address (base : Term) (k : Nat) (sub : Bool) : Option Term := do
   | .image p => return .image ((p+d) % (2^32))
   | _ => none
 
+-- Interior pointers use i32.add, including a displacement that wraps.
+-- The sum of two zero-extended operands fits i64.
+private def add32 (x y : Term) : Term :=
+  let z := Term.add x y
+  .pick 8 .lt z (.lit (2^32)) z (.sub z (.lit (2^32)))
+
 private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Option Next := do
   guard (s.pc < stop)
   let op := byte b s.pc
@@ -216,6 +222,10 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x6a || op == 0x6b then
     let .ptr (.lit k) := y | none
     let .ptr base :: tail := ys | none
+    if op == 0x6a then
+      match base with
+      | .arg _ | .read _ => return .go {t with stack := .ptr (add32 base (.lit k)) :: tail}
+      | _ => pure ()
     let v ← address base k (op == 0x6b)
     return .go {t with stack := .ptr v :: tail}
   if op == 0x3a then

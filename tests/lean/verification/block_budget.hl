@@ -1,0 +1,29 @@
+import "./deflate" as wire {
+    Octets, Tape, Bit, Plan, blocks, bits, framedBlock, bit, put, fused, status
+};
+
+// The reader counts iterations on a separate copy of the bitstream.
+// Give it an arbitrary extra allowance without changing the data.
+fn extend(xs: Tape, more: Tape) -> Tape {
+    return match xs.node {
+        Bit::End -> more,
+        Bit::Next(x, t) -> Tape { node: Bit::Next(x, extend(t, more)) },
+    };
+}
+fn withinInput(xs: Octets, more: Tape) -> Plan { return framedBlock(xs); }
+fn surplus(xs: Octets, more: Tape) -> Plan { return blocks(extend(bits(xs), more), bits(xs)); }
+
+group readers = { withinInput };
+claims {
+    enough: require refines(all readers, surplus);
+}
+fn main() {
+    let empty = Octets { };
+    let extra = bit(1, Tape { });
+    let last = put(3, put(0, empty));
+    let both = put(0, put(0, put(0, put(255, put(255, last)))));
+    std::test::assert(status(fused(withinInput(both, extra), 0)) == 0, "two empty blocks");
+    std::test::assert(status(fused(surplus(both, extra), 0)) == 0, "with spare");
+    std::test::assert(status(fused(withinInput(empty, extra), 0)) == 1, "empty");
+    std::test::assert(status(fused(surplus(put(0, empty), extra), 0)) == 1, "short header");
+}

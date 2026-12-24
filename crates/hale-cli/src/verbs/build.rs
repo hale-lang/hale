@@ -2,7 +2,7 @@
 pub(crate) mod build_record;
 
 use crate::iris;
-use crate::shared::options::parse_exec_build_options;
+use crate::shared::options::exec_request;
 use super::run::run_program;
 use crate::shared::options::split_target_args;
 use super::help::usage;
@@ -18,7 +18,7 @@ use crate::shared::options::exec_digest;
 use crate::shared::options::identity_options;
 use crate::shared::workspace::find_workspace_root;
 use crate::shared::options::model_identity;
-use crate::shared::options::parse_build_options;
+use crate::shared::options::build_request;
 use crate::shared::diag::render_blocked;
 use crate::shared::diag::render_codegen_error;
 use crate::shared::diag::render_authors;
@@ -58,7 +58,7 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
     // Options first: the check answers target questions (GH #970), so
     // it has to know the target, and `--api` (GH #1106) shapes the
     // program the snapshot loads.
-    let mut options = match parse_build_options("build", flags) {
+    let (mut options, derive) = match build_request("build", flags) {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("{}", msg);
@@ -78,6 +78,7 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
     let explicit = flags.iter().any(|f| f == "--target");
     let mut config = build_config(&options, &env_spec, explicit);
     config.wrap_main = wrap_main;
+    config.derive_theorems = derive;
 
     // F.40 phase 2.2b: one snapshot, and the lowering view demanded
     // from it. File targets follow `import "..."` directives starting
@@ -539,7 +540,7 @@ pub(crate) fn run_build_or_run(cmd: &str, args: &[String]) -> ExitCode {
         .filter(|f| *f != "--observe" && !f.starts_with("--observe="))
         .cloned()
         .collect();
-    let options = match parse_exec_build_options("run", &build_flags) {
+    let (options, derive) = match exec_request("run", &build_flags) {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("{}", msg);
@@ -559,14 +560,14 @@ pub(crate) fn run_build_or_run(cmd: &str, args: &[String]) -> ExitCode {
         // own `Command` instead, which is where it was always
         // meant to arrive. Nothing in this process reads it.
         let session = iris::spawn_session(observe_port.as_deref());
-        let code = run_program(&target, &user_args, options, true);
+        let code = run_program(&target, &user_args, options, derive, true);
         if let Some(mut s) = session {
             let _ = s.kill();
             let _ = s.wait();
         }
         return code;
     }
-    return run_program(&target, &user_args, options, false);
+    return run_program(&target, &user_args, options, derive, false);
 }
 
 /// Where this build's binary is likely shipped from (GH #1948): a

@@ -1,0 +1,74 @@
+// Expand each reading to ten playback ticks. In mode 23 a muted
+// reading occupies the same ten ticks, all zero. The receiver gets
+// the mode from the first word. An empty stream has no readings.
+type Log { node: Row = Row::End; }
+type Row = enum { End, Next(Int, Log) };
+fn prepend(n: Int, tail: Log) -> Log { return Log { node: Row::Next(n, tail) }; }
+fn ticks(n: Int, t: Log) -> Log {
+    return prepend(
+        n,
+        prepend(
+            n,
+            prepend(
+                n,
+                prepend(
+                    n,
+                    prepend(n, prepend(n, prepend(n, prepend(n, prepend(n, prepend(n, t)))))),
+                ),
+            ),
+        ),
+    );
+}
+fn grouped(xs: Log) -> Log {
+    return match xs.node {
+        Row::End -> Log { node: Row::End },
+        Row::Next(n, rest) -> ticks(n, grouped(rest)),
+    };
+}
+fn pick(xs: Log, mode: Int) -> Log {
+    return match xs.node {
+        Row::End -> Log { node: Row::End },
+        Row::Next(n, rest) -> if mode == 23 { prepend(0, pick(rest, mode)) }
+        else { prepend(n, pick(rest, mode)) },
+    };
+}
+fn collect(xs: Log, mode: Int) -> Log { return pick(grouped(xs), mode); }
+fn active(xs: Log, mode: Int) -> Log {
+    return match xs.node {
+        Row::End -> Log { node: Row::End },
+        Row::Next(n, rest) -> if mode == 23 {
+            ticks(0, active(rest, mode))
+        }
+        else { ticks(n, active(rest, mode)) },
+    };
+}
+fn header(xs: Log) -> Int {
+    return match xs.node {
+        Row::End -> 0,
+        Row::Next(kind, rest) -> kind,
+    };
+}
+fn data(xs: Log) -> Log {
+    return match xs.node {
+        Row::End -> Log { node: Row::End },
+        Row::Next(kind, rest) -> grouped(rest),
+    };
+}
+fn start(xs: Log) -> Log { return pick(data(xs), header(xs)); }
+fn view(xs: Log) -> Log {
+    return match xs.node {
+        Row::End -> Log { node: Row::End },
+        Row::Next(kind, rest) -> active(rest, kind),
+    };
+}
+group logs = { start };
+group collectors = { collect };
+claims {
+    reading: require refines(all collectors, active);
+    selecting: require refines(all logs, view);
+}
+fn main() {
+    let xs = prepend(-7, prepend(23, Log { }));
+    std::test::assert(header(start(prepend(23, xs))) == 0, "disabled");
+    std::test::assert(header(start(prepend(22, xs))) == -7, "active");
+}

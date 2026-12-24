@@ -25,11 +25,7 @@ mod session;
 mod text;
 mod wasm_scratch;
 mod wasm_service;
-const MEMORY: &str = concat!(
-    include_str!("../../../../../../../lean/Verification/Spans.lean"),
-    "\n",
-    include_str!("../../../../../../../lean/Verification/Memory.lean"),
-);
+const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
@@ -38,7 +34,23 @@ const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lea
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
+const WORD_BITS: &str = include_str!("../../../../../../../lean/Verification/WordBits.lean");
+
+/// Whether a model body is in the bit fragment: inputs, literals, and,
+/// or, exclusive or, complement and shifts. An entry with such a body
+/// is compared with it wire by wire.
+fn bitwise(t: &hale_model::proof::Term) -> bool {
+    use hale_model::proof::Term;
+    match t {
+        Term::Lit(_) | Term::Arg(_) => true,
+        Term::BitNot(x) => bitwise(x),
+        Term::Shl(x, k) | Term::Shr(x, k) => *k < 64 && bitwise(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => bitwise(x) && bitwise(y),
+        _ => false,
+    }
+}
 const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
+mod wasm_count;
 const WASM_ENTRY: &str = concat!(
     include_str!("../../../../../../../lean/Verification/WasmModule.lean"),
     "\n",
@@ -51,6 +63,7 @@ const WINDOW: u64 = 128;
 
 #[path = "../native_window.rs"]
 mod native_window;
+mod wasm_keyed;
 use native_window::{window_size, Window};
 
 fn window<'a>(
@@ -471,10 +484,11 @@ fn ranked_source(
     Ok(source)
 }
 
-pub(super) fn emit(
+pub(super) fn emit<'a>(
     target: TargetSpec,
     path: &Path,
-    model: &ApplicationModel,
+    model: &'a ApplicationModel,
+    checks: &hale_types::proof::Evaluation<'a, '_>,
     table: &ClaimIrTable,
     p: &Projection,
     theorems: &[Theorem],
@@ -487,17 +501,23 @@ pub(super) fn emit(
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems, target)?;
     let sessions = session::select(model, table, theorems, target)?;
+    let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
+    let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let services = if wasm {
         wasm_service::select(model, table, stable)
     } else {
         Vec::new()
     };
     let handlers = handler::select(model, target);
+    let program = command::program::select(checks, table, theorems, target);
     if selected.is_empty()
+        && program.is_none()
+        && counts.is_empty()
         && states.is_empty()
         && reads.is_empty()
         && sessions.is_empty()
+        && keyed.is_empty()
         && services.is_empty()
         && strings.is_empty()
         && (wasm || handlers.is_empty())
@@ -585,6 +605,26 @@ pub(super) fn emit(
     {
         text.push_str(REFERENCE);
     }
+    // The wire comparison is stated over the model's bit certificates,
+    // which a package has only where a claim of its own uses one.
+    let bits_ready = theorems.iter().any(|t| {
+        table
+            .rows
+            .iter()
+            .find(|r| r.ordinal == t.ordinal)
+            .is_some_and(|row| match &row.law {
+                ClaimIr::Proof(q) => hale_types::proof::evaluate(table, model, q)
+                    .is_ok_and(|evidence| evidence.iter().any(replay::uses_bits)),
+                _ => false,
+            })
+    });
+    let by_wires = |f: usize| {
+        let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        bits_ready
+            && b.ranked_value.is_none()
+            && !b.inputs.is_empty()
+            && b.term.as_ref().is_ok_and(bitwise)
+    };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
     // its own subject. The caller gets a full source-to-entry refinement.
@@ -797,12 +837,46 @@ theorem scratch_{f} :
             };
             // Reduce only the closed decoder. The equality still quantifies
             // over every word in the ABI, including nonlinear products.
+            let mut tactic = format!("  conv => lhs; arg 1; cbv\n{tactic}");
+            if by_wires(f) {
+                // A body of the bit fragment is compared with the
+                // decoded expression on its 64 output wires, in the
+                // kernel. Where the comparison decides, nothing else is
+                // tried. The proof above is tried only where it says
+                // nothing: the reader gave something outside the
+                // fragment, or a wire mentions too many input bits.
+                if !text.contains(WORD_BITS) {
+                    text.push_str(WORD_BITS);
+                }
+                let body = replay::refinement::word(b.term.as_ref().map_err(|s| s.to_string())?);
+                let rest = tactic
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                // A false verdict has to fail its alternative, so that
+                // the next one is tried, and `decide` does: a goal left
+                // open at the end of a `by` is only reported, and the
+                // proof goes on with it admitted. What `decide` would
+                // say of a false verdict is costly to word, since it
+                // computes the verdict a second time and slowly, so
+                // its alternative is never the last: the last one only
+                // reports, and a tampered artifact is refused promptly.
+                tactic = format!(
+                    "  first
+    | exact HaleWord.bits_agree (code := linked_{f}) (body := ({body} : HaleIR.Expr {arity} .word))
+        (by decide +kernel) (fun i : Fin {arity} => [{list}].getD i.val 0)
+    | have _ : HaleWord.undecided linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | fail \"the linked entry is not shown to compute its body: the comparison of output bits takes them for different, or it says nothing and the general proof did not go through\""
+                );
+            }
             writeln!(
                 text,
                 "
 theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
   refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
-  conv => lhs; arg 1; cbv
 {tactic}
 
 theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
@@ -1030,13 +1104,17 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
+    wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
-    if entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty() {
+    let unbound =
+        entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
+    if unbound && program.is_none() {
         return Ok(None);
     }
     let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
@@ -1052,7 +1130,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if !strings.is_empty() {
+    let profile = if unbound {
+        "hale-command-v1"
+    } else if !strings.is_empty() {
         if only_text {
             "hale-string-v1"
         } else {
@@ -1060,7 +1140,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
         }
     } else if !services.is_empty() {
         "hale-receiver-v1"
-    } else if !sessions.is_empty() {
+    } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
@@ -1090,6 +1170,33 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &subjects,
         !strings.is_empty(),
     )?;
+    // A command that cannot be followed leaves the other bindings as
+    // they are, with the reason. Alone, it is the package's only linked
+    // evidence, and there is no package without it.
+    let mut open = None;
+    let command = match (command, &program) {
+        (None, Some(source)) => {
+            let machine = !strings.is_empty();
+            let mut proof = String::new();
+            std::mem::swap(&mut proof, &mut text);
+            let kept = proof.clone();
+            match command::program::emit(source, model, target, &bytes, &mut proof, &mut checked, machine) {
+                Ok(info) => {
+                    text = proof;
+                    Some(info)
+                }
+                Err(reason) if unbound => {
+                    return Err(format!("the linked command has no proof: {reason}"))
+                }
+                Err(reason) => {
+                    text = kept;
+                    open = Some(reason);
+                    None
+                }
+            }
+        }
+        (command, _) => command,
+    };
     let sites = model
         .relations
         .calls
@@ -1106,8 +1213,11 @@ theorem {label}_bytes : noHost linked_{f} ∧
         .filter(|t| !bindings.iter().any(|b| b["ordinal"] == t.ordinal))
         .map(|t| t.ordinal)
         .collect::<Vec<_>>();
-    let coverage =
+    let mut coverage =
         json!({"model_only_ordinals":model_only,"call_sites":sites,"whole_program":false});
+    if let Some(reason) = open {
+        coverage["open_command"] = json!(reason);
+    }
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;

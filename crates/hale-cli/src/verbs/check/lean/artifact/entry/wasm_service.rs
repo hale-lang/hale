@@ -610,7 +610,7 @@ pub(super) fn claims(
             // Every method must be present, even when selection rejects
             // one adapter. A projection is not itself an invocation.
             if rows.len() != members.len()
-                || members.iter().any(|(f, _)| {
+                || members.iter().any(|(f, _, _)| {
                     !rows.iter().any(|(s, inputs, _, _)| {
                         s.scalar
                             && s.id == f.index()
@@ -678,7 +678,7 @@ pub(super) fn claims(
             let (reference_goal, reference_proof) = if let Some((_, reference, members, claim)) =
                 &group
             {
-                let index = members.iter().position(|(f, _)| f.index() == id).unwrap();
+                let index = members.iter().position(|(f, _, _)| f.index() == id).unwrap();
                 let method = if entry.link == 0 {
                     format!("method_behavior_{id}")
                 } else {

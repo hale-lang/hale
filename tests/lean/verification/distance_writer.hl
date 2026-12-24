@@ -1,0 +1,173 @@
+import "./deflate" as wire {
+    Octets, Item, put, Plan, Action, copies, expand, Output, normalized, limit, Tape, Bit,
+    bit, seven, eight, nine, pack, parse, aligned, padded, unpacked, scalar, decode, expected,
+    fused,
+    tokens, relative, restored, payload, frameScalar, exchange, observed,
+    totalBytes,
+    status,
+    wrap,
+    adler,
+    baseline,
+    inflate,
+    stamped,
+    original,
+    openFrame,
+    contents,
+    checkedPrefix, restricted, clippedDelivery, delivery, windowed, windowSpec
+};
+// One encodes any octet. Four encodes a run as one literal followed by
+// length 3 and distance 1. The reference expands both directly into bytes.
+type Chunks { node: Batch = Batch::End; }
+type Batch = enum { End, One(Int, Chunks), Four(Int, Chunks) };
+fn raw(xs: Chunks) -> Octets {
+    return match xs.node {
+        Batch::End -> Octets { node: Item::End },
+        Batch::One(x, t) -> put(x, raw(t)),
+        Batch::Four(x, t) -> put(x, put(x, put(x, put(x, raw(t))))),
+    };
+}
+fn planned(xs: Chunks) -> Plan {
+    return match xs.node {
+        Batch::End -> Plan { node: Action::End },
+        Batch::One(x, t) -> Plan { node: Action::Literal(x & 255, planned(t)) },
+        Batch::Four(x, t) -> Plan { node: Action::Literal(x & 255, copies(3, 1, planned(t))) },
+    };
+}
+fn length3(s: Tape) -> Tape {
+    return seven(1, bit(0, bit(0, bit(0, bit(0, bit(0, s))))));
+}
+fn wireBits(xs: Chunks) -> Tape {
+    return match xs.node {
+        Batch::End -> seven(0, Tape { node: Bit::End }),
+        Batch::One(x, t) -> if (x & 255) < 144 {
+            eight((x & 255) + 48, wireBits(t))
+        } else { nine((x & 255) + 256, wireBits(t)) },
+        Batch::Four(x, t) -> if (x & 255) < 144 {
+            eight((x & 255) + 48, length3(wireBits(t)))
+        } else { nine((x & 255) + 256, length3(wireBits(t))) },
+    };
+}
+fn plannedSpec(xs: Chunks, phase: Int, framed: Int) -> Plan { return planned(xs); }
+fn parsed(xs: Chunks, phase: Int, framed: Int) -> Plan {
+    return parse(aligned(wireBits(xs), phase), 1, 0, 0, 0, 1, framed, 1);
+}
+fn restoredChunks(xs: Chunks, h: Octets) -> Output { return expand(planned(xs), h, 32768); }
+fn chunkPayload(xs: Chunks, h: Octets) -> Output { return normalized(raw(xs)); }
+fn encode4(xs: Chunks) -> Octets { return pack(bit(1, bit(1, bit(0, wireBits(xs)))), 0, 0); }
+fn baseline4(xs: Chunks, n: Int) -> Output { return limit(normalized(raw(xs)), n); }
+fn scalar4(xs: Chunks, n: Int) -> Output { return scalar(encode4(xs), n); }
+fn fused4(xs: Chunks, n: Int) -> Output { return decode(encode4(xs), n); }
+
+fn wrapped(xs: Chunks) -> Octets { return wrap(encode4(xs), adler(raw(xs), 1, 0)); }
+fn fullFrame(xs: Chunks, n: Int) -> Output { return baseline(wrapped(xs), n); }
+fn streamingFrame(xs: Chunks, n: Int) -> Output { return inflate(wrapped(xs), n); }
+
+// Build chunks from the suffix. At most three identical octets are
+// pending. A fourth closes a run. An unequal input flushes the suffix.
+type Pending { node: Stage = Stage::Fresh(Chunks { }); }
+type Stage = enum { Fresh(Chunks), First(Int, Chunks), Pair(Int, Chunks), Triple(Int, Chunks) };
+fn single(x: Int, xs: Chunks) -> Chunks { return Chunks { node: Batch::One(x, xs) }; }
+fn flush(p: Pending) -> Chunks {
+    return match p.node {
+        Stage::Fresh(t) -> t,
+        Stage::First(y, t) -> single(y, t),
+        Stage::Pair(y, t) -> single(y, single(y, t)),
+        Stage::Triple(y, t) -> single(y, single(y, single(y, t))),
+    };
+}
+fn start(x: Int, t: Chunks) -> Pending { return Pending { node: Stage::First(x, t) }; }
+fn absorb(p: Pending, x: Int) -> Pending {
+    return match p.node {
+        Stage::Fresh(t) -> start(x, t),
+        Stage::First(y, t) -> if x == y { Pending { node: Stage::Pair(x, t) } }
+        else { start(x, single(y, t)) },
+        Stage::Pair(y, t) -> if x == y { Pending { node: Stage::Triple(x, t) } }
+        else { start(x, single(y, single(y, t))) },
+        Stage::Triple(y, t) -> if x == y {
+            Pending { node: Stage::Fresh(Chunks { node: Batch::Four(x, t) }) }
+        } else { start(x, single(y, single(y, single(y, t)))) },
+    };
+}
+fn collect(xs: Octets) -> Pending {
+    return match xs.node {
+        Item::End -> Pending { node: Stage::Fresh(Chunks { node: Batch::End }) },
+        Item::More(x, t) -> absorb(collect(t), x),
+    };
+}
+fn prepended(p: Pending, x: Int) -> Octets { return raw(flush(absorb(p, x))); }
+fn direct(p: Pending, x: Int) -> Octets { return put(x, raw(flush(p))); }
+fn chunks(xs: Octets) -> Chunks { return flush(collect(xs)); }
+fn flattened(xs: Octets) -> Octets { return raw(chunks(xs)); }
+fn unchanged(xs: Octets) -> Octets { return xs; }
+
+fn compact(xs: Octets) -> Octets { return wrapped(chunks(xs)); }
+fn earlier(xs: Octets, n: Int) -> Output { return baseline(compact(xs), n); }
+fn later(xs: Octets, n: Int) -> Output { return inflate(compact(xs), n); }
+
+group insertions = { prepended };
+group collected = { flattened };
+// Separate groups keep either writer's proof when the other changes.
+// Both are checked against the same imported prefix and terminal status.
+group pipelines = { earlier, later };
+group literals = { tokens };
+group literalBodies = { restored };
+group plain = { frameScalar, exchange };
+
+group envelopes = { openFrame };
+group sums = { stamped };
+group clippingChecks = { checkedPrefix };
+group boundedDelivery = { clippedDelivery };
+group windows = { windowed };
+group frames = { fullFrame, streamingFrame };
+group octetReaders = { unpacked };
+group emitted = { parsed };
+group literalReaders = { restoredChunks };
+group rawReaders = { scalar4 };
+group streamed = { fused4 };
+group expansions = { fused };
+claims {
+    step: require refines(all insertions, direct);
+    lossless: require refines(all collected, unchanged);
+    padding: require refines(all octetReaders, padded);
+    valid: require refines(all emitted, plannedSpec);
+    content: require refines(all literalReaders, chunkPayload);
+    clipping: require refines(all expansions, expected);
+    header: require refines(all envelopes, contents);
+    stamp: require refines(all sums, original);
+    checked: require refines(all clippingChecks, restricted);
+    failures: require refines(all boundedDelivery, delivery);
+    expansion: require refines(all windows, windowSpec);
+    rawRound: require refines(all rawReaders, baseline4);
+    fusedRound: require refines(all streamed, baseline4);
+    zlibRound: require refines(all frames, baseline4);
+    roundTrip: require refines(all pipelines, observed);
+    literalPlan: require refines(all literals, relative);
+    literalBytes: require refines(all literalBodies, payload);
+    literalTrip: require refines(all plain, observed);
+}
+fn main() {
+    let end = Chunks { };
+    let first = Chunks { node: Batch::Four(-1, end) };
+    let xs = Chunks { node: Batch::Four(300, first) };
+    std::test::assert(totalBytes(scalar4(xs, 8)) == 1196, "low bytes");
+    std::test::assert(totalBytes(fused4(xs, 8)) == 1196, "low bytes");
+    std::test::assert(status(fused4(xs, 8)) == 0, "success");
+    std::test::assert(status(fused4(xs, 7)) == 5, "prefix and full");
+    let input = put(144, raw(xs));
+    std::test::assert(totalBytes(earlier(input, 9)) == 1340, "coalesced stream");
+    std::test::assert(status(later(input, 9)) == 0, "coalesced checksum");
+    std::test::assert(totalBytes(frameScalar(input, 9)) == 1340, "literal stream");
+    std::test::assert(status(exchange(input, 6)) == 5, "limited literal stream");
+    let mixed = Chunks { node: Batch::One(144, xs) };
+    std::test::assert(
+        totalBytes(fullFrame(mixed, 9)) == 1340,
+        "literal and overlapping references",
+    );
+    std::test::assert(status(streamingFrame(mixed, 9)) == 0, "checksum");
+    std::test::assert(
+        totalBytes(streamingFrame(mixed, 6)) == 575,
+        "prefix ends inside the next run",
+    );
+    std::test::assert(status(streamingFrame(mixed, 6)) == 5, "limited frame");
+    std::test::assert(status(streamingFrame(end, 0)) == 0, "empty block");
+}

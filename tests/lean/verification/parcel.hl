@@ -1,0 +1,56 @@
+// Receive a sequence of readings once, retaining both original and
+// scaled measurements. The calibration flag is a nested payload and
+// does not occur in the signature of any function.
+type Bundle { tag: Receipt = Receipt::Lost; }
+type Receipt = enum { Lost, Packed(Series, Series, Stamp) };
+type Stamp { state: Label = Label::Unset; }
+type Label = enum { Unset, Calibrated(Int) };
+type Series { node: Sample = Sample::Stop; }
+type Sample = enum { Stop, More(Int, Series) };
+fn cons(x: Int, t: Series) -> Series { return Series { node: Sample::More(x, t) }; }
+
+fn includeSample(r: Bundle, x: Int, scale: Int) -> Bundle {
+    return match r.tag {
+        Receipt::Lost -> Bundle { tag: Receipt::Lost },
+        Receipt::Packed(raw, scaled, stamp) -> Bundle {
+            tag: Receipt::Packed(cons(x, raw), cons(x * scale, scaled), stamp)
+        },
+    };
+}
+fn collect(xs: Series, k: Int) -> Bundle {
+    return match xs.node {
+        Sample::Stop -> Bundle { tag: Receipt::Packed(
+            Series { node: Sample::Stop }, Series { node: Sample::Stop },
+            Stamp { state: Label::Calibrated(k) }) },
+        Sample::More(x, t) -> includeSample(collect(t, k), x, (k * (k * k)) * 5),
+    };
+}
+fn adjust(xs: Series, k: Int) -> Series {
+    return match xs.node {
+        Sample::Stop -> Series { node: Sample::Stop },
+        Sample::More(x, t) -> cons(x * (k * (k * (k * 5))), adjust(t, k)),
+    };
+}
+fn reference(xs: Series, k: Int) -> Bundle {
+    return Bundle { tag: Receipt::Packed(xs, adjust(xs, k),
+        Stamp { state: Label::Calibrated(k) }) };
+}
+group collectors = { collect };
+claims { calibration: require refines(all collectors, reference); }
+
+fn total(xs: Series) -> Int {
+    return match xs.node {
+        Sample::Stop -> 0,
+        Sample::More(x, t) -> x + total(t),
+    };
+}
+fn difference(p: Bundle) -> Int {
+    return match p.tag {
+        Receipt::Lost -> 0,
+        Receipt::Packed(raw, scaled, mark) -> total(scaled) - total(raw),
+    };
+}
+fn main() {
+    let readings = cons(7, cons(3, Series { }));
+    std::test::assert(difference(collect(readings, 2)) == 390, "both series");
+}

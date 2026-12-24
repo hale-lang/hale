@@ -1,16 +1,8 @@
 name: tests
 
-# Runs the workspace test suite on every pull request targeting
-# main and on every push to main. A pull request runs the compiler
-# suites (quick, codegen, the sanitizers); the DNA job only when its
-# diff reaches DNA (`scope.dna`), the face jobs only when it reaches the
-# face or DNA (`scope.face`), the cli jobs only when it reaches the cli
-# family or DNA (`scope.cli`), all from scripts/ci-scope.sh; parity and
-# cross never. The merge group runs
-# every job, and so does a push to main whatever its diff, so a change
-# is tested whole before it lands and a stack is tested as the
-# combination it becomes. Linux-only at v1; the macos
-# workflow and the release workflow cover macOS.
+# Main PRs, merge groups and pushes use the same path plan. Promotions,
+# nightly.yml and manual runs exercise the entire suite. Keep the public
+# check name "required" stable across plans. See scripts/ci-scope.sh.
 #
 # Uses cargo-nextest (drop-in replacement for `cargo test`) for
 # smarter scheduling: each test runs in its own process.
@@ -38,28 +30,18 @@ name: tests
 # it. With libLLVM linked dynamically the cli+dna archive is ~360MB and
 # uploads in seconds, and a test job's setup is 30-90 s.
 
-# One run per commit. A push to a PR branch used to trigger this
-# twice — once as `push` (every branch) and once as `pull_request`
-# — in two concurrency groups, so neither cancelled the other:
-# 140 of 140 pull_request runs over 2026-09-18..20 had a twin push
-# run on the same SHA. Push runs are for main only now; a branch
-# gets its run through its PR.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
-  # The merge queue tests the combination a stack becomes, with
-  # every job: the scope outputs are forced true on this event, unless
-  # the group only touches the README and its art (assets/), which
-  # nothing builds or tests; then no test job runs.
+    branches: [main, releases]
   merge_group:
+  workflow_call:
   workflow_dispatch:
 
-# Cancel an in-flight run on the same branch when a new push lands;
-# tests on the older commit are already stale.
+# The nightly and push can share refs/heads/main. Never cancel one another.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -103,102 +85,19 @@ env:
   NEXTEST_VERSION: "0.9.152"
 
 jobs:
-  # Which jobs this diff can possibly affect.
-  #
-  # NOT a markdown filter. Prose is genuinely tested here: every
-  # ```hale block under `docs/src` must parse (`docs_snippets`), every
-  # snippet in `spec/styleguide.md` must compile
-  # (`styleguide_snippets`), and `hale-cli/build.rs` embeds `spec/*.md`
-  # into the binary for `hale mcp`. A docs change is a code change to
-  # those, and the partitions below always run.
-  #
-  # What prose cannot reach is the SUBSTRATE: the C runtime the
-  # sanitizers exercise and the hand-transcribed models GenMC checks.
-  # No sentence in a `.md` alters a memory ordering. Those three jobs
-  # are ~20 CI-minutes that a prose-only change spends on nothing.
-  #
-  # Fails SAFE: anything it cannot classify — a new-branch push with no
-  # `before` sha, a diff it cannot compute — runs everything.
   scope:
     name: scope
     runs-on: ubuntu-24.04
     outputs:
-      substrate: ${{ steps.classify.outputs.substrate }}
-      # The same verdict under the name the test partitions read it
-      # by: a prose-only diff runs `quick` and `docs` (below) and
-      # skips the six partitions. Prose IS tested — every ```hale
-      # block under docs/src must parse, every styleguide snippet
-      # must typecheck, `hale mcp` serves the embedded spec — but
-      # those tests live in hale-syntax, hale-types and one hale-cli
-      # binary, and `quick` + `docs` run exactly those.
-      code: ${{ steps.classify.outputs.substrate }}
-      # Whether the diff reaches DNA (its tree, its host code, what its
-      # jobs run), whether it reaches the face (its browser app and
-      # tests) or DNA, and whether it reaches the cli family or DNA
-      # (scripts/ci-scope.sh lists the paths): the DNA job, the face
-      # jobs and the cli jobs run on a pull request only when these are
-      # true. A face-only diff runs the face jobs and not the DNA suite.
-      dna: ${{ steps.classify.outputs.dna }}
-      face: ${{ steps.classify.outputs.face }}
-      cli: ${{ steps.classify.outputs.cli }}
-      # The diff only touches the README and its art (assets/): no test
-      # job runs, on a pull request, in the merge queue or on main's push.
-      # `required` still passes.
-      assets: ${{ steps.classify.outputs.assets }}
+      jobs: ${{ steps.classify.outputs.jobs }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: Test scope and event routing
+        run: bash scripts/ci-scope-test.sh
       - id: classify
         shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "merge_group" ]; then
-            # The group's own diff decides one thing only: whether it is
-            # README art alone. Anything else runs every job.
-            verdict="$(bash scripts/ci-scope.sh "${{ github.event.merge_group.base_sha }}" HEAD)"
-            if printf '%s\n' "$verdict" | grep -qx 'assets=true'; then
-              echo "merge group only touches README art: no test job runs"
-              { echo "substrate=false"; echo "dna=false"; echo "cli=false"; echo "assets=true"; echo "face=false"; } >> "$GITHUB_OUTPUT"
-            else
-              echo "merge group: every job runs"
-              { echo "substrate=true"; echo "dna=true"; echo "cli=true"; echo "assets=false"; echo "face=true"; } >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-          base=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            base="${{ github.event.before }}"
-          fi
-          # The first push of a NEW branch has no `before` sha — it is all
-          # zeros — so the classifier had nothing to diff against and every
-          # new branch paid the full substrate suite on its first push, even
-          # for one line of prose. That is not genuinely unclassifiable: the
-          # branch's diff against the default branch is exactly what its own
-          # pull_request run computes a moment later, and the two disagreeing
-          # is how this was noticed (one run skipped the three jobs, the
-          # other ran them, same commit).
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            default="origin/${{ github.event.repository.default_branch }}"
-            base="$(git merge-base "$default" HEAD 2>/dev/null || true)"
-            [ -n "$base" ] && echo "no before-sha; using merge-base with $default: $base"
-          fi
-          # scripts/ci-scope.sh does the classifying (run it by hand:
-          # `scripts/ci-scope.sh <base> HEAD`); an unusable base or an
-          # empty diff comes back as everything-true.
-          verdict="$(bash scripts/ci-scope.sh "$base" HEAD)"
-          echo "$verdict"
-          if printf '%s\n' "$verdict" | grep -qx 'assets=true'; then
-            echo "README art only, no test job runs"
-            echo "substrate=false" >> "$GITHUB_OUTPUT"
-          elif printf '%s\n' "$verdict" | grep -qx 'prose=true'; then
-            echo "prose-only diff, skipping sanitizer + model-checker jobs"
-            echo "substrate=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "substrate=true" >> "$GITHUB_OUTPUT"
-          fi
-          printf '%s\n' "$verdict" | grep -E '^(dna|cli|assets|face)=' >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci-scope.sh --event | tee -a "$GITHUB_OUTPUT"
 
   # Every CHANGELOG fragment (unreleased/<pr>.md) declares its breaking
   # changes: a `Breaking: none` line or a `### Breaking` heading with a
@@ -218,7 +117,7 @@ jobs:
   # hale-types, hale-model, hale-graph, hale-stdlib and hale-corpus have
   # no dependency on inkwell, so these jobs skip the LLVM install and the
   # codegen build entirely. They run on every diff, prose included, but
-  # not on one that only touches README art (`assets` above).
+  # not on one that only touches README art.
   #
   # `quick-build` compiles their ~180 test binaries (about six minutes:
   # each is a bin crate, which sccache cannot cache) and archives them;
@@ -233,7 +132,7 @@ jobs:
   quick-build:
     name: quick build (LLVM-free test archive)
     needs: scope
-    if: needs.scope.outputs.assets != 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'quick-build')
     runs-on: ubuntu-24.04
     env:
       ARCHIVE: nextest-quick
@@ -413,7 +312,7 @@ jobs:
   docs:
     name: docs (embedded spec)
     needs: scope
-    if: needs.scope.outputs.assets != 'true' && (github.event_name == 'merge_group' || needs.scope.outputs.code != 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'docs')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -511,9 +410,7 @@ jobs:
   build-cli:
     name: build (cli + dna test archive)
     needs: scope
-    # The cli and dna jobs' archive: on a pull request only when one of
-    # them runs there (`scope.cli` is true whenever `scope.dna` is).
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.cli == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'build-cli')
     runs-on: ubuntu-24.04
     env:
       ARCHIVE: nextest-cli
@@ -607,6 +504,11 @@ jobs:
         # so the archive is a few hundred MB, not ~100MB per test binary.
         run: cargo build --release --workspace --features hale-codegen/dynamic-llvm
 
+      # The CLI archive is built on every code plan that skips codegen.
+      - name: hale fmt --check (without the codegen archive)
+        if: "!contains(fromJSON(needs.scope.outputs.jobs), 'build-codegen')"
+        run: ./target/release/hale fmt --check .
+
       - name: Build the habitat toolchain image
         # From the hale this job just built, never compiled again inside
         # docker: the Dockerfile's `artifact` source copies `hale` and
@@ -656,7 +558,7 @@ jobs:
   build-codegen:
     name: build (codegen test archive)
     needs: scope
-    if: needs.scope.outputs.code == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'build-codegen')
     runs-on: ubuntu-24.04
     env:
       ARCHIVE: nextest-codegen
@@ -673,18 +575,7 @@ jobs:
       - *install-nextest-fallback
       - *build-workspace
       - name: hale fmt --check (canonical-form gate)
-        # The styleguide's §5 fmt tier: the repo's own .hl surface must
-        # be canonical. Here, not in a cli job: this build runs on every
-        # code diff, a pull request's included, and has just built
-        # `hale`; the cli jobs skip a PR that reaches neither the cli
-        # family nor DNA (2026-10-16). Whole repo, not an enumerated
-        # list. The list form silently excluded tests/hale (the
-        # in-language suite), which drifted out of canonical form
-        # unnoticed — an enumerated scope is a scope that goes stale
-        # every time a directory is added. The price of running it here:
-        # a formatting slip fails this build, so the codegen jobs that
-        # need its archive are skipped until it is fixed (in a cli job
-        # it failed that job alone).
+        # Check the entire tree once. Narrow plans run this in build-cli.
         run: ./target/release/hale fmt --check .
       - *build-archive
       - *archive-upload
@@ -693,9 +584,7 @@ jobs:
   cli:
     name: cli ${{ matrix.part }}/5
     needs: [scope, build-cli]
-    # On a pull request only when the diff reaches the cli family or DNA
-    # (`scope.cli`); every PR's merge-queue run has it.
-    if: needs.scope.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.cli == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'cli')
     # Free runners only: a paid 8-core runner was tried on 2026-09-26 and
     # cost about $200 a day; test time is cut at the cause instead.
     runs-on: ubuntu-24.04
@@ -984,7 +873,7 @@ jobs:
   codegen:
     name: codegen ${{ matrix.part }}/5
     needs: [scope, build-codegen]
-    if: needs.scope.outputs.code == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'codegen')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -1031,7 +920,7 @@ jobs:
   dna:
     name: dna ${{ matrix.part }}/6
     needs: [scope, build-cli]
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.dna == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'dna')
     # Free runners only: a paid 8-core runner was tried on 2026-09-26 and
     # cost about $200 a day; test time is cut at the cause instead.
     runs-on: ubuntu-24.04
@@ -1205,7 +1094,7 @@ jobs:
   face-api:
     name: face (DNA API + head)
     needs: scope
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.face == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'face-api')
     runs-on: ubuntu-24.04
     # GH #985: the API's Knowledge tests migrate a record into this
     # Postgres with the owner's DSN and read it as the head; without it
@@ -1415,7 +1304,7 @@ jobs:
   face-browser:
     name: face (browser, ${{ matrix.shard }}/2)
     needs: scope
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.face == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'face-browser')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -1775,8 +1664,7 @@ jobs:
   cross:
     name: cross (x86_64 → aarch64 gnu + musl, x86_64 musl; runs them)
     needs: scope
-    # The merge queue's run, not the pull request's (2026-10-16).
-    if: needs.scope.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'cross')
     runs-on: ubuntu-24.04
     env:
       ZIG_VERSION: 0.16.0
@@ -1944,8 +1832,7 @@ jobs:
   parity:
     name: parity (cargo test + doctests)
     needs: scope
-    # The merge queue's run, not the pull request's (2026-10-16).
-    if: needs.scope.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'parity')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -2077,7 +1964,7 @@ jobs:
   # under a minute.
   tsan:
     needs: scope
-    if: needs.scope.outputs.substrate == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'tsan')
     name: tsan (form_hashmap_lockfree)
     runs-on: ubuntu-24.04
     steps:
@@ -2187,7 +2074,7 @@ jobs:
   # DOES run in those partitions (no extra toolchain needed).
   asan:
     needs: scope
-    if: needs.scope.outputs.substrate == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'asan')
     name: sanitizers (asan corpus + ubsan foreign-ring)
     runs-on: ubuntu-24.04
     steps:
@@ -2359,14 +2246,18 @@ jobs:
   # and clang to run the models.
   # F.69 (RFC #2332): HaleCore's soundness theorems build under the pinned
   # Lean toolchain, and the pilot's generated package is a fresh emission
-  # whose every theorem the kernel checks. Runs when the cli jobs run (the
-  # emitter and its test are hale-cli's); the pilot test's Lean half skips
-  # itself in the cli partitions, where no toolchain is installed.
+  # whose every theorem the kernel checks. Keep the lean job ID for the
+  # scope and required gates. Each runner uses the same CLI archive and
+  # checks its slice serially so concurrent Lean builds do not compete for RAM.
   lean:
-    name: lean (HaleCore + the pilot's package)
+    name: lean (HaleCore + verification ${{ matrix.part }}/${{ strategy.job-total }})
     needs: [scope, build-cli]
-    if: needs.scope.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.cli == 'true')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'lean')
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     env:
       ARCHIVE: nextest-cli
     steps:
@@ -2402,12 +2293,12 @@ jobs:
           path: lean/HaleCore/.lake
           key: halecore-${{ runner.os }}-${{ hashFiles('lean/HaleCore/**/*.lean', 'lean/HaleCore/lean-toolchain', 'lean/HaleCore/lakefile.toml') }}
 
-      # The soundness theorems, proved once: a HaleCore that does not build
-      # certifies nothing, so this fails before any package is checked.
+      # Every partition needs its own checked HaleCore build.
       - name: Build HaleCore (check_sound for every claim family)
         run: cd lean/HaleCore && lake build
 
       - name: Replay arena and live-session models and their controls
+        if: matrix.part == 1
         run: scripts/check-runtime-models.sh "$RUNNER_TEMP/runtime-models"
 
       - *archive-download
@@ -2449,18 +2340,23 @@ jobs:
           sudo ln -sf /usr/lib/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
           ld.lld --version
 
-      # Every case runs: a refusal on one target must not hide the next.
-      - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
-        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture --no-fail-fast
+      # Deal lean_verify tests round-robin across the matrix. Run every
+      # case even when another case or partition fails.
+      - name: Verify packages (emit, fresh-emission gate, lake build, forged certificate)
+        run: |
+          cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' \
+            --partition count:${{ matrix.part }}/${{ strategy.job-total }} \
+            --no-capture --no-fail-fast
 
       # F.69 (LN5): the Rust/Lean differential's sample of generated
       # programs; the nightly `lean-corpus` workflow runs the full matrix.
       - name: The Rust/Lean differential (sample)
+        if: matrix.part == 1
         run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_differential)' --no-capture
 
   genmc:
     needs: scope
-    if: needs.scope.outputs.substrate == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'genmc')
     name: genmc (substrate race-completeness)
     runs-on: ubuntu-24.04
     steps:
@@ -2522,29 +2418,28 @@ jobs:
       - name: Run substrate model checks
         run: GENMC="$HOME/genmc/build/bin/genmc" verification/run_genmc.sh
 
-  # The one check the merge rules require. A prose-only diff scopes the
-  # partitions out at the job level, and a skipped matrix job reports
-  # under its template name ("cli ${{ matrix.part }}/5"), so the expanded
-  # names cannot be required one by one: a docs-only pull request would
-  # wait forever for "cli 1/5". This job runs always, and is green when
-  # scope and the quick jobs succeeded (on README art alone, scope) and
-  # every other job succeeded or was scoped out, red when any failed or
-  # was cancelled. The merge queue's run, where every job runs, gates the
-  # merge through the same check.
+  corpus:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'corpus')
+    uses: ./.github/workflows/lean-corpus.yml
+
+  # Keep skipped jobs visible. Fail if *any* selected job was skipped,
+  # including a skipped reusable workflow or a missing matrix dependency.
   required:
     name: required
     runs-on: ubuntu-24.04
-    needs: [scope, fragments, quick-build, quick, docs, build-cli, build-codegen, cli, codegen, dna, face-api, face-browser, cross, parity, tsan, asan, genmc, lean]
+    needs: [scope, fragments, quick-build, quick, docs, build-cli, build-codegen, cli, codegen, dna, face-api, face-browser, cross, parity, tsan, asan, genmc, lean, corpus]
     if: always()
     steps:
-      - name: every job green or scoped out
+      - name: every selected job must pass
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"'
-          # scope, fragments and the quick jobs must pass (the quick ones
-          # except on a diff that only touches
-          # README art, where no test job runs)
-          must=$(echo "$RESULTS" | jq -r --arg assets "${{ needs.scope.outputs.assets }}" '(["scope", "fragments"] + (if $assets == "true" then [] else ["quick-build","quick"] end))[] as $k | select(.[$k].result != "success") | $k')
-          bad=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
-          if [ -n "$must$bad" ]; then echo "::error::not green: $must $bad"; exit 1; fi
+          printf '%s\n' "$RESULTS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"'
+          printf '%s\n' "$RESULTS" | jq -e '
+            . as $all | (.scope.outputs.jobs | fromjson) as $plan |
+            .scope.result == "success" and .fragments.result == "success" and
+            ($plan | type == "array" and length > 0) and
+            all($plan[]; $all[.].result == "success") and
+            all(.[]; .result == "success" or .result == "skipped")
+          '

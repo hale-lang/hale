@@ -109,6 +109,7 @@ namespace or spec file cannot land without a tier.
 | [`spec/decisions.md`](https://github.com/hale-lang/hale/blob/main/spec/decisions.md) | stable | non-normative record. |
 | [`spec/design-rationale.md`](https://github.com/hale-lang/hale/blob/main/spec/design-rationale.md) | stable | non-normative record. |
 | [`spec/dna.md`](https://github.com/hale-lang/hale/blob/main/spec/dna.md) | experimental | DNA is a library built on the language, and its surfaces move with its delivery |
+| [`spec/dynamic-deflate.md`](https://github.com/hale-lang/hale/blob/main/spec/dynamic-deflate.md) | experimental | The checked block and buffer contracts build on experimental proof requirements. |
 | [`spec/ffi.md`](https://github.com/hale-lang/hale/blob/main/spec/ffi.md) | stable | experimental: § WASM host interface; § C→Hale re-entry: `@export fn` on native (Crumb batch 2, 2026-07-27). |
 | [`spec/forms.md`](https://github.com/hale-lang/hale/blob/main/spec/forms.md) | stable |  |
 | [`spec/glossary.md`](https://github.com/hale-lang/hale/blob/main/spec/glossary.md) | stable | non-normative record. |

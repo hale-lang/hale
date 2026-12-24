@@ -1,95 +1,137 @@
 #!/usr/bin/env bash
-# Runs scripts/ci-scope.sh on synthetic diffs and checks both outputs.
-set -uo pipefail
+# Exercise the real path classifier and Actions event router on temporary
+# commits. No network, runner variables or repository state required.
+set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-cd "$tmp" || exit 1
-git init -q . && git config user.email t@t && git config user.name t
-mkdir -p docs dna crates/hale-stdlib/hl crates/hale-codegen/tests
-echo a > README.md; echo a > docs/a.md; echo a > dna/a.hl
-echo a > crates/hale-stdlib/hl/s.hl; echo a > crates/hale-codegen/tests/t.rs
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+git init -q .
+git config user.email t@t
+git config user.name t
+git config commit.gpgsign false
+mkdir -p docs dna lean
+echo a > README.md
+echo a > docs/a.md
+echo a > dna/a.hl
+echo a > lean/test.lean
 git add -A && git commit -qm base
 base=$(git rev-parse HEAD)
-fail=0
+git update-ref refs/remotes/origin/main "$base"
 
-# case_ <name> <expected prose> <expected dna> <expected cli> <expected assets> <paths...>
-# (face is expected to equal dna; face_ checks a face-only verdict)
-case_() {
-  local name=$1 ep=$2 ed=$3 ec=$4 ea=$5; shift 5
-  check_ "$name" "$ep" "$ed" "$ec" "$ea" "$ed" "$@"
+# Assert the complete list, including build dependencies and exclusions.
+expect() {
+  local name=$1 profile=$2 actual=$3 checks='scope fragments' want
+  if [[ $profile != assets ]]; then checks+=' quick-build quick'; fi
+  case "$profile" in
+    assets) ;;
+    docs) checks+=' docs' ;;
+    face) checks+=' docs face-api face-browser' ;;
+    dna) checks+=' build-cli cli face-api face-browser dna' ;;
+    verification) checks+=' build-cli cli lean corpus' ;;
+    compiler) checks+=' build-cli cli lean corpus face-api face-browser dna build-codegen codegen tsan asan' ;;
+    full) checks+=' docs build-cli cli lean corpus face-api face-browser dna build-codegen codegen tsan asan cross parity genmc' ;;
+    *) exit 1 ;;
+  esac
+  if [[ ${4:-} == scoped-integration && $profile != full ]]; then
+    checks=${checks/ lean corpus/ lean}
+  fi
+  want=$(jq -cn --arg list "$checks" '$list | split(" ")')
+  if ! grep -Fxq "profile=$profile" <<< "$actual" || ! grep -Fxq "jobs=$want" <<< "$actual"; then
+    echo "FAIL $name: wanted $profile $want, got $actual" >&2
+    exit 1
+  fi
+  echo "ok $name ($profile)"
 }
-check_() {
-  local name=$1 ep=$2 ed=$3 ec=$4 ea=$5 ef=$6; shift 6
-  git checkout -q "$base" && git checkout -q -B "t-$name"
-  for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$RANDOM" >> "$f"; done
+
+change() {
+  local name=$1 file
+  shift
+  git checkout -q -B "test-$name" "$base"
+  for file in "$@"; do
+    mkdir -p "$(dirname "$file")"
+    echo "$name" >> "$file"
+  done
   git add -A && git commit -qm "$name"
-  got=$(bash "$here/ci-scope.sh" "$base" HEAD 2>/dev/null | tr '\n' ' ')
-  want="prose=$ep dna=$ed cli=$ec assets=$ea face=$ef "
-  if [ "$got" = "$want" ]; then echo "ok   $name: $got"; else echo "FAIL $name: got '$got' want '$want'"; fail=1; fi
 }
 
-case_ docs-only   true  false false false docs/a.md README.md
-case_ unreleased  true  false false false unreleased/1.md
-case_ tests-only  false false false false crates/hale-codegen/tests/t.rs
-case_ stdlib-edit false false false false crates/hale-stdlib/hl/s.hl
-case_ codegen-src  false false false false crates/hale-codegen/src/x.rs
-case_ cargo-lock  false false true  false Cargo.lock
-case_ lean-core   false false true  false lean/HaleCore/HaleCore/Check.lean
-case_ lean-pilot  false false true  false tests/lean/pilot/pilot.hl
-case_ dna-edit    false true true  false dna/a.hl
-case_ workflow    false true true  false .github/workflows/tests.yml
-case_ dna-suite   false true true  false crates/hale-cli/tests/dna_native_suite.rs
+case_() {
+  local name=$1 profile=$2
+  shift 2
+  change "$name" "$@"
+  expect "$name" "$profile" "$(bash "$here/ci-scope.sh" "$base" HEAD)"
+}
 
-case_ nextest-cfg false true true  false .config/nextest.toml
-case_ ts-fixture  false true true  false crates/hale-cli/tests/fixtures/ts-client/run.mjs
-case_ script      false true true  false scripts/other.sh
-case_ contract    false true true  false tests/api-contract/program.hl
-case_ replay      false true true  false tests/hale/api/client/replay/main.hl
-case_ dna-host    false true  true  false crates/hale-cli/src/dna.rs
-case_ dna-host-dir false true true  false crates/hale-cli/src/dna/verbs.rs
-case_ iris-crate  false true  true  false crates/hale-iris/src/lib.rs
-case_ dna-crate   false true  true  false crates/hale-dna/build.rs
-case_ fleet-src   false true  true  false crates/hale-cli/src/fleet_model.rs
-case_ dna-cli-test false true true  false crates/hale-cli/tests/dna_orgs.rs
-case_ api-gen     false true  true  false crates/hale-cli/src/api_gen/ts_client.rs
-case_ cli-src     false false true  false crates/hale-cli/src/main.rs
-case_ lsp-src     false false true  false crates/hale-lsp/src/lib.rs
-case_ verify-src  false false true  false crates/hale-verify/src/lib.rs
-case_ release-key false false true  false release/pubkey
-case_ cli-test    false false true  false crates/hale-cli/tests/tooling.rs
-case_ hale-test   false false true  false tests/hale/other_test.hl
+case_ readme assets README.md assets/readme/banner.png
+case_ docs docs docs/a.md spec/verification.md unreleased/1.md assets/banner.svg
+case_ lean verification lean/HaleCore/HaleCore/Check.lean tests/lean/pilot/pilot.hl
+case_ verify verification crates/hale-cli/src/verbs/check/lean/artifact/entry.rs docs/a.md
+case_ ingestion verification crates/hale-cli/src/verbs/ingest_lean.rs scripts/extract-lean-kernel.py
+case_ cli-verify verification crates/hale-cli/tests/lean_verify/verification/handlers.rs
+case_ verify-mixed compiler lean/test.lean crates/hale-types/src/check.rs
+case_ model compiler crates/hale-model/src/proof.rs
+case_ cli compiler crates/hale-cli/src/verbs/build.rs
+case_ stdlib compiler crates/hale-stdlib/hl/s.hl
+case_ cli-tests compiler crates/hale-cli/tests/fixtures/ts-client/run.mjs
+case_ dna dna dna/a.hl iris/example.hl dna/face/web/app.js
+case_ api dna tests/api-contract/program.hl crates/hale-cli/src/api_gen/ts_client.rs
+case_ face face dna/face/tests/tasks.spec.mjs dna/face/package-lock.json
+case_ mixed full dna/a.hl lean/test.lean
+case_ workflow full .github/workflows/tests.yml
+case_ script full scripts/other.sh
+case_ manifest full Cargo.lock
+case_ runtime full crates/hale-codegen/runtime/lotus.c
+case_ codegen full crates/hale-codegen/tests/test.rs
+case_ models full verification/example.c
+case_ unknown full another/new.file
+case_ newline full $'lean/path\nfile'
+case_ rename-source assets README.md
+git mv dna/a.hl lean/moved.hl
+git commit -qm rename
+expect rename full "$(bash "$here/ci-scope.sh" "$base" HEAD)"
+expect bad-base full "$(bash "$here/ci-scope.sh" invalid HEAD)"
+expect empty full "$(bash "$here/ci-scope.sh" "$base" "$base")"
 
-# README art: assets/ and the root README skip every test job
-case_ art-only    false false false true  assets/readme/banner.png assets/readme/banner.html
-case_ art-readme  false false false true  assets/readme/banner.png README.md
-case_ readme-only true  false false true  README.md
-case_ art-and-doc false false false false assets/readme/banner.png docs/a.md
-case_ art-and-code false false false false assets/readme/banner.png crates/hale-stdlib/hl/s.hl
-case_ art-and-dna false true  true  false assets/readme/banner.png dna/a.hl
+export GITHUB_REF=refs/heads/main GITHUB_EVENT_PATH="$tmp/.git/event.json"
+event() {
+  local name=$1 kind=$2 body=$3 profile=$4 matrix=$5 proofs=$6 got
+  echo "$body" > "$GITHUB_EVENT_PATH"
+  got=$(GITHUB_EVENT_NAME="$kind" bash "$here/ci-scope.sh" --event)
+  if [[ $kind == push || $kind == merge_group ]]; then
+    expect "$name" "$profile" "$got" scoped-integration
+  else
+    expect "$name" "$profile" "$got"
+  fi
+  grep -Fxq "matrix=$matrix" <<< "$got"
+  grep -Fxq "proofs=$proofs" <<< "$got"
+}
 
-# the face alone runs the face jobs, not the DNA suite
-# check_ <name> <prose> <dna> <cli> <assets> <face> <paths...>
-check_ face-web     false false false false true dna/face/web/app.js
-check_ face-tests   false false false false true dna/face/tests/tasks.spec.mjs dna/face/tests/command-wire.mjs
-check_ face-readme  true  false false false true dna/face/README.md
-check_ face-npm     false false false false true dna/face/package.json dna/face/package-lock.json
-check_ face-and-doc false false false false true dna/face/web/styles.css docs/a.md
-check_ face-and-cli false false true  false true dna/face/web/app.js crates/hale-cli/src/main.rs
-# the face's head code is DNA's: the host builds and embeds it
-check_ face-service false true  true  false true dna/face/service/wire.hl
-check_ face-standard false true true  false true dna/face/standard/main.hl
-check_ face-start   false true  true  false true dna/face/start.sh
-check_ face-and-dna false true  true  false true dna/face/web/app.js dna/a.hl
-check_ face-art     false false false false true assets/readme/banner.png dna/face/web/app.js
-
-# a rename out of dna/ removes a source the fixtures import: both sides count
-git checkout -q "$base" && git checkout -q -B t-rename
-mkdir -p experiments && git mv dna/a.hl experiments/a.hl && git commit -qm rename
-got=$(bash "$here/ci-scope.sh" "$base" HEAD 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   rename-out-of-dna: $got"; else echo "FAIL rename-out-of-dna: got '$got'"; fail=1; fi
-
-got=$(bash "$here/ci-scope.sh" "" HEAD 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   no-base: $got"; else echo "FAIL no-base: $got"; fail=1; fi
-got=$(bash "$here/ci-scope.sh" "$base" "$base" 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   empty: $got"; else echo "FAIL empty: $got"; fail=1; fi
-exit $fail
+change verification lean/test.lean
+event pr pull_request "{\"pull_request\":{\"base\":{\"ref\":\"main\",\"sha\":\"$base\"}}}" verification false false
+event push push "{\"before\":\"$base\"}" verification false true
+event main-group merge_group "{\"merge_group\":{\"base_ref\":\"refs/heads/main\",\"base_sha\":\"$base\"}}" verification false false
+event bad-push push '{"before":"0000000000000000000000000000000000000000"}' full true true 2>/dev/null
+change dna-push dna/a.hl
+event dna-push push "{\"before\":\"$base\"}" dna true false
+change full verification/sample.c
+event full-push push "{\"before\":\"$base\"}" full true true
+# Last PR is README-only, but the speculative parent contains compiler work.
+change parent crates/hale-model/src/proof.rs
+parent=$(git rev-parse HEAD)
+echo b >> README.md && git commit -qam child
+event stacked merge_group "{\"merge_group\":{\"base_ref\":\"refs/heads/main\",\"base_sha\":\"$parent\"}}" compiler false false
+change art README.md
+event art-push push "{\"before\":\"$base\"}" assets false false
+event nightly schedule '{}' full true true
+event manual workflow_dispatch '{}' full true true
+event release-group merge_group '{"merge_group":{"base_ref":"refs/heads/releases"}}' full true true
+event promotion pull_request '{"repository":{"full_name":"org/repo"},"pull_request":{"base":{"ref":"releases"},"head":{"ref":"main","repo":{"full_name":"org/repo"}}}}' full true true
+for source in 'org/repo feature' 'fork/repo main'; do
+  jq -n --arg repo "${source% *}" --arg ref "${source#* }" \
+    '{repository:{full_name:"org/repo"},pull_request:{base:{ref:"releases"},head:{ref:$ref,repo:{full_name:$repo}}}}' > "$GITHUB_EVENT_PATH"
+  if GITHUB_EVENT_NAME=pull_request bash "$here/ci-scope.sh" --event 2>/dev/null; then
+    echo "FAIL accepted promotion from $source" >&2
+    exit 1
+  fi
+  echo "ok rejected promotion from $source"
+done
