@@ -35,6 +35,88 @@ impl<'a> Roots<'a> {
     }
 }
 
+// A scalar refinement is all-or-none. Recover the group from the
+// imported law, independently of manifest order or theorem spelling.
+pub(super) fn references(m: &Value, ds: &BTreeMap<String, Decl>) -> Result<String, String> {
+    use std::fmt::Write;
+
+    let a = &m["artifact"];
+    let mut groups = BTreeMap::new();
+    for row in a["bindings"].as_array().into_iter().flatten() {
+        let id = super::ordinal(row)?;
+        let root = super::theorem(row, "theorem")?;
+        let proof = ds
+            .get(root)
+            .ok_or_else(|| format!("missing artifact theorem {root}"))?;
+        let claim = format!("c_{id}");
+        // The row can lose both reference fields and point at a valid
+        // invocation theorem. Consult the imported model law as well.
+        // A receiver law also uses Refines but explicitly invokes the
+        // member on state and has its own linked observation.
+        let member = row["function"].as_u64();
+        let scalar = ds.get(&claim).is_some_and(|law| {
+            law.type_uses.contains("HaleIR.Refines")
+                && !member
+                    .is_some_and(|f| law.type_uses.contains(&format!("Functional.invoke_{f}")))
+        });
+        if !scalar
+            && !proof.type_uses.contains("HaleReference.Computes")
+            && row.get("reference_function").is_none()
+            && row.get("reference_symbol").is_none()
+        {
+            continue;
+        }
+        let f = member.ok_or("missing linked member")?;
+        let spec = row["reference_function"]
+            .as_u64()
+            .ok_or("missing reference function")?;
+        let symbol = row["reference_symbol"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing reference symbol")?;
+        let mut laws = super::rows(m, "obligations")?
+            .iter()
+            .filter(|o| o["ordinal"] == id);
+        let law = &laws.next().ok_or("missing reference obligation")?["law"];
+        if laws.next().is_some() || law["predicate"] != "refines" || law["operand"] != symbol {
+            return Err(format!("wrong reference symbol for {claim}"));
+        }
+        let mut entries = super::rows(a, "entries")?
+            .iter()
+            .filter(|e| e["function"] == f);
+        let entry = entries
+            .next()
+            .ok_or_else(|| format!("missing linked entry for {root}"))?;
+        if entries.next().is_some()
+            || !row["symbol"].as_str().is_some_and(|s| !s.is_empty())
+            || entry["symbol"] != row["symbol"]
+            || entry["invocation"] != format!("invoke_{f}")
+            || !proof.proof_uses.contains(&claim)
+            || !proof.proof_uses.contains(&format!("refine_{f}"))
+        {
+            return Err(format!(
+                "linked reference mismatch for {root}, expected member {f} of {claim}"
+            ));
+        }
+        let (g, members) = groups.entry(id).or_insert_with(|| (spec, BTreeMap::new()));
+        if *g != spec || members.insert(f, root).is_some() {
+            return Err(format!("inconsistent reference group for {claim}"));
+        }
+    }
+
+    let mut checks = String::new();
+    for (id, (reference, members)) in groups {
+        // Only numbers and validated, unqualified theorem names enter Lean.
+        let members = members
+            .iter()
+            .map(|(f, root)| format!("({f}, Name.mkSimple \"{root}\")"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(checks, "run_cmd Lean.Elab.Command.liftTermElabM do\n  checkReference `c_{id} {reference} [{members}]").unwrap();
+    }
+    Ok(checks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
