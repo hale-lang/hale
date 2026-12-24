@@ -6824,13 +6824,97 @@ under a choice, which `fixed_codes.hl` has, or in a scratch subregion,
 which `tariff.hl` has, and the Wasm32 reader, which does not produce
 the three new operations yet.
 
+### A choice over a few input bits
+
+`charge` in `tests/lean/verification/tariff.hl` masks a difference to
+six bits and returns twice that where it is below 23, and 46
+elsewhere. The compiler subtracts in 32-bit registers, tests the
+unsigned order and selects, and on ARM64 the other function of that
+file tests two bits the source never names. A comparison is not a wire,
+so the two are not compared bit by bit, and nothing rewrites one into
+the other. They are compared on every value of the input bits they
+read.
+
+`HaleWord.Expr.model` reads a decoded expression as an expression of
+the model's typed language, with its sums, products and choices, and
+`eval_model` proves that the two evaluate alike. Which bits an
+expression reads is computed. `HaleIR.Finite.need e d i` is a mask of
+the bits of input `i` that the bits `d` of the value of `e` can depend
+on. An input needs what is asked of it. A mask by a literal asks for
+less, by way of `maybe`, the bits an expression can have set. A shift
+moves what is asked. A sum, a difference or a product reaches every
+bit below the highest one asked for. A comparison reads both its
+operands whole. The computation is proved:
+
+```lean
+theorem HaleIR.Finite.need_sound (ρ σ : Inputs n) : ∀ {t : Ty} (e : Expr n t) (d : BitVec 64),
+    (∀ i, ρ i &&& need e d i = σ i &&& need e d i) → Alike t d (eval ρ e) (eval σ e)
+```
+
+Two inputs alike on the bits needed give values alike on the bits
+asked for. `width` is how many low bits of each input the two
+expressions read between them, `settles` whether those come to at most
+twelve in all, and `agree` evaluates both on every value of them, with
+every other bit zero. `agree_sound` follows from `need_sound`, and what
+it gives for an entry is
+
+```lean
+theorem HaleWord.finite_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
+    (h : finiteAgree code body = true) (ρ : Inputs n) :
+    run code (List.ofFn ρ) = some (HaleIR.eval ρ body)
+```
+
+`refine_F` tries this first for an entry with a typed body, in a
+package whose model has typed expressions: one with a refinement claim
+or a bit certificate. Where the comparison is carried out it decides,
+and an entry it takes for different has no other proof. Where it says
+nothing (`HaleWord.unsettled`: the entry was refused, or the two read
+more than twelve bits), the entry keeps the proof it had. The verdicts
+are decided in the kernel, each failing its step so that the next is
+tried. Twelve bits are 4096 evaluations of both expressions, which
+takes about twenty seconds.
+
+An unsigned order is read from the carry of a subtraction and from
+nothing else. The trace readers keep, beside the recorded comparison,
+whether it is a subtraction's (`State.carry`): `CMP` and, on x86-64, a
+`SUB` of a literal. A test of a result against zero has no such carry,
+and neither is a subtraction of zero recorded as one. The order itself
+is written with the signed relations the trees already have: two
+halves are compared as the words they zero-extend to, and two whole
+words with the top bit of each inverted. The terms of a tree gained
+`band`, `bor`, `bxor` and shifts by a constant for this.
+
+The trace readers follow, on x86-64, `AND` and `OR` with an 8-bit
+literal, the 32-bit register forms of `MOV`, `ADD`, `OR`, `AND` and
+`SUB`, a 32-bit `LEA` with an index register, 64-bit `AND` and `OR` of
+two registers, and `CMOVB`, `CMOVAE`, `CMOVBE` and `CMOVA`. On ARM64
+they follow `AND`, `ORR`, `EOR` and `ANDS` with a bitmask immediate,
+the 32-bit `ADD` and `SUB` of a shifted register, and `CSEL` on `LO`,
+`HS`, `LS` and `HI`. The x86-64 word reader follows `AND` and `OR`
+with an 8-bit literal as well.
+
+The compiler may remove the choice altogether. `marker` in
+`scalar_choice.hl` is one where a bit is clear and zero where it is
+set, shifted left by one, and both compilers build it as a complement
+and a mask. The two read one input bit and are compared on its two
+values.
+
+Both claims of `tariff.hl` and both of `scalar_choice.hl` are bound on
+Linux x86-64 and macOS ARM64. Assumed, as for every linked entry: the
+reading of each instruction. Not covered: a branch between the two
+region calls, which `fixed_codes.hl` has on x86-64, and Wasm32.
+
 ### Entries in a scratch subregion
 
 A free function with a counted loop lowers to arithmetic between two
 runtime calls: `lotus_arena_create_subregion` on the caller's arena,
-and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
-macOS ARM64 the instruction readers follow such an entry into a tree,
-and the obligation is on the tree's runs:
+and `lotus_arena_destroy` on what that returned. So does one with a
+block that returns early, which the model does not mark as working in
+a scratch subregion. On a native target the reader is chosen by what
+the linked code does: an entry that calls the first routine is read as
+a scratch entry and owes what follows, whatever the model says of it.
+On Linux x86-64 and macOS ARM64 the instruction readers follow such an
+entry into a tree, and the obligation is on the tree's runs:
 
 ```lean
 def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
@@ -6880,7 +6964,7 @@ indices by name and signature. The same `bracket_checked` proof and
 `regions.execution` root apply to the arithmetic, repetition and
 whole-word selection fragment. The word reader also supports masks.
 Those keep the value and scope proofs without an extra event theorem
-because the shared event terms lack bitwise AND. No execution cost
+because the Wasm reader writes no mask as an event term. No execution cost
 bound follows from the arithmetic result.
 
 Proved, for one artifact: the obligation and the balance above.
