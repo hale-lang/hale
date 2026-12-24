@@ -265,6 +265,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       if c.bytes == 8 then some (if b0 < 0x7e then Rel.lt else Rel.le) else none
     let c := {c with rel}
     return if b0 % 2 == 0 then .fork c target (pc+2) s else .fork c (pc+2) target s
+  if b0 == 0x72 || b0 == 0x73 || b0 == 0x76 || b0 == 0x77 then
+    -- JB, JAE, JBE and JA test the unsigned order, which is the carry
+    -- of a subtraction. JB and JBE are taken where it holds.
+    let t ← s.unsigned (if b0 < 0x74 then .lt else .le)
+    let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
+    return if b0 % 2 == 0 then .fork t target (pc+2) s else .fork t (pc+2) target s
   if b0 == 0xc4 then
     -- ANDN r64,r64,r64, the VEX form: the third operand with the bits
     -- of the second cleared. It is followed where the second is the
@@ -653,6 +659,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let cond := w % 16
     if cond == 0 then return .fork c target (pc+4) s
     if cond == 1 then return .fork c (pc+4) target s
+    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
+      -- B.HS, B.LO, B.HI and B.LS test the unsigned order, which is
+      -- the carry of a subtraction. B.LO and B.LS are taken where it
+      -- holds.
+      let t ← s.unsigned (if cond < 4 then .lt else .le)
+      return if cond == 3 || cond == 9 then .fork t target (pc+4) s
+        else .fork t (pc+4) target s
     guard (c.bytes == 8)
     match cond with
     | 10 => return .fork {c with rel := .lt} (pc+4) target s

@@ -147,6 +147,24 @@ example : returns (HaleTrace.readSysV 0 []
 example : stuckAt 3 (HaleTrace.readSysV 0 []
     [0x48,0x85,0xf6, 0x48,0x0f,0x42,0xc6, 0xc3]) = true := by decide +kernel
 
+-- A conditional jump on the unsigned order makes a branch of the tree,
+-- from the same record: cmp rsi,0x18; jb; ret; ret, and on ARM64
+-- cmp x1,#0x18; b.lo; ret; ret.
+private def forks : HaleTrace.Tree → Bool
+  | .branch _ (.ret _) (.ret _) => true
+  | _ => false
+example : forks (HaleTrace.readSysV 0 [] [0x48,0x83,0xfe,0x18, 0x72,0x01, 0xc3, 0xc3]) = true := by
+  decide +kernel
+example : forks (HaleTrace.readARM 0 []
+    (word 0xf100603f ++ word 0x54000043 ++ word 0xd65f03c0 ++ word 0xd65f03c0)) = true := by
+  decide +kernel
+-- After a test of a result against zero the same jumps are not read.
+example : stuckAt 3 (HaleTrace.readSysV 0 [] [0x48,0x85,0xf6, 0x72,0x01, 0xc3, 0xc3]) = true := by
+  decide +kernel
+example : stuckAt 4 (HaleTrace.readARM 0 []
+    (word 0xf27d043f ++ word 0x54000043 ++ word 0xd65f03c0 ++ word 0xd65f03c0)) = true := by
+  decide +kernel
+
 -- The trace reader and the word reader decode the immediate of an
 -- ARM64 logical instruction alike, on every value of its three fields.
 example : ((List.range 2).all fun n => (List.range 64).all fun r => (List.range 64).all fun s =>
