@@ -1,0 +1,37 @@
+locus Dial {
+    params { reading: Int = 10; }
+
+    fn choose(d: Int) -> Int {
+        let old = self.reading;
+        self.reading = d;
+        return old;
+    }
+}
+
+type Rotation { desired: Int; }
+type Slip { before: Int; }
+locus Relay {
+    params { dial: Dial = Dial { }; }
+    fn rotate(shift: Rotation) -> Slip {
+        let prior = self.dial.choose(shift.desired + 2);
+        return Slip { before: prior + 1 };
+    }
+}
+api Controls { rpc Relay::rotate; }
+group relays = { Relay };
+group operations = { Relay::rotate };
+main locus UnitBox {
+    params { relay: Relay = Relay { }; }
+    claims {
+        local_only: forbid reaches(relays, effects(syscall));
+        ack: require ensures(all operations, result.before == old(dial.reading) + 1);
+        written: require ensures(all operations, dial.reading == shift.desired + 2);
+    }
+    run() {
+        let shift = Rotation { desired: 4 };
+        let first = self.relay.rotate(shift);
+        let next = self.relay.rotate(shift);
+        std::test::assert(first.before == 11 && next.before == 7, "previous position");
+    }
+}
+fn main() { UnitBox { }; }

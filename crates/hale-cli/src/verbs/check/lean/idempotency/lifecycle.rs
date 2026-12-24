@@ -248,7 +248,7 @@ pub(super) fn emit(
     out: &mut String,
     lower: &[(usize, usize)],
     proved: &[Json],
-) -> String {
+) -> Vec<Json> {
     let mut rows = vec![];
     for (&hook, t) in &model.analyses.proof_bodies.lifecycles {
         let f = &model.entities.functions[hook.index()];
@@ -279,9 +279,5 @@ pub(super) fn emit(
             }
         }
     }
-    if rows.is_empty() {
-        String::new()
-    } else {
-        format!("  \"lifecycle_pairs\": {},\n", json!(rows))
-    }
+    rows
 }
