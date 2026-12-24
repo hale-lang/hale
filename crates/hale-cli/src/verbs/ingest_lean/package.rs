@@ -998,6 +998,7 @@ fn inventory_with_origins<'a>(
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     device::check_callees(m, declarations)?;
+    wasm::check_values(m, declarations)?;
     for row in m["buffers"].as_array().into_iter().flatten() {
         let execution = &row["execution"];
         if let Some(name) = execution["calls"]["theorem"].as_str() {

@@ -2,6 +2,15 @@
 //! checks these premises independently of the numerical Lean comparisons.
 use serde_json::{json, Value};
 
+/// Assumptions of the private Wasm value reader, conditional on the
+/// table and runtime operations the linked path actually reaches.
+pub(super) const WASM_VALUE_REQUIRES: &str = concat!(
+    "when reached, active table bytes unchanged at entry, ",
+    "lotus_arena_create_subregion returns a fresh child, ",
+    "lotus_arena_destroy releases that child, lotus_set_caller_arena installs the parent, ",
+    "and these calls return and preserve table bytes"
+);
+
 pub(super) const FITS: &str = "each_declared_array_base_plus_8_times_length_le_2_pow_64";
 
 pub(super) fn shape(

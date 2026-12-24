@@ -726,12 +726,6 @@ pub(super) fn emit<'a>(
     // The entries read as scratch entries, for the claims below.
     let mut scratched = BTreeSet::new();
     let mut conditional_values = BTreeSet::new();
-    const VALUE_REQUIRES: &str = concat!(
-        "when reached, active table bytes unchanged at entry, ",
-        "lotus_arena_create_subregion returns a fresh child, ",
-        "lotus_arena_destroy releases that child, lotus_set_caller_arena installs the parent, ",
-        "and these calls return and preserve table bytes"
-    );
     for &f in &functions {
         let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
         if body.ranked_value.is_some() {
@@ -857,7 +851,7 @@ pub(super) fn emit<'a>(
                     }
                 }
                 conditional_values.insert(f);
-                info["requires"] = json!(VALUE_REQUIRES);
+                info["requires"] = json!(crate::verbs::buffer_reports::WASM_VALUE_REQUIRES);
                 value = format!("({value}).orElse (fun _ => HaleWasm.checkedValue artifactBytes {name} {arity})");
             } else if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
@@ -1097,7 +1091,7 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt)
         if conditional_values.contains(&f)
             || matches!(property, Property::Pair(g) if conditional_values.contains(&g))
         {
-            record["requires"] = json!(VALUE_REQUIRES);
+            record["requires"] = json!(crate::verbs::buffer_reports::WASM_VALUE_REQUIRES);
         }
         if b.export {
             record["export"] = json!(entry.name);

@@ -238,6 +238,37 @@ fn wasm_table_reads_check_both_segment_contents_and_access_coverage() {
     );
     assert!(entry["requires"].as_str().unwrap().contains("table bytes"));
 
+    // Erasing the assumptions consistently from both rows must still
+    // fail against the actual decoder in the imported declaration.
+    let report = dir.join("pkg/MANIFEST.json");
+    let mut changed = manifest.clone();
+    for field in ["entries", "bindings"] {
+        changed["artifact"][field][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("requires");
+    }
+    fs::write(&report, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app.wasm",
+            "-o",
+            "missing",
+        ],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("Wasm value premises"),
+        "{out} {err}"
+    );
+    fs::write(&report, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
     // A different domain and table layout. First change a fee that the
     // program's main never asks for. Then widen the guard to admit an
     // extra index. The table expression's default zero would agree

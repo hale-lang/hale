@@ -6677,6 +6677,9 @@ fixture across a list of target CPUs.
   table bytes and implement their runtime contracts. The reader checks
   the callee identities, signatures, parent and LIFO releases. This
   conditional value path supplies no observation of cost or progress.
+  Ingestion reads the decoder dependency of each linked definition.
+  It checks these premises both on the entry and on every claim that
+  uses its value, including a comparison with a second entry.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
