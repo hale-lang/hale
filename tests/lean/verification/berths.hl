@@ -1,0 +1,34 @@
+// Berths of a small harbour, changed in place. Two ships trade the
+// outer berths, and a ship is entered at a berth that exists.
+fn trade(berths: [Int; 4]) -> Int {
+    let outer = berths[0];
+    berths[0] = berths[3];
+    berths[3] = outer;
+    return berths[0] - berths[3];
+}
+
+fn enter(berths: [Int; 4], at: Int, ship: Int) -> Int {
+    if at < 0 || at >= 4 { return 0; }
+    berths[at] = ship;
+    return 1;
+}
+
+group changes = { trade, enter };
+claims {
+    settled: require terminates(all changes);
+}
+
+fn main() {
+    let mut berths = [11, 12, 13, 14];
+    std::test::assert(trade(berths) == 3, "the difference after the trade");
+    std::test::assert(berths[0] == 14 && berths[3] == 11, "traded");
+    std::test::assert(berths[1] == 12 && berths[2] == 13, "the inner berths");
+    std::test::assert(enter(berths, 0, 21) == 1 && enter(berths, 3, 24) == 1, "first and last");
+    std::test::assert(berths[0] == 21 && berths[3] == 24, "entered");
+    std::test::assert(enter(berths, 4, 9) == 0 && enter(berths, -1, 9) == 0, "no such berth");
+    std::test::assert(enter(berths, 2305843009213693952, 9) == 0, "nor one whose offset wraps");
+    std::test::assert(
+        berths[0] == 21 && berths[1] == 12 && berths[2] == 13 && berths[3] == 24,
+        "nothing written",
+    );
+}

@@ -1,0 +1,41 @@
+// A row of knitting: the last four stitches repeat what lies `back`
+// stitches before them. A repeat shorter than four reads stitches that
+// this same call has just made, so the order of the copies matters.
+fn repeat_stitches(row: [Int; 8], back: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    for i in 4..8 { row[i] = row[i - back]; }
+    return 4;
+}
+
+group repeats = { repeat_stitches };
+claims {
+    knitted: require terminates(all repeats);
+}
+
+fn same(row: [Int; 8], a: Int, b: Int, c: Int, d: Int) -> Bool {
+    return row[4] == a && row[5] == b && row[6] == c && row[7] == d;
+}
+
+fn main() {
+    let mut one = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(
+        repeat_stitches(one, 1) == 4 && same(one, 4, 4, 4, 4),
+        "one stitch, four times",
+    );
+    let mut two = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(repeat_stitches(two, 2) == 4 && same(two, 3, 4, 3, 4), "two stitches, twice");
+    let mut three = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(
+        repeat_stitches(three, 3) == 4 && same(three, 2, 3, 4, 2),
+        "three and the first again",
+    );
+    let mut four = [1, 2, 3, 4, 0, 0, 0, 0];
+    std::test::assert(repeat_stitches(four, 4) == 4 && same(four, 1, 2, 3, 4), "no overlap");
+    let mut kept = [1, 2, 3, 4, 5, 6, 7, 8];
+    std::test::assert(
+        repeat_stitches(kept, 0) == -1 && repeat_stitches(kept, 5) == -1,
+        "too near and too far",
+    );
+    std::test::assert(repeat_stitches(kept, -9223372036854775807) == -1, "far below zero");
+    std::test::assert(same(kept, 5, 6, 7, 8) && kept[0] == 1, "a refused repeat makes no stitch");
+}

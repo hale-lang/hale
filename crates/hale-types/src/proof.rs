@@ -2,6 +2,7 @@
 //! projects bodies once. Selection and proof consumers use model rows only.
 pub mod algebra;
 pub mod bits;
+pub mod bounds;
 pub mod closure;
 mod command;
 mod decide;
@@ -143,6 +144,11 @@ pub(crate) fn derive(
                     }
                     facts.buffers.insert(f.name.name.clone(), evaluator.buffer(f, typed));
                     buffer_issue = evaluator.issue.take();
+                    if facts.buffers[&f.name.name].is_err() {
+                        if let Some(steps) = evaluator.array_steps(f, typed) {
+                            facts.sequences.insert(f.name.name.clone(), steps);
+                        }
+                    }
                 }
                 let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
                 let term = evaluator.function(f);
@@ -661,6 +667,11 @@ pub enum Evidence<'a> {
         function: hale_model::FunctionId,
         post: Condition<usize>,
         scalar: Box<Evidence<'a>>,
+    },
+    /// An array routine has a result for every memory, every scalar and
+    /// every address of its arrays, so each access is in bounds.
+    Returns {
+        function: hale_model::FunctionId,
     },
     Position(Box<index::word::Proof>),
     Projection(Box<projection::Projection<'a>>),
@@ -1262,6 +1273,17 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                     continue;
                 }
                 let (name, b) = free(m, *x)?;
+                if let (Terminates, EntityRef::Function(id)) = (&q.predicate, *x) {
+                    if let Some(within) = array_bounds(m, id) {
+                        if !within {
+                            return Err(Missing(format!(
+                                "`{name}` has an array subscript that is not shown to be in bounds on every path"
+                            )));
+                        }
+                        evidence.push(Evidence::Returns { function: id });
+                        continue;
+                    }
+                }
                 if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, x) {
                     let symbol = &m.entities.functions[id.index()].name;
                     if let Some(projection) = m.analyses.proof_bodies.buffers.get(symbol) {
@@ -1348,6 +1370,18 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
         }
     }
     Ok(evidence)
+}
+
+/// Whether an array function with ordered steps stays in bounds.
+fn array_bounds(m: &ApplicationModel, id: hale_model::FunctionId) -> Option<bool> {
+    let facts = &m.analyses.proof_bodies;
+    let symbol = &m.entities.functions[id.index()].name;
+    if let Some(s) = facts.sequences.get(symbol) {
+        return Some(bounds::hold(s));
+    }
+    let buffer = facts.buffers.get(symbol)?.as_ref().ok()?;
+    let source = buffer.source.as_ref()?.as_ref().ok()?;
+    Some(bounds::covered(&buffer.widths, source))
 }
 
 fn invariant<'a>(

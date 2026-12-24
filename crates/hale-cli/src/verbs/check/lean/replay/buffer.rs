@@ -29,10 +29,25 @@ pub(in crate::verbs::check::lean) const BYTE_MEMORY: &str = concat!(
 );
 
 pub(in crate::verbs::check::lean) fn uses_memory(m: &ApplicationModel) -> bool {
-    selected(m).values().any(|b| b.assignment.is_some())
+    selected(m).values().any(|b| b.assignment.is_some()) || !sequences(m).is_empty()
 }
 
 pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<usize, &Buffer> {
+    named(m, |name| m.analyses.proof_bodies.buffers.get(name)?.as_ref().ok())
+}
+
+/// The array functions of claim groups that have ordered steps and no
+/// symbolic buffer.
+pub(in crate::verbs::check::lean) fn sequences(
+    m: &ApplicationModel,
+) -> BTreeMap<usize, &hale_model::proof::Sequence> {
+    named(m, |name| m.analyses.proof_bodies.sequences.get(name))
+}
+
+fn named<'a, T>(
+    m: &'a ApplicationModel,
+    get: impl Fn(&str) -> Option<&'a T>,
+) -> BTreeMap<usize, &'a T> {
     m.relations
         .group_members
         .iter()
@@ -44,14 +59,7 @@ pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<
             if f.kind != FunctionKind::Free {
                 return None;
             }
-            let buf = m
-                .analyses
-                .proof_bodies
-                .buffers
-                .get(&f.name)?
-                .as_ref()
-                .ok()?;
-            Some((id.index(), buf))
+            Some((id.index(), get(&f.name)?))
         })
         .collect()
 }
@@ -61,15 +69,33 @@ pub(in crate::verbs::check::lean) fn ordered(m: &ApplicationModel) -> Vec<usize>
     selected(m)
         .into_iter()
         .filter(|(_, b)| b.assignment.is_some())
-        .filter(|(_, b)| matches!(&b.source, Some(Ok(s)) if source::resolved(m, s)))
+        .filter(|(_, b)| matches!(&b.source, Some(Ok(s))
+            if hale_types::proof::bounds::read(s) && source::resolved(m, s)))
         .map(|(id, _)| id)
+        .chain(sequences(m).into_iter().filter_map(|(id, s)| {
+            (hale_types::proof::bounds::hold(s) && source::resolved(m, &s.source)).then_some(id)
+        }))
         .collect()
 }
 
 /// How many arguments the function takes, arrays and scalars together.
 pub(in crate::verbs::check::lean) fn ports(m: &ApplicationModel, id: usize) -> usize {
-    selected(m).get(&id).map_or(0, |b| b.widths.len())
+    selected(m)
+        .get(&id)
+        .map(|b| b.widths.len())
+        .or_else(|| sequences(m).get(&id).map(|s| s.widths.len()))
+        .unwrap_or(0)
 }
+
+/// The steps of a routine on terms, and its accesses in bounds from the
+/// tests of each path. Linked entries are held to routines with the same
+/// definitions, so `Artifact.lean` leaves out what `Proofs.lean` has.
+pub(in crate::verbs::check::lean) const TRACE: [&str; 4] = [
+    include_str!("../../../../../../../lean/Verification/Events.lean"),
+    include_str!("../../../../../../../lean/Verification/NativeEvents.lean"),
+    include_str!("../../../../../../../lean/Verification/LinkedBuffer.lean"),
+    include_str!("../../../../../../../lean/Verification/LinkedRoutine.lean"),
+];
 
 pub(in crate::verbs::check::lean) fn ownership(out: &mut String) {
     let handles = include_str!("../../../../../../../lean/HaleCore/Language/Handles.lean");
@@ -89,7 +115,9 @@ pub(in crate::verbs::check::lean) fn shapes(
     model: &ApplicationModel,
     sites: Option<&[(usize, usize)]>,
     definitions: &mut String,
-) -> Vec<Value> {
+    claimed: bool,
+) -> (Vec<Value>, Vec<Value>) {
+    let ordered = sequences(model);
     ownership(out);
     out.push_str(include_str!(
         "../../../../../../../lean/Verification/Buffer.lean"
@@ -97,7 +125,7 @@ pub(in crate::verbs::check::lean) fn shapes(
     out.push_str(include_str!(
         "../../../../../../../lean/Verification/External.lean"
     ));
-    if sources.values().any(|b| b.assignment.is_some()) {
+    if !ordered.is_empty() || sources.values().any(|b| b.assignment.is_some()) {
         out.push_str(BYTE_MEMORY);
         out.push_str(include_str!(
             "../../../../../../../lean/Verification/Assignment.lean"
@@ -111,7 +139,7 @@ pub(in crate::verbs::check::lean) fn shapes(
             "../../../../../../../lean/Verification/Scatter.lean"
         ));
     }
-    if sources.values().any(|b| matches!(b.source, Some(Ok(_)))) {
+    if !ordered.is_empty() || sources.values().any(|b| matches!(b.source, Some(Ok(_)))) {
         out.push_str(include_str!(
             "../../../../../../../lean/Verification/BufferSource.lean"
         ));
@@ -124,6 +152,10 @@ pub(in crate::verbs::check::lean) fn shapes(
             ));
         }
     }
+    if !ordered.is_empty() || claimed {
+        TRACE.iter().for_each(|part| out.push_str(part));
+    }
+    let steps = ordered.iter().map(|(id, s)| source::sequence(out, model, *id, s)).collect();
     let mut rows = Vec::new();
     for (id, b) in sources {
         let widths = b
@@ -215,7 +247,7 @@ theorem bytes_{id} : HaleIR.Buffer.LittleEndian.Projected assign_{id} expanded_{
         }
         rows.push(row);
     }
-    rows
+    (rows, steps)
 }
 
 pub(super) fn statement(
