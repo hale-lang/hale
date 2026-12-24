@@ -5205,6 +5205,11 @@ and odd-unit ideal reductions in `Z/2^64Z`, stratified `SignedFits`
 no-overflow bounds, linear Farkas / Chvátal-Gomory refutations, guarded
 integral cancellations, enforced `Kind::Range` hypotheses, and uniform
 `Kind::Quantity` unit obligations (`HaleIR.Quantity.ExactArithmetic`).
+For a conditional, Lean checks the selected branch certificate against
+its own proposition before simplifying the enclosing goal. Simplification
+can close that goal by reflexivity. Otherwise the checked branch proof
+must discharge the remaining goal.
+
 Distinct identities, incompatible unit dimensions or denomination scales,
 incompatible point origins, descriptive quantity ranges, and overflowing
 or lossy conversions are rejected or refuted with concrete counterexamples
