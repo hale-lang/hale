@@ -426,6 +426,67 @@ fn an_array_routine_with_an_access_out_of_bounds_has_no_certificate() {
     }
 }
 
+/// Where the compiler certifies a routine, Lean has to accept it too. A
+/// guard over a stored literal is decided, so its other arm is no path,
+/// and a stored choice is read whatever its condition is made of.
+#[test]
+fn a_certified_array_routine_is_accepted_by_lean() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("array-certified");
+    let program = |slot: &str| {
+        format!(
+            "fn forwarded(cells: [Int; 4]) -> Int {{
+    cells[0] = 4;
+    let i = cells[0];
+    if i == {slot} {{ return cells[i]; }}
+    return 0;
+}}
+fn chosen(cells: [Int; 4], at: Int, x: Int) -> Int {{
+    if at < 0 || at >= 4 {{ return 0; }}
+    cells[at] = if x != 0 {{ x }} else {{ 1 }};
+    cells[0] = if !(x > 3 && at < 2) || x == 9 {{ at }} else {{ x }};
+    return cells[at];
+}}
+group all_cells = {{ forwarded, chosen }};
+claims {{ inside: require terminates(all all_cells); }}
+fn main() {{
+    let mut cells = [1, 2, 3, 0];
+    println(forwarded(cells) + chosen(cells, 1, 7));
+}}
+"
+        )
+    };
+    fs::write(dir.join("main.hl"), program("1")).unwrap();
+    let args = [
+        "verify",
+        "main.hl",
+        "--lean",
+        "pkg",
+        "--lean-derive",
+        "--check-lean",
+        "pkg",
+    ];
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let routines = m["array_routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 2, "{m}");
+    assert!(routines.iter().all(|r| r["status"] == "proved"));
+
+    // The guard that the stored literal passes.
+    fs::write(dir.join("main.hl"), program("4")).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let said = format!("{out} {err}");
+    assert!(
+        said.contains("`forwarded` has an array subscript"),
+        "{said}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A branch in a loop goes on to the next round, and not to what follows
 /// the arm around the loop. Here the last rounds are out of bounds.
 #[test]

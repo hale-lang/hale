@@ -172,6 +172,11 @@ impl Words {
                 let arc = Arc { shift: top(c), size: u128::from(top(k)) + 1 - or_equal };
                 (x, arc.turn(!holds))
             }
+            (Value(None, a), Value(None, b)) => {
+                let (a, b) = (a as i64, b as i64);
+                let is = if equal { a == b } else { a < b || (or_equal == 1 && a == b) };
+                return (is == holds).then_some(path);
+            }
             _ => return Some(path),
         };
         path.facts.push((x, arc));
@@ -240,7 +245,50 @@ pub fn hold(s: &Sequence) -> bool {
     covered(&s.widths, &s.source)
 }
 
+/// Whether Lean reads every step on terms. It has no term for a repeated
+/// sum, and the test of a branch is one comparison.
+pub fn read(source: &BufferSource) -> bool {
+    source.steps.iter().all(|step| match step {
+        BufferStep::Save(x) | BufferStep::Load(_, x) => term(x),
+        BufferStep::Store(_, i, x) => term(i) && term(x),
+        BufferStep::Call(_, args, body) => args.iter().all(term) && read(body),
+        BufferStep::Exit(test, body) => {
+            matches!(test, Condition::Compare(op, ..) if *op != Compare::Ne)
+                && flag(test)
+                && read(body)
+        }
+        BufferStep::Range(..) | BufferStep::Iteration | BufferStep::Done => true,
+    }) && term(&source.result)
+}
+
+fn term(t: &Term) -> bool {
+    match t {
+        Term::Arg(_) | Term::Lit(_) => true,
+        Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => term(x),
+        Term::Add(x, y)
+        | Term::Sub(x, y)
+        | Term::Mul(x, y)
+        | Term::BitAnd(x, y)
+        | Term::BitOr(x, y)
+        | Term::BitXor(x, y) => term(x) && term(y),
+        Term::If(p, x, y) => flag(p) && term(x) && term(y),
+        Term::Repeat(..) => false,
+    }
+}
+
+fn flag(p: &Condition<usize>) -> bool {
+    match p {
+        Condition::Bool(_) => true,
+        Condition::Compare(_, x, y) => term(x) && term(y),
+        Condition::Not(x) => flag(x),
+        Condition::And(x, y) | Condition::Or(x, y) | Condition::Implies(x, y) => flag(x) && flag(y),
+    }
+}
+
 pub(super) fn covered(widths: &[Option<usize>], source: &BufferSource) -> bool {
+    if !read(source) {
+        return false;
+    }
     let mut words = Words::default();
     let env = source.params.iter().map(|_| words.fresh()).collect();
     words.walk(source, widths, Path { env, facts: Vec::new() }).is_some()
@@ -271,6 +319,53 @@ mod tests {
         hold(&Sequence { widths: vec![Some(4), None], source })
     }
 
+    #[test]
+    fn a_test_of_two_literals_leaves_one_path() {
+        use Compare::{Eq, Ge, Gt, Le, Lt};
+        // The first store is outside its array where the test holds.
+        let after = |op, a, b| {
+            let store = |at| BufferStep::Store(0, lit(at), lit(1));
+            let body = BufferSource { params: vec![0], steps: vec![store(4)], result: lit(0) };
+            let test = Condition::Compare(op, lit(a), lit(b));
+            let steps = vec![BufferStep::Exit(test, Box::new(body)), store(3)];
+            let source = BufferSource { params: vec![0], steps, result: lit(1) };
+            hold(&Sequence { widths: vec![Some(4), None], source })
+        };
+        for (op, a, b) in [(Eq, 4, 1), (Lt, 1, -1), (Lt, 1, 1), (Le, 2, 1), (Gt, 1, 1), (Ge, -1, 0)] {
+            assert!(after(op, a, b), "{op:?} {a} {b}");
+            assert!(!after(op, b, a) || a == b || op == Eq, "{op:?} {b} {a}");
+        }
+        assert!(!after(Le, 1, 1) && !after(Ge, 1, 1) && !after(Eq, 1, 1));
+    }
+
+    #[test]
+    fn an_equality_puts_the_word_in_one_place() {
+        let at = |k| {
+            let store = BufferStep::Store(0, i(), lit(1));
+            let body = BufferSource { params: vec![0], steps: vec![store], result: lit(1) };
+            let test = Condition::Compare(Compare::Eq, i(), lit(k));
+            let steps = vec![BufferStep::Exit(test, Box::new(body))];
+            let source = BufferSource { params: vec![0], steps, result: lit(0) };
+            hold(&Sequence { widths: vec![Some(4), None], source })
+        };
+        assert!(at(0) && at(3) && !at(4) && !at(-1));
+    }
+
+    #[test]
+    fn a_step_that_lean_does_not_read_has_no_certificate() {
+        let sum = Term::Repeat(Box::new(i()), Box::new(lit(2)), Box::new(lit(0)));
+        let store = |x| BufferSource {
+            params: vec![0],
+            steps: vec![BufferStep::Store(0, lit(0), x)],
+            result: lit(1),
+        };
+        let widths = || vec![Some(4), None];
+        let some = Condition::Not(Box::new(Condition::Compare(Compare::Eq, i(), lit(0))));
+        let choice = Term::If(Box::new(some), Box::new(i()), Box::new(lit(1)));
+        assert!(hold(&Sequence { widths: widths(), source: store(choice) }));
+        assert!(!hold(&Sequence { widths: widths(), source: store(sum) }));
+    }
+
     fn minus(a: Term, b: Term) -> Term {
         Term::Sub(Box::new(a), Box::new(b))
     }
@@ -282,7 +377,8 @@ mod tests {
             (&[(Lt, 0), (Ge, 4)][..], true),
             (&[(Le, -1), (Gt, 3)], true),
             (&[(Ge, 4), (Lt, 0)], true),
-            (&[(Ne, 2)], true),
+            // The recorder swaps the arms of an inequality.
+            (&[(Ne, 2)], false),
             // One word too many at either end, one test alone, none.
             (&[(Lt, 0), (Ge, 5)], false),
             (&[(Lt, 0), (Gt, 4)], false),

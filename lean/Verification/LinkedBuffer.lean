@@ -1541,21 +1541,51 @@ theorem orders_has {x y : Term} : ∀ {ts : List (Test × Bool)}, Taken reg c ts
       rw [order_swap, ← alike_word h.1, ← alike_word h.2, Rel.on_order, here]; exact beq_self_eq_true _
     · rfl
 
-/-- No word passes the tests. Each word tested is tried, and so are the
-    two that each test compares. -/
+/-- A test of two literals that does not come out so. -/
+def Test.absurd (t : Test) (v : Bool) : Bool :=
+  match t.a.peel, t.b.peel with
+  | (none, a), (none, b) => t.rel.test t.bytes a b != v
+  | _, _ => false
+
+theorem Test.absurd_word {t : Test} {v : Bool} (h : t.absurd v = true) : t.word reg c ≠ v := by
+  have pa := Term.peel_word (reg := reg) (c := c) t.a
+  have pb := Term.peel_word (reg := reg) (c := c) t.b
+  unfold Test.absurd at h
+  split at h
+  · rename_i ha hb
+    simp only [ha, hb, base, BitVec.zero_add] at pa pb
+    unfold Test.word
+    rw [pa, pb]
+    simpa using h
+  · cases h
+
+theorem Taken.each {ts : List (Test × Bool)} (took : Taken reg c ts) :
+    ∀ p ∈ ts, p.1.word reg c = p.2 := by
+  induction ts with
+  | nil => intro p hp; cases hp
+  | cons q ts ih =>
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact took.1
+    · exact ih took.2 p hp
+
+/-- No word passes the tests. Each word tested is tried, a test of two
+    literals by itself, and the two words that each other test compares. -/
 def refuted (ts : List (Test × Bool)) : Bool :=
   ts.any fun p => match p.1.arc p.2 with
     | some (x, _) => vacant (arcs x ts)
-    | none => (orders p.1.a p.1.b ts).isEmpty
+    | none => p.1.absurd p.2 || (orders p.1.a p.1.b ts).isEmpty
 
 theorem refuted_none {ts : List (Test × Bool)} (h : refuted ts = true) : ¬ Taken reg c ts := by
   intro took
-  obtain ⟨p, _, hp⟩ := List.any_eq_true.mp h
+  obtain ⟨p, mem, hp⟩ := List.any_eq_true.mp h
   split at hp
   · exact vacant_none hp _ fun a ha => arcs_has took ha
-  · have := orders_has (x := p.1.a) (y := p.1.b) took
-    rw [List.isEmpty_iff.mp hp] at this
-    cases this
+  · rcases Bool.or_eq_true_iff.mp hp with hp | hp
+    · exact Test.absurd_word hp (took.each p mem)
+    · have := orders_has (x := p.1.a) (y := p.1.b) took
+      rw [List.isEmpty_iff.mp hp] at this
+      cases this
 
 /-- The tests leave one value of a word, or one order of two words, and
     that makes the two the same. -/
