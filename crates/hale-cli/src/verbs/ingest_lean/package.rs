@@ -710,6 +710,29 @@ fn inventory_with_origins<'a>(
                 roots.insert(origins.read(&entry["regions"], "execution")?);
             }
         }
+        // The linked entries of functions over the caller's arrays. Each
+        // is held to the ordered routine the same package proves.
+        if a.get("buffers").is_some() {
+            let mut seen = BTreeSet::new();
+            for row in rows(a, "buffers")? {
+                let id = row["function"].as_u64().ok_or("invalid linked buffer function")?;
+                if !seen.insert(id) || !roots.contains(format!("bounds_{id}").as_str()) {
+                    return Err(format!("invalid linked buffer row for function {id}"));
+                }
+                match row["status"].as_str() {
+                    Some("linked") => {
+                        components::linked(row, id)?;
+                        let root = origins.read(row, "theorem")?;
+                        if !roots.contains(format!("execution_{id}").as_str()) || !roots.insert(root) {
+                            return Err(format!("missing source execution for linked buffer {id}"));
+                        }
+                        tally(&mut evidence, row);
+                    }
+                    Some("open") if row.get("theorem").is_none() && row["reason"].is_string() => {}
+                    _ => return Err(format!("invalid linked buffer status for function {id}")),
+                }
+            }
+        }
         if let Some(v) = a["coverage"]["call_sites"].as_array() {
             sites = v;
         }
@@ -937,7 +960,7 @@ fn inventory_with_origins<'a>(
     let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
-        "buffers":m["buffers"],"external_transfers":m["external_transfers"],
+        "buffers":m["buffers"],"linked_buffers":a["buffers"],"external_transfers":m["external_transfers"],
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
@@ -1295,6 +1318,41 @@ mod tests {
         assert!(inventory(&m).is_err());
         m["buffers"] = json!([]);
         assert!(inventory(&m).is_err());
+    }
+
+    #[test]
+    fn a_linked_buffer_needs_its_source_execution_and_every_premise() {
+        let targets = BTreeMap::from([("lotus_arena_destroy".to_owned(), 64)]);
+        let row = crate::verbs::buffer_reports::linked(7, "settle", &[1, 2], &targets, [4096, 0, 32]);
+        let m = json!({
+            "theorems":[], "not_emitted":[], "files":{"Artifact.lean":"sha"},
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"}},
+                "execution":{"status":"proved", "theorem":"execution_7"}}],
+            "artifact":{"entries":[], "bindings":[], "buffers":[row]}
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert!(roots.contains("carries_7"));
+        assert_eq!(summary["linked_buffers"], m["artifact"]["buffers"]);
+        assert_eq!(summary["linked_claims"], 0);
+        assert_eq!(summary["evidence"]["instruction_semantics"], 1);
+        let refused = |change: &dyn Fn(&mut Value)| {
+            let mut wrong = m.clone();
+            change(&mut wrong);
+            assert!(inventory(&wrong).is_err(), "{wrong}");
+        };
+        refused(&|m| m["buffers"][0]["execution"] = json!({"status":"open","reason":"no order"}));
+        refused(&|m| m["artifact"]["buffers"][0]["theorem"] = json!("carries_8"));
+        refused(&|m| m["artifact"]["buffers"][0]["function"] = json!(8));
+        refused(&|m| m["artifact"]["buffers"][0]["requires"] = json!([]));
+        refused(&|m| m["artifact"]["buffers"][0]["status"] = json!("open"));
+        refused(&|m| {
+            let again = m["artifact"]["buffers"][0].clone();
+            m["artifact"]["buffers"].as_array_mut().unwrap().push(again);
+        });
+        let mut open = m.clone();
+        open["artifact"]["buffers"][0] = json!({"function":7,"symbol":"settle","status":"open","reason":"vector registers"});
+        assert!(!inventory(&open).unwrap().0.contains("carries_7"));
     }
 
     #[test]

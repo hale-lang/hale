@@ -98,6 +98,11 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
     Some((pure, tail))
 }
 
+/// Whether every call of the source resolves, so that `emit` writes it.
+pub(super) fn resolved(m: &ApplicationModel, source: &BufferSource) -> bool {
+    steps(m, source).is_some()
+}
+
 pub(super) fn emit(
     out: &mut String,
     m: &ApplicationModel,
