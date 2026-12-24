@@ -652,3 +652,40 @@ fn moves_of_two_words_keep_the_order_of_the_words() {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// The program's own command fails its assertion, so nothing can be
+/// proved of it. The linked array entry beside it is the package's only
+/// other evidence, and it stays.
+#[test]
+fn a_command_without_a_proof_leaves_the_linked_entry_in_place() {
+    if lake().is_none() {
+        return;
+    }
+    let read =
+        |name: &str| fs::read_to_string(repo().join("tests/lean/verification").join(name)).unwrap();
+    let settlement = read("settlement.hl");
+    let (page, _) = settlement.split_once("fn main()").unwrap();
+    let freight = read("freight.hl");
+    assert_eq!(freight.matches("== 0 - 1200").count(), 1);
+    let source = format!("{page}{}", freight.replace("== 0 - 1200", "== 1200"));
+    let dir = fixture("freight.hl", "linked-open-command");
+    fs::write(dir.join("main.hl"), source).unwrap();
+    let mut args = vec!["build", "main.hl", "-o", "app"];
+    args.extend(tuning(true));
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let a = &m["artifact"];
+    assert_eq!(row(&m, "settle")["status"], "linked", "{a}");
+    assert_eq!(a["profile"], "hale-buffer-v1", "{a}");
+    assert_eq!(a["bindings"], serde_json::json!([]), "{a}");
+    assert!(a.get("command").is_none(), "{a}");
+    let reason = a["coverage"]["open_command"].as_str().unwrap();
+    assert!(reason.contains("a source assertion fails"), "{a}");
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}
