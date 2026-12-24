@@ -101,6 +101,42 @@ fn followed(code: &[u8], at: usize) -> bool {
     }
 }
 
+/// The same for an instruction with a VEX prefix at `at`.
+fn followed_vex(code: &[u8], at: usize) -> bool {
+    let byte = |i: usize| code.get(at + i).copied().unwrap_or(0);
+    let short = byte(0) == 0xc5;
+    let (map, last, p) = if short {
+        (1, byte(1), 2)
+    } else {
+        (byte(1) & 31, byte(2), 3)
+    };
+    let word = !short && last >> 7 == 1;
+    let (wide, pre) = (last >> 2 & 1 == 1, last & 3);
+    let (op, mode) = (byte(p), byte(p + 1));
+    let registers = mode >> 6 == 3;
+    // A constant beside the code is not read.
+    let constant = mode & 0xc7 == 5;
+    match (map, op) {
+        (1, 0x77) => !wide && pre == 0,
+        _ if constant => false,
+        (1, 0x10 | 0x11 | 0x54 | 0x56 | 0x57) => pre <= 1,
+        // The aligned moves. No slot is known to be a multiple of 32.
+        (1, 0x28 | 0x29) => pre <= 1 && (registers || !wide),
+        (1, 0x6f | 0x7f) => pre == 2 || (pre == 1 && (registers || !wide)),
+        (1, 0x12 | 0x16) => !wide && (pre == 0 || (pre == 1 && !registers)),
+        (1, 0x13 | 0x17) => !wide && pre <= 1 && !registers,
+        (1, 0x6e) => !wide && pre == 1 && registers,
+        (1, 0x7e) => !wide && (pre == 2 || (pre == 1 && registers)),
+        (1, 0xd6) => !wide && pre == 1,
+        (1, 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef | 0xfb) => pre == 1,
+        (1, 0x70) => pre == 1 && registers && matches!(byte(p + 2), 0x44 | 0x4e | 0xe4 | 0xee),
+        (2, 0x59) => pre == 1 && !word,
+        (3, 0x00 | 0x01) => pre == 1 && wide && word,
+        (3, 0x18 | 0x19 | 0x38 | 0x39) => pre == 1 && wide && !word,
+        _ => false,
+    }
+}
+
 /// The same for an instruction of ARM64 that works on a vector register.
 fn followed_word(w: u32) -> bool {
     let form = |mask: u32, forms: &[u32]| forms.contains(&(w & mask));
@@ -173,11 +209,11 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
         // 62, is a vector operation's in every map.
         TargetArch::X86_64 => (0..code.len()).any(|i| match code[i..] {
             [0x0f, op, ..] if wide(op) => !followed(code, i),
-            [0xc5, _, op, ..] if wide(op) => true,
+            [0xc5, _, op, ..] if wide(op) => !followed_vex(code, i),
             [0xc4, map, _, op, ..] => match map & 31 {
-                1 => wide(op),
-                2 => !matches!(op, 0xf2 | 0xf3 | 0xf5..=0xf7),
-                3 => op != 0xf0,
+                1 => wide(op) && !followed_vex(code, i),
+                2 => !matches!(op, 0xf2 | 0xf3 | 0xf5..=0xf7) && !followed_vex(code, i),
+                3 => op != 0xf0 && !followed_vex(code, i),
                 _ => false,
             },
             [0x62, map, rest, ..] => matches!(map & 15, 1..=3 | 5 | 6) && rest & 4 == 4,
@@ -374,8 +410,8 @@ mod tests {
         // pmuludq; movq xmm0,[rdi], movd xmm0,[rdi] and movq [rdi],xmm0
         // in the forms that are read between registers alone;
         // movdqa of a constant; pshufd by halves of a word;
-        // vmovdqu ymm with vzeroupper; vpbroadcastq ymm, map 2;
-        // vextracti128, map 3; vmovdqu64 zmm.
+        // vmovdqa ymm of memory; vpaddd ymm; vpand of a constant;
+        // vpmuldq, map 2; vperm2i128, map 3; vmovdqu64 zmm.
         for code in [
             &[0x66, 0x0f, 0xf4, 0xcd, 0xc3][..],
             &[0x66, 0x48, 0x0f, 0x6e, 0x07, 0xc3],
@@ -383,11 +419,11 @@ mod tests {
             &[0x66, 0x48, 0x0f, 0x7e, 0x07, 0xc3],
             &[0x66, 0x0f, 0x6f, 0x0d, 0xdf, 0x9a, 0xeb, 0xff, 0xc3],
             &[0x66, 0x0f, 0x70, 0xc1, 0xf5, 0xc3],
-            &[
-                0xc5, 0xfe, 0x6f, 0x06, 0xc5, 0xfe, 0x7f, 0x02, 0xc5, 0xf8, 0x77, 0xc3,
-            ],
-            &[0xc4, 0xe2, 0x7d, 0x59, 0xc0, 0xc3],
-            &[0xc4, 0xe3, 0x7d, 0x39, 0xc1, 0x01, 0xc3],
+            &[0xc5, 0xfd, 0x6f, 0x04, 0x24, 0xc3],
+            &[0xc5, 0xfd, 0xfe, 0xc1, 0xc3],
+            &[0xc5, 0xfd, 0xdb, 0x05, 0x10, 0, 0, 0, 0xc3],
+            &[0xc4, 0xe2, 0x7d, 0x28, 0xc1, 0xc3],
+            &[0xc4, 0xe3, 0x7d, 0x46, 0xc1, 0x01, 0xc3],
             &[0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x06, 0xc3],
         ] {
             assert!(x86(code), "{code:x?}");
@@ -395,7 +431,8 @@ mod tests {
         // movdqu; movups to [r15]; movq xmm0,[rdi] and movq [rdi],xmm0 in
         // the forms for memory; movq r14,xmm0; pshufd by words; andn;
         // shlx; rorx; add rsp,16 with pop rbx; mov r13,rax with a
-        // load; imul; cmovl.
+        // load; imul; cmovl; vmovdqu ymm with vzeroupper; vpaddq ymm;
+        // vpbroadcastq ymm; vextracti128; vmovq rax,xmm0.
         for code in [
             &[0xf3, 0x0f, 0x6f, 0x06, 0xc3][..],
             &[0x41, 0x0f, 0x11, 0x07, 0xc3],
@@ -409,6 +446,13 @@ mod tests {
             &[0x48, 0x83, 0xc4, 0x10, 0x5b, 0xc3],
             &[0x49, 0x89, 0xc5, 0x48, 0x8b, 0x07, 0xc3],
             &[0x48, 0x0f, 0xaf, 0xc6, 0x48, 0x0f, 0x4c, 0xc6, 0xc3],
+            &[
+                0xc5, 0xfe, 0x6f, 0x06, 0xc5, 0xfe, 0x7f, 0x02, 0xc5, 0xf8, 0x77, 0xc3,
+            ],
+            &[0xc5, 0xfd, 0xd4, 0xc1, 0xc3],
+            &[0xc4, 0xe2, 0x7d, 0x59, 0xc0, 0xc3],
+            &[0xc4, 0xe3, 0x7d, 0x39, 0xc1, 0x01, 0xc3],
+            &[0xc4, 0xe1, 0xf9, 0x7e, 0xc0, 0xc3],
         ] {
             assert!(!x86(code), "{code:x?}");
         }

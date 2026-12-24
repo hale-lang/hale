@@ -105,11 +105,11 @@ def clearLanes (s : State) (first : Nat) : State :=
     if r ≥ 10000 && (r-10000)%8 ≥ first then (r,.lit 0) else (r,t)}
 
 /-- A step of the shared readers, unless it names a vector register
-    there. They keep those in `State.lanes` and the rules here keep them
-    in `State.regs`, so a program that used both could read a word that
+    there. They keep those in `State.lanes` and `State.tops` and the rules
+    here keep them in `State.regs`, so a program that used both could read a word that
     the other had replaced. -/
 def scalar (n : Option Next) : Option Next :=
-  let plain (s : State) := s.lanes.isEmpty
+  let plain (s : State) := s.lanes.isEmpty && s.tops.isEmpty
   match n with
   | some (.go _ s) | some (.emit _ _ s) | some (.emit2 _ _ _ s) | some (.emits _ _ s)
   | some (.fork _ _ _ s) => if plain s then n else none
