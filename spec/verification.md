@@ -6993,6 +6993,32 @@ value fails the check. An ordinary integer cannot stand in for a handle.
   The limits are 2,048 command steps, 512 instructions on a function
   path, 128 nested activations and 64 constructor levels for decoding.
 
+A second Wasm32 case covers a command without assertions that prints
+a word computed from a returned constructor value. In this case
+`artifact.command.returned_values` is true. The module must make at
+least one direct call of a source function returning data. The reader
+interprets all reached calls, including compiler-generated copies.
+For each completed call with a retained name from the command's source
+equations, the argument values in the incoming heap and the result
+in the outgoing heap must match one request in `command_calls`.
+Inlined and merged calls can change the number and order of calls.
+This case checks membership for each call, with the same allowance
+for a constant word argument as on native targets.
+
+Wasm signatures distinguish i32 pointers from i64 words. A data value
+has a four-byte pointer to a tagged constructor. Starting four bytes
+past the tag address, each eight-byte slot holds a word or a four-byte
+child pointer. Only the active fields of the selected constructor
+are read, and every access must be in a live block. Each family can
+refer to itself. A command can use several such families.
+`command_input` proves that a successful read satisfies the same
+`HaleWasm.Heap.Stored` relation as the single-family decoder.
+`command_reference` uses the source outcome to transport the printed
+word through the data-returning member. The same runtime and host
+conditions apply, including faithful retained names. The importer
+checks the command record, the source call list, the inspector and
+the print transfer against the imported declarations.
+
 This is a theorem about the one command in `main`. The universal claim
 quantifies over every input, and no linked proof of that is made here.
 Its ordinal stays in `coverage.model_only_ordinals`, and

@@ -307,3 +307,180 @@ claims {{ doubled: require refines(all doubles, double); }}
         serde_json::json!([0, 1, 3])
     );
 }
+
+/// A checked call consumes and produces the entire image. Its scalar
+/// observation may only inspect the first element.
+fn returned_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize]) {
+    let (code, out, err) = run(
+        &[
+            "build",
+            "--lean-derive",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "-o",
+            "app.wasm",
+        ],
+        dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    execute(dir, answer, 0);
+    let (code, out, err) = verify(dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(dir);
+    let a = &m["artifact"];
+    let c = &a["command"];
+    assert_eq!(c["returned_values"], true);
+    assert_eq!(c["ordinal"], ordinal);
+    assert_eq!(c["reference_outcome"], format!("c_{ordinal}_outcome"));
+    assert_eq!(a["coverage"]["whole_program"], false);
+    assert_eq!(
+        a["coverage"]["model_only_ordinals"],
+        serde_json::json!(laws)
+    );
+    assert_eq!(a["bindings"], serde_json::json!([]));
+    let audit = |name: &str| {
+        run(
+            &[
+                "ingest-lean",
+                "--fold-imports",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app.wasm",
+                "-o",
+                name,
+            ],
+            dir,
+        )
+    };
+    let (code, out, err) = audit("graph");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+    if laws.len() == 1 {
+        let mut changed = m.clone();
+        changed["artifact"]["command"]
+            .as_object_mut()
+            .unwrap()
+            .remove("returned_values");
+        let path = dir.join("pkg/MANIFEST.json");
+        fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let (code, out, err) = audit("dropped");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("returned value evidence"),
+            "{out} {err}"
+        );
+        let mut stripped = m.clone();
+        stripped["artifact"]["command"]
+            .as_object_mut()
+            .unwrap()
+            .remove("requires");
+        fs::write(&path, serde_json::to_vec(&stripped).unwrap()).unwrap();
+        let (code, out, err) = audit("stripped");
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("wasm_return_evidence"),
+            "{out} {err}"
+        );
+        fs::write(path, serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn wasm_follows_both_stored_length_readers_and_a_discarded_word() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for reader in ["direct", "fast"] {
+        let dir = scratch(&format!("wasm-length-{reader}"));
+        let path = dir.join("main.hl");
+        let src = format!(
+            "{definitions}
+fn main() {{
+    let end = Codes {{ node: Code::End }};
+    let data = Codes {{ node: Code::More(12817, Codes {{ node: Code::More(65535, end) }}) }};
+    println(tag({reader}(data)));
+}}
+"
+        );
+        fs::write(&path, &src).unwrap();
+        returned_command(&dir, 12817, 1, &[0, 1]);
+        if reader == "fast" {
+            // Only the second word changes. The command prints the first.
+            fs::write(&path, src.replace("More(65535, end)", "More(65534, end)")).unwrap();
+            let (code, out, err) = run(
+                &[
+                    "build",
+                    "--lean-derive",
+                    "main.hl",
+                    "--target",
+                    "wasm32",
+                    "-o",
+                    "app.wasm",
+                ],
+                &dir,
+            );
+            assert_eq!(code, 0, "{out} {err}");
+            execute(&dir, 12817, 0);
+            fs::write(path, src).unwrap();
+            rejects(&dir);
+        }
+    }
+}
+
+#[test]
+fn wasm_preserves_truncated_and_corrupt_length_results() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/length_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for (input, answer) in [("cut", -2), ("bad", -3)] {
+        let dir = scratch(&format!("wasm-length-{input}"));
+        let suffix = if input == "bad" {
+            "    let bad = Octets { node: Octet::Next(254, Octets { node: Octet::Next(88, Octets { node: Octet::Next(1, cut) }) }) };"
+        } else {
+            ""
+        };
+        fs::write(
+            dir.join("main.hl"),
+            format!(
+                "{definitions}
+fn main() {{
+    let cut = Octets {{ node: Octet::Next(17, Octets {{ node: Octet::End }}) }};
+{suffix}
+    println(tag(compact({input})));
+}}
+"
+            ),
+        )
+        .unwrap();
+        returned_command(&dir, answer, 0, &[0, 1]);
+    }
+}
+
+#[test]
+fn wasm_rejects_a_wrong_returned_list_even_if_the_observer_repairs_it() {
+    if !available() {
+        return;
+    }
+    let dir = fixture("stop_sheet.hl", "wasm-returned-list");
+    returned_command(&dir, 162435, 0, &[0]);
+    let path = dir.join("main.hl");
+    let src = fs::read_to_string(&path).unwrap();
+    let (functions, _) = src.split_once("group sheets").unwrap();
+    let (_, main) = src.split_once("fn main()").unwrap();
+    let foreign = format!("{functions}fn main(){main}")
+        .replace("at + by, onePass", "at + by + 1, onePass")
+        .replace("seen * 100 + at)", "seen * 100 + at - 1)");
+    fs::write(&path, foreign).unwrap();
+    build(&dir);
+    execute(&dir, 162435, 0);
+    fs::write(path, src).unwrap();
+    rejects(&dir);
+}

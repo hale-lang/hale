@@ -1,6 +1,7 @@
 //! A free command over constructor values. Read the resolved source
 //! calls and their arguments independently of the command interpreter.
 //! A successful observation does not discharge an all-input binding.
+pub(super) mod returned;
 use super::*;
 use hale_model::proof::structural::{Program, Sort, Value};
 
@@ -132,16 +133,43 @@ fn represent_case(text: &mut String, fields: &[Sort]) {
     writeln!(text, "          simp at hy").unwrap();
 }
 
-/// Prove a decoder lemma by induction on the source family. The same
-/// index and field order used by the source equations determine both
-/// the memory relation and the induction hypotheses for pointer slots.
-fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32) {
-    let variants = &program.families[family].variants;
+fn field_image(i: usize, field: &Sort) -> String {
+    match field {
+        Sort::Word => format!(".word x{i}"),
+        Sort::Data(_) => format!(".ref (image x{i})"),
+    }
+}
+
+fn family_image(text: &mut String, program: &Program, family: usize) {
     writeln!(
         text,
         "\nopen HaleWasm.Heap\ndef image : D{family} → Heap.Image"
     )
     .unwrap();
+    for (tag, (_, fields)) in program.families[family].variants.iter().enumerate() {
+        let args = (0..fields.len())
+            .map(|i| format!(" x{i}"))
+            .collect::<String>();
+        let images = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| field_image(i, field))
+            .collect::<Vec<_>>();
+        writeln!(
+            text,
+            "  | .c{tag}{args} => .node {tag} {}",
+            lean_list(&images)
+        )
+        .unwrap();
+    }
+}
+
+/// Prove a decoder lemma by induction on the source family. The same
+/// index and field order used by the source equations determine both
+/// the memory relation and the induction hypotheses for pointer slots.
+fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32) {
+    let variants = &program.families[family].variants;
+    family_image(text, program, family);
     let mut cases = String::new();
     let mut invert = String::new();
     for (tag, (_, fields)) in variants.iter().enumerate() {
@@ -150,16 +178,11 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
         let mut hypotheses = String::new();
         let mut slots = String::new();
         let mut reads = String::from("decode, wrapper.2.2, label.2.2");
-        let mut images = Vec::new();
         for (i, field) in fields.iter().enumerate() {
             write!(args, " x{i}").unwrap();
             let offset = 4 + 8 * i;
-            let value = match field {
-                Sort::Word => format!(".word x{i}"),
-                Sort::Data(_) => format!(".ref (image x{i})"),
-            };
+            let value = field_image(i, field);
             writeln!(slots, "      have slot{i} : Stored heap lo hi n ({value}) (q+{offset}) := slots {i} _ rfl").unwrap();
-            images.push(value);
             match field {
                 Sort::Word => write!(reads, ", slot{i}.word_read").unwrap(),
                 Sort::Data(_) => {
@@ -173,12 +196,6 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
                 }
             }
         }
-        writeln!(
-            text,
-            "  | .c{tag}{args} => .node {tag} {}",
-            lean_list(&images)
-        )
-        .unwrap();
         writeln!(
             cases,
             "  | c{tag}{args}{hypotheses} =>
@@ -268,6 +285,7 @@ pub(super) fn emit(
     source: &Source<'_>,
     main: usize,
     calls: &str,
+    outcome: Option<&(String, usize)>,
     text: &mut String,
     checked: &mut BTreeMap<usize, String>,
 ) -> Result<serde_json::Value, String> {
@@ -276,7 +294,6 @@ pub(super) fn emit(
     let program = p.program;
     let reference = p.spec.1;
     let k = p.family;
-    let Script { assertions, last } = script(p).ok_or("unsupported Wasm command")?;
     let order = &program
         .command
         .as_ref()
@@ -300,6 +317,12 @@ pub(super) fn emit(
         }
     }
     text.push_str(calls);
+    let Some(Script { assertions, last }) = script(p) else {
+        if let Some((word, 0)) = outcome.filter(|_| returned::supports(p)) {
+            return returned::emit(source, main, word, &names, text, checked);
+        }
+        return Err("unsupported Wasm command".into());
+    };
     writeln!(
         text,
         "\nnamespace WasmCommand\nopen HaleWasm HaleIR.Equations{n}"
