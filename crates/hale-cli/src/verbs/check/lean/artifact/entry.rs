@@ -1251,25 +1251,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if unbound && program.is_none() {
-        "hale-buffer-v1"
-    } else if unbound {
-        "hale-command-v1"
-    } else if !strings.is_empty() {
-        if only_text {
-            "hale-string-v1"
-        } else {
-            "hale-mixed-v1"
-        }
-    } else if !services.is_empty() {
-        "hale-receiver-v1"
-    } else if !sessions.is_empty() || !keyed.is_empty() {
-        "hale-session-v1"
-    } else if states.is_empty() && reads.is_empty() {
-        "hale-int64-v3"
-    } else {
-        "hale-receiver-v1"
-    };
     // State the scope of each proof explicitly. These are resolved source
     // call sites, not a guess at LLVM's inline decisions. A site is covered
     // by checking the enclosing entry after all optimizations.
@@ -1308,7 +1289,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
                     text = proof;
                     Some(info)
                 }
-                Err(reason) if unbound => {
+                Err(reason) if unbound && !followed => {
                     return Err(format!("the linked command has no proof: {reason}"))
                 }
                 Err(reason) => {
@@ -1319,6 +1300,25 @@ theorem {label}_bytes : noHost linked_{f} ∧
             }
         }
         (command, _) => command,
+    };
+    let profile = if unbound && command.is_none() {
+        "hale-buffer-v1"
+    } else if unbound {
+        "hale-command-v1"
+    } else if !strings.is_empty() {
+        if only_text {
+            "hale-string-v1"
+        } else {
+            "hale-mixed-v1"
+        }
+    } else if !services.is_empty() {
+        "hale-receiver-v1"
+    } else if !sessions.is_empty() || !keyed.is_empty() {
+        "hale-session-v1"
+    } else if states.is_empty() && reads.is_empty() {
+        "hale-int64-v3"
+    } else {
+        "hale-receiver-v1"
     };
     let sites = model
         .relations
