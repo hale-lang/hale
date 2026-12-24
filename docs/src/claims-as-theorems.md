@@ -1114,8 +1114,43 @@ on the machine that built it.
 Hale does not check a fixed array's subscript when the program runs. A
 subscript past the end reads or writes whatever lies there. `bounds_F`
 rules that out for the source, and `carries_F` for the entry. A
-function without `bounds_F` has no such guarantee, and one without
-`carries_F` has it for the source alone.
+function without `bounds_F` or `returns_F` has no such guarantee, and
+one without `carries_F` has it for the source alone.
+
+### Copies that overlap and guarded writes
+
+Claim `terminates` for a function that takes a subscript from its
+input. For an array function the claim includes that every access stays
+in its array:
+
+```hale,fragment
+fn repeat_stitches(row: [Int; 8], back: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    for i in 4..8 { row[i] = row[i - back]; }
+    return 4;
+}
+
+group repeats = { repeat_stitches };
+claims {
+    knitted: require terminates(all repeats);
+}
+```
+
+With `back` below four, the loop reads words it has just written, so
+the copies have to happen in order. Change the guard to `back > 5` and
+`hale verify` refuses the claim, because `row[4 - 5]` is outside the
+array. The tests that count are comparisons with literals. A test of
+one end is not enough: `at < 4` holds for every negative `at` too.
+
+In the package, `returns_F` is the theorem behind the claim, and
+`carries_F` holds the linked entry to the same steps. An entry that
+refuses a distance the source accepts fails that proof, and so does one
+that writes before it has tested its input. `berths.hl` beside
+`pattern_fill.hl` in `tests/lean/verification` has a swap in place and
+a guarded write.
+
+A branch inside a loop over an array is not followed yet, and neither
+is a loop whose length depends on the input.
 
 ## Auditing an application with a linked record and an array result
 
