@@ -2276,6 +2276,14 @@ signed-offset interval and multi-stage rules, see
 `tests/lean/verification/ring_telemetry.hl` and
 `tests/lean/verification/packet_bursts.hl`.
 
+These are theorems about the source. To check a linked file as well,
+give `main` one input and print one word, then build the file and verify
+it with `--lean-artifact`. For `rfc_tables.hl` the linked table entries
+are proved for every code. For a decoder, Lean follows the file on the
+frame in `main`, so a truncated frame or a wrong checksum is checked
+only if `main` contains one. `spec/dynamic-deflate.md` lists the frames
+that the tests follow.
+
 The same rule checks `tests/lean/verification/playlist.hl`. Its two
 independent inputs are a stream of actions and an album. Pausing keeps
 the next track in place. Advancing on pause gives a concrete failing

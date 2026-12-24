@@ -24,6 +24,8 @@ mod quantized_m4b;
 mod commands;
 #[path = "verification/programs.rs"]
 mod programs;
+#[path = "verification/compression.rs"]
+mod compression;
 #[path = "verification/projection.rs"]
 mod projection;
 #[path = "verification/identity_session.rs"]
