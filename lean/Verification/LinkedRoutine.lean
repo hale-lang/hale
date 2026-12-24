@@ -5,16 +5,71 @@
 namespace HaleTrace
 open HaleIR HaleIR.Buffer HaleIR.Buffer.Source HaleIR.Buffer.LittleEndian
 
-/-- A comparison as a selection between two terms. -/
-def choose (n : Rel) (a b t f : Term) : Term := .pick 8 n a b t f
+/-- A flag of a source expression, with its comparisons on terms. -/
+inductive Flag where
+  | lit (b : Bool)
+  | test (r : Rel) (a b : Term)
+  | no (p : Flag)
+  | both (p q : Flag)
+  | either (p q : Flag)
 
-/-- What an expression is on terms: a word, or the comparison a flag is. -/
+/-- The choice of one of two terms by a flag, one comparison at a time. -/
+def Flag.pick : Flag → Term → Term → Term
+  | .lit b, t, f => bif b then t else f
+  | .test r a b, t, f => .pick 8 r a b t f
+  | .no p, t, f => p.pick f t
+  | .both p q, t, f => p.pick (q.pick t f) f
+  | .either p q, t, f => p.pick t (q.pick t f)
+
+def Flag.within (N : Nat) : Flag → Bool
+  | .lit _ => true
+  | .test _ a b => a.within N && b.within N
+  | .no p => p.within N
+  | .both p q | .either p q => p.within N && q.within N
+
+def Flag.value (reg c : Nat → W) : Flag → Bool
+  | .lit b => b
+  | .test r a b => r.test 8 (a.word reg c) (b.word reg c)
+  | .no p => !p.value reg c
+  | .both p q => p.value reg c && q.value reg c
+  | .either p q => p.value reg c || q.value reg c
+
+theorem Flag.pick_word (reg c : Nat → W) (p : Flag) : ∀ t f : Term,
+    (p.pick t f).word reg c = if p.value reg c then t.word reg c else f.word reg c := by
+  induction p with
+  | lit b => intro t f; cases b <;> rfl
+  | test r a b => intro t f; rfl
+  | no p ih => intro t f; rw [Flag.pick, ih, Flag.value]; cases p.value reg c <;> rfl
+  | both p q ihp ihq | either p q ihp ihq =>
+    intro t f
+    rw [Flag.pick, ihp, ihq, Flag.value]
+    cases p.value reg c <;> cases q.value reg c <;> rfl
+
+theorem Flag.pick_within {N : Nat} (p : Flag) : ∀ t f : Term, p.within N = true →
+    t.within N = true → f.within N = true → (p.pick t f).within N = true := by
+  induction p with
+  | lit b => intro t f _ ht hf; cases b <;> assumption
+  | test r a b =>
+    intro t f h ht hf
+    simp only [Flag.within, Bool.and_eq_true] at h
+    simp [Flag.pick, Term.within, h.1, h.2, ht, hf]
+  | no p ih => intro t f h ht hf; exact ih f t h hf ht
+  | both p q ihp ihq =>
+    intro t f h ht hf
+    simp only [Flag.within, Bool.and_eq_true] at h
+    exact ihp _ _ h.1 (ihq _ _ h.2 ht hf) hf
+  | either p q ihp ihq =>
+    intro t f h ht hf
+    simp only [Flag.within, Bool.and_eq_true] at h
+    exact ihp _ _ h.1 ht (ihq _ _ h.2 ht hf)
+
+/-- What an expression is on terms: a word or a flag. -/
 abbrev Form : Ty → Type
   | .word => Term
-  | .flag => Rel × Term × Term
+  | .flag => Flag
 
-/-- A source expression on terms, over one term for each input. A flag
-    made of other flags, and a repeated sum, are not followed. -/
+/-- A source expression on terms, over one term for each input. A
+    repeated sum is not followed. -/
 def ofExpr {n : Nat} (env : Fin n → Term) : {ty : Ty} → HaleIR.Expr n ty → Option (Form ty)
   | _, .lit x => some (.lit x.toNat)
   | _, .arg i => some (env i)
@@ -27,20 +82,23 @@ def ofExpr {n : Nat} (env : Fin n → Term) : {ty : Ty} → HaleIR.Expr n ty →
   | _, .bxor x y => (ofExpr env x).bind fun a => (ofExpr env y).map (.bxor a ·)
   | _, .shl x k => (ofExpr env x).map (.shl · k.val)
   | _, .shr x k => (ofExpr env x).map (.shr · k.val)
-  | _, .eq x y => (ofExpr env x).bind fun a => (ofExpr env y).map fun b => (.eq, a, b)
-  | _, .lt x y => (ofExpr env x).bind fun a => (ofExpr env y).map fun b => (.lt, a, b)
-  | _, .le x y => (ofExpr env x).bind fun a => (ofExpr env y).map fun b => (.le, a, b)
+  | _, .eq x y => (ofExpr env x).bind fun a => (ofExpr env y).map (.test .eq a ·)
+  | _, .lt x y => (ofExpr env x).bind fun a => (ofExpr env y).map (.test .lt a ·)
+  | _, .le x y => (ofExpr env x).bind fun a => (ofExpr env y).map (.test .le a ·)
   | _, .choose p t f => (ofExpr env p).bind fun p => (ofExpr env t).bind fun t =>
-      (ofExpr env f).map fun f => choose p.1 p.2.1 p.2.2 t f
-  | _, _ => none
+      (ofExpr env f).map (p.pick t ·)
+  | _, .flag b => some (.lit b)
+  | _, .negated p => (ofExpr env p).map .no
+  | _, .both p q => (ofExpr env p).bind fun a => (ofExpr env q).map (.both a ·)
+  | _, .either p q => (ofExpr env p).bind fun a => (ofExpr env q).map (.either a ·)
+  | _, .repeatAdd _ _ _ => none
 
 def ofWord {n : Nat} (env : Fin n → Term) (x : HaleIR.Expr n .word) : Option Term := ofExpr env x
 
 /-- The form stands for the value. -/
 def Form.Is (reg c : Nat → W) (N : Nat) : (ty : Ty) → Form ty → ty.denote → Prop
   | .word, t, x => t.within N = true ∧ t.word reg c = x
-  | .flag, p, b => (p.2.1.within N = true ∧ p.2.2.within N = true) ∧
-      p.1.test 8 (p.2.1.word reg c) (p.2.2.word reg c) = b
+  | .flag, p, b => p.within N = true ∧ p.value reg c = b
 
 theorem ofExpr_is {n N : Nat} {env : Fin n → Term} {reg c : Nat → W} {ρ : HaleIR.Inputs n}
     (h : ∀ i, (env i).within N = true ∧ (env i).word reg c = ρ i) {ty : Ty}
@@ -97,8 +155,8 @@ theorem ofExpr_is {n N : Nat} {env : Fin n → Term} {reg c : Nat → W} {ρ : H
       subst eq
       obtain ⟨p, q⟩ := ihx a hx
       obtain ⟨p', q'⟩ := ihy b hy
-      refine ⟨⟨p, p'⟩, ?_⟩
-      simp only [q, q']
+      refine ⟨by simp [Flag.within, p, p'], ?_⟩
+      simp only [Flag.value, q, q']
       simp [HaleIR.eval, Rel.test, mask_eight, BitVec.slt, BitVec.sle] <;> exact Bool.eq_iff_iff.mpr (by simp)
   | choose p t f ihp iht ihf =>
     intro u eq
@@ -113,12 +171,42 @@ theorem ofExpr_is {n N : Nat} {env : Fin n → Term} {reg c : Nat → W} {ρ : H
     | some s =>
       simp only [ofExpr, hp, ht, hf, Option.bind_some, Option.map_some, Option.some.injEq] at eq
       subst eq
-      obtain ⟨⟨p₁, p₂⟩, q⟩ := ihp a hp
+      obtain ⟨p₁, q⟩ := ihp a hp
       obtain ⟨p₃, q₃⟩ := iht r ht
       obtain ⟨p₄, q₄⟩ := ihf s hf
-      refine ⟨by simp [choose, Term.within, p₁, p₂, p₃, p₄], ?_⟩
-      simp only [Term.word, Term.eval, choose] at q q₃ q₄ ⊢
-      rw [q, q₃, q₄]
+      refine ⟨Flag.pick_within a r s p₁ p₃ p₄, ?_⟩
+      rw [Flag.pick_word, q, q₃, q₄]
+      simp [HaleIR.eval]
+  | flag b =>
+    intro u eq
+    simp only [ofExpr, Option.some.injEq] at eq
+    subst eq
+    exact ⟨rfl, rfl⟩
+  | negated p ih =>
+    intro u eq
+    cases hp : ofExpr env p with
+    | none => simp [ofExpr, hp] at eq
+    | some a =>
+      simp only [ofExpr, hp, Option.map_some, Option.some.injEq] at eq
+      subst eq
+      obtain ⟨w, q⟩ := ih a hp
+      refine ⟨w, ?_⟩
+      simp only [Flag.value, q]
+      simp [HaleIR.eval]
+  | both x y ihx ihy | either x y ihx ihy =>
+    intro u eq
+    cases hx : ofExpr env x with
+    | none => simp [ofExpr, hx] at eq
+    | some a =>
+    cases hy : ofExpr env y with
+    | none => simp [ofExpr, hx, hy] at eq
+    | some b =>
+      simp only [ofExpr, hx, hy, Option.bind_some, Option.map_some, Option.some.injEq] at eq
+      subst eq
+      obtain ⟨p, q⟩ := ihx a hx
+      obtain ⟨p', q'⟩ := ihy b hy
+      refine ⟨by simp [Flag.within, p, p'], ?_⟩
+      simp only [Flag.value, q, q']
       simp [HaleIR.eval]
   | _ => intro u eq; simp [ofExpr] at eq
 
@@ -200,9 +288,9 @@ def Code.check (widths : List (Option Nat)) (at_ : Nat → Nat) :
         Code.check widths at_ next (Program.extend env y) u rest k
     else none
   | _, .branch p yes no, env, s, rest, k => do
-    let p ← ofExpr env p
-    p.2.1.force fun a => p.2.2.force fun b =>
-    let t : Test := ⟨8, a, b, p.1⟩
+    let .test r a b ← ofExpr env p | none
+    a.force fun a => b.force fun b =>
+    let t : Test := ⟨8, a, b, r⟩
     return (← possible ((t,true) :: s.tests)
         (Code.check widths at_ yes env {s with tests := (t,true) :: s.tests} rest k)) ++
       (← possible ((t,false) :: s.tests)
@@ -406,22 +494,27 @@ theorem Code.check_execute (widths : List (Option Nat)) (at_ : Nat → Nat) (v :
     cases hp : ofExpr env p with
     | none => simp [Code.check, Term.force_eq, hp] at h
     | some f =>
-    obtain ⟨⟨pa, pb⟩, value⟩ := ofExpr_is known p f hp
+    cases f with
+    | lit | no | both | either => simp [Code.check, Term.force_eq, hp] at h
+    | test r a b =>
+    obtain ⟨small, value⟩ := ofExpr_is known p (.test r a b) hp
+    simp only [Flag.within, Bool.and_eq_true] at small
+    obtain ⟨pa, pb⟩ := small
     simp only [Code.check, Term.force_eq, hp, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at h
     have next : ∀ w, (HaleIR.eval ρ p : Bool) = w →
-        Path.On (Declared widths v) {s with tests := (⟨8, f.2.1, f.2.2, f.1⟩, w) :: s.tests} reg m := by
+        Path.On (Declared widths v) {s with tests := (⟨8, a, b, r⟩, w) :: s.tests} reg m := by
       intro w hv
       refine ⟨⟨on.good.ordered, on.good.cells⟩, ?_, ⟨value.trans hv, on.taken⟩, on.places⟩
       intro q hq
       rcases List.mem_cons.mp hq with rfl | hq
       · simp [Test.within, pa, pb]
       · exact on.tests q hq
-    cases hy : possible ((⟨8, f.2.1, f.2.2, f.1⟩, true) :: s.tests)
-        (Code.check widths at_ yes env {s with tests := (⟨8, f.2.1, f.2.2, f.1⟩, true) :: s.tests} rest k) with
+    cases hy : possible ((⟨8, a, b, r⟩, true) :: s.tests)
+        (Code.check widths at_ yes env {s with tests := (⟨8, a, b, r⟩, true) :: s.tests} rest k) with
     | none => simp [hy] at h
     | some ys =>
-    cases hn : possible ((⟨8, f.2.1, f.2.2, f.1⟩, false) :: s.tests)
-        (Code.check widths at_ no env {s with tests := (⟨8, f.2.1, f.2.2, f.1⟩, false) :: s.tests} rest k) with
+    cases hn : possible ((⟨8, a, b, r⟩, false) :: s.tests)
+        (Code.check widths at_ no env {s with tests := (⟨8, a, b, r⟩, false) :: s.tests} rest k) with
     | none => simp [hy, hn] at h
     | some ns =>
     simp only [hy, hn, Option.bind_some, Option.some.injEq] at h
@@ -429,11 +522,11 @@ theorem Code.check_execute (widths : List (Option Nat)) (at_ : Nat → Nat) (v :
     cases hv : (HaleIR.eval ρ p : Bool) with
     | true =>
       simp only [Source.execute, hv, ite_true]
-      exact ihy env ρ {s with tests := (⟨8, f.2.1, f.2.2, f.1⟩, true) :: s.tests} rest k _
+      exact ihy env ρ {s with tests := (⟨8, a, b, r⟩, true) :: s.tests} rest k _
         (possible_some hy (next _ hv).taken) ok.append.1 (next _ hv) known
     | false =>
       simp only [Source.execute, hv, Bool.false_eq_true, ite_false]
-      exact ihn env ρ {s with tests := (⟨8, f.2.1, f.2.2, f.1⟩, false) :: s.tests} rest k _
+      exact ihn env ρ {s with tests := (⟨8, a, b, r⟩, false) :: s.tests} rest k _
         (possible_some hn (next _ hv).taken) ok.append.2 (next _ hv) known
 
 /-! ### The two sides together -/

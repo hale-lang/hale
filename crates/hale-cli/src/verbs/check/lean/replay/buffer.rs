@@ -69,7 +69,8 @@ pub(in crate::verbs::check::lean) fn ordered(m: &ApplicationModel) -> Vec<usize>
     selected(m)
         .into_iter()
         .filter(|(_, b)| b.assignment.is_some())
-        .filter(|(_, b)| matches!(&b.source, Some(Ok(s)) if source::resolved(m, s)))
+        .filter(|(_, b)| matches!(&b.source, Some(Ok(s))
+            if hale_types::proof::bounds::read(s) && source::resolved(m, s)))
         .map(|(id, _)| id)
         .chain(sequences(m).into_iter().filter_map(|(id, s)| {
             (hale_types::proof::bounds::hold(s) && source::resolved(m, &s.source)).then_some(id)

@@ -18,15 +18,24 @@ fn same(row: [Int; 8], a: Int, b: Int, c: Int, d: Int) -> Bool {
 
 fn main() {
     let mut one = [1, 2, 3, 4, 0, 0, 0, 0];
-    std::test::assert(repeat_stitches(one, 1) == 4 && same(one, 4, 4, 4, 4), "one stitch, four times");
+    std::test::assert(
+        repeat_stitches(one, 1) == 4 && same(one, 4, 4, 4, 4),
+        "one stitch, four times",
+    );
     let mut two = [1, 2, 3, 4, 0, 0, 0, 0];
     std::test::assert(repeat_stitches(two, 2) == 4 && same(two, 3, 4, 3, 4), "two stitches, twice");
     let mut three = [1, 2, 3, 4, 0, 0, 0, 0];
-    std::test::assert(repeat_stitches(three, 3) == 4 && same(three, 2, 3, 4, 2), "three and the first again");
+    std::test::assert(
+        repeat_stitches(three, 3) == 4 && same(three, 2, 3, 4, 2),
+        "three and the first again",
+    );
     let mut four = [1, 2, 3, 4, 0, 0, 0, 0];
     std::test::assert(repeat_stitches(four, 4) == 4 && same(four, 1, 2, 3, 4), "no overlap");
     let mut kept = [1, 2, 3, 4, 5, 6, 7, 8];
-    std::test::assert(repeat_stitches(kept, 0) == -1 && repeat_stitches(kept, 5) == -1, "too near and too far");
+    std::test::assert(
+        repeat_stitches(kept, 0) == -1 && repeat_stitches(kept, 5) == -1,
+        "too near and too far",
+    );
     std::test::assert(repeat_stitches(kept, -9223372036854775807) == -1, "far below zero");
     std::test::assert(same(kept, 5, 6, 7, 8) && kept[0] == 1, "a refused repeat makes no stitch");
 }
