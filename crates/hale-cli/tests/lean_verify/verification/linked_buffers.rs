@@ -11,9 +11,13 @@ use serde_json::{json, Value};
 
 /// Build the fixture and run it, then emit its package against the file.
 fn linked(which: &str, tag: &str) -> PathBuf {
+    linked_for(tuning(true), which, tag)
+}
+
+fn linked_for(cpu: &[&str], which: &str, tag: &str) -> PathBuf {
     let dir = fixture(which, tag);
     let mut args = vec!["build", "main.hl", "-o", "app"];
-    args.extend(tuning(true));
+    args.extend(cpu);
     let (code, out, err) = run(&args, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let ran = std::process::Command::new(dir.join("app"))
@@ -480,7 +484,13 @@ fn moves_of_two_words_keep_the_order_of_the_words() {
     if lake().is_none() {
         return;
     }
-    let dir = linked("conveyor.hl", "linked-conveyor");
+    // The portable x86-64 processor has AVX, whose forms are not read.
+    let cpu: &[&str] = if cfg!(target_arch = "x86_64") {
+        &["--target-cpu", "x86-64"]
+    } else {
+        &[]
+    };
+    let dir = linked_for(cpu, "conveyor.hl", "linked-conveyor");
     let (code, text) = verify(&dir, "app", true);
     assert_eq!(code, 0, "{text}");
     let m = manifest(&dir);
