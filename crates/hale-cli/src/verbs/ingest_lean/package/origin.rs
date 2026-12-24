@@ -42,9 +42,15 @@ mod tests {
 
     #[test]
     fn artifact_ownership_comes_from_the_imported_module() {
+        let targets = BTreeMap::from([("lotus_arena_destroy".to_owned(), 64)]);
+        let settle =
+            crate::verbs::buffer_reports::linked(7, "settle", &[1, 2], &targets, [4096, 0, 32]);
         let m = json!({
             "files":{"Artifact.lean":"digest","Derivation.lean":"digest"},
             "theorems":[{"ordinal":4,"theorem":"c_4"}],"not_emitted":[],
+            "buffers":[{"function":7, "theorem":"bounds_7",
+                "store":{"theorem":"store_7", "little_endian":{"theorem":"bytes_7"}},
+                "execution":{"status":"proved", "theorem":"execution_7"}}],
             "derivation":{"theorem":"derivation_checked","runs":[]},
             "artifact":{
                 "bindings":[{"ordinal":4,"theorem":"arbitrary","cost_theorem":"latency"}],
@@ -52,6 +58,7 @@ mod tests {
                     "regions":{"theorem":"limits","execution":"scratch"}}],
                 "command":{"theorem":"print","prints":"renders","input_frame":"readback",
                     "reference_outcome":"c_4_outcome"},
+                "buffers":[settle],
                 "allocator":{"theorem":"allocate","growth":{"theorem":"grow"}},
                 "coverage":{"call_sites":[{"enclosing_theorem":"enter"}]}
             }
@@ -61,7 +68,7 @@ mod tests {
         let mut ds = BTreeMap::new();
         for name in all {
             let module = match name {
-                "c_4" => "Proofs",
+                "c_4" | "bounds_7" | "store_7" | "bytes_7" | "execution_7" => "Proofs",
                 "derivation_checked" => "Derivation",
                 _ => "Artifact",
             };
@@ -84,6 +91,7 @@ mod tests {
             ("readback", "Derivation"),
             ("allocate", "Proofs"),
             ("grow", "Main"),
+            ("carries_7", "Main"),
         ] {
             ds.get_mut(name).unwrap().module = module.into();
             let error = linked.check(&ds).unwrap_err();

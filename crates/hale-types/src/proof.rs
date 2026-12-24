@@ -368,7 +368,7 @@ pub fn entry_roots(model: &ApplicationModel, table: &ClaimIrTable) -> Vec<String
                 .proof_bodies
                 .functions
                 .get(&f.name)
-                .is_some_and(|b| !b.export && b.has_projection())
+                .is_some_and(|b| !b.export && (b.has_projection() || model.analyses.proof_bodies.ordered(&f.name)))
         {
             roots.insert(f.name.clone());
         }

@@ -12,6 +12,8 @@ mod diagnostics;
 mod handlers;
 #[path = "verification/buffer_calls.rs"]
 mod buffer_calls;
+#[path = "verification/linked_buffers.rs"]
+mod linked_buffers;
 #[path = "verification/device.rs"]
 mod device;
 #[path = "verification/interval.rs"]
@@ -20,10 +22,10 @@ mod interval;
 mod quantized_m4b;
 #[path = "verification/commands.rs"]
 mod commands;
-#[path = "verification/projection.rs"]
-mod projection;
 #[path = "verification/programs.rs"]
 mod programs;
+#[path = "verification/projection.rs"]
+mod projection;
 #[path = "verification/identity_session.rs"]
 mod identity_session;
 #[path = "verification/quantity.rs"]

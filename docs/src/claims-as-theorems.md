@@ -1116,6 +1116,46 @@ In `tests/lean/verification/dither.hl`, the bias comes from another
 input and the two cleared bits are separated. The same rules prove a
 signed error in [−3, 10].
 
+## Checking array code after the linker
+
+The bounds and the order of stores above are facts about the source.
+On Linux x86-64 and macOS ARM64 the same package can hold the linked
+instructions to them:
+
+```sh
+hale build tests/lean/verification/settlement.hl -o settlement
+hale verify tests/lean/verification/settlement.hl --lean pkg --lean-derive \
+    --lean-artifact settlement --check-lean pkg
+hale ingest-lean --fold-imports --package pkg --artifact settlement -o graph
+```
+
+`settle` posts two charges to a page the caller chooses. That page can
+be the one the amounts are read from, so a compiler that moved a store
+above a load would post a different amount. Start with the row for
+`settle` under `artifact.buffers` in `pkg/MANIFEST.json`. It names a
+theorem, `carries_2`, which says that every run of the entry returns
+the source's word, leaves the source's bytes in the three arrays and
+touches no byte outside them. It holds for every placement of the
+arrays, one page passed three times included.
+
+The row's `requires` list is what the theorem leaves to you and to the
+runtime: the arrays are live for the call, they do not overlap the
+function's own stack frame, and the arena calls return without writing
+to them.
+
+Change one store in the binary and the proof is refused, although the
+source has not changed. A row with status `open` says why an entry was
+not followed. One that may use vector registers is such a case, and the
+claims about the source stand without it. For x86-64, add
+`--target-cpu portable` to the build so that the code does not depend
+on the machine that built it.
+
+Hale does not check a fixed array's subscript when the program runs. A
+subscript past the end reads or writes whatever lies there. `bounds_F`
+rules that out for the source, and `carries_F` for the entry. A
+function without `bounds_F` has no such guarantee, and one without
+`carries_F` has it for the source alone.
+
 ## Multi-stage quantized pipelines, saturation and memory-mapped weights
 
 ```sh
@@ -2634,6 +2674,58 @@ composed step: that request, that state, that reply.
 `tests/lean/verification/desk.hl` has a caller of another shape, which
 keeps a field of its own beside the child, takes a request of two
 words and replies a word it computes from the callee's.
+
+A claim about one invocation of such a method follows it to the linked
+code. `settings.hl` makes four. Three are about the handler:
+
+```hale,fragment
+receipt: require ensures(all changes, result.previous == old(store.level));
+stored: require ensures(all changes, store.key == 7 && store.present == 1);
+value: require ensures(
+    all changes,
+    store.level == choose(change.level < 0, 0, change.level)
+);
+```
+
+and `prior: require refines(all commits, previous_level)` holds the
+seam to a reference function. The model proves each from the method's
+step, as `c_N`. The linked method does that step, so every run of it
+satisfies the claim's condition on its own words:
+`c_N_method_M_linked` is an `HaleTrace.Upholds`, which says that the
+state words the run started with, its inputs, the state words it
+leaves and the reply it delivers stand in the claim's relation. For
+`receipt` that reads: the word of the record the run returns is the
+level the child held when the run began. The claim is not proved again
+on the instructions. `handles_M` ties the instructions to the step,
+and the model's theorem ties the step to the claim.
+
+The manifest lists each under `artifact.bindings`, with the claim's
+ordinal, the method and an `observation` that says what the method
+returns: a word, a record of one word, or nothing. A claim about a
+method the linked check does not hold to its step stays with the
+model, and its ordinal is in `coverage.model_only_ordinals`. What the
+theorem is about is one run of one method. It does not follow the
+claim through the method's callers or through the dispatch that
+reaches it.
+
+None of this needs an annotation. `tests/lean/regressions/wasm-dial.hl`
+has a handler over a child's method and no `@idempotent` anywhere. Its
+two `ensures` claims select the handler, the model finds the child
+method's step and composes the handler's from it, and both methods are
+held to their steps on the linked code, with both claims bound. If the
+child's method does not repeat (make it add to its field instead of
+setting it), the claims are still bound: the handler is held to the
+form of its step the claims are stated over, and the package simply
+has no `repeats_N` for it.
+
+The same goes for a method that claims name directly.
+`tests/lean/verification/methods.hl` has a locus with one method,
+`Ledger::apply`, and four claims about its invocation: what it returns
+against a reference function, the field it updates, the word it
+replies and the field it leaves alone. All four are bound to the linked
+method. A native build would normally inline a small private method
+like that and drop its body, so the compiler keeps the methods such
+claims select for the check to read.
 
 `artifact.methods` in the manifest has a row for each method with a
 step. `"status": "linked"` names the theorems. `"status": "open"`

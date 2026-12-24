@@ -709,6 +709,14 @@ pub struct Facts {
     pub layouts: std::collections::BTreeMap<String, Vec<(String, Option<u32>)>>,
 }
 
+impl Facts {
+    /// Whether the function writes a caller's array and its ordered
+    /// steps were recorded. Its linked entry can then be held to them.
+    pub fn ordered(&self, function: &str) -> bool {
+        matches!(self.buffers.get(function), Some(Ok(b)) if matches!(b.source, Some(Ok(_))))
+    }
+}
+
 impl Predicate {
     /// The grammar and the topology reader both pass through this gate.
     pub fn decode(word: &str, arg: Option<&str>, n: Option<i64>) -> Option<Self> {

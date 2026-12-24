@@ -16,6 +16,7 @@ use std::{
     path::Path,
 };
 
+mod buffer;
 mod command;
 mod handler;
 mod heap;
@@ -540,6 +541,7 @@ pub(super) fn emit<'a>(
     };
     let handlers = handler::select(model, target);
     let program = command::program::select(checks, table, theorems, target);
+    let arrays = buffer::select(model, target);
     if selected.is_empty()
         && program.is_none()
         && counts.is_empty()
@@ -550,6 +552,7 @@ pub(super) fn emit<'a>(
         && services.is_empty()
         && strings.is_empty()
         && (wasm || handlers.is_empty())
+        && arrays.is_empty()
     {
         return Ok(None);
     }
@@ -1215,17 +1218,37 @@ theorem {label}_bytes : noHost linked_{f} ∧
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
-    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    let (methods, held) =
+        handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    handler::claims(
+        &held,
+        model,
+        table,
+        theorems,
+        stable,
+        &mut text,
+        &mut bindings,
+    );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
+    let buffers = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
-    if unbound && program.is_none() {
+    let followed = buffers.iter().any(|b| b["status"] == "linked");
+    if unbound && program.is_none() && !followed {
+        if let Some(row) = buffers.first() {
+            return Err(format!(
+                "`{}` has no linked proof: {}",
+                row["symbol"].as_str().unwrap_or_default(),
+                row["reason"].as_str().unwrap_or_default()
+            ));
+        }
         return Ok(None);
     }
-    let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
+    let only_text =
+        bindings.is_empty() && services.is_empty() && methods.is_empty() && !followed;
     if !strings.is_empty() {
         command::machine(&mut text, target);
         text::emit(
@@ -1238,23 +1261,6 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if unbound {
-        "hale-command-v1"
-    } else if !strings.is_empty() {
-        if only_text {
-            "hale-string-v1"
-        } else {
-            "hale-mixed-v1"
-        }
-    } else if !services.is_empty() {
-        "hale-receiver-v1"
-    } else if !sessions.is_empty() || !keyed.is_empty() {
-        "hale-session-v1"
-    } else if states.is_empty() && reads.is_empty() {
-        "hale-int64-v3"
-    } else {
-        "hale-receiver-v1"
-    };
     // State the scope of each proof explicitly. These are resolved source
     // call sites, not a guess at LLVM's inline decisions. A site is covered
     // by checking the enclosing entry after all optimizations.
@@ -1293,7 +1299,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
                     text = proof;
                     Some(info)
                 }
-                Err(reason) if unbound => {
+                Err(reason) if unbound && !followed => {
                     return Err(format!("the linked command has no proof: {reason}"))
                 }
                 Err(reason) => {
@@ -1304,6 +1310,25 @@ theorem {label}_bytes : noHost linked_{f} ∧
             }
         }
         (command, _) => command,
+    };
+    let profile = if unbound && command.is_none() {
+        "hale-buffer-v1"
+    } else if unbound {
+        "hale-command-v1"
+    } else if !strings.is_empty() {
+        if only_text {
+            "hale-string-v1"
+        } else {
+            "hale-mixed-v1"
+        }
+    } else if !services.is_empty() {
+        "hale-receiver-v1"
+    } else if !sessions.is_empty() || !keyed.is_empty() {
+        "hale-session-v1"
+    } else if states.is_empty() && reads.is_empty() {
+        "hale-int64-v3"
+    } else {
+        "hale-receiver-v1"
     };
     let sites = model
         .relations
@@ -1329,6 +1354,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
+    }
+    if !buffers.is_empty() {
+        meta["buffers"] = json!(buffers);
     }
     if !methods.is_empty() {
         meta["methods"] = json!(methods);

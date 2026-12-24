@@ -61,6 +61,21 @@ pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<
         .collect()
 }
 
+/// The functions whose package has an ordered routine, `source_F`.
+pub(in crate::verbs::check::lean) fn ordered(m: &ApplicationModel) -> Vec<usize> {
+    selected(m)
+        .into_iter()
+        .filter(|(_, b)| b.assignment.is_some())
+        .filter(|(_, b)| matches!(&b.source, Some(Ok(s)) if source::resolved(m, s)))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// How many arguments the function takes, arrays and scalars together.
+pub(in crate::verbs::check::lean) fn ports(m: &ApplicationModel, id: usize) -> usize {
+    selected(m).get(&id).map_or(0, |b| b.widths.len())
+}
+
 pub(in crate::verbs::check::lean) fn ownership(out: &mut String) {
     let handles = include_str!("../../../../../../../lean/HaleCore/Language/Handles.lean");
     let regions = include_str!("../../../../../../../lean/HaleCore/Language/Regions.lean");
