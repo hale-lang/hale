@@ -677,6 +677,36 @@ theorem store_comm {a b : W} (h : Clear a b) (m : Heap) (v w : W) :
   simp only [Heap.store]
   split <;> split <;> first | rfl | exact absurd ⟨‹_›, ‹_›⟩ this
 
+theorem octets_read (f : Nat → BitVec 8) : ∀ n p i, i < n →
+    HaleMemory.octets (HaleMemory.readLE f p n) i = f (p+i) := by
+  intro n
+  induction n with
+  | zero => intro p i h; omega
+  | succ n ih =>
+    intro p i h
+    have lt := (f p).isLt
+    cases i with
+    | zero =>
+      apply BitVec.eq_of_toNat_eq
+      simp only [HaleMemory.octets, HaleMemory.readLE, BitVec.toNat_ofNat, Nat.add_zero]
+      omega
+    | succ i =>
+      rw [HaleMemory.octets, HaleMemory.readLE, show ((f p).toNat + 256 * HaleMemory.readLE f (p+1) n) / 256 =
+        HaleMemory.readLE f (p+1) n by omega, ih (p+1) i (by omega), show p + 1 + i = p + (i + 1) by omega]
+
+/-- Storing the word that is there changes nothing. -/
+theorem store_load (m : Heap) (a : W) : m.store a 8 (m.load a 8) = m := by
+  funext p
+  unfold Heap.store
+  split
+  · rename_i lt
+    have small := read_lt (fun i => m (a + BitVec.ofNat 64 i)) 0 8
+    rw [Heap.load, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by simpa using small), octets_read _ _ _ _ lt]
+    congr 1
+    simp only [Nat.zero_add, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+    rw [BitVec.add_comm, BitVec.sub_add_cancel]
+  · rfl
+
 /-! ### Reads and stores on terms -/
 
 /-- A stored word: where, and what. The newest store comes first. -/
@@ -1054,14 +1084,50 @@ theorem take_below {a : Term} {n : Nat} : ∀ {xs rest : List Cell} {v : Term},
           exact ⟨ok.1, this.2⟩
       · cases h
 
-def Path.write (s : Path) (a v : Term) : Path := {s with cells := push a v s.cells}
+/-- `v` is the word that is at `a` already. -/
+def Path.keeps (s : Path) (a v : Term) : Bool :=
+  match seek a s.cells with
+  | .inl w => alike v w
+  | .inr after =>
+    match known a after s.reads with
+    | some k => alike v (.read k)
+    | none => false
+
+theorem Path.keeps_word {s : Path} (ok : s.Good) (m : Heap) {a v : Term} (h : s.keeps a v = true) :
+    s.word reg m v = (s.heap reg m).load (s.word reg m a) 8 := by
+  have found := seek_word (reg := reg) (c := oracle reg m s.reads) a m s.cells
+  unfold Path.keeps at h
+  split at h
+  · rename_i w eq
+    simp only [eq] at found
+    exact (alike_word h).trans found.symm
+  · rename_i after eq
+    simp only [eq] at found
+    split at h
+    · rename_i k hit
+      refine (alike_word h).trans (Eq.trans ?_ (found.trans (known_word m ok.ordered hit).2).symm)
+      simp [Term.word, Term.eval, mask_eight]
+    · cases h
+
+/-- A write. One of the word that is there already is none, and compilers
+    leave it out. -/
+def Path.write (s : Path) (a v : Term) : Path :=
+  {s with cells := if s.keeps a v then s.cells else push a v s.cells}
 
 theorem Path.write_word {s : Path} (ok : s.Good) (m : Heap) {a v : Term}
     (ha : a.within s.reads.length = true) (hv : v.within s.reads.length = true) :
     (s.write a v).Good ∧
     (s.write a v).heap reg m = (s.heap reg m).store (s.word reg m a) 8 (s.word reg m v) := by
+  cases same : s.keeps a v with
+  | true =>
+    have eq : s.write a v = s := by simp [Path.write, same]
+    rw [eq]
+    exact ⟨ok, by rw [Path.keeps_word ok m same, store_load]⟩
+  | false =>
+  have eq : s.write a v = {s with cells := push a v s.cells} := by simp [Path.write, same]
+  rw [eq]
   refine ⟨⟨ok.ordered, ?_⟩, push_word a v m s.cells⟩
-  simp only [Path.write, push]
+  simp only [push]
   split
   · rename_i h
     have := take_below ok.cells h
