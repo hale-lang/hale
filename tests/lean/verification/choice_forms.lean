@@ -23,7 +23,7 @@ private def unread : Tree → Bool
   | .stuck _ => true
   | _ => false
 
-/-! x86-64: `cmp rdi,rsi` and SETcc into a cleared register. -/
+/-! x86-64: `cmp rdi,rsi` and SETcc into a cleared register, or SBB. -/
 
 -- sete
 example : all 7 6 (sys [0x31, 0xc0, 0x48, 0x39, 0xf7, 0x0f, 0x94, 0xc0]) =
@@ -67,6 +67,12 @@ example : all 7 6 (sys [0x48, 0x8d, 0x04, 0xbd, 0x07, 0x00, 0x00, 0x00]) =
 -- lea no base far
 example : all 7 6 (sys [0x48, 0x8d, 0x04, 0xf5, 0x00, 0xf0, 0xff, 0xff]) =
     [some 18446744073709547560, some 137438949368, some 34359734312] := by decide +kernel
+-- cmp then sbb
+example : all 7 6 (sys [0x48, 0x39, 0xf7, 0x48, 0x19, 0xc0]) =
+    [some 0, some 0, some 18446744073709551615] := by decide +kernel
+-- neg by cmp of zero, sbb, or
+example : all 7 6 (sys [0x31, 0xc0, 0x48, 0x39, 0xf0, 0x48, 0x19, 0xc0, 0x48, 0x83, 0xc8, 0x05]) =
+    [some 18446744073709551615, some 18446744073709551615, some 18446744073709551615] := by decide +kernel
 /-! ARM64: `cmp x1,x2` and CSINC, CSINV or CSNEG. -/
 
 -- csinc eq
@@ -169,6 +175,9 @@ example : unread (sys [0x31,0xc0, 0x48,0x85,0xff, 0x0f,0x92,0xc0]) = true := by 
 -- xor eax,eax; cmp edi,esi is not read, and neither is the signed order
 -- of halves: cmp edi,7; setl al.
 example : unread (sys [0x31,0xc0, 0x83,0xff,0x07, 0x0f,0x9c,0xc0]) = true := by decide +kernel
+-- test rdi,rdi; sbb rax,rax, and cmp rdi,rsi; sbb rax,rcx.
+example : unread (sys [0x48,0x85,0xff, 0x48,0x19,0xc0]) = true := by decide +kernel
+example : unread (sys [0x48,0x39,0xf7, 0x48,0x19,0xc8]) = true := by decide +kernel
 -- setp al, the parity.
 example : unread (sys [0x31,0xc0, 0x48,0x39,0xf7, 0x0f,0x9a,0xc0]) = true := by decide +kernel
 -- tst x1,#0x18; csinc x0,x1,x2,lo: no subtraction's carry.

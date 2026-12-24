@@ -241,9 +241,9 @@ def State.weigh (s : State) (a : Term) (c : Term → Test) (pc : Nat) : Option N
   | .frame o => do
     let (n,v) ← s.frame.lookup o
     guard (n == 8)
-    return .go pc {s with flags := some (c v)}
+    return .go pc (s.subtracted (c v))
   | a => some (.emit (.load a 8) pc
-      {s with site := s.site+1, widths := (s.site,8) :: s.widths, flags := some (c (.read s.site))})
+      ({s with site := s.site+1, widths := (s.site,8) :: s.widths}.subtracted (c (.read s.site))))
 
 /-- A whole word of memory read, changed and written back by one
     instruction. The stack is not changed this way. -/
@@ -725,6 +725,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- ADD and SUB of two registers, or of a register to a word.
     guard (r != 4 && reg != 4)
     return .go next {s.put r (.add (s.get r) (s.get reg)) with flags := none}
+  | 0x19, .reg r =>
+    -- SBB of a register with itself: all ones where the subtraction
+    -- before it had a borrow, zero where it had none.
+    guard (r == reg && r != 4)
+    let t ← s.unsigned .lt
+    return .go next {s.put r (.pick 8 t.rel t.a t.b (.lit (2^64-1)) (.lit 0)) with flags := none}
   | 0x29, .reg r =>
     guard (r != 4 && reg != 4)
     return .go next {s.put r (.sub (s.get r) (s.get reg)) with flags := none}

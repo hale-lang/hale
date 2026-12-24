@@ -1643,6 +1643,19 @@ theorem decided_word {ts : List (Test × Bool)} {t : Test} {v : Bool} (h : decid
     | true => exact (refuted_none no ⟨hv, took⟩).elim
   · cases h
 
+/-- An operation on the bits of two terms, done where both are literals. -/
+def Term.bits (op : W → W → W) (term : Term → Term → Term) : Term → Term → Term
+  | .lit a, .lit b => .lit (op (BitVec.ofNat 64 a) (BitVec.ofNat 64 b)).toNat
+  | a, b => term a b
+
+theorem Term.bits_word {op : W → W → W} {term : Term → Term → Term}
+    (is : ∀ a b, (term a b).word reg c = op (a.word reg c) (b.word reg c)) (a b : Term) :
+    (Term.bits op term a b).word reg c = op (a.word reg c) (b.word reg c) := by
+  unfold Term.bits
+  split
+  · simp [Term.word, Term.eval]
+  · exact is _ _
+
 /-- A term with each conditional move replaced by what it moves on the
     path, where the tests decide that. -/
 def Term.chosen (ts : List (Test × Bool)) : Term → Term
@@ -1655,9 +1668,9 @@ def Term.chosen (ts : List (Test × Bool)) : Term → Term
   | .add a b => .add (a.chosen ts) (b.chosen ts)
   | .sub a b => .sub (a.chosen ts) (b.chosen ts)
   | .mul a b => .mul (a.chosen ts) (b.chosen ts)
-  | .band a b => .band (a.chosen ts) (b.chosen ts)
-  | .bor a b => .bor (a.chosen ts) (b.chosen ts)
-  | .bxor a b => .bxor (a.chosen ts) (b.chosen ts)
+  | .band a b => Term.bits (· &&& ·) .band (a.chosen ts) (b.chosen ts)
+  | .bor a b => Term.bits (· ||| ·) .bor (a.chosen ts) (b.chosen ts)
+  | .bxor a b => Term.bits (· ^^^ ·) .bxor (a.chosen ts) (b.chosen ts)
   | .shl a n => .shl (a.chosen ts) n
   | .shr a n => .shr (a.chosen ts) n
   | t => t
@@ -1682,6 +1695,8 @@ theorem Term.chosen_word {ts : List (Test × Bool)} (took : Taken reg c ts) (t :
     · show (if r.test n (a.word reg c) (b.word reg c) then (t.chosen ts).word reg c
         else (f.chosen ts).word reg c) = _
       rw [iht, ihf]
+  | band a b iha ihb | bor a b iha ihb | bxor a b iha ihb =>
+    rw [Term.chosen, Term.bits_word fun _ _ => rfl, iha, ihb]; rfl
   | _ => simp_all [Term.chosen, Term.word, Term.eval]
 
 /-- What is left to show under tests that may rule each other out. -/

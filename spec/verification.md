@@ -7458,6 +7458,13 @@ caller. Operations on narrower lanes, vector multiplication and shifts,
 constants loaded from beside the code, and VEX and EVEX instructions on
 vectors are not followed.
 
+A choice between two values may also be computed. On x86-64 the
+readers follow SETcc into a register that was cleared before the
+comparison, SBB of a register with itself after a subtraction, which is
+all ones on a borrow and zero otherwise, and LEA with a scaled index and
+no base. On ARM64 they follow CSINC, CSINV and CSNEG. Any other SBB is
+not followed.
+
 An `open` row gives the reason: an argument on the stack, a function
 with no entry of its own in the file, an entry of 1024 bytes or more,
 or an entry that uses vector registers in a way the reader does not
