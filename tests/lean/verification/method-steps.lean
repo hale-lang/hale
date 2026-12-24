@@ -151,3 +151,48 @@ example : dispatch .eight 0 [] [] scope [] [] [(2, .eight)] remove = none := by 
 
 -- and so is a store through a pointer that is no slot.
 example : dispatch .eight 0 [] [] scope [] [] [] remove = none := by decide +kernel
+
+/-! The flag in a byte register. On x86-64 a failing method writes its
+flag to the low byte of a register and returns that register's low
+half, so the returned word has the flag in its low byte and bytes of
+something else above it. `Term.low8` is that low byte as a term. -/
+
+private def others : Term := .band (.arg 5) (.lit (2^64 - 256))
+-- mov bpl,1 then mov eax,ebp: the low byte is 1 whatever RBP held.
+example : (Term.band (.bor others (.lit 1)) (.lit (2^32 - 1))).low8 = .lit 1 := by decide +kernel
+-- setl bl then mov eax,ebx: the low byte is the choice.
+example : (Term.band (.bor others (.pick 8 .lt (.arg 6) (.arg 2) (.lit 1) (.lit 0)))
+    (.lit (2^32 - 1))).low8 = .pick 8 .lt (.arg 6) (.arg 2) (.lit 1) (.lit 0) := by decide +kernel
+-- A literal is cut to its byte.
+example : (Term.lit 0x1ff).low8 = .lit 0xff := by decide +kernel
+-- A flag joined to a word whose low byte was not cleared is no literal:
+-- the low byte then depends on that word, and nothing is known of it.
+example : (Term.bor (.arg 5) (.lit 1)).low8 = .bor (.band (.arg 5) (.lit 255)) (.lit 1) := by
+  decide +kernel
+-- What the cut term evaluates to is the low byte of the term, on a
+-- register that holds anything.
+example (e : Env) : (Term.bor others (.lit 1)).low8.eval 4 (fun _ => 8) e =
+    (Term.bor others (.lit 1)).eval 4 (fun _ => 8) e &&& 255 :=
+  Term.low8_eval 4 (fun _ => 8) e _
+
+-- x86-64 code that returns its flag so: push rbp; xor ebp,ebp; test
+-- rsi,rsi; je +3; mov bpl,1; mov eax,ebp; pop rbp; ret. Read with the
+-- byte forms and cut to the low byte it returns 1 where RSI is not
+-- zero, and 0 where it is.
+private def flagged : List Nat :=
+  [0x55, 0x31,0xed, 0x48,0x85,0xf6, 0x74,0x03, 0x40,0xb5,0x01, 0x89,0xe8, 0x5d, 0xc3]
+private def returned : Tree → List Term
+  | .ret v => [v]
+  | .branch _ y n => returned y ++ returned n
+  | .step _ rest => returned rest
+  | _ => []
+example : returned (followSysVBytes 4096 [] [] flagged).low8 = [.lit 0, .lit 1] := by
+  decide +kernel
+-- setne bl on a register that holds an argument: mov rbx is not needed,
+-- RSI itself takes the byte. test rsi,rsi; setne sil; mov eax,esi; ret.
+private def setFlag : List Nat := [0x48,0x85,0xf6, 0x40,0x0f,0x95,0xc6, 0x89,0xf0, 0xc3]
+example : returned (followSysVBytes 4096 [] [] setFlag).low8 =
+    [.pick 8 .eq (.arg 6) (.lit 0) (.lit 0) (.lit 1)] := by decide +kernel
+-- Without the byte forms SETcc on a register that holds a word is not
+-- read, as before.
+example : returned (followSysV 4096 [] [] setFlag) = [] := by decide +kernel

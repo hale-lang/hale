@@ -43,6 +43,11 @@ structure State where
   tables : List (Int × Nat × Nat) := []
   -- The tests taken on the way here, each with how it came out.
   facts : List (Test × Bool) := []
+  -- Whether SETcc is read on a register that holds another word than
+  -- zero, as that word with its low byte replaced. A reader that asks
+  -- for it looks at the low byte of what it is given. Off unless a
+  -- reader is started with it.
+  bytewise : Bool := false
   site : Nat := 0
   -- How many bytes each load read, by its event number.
   widths : List (Nat × Nat) := []
@@ -1034,8 +1039,25 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let cc ← code[p+1]?
     let (_,operand,next) ← modrm base code (p+2) rex 0 s
     let .reg r := operand | none
-    guard (r != 4 && (rex != 0 || r < 4) && s.get r == .lit 0)
-    return .go next (s.put r (← s.choice (cc % 16) (.lit 1) (.lit 0)))
+    guard (r != 4 && (rex != 0 || r < 4))
+    let flag ← s.choice (cc % 16) (.lit 1) (.lit 0)
+    if s.get r == .lit 0 then return .go next (s.put r flag)
+    -- On a register that holds another word, the byte alone is the
+    -- flag and the rest of the word stays.
+    guard s.bytewise
+    return .go next (s.put r (.bor (.band (s.get r) (.lit (2^64 - 256))) flag))
+  if 0xb0 ≤ op && op < 0xb8 then
+    -- MOV r8,imm8 replaces the low byte of a register and keeps the
+    -- rest. Without REX the registers from 4 on are second bytes.
+    let r := op - 0xb0 + 8 * (rex % 2)
+    guard (r != 4 && (rex != 0 || r < 4))
+    return .go (p+2) (s.put r (.bor (.band (s.get r) (.lit (2^64 - 256))) (.lit (← code[p+1]?))))
+  if op == 0xc7 && !wide then
+    -- MOV of a literal to a doubleword in memory.
+    let (reg,operand,next) ← modrm base code (p+1) rex 4 s
+    let .mem a := operand | none
+    guard (reg % 8 == 0)
+    return ← s.store a 4 (.lit (← le32 code next)) (next+4)
   -- Everything below has a 64-bit operand size.
   guard wide
   if op == 0x0f then
@@ -1742,5 +1764,11 @@ def followSysV (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree
 /-- The same on AArch64. -/
 def followARM (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
   explore (Arm.step base noreturn quiet code) 256 0 {}
+
+/-- `followSysV` where SETcc is read on any register, for a function
+    that returns a flag in a byte: only the low byte of what it returns
+    is the flag, and `Tree.low8` is the tree a reader then looks at. -/
+def followSysVBytes (base : Nat) (noreturn quiet : List Int) (code : List Nat) : Tree :=
+  explore (step base noreturn quiet code) 256 0 {bytewise := true}
 
 end HaleTrace
