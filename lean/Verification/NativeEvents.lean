@@ -357,6 +357,20 @@ def sse (base : Nat) (code : List Nat) (p pre : Nat) (s : State) : Option Next :
     return .go next (s.lane d (if imm % 2 == 1 then y else x) (if imm / 2 % 2 == 1 then v else u))
   | _ => none
 
+/-- One of two words, by an x86 condition on the recorded comparison:
+    the unsigned orders of a subtraction, equal, not equal and the signed
+    orders of a whole-word compare. -/
+def State.choice (s : State) (cc : Nat) (yes no : Term) : Option Term := do
+  if cc == 2 || cc == 3 || cc == 6 || cc == 7 then
+    -- B, AE, BE and A: the unsigned order, which is the carry of a
+    -- subtraction. B and BE choose `yes` where it holds.
+    let t ← s.unsigned (if cc < 4 then .lt else .le)
+    return if cc % 2 == 0 then .pick 8 t.rel t.a t.b yes no else .pick 8 t.rel t.a t.b no yes
+  let c ← s.flags
+  let rel ← if cc == 4 || cc == 5 then some Rel.eq else
+    if c.bytes == 8 && 12 ≤ cc then some (if cc < 14 then Rel.lt else Rel.le) else none
+  return if cc % 2 == 0 then .pick c.bytes rel c.a c.b yes no else .pick c.bytes rel c.a c.b no yes
+
 def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
   let b0 ← code[pc]?
@@ -610,6 +624,15 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let .mem a := operand | none
     guard (reg != 4)
     return ← s.load a 1 reg next
+  if op == 0x0f && (code[p+1]?).any (· / 16 == 9) then
+    -- SETcc r8 writes the low byte alone. It is read where the register
+    -- holds zero, which makes the register the byte. Without REX the
+    -- registers from 4 on are the second bytes of the first four.
+    let cc ← code[p+1]?
+    let (_,operand,next) ← modrm base code (p+2) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4 && (rex != 0 || r < 4) && s.get r == .lit 0)
+    return .go next (s.put r (← s.choice (cc % 16) (.lit 1) (.lit 0)))
   -- Everything below has a 64-bit operand size.
   guard wide
   if op == 0x0f then
@@ -621,25 +644,9 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       -- IMUL r64,r64 keeps the low word of the product. What it leaves
       -- in the flags is not a comparison.
       return .go next {s.put reg (.mul (s.get reg) (s.get r)) with flags := none}
-    if cc == 0x42 || cc == 0x43 || cc == 0x46 || cc == 0x47 then
-      -- CMOVB, CMOVAE, CMOVBE and CMOVA: the unsigned order, which is
-      -- the carry of a subtraction. B and BE move where it holds.
-      let t ← s.unsigned (if cc < 0x44 then .lt else .le)
-      let (yes, no) := if cc % 2 == 0 then (s.get r, s.get reg) else (s.get reg, s.get r)
-      return .go next (s.put reg (.pick 8 t.rel t.a t.b yes no))
-    -- CMOVcc r64,r64 on the recorded comparison: equal, not equal and
-    -- the signed orders of a whole-word compare.
-    let c ← s.flags
-    let (rel, moves) ← match cc with
-      | 0x44 => some (Rel.eq, true)
-      | 0x45 => some (Rel.eq, false)
-      | 0x4c => if c.bytes == 8 then some (Rel.lt, true) else none
-      | 0x4d => if c.bytes == 8 then some (Rel.lt, false) else none
-      | 0x4e => if c.bytes == 8 then some (Rel.le, true) else none
-      | 0x4f => if c.bytes == 8 then some (Rel.le, false) else none
-      | _ => none
-    let v := if moves then Term.pick c.bytes rel c.a c.b (s.get r) (s.get reg)
-      else Term.pick c.bytes rel c.a c.b (s.get reg) (s.get r)
+    -- CMOVcc r64,r64.
+    guard (cc / 16 == 4)
+    let v ← s.choice (cc % 16) (s.get r) (s.get reg)
     return .go next (s.put reg v)
   if op == 0xff then
     -- INC and DEC of a whole register or word.
@@ -673,8 +680,11 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- displacement or an 8-bit one. It is arithmetic: nothing is read.
     let reg := m / 8 % 8 + 8 * (rex / 4 % 2)
     let b := sib % 8 + 8 * (rex % 2)
-    -- Without a displacement, base 5 means a 32-bit one and no base.
-    guard (reg != 4 && b != 4 && !(m / 64 == 0 && sib % 8 == 5))
+    guard (reg != 4 && b != 4)
+    if m / 64 == 0 && sib % 8 == 5 then
+      -- Without a displacement, base 5 means a 32-bit one and no base.
+      let scaled := (s.get index).doubled (sib / 64)
+      return .go (p+7) (s.put reg (scaled.offset (signed (← le32 code (p+3)) 32)))
     let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
     if m / 64 == 0 then return .go (p+3) (s.put reg sum)
     return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)))
@@ -971,14 +981,25 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let imms := (w >>> 10) % 64
     guard (rd != 31 && rn != 31 && imms + 1 == immr && 61 ≤ immr)
     return .go (pc+4) (s.put rd ((s.get rn).doubled (64 - immr)))
-  if w &&& 0xffe00c00 == 0x9a800000 then
+  if w &&& 0x3fe00800 == 0x1a800000 && w &&& 0xc0000400 != 0 then
     -- CSEL Xd,Xn,Xm: Xn where the recorded comparison holds as the
     -- condition says, Xm elsewhere. Register 31 is the zero register.
+    -- CSINC, CSINV and CSNEG have Xm plus one, inverted and negated
+    -- there, and are read on halves as well.
     let rm := (w >>> 16) % 32
     guard (rd != 31)
     let c ← s.flags
     let n := if rn == 31 then Term.lit 0 else s.get rn
     let m := if rm == 31 then Term.lit 0 else s.get rm
+    let m := match (w >>> 30) % 2, (w >>> 10) % 2, m with
+      | 0, 0, m => m
+      | 0, _, .lit k => .lit ((k + 1) % 2^64)
+      | 0, _, m => m.offset 1
+      | _, 0, .lit k => .lit (2^64 - 1 - k % 2^64)
+      | _, 0, m => .bxor m (.lit (2^64 - 1))
+      | _, _, m => .sub (.lit 0) m
+    let whole := w >>> 31 == 1
+    let (n, m) := if whole then (n, m) else (n.low32, m.low32)
     let cond := (w >>> 12) % 16
     if cond == 0 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b n m))
     if cond == 1 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b m n))

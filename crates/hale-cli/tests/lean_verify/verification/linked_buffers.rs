@@ -428,6 +428,7 @@ fn moves_of_two_words_keep_the_order_of_the_words() {
     assert_eq!(row(&m, "mirror")["status"], "linked");
     // The instruction forms on words, and what the readers refuse.
     check_examples(&dir, "vector_entries");
+    check_examples(&dir, "choice_forms");
     let (code, text) = audit(&dir, "app", "graph");
     assert_eq!(code, 0, "{text}");
     assert!(text.contains(" 0 flagged"), "{text}");
