@@ -127,3 +127,19 @@ pub(in crate::verbs) fn describe(row: &mut Value) {
         );
     }
 }
+
+/// Preserve the source theorem's assumptions and open items even when
+/// the additional linked-command proof is present.
+pub(in crate::verbs) fn linked(index: usize, row: &Value) -> Value {
+    json!({
+        "function":index, "symbol":"main", "theorem":"command_rendered",
+        "evidence":"instruction-semantics", "observation":"ordered_sampled_lines",
+        "sampling":row["theorem"], "member":row["output"]["member"],
+        "requires":["validated Wasm32 with faithful function names and runtime contracts",
+            "fresh instance entering main(0,0) with zeroed BSS",
+            "quiescent runtime, valid stack, no reentry or unexpected memory writes",
+            "successful bounded draws on the supplied tape",
+            "successful puts and signed decimal printf with trailing newline and no other output"],
+        "open":["generator_distribution","host_implementation","runtime_implementation"]
+    })
+}

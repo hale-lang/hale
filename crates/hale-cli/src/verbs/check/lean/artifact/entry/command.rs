@@ -3,6 +3,7 @@
 //! independent of the linked instruction stream.
 mod native;
 pub(super) mod program;
+pub(super) mod render;
 use super::*;
 use hale_model::proof::{Command, Print};
 pub(super) use native::literal_addresses;
