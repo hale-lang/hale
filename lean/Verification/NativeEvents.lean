@@ -1288,9 +1288,12 @@ def vector (w : Nat) : Bool :=
     ((k == 4 || k == 6 || k == 12 || k == 14) && (w >>> 26) % 2 == 1 && (w >>> 27) % 8 != 5)
 
 /-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
-    where the encoding says so and is refused elsewhere. -/
+    where the encoding says so and is refused elsewhere. An address
+    that is no multiple of four holds no instruction: fetching there
+    faults, so nothing is read at it, however the reading got there. -/
 def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (s : State) :
     Option Next := do
+  guard ((base + pc) % 4 == 0)
   let w ← le32 code pc
   if vector w then return ← simd w pc s
   let rd := w % 32

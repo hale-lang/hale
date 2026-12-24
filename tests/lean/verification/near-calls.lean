@@ -43,6 +43,18 @@ that is in the code, and stops otherwise. -/
 example : HaleTrace.plain [6] (HaleTrace.readSysVNear 4096 [4096] []
     [0x48,0xc7,0x04,0x24,0,0,0,0, 0xc3, 0x50, 0xe8,0xf1,0xff,0xff,0xff, 0x59, 0xc3] 9) = none := by
   decide +kernel
+-- ARM64. The callee adds one to X30 and returns, to an address that is
+-- no multiple of four. The caller has a byte of padding after its call,
+-- so that the bytes from there on are the mask, the restore and the
+-- return it would go on with. The processor cannot fetch there, and
+-- nothing is read: the pair is not a plain entry. With the padding and
+-- an aligned return it is the masked argument, as above.
+example : HaleTrace.plain [1] (HaleTrace.readARMNear 4096 [4096] []
+    (word 0x910007de ++ word 0xd65f03c0 ++ word 0xa9bf7bfd ++ word 0xaa0103e0 ++ word 0x97fffffc ++
+     [0] ++ word 0x92403c00 ++ word 0xa8c17bfd ++ word 0xd65f03c0) 8) = none := by decide +kernel
+-- A window that does not start at a multiple of four is not read either.
+example : HaleTrace.plain [1] (HaleTrace.readARMNear 4097 [4097] [] armPair 8) = none := by
+  decide +kernel
 -- ARM64. At 0: mov x30,x1; ret, which returns through an argument. At
 -- 8: stp x29,x30,[sp,#-16]!; bl 0; ldp x29,x30,[sp],#16; ret.
 example : HaleTrace.plain [1] (HaleTrace.readARMNear 4096 [4096] []
