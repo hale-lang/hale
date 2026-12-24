@@ -276,3 +276,92 @@ pub(crate) fn span<'a>(
         parts.iter().map(|p| p.0).collect(),
     ))
 }
+
+/// Read an immutable 8-byte word at `address` from a file-backed,
+/// non-writable loadable segment with no overlapping relocation.
+#[allow(dead_code)]
+pub(crate) fn readonly_word(
+    target: TargetSpec,
+    bytes: &[u8],
+    address: u64,
+) -> Result<Option<(u64, [u8; 8])>, String> {
+    let (file, _) = artifact(target, bytes, "")?;
+    let Some(end) = address.checked_add(8) else {
+        return Ok(None);
+    };
+    let overlaps = |rel_addr: u64| rel_addr < end && rel_addr.saturating_add(8) > address;
+    if let Some(mut dyn_rels) = file.dynamic_relocations() {
+        if dyn_rels.any(|(rel_addr, _)| overlaps(rel_addr)) {
+            return Ok(None);
+        }
+    }
+    for sec in file.sections() {
+        let base = sec.address();
+        if sec
+            .relocations()
+            .any(|(off, _)| overlaps(base.wrapping_add(off)))
+        {
+            return Ok(None);
+        }
+    }
+    let Some(section) = file.sections().find(|s| {
+        address >= s.address()
+            && address
+                .checked_sub(s.address())
+                .and_then(|d| d.checked_add(8))
+                .is_some_and(|lim| lim <= s.size())
+    }) else {
+        return Ok(None);
+    };
+    if matches!(
+        section.kind(),
+        object::SectionKind::Data
+            | object::SectionKind::UninitializedData
+            | object::SectionKind::Tls
+            | object::SectionKind::UninitializedTls
+            | object::SectionKind::ReadOnlyDataWithRel
+    ) {
+        return Ok(None);
+    }
+    let Some((sec_start, sec_filesize)) = section.file_range() else {
+        return Ok(None);
+    };
+    let offset_in_sec = address - section.address();
+    if offset_in_sec.checked_add(8).is_none_or(|n| n > sec_filesize) {
+        return Ok(None);
+    }
+    let Some(offset) = sec_start.checked_add(offset_in_sec) else {
+        return Ok(None);
+    };
+    let Some(data) = section.data_range(address, 8).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let Ok(word): Result<[u8; 8], _> = data.try_into() else {
+        return Ok(None);
+    };
+    let mut mappings = 0;
+    for segment in file.segments() {
+        if let Some(mapped) = segment.data_range(address, 8).map_err(|e| e.to_string())? {
+            let readonly = match segment.flags() {
+                // ELF: PF_W == 2, PF_R == 4.
+                object::SegmentFlags::Elf { p_flags } => p_flags & 2 == 0 && p_flags & 4 != 0,
+                // Mach-O: VM_PROT_READ == 1, VM_PROT_WRITE == 2.
+                object::SegmentFlags::MachO {
+                    initprot, maxprot, ..
+                } => initprot & 2 == 0 && maxprot & 2 == 0 && initprot & 1 != 0,
+                _ => false,
+            };
+            let mapped_offset = address
+                .checked_sub(segment.address())
+                .and_then(|d| segment.file_range().0.checked_add(d));
+            if !readonly || mapped_offset != Some(offset) || mapped != data {
+                return Ok(None);
+            }
+            mappings += 1;
+        }
+    }
+    if mappings != 1 {
+        return Ok(None);
+    }
+    Ok(Some((offset, word)))
+}
