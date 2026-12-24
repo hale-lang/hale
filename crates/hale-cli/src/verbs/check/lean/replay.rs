@@ -73,6 +73,7 @@ fn render_condition(c: &Condition<usize>, changed: Option<usize>, literal: fn(i6
 mod position;
 pub(super) mod quantity;
 mod structural;
+pub(in crate::verbs::check::lean) use structural::calls as structural_calls;
 mod invocation;
 
 // Retry without the global hint database when expansion of nonlinear
