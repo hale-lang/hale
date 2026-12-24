@@ -6633,8 +6633,8 @@ fixture across a list of target CPUs.
   the distinction between words, comparisons and arena handles.
   An `i64.shr_u` with a constant count uses the low six bits of
   that word and shifts in zeros. It consumes two words and leaves
-  one. Signed right shifts and variable counts remain outside the
-  fragment. Each frame admits up to 64 extra locals in at most 64
+  one. Signed right shifts and variable right shifts remain outside
+  this fragment. Each frame admits up to 64 extra locals in at most 64
   groups. The whole
   straight-line path has a 4096-instruction decoding limit including
   nested calls and returns. For an `i64.mul` with a negative literal
@@ -6647,13 +6647,36 @@ fixture across a list of target CPUs.
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
 * For the value of a private Wasm word function without a scratch
-  region, `WasmBranch.lean` also interprets empty blocks, `br` and
-  `br_if`. Branch depths count active blocks in the current function.
+  region, `WasmBranch.lean` also interprets empty blocks, `br`,
+  `br_if` and early `return`. Branch depths count active blocks in the current function.
   Each arm runs to completion with its own locals, operands and caller
   frames. The shared word comparison selects the returned value.
   Each path allows up to 512 instructions and six conditional branches.
   Both arms must check. A value derived this way supplies no fixed
   instruction trace for constant-time, step or deadline proofs.
+* A private Wasm value can also use the typed word comparison in
+  `WasmAgreement.lean`. Unsigned i64 order flips the high bit before a
+  signed comparison. A variable left shift uses the low six count
+  bits to select wrapping powers of two. An i32 shift uses five bits.
+  Wrapping to i32 discards the upper half. Extending an unsigned i32
+  fills it with zeros. The reader keeps arena handles separate from
+  these data words. Where the shared finite comparison cannot decide
+  a whole expression, it may compare a choice, sum or mask by its
+  parts. A negative verdict from the finite comparison is final.
+* `WasmTable.lean` follows direct helpers and reads little-endian words
+  from active data segments. The additional search has fuel 1024 and
+  spends one of twelve splits at a conditional branch or helper call.
+  Each load considers up to eight consecutive words starting at a
+  literal base. The proof compares the actual wrapped address and
+  adds the memory offset without wrapping. Every reachable load must
+  select a word wholly inside one unambiguous segment and the module's
+  initial memory. The shared finite checker verifies that coverage for
+  all inputs, even when the loaded value would be discarded. The caller
+  must preserve the initial bytes up to entry. When reached, the named
+  arena operations must succeed, create fresh children, preserve the
+  table bytes and implement their runtime contracts. The reader checks
+  the callee identities, signatures, parent and LIFO releases. This
+  conditional value path supplies no observation of cost or progress.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -7471,6 +7494,33 @@ it under `instruction_semantics`. A function whose ordered routine is
 open has no row. Hale does not check a fixed array's subscript at run time. For such a
 function `bounds_F`, where the package has it, speaks of the source
 alone, and nothing is shown of the entry.
+
+### Wasm32 array entries
+
+On Wasm32 the same ordered source routine and byte-memory comparison
+apply. `WasmArray.lean` resolves the private entry from the entire
+module. Local zero holds the caller arena. Remaining locals receive
+i32 array addresses or i64 scalars in parameter order. The entry
+returns one i64 word. Each arm of a branch carries its own stores and
+load results, so a copy can read what it just wrote. A malformed input
+return must preserve exactly the bytes that the source preserves.
+
+The reader lifts wrapping i32 addition, subtraction, exclusive or and
+left shifts up to an eight-byte access with zero memory offset.
+`WasmArrayProof.lean` uses the shared proof that every touched byte
+belongs to a declared array. Under
+`declared_bytes_inside_initial_wasm_memory`, truncating those addresses
+to 32 bits preserves each load and store and all the bytes fit.
+The caller also supplies `live_layout`. The three named runtime calls
+above must return and preserve declared arrays. The proof assumes no
+separation between array parameters.
+
+A linked row records the Wasm ABI, argument locals, runtime roles and
+premises. Ingestion checks `carries_F` against the symbol bytes and
+`shape_F` in the same module. A separate function proof leaves the
+claim's own ordinal unchanged. Missing entries, unsupported calls
+and SIMD outside the reader can leave individual rows open. Other
+uninterpreted reachable operations fail the proof.
 
 ### Linked Wasm service histories
 

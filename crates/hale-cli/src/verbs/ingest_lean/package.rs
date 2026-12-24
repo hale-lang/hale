@@ -737,7 +737,7 @@ fn inventory_with_origins<'a>(
                 }
                 match row["status"].as_str() {
                     Some("linked") => {
-                        components::linked(row, id)?;
+                        components::linked(row, id, a["target"].as_str().unwrap_or_default())?;
                         let root = origins.read(row, "theorem")?;
                         if !(alone || roots.contains(format!("execution_{id}").as_str())) || !roots.insert(root) {
                             return Err(format!("missing source execution for linked buffer {id}"));

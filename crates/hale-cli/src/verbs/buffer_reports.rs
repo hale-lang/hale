@@ -77,6 +77,17 @@ pub(super) fn linked(
             "runtime_calls_preserve_declared_arrays"]})
 }
 
+/// The Wasm module supplies the local types and function indices.
+pub(super) fn linked_wasm(id: usize, symbol: &str, registers: &[u32]) -> Value {
+    json!({"function":id,"symbol":symbol,"status":"linked","theorem":format!("carries_{id}"),
+        "source":format!("source_{id}"),"evidence":"instruction-semantics",
+        "observation":"return_and_declared_arrays","bounds":"proved","registers":registers,
+        "abi":"wasm32","runtime":{"roles":["lotus_arena_create_subregion",
+            "lotus_arena_destroy","lotus_set_caller_arena"]},
+        "requires":["live_layout","declared_bytes_inside_initial_wasm_memory",
+            "runtime_calls_return","runtime_calls_preserve_declared_arrays"]})
+}
+
 pub(super) fn unlinked(id: usize, symbol: &str, reason: &str) -> Value {
     json!({"function":id,"symbol":symbol,"status":"open","reason":reason})
 }

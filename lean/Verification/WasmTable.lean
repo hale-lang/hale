@@ -1,7 +1,8 @@
 /- Read-only tables in private word entries. No imported memory or
    imported global or store. The caller supplies the active data bytes
-   unchanged at entry, and the named runtime calls preserve them. The address arithmetic itself wraps at i32; the memarg
-   offset and the end of the access do not wrap. -/
+   unchanged at entry, and the named runtime calls preserve them.
+   Address arithmetic wraps at i32. The memarg offset and the end
+   of the access do not wrap. -/
 namespace HaleWasm
 open HaleWord
 
@@ -25,14 +26,29 @@ private def tableWindow (b : Bytes) (base : Nat) (addr : Expr) (offset : Nat) :
         found := .pick .eq addr key (.lit 1) found
   return (value,found)
 
+-- The implication checked by readTable is a fact about all words,
+-- including upper bits that never enter the address calculation.
+private def covered (arity : Nat) (reached found : Expr) : Bool :=
+  finiteAgree (some (.pick .eq reached (.lit 0) (.lit 1) found))
+    (.lit 1 : HaleIR.Expr arity .word)
+
+private theorem covered_on_path {arity : Nat} {reached found : Expr}
+    (ok : covered arity reached found = true) (ρ : HaleIR.Inputs arity)
+    (go : reached.eval (List.ofFn ρ) = some 1) :
+    found.eval (List.ofFn ρ) = some 1 := by
+  have h := finite_agree (code := some (.pick .eq reached (.lit 0) (.lit 1) found))
+    (body := (.lit 1 : HaleIR.Expr arity .word)) ok ρ
+  cases ef : found.eval (List.ofFn ρ) <;>
+    simp [run, Expr.eval, go, ef, Cmp.select, HaleIR.eval] at h ⊢
+  exact h
+
 private def readTable (b : Bytes) (arity : Nat) (addr : Expr) (offset : Nat)
     (reached : Expr) : Option Expr := do
   let base ← match addr with
     | .lit a | .band (.add (.lit a) _) _ | .band (.add _ (.lit a)) _ => some a.toNat
     | _ => none
   let (value,found) ← tableWindow b base addr offset
-  let safe := Expr.pick .eq reached (.lit 0) (.lit 1) found
-  guard (finiteAgree (some safe) (.lit 1 : HaleIR.Expr arity .word))
+  guard (covered arity reached found)
   return value
 
 /-- Private values only. Both successors and any called body are

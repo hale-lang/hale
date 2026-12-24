@@ -140,7 +140,12 @@ example : shape_{id}.widths = [{widths}] := rfl"
 }
 
 /// The report of a linked entry, against the premises of the theorem.
-pub(super) fn linked(row: &Value, id: u64) -> Result<(), String> {
+pub(super) fn linked(row: &Value, id: u64, target: &str) -> Result<(), String> {
+    if target.starts_with("wasm32-") {
+        let symbol: String = field(row, "symbol")?;
+        let registers: Vec<u32> = field(row, "registers")?;
+        return contract(row, buffer_reports::linked_wasm(id as usize, &symbol, &registers));
+    }
     let registers: Vec<u32> = field(row, "registers")?;
     let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
     let symbol: String = field(row, "symbol")?;
@@ -152,6 +157,19 @@ pub(super) fn linked(row: &Value, id: u64) -> Result<(), String> {
 /// code read at this address, for the reader of the artifact's target.
 fn entry(row: &Value, target: &str, lean: &mut String) -> Result<(), String> {
     let id = index(row, "function")?;
+    if target.starts_with("wasm32-") {
+        let registers: Vec<u32> = field(row, "registers")?;
+        let symbol: String = field(row, "symbol")?;
+        let bytes = symbol.as_bytes();
+        writeln!(
+            lean,
+            "
+example : HaleWasm.ArrayCarries source_{id} {registers:?}
+    (HaleWasm.Trace.arrayEntry artifactBytes {bytes:?} shape_{id}.widths) := carries_{id}"
+        )
+        .unwrap();
+        return Ok(());
+    }
     let (reader, stack) = if target.starts_with("aarch64") {
         ("followARM", 31)
     } else if target.starts_with("x86_64") {

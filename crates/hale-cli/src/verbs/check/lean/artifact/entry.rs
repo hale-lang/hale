@@ -725,6 +725,13 @@ pub(super) fn emit<'a>(
     let mut has_countdown = false;
     // The entries read as scratch entries, for the claims below.
     let mut scratched = BTreeSet::new();
+    let mut conditional_values = BTreeSet::new();
+    const VALUE_REQUIRES: &str = concat!(
+        "when reached, active table bytes unchanged at entry, ",
+        "lotus_arena_create_subregion returns a fresh child, ",
+        "lotus_arena_destroy releases that child, lotus_set_caller_arena installs the parent, ",
+        "and these calls return and preserve table bytes"
+    );
     for &f in &functions {
         let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
         if body.ranked_value.is_some() {
@@ -849,7 +856,8 @@ pub(super) fn emit<'a>(
                         text.push_str(lib);
                     }
                 }
-                info["requires"] = json!("if reached, active table bytes unchanged at entry and preserved by successful arena create, destroy and caller-slot operations with fresh children");
+                conditional_values.insert(f);
+                info["requires"] = json!(VALUE_REQUIRES);
                 value = format!("({value}).orElse (fun _ => HaleWasm.checkedValue artifactBytes {name} {arity})");
             } else if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
@@ -1086,6 +1094,11 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt)
             }
         }
         let mut record = json!({"ordinal":n,"function":f,"symbol":entry.name,"theorem":format!("{label}_bytes")});
+        if conditional_values.contains(&f)
+            || matches!(property, Property::Pair(g) if conditional_values.contains(&g))
+        {
+            record["requires"] = json!(VALUE_REQUIRES);
+        }
         if b.export {
             record["export"] = json!(entry.name);
         }
@@ -1129,7 +1142,7 @@ theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}
                         .map_err(|why| format!("`{name}` {why}"))
                 };
                 let (code, spec) = (word(&entry.name)?, word(&reference.name)?);
-                let convert = model_tactic(wasm && text.contains(WASM_AGREEMENT));
+                let convert = model_tactic(conditional_values.contains(&f));
                 // The model's theorem lists the group's entries by
                 // function id, each once: `at_entry` is this member's.
                 let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
