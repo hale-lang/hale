@@ -16,6 +16,7 @@ mod components;
 mod device;
 mod inferred;
 mod lifecycle;
+mod methods;
 mod origin;
 mod structural;
 mod wasm;
@@ -1489,6 +1490,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
     wasm_receiver::histories(&manifest, &rows)?;
+    methods::check(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),

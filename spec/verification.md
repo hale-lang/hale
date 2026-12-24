@@ -8379,6 +8379,23 @@ to the step the method is held to. Any other ordinal keeps its
 model theorem, is listed in `coverage.model_only_ordinals`, and
 refuses nothing.
 
+For each bound invocation claim, package ingestion compares the complete
+set of `Functional.invoke_M` occurrences in the imported model statement
+with the method IDs in its bindings. Each ID needs a unique linked
+method and entry. Before folding, the linked theorem must use the model
+claim directly and, for a refinement, the reference member proof.
+On native targets the audit follows the method tree, the claim relation,
+`handles_M` and its reply definition. On Wasm it checks the service tree,
+locations, invocation dependency and word or record premise. The reported
+observation must agree. This checks the assignment of existing proofs
+to methods. It supplies no additional evidence about physical layouts,
+external effects or the source-to-model translation.
+
+For a native state-only invocation, the step equality uses the same
+absent response as the model (`none` for an optional word or `()` for
+an empty record). The linked postcondition observes only the commit.
+There is no claim about a returned word.
+
 `tests/lean/verification/settings.hl` has four such claims. `prior`
 holds the seam `Panel::commit` to the reference `previous_level`.
 `receipt`, `stored` and `value` relate the handler `Panel::apply`'s

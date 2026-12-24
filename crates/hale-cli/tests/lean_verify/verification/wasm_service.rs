@@ -1055,6 +1055,7 @@ fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("HaleReference.member c_0.2.2"));
     assert!(proof.contains("Scalar.attempts"));
+    audit_method_group(&dir, "app.wasm");
     // Same store, changed returned word. Check against the original law.
     fs::write(
         &path,

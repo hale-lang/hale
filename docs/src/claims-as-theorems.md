@@ -2808,6 +2808,17 @@ theorem is about is one run of one method. It does not follow the
 claim through the method's callers or through the dispatch that
 reaches it.
 
+For an example with two methods, look at `calibration` in
+`tests/lean/regressions/wasm-knob.hl`. Both `Board.tune` and
+`Knob.replace` return the previous reading plus two. The audit checks
+which method each proof covers, even though the returned words agree.
+Swapping the two bindings' proof names, dropping one of them, or
+calling a word result a receipt fails `hale ingest-lean --package`.
+A group the target cannot fully bind keeps its source theorem.
+For a native method that updates state without returning a value,
+`method-commit` covers just that update. The proof makes no promise
+about a reply.
+
 None of this needs an annotation. `tests/lean/regressions/wasm-dial.hl`
 has a handler over a child's method and no `@idempotent` anywhere. Its
 two `ensures` claims select the handler, the model finds the child

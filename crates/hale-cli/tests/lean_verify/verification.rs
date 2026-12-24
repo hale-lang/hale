@@ -104,6 +104,66 @@ fn manifest(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
 }
 
+fn audit_methods(
+    dir: &Path,
+    app: &str,
+    m: &serde_json::Value,
+    dest: &str,
+) -> (i32, String, String) {
+    fs::write(dir.join("pkg/MANIFEST.json"), m.to_string()).unwrap();
+    run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            app,
+            "-o",
+            dest,
+        ],
+        dir,
+    )
+}
+
+// Both targets can bind the two members of calibration in wasm-knob.hl.
+// Keep the same ordinal, source and artifact for every control.
+fn audit_method_group(dir: &Path, app: &str) {
+    let path = dir.join("pkg/MANIFEST.json");
+    let bytes = fs::read(&path).unwrap();
+    let original = manifest(dir);
+    let mut m = original.clone();
+    m["artifact"]["bindings"].as_array_mut().unwrap().reverse();
+    let (code, out, err) = audit_methods(dir, app, &m, "reversed");
+    assert_eq!(code, 0, "{out} {err}");
+    for (case, reason) in [
+        ("swapped", "method binding mismatch"),
+        ("partial", "incomplete method bindings"),
+        ("receipt", "method observation mismatch"),
+        ("step", "method binding mismatch"),
+    ] {
+        let mut m = original.clone();
+        let rows = m["artifact"]["bindings"].as_array_mut().unwrap();
+        let mut pair = rows.iter_mut().filter(|b| b["ordinal"] == 2);
+        let (one, two) = (pair.next().unwrap(), pair.next().unwrap());
+        match case {
+            "swapped" => std::mem::swap(&mut one["theorem"], &mut two["theorem"]),
+            "partial" => {
+                let removed = two["function"].clone();
+                rows.retain(|r| r["ordinal"] != 2 || r["function"] != removed);
+            }
+            "receipt" => one["observation"] = "method-commit-and-receipt".into(),
+            "step" => one["theorem"] = format!("handles_{}", one["function"]).into(),
+            _ => unreachable!(),
+        }
+        let (code, out, err) = audit_methods(dir, app, &m, case);
+        assert_ne!(code, 0, "{case}: {out} {err}");
+        assert!(err.contains(reason), "{case}: {out} {err}");
+        assert!(!dir.join(case).join("coverage.json").exists());
+    }
+    fs::write(path, bytes).unwrap();
+}
+
 #[test]
 fn deadlock_freedom_follows_the_binding_at_the_read() {
     let dir = scratch("deadlock-read-site");
