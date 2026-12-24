@@ -4257,6 +4257,58 @@ the handle to the right allocation and relating its actual status and
 heap to the host contract remain external obligations. The conditional
 root contributes no additional model claim or linked evidence.
 
+**Extended signed interval rules, memory-mapped weights and two-stage buffer pipelines**
+
+The signed word interval calculus (`HaleIR.Range`) extends correlated
+difference and range derivations across:
+
+- signed negation (`neg`, `byNeg`), left shifts (`shl`), and nonnegative
+  logical right-shift scaling and quotient error (`shr`, `shrDiff`, used
+  for offset-binary round-to-nearest fixed-point downscaling);
+- dual-quantized bilinear product differences (`byBilinear` and
+  `byBilinearAlt`), choosing the tighter safe decomposition when both
+  operands carry approximation error;
+- additive/subtractive offset composition (`byAddRight`, `bySubRight`,
+  `byAddLeft`, `bySubLeft`) and reflected `BitVec 64` commutative-ring
+  reassociation/cancellation (`HaleIR.Algebra.eq_of_norm` with
+  `HaleIR.Range.byEqual`) inside `exactDelta`;
+- guard-refined conditional branches (`choose`, `chooseWith`, `refine*`)
+  and compositional saturation/ReLU trees (`IsClamp`, `clampBounds`,
+  `clampBothDiff`, `clampRightDiff`, `clampLeftDiff`), accounting
+  explicitly for clipping whenever the reference range exceeds the clamp
+  window.
+
+When a written transfer has read-only array input ports distinct from
+the output port, `MANIFEST.json.mapped_weights` records
+`mapped_transfer_*` (`HaleIR.Buffer.Mapped.WordTransfer` or
+`ScatterTransfer`) and, when dispatches are present, `mapped_dispatch_*`
+(`dispatchedMapped`). `Mapped.Placement` requires arena ownership and
+privacy only on the output port and unmapped arena input ports, while
+requiring `Fits` and byte-span disjointness from the output span on
+read-only memory-mapped weight ports.
+
+For a sequential two-stage routine executing Stage 1 into intermediate
+array port `mid_port` and Stage 2 from `mid_port` (and outer read-only
+ports) into `out_port ≠ mid_port`, `MANIFEST.json.buffer_pipelines`
+records `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) when both
+underlying stage buffer programs are selected. There is no model or
+linked claim credit: an ordinary `require ensures` claim over a wrapper
+whose Stage 2 reads another array parameter after Stage 1's store
+remains open because callers may alias array arguments. Under explicit
+`Fits` and `Separated` (disjointness of Stage 2's non-`mid_port` ports
+from `mid_port`), `pipeline_P` proves the two-stage byte frame, each
+reported `end_to_end` error interval against pre-state two-stage
+references, and Stage 2's unconditional `output_ranges` on an arbitrary
+intermediate heap (`independentStage2`). When Stage 1 is a status-checked external
+dispatch wrapper with `--lean-derive`, `pipeline_accel_P`
+(`composeAcceleratedStage1`) preserves Stage 2's unconditional
+saturation ranges and outer frame under Stage 1's write-frame contract
+alone (without requiring a device accuracy premise), recovers the exact
+two-stage full-precision error intervals on device failure, and composes
+Stage-2 perturbation intervals on device success. `hale ingest-lean
+--package` verifies every mapped-weight and pipeline root, stage link,
+port list, and interval in the Lean kernel before reporting coverage.
+
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
 the first failed leaf of the unsuccessful derivation, with assumptions

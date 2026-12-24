@@ -3334,13 +3334,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         sample_bounds.record(&evidence, row.ordinal);
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
+                    algebraic |= evidence.iter().any(replay::uses_algebra);
                     for (member, ev) in evidence.iter().enumerate() {
                         if let hale_types::proof::Evidence::Algebra(ap) = ev {
-                            algebraic = true;
                             measured |= replay::quantity::uniform_quantity_domain(&ap.domains, ap.result_domain.as_ref()).is_some();
                         }
                         if let hale_types::proof::Evidence::Refinement { entries, .. } = ev {
-                            algebraic |= entries.iter().any(|(_, _, p)| p.is_some());
                             measured |= replay::quantity::refinement_uniform_quantity(entries).is_some();
                         }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
@@ -3967,10 +3966,24 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     has_refinement |= !arrays.is_empty() || ordered_arrays;
     has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     let mut buffer_definitions = String::new();
-    let (buffers, array_steps) = if arrays.is_empty() && !ordered_arrays { Default::default() } else {
-        replay::buffer::shapes(&mut buffer_definitions, arrays, &mut transfers, model,
-            routine_sites, &mut structural_definitions, returns)
-    };
+    let (buffers, array_steps, mapped_weights, buffer_pipelines) =
+        if arrays.is_empty() && !ordered_arrays {
+            Default::default()
+        } else {
+            replay::buffer::shapes(
+                &mut buffer_definitions,
+                arrays,
+                &mut transfers,
+                model,
+                routine_sites,
+                &mut structural_definitions,
+                returns,
+            )
+        };
+    algebraic |= buffer_definitions.contains("HaleIR.Algebra.")
+        || structural_definitions.contains("HaleIR.Algebra.");
+    has_interval |= buffer_definitions.contains("HaleIR.Range.")
+        || structural_definitions.contains("HaleIR.Range.");
     if (adapters || functional || replay::binds_calls(&structural_definitions)) && with_derivation {
         pr.push_str("import Lower\n");
     }
@@ -4180,6 +4193,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     if !array_steps.is_empty() {
         extra.push_str(&format!("  \"array_routines\": {},\n", serde_json::Value::Array(array_steps)));
+    }
+    if !mapped_weights.is_empty() {
+        extra.push_str(&format!("  \"mapped_weights\": {},\n", serde_json::Value::Array(mapped_weights)));
+    }
+    if !buffer_pipelines.is_empty() {
+        extra.push_str(&format!("  \"buffer_pipelines\": {},\n", serde_json::Value::Array(buffer_pipelines)));
     }
     if !projections.is_empty() {
         extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));

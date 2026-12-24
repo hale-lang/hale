@@ -233,6 +233,18 @@ pub(crate) fn derive(
             _ => {}
         }
     }
+    if terms {
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let TopDecl::Fn(f) = item else {
+                continue;
+            };
+            if f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
+                if let Some(pipe) = evaluator.pipeline(f, &facts.devices, &facts.buffers, typed) {
+                    facts.pipelines.insert(f.name.name.clone(), pipe);
+                }
+            }
+        }
+    }
     if terms && !facts.meanings.scalars.is_empty() {
         quantity::project(&mut facts, &mut evaluator);
     }
@@ -1290,7 +1302,15 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                         let buf = projection.as_ref().map_err(|why| {
                             diagnostic::projection(name, why, b.projection_issue.as_ref())
                         })?;
-                        evidence.push(decide::buffer(*id, name, b, buf, spec)?);
+                        evidence.push(decide::buffer(
+                            search,
+                            &m.analyses.proof_bodies.meanings,
+                            *id,
+                            name,
+                            b,
+                            buf,
+                            spec,
+                        )?);
                         continue;
                     }
                 }

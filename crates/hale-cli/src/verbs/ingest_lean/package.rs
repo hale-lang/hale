@@ -959,6 +959,192 @@ fn inventory_with_origins<'a>(
         }
     }
     device::inventory(m, &mut roots)?;
+    if m.get("mapped_weights").is_some() {
+        for row in rows(m, "mapped_weights")? {
+            let fn_id = row["function"].as_u64().ok_or("invalid mapped_weights function")?;
+            let fn_usize = usize::try_from(fn_id).map_err(|_| "invalid mapped_weights function")?;
+            let transfer_thm = theorem(row, "transfer")?;
+            let mapped_thm = theorem(row, "theorem")?;
+            let out_port = row["output_port"]
+                .as_u64()
+                .and_then(|p| usize::try_from(p).ok())
+                .ok_or("invalid mapped_weights output_port")?;
+            let eligible: Vec<usize> = serde_json::from_value(row["eligible_ports"].clone())
+                .map_err(|_| "invalid mapped_weights eligible_ports")?;
+            if eligible.is_empty()
+                || eligible.contains(&out_port)
+                || mapped_thm != format!("mapped_{transfer_thm}")
+                || !roots.contains(transfer_thm)
+                || !roots.contains(format!("store_{fn_id}").as_str())
+                || !roots.insert(mapped_thm)
+            {
+                return Err(format!("invalid mapped_weights record for function {fn_id}"));
+            }
+            let dispatches_val: Vec<Value> = match row.get("dispatches") {
+                None => Vec::new(),
+                Some(_) => {
+                    let ds = rows(row, "dispatches")?;
+                    if ds.is_empty() {
+                        return Err(format!("empty mapped_weights dispatches for {fn_id}"));
+                    }
+                    for d in ds {
+                        let owner = d["owner"].as_u64().ok_or("invalid mapped dispatch owner")?;
+                        let external = d["external"]
+                            .as_u64()
+                            .ok_or("invalid mapped dispatch external")?;
+                        let disp_thm = theorem(d, "dispatch")?;
+                        let mdisp_thm = theorem(d, "theorem")?;
+                        if disp_thm != format!("dispatch_{owner}_{external}_{fn_id}")
+                            || mdisp_thm != format!("mapped_{disp_thm}")
+                            || !roots.contains(disp_thm)
+                            || !roots.insert(mdisp_thm)
+                        {
+                            return Err(format!("invalid mapped dispatch for function {fn_id}"));
+                        }
+                    }
+                    ds.to_vec()
+                }
+            };
+            let expected = crate::verbs::buffer_reports::mapped_transfer(
+                fn_usize,
+                transfer_thm,
+                mapped_thm,
+                out_port,
+                &eligible,
+                &dispatches_val,
+            );
+            if row != &expected {
+                return Err(format!("invalid mapped_weights contract for function {fn_id}"));
+            }
+        }
+    }
+    if m.get("buffer_pipelines").is_some() {
+        let mut seen_pipes = BTreeSet::new();
+        for row in rows(m, "buffer_pipelines")? {
+            let fn_id = row["function"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid pipeline function")?;
+            let s1_id = row["stage1"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid pipeline stage1")?;
+            let s2_id = row["stage2"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid pipeline stage2")?;
+            let pipe_thm = theorem(row, "theorem")?;
+            let ports1: Vec<usize> = serde_json::from_value(row["ports1"].clone())
+                .map_err(|_| "invalid pipeline ports1")?;
+            let ports2: Vec<usize> = serde_json::from_value(row["ports2"].clone())
+                .map_err(|_| "invalid pipeline ports2")?;
+            let mid_port = row["mid_port"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid pipeline mid_port")?;
+            let out_port = row["out_port"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid pipeline out_port")?;
+            let widths: Vec<Option<usize>> = serde_json::from_value(row["widths"].clone())
+                .map_err(|_| "invalid pipeline widths")?;
+            let reads: Vec<(usize, Option<usize>)> = serde_json::from_value(row["reads"].clone())
+                .map_err(|_| "invalid pipeline reads")?;
+            let e2e = rows(row, "end_to_end")?;
+            let out_ranges = rows(row, "output_ranges")?;
+            let eligible_mapped: Vec<usize> =
+                serde_json::from_value(row["eligible_mapped_ports"].clone())
+                    .map_err(|_| "invalid pipeline eligible_mapped_ports")?;
+            if mid_port == out_port
+                || eligible_mapped.contains(&mid_port)
+                || eligible_mapped.contains(&out_port)
+                || !seen_pipes.insert(fn_id)
+                || pipe_thm != format!("pipeline_{fn_id}")
+                || !roots.contains(format!("bytes_{s1_id}").as_str())
+                || !roots.contains(format!("bytes_{s2_id}").as_str())
+                || !roots.insert(pipe_thm)
+            {
+                return Err(format!("invalid buffer_pipeline root for function {fn_id}"));
+            }
+            for entry in e2e {
+                let [lo, hi] = rows(entry, "error")? else {
+                    return Err("invalid pipeline end_to_end error".into());
+                };
+                if !matches!((lo.as_i64(), hi.as_i64()), (Some(a), Some(b)) if a <= b) {
+                    return Err("invalid pipeline end_to_end interval".into());
+                }
+            }
+            for entry in out_ranges {
+                let [lo, hi] = rows(entry, "range")? else {
+                    return Err("invalid pipeline output_range".into());
+                };
+                if !matches!((lo.as_i64(), hi.as_i64()), (Some(a), Some(b)) if a <= b) {
+                    return Err("invalid pipeline output_range interval".into());
+                }
+            }
+            let accel_val = if let Some(acc) = row.get("accelerated_stage1") {
+                let accel_thm = theorem(acc, "theorem")?;
+                let w_id = acc["wrapper"].as_u64().ok_or("invalid accel wrapper")?;
+                let ext_id = acc["external"].as_u64().ok_or("invalid accel external")?;
+                let fb_id = acc["fallback"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("invalid accel fallback")?;
+                let disp_thm = theorem(acc, "dispatch")?;
+                let success = acc["success_status"]
+                    .as_i64()
+                    .ok_or("invalid accel success_status")?;
+                let expected_acc = json!({
+                    "theorem": format!("pipeline_accel_{fn_id}"),
+                    "wrapper": w_id,
+                    "external": ext_id,
+                    "fallback": s1_id,
+                    "dispatch": format!("dispatch_{w_id}_{ext_id}_{s1_id}"),
+                    "success_status": success,
+                    "status": "conditional",
+                    "independent_stage2_saturation_on_untrusted_device": "proved_under_frame",
+                    "recovery_on_device_failure": "proved_under_frame_and_mapped_placement",
+                    "requires": [
+                        crate::verbs::buffer_reports::FITS,
+                        "mid_port_ne_out_port",
+                        "stage2_non_mid_ports_disjoint_from_mid_port",
+                        "stage1_mapped_placement",
+                        "stage1_device_writes_only_mid_words"
+                    ]
+                });
+                if fb_id != s1_id
+                    || accel_thm != format!("pipeline_accel_{fn_id}")
+                    || acc != &expected_acc
+                    || m["derivation"]["theorem"] != "derivation_checked"
+                    || !roots.contains(disp_thm)
+                    || !roots.insert(accel_thm)
+                {
+                    return Err(format!("invalid accelerated_stage1 for pipeline {fn_id}"));
+                }
+                Some(acc.clone())
+            } else {
+                None
+            };
+            let expected = crate::verbs::buffer_reports::pipeline_report(
+                fn_id,
+                s1_id,
+                s2_id,
+                &ports1,
+                &ports2,
+                mid_port,
+                out_port,
+                &widths,
+                &reads,
+                e2e,
+                out_ranges,
+                &eligible_mapped,
+                accel_val,
+            );
+            if row != &expected {
+                return Err(format!("invalid buffer_pipeline contract for function {fn_id}"));
+            }
+        }
+    }
     inferred::inventory(m, &mut roots)?;
     lifecycle::inventory(m, &mut roots)?;
     if roots.is_empty() {
@@ -990,6 +1176,12 @@ fn inventory_with_origins<'a>(
     if let Some(pairs) = m.get("lifecycle_pairs") {
         summary["lifecycle_pairs"] = pairs.clone();
     }
+    if let Some(mw) = m.get("mapped_weights") {
+        summary["mapped_weights"] = mw.clone();
+    }
+    if let Some(bp) = m.get("buffer_pipelines") {
+        summary["buffer_pipelines"] = bp.clone();
+    }
     Ok((roots, summary))
 }
 
@@ -998,6 +1190,51 @@ fn inventory_with_origins<'a>(
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     device::check_callees(m, declarations)?;
+    for row in m["mapped_weights"].as_array().into_iter().flatten() {
+        let name = theorem(row, "theorem")?;
+        let transfer = theorem(row, "transfer")?;
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        if !proof.proof_uses.contains(transfer) {
+            return Err(format!("mapped transfer dependency mismatch for {name}"));
+        }
+        for d in row["dispatches"].as_array().into_iter().flatten() {
+            let mdisp = theorem(d, "theorem")?;
+            let disp = theorem(d, "dispatch")?;
+            let dproof = declarations
+                .get(mdisp)
+                .ok_or_else(|| format!("missing theorem `{mdisp}`"))?;
+            if !dproof.proof_uses.contains(disp) {
+                return Err(format!("mapped dispatch dependency mismatch for {mdisp}"));
+            }
+        }
+    }
+    for row in m["buffer_pipelines"].as_array().into_iter().flatten() {
+        let name = theorem(row, "theorem")?;
+        let s1 = row["stage1"].as_u64().ok_or("invalid pipeline stage1")?;
+        let s2 = row["stage2"].as_u64().ok_or("invalid pipeline stage2")?;
+        let proof = declarations
+            .get(name)
+            .ok_or_else(|| format!("missing theorem `{name}`"))?;
+        let b1 = format!("bytes_{s1}");
+        let b2 = format!("bytes_{s2}");
+        if !proof.proof_uses.contains(&b1) || !proof.proof_uses.contains(&b2) {
+            return Err(format!("pipeline stage dependency mismatch for {name}"));
+        }
+        if let Some(acc) = row.get("accelerated_stage1") {
+            let accel_thm = theorem(acc, "theorem")?;
+            let disp_thm = theorem(acc, "dispatch")?;
+            let aproof = declarations
+                .get(accel_thm)
+                .ok_or_else(|| format!("missing theorem `{accel_thm}`"))?;
+            if !aproof.proof_uses.contains(name) || !aproof.proof_uses.contains(disp_thm) {
+                return Err(format!(
+                    "accelerated pipeline dependency mismatch for {accel_thm}"
+                ));
+            }
+        }
+    }
     for row in m["buffers"].as_array().into_iter().flatten() {
         let execution = &row["execution"];
         if let Some(name) = execution["calls"]["theorem"].as_str() {

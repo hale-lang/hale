@@ -1244,6 +1244,51 @@ for short buffers. Where the compiler turns the loop into a call of
 `memset` or `memcpy`, `returns_F` still holds and the report lists the
 linked entry as open.
 
+## Multi-stage quantized pipelines, saturation and memory-mapped weights
+
+```sh
+hale verify tests/lean/verification/spectral_filter_bank.hl --lean bank --lean-derive --check-lean bank
+hale ingest-lean --fold-imports --package bank -o bank-graph
+hale verify tests/lean/verification/accelerated_classifier.hl --lean accel --lean-derive --check-lean accel
+hale ingest-lean --fold-imports --package accel -o accel-graph
+```
+
+In `tests/lean/verification/spectral_filter_bank.hl`, Stage 1 decodes
+quantized samples and FIR taps, compares a sequential accumulation loop
+against a permuted pairwise sum via `HaleIR.Algebra.eq_of_norm` and
+`HaleIR.Range.byEqual`, rescales with offset-binary round-to-nearest
+logical right shifts (`HaleIR.Range.shr` and `shrDiff`), and saturates
+intermediate sub-bands to `[−128, 127]`. Stage 2 mixes the intermediate
+buffer with Stage-2 filter gains and saturates output band energies to
+`[0, 255]`. Bilinear product error (`byBilinear`, `byBilinearAlt`) and
+compositional clamp rules (`IsClamp`, `clampBounds`, `clampBothDiff`,
+`clampRightDiff`) keep overflow and clipping obligations explicit.
+
+Inspect `mapped_weights` and `buffer_pipelines` in `MANIFEST.json`:
+
+- `mapped_transfer_buffer_F` (`HaleIR.Buffer.Mapped.ScatterTransfer`)
+  and `mapped_dispatch_O_E_F` (`dispatchedMapped`) partition array ports
+  into Hale-arena allocations and external read-only memory-mapped byte
+  spans disjoint from the private output allocation, preserving mapped
+  weight spans across single calls, repeated trajectories and device
+  fallback without assuming arena handles for mapped weights.
+- `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) composes Stage 1's
+  intermediate stores in `mid_port` with Stage 2's reads into `out_port`
+  under explicit `Fits` and `Separated` premises, certifying end-to-end
+  error against the full-precision two-stage reference alongside
+  unconditional Stage-2 output saturation ranges (`output_ranges`) that
+  hold on any intermediate heap. Because a legal Hale caller can alias
+  an intermediate array parameter with a Stage-2 input array, an
+  ordinary `require ensures` claim over the unseparated two-stage
+  wrapper stays open; `pipeline_P` stands independently as a conditional
+  component theorem.
+- In `accelerated_classifier.hl`, `pipeline_accel_P`
+  (`composeAcceleratedStage1`) composes a Stage-1 external `@ffi("c")`
+  accelerator dispatch with Stage 2: under the Stage-1 write-frame
+  premise alone, Stage 2's `[0, 255]` output saturation and outer byte
+  frame hold even on untrusted device outputs, while nonzero status
+  failure recovers the exact two-stage full-precision error bounds.
+
 ## Auditing an application with a linked record and an array result
 
 The following example combines the declarations and two claims in

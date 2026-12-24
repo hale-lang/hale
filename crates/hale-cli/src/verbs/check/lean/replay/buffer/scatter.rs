@@ -1,6 +1,6 @@
 //! A post-state slot is attached to the element that produced it.
 //! Keep the scalar contract and the per-element observations distinct.
-use super::super::interval;
+use super::super::{interval, refinement::term_has_if};
 use super::{reports, word, Buffer};
 use hale_model::proof::{Assignment, Term, WordStore};
 use serde_json::{json, Value};
@@ -93,7 +93,7 @@ pub(super) fn transfer(
             unresolved.push(i);
             continue;
         };
-        let Term::Sub(left, _) = term else {
+        let Term::Sub(left, right) = term else {
             unreachable!("checked difference")
         };
         let d = deltas
@@ -102,7 +102,18 @@ pub(super) fn transfer(
             .expect("emitted component");
         let (reference, name, lo, hi) = (word(left), &d.name, d.lo, d.hi);
         entries.push(format!("⟨⟨{i}, by decide⟩, {reference}, ({lo}), ({hi})⟩"));
-        proofs.push(format!("(fun ρ => ({name}{actual}).2.2)"));
+        let app = if actual.is_empty() {
+            format!("{name}.2.2")
+        } else {
+            format!("({name}{actual}).2.2")
+        };
+        if term_has_if(left) || term_has_if(right) {
+            proofs.push(format!(
+                "(fun ρ => by refine HaleIR.diff_evalProp ?_; exact {app})"
+            ));
+        } else {
+            proofs.push(format!("(fun ρ => {app})"));
+        }
         rows.push(json!({"slot":i,"index":index(cell),"error":[lo,hi]}));
     }
     if entries.is_empty() {
