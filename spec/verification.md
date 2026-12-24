@@ -6248,6 +6248,59 @@ the input bytes, the primitive sequence, the output bytes before the
 host adds a newline, and the exit code. Matching only the final print
 cannot establish this theorem.
 
+#### A structural command and the functions it calls
+
+A command that a structural projection covers is checked on Linux
+x86-64 and macOS ARM64 under the profile `hale-command-v1`. Its `main`
+works with constructor values, calls source functions that stay
+separate in the linked file, and may make assertions before its one
+signed `println`. The checker follows the linked instructions of `main`
+and of every local function reached from it by direct calls. There can
+be up to 64 such functions, each within 16 KiB. No function or
+constructor is recognized by name. A shape that the readers do not
+model leaves the command out.
+
+`artifact.command` has these fields in addition to the ones above:
+
+* `routines` lists each linked function that was read, with its symbol,
+  address, offset and size. `function` is present when the routine is
+  the body of a source function.
+* `assertions` is the number of source assertions that must have
+  passed when the line is printed. A linked command that skips one is
+  refused. An assertion that fails in the source leaves no line to
+  certify.
+* `calls` names `command_calls`. It proves that a stated list of
+  requests, with their arguments and results, is the list of calls the
+  source command makes. During the linked run, each completed call of a
+  source function must have arguments and a result in memory that
+  represent one request in that list. A file that computes the same
+  final word from other data, or with two errors that cancel, is
+  refused. The check is per call. It does not state that the linked
+  calls occur in the same order or number, since the optimizer may
+  inline or merge them.
+* `reference_outcome` names the source theorem for the claim's
+  reference. `command_reference` equates the printed word with it, and
+  `command_prints` states `HaleIR.PrintsWord` for the reference word.
+  For a claim that an expression compiler agrees with an interpreter,
+  the linked command prints the interpreter's result and exits with
+  status zero.
+* `requires` and `host` state the assumptions: a quiescent runtime, a
+  valid stack, successful runtime contracts and host calls, and arena
+  blocks that are fresh and disjoint. A block's address has no known
+  value, so a run that depends on one is not certified.
+
+This is a theorem about the one command in `main`. The universal claim
+quantifies over every input, and no linked proof of that is made here.
+Its ordinal stays in `coverage.model_only_ordinals`, and
+`linked_claims` does not count it.
+
+When other evidence binds and the command cannot be followed,
+`coverage.open_command` gives the reason. When the command is the only
+possible evidence, that reason is an error. `ingest-lean --package`
+also checks that the linked run uses the listed calls, that
+`command_calls` is about the claim's own source command, and that the
+printed line depends on both.
+
 Each row of `artifact.command.storage` gives byte offset and width pairs
 for one receiver. Signed slots come first in declaration order, then
 adjacent scalars in name order. The observation includes every field in
