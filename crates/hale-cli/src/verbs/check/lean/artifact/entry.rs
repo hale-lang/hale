@@ -58,6 +58,19 @@ const WASM_ENTRY: &str = concat!(
     "\n",
     include_str!("../../../../../../../lean/Verification/WasmBranch.lean"),
 );
+const WASM_TABLE: &str = include_str!("../../../../../../../lean/Verification/WasmTable.lean");
+const WASM_AGREEMENT: &str =
+    include_str!("../../../../../../../lean/Verification/WasmAgreement.lean");
+// Unfold a typed comparison directly to the source conditional. A
+// large choice table need not be split into paths again after replay.
+fn model_tactic(wasm_value: bool) -> &'static str {
+    if wasm_value {
+        "simp only [HaleIR.eval, ↓HaleIR.eval_choose_eq, ↓HaleWasm.choose_ne, ↓HaleIR.eval_choose_lt, ↓HaleIR.eval_choose_le, gt_iff_lt, ge_iff_le] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
+    } else {
+        MODEL
+    }
+}
+
 const NATIVE_LIMIT: u64 = 128 * 1024 * 1024;
 const WINDOW: u64 = 128;
 
@@ -788,6 +801,7 @@ pub(super) fn emit<'a>(
     let mut has_countdown = false;
     // The entries read as scratch entries, for the claims below.
     let mut scratched = BTreeSet::new();
+    let mut conditional_values = BTreeSet::new();
     for &f in &functions {
         let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
         if body.ranked_value.is_some() {
@@ -870,6 +884,24 @@ pub(super) fn emit<'a>(
             info["regions"] = json!({"create":CREATE,"release":RELEASE,"requires":"fresh subregion and successful runtime calls preserving the parent","theorem":format!("scope_{f}")});
         }
         info["evidence"] = json!("instruction-semantics");
+        // A table read and a successful arena call are conditional value
+        // evidence. Neither can discharge a progress, isolation or cost law.
+        let checked_value = wasm
+            && !b.export
+            && !scratch
+            && refined.contains(&f)
+            && by_values(f)
+            && selected.iter().filter(|s| s.function == f).all(|s| {
+                matches!(
+                    s.property,
+                    Property::Result(..)
+                        | Property::Named(_)
+                        | Property::Contract(_)
+                        | Property::Independent(_)
+                        | Property::Pair(_)
+                        | Property::Reference { .. }
+                )
+            });
         let definitions = if wasm && b.scratch && b.term.as_ref().is_ok_and(wasm_scratch::supported) {
             let name = lean_list(entry.name.as_bytes());
             wasm_scratch::emit(&mut text, &mut info, f, &name, arity, CREATE, RELEASE)
@@ -888,7 +920,16 @@ pub(super) fn emit<'a>(
             // Structured branches can prove a returned value, but the
             // trace-based theorems below still require a fixed-path entry.
             let mut value = format!("entry_{f}.map HaleWord.Entry.value");
-            if !b.export && !b.scratch {
+            if checked_value {
+                for lib in [WORD_FINITE, WASM_TABLE, WASM_AGREEMENT] {
+                    if !text.contains(lib) {
+                        text.push_str(lib);
+                    }
+                }
+                conditional_values.insert(f);
+                info["requires"] = json!(crate::verbs::buffer_reports::WASM_VALUE_REQUIRES);
+                value = format!("({value}).orElse (fun _ => HaleWasm.checkedValue artifactBytes {name} {arity})");
+            } else if !b.export && !b.scratch {
                 value = format!("({value}).orElse (fun _ => HaleWasm.branchValue artifactBytes {name} {arity})");
             }
             format!("def entry_{f} : Option HaleWord.Entry := {code}\ndef linked_{f} : Option HaleWord.Expr := {value}")
@@ -1131,13 +1172,19 @@ theorem pure_{f} : entry_{f}.isSome = true ∨
                     .map(|line| format!("    {line}"))
                     .collect::<Vec<_>>()
                     .join("\n");
+                let convert = model_tactic(checked_value);
+                let agreement = if checked_value && arity > 1 {
+                    "HaleWasm.agrees_run"
+                } else {
+                    "HaleWord.finite_agree"
+                };
                 tactic = format!(
                     "  first
     | have model : ∀ ρ : HaleIR.Inputs {arity}, (fun {vars} : W => {source}) {applied} =
           HaleIR.eval ρ ({body} : HaleIR.Expr {arity} .word) := by
         intro ρ
-        {MODEL}
-      have agreed := HaleWord.finite_agree (code := linked_{f})
+        {convert}
+      have agreed := {agreement} (code := linked_{f})
         (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
         (fun i : Fin {arity} => [{list}].getD i.val 0)
       exact agreed.trans (congrArg some (model _).symm)
@@ -1200,7 +1247,7 @@ theorem pure_{f} : entry_{f}.isSome = true ∨
                 text,
                 "
 theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
-  refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
+  refine ⟨by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\", ?_⟩{intro}
 {tactic}
 
 theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
@@ -1254,6 +1301,11 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt)
             }
         }
         let mut record = json!({"ordinal":n,"function":f,"symbol":entry.name,"theorem":format!("{label}_bytes")});
+        if conditional_values.contains(&f)
+            || matches!(property, Property::Pair(g) if conditional_values.contains(&g))
+        {
+            record["requires"] = json!(crate::verbs::buffer_reports::WASM_VALUE_REQUIRES);
+        }
         if b.export {
             record["export"] = json!(entry.name);
         }
@@ -1297,6 +1349,7 @@ theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}
                         .map_err(|why| format!("`{name}` {why}"))
                 };
                 let (code, spec) = (word(&entry.name)?, word(&reference.name)?);
+                let convert = model_tactic(conditional_values.contains(&f));
                 // The model's theorem lists the group's entries by
                 // function id, each once: `at_entry` is this member's.
                 let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
@@ -1310,7 +1363,7 @@ theorem {label}_bytes : {forall}run linked_{f} [{list}] = run linked_{g} [{list}
                 writeln!(text,"
 theorem {label}_model (ρ : HaleIR.Inputs {arity}) :
     {body} = HaleIR.eval ρ ({code} : HaleIR.Expr {arity} .word) := by
-  {MODEL}
+  {convert}
 
 theorem {label}_bytes : HaleReference.Computes (run linked_{f}) ({spec} : HaleIR.Expr {arity} .word) :=
   HaleReference.computes (code := {code})
@@ -1362,24 +1415,24 @@ theorem {label}_bytes : {all}∃ x{r} : W, run linked_{f} [{list}] = some x{r} �
                     text,
                     "
 theorem {label}_bytes : claim_{n}.holds {md} ∧ noHost linked_{f} :=
-  ⟨c_{n}, by unfold noHost; decide +kernel⟩"
+  ⟨c_{n}, by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\"⟩"
                 )
             }
             Property::Secure=>writeln!(text,"
 theorem {label}_bytes : secure entry_{f} :=
-  secure_of_quiet entry_{f} (by unfold noHost; decide +kernel)"),
+  secure_of_quiet entry_{f} (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\")"),
             Property::Steps(limit) => {
                 record["cost_theorem"] = json!(format!("{label}_cost"));
                 writeln!(text,"
 theorem {label}_bytes : boundedSteps entry_{f} {limit} :=
-  within_of_cost entry_{f} {limit} 1 0 (by unfold noHost; decide +kernel) (by decide +kernel)
+  within_of_cost entry_{f} {limit} 1 0 (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\") (by decide +kernel)
 
 theorem {label}_cost (step delay : Nat) : within entry_{f} (delay + step * {limit}) step delay :=
   within_of_steps {label}_bytes step delay")
             }
             Property::Budget(ns,step,delay)=>writeln!(text,"
 theorem {label}_bytes : within entry_{f} {ns} {step} {delay} :=
-  within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; decide +kernel) (by decide +kernel)"),
+  within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\") (by decide +kernel)"),
             Property::Termination | Property::NoWait if scratched.contains(&f) => {
                 record["requires"]=json!("fresh child, successful nonblocking runtime calls");
                 writeln!(text,"
@@ -1398,7 +1451,7 @@ theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = 
 theorem {label}_bytes : noHost linked_{f} ∧
     ∀ (rt : HaleWord.Runtime), ABI.live .{abi} rt → ∀ xs : List W, xs.length = {arity} →
       ∃ y, invoke .{abi} {arity} linked_{f} rt (ABI.pack .{abi} rt xs) = some y := by
-  have h : noHost linked_{f} := by unfold noHost; decide +kernel
+  have h : noHost linked_{f} := by unfold noHost; first | decide +kernel | fail \"the linked entry was not read, or it reaches a host call\"
   refine ⟨h, ?_⟩
   intro rt live xs n
   rw [invoke_live linked_{f} rt xs live n]

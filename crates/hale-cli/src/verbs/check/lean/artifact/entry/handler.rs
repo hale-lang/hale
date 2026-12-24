@@ -14,6 +14,7 @@
 use super::*;
 mod wasm;
 use crate::verbs::check::lean::idempotency::Discovery;
+use crate::verbs::check::lean::lean_string;
 use hale_model::proof::Method;
 use hale_model::FunctionId;
 use hale_types::proof::method::{repeated, Repetition};
@@ -140,6 +141,9 @@ struct Plan {
     /// of the receiver, or `child.field`. A claim is read on the linked
     /// body only where the model lists the same fields in this order.
     names: Vec<String>,
+    /// The errors the method can fail with, each with the number the
+    /// compiled method stores for it. Empty for a method that cannot.
+    fails: Vec<(String, usize)>,
     /// Whether the step is the model's `Functional.method_N`, over the
     /// state words in one row, and not its `method_N`. The model has
     /// that form of a caller's step whether or not its callee repeats.
@@ -166,12 +170,30 @@ fn leaf(
     m: &Method,
     width: usize,
     direct: bool,
+    flag: bool,
 ) -> Result<Plan, &'static str> {
-    if !m.rejections.is_empty() {
-        return Err("a method that can fail writes its result through a pointer");
-    }
+    // A method that can fail returns whether it did, and writes its
+    // reply and the error's number through pointers after its
+    // arguments. It is read where the reader follows the flag it
+    // returns, and where the model has its guarded `method_N`.
+    let fails: Vec<_> = m
+        .rejections
+        .iter()
+        .map(|r| (r.variant.clone(), r.index))
+        .collect();
     if m.reply_fields.is_some() {
         return Err("a record reply");
+    }
+    if !fails.is_empty() && (!flag || direct) {
+        return Err("a method that can fail writes its result through a pointer");
+    }
+    // With a payload in any constructor of the error type the compiler
+    // hands every error over as an object it allocates, the errors
+    // without a payload included. No number is stored then, so there
+    // is nothing here to hold the method to. This is the source's
+    // layout, whatever the linked file was built from.
+    if m.rejections.iter().any(|r| !r.tagged) {
+        return Err("an error type with a payload variant is handed over as an object");
     }
     let f = &model.entities.functions[id.index()];
     let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
@@ -183,7 +205,9 @@ fn leaf(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "state outside the receiver's own words")?;
-    let proved = !direct && matches!(repeated(m), Repetition::Proved { .. });
+    // The repeat of a method that can fail is not carried over yet.
+    let proved =
+        !direct && fails.is_empty() && matches!(repeated(m), Repetition::Proved { .. });
     // The model ties a claim's invocation to `method_N` only for a
     // method whose step it proved to repeat. For any other it has the
     // step as `Functional.method_N` too, where a claim selects the
@@ -191,6 +215,7 @@ fn leaf(
     // claim about it can be bound.
     let functional = direct
         || !proved
+            && fails.is_empty()
             && width == 8
             && model
                 .analyses
@@ -212,12 +237,18 @@ fn leaf(
         unfold: vec![],
         law: proved.then(|| format!("idempotent_{id}")),
         names: m.fields.clone(),
+        fails,
         functional,
     };
-    Ok(Plan {
-        unfold: vec![plan.model(id)],
-        ..plan
-    })
+    let mut unfold = vec![plan.model(id)];
+    if !plan.fails.is_empty() {
+        unfold.extend([
+            "HaleRetry.guarded".to_owned(),
+            format!("reject_{id}"),
+            format!("commit_{id}"),
+        ]);
+    }
+    Ok(Plan { unfold, ..plan })
 }
 
 /// The plan of a method with a step of its own, or of a caller the
@@ -228,6 +259,7 @@ fn plan(
     id: FunctionId,
     depth: usize,
     width: usize,
+    flag: bool,
 ) -> Result<Plan, &'static str> {
     let facts = &model.analyses.proof_bodies;
     if let Some(step) = facts.methods.get(&id).or_else(|| inferred.leaves.get(&id)) {
@@ -237,10 +269,11 @@ fn plan(
             step.as_ref().map_err(|_| "no model step")?,
             width,
             false,
+            flag,
         );
     }
     if let Some(step) = direct(facts, inferred, id).filter(|_| width == 8) {
-        return leaf(model, id, step, width, true);
+        return leaf(model, id, step, width, true, flag);
     }
     let a = facts
         .adapters
@@ -252,7 +285,12 @@ fn plan(
     if depth > 8 {
         return Err("a chain of callers deeper than is read");
     }
-    let inner = plan(model, inferred, a.target, depth + 1, width)?;
+    let inner = plan(model, inferred, a.target, depth + 1, width, flag)?;
+    // A caller of a method that can fail adapts a failure as well as
+    // a reply, which is not read yet.
+    if !inner.fails.is_empty() {
+        return Err("a call to a method that can fail");
+    }
     let f = &model.entities.functions[id.index()];
     let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
     let (cells, shape) = match &a.child {
@@ -316,6 +354,7 @@ fn plan(
             unfold: vec![format!("Functional.method_{}", id.index())],
             law: None,
             names,
+            fails: vec![],
             functional: true,
         });
     }
@@ -353,6 +392,7 @@ fn plan(
         unfold,
         law: Some(format!("idempotent_{id}.1")),
         names,
+        fails: vec![],
         functional: false,
     })
 }
@@ -430,6 +470,10 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
                 } else {
                     8
                 },
+                // The flag comes back in a whole register on ARM64. On
+                // x86-64 it is in a byte register, which that reader
+                // does not follow yet.
+                native && target.arch == TargetArch::Aarch64,
             ),
         })
         .collect()
@@ -502,6 +546,21 @@ pub(super) fn emit(
             })
             .max()
             .unwrap_or(0);
+        // A method that can fail takes pointers after its parameters:
+        // one for its reply, unless it replies nothing, then one for
+        // the error's number, which is four bytes.
+        let mut outs: Vec<(u32, &str)> = vec![];
+        if !p.fails.is_empty() {
+            let hidden = if p.out == Out::Nothing { 1 } else { 2 };
+            if used + hidden > registers.len() {
+                rows.push(open("more arguments than arrive in registers"));
+                continue;
+            }
+            if p.out != Out::Nothing {
+                outs.push((registers[used], ".eight"));
+            }
+            outs.push((registers[used + outs.len()], ".four"));
+        }
         if used > registers.len() {
             rows.push(open("more arguments than arrive in registers"));
             continue;
@@ -548,6 +607,40 @@ pub(super) fn emit(
         let (calls_l, allocs_l) = (listed(calls), listed(allocs));
         let id = h.id;
         let tree = format!("def hbytes_{id} : List Nat := {}\ndef htree_{id} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {quiet} hbytes_{id}",lean_list(w.bytes),w.address);
+        if !p.fails.is_empty() {
+            sends(
+                text,
+                id,
+                &symbol,
+                p,
+                Decoded {
+                    tree,
+                    width: ".eight",
+                    receiver,
+                    stack,
+                    registers,
+                    calls_l,
+                    allocs_l,
+                },
+                &outs,
+            );
+            let mut runtime = calls.clone();
+            runtime.extend(allocs.clone());
+            runtime.insert("lotus_root_panic".to_owned(), *panic);
+            entries.push(json!({"function":id,"abi":"hale-method",
+                "evidence":"instruction-semantics","symbol":symbol,"arity":p.inputs.len(),
+                "cells":p.cells.iter().map(|c| c.json()).collect::<Vec<_>>(),"pointer_bytes":8,
+                "slots":outs.iter().map(|(r, w)| json!([r, if *w == ".four" { 4 } else { 8 }])).collect::<Vec<_>>(),
+                "errors":p.fails.iter().map(|(name, index)| json!([name, index])).collect::<Vec<_>>(),
+                "model":format!("method_{id}"),"run":format!("hrun_{id}"),
+                "execution":format!("handles_{id}"),
+                "address":w.address,"offset":w.offset,"window":w.bytes.len(),
+                "runtime":{"targets":runtime},
+                "requires":"the state words, the words the caller hands over and the caller's result slots share no byte, the called routines leave them unchanged, and an allocation returns memory that nothing else occupies"}));
+            rows.push(json!({"function":id,"method":f.display,"status":"linked",
+                "theorem":format!("handles_{id}"),"reply":p.out != Out::Nothing,"fails":true}));
+            continue;
+        }
         linked.push(prove(
             text,
             id,
@@ -598,6 +691,150 @@ struct Decoded<'a> {
     registers: &'a [u32],
     calls_l: String,
     allocs_l: String,
+}
+
+/// The proof of a method that can fail: the state it leaves, the flag
+/// it returns and what it writes through the caller's result slots,
+/// against the model's guarded step. `outs` are the registers the
+/// slots' addresses arrive in, each with the slot's width.
+fn sends(
+    text: &mut String,
+    id: usize,
+    symbol: &str,
+    p: &Plan,
+    decoded: Decoded<'_>,
+    outs: &[(u32, &str)],
+) {
+    let Decoded {
+        tree,
+        receiver,
+        stack,
+        registers,
+        calls_l,
+        allocs_l,
+        ..
+    } = decoded;
+    let d = p.cells.len();
+    let n = p.inputs.len();
+    let state = (0..d).map(|i| format!("s{i}")).collect::<Vec<_>>();
+    let request = (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>();
+    let by = |given: bool| {
+        p.inputs
+            .iter()
+            .enumerate()
+            .filter(move |(_, i)| matches!(i, Input::Given(..)) == given)
+    };
+    let regs = lean_list(
+        &by(false)
+            .map(|(_, i)| match i {
+                Input::Register(r) | Input::Given(r, _) => registers[*r],
+            })
+            .collect::<Vec<_>>(),
+    );
+    let givens = lean_list(
+        &by(true)
+            .map(|(_, i)| match i {
+                Input::Given(r, off) => format!("({}, {off})", registers[*r]),
+                Input::Register(_) => unreachable!(),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let arrive = by(false)
+        .chain(by(true))
+        .map(|(k, _)| request[k].clone())
+        .collect::<Vec<_>>();
+    // Each slot's word at entry is an input too, after the rest.
+    let kept = (0..outs.len()).map(|i| format!("k{i}")).collect::<Vec<_>>();
+    let all = state
+        .iter()
+        .chain(&arrive)
+        .chain(&kept)
+        .cloned()
+        .collect::<Vec<_>>();
+    let vars = all.join(" ");
+    let list = lean_list(&all);
+    let holes = vec!["_"; d + n + outs.len()].join(" ");
+    let outs_l = lean_list(
+        &outs
+            .iter()
+            .map(|(r, w)| format!("({r}, {w})"))
+            .collect::<Vec<_>>(),
+    );
+    let scope = lean_list(&p.cells.iter().map(|c| c.lean()).collect::<Vec<_>>());
+    let step = format!("method_{id} {} {}", p.shape.pack(&state), tuple(&request));
+    let after = lean_list(&p.shape.unpack("r"));
+    let unfold = p.unfold.join(", ");
+    // The error's number by its name, as the model names it.
+    let number = p
+        .fails
+        .iter()
+        .map(|(name, index)| format!("if e = {} then ({index} : W) else ", lean_string(name)))
+        .collect::<String>();
+    let err = kept.last().unwrap();
+    let mut slots = vec![];
+    if p.out != Out::Nothing {
+        slots.push(format!(
+            "(match ({step}).2 with | .ok (some v) => v | _ => {})",
+            kept[0]
+        ));
+    }
+    slots.push(format!(
+        "(match ({step}).2 with | .error e => ({number}0) | .ok _ => {err})"
+    ));
+    writeln!(
+        text,
+        "
+/-- The words `{symbol}`'s model step is over, in the model's order. -/
+def hscope_{id} : List HaleTrace.Cell := {scope}
+{tree}
+def hcode_{id} : Option (List HaleTrace.Pos × HaleTrace.Reply HaleTrace.Pos × List HaleTrace.Pos) :=
+  HaleTrace.dispatch .eight {receiver} {calls_l} {allocs_l} hscope_{id} {regs} {givens} {outs_l} htree_{id}
+
+/-- The model's step of `{symbol}` on the state words: `method_{id}`,
+    which comes from the source alone. A rejection leaves the state. -/
+def hstate_{id} (all : List W) : List W :=
+  match all with
+  | {list} => let r := ({step}).1; {after}
+  | _ => []
+
+/-- `{symbol}` returns whether it failed. -/
+def hreply_{id} (all : List W) : HaleTrace.Reply W :=
+  match all with
+  | {list} => .word (match ({step}).2 with | .error _ => 1 | .ok _ => 0)
+  | _ => .other
+
+/-- What `{symbol}` leaves in the caller's slots: its reply where it
+    succeeds, the error's number where it fails, and what a slot held
+    at entry where the method has nothing to put there. -/
+def hslots_{id} (all : List W) : List W :=
+  match all with
+  | {list} => {}
+  | _ => []
+
+/-- What the linked method leaves in the state words, returns and
+    writes through its slots is the model's step, for every state and
+    every request. -/
+theorem hrun_{id} ({vars} : W) :
+    HaleTrace.settle {d} hcode_{id} {list} =
+      some (hstate_{id} {list}, hreply_{id} {list}, hslots_{id} {list}) := by
+  conv => lhs; arg 2; cbv
+  simp [HaleTrace.settle, HaleTrace.Reply.map, hstate_{id}, hreply_{id}, hslots_{id}, {unfold},
+    HaleIR.eval, HaleTrace.Pos.eval, HaleTrace.Rel.holds, List.getD, BitVec.slt, BitVec.sle] <;>
+    (repeat' split) <;> (try simp_all) <;> first | (apply BitVec.eq_of_toInt_eq; omega) | grind
+
+/-- The linked method realizes the model's step. Every run of it,
+    replayed on the memory it started with, leaves the state words as
+    `method_{id}` gives them, returns 1 where `method_{id}` fails and 0
+    where it does not, and leaves the error's number or the reply in
+    the caller's slot for it. The premises are in `HaleTrace.Sends`.
+    The statement names no instruction. -/
+theorem handles_{id} :
+    HaleTrace.Sends .eight {receiver} {stack} {allocs_l} hscope_{id} {regs} {givens} {outs_l}
+      htree_{id} hstate_{id} hreply_{id} hslots_{id} :=
+  HaleTrace.sends_of_program {stack} fun _ _ => hrun_{id} {holes}",
+        lean_list(&slots),
+    )
+    .unwrap();
 }
 
 fn prove(text: &mut String, id: usize, symbol: &str, p: &Plan, decoded: Decoded<'_>) -> Linked {

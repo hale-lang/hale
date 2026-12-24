@@ -38,6 +38,7 @@ structure Spot where
 structure Fresh where
   sizes : List (Nat × Nat) := []
   words : List (Spot × Val) := []
+  sent : List (Nat × Val) := []
 
 /-- Whether `off` is a whole word inside an object of `n` bytes. -/
 def within (n : Nat) (off : Int) : Bool := 0 ≤ off && off % 8 == 0 && off + 8 ≤ (n : Int)
@@ -87,12 +88,40 @@ def taken (givens : List (Nat × Int)) (a : Term) (bytes : Nat) : Option (Nat ×
   | some g => if bytes == 8 && givens.contains g then some g else none
   | none => none
 
+/-- The slot a store writes a result through: the store's address is
+    exactly a register that a slot of the store's width is listed for. -/
+def sentTo (outs : List (Nat × Pointer)) (a : Term) (bytes : Nat) : Option (Nat × Pointer) :=
+  match a with
+  | .arg r => outs.find? fun o => o.1 == r && o.2.bytes == bytes
+  | _ => none
+
+/-- What a slot holds on a path: what was last stored through it, or
+    what it held at entry. -/
+def Fresh.slot (f : Fresh) (r : Nat) : Val := (f.sent.lookup r).getD (.given r 0)
+
+/-- A slot's value where a followed test chooses between two paths. -/
+def pickSlot (rel : Rel) (a b : Val) (y n : List (Nat × Val)) (r : Nat) : Val :=
+  if (y.lookup r).getD (.given r 0) == (n.lookup r).getD (.given r 0) then
+    (y.lookup r).getD (.given r 0)
+  else .pick rel a b ((y.lookup r).getD (.given r 0)) ((n.lookup r).getD (.given r 0))
+
+/-- The slots' values where a test's two outcomes agree on every one. -/
+def agreedSlots (outs : List (Nat × Pointer)) (y n : List (Nat × Val)) :
+    Option (List (Nat × Val)) :=
+  if outs.all (fun o => (y.lookup o.1).getD (.given o.1 0) == (n.lookup o.1).getD (.given o.1 0))
+  then some (outs.map fun o => (o.1, (y.lookup o.1).getD (.given o.1 0)))
+  else none
+
 /-- What a method leaves in its state words and what it returns.
     `calls` are routines that change neither, `allocs` the routines
     that return a fresh object, whose size is their second argument.
     `givens` are the words the caller hands the method by pointer, as
     a request record's are: a load of one is its word at entry, and
-    the method stores to none of them.
+    the method stores to none of them. `outs` are slots of the
+    caller's that the method writes a result through, each the
+    register its address arrives in and a width: a store of that width
+    at exactly that address is recorded, and the third result gives
+    what each slot holds at return.
 
     A load from a fresh object is the word stored there, and a load
     from one with nothing stored is refused. A store to a fresh object
@@ -100,21 +129,28 @@ def taken (givens : List (Nat × Int)) (a : Term) (bytes : Nat) : Option (Nat ×
     pointer one of its allocations gave it has to have stored every
     word of that object. -/
 def answer (p : Pointer) (self : Nat) (calls allocs : List Int) (scope : List Cell)
-    (givens : List (Nat × Int)) : Tree → Heap → Fresh → Option (List (Cell × Val) × Reply Val)
-  | .ret v, h, f => (f.reply h v).map fun r => (scope.map fun c => (c, h.read c), r)
+    (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) :
+    Tree → Heap → Fresh → Option (List (Cell × Val) × Reply Val × List (Nat × Val))
+  | .ret v, h, f =>
+    (f.reply h v).map fun r =>
+      (scope.map fun c => (c, h.read c), r, outs.map fun o => (o.1, f.slot o.1))
   | .halt, _, _ => none
   | .stuck _, _, _ => none
   | .branch c yes no, h, f =>
-    match answer p self calls allocs scope givens yes h f, answer p self calls allocs scope givens no h f with
-    | some (y, ry), some (n, rn) =>
+    match answer p self calls allocs scope givens outs yes h f, answer p self calls allocs scope givens outs no h f with
+    | some (y, ry, ys), some (n, rn, ns) =>
       match (if c.bytes == 8 then h.val c.a else none), h.val c.b with
       | some a, some b =>
         some (scope.map fun k =>
           let yv := (y.lookup k).getD (.cell k)
           let nv := (n.lookup k).getD (.cell k)
           (k, if yv == nv then yv else .pick c.rel a b yv nv),
-          Reply.join (some (c.rel, a, b)) ry rn)
-      | _, _ => (agreed scope y n).map fun out => (out, Reply.join none ry rn)
+          Reply.join (some (c.rel, a, b)) ry rn,
+          outs.map fun o => (o.1, pickSlot c.rel a b ys ns o.1))
+      | _, _ =>
+        match agreed scope y n, agreedSlots outs ys ns with
+        | some out, some slots => some (out, Reply.join none ry rn, slots)
+        | _, _ => none
     | _, _ => none
   | .step ev rest, h, f =>
     let next := {h with site := h.site+1}
@@ -124,45 +160,54 @@ def answer (p : Pointer) (self : Nat) (calls allocs : List Int) (scope : List Ce
       | some x =>
         match (if bytes == 8 then f.words.lookup x else none) with
         | some v =>
-          answer p self calls allocs scope givens rest
+          answer p self calls allocs scope givens outs rest
             {next with meanings := (h.site, .value v) :: h.meanings} f
         | none => none
       | none =>
         match taken givens a bytes with
         | some g =>
-          answer p self calls allocs scope givens rest
+          answer p self calls allocs scope givens outs rest
             {next with meanings := (h.site, .value (.given g.1 g.2)) :: h.meanings} f
         | none =>
           match h.meaning p self scope a bytes with
           | some x =>
-            answer p self calls allocs scope givens rest
+            answer p self calls allocs scope givens outs rest
               {next with meanings := (h.site, x) :: h.meanings} f
-          | none => answer p self calls allocs scope givens rest next f
+          | none => answer p self calls allocs scope givens outs rest next f
     | .store a bytes v =>
       match f.spot a with
       | some x =>
         match h.val v with
         | some val =>
           if bytes == 8 then
-            answer p self calls allocs scope givens rest next {f with words := (x, val) :: f.words}
+            answer p self calls allocs scope givens outs rest next {f with words := (x, val) :: f.words}
           else none
         | none => none
       | none =>
-        match h.cellAt self a, h.val v with
-        | some c, some x =>
-          if bytes == 8 && scope.contains c then
-            answer p self calls allocs scope givens rest {next with cells := (c, x) :: h.cells} f
-          else none
-        | _, _ => none
+        match sentTo outs a bytes with
+        | some o =>
+          match h.val v with
+          | some x =>
+            answer p self calls allocs scope givens outs rest next
+              {f with sent := (o.1, x) :: f.sent}
+          | none => none
+        | none =>
+          match h.cellAt self a, h.val v with
+          | some c, some x =>
+            if bytes == 8 && scope.contains c then
+              answer p self calls allocs scope givens outs rest
+                {next with cells := (c, x) :: h.cells} f
+            else none
+          | _, _ => none
     | .call target args _ =>
       if allocs.contains target then
         match args with
         | _ :: .lit n :: _ =>
           if n < 2^32 then
-            answer p self calls allocs scope givens rest next {f with sizes := (h.site, n) :: f.sizes}
+            answer p self calls allocs scope givens outs rest next {f with sizes := (h.site, n) :: f.sizes}
           else none
         | _ => none
-      else if calls.contains target then answer p self calls allocs scope givens rest next f
+      else if calls.contains target then answer p self calls allocs scope givens outs rest next f
       else none
 
 /-! ### What that means on a run
@@ -173,7 +218,9 @@ made so far. Every call keeps the state, as `Keeps` says, and every
 word in `P`. An allocation also returns `n` bytes of which no word
 shares a byte with the state, with the receiver's pointers or with a
 word in `P`, and those words join `P`. That an allocator behaves so is
-its contract. -/
+its contract. `slots` are places of the caller's that the method may
+write a result through, each a width and an address: a call keeps the
+bytes of each, and an allocation shares no byte with one. -/
 
 /-- The address of word `k` of the object at `r`. -/
 def wordAt (r : W) (k : Nat) : W := r + BitVec.ofNat 64 (8 * k)
@@ -257,30 +304,34 @@ theorem Reply.join_no {p : Pointer} {e : Env} {rcv : W} {m0 m : Mem} {value : Op
       | record ws => cases n <;> exact Reply.holds_some h
       | other => cases n <;> exact Reply.holds_some h
 
-inductive Lives (p : Pointer) (rcv : W) (m0 : Mem) (scope : List Cell) (allocs : List Int) :
-    (W → Prop) → Mem → List Did → Mem → Prop
-  | done (P : W → Prop) (m : Mem) : Lives p rcv m0 scope allocs P m [] m
+inductive Lives (p : Pointer) (rcv : W) (m0 : Mem) (scope : List Cell) (allocs : List Int)
+    (slots : List (Pointer × W)) : (W → Prop) → Mem → List Did → Mem → Prop
+  | done (P : W → Prop) (m : Mem) : Lives p rcv m0 scope allocs slots P m [] m
   | load {P : W → Prop} {m m' : Mem} {a : W} {b : Nat} {v : W} {ds : List Did} :
-      v = m.word a &&& mask b → Lives p rcv m0 scope allocs P m ds m' →
-      Lives p rcv m0 scope allocs P m (.load a b v :: ds) m'
+      v = m.word a &&& mask b → Lives p rcv m0 scope allocs slots P m ds m' →
+      Lives p rcv m0 scope allocs slots P m (.load a b v :: ds) m'
   | store {P : W → Prop} {m m' : Mem} {a : W} {b : Nat} {v : W} {ds : List Did} :
-      Lives p rcv m0 scope allocs P (m.write a b v) ds m' →
-      Lives p rcv m0 scope allocs P m (.store a b v :: ds) m'
+      Lives p rcv m0 scope allocs slots P (m.write a b v) ds m' →
+      Lives p rcv m0 scope allocs slots P m (.store a b v :: ds) m'
   | call {P : W → Prop} {m m₁ m' : Mem} {t : Int} {args : List W}
       {passed : List (W × Nat × W)} {r : W} {ds : List Did} :
       allocs.contains t = false → Keeps p rcv m0 scope m m₁ →
-      (∀ b, P b → m₁.word b = m.word b) → Lives p rcv m0 scope allocs P m₁ ds m' →
-      Lives p rcv m0 scope allocs P m (.call t args passed r :: ds) m'
+      (∀ b, P b → m₁.word b = m.word b) →
+      (∀ o ∈ slots, m₁.pointer o.1 o.2 = m.pointer o.1 o.2) →
+      Lives p rcv m0 scope allocs slots P m₁ ds m' →
+      Lives p rcv m0 scope allocs slots P m (.call t args passed r :: ds) m'
   | fresh {P : W → Prop} {m m₁ m' : Mem} {t : Int} {args : List W}
       {passed : List (W × Nat × W)} {r : W} {n : Nat} {ds : List Did} :
       allocs.contains t = true → args[1]? = some (BitVec.ofNat 64 n) → n < 2^32 →
       Keeps p rcv m0 scope m m₁ → (∀ b, P b → m₁.word b = m.word b) →
+      (∀ o ∈ slots, m₁.pointer o.1 o.2 = m.pointer o.1 o.2) →
       (∀ b, inObject r n b →
         (∀ c ∈ scope, apartW (c.addr p rcv m0) b) ∧
         (∀ c ∈ scope, ∀ f, c.through = some f → apartP p b (rcv + BitVec.ofInt 64 f)) ∧
-        (∀ b', P b' → apartW b' b)) →
-      Lives p rcv m0 scope allocs (fun b => P b ∨ inObject r n b) m₁ ds m' →
-      Lives p rcv m0 scope allocs P m (.call t args passed r :: ds) m'
+        (∀ b', P b' → apartW b' b) ∧
+        (∀ o ∈ slots, apartP o.1 b o.2)) →
+      Lives p rcv m0 scope allocs slots (fun b => P b ∨ inObject r n b) m₁ ds m' →
+      Lives p rcv m0 scope allocs slots P m (.call t args passed r :: ds) m'
 
 /-- Two words of one object share no byte. -/
 theorem wordAt_apart (r : W) {j k : Nat} (hj : 8 * j + 8 ≤ 2^32) (hk : 8 * k + 8 ≤ 2^32)
@@ -461,6 +512,73 @@ structure Apart (p : Pointer) (rcv : W) (m0 : Mem) (scope : List Cell) (e : Env)
   fields : ∀ g ∈ givens, ∀ c ∈ scope, ∀ fl, c.through = some fl →
     apartP p (givenAt e g) (rcv + BitVec.ofInt 64 fl)
 
+/-- The slots as a run sees them: a width and an address each. -/
+def slotsOf (e : Env) (outs : List (Nat × Pointer)) : List (Pointer × W) :=
+  outs.map fun o => (o.2, e.reg o.1)
+
+theorem sentTo_addr {outs : List (Nat × Pointer)} {a : Term} {bytes : Nat} {o : Nat × Pointer}
+    {sp : Nat} {w : Nat → Nat} {e : Env} (h : sentTo outs a bytes = some o) :
+    o ∈ outs ∧ bytes = o.2.bytes ∧ a.eval sp w e = e.reg o.1 := by
+  unfold sentTo at h
+  split at h
+  · rename_i r
+    have hin := List.mem_of_find?_eq_some h
+    have hp := List.find?_some h
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    exact ⟨hin, hp.2.symm, by rw [hp.1]; rfl⟩
+  · cases h
+
+theorem lookup_map_fst (g : Nat → Val) (outs : List (Nat × Pointer)) (o : Nat × Pointer)
+    (ho : o ∈ outs) : (outs.map fun o => (o.1, g o.1)).lookup o.1 = some (g o.1) := by
+  induction outs with
+  | nil => cases ho
+  | cons x xs ih =>
+    simp only [List.map, List.lookup]
+    by_cases hx : o.1 = x.1
+    · simp [hx]
+    · have ne : (o.1 == x.1) = false := by simpa using hx
+      simp only [ne]
+      rcases List.mem_cons.mp ho with rfl | hin
+      · exact absurd rfl hx
+      · exact ih hin
+
+/-- What the caller owes for its result slots: each shares no byte
+    with a state word, with one of the receiver's pointers, with a
+    given word or with another slot, and a register names one slot. -/
+structure Clear (p : Pointer) (rcv : W) (m0 : Mem) (scope : List Cell) (e : Env)
+    (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) : Prop where
+  cells : ∀ o ∈ outs, ∀ c ∈ scope, apartP o.2 (c.addr p rcv m0) (e.reg o.1)
+  fields : ∀ o ∈ outs, ∀ c ∈ scope, ∀ fl, c.through = some fl →
+    apartQ o.2 (e.reg o.1) p (rcv + BitVec.ofInt 64 fl)
+  givens : ∀ o ∈ outs, ∀ g ∈ givens, apartP o.2 (givenAt e g) (e.reg o.1)
+  each : ∀ o ∈ outs, ∀ o' ∈ outs, o.1 ≠ o'.1 → apartQ o.2 (e.reg o.1) o'.2 (e.reg o'.1)
+  named : ∀ o ∈ outs, ∀ o' ∈ outs, o.1 = o'.1 → o = o'
+
+/-- The result slots on a run so far: each holds the low bytes of what
+    the analysis says, and no protected word shares a byte with one. -/
+structure Sent (p : Pointer) (rcv : W) (scope : List Cell) (e : Env) (m0 m : Mem)
+    (outs : List (Nat × Pointer)) (f : Fresh) (P : W → Prop) : Prop where
+  holds : ∀ o ∈ outs, m.pointer o.2 (e.reg o.1) =
+    (f.slot o.1).eval p e rcv m0 &&& mask o.2.bytes
+  cells : ∀ o ∈ outs, ∀ c ∈ scope, apartP o.2 (c.addr p rcv m0) (e.reg o.1)
+  fields : ∀ o ∈ outs, ∀ c ∈ scope, ∀ fl, c.through = some fl →
+    apartQ o.2 (e.reg o.1) p (rcv + BitVec.ofInt 64 fl)
+  words : ∀ o ∈ outs, ∀ b, P b → apartP o.2 b (e.reg o.1)
+  each : ∀ o ∈ outs, ∀ o' ∈ outs, o.1 ≠ o'.1 → apartQ o.2 (e.reg o.1) o'.2 (e.reg o'.1)
+  named : ∀ o ∈ outs, ∀ o' ∈ outs, o.1 = o'.1 → o = o'
+
+/-- A different memory that agrees on every slot, and a record of the
+    path that says the same of each. -/
+theorem Sent.memory {p : Pointer} {rcv : W} {scope : List Cell} {e : Env} {m0 m m' : Mem}
+    {outs : List (Nat × Pointer)} {f f' : Fresh} {P : W → Prop}
+    (snt : Sent p rcv scope e m0 m outs f P) (same : f'.sent = f.sent)
+    (kept : ∀ o ∈ outs, m'.pointer o.2 (e.reg o.1) = m.pointer o.2 (e.reg o.1)) :
+    Sent p rcv scope e m0 m' outs f' P := by
+  refine ⟨?_, snt.cells, snt.fields, snt.words, snt.each, snt.named⟩
+  intro o ho
+  rw [kept o ho, Fresh.slot, same]
+  exact snt.holds o ho
+
 /-- The entry of a collected list. -/
 theorem collect_range {α : Type} (g : Nat → Option α) :
     ∀ (k : Nat) (ws : List α), collect ((List.range k).map g) = some ws →
@@ -536,47 +654,53 @@ theorem reply_holds {p : Pointer} {self : Nat} {scope : List Cell} {sp : Nat} {e
     value the analysis gives, and returns the reply the analysis
     gives. -/
 theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope : List Cell)
-    (givens : List (Nat × Int)) (sp : Nat) (e : Env) (m0 : Mem)
+    (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) (sp : Nat) (e : Env) (m0 : Mem)
     (sep : Sep p (e.reg self) m0 scope) :
-    ∀ (t : Tree) (h : Heap) (f : Fresh) (out : List (Cell × Val)) (reply : Reply Val) (m : Mem)
-      (w : Nat → Nat) (P : W → Prop),
-      answer p self calls allocs scope givens t h f = some (out, reply) →
+    ∀ (t : Tree) (h : Heap) (f : Fresh) (out : List (Cell × Val)) (reply : Reply Val)
+      (fin : List (Nat × Val)) (m : Mem) (w : Nat → Nat) (P : W → Prop),
+      answer p self calls allocs scope givens outs t h f = some (out, reply, fin) →
       Track p (e.reg self) scope e m0 m h w → Alive p (e.reg self) scope e m0 m h f P →
-      Held e m0 m givens f P →
-      ∀ m', Lives p (e.reg self) m0 scope allocs P m (t.run sp e h.site w).1 m' →
+      Held e m0 m givens f P → Sent p (e.reg self) scope e m0 m outs f P →
+      ∀ m', Lives p (e.reg self) m0 scope allocs (slotsOf e outs) P m
+          (t.run sp e h.site w).1 m' →
         (∀ c ∈ scope, m'.word (c.addr p (e.reg self) m0) =
           ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0) ∧
         (∀ c ∈ scope, ∀ fl, c.through = some fl →
           m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
             m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
-        reply.holds p e (e.reg self) m0 m' (t.value sp e h.site w) := by
+        reply.holds p e (e.reg self) m0 m' (t.value sp e h.site w) ∧
+        ∀ o ∈ outs, m'.pointer o.2 (e.reg o.1) =
+          ((fin.lookup o.1).getD (.given o.1 0)).eval p e (e.reg self) m0 &&& mask o.2.bytes := by
   intro t
   induction t with
-  | halt => intro h f out reply m w P ha; simp [answer] at ha
-  | stuck pc => intro h f out reply m w P ha; simp [answer] at ha
+  | halt => intro h f out reply fin m w P ha; simp [answer] at ha
+  | stuck pc => intro h f out reply fin m w P ha; simp [answer] at ha
   | ret v =>
-    intro h f out reply m w P ha tr al held m' run
+    intro h f out reply fin m w P ha tr al held snt m' run
     cases run
     simp only [answer] at ha
     cases hr : f.reply h v with
     | none => simp [hr] at ha
     | some r =>
       simp only [hr, Option.map_some, Option.some.injEq, Prod.mk.injEq] at ha
-      obtain ⟨rfl, rfl⟩ := ha
-      refine ⟨?_, tr.fields, reply_holds tr al hr⟩
-      intro c hin
-      rw [lookup_map_self _ scope c hin]
-      exact tr.cells c hin
+      obtain ⟨rfl, rfl, rfl⟩ := ha
+      refine ⟨?_, tr.fields, reply_holds tr al hr, ?_⟩
+      · intro c hin
+        rw [lookup_map_self _ scope c hin]
+        exact tr.cells c hin
+      · intro o ho
+        rw [lookup_map_fst f.slot outs o ho]
+        exact snt.holds o ho
   | branch c yes no ihy ihn =>
-    intro h f out reply m w P ha tr al held m' run
-    cases hy : answer p self calls allocs scope givens yes h f with
+    intro h f out reply fin m w P ha tr al held snt m' run
+    cases hy : answer p self calls allocs scope givens outs yes h f with
     | none => simp [answer, hy] at ha
     | some yr =>
-      cases hn : answer p self calls allocs scope givens no h f with
+      cases hn : answer p self calls allocs scope givens outs no h f with
       | none => simp [answer, hy, hn] at ha
       | some nr =>
-        obtain ⟨y, ry⟩ := yr
-        obtain ⟨n, rn⟩ := nr
+        obtain ⟨y, ry, ys⟩ := yr
+        obtain ⟨n, rn, ns⟩ := nr
         simp only [answer, hy, hn] at ha
         simp only [Tree.run] at run
         simp only [Tree.value]
@@ -588,13 +712,13 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
             · simp [h8] at ha'
           have ha' : h.val c.a = some a := by simpa [hbytes] using ha'
           simp only [Option.some.injEq, Prod.mk.injEq] at ha
-          obtain ⟨rfl, rfl⟩ := ha
+          obtain ⟨rfl, rfl, rfl⟩ := ha
           have hrel := rel_holds (sp := sp) (w := w) (e := e) hbytes
           rw [val_eval tr ha', val_eval tr hb] at hrel
           by_cases hh : c.holds sp w e = true
           · simp only [hh, ↓reduceIte] at run ⊢
-            obtain ⟨st, ptr, rp⟩ := ihy h f y ry m w P hy tr al held m' run
-            refine ⟨?_, ptr, Reply.join_yes ?_ rp⟩
+            obtain ⟨st, ptr, rp, sl⟩ := ihy h f y ry ys m w P hy tr al held snt m' run
+            refine ⟨?_, ptr, Reply.join_yes ?_ rp, ?_⟩
             · intro k hin
               rw [lookup_map_self _ scope k hin]
               simp only [Option.getD_some]
@@ -605,10 +729,16 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
               simp only [Option.some.injEq, Prod.mk.injEq] at eq
               obtain ⟨rfl, rfl, rfl⟩ := eq
               rw [← hrel]; exact hh
+            · intro o ho
+              rw [lookup_map_fst (pickSlot c.rel a b ys ns) outs o ho]
+              simp only [Option.getD_some, pickSlot]
+              rw [join_eval, ← hrel]
+              simp only [hh, ↓reduceIte]
+              exact sl o ho
           · have hf : c.holds sp w e = false := by simpa using hh
             simp only [hf, Bool.false_eq_true, ↓reduceIte] at run ⊢
-            obtain ⟨st, ptr, rp⟩ := ihn h f n rn m w P hn tr al held m' run
-            refine ⟨?_, ptr, Reply.join_no ?_ rp⟩
+            obtain ⟨st, ptr, rp, sl⟩ := ihn h f n rn ns m w P hn tr al held snt m' run
+            refine ⟨?_, ptr, Reply.join_no ?_ rp, ?_⟩
             · intro k hin
               rw [lookup_map_self _ scope k hin]
               simp only [Option.getD_some]
@@ -619,38 +749,64 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
               simp only [Option.some.injEq, Prod.mk.injEq] at eq
               obtain ⟨rfl, rfl, rfl⟩ := eq
               rw [← hrel]; exact hf
+            · intro o ho
+              rw [lookup_map_fst (pickSlot c.rel a b ys ns) outs o ho]
+              simp only [Option.getD_some, pickSlot]
+              rw [join_eval, ← hrel]
+              simp only [hf, Bool.false_eq_true, ↓reduceIte]
+              exact sl o ho
         · cases hag : agreed scope y n with
           | none => simp [hag] at ha
           | some o =>
-            simp only [hag, Option.map_some, Option.some.injEq, Prod.mk.injEq] at ha
-            obtain ⟨rfl, rfl⟩ := ha
-            unfold agreed at hag
-            split at hag
-            · rename_i hall
-              simp only [Option.some.injEq] at hag
-              subst hag
-              by_cases hh : c.holds sp w e = true
-              · simp only [hh, ↓reduceIte] at run ⊢
-                obtain ⟨st, ptr, rp⟩ := ihy h f y ry m w P hy tr al held m' run
-                refine ⟨?_, ptr, Reply.join_yes (by intro _ _ _ eq; cases eq) rp⟩
-                intro k hin
-                rw [lookup_map_self _ scope k hin]
-                simp only [Option.getD_some]
-                exact st k hin
-              · have hf : c.holds sp w e = false := by simpa using hh
-                simp only [hf, Bool.false_eq_true, ↓reduceIte] at run ⊢
-                obtain ⟨st, ptr, rp⟩ := ihn h f n rn m w P hn tr al held m' run
-                refine ⟨?_, ptr, Reply.join_no (by intro _ _ _ eq; cases eq) rp⟩
-                intro k hin
-                rw [lookup_map_self _ scope k hin]
-                simp only [Option.getD_some]
-                have eqv : (y.lookup k).getD (.cell k) = (n.lookup k).getD (.cell k) :=
-                  eq_of_beq (List.all_eq_true.mp hall k hin)
-                rw [eqv]
-                exact st k hin
-            · cases hag
+            cases hsl : agreedSlots outs ys ns with
+            | none => simp [hag, hsl] at ha
+            | some sls =>
+              simp only [hag, hsl, Option.some.injEq, Prod.mk.injEq] at ha
+              obtain ⟨rfl, rfl, rfl⟩ := ha
+              unfold agreed at hag
+              unfold agreedSlots at hsl
+              split at hag
+              · rename_i hall
+                simp only [Option.some.injEq] at hag
+                subst hag
+                split at hsl
+                · rename_i sall
+                  simp only [Option.some.injEq] at hsl
+                  subst hsl
+                  by_cases hh : c.holds sp w e = true
+                  · simp only [hh, ↓reduceIte] at run ⊢
+                    obtain ⟨st, ptr, rp, sl⟩ := ihy h f y ry ys m w P hy tr al held snt m' run
+                    refine ⟨?_, ptr, Reply.join_yes (by intro _ _ _ eq; cases eq) rp, ?_⟩
+                    · intro k hin
+                      rw [lookup_map_self _ scope k hin]
+                      simp only [Option.getD_some]
+                      exact st k hin
+                    · intro o ho
+                      rw [lookup_map_fst (fun r => (ys.lookup r).getD (.given r 0)) outs o ho]
+                      exact sl o ho
+                  · have hf : c.holds sp w e = false := by simpa using hh
+                    simp only [hf, Bool.false_eq_true, ↓reduceIte] at run ⊢
+                    obtain ⟨st, ptr, rp, sl⟩ := ihn h f n rn ns m w P hn tr al held snt m' run
+                    refine ⟨?_, ptr, Reply.join_no (by intro _ _ _ eq; cases eq) rp, ?_⟩
+                    · intro k hin
+                      rw [lookup_map_self _ scope k hin]
+                      simp only [Option.getD_some]
+                      have eqv : (y.lookup k).getD (.cell k) = (n.lookup k).getD (.cell k) :=
+                        eq_of_beq (List.all_eq_true.mp hall k hin)
+                      rw [eqv]
+                      exact st k hin
+                    · intro o ho
+                      rw [lookup_map_fst (fun r => (ys.lookup r).getD (.given r 0)) outs o ho]
+                      have eqv : (ys.lookup o.1).getD (.given o.1 0) =
+                          (ns.lookup o.1).getD (.given o.1 0) :=
+                        eq_of_beq (List.all_eq_true.mp sall o ho)
+                      simp only [Option.getD_some]
+                      rw [eqv]
+                      exact sl o ho
+                · cases hsl
+              · cases hag
   | step ev rest ih =>
-    intro h f out reply m w P ha tr al held m' run
+    intro h f out reply fin m w P ha tr al held snt m' run
     cases ev with
     | load a bytes =>
       simp only [Tree.run, Event.did, Event.width] at run
@@ -673,10 +829,10 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
             rw [mask_eight, mask_eight, haddr] at hval
             have val : e.oracle h.site = v.eval p e (e.reg self) m0 :=
               hval.trans (al.words x v n hv hn hin)
-            exact ih _ f out reply m _ P ha
+            exact ih _ f out reply fin m _ P ha
               (tr.learn (.value v) 8 (by intro fl hfl; cases hfl)
                 (by intro v' hv'; cases hv'; exact ⟨rfl, val⟩))
-              (al.next _ (Nat.le_succ _)) held m' hrest
+              (al.next _ (Nat.le_succ _)) held snt m' hrest
           · cases ha
         | none =>
           simp only [hsp] at ha
@@ -688,16 +844,16 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
             rw [mask_eight, mask_eight, haddr] at hval
             have val : e.oracle h.site = (Val.given g.1 g.2).eval p e (e.reg self) m0 :=
               hval.trans (held.same g gin)
-            exact ih _ f out reply m _ P ha
+            exact ih _ f out reply fin m _ P ha
               (tr.learn (.value (.given g.1 g.2)) 8 (by intro fl hfl; cases hfl)
                 (by intro v' hv'; cases hv'; exact ⟨rfl, val⟩))
-              (al.next _ (Nat.le_succ _)) held m' hrest
+              (al.next _ (Nat.le_succ _)) held snt m' hrest
           | none =>
             simp only [hg] at ha
             split at ha
             · rename_i x hx
-              refine ih _ f out reply m _ P ha (tr.learn x bytes ?_ ?_)
-                (al.next _ (Nat.le_succ _)) held m' hrest
+              refine ih _ f out reply fin m _ P ha (tr.learn x bytes ?_ ?_)
+                (al.next _ (Nat.le_succ _)) held snt m' hrest
               · intro fl hfl
                 subst hfl
                 simp only [Heap.meaning] at hx
@@ -742,7 +898,7 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
                     · split at hx <;> cases hx
                     · cases hx
                 · cases hx
-            · exact ih _ f out reply m _ P ha (tr.next bytes) (al.next _ (Nat.le_succ _)) held m' hrest
+            · exact ih _ f out reply fin m _ P ha (tr.next bytes) (al.next _ (Nat.le_succ _)) held snt m' hrest
     | store a bytes v =>
       simp only [Tree.run, Event.did, Event.width] at run
       simp only [Tree.value]
@@ -809,47 +965,101 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
                 intro g hg
                 rw [Mem.word_write_apart _ _ (held.apart g hg _ n hn _ ⟨k, hk, hwa⟩)]
                 exact held.same g hg
-              exact ih _ _ out reply _ _ P ha tr' al' held' m' hrest
+              exact ih _ _ out reply fin _ _ P ha tr' al' held'
+                (snt.memory rfl fun o ho => Mem.pointer_write_apart _ _ _ (snt.words o ho _ px))
+                m' hrest
             · cases ha
         | none =>
           simp only [hsp] at ha
-          split at ha
-          · rename_i k xv hk hx
-            split at ha
-            · rename_i hcond
-              simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-              obtain ⟨hb, hcon⟩ := hcond
-              subst hb
-              have hkin : k ∈ scope := by simpa using hcon
-              rw [mask_eight, cell_addr tr hk, val_eval tr hx] at hrest
+          cases hto : sentTo outs a bytes with
+          | some o =>
+            simp only [hto] at ha
+            cases hvl : h.val v with
+            | none => simp [hvl] at ha
+            | some x =>
+              simp only [hvl] at ha
+              obtain ⟨ho, hbytes, haddr⟩ := sentTo_addr (sp := sp) (w := w) (e := e) hto
+              subst hbytes
+              rw [haddr, val_eval tr hvl] at hrest
               have base := tr.next 8
               have tr' : Track p (e.reg self) scope e m0
-                  (m.write (k.addr p (e.reg self) m0) 8 (xv.eval p e (e.reg self) m0))
-                  {h with site := h.site+1, cells := (k, xv) :: h.cells}
-                  (fun s => if s = h.site then 8 else w s) := by
+                  (m.write (e.reg o.1) o.2.bytes (x.eval p e (e.reg self) m0 &&& mask o.2.bytes))
+                  {h with site := h.site+1} (fun s => if s = h.site then 8 else w s) := by
                 refine ⟨base.early, base.pointer, base.value, ?_, ?_⟩
                 · intro d hd
-                  by_cases hdk : d = k
-                  · subst hdk
-                    rw [Mem.word_write]
-                    simp [Heap.read, List.lookup]
-                  · rw [Mem.word_write_apart _ _ (sep.cells k hkin d hd (Ne.symm hdk))]
-                    have hbeq : (d == k) = false := by simpa using hdk
-                    simp only [Heap.read, List.lookup, hbeq]
-                    exact tr.cells d hd
+                  rw [Mem.word_write_slot_apart _ _ _ (snt.cells o ho d hd)]
+                  exact tr.cells d hd
                 · intro d hd fl hfl
-                  rw [Mem.pointer_write_apart _ _ _ (sep.fields k hkin d hd fl hfl)]
+                  rw [Mem.pointer_write_apartQ _ _ (snt.fields o ho d hd fl hfl)]
                   exact tr.fields d hd fl hfl
-              have al' := (al.next {h with site := h.site+1, cells := (k, xv) :: h.cells}
-                (Nat.le_succ _)).memory (m' := m.write (k.addr p (e.reg self) m0) 8
-                  (xv.eval p e (e.reg self) m0))
-                (fun b pb => Mem.word_write_apart _ _ (al.cells b pb k hkin))
-              have held' := held.memory (m' := m.write (k.addr p (e.reg self) m0) 8
-                  (xv.eval p e (e.reg self) m0))
-                (fun b pb => Mem.word_write_apart _ _ (al.cells b pb k hkin))
-              exact ih _ f out reply _ _ P ha tr' al' held' m' hrest
+              have same : ∀ b, P b →
+                  (m.write (e.reg o.1) o.2.bytes
+                    (x.eval p e (e.reg self) m0 &&& mask o.2.bytes)).word b = m.word b :=
+                fun b pb => Mem.word_write_slot_apart _ _ _ (snt.words o ho b pb)
+              have al0 := (al.next {h with site := h.site+1} (Nat.le_succ _)).memory same
+              have al' : Alive p (e.reg self) scope e m0 _ {h with site := h.site+1}
+                  {f with sent := (o.1, x) :: f.sent} P :=
+                ⟨al0.early, al0.known, al0.words, al0.small, al0.inP, al0.cells, al0.fields,
+                  al0.each⟩
+              have held0 := held.memory same
+              have held' : Held e m0 _ givens {f with sent := (o.1, x) :: f.sent} P :=
+                ⟨held0.inP, held0.same, held0.apart⟩
+              have snt' : Sent p (e.reg self) scope e m0
+                  (m.write (e.reg o.1) o.2.bytes (x.eval p e (e.reg self) m0 &&& mask o.2.bytes))
+                  outs {f with sent := (o.1, x) :: f.sent} P := by
+                refine ⟨?_, snt.cells, snt.fields, snt.words, snt.each, snt.named⟩
+                intro o' ho'
+                by_cases eq : o'.1 = o.1
+                · have := snt.named o' ho' o ho eq
+                  subst this
+                  simp only [Fresh.slot, List.lookup, beq_self_eq_true, Option.getD_some]
+                  rw [Mem.pointer_write, BitVec.and_assoc, BitVec.and_self]
+                · have ne : (o'.1 == o.1) = false := by simpa using eq
+                  simp only [Fresh.slot, List.lookup, ne]
+                  rw [Mem.pointer_write_apartQ _ _ (snt.each o ho o' ho' (Ne.symm eq))]
+                  exact snt.holds o' ho'
+              exact ih _ _ out reply fin _ _ P ha tr' al' held' snt' m' hrest
+          | none =>
+            simp only [hto] at ha
+            split at ha
+            · rename_i k xv hk hx
+              split at ha
+              · rename_i hcond
+                simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                obtain ⟨hb, hcon⟩ := hcond
+                subst hb
+                have hkin : k ∈ scope := by simpa using hcon
+                rw [mask_eight, cell_addr tr hk, val_eval tr hx] at hrest
+                have base := tr.next 8
+                have tr' : Track p (e.reg self) scope e m0
+                    (m.write (k.addr p (e.reg self) m0) 8 (xv.eval p e (e.reg self) m0))
+                    {h with site := h.site+1, cells := (k, xv) :: h.cells}
+                    (fun s => if s = h.site then 8 else w s) := by
+                  refine ⟨base.early, base.pointer, base.value, ?_, ?_⟩
+                  · intro d hd
+                    by_cases hdk : d = k
+                    · subst hdk
+                      rw [Mem.word_write]
+                      simp [Heap.read, List.lookup]
+                    · rw [Mem.word_write_apart _ _ (sep.cells k hkin d hd (Ne.symm hdk))]
+                      have hbeq : (d == k) = false := by simpa using hdk
+                      simp only [Heap.read, List.lookup, hbeq]
+                      exact tr.cells d hd
+                  · intro d hd fl hfl
+                    rw [Mem.pointer_write_apart _ _ _ (sep.fields k hkin d hd fl hfl)]
+                    exact tr.fields d hd fl hfl
+                have al' := (al.next {h with site := h.site+1, cells := (k, xv) :: h.cells}
+                  (Nat.le_succ _)).memory (m' := m.write (k.addr p (e.reg self) m0) 8
+                    (xv.eval p e (e.reg self) m0))
+                  (fun b pb => Mem.word_write_apart _ _ (al.cells b pb k hkin))
+                have held' := held.memory (m' := m.write (k.addr p (e.reg self) m0) 8
+                    (xv.eval p e (e.reg self) m0))
+                  (fun b pb => Mem.word_write_apart _ _ (al.cells b pb k hkin))
+                exact ih _ f out reply fin _ _ P ha tr' al' held'
+                  (snt.memory rfl fun o ho => Mem.pointer_write_apart _ _ _ (snt.cells o ho k hkin))
+                  m' hrest
+              · cases ha
             · cases ha
-          · cases ha
     | call target args passed =>
       simp only [Tree.run, Event.did, Event.width] at run
       simp only [Tree.value]
@@ -868,8 +1078,8 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
               split at ha
               · rename_i hsmall
                 cases run with
-                | call hno _ _ _ => rw [hal] at hno; cases hno
-                | fresh hyes hsize hlt hkeep hP hfresh hrest =>
+                | call hno _ _ _ _ => rw [hal] at hno; cases hno
+                | fresh hyes hsize hlt hkeep hP hQ hfresh hrest =>
                   rename_i m₁ n'
                   have nn : n' = n := by
                     simp only [List.map, List.getElem?_cons_succ, List.getElem?_cons_zero,
@@ -938,13 +1148,13 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
                         subst hs
                         have ne' : s' ≠ h.site := fun q => ne q.symm
                         rw [keepLookup s' ne'] at hs'
-                        exact apartW_symm ((hfresh b hb).2.2 b' (al.inP s' n1 hs' b' hb'))
+                        exact apartW_symm ((hfresh b hb).2.2.1 b' (al.inP s' n1 hs' b' hb'))
                       · rw [keepLookup s eq] at hs
                         by_cases eq' : s' = h.site
                         · subst eq'
                           simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at hs'
                           subst hs'
-                          exact (hfresh b' hb').2.2 b (al.inP s n0 hs b hb)
+                          exact (hfresh b' hb').2.2.1 b (al.inP s n0 hs b hb)
                         · rw [keepLookup s' eq'] at hs'
                           exact al.each s n0 s' n1 hs hs' ne b b' hb hb'
                   have held' : Held e m0 m₁ givens {f with sizes := (h.site, n') :: f.sizes}
@@ -956,23 +1166,35 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
                     · subst eq
                       simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at hs
                       subst hs
-                      exact apartW_symm ((hfresh b hb).2.2 _ (held.inP g hg))
+                      exact apartW_symm ((hfresh b hb).2.2.1 _ (held.inP g hg))
                     · rw [keepLookup s eq] at hs
                       exact held.apart g hg s n0 hs b hb
-                  exact ih _ _ out reply _ _ _ ha tr' al' held' m' hrest
+                  have snt' : Sent p (e.reg self) scope e m0 m₁ outs
+                      {f with sizes := (h.site, n') :: f.sizes}
+                      (fun b => P b ∨ inObject (e.oracle h.site) n' b) := by
+                    refine ⟨?_, snt.cells, snt.fields, ?_, snt.each, snt.named⟩
+                    · intro o ho
+                      rw [hQ (o.2, e.reg o.1) (List.mem_map.mpr ⟨o, ho, rfl⟩)]
+                      exact snt.holds o ho
+                    · intro o ho b pb
+                      rcases pb with pb | pb
+                      · exact snt.words o ho b pb
+                      · exact (hfresh b pb).2.2.2 (o.2, e.reg o.1) (List.mem_map.mpr ⟨o, ho, rfl⟩)
+                  exact ih _ _ out reply fin _ _ _ ha tr' al' held' snt' m' hrest
               · cases ha
             | _ => simp at ha
       · have hno : allocs.contains target = false := by simpa using hal
         simp only [hno, Bool.false_eq_true, ↓reduceIte] at ha
         split at ha
         · cases run with
-          | call _ hkeep hP hrest =>
-            exact ih _ f out reply _ _ P ha
+          | call _ hkeep hP hQ hrest =>
+            exact ih _ f out reply fin _ _ P ha
               ((tr.next 8).memory (fun d hd => (hkeep d hd).2)
                 (fun d hd fl hfl => (hkeep d hd).1 fl hfl))
               ((al.next {h with site := h.site+1} (Nat.le_succ _)).memory hP) (held.memory hP)
+              (snt.memory rfl fun o ho => hQ (o.2, e.reg o.1) (List.mem_map.mpr ⟨o, ho, rfl⟩))
               m' hrest
-          | fresh hyes _ _ _ _ _ _ => rw [hno] at hyes; cases hyes
+          | fresh hyes _ _ _ _ _ _ _ => rw [hno] at hyes; cases hyes
         · cases ha
 
 /-- Every run of an accepted method, replayed on the memory it started
@@ -986,20 +1208,24 @@ theorem answer_sound (p : Pointer) (self : Nat) (calls allocs : List Int) (scope
     earlier allocation, and that later calls keep. The protected words
     at entry are the given ones. -/
 theorem answer_runs {p : Pointer} {self : Nat} {calls allocs : List Int} {scope : List Cell}
-    {givens : List (Nat × Int)} {t : Tree} {out : List (Cell × Val)} {reply : Reply Val}
-    (ha : answer p self calls allocs scope givens t {} {} = some (out, reply)) (sp : Nat)
-    (e : Env) (m0 m' : Mem) (sep : Sep p (e.reg self) m0 scope)
+    {givens : List (Nat × Int)} {outs : List (Nat × Pointer)} {t : Tree}
+    {out : List (Cell × Val)} {reply : Reply Val} {fin : List (Nat × Val)}
+    (ha : answer p self calls allocs scope givens outs t {} {} = some (out, reply, fin))
+    (sp : Nat) (e : Env) (m0 m' : Mem) (sep : Sep p (e.reg self) m0 scope)
     (apart : Apart p (e.reg self) m0 scope e givens)
-    (run : Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
-      (t.run sp e 0 fun _ => 8).1 m') :
+    (clear : Clear p (e.reg self) m0 scope e givens outs)
+    (run : Lives p (e.reg self) m0 scope allocs (slotsOf e outs)
+      (fun b => ∃ g ∈ givens, b = givenAt e g) m0 (t.run sp e 0 fun _ => 8).1 m') :
     (∀ c ∈ scope, m'.word (c.addr p (e.reg self) m0) =
       ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0) ∧
     (∀ c ∈ scope, ∀ fl, c.through = some fl →
       m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
         m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
-    reply.holds p e (e.reg self) m0 m' (t.value sp e 0 fun _ => 8) := by
-  refine answer_sound p self calls allocs scope givens sp e m0 sep t {} {} out reply m0 _
-    (fun b => ∃ g ∈ givens, b = givenAt e g) ha ?_ ?_ ?_ m' run
+    reply.holds p e (e.reg self) m0 m' (t.value sp e 0 fun _ => 8) ∧
+    ∀ o ∈ outs, m'.pointer o.2 (e.reg o.1) =
+      ((fin.lookup o.1).getD (.given o.1 0)).eval p e (e.reg self) m0 &&& mask o.2.bytes := by
+  refine answer_sound p self calls allocs scope givens outs sp e m0 sep t {} {} out reply fin
+    m0 _ (fun b => ∃ g ∈ givens, b = givenAt e g) ha ?_ ?_ ?_ ?_ m' run
   · refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · intro s x hs; simp [List.lookup] at hs
     · intro s f hs; simp [List.lookup] at hs
@@ -1017,6 +1243,11 @@ theorem answer_runs {p : Pointer} {self : Nat} {calls allocs : List Int} {scope 
     · intro s n s' n' hs; simp [List.lookup] at hs
   · exact ⟨fun g hg => ⟨g, hg, rfl⟩, fun _ _ => rfl,
       by intro g hg s n hs; simp [List.lookup] at hs⟩
+  · refine ⟨?_, clear.cells, clear.fields, ?_, clear.each, clear.named⟩
+    · intro o _
+      simp [Mem.pointer, Fresh.slot, Val.eval, List.lookup]
+    · rintro o ho b ⟨g, hg, rfl⟩
+      exact clear.givens o ho g hg
 
 /-! ### The same by position, and the obligation
 
@@ -1167,8 +1398,8 @@ theorem locate_eval {q : Pointer} {scope : List Cell} {regs : List Nat}
 /-- What a method leaves in each state word, and its reply, by position. -/
 def respond (p : Pointer) (self : Nat) (calls allocs : List Int) (scope : List Cell)
     (regs : List Nat) (givens : List (Nat × Int)) (t : Tree) : Option (List Pos × Reply Pos) :=
-  match answer p self calls allocs scope givens t {} {} with
-  | some (out, reply) =>
+  match answer p self calls allocs scope givens [] t {} {} with
+  | some (out, reply, _) =>
     (collect (scope.map fun c =>
         ((out.lookup c).getD (.cell c)).locate scope regs givens)).map fun st =>
       (st, reply.place fun v => v.locate scope regs givens)
@@ -1193,7 +1424,7 @@ def Answers (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell
     (G : List W → Reply W) : Prop :=
   ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
     Apart p (e.reg self) m0 scope e givens →
-    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+    Lives p (e.reg self) m0 scope allocs [] (fun b => ∃ g ∈ givens, b = givenAt e g) m0
       (t.run sp e 0 fun _ => 8).1 m' →
     state p (e.reg self) m0 m' scope =
       F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens) ∧
@@ -1265,10 +1496,10 @@ theorem answers_of_respond {p : Pointer} {self : Nat} {calls allocs : List Int}
       (fun all => rp.map fun q => q.eval (all.take scope.length) (all.drop scope.length)) := by
   intro e m0 m' sep apart run
   simp only [respond] at h
-  cases ha : answer p self calls allocs scope givens t {} {} with
+  cases ha : answer p self calls allocs scope givens [] t {} {} with
   | none => simp [ha] at h
   | some pair =>
-    obtain ⟨out, rep⟩ := pair
+    obtain ⟨out, rep, fin⟩ := pair
     simp only [ha] at h
     cases hst : collect (scope.map fun c =>
         ((out.lookup c).getD (.cell c)).locate scope regs givens) with
@@ -1276,7 +1507,9 @@ theorem answers_of_respond {p : Pointer} {self : Nat} {calls allocs : List Int}
     | some st' =>
       simp only [hst, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨cells, kept, holds⟩ := answer_runs ha sp e m0 m' sep apart run
+      have clear : Clear p (e.reg self) m0 scope e givens [] := by
+        constructor <;> (intro o ho; cases ho)
+      obtain ⟨cells, kept, holds, _⟩ := answer_runs ha sp e m0 m' sep apart clear run
       have hlen : (state p (e.reg self) m0 m0 scope).length = scope.length := by simp [state]
       have htake : (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens).take
           scope.length = state p (e.reg self) m0 m0 scope := by
@@ -1365,9 +1598,9 @@ def Repeats (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell
   ∀ (e e' : Env) (m0 m1 m2 : Mem), e'.reg self = e.reg self →
     inputs e' m1 regs givens = inputs e m0 regs givens → Sep p (e.reg self) m0 scope →
     Apart p (e.reg self) m0 scope e givens → Apart p (e.reg self) m1 scope e' givens →
-    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+    Lives p (e.reg self) m0 scope allocs [] (fun b => ∃ g ∈ givens, b = givenAt e g) m0
       (t.run sp e 0 fun _ => 8).1 m1 →
-    Lives p (e.reg self) m1 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
+    Lives p (e.reg self) m1 scope allocs [] (fun b => ∃ g ∈ givens, b = givenAt e' g) m1
       (t.run sp e' 0 fun _ => 8).1 m2 →
     state p (e.reg self) m1 m2 scope = state p (e.reg self) m1 m1 scope
 
@@ -1429,7 +1662,7 @@ def Upholds (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell
     (P : List W → List W → Reply W → Prop) : Prop :=
   ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
     Apart p (e.reg self) m0 scope e givens →
-    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+    Lives p (e.reg self) m0 scope allocs [] (fun b => ∃ g ∈ givens, b = givenAt e g) m0
       (t.run sp e 0 fun _ => 8).1 m' →
     ∃ r : Reply W, r.delivered m' (t.value sp e 0 fun _ => 8) ∧
       P (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)
@@ -1450,5 +1683,154 @@ theorem Answers.upholds {p : Pointer} {self sp : Nat} {allocs : List Int} {scope
   refine ⟨_, delivered, ?_⟩
   rw [step]
   exact law _ _ (by simp [HaleTrace.state]) (by simp [inputs])
+
+/-! ### Results written through slots
+
+A method that can fail does not return its result. It writes it
+through pointers the caller hands it, the reply through one and the
+error's number through another, and returns whether it failed.
+`Sends` is `Answers` with those slots: besides the state and the word
+returned, it says what each slot holds at return. What the slots mean
+is in the functions it is stated with, which come from the model. -/
+
+/-- The given words with each slot's word at entry after them: a slot
+    the method leaves alone holds at return what it held at entry. -/
+def withSlots (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) : List (Nat × Int) :=
+  givens ++ outs.map fun o => (o.1, 0)
+
+/-- What a method leaves in each state word, its reply, and what each
+    slot holds at return, by position. -/
+def dispatch (p : Pointer) (self : Nat) (calls allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) (t : Tree) :
+    Option (List Pos × Reply Pos × List Pos) :=
+  match answer p self calls allocs scope givens outs t {} {} with
+  | some (out, reply, fin) =>
+    match collect (scope.map fun c =>
+        ((out.lookup c).getD (.cell c)).locate scope regs (withSlots givens outs)),
+      collect (outs.map fun o =>
+        ((fin.lookup o.1).getD (.given o.1 0)).locate scope regs (withSlots givens outs)) with
+    | some st, some sl =>
+      some (st, reply.place fun v => v.locate scope regs (withSlots givens outs), sl)
+    | _, _ => none
+  | none => none
+
+/-- The programs applied to `d` state words followed by the inputs. -/
+def settle (d : Nat) (code : Option (List Pos × Reply Pos × List Pos)) (all : List W) :
+    Option (List W × Reply W × List W) :=
+  code.map fun ps =>
+    (ps.1.map fun q => q.eval (all.take d) (all.drop d),
+     ps.2.1.map fun q => q.eval (all.take d) (all.drop d),
+     ps.2.2.map fun q => q.eval (all.take d) (all.drop d))
+
+/-- On every run replayed on the memory it started with, under the
+    premises of `Answers` and with result slots that share no byte
+    with anything else the proof speaks of, the method leaves the state
+    words as `F` gives them, leaves the receiver's pointers to them as
+    they were, delivers the reply `G` gives, and leaves in each slot
+    the low bytes of the word `H` gives for it. `F`, `G` and `H` are
+    over the state words at entry followed by the method's inputs and
+    then each slot's word at entry. -/
+def Sends (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) (t : Tree)
+    (F : List W → List W) (G : List W → Reply W) (H : List W → List W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Clear p (e.reg self) m0 scope e givens outs →
+    Lives p (e.reg self) m0 scope allocs (slotsOf e outs)
+      (fun b => ∃ g ∈ givens, b = givenAt e g) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs))).delivered
+      m' (t.value sp e 0 fun _ => 8) ∧
+    ∀ (i : Nat) (o : Nat × Pointer), outs[i]? = some o →
+      m'.pointer o.2 (e.reg o.1) =
+        (H (state p (e.reg self) m0 m0 scope ++
+          inputs e m0 regs (withSlots givens outs))).getD i 0 &&& mask o.2.bytes
+
+/-- What the analysis gives, by position, is what every run does. -/
+theorem sends_of_dispatch {p : Pointer} {self : Nat} {calls allocs : List Int}
+    {scope : List Cell} {regs : List Nat} {givens : List (Nat × Int)}
+    {outs : List (Nat × Pointer)} {t : Tree} {st : List Pos} {rp : Reply Pos} {sl : List Pos}
+    (sp : Nat) (h : dispatch p self calls allocs scope regs givens outs t = some (st, rp, sl)) :
+    Sends p self sp allocs scope regs givens outs t
+      (fun all => st.map fun q => q.eval (all.take scope.length) (all.drop scope.length))
+      (fun all => rp.map fun q => q.eval (all.take scope.length) (all.drop scope.length))
+      (fun all => sl.map fun q => q.eval (all.take scope.length) (all.drop scope.length)) := by
+  intro e m0 m' sep apart clear run
+  simp only [dispatch] at h
+  cases ha : answer p self calls allocs scope givens outs t {} {} with
+  | none => simp [ha] at h
+  | some triple =>
+    obtain ⟨out, rep, fin⟩ := triple
+    simp only [ha] at h
+    cases hst : collect (scope.map fun c =>
+        ((out.lookup c).getD (.cell c)).locate scope regs (withSlots givens outs)) with
+    | none => simp [hst] at h
+    | some st' =>
+      cases hsl : collect (outs.map fun o =>
+          ((fin.lookup o.1).getD (.given o.1 0)).locate scope regs (withSlots givens outs)) with
+      | none => simp [hst, hsl] at h
+      | some sl' =>
+        simp only [hst, hsl, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        obtain ⟨cells, kept, holds, slots⟩ := answer_runs ha sp e m0 m' sep apart clear run
+        have hlen : (state p (e.reg self) m0 m0 scope).length = scope.length := by simp [state]
+        have htake : (state p (e.reg self) m0 m0 scope ++
+            inputs e m0 regs (withSlots givens outs)).take scope.length =
+            state p (e.reg self) m0 m0 scope := by
+          rw [← hlen]; exact List.take_left
+        have hdrop : (state p (e.reg self) m0 m0 scope ++
+            inputs e m0 regs (withSlots givens outs)).drop scope.length =
+            inputs e m0 regs (withSlots givens outs) := by
+          rw [← hlen]; exact List.drop_left
+        simp only [htake, hdrop]
+        refine ⟨?_, kept, Reply.delivered_of_holds holds, ?_⟩
+        · have hm := collect_map
+            (fun c => ((out.lookup c).getD (.cell c)).locate scope regs (withSlots givens outs))
+            (fun q => q.eval (state p (e.reg self) m0 m0 scope)
+              (inputs e m0 regs (withSlots givens outs)))
+            (fun c => ((out.lookup c).getD (.cell c)).eval p e (e.reg self) m0)
+            (fun c q hq => locate_eval hq) scope st' hst
+          rw [hm]
+          exact List.map_congr_left fun c hin => cells c hin
+        · intro i o hi
+          have hin : o ∈ outs := List.mem_of_getElem? hi
+          have hm := collect_map
+            (fun o : Nat × Pointer =>
+              ((fin.lookup o.1).getD (.given o.1 0)).locate scope regs (withSlots givens outs))
+            (fun q => q.eval (state p (e.reg self) m0 m0 scope)
+              (inputs e m0 regs (withSlots givens outs)))
+            (fun o => ((fin.lookup o.1).getD (.given o.1 0)).eval p e (e.reg self) m0)
+            (fun o q hq => locate_eval hq) outs sl' hsl
+          rw [hm, slots o hin]
+          simp [List.getD_eq_getElem?_getD, List.getElem?_map, hi]
+
+/-- A method whose analysis agrees with `F`, `G` and `H` on every state
+    and every input owes them. -/
+theorem sends_of_program {p : Pointer} {self : Nat} {calls allocs : List Int}
+    {scope : List Cell} {regs : List Nat} {givens : List (Nat × Int)}
+    {outs : List (Nat × Pointer)} {t : Tree} {F : List W → List W} {G : List W → Reply W}
+    {H : List W → List W} (sp : Nat)
+    (h : ∀ (e : Env) (m0 : Mem),
+      settle scope.length (dispatch p self calls allocs scope regs givens outs t)
+          (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)) =
+        some (F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)),
+              G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)),
+              H (state p (e.reg self) m0 m0 scope ++
+                inputs e m0 regs (withSlots givens outs)))) :
+    Sends p self sp allocs scope regs givens outs t F G H := by
+  intro e m0 m' sep apart clear run
+  have hrun := h e m0
+  cases hr : dispatch p self calls allocs scope regs givens outs t with
+  | none => simp [settle, hr] at hrun
+  | some triple =>
+    obtain ⟨st, rp, sl⟩ := triple
+    simp only [settle, hr, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hrun
+    obtain ⟨hF, hG, hH⟩ := hrun
+    have := sends_of_dispatch sp hr e m0 m' sep apart clear run
+    simp only [hF, hG, hH] at this
+    exact this
 
 end HaleTrace

@@ -100,13 +100,16 @@ pub(super) fn prefix<'a>(
         }
         let mut owner = p.clone();
         let tag = owner.segments.pop().ok_or("missing variant")?.name;
-        if sites.resolve(&owner) != Some(name)
-            || !variants
-                .iter()
-                .any(|v| v.name.name == tag && v.fields.is_empty())
-        {
+        // The constructor's place in the whole declaration, so that a
+        // variant with a payload before it still counts. Only then is
+        // the constructor itself required to carry none.
+        let index = variants
+            .iter()
+            .position(|v| v.name.name == tag)
+            .filter(|i| variants[*i].fields.is_empty());
+        let (Some(index), true) = (index, sites.resolve(&owner) == Some(name)) else {
             return Err("needs an explicit error variant without payload");
-        }
+        };
         let guard = eval.condition(&branch.cond, scope)?;
         budget = budget
             .checked_sub(1 + guard.nodes())
@@ -114,6 +117,8 @@ pub(super) fn prefix<'a>(
         cases.push(Rejection {
             guard,
             variant: format!("{name}::{tag}"),
+            index,
+            tagged: variants.iter().all(|v| v.fields.is_empty()),
         });
         body = rest;
     }

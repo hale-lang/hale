@@ -79,6 +79,7 @@ private inductive Slot where
   | receiver
   | parent
   | child
+  | owned (depth : Nat)
   | zero
   | word (e : Expr)
   | test (cmp : Cmp) (x y : Expr)
@@ -396,11 +397,11 @@ private def baseGlobal (b : Bytes) (i : Nat) : Option Nat := do
   guard (i < n)
   globalInit b p i
 
-private def literalData (b : Bytes) (addr : Nat) (name : List Nat) : Option Unit := do
+private def dataPosition (b : Bytes) (addr len : Nat) : Option Nat := do
   let d ← findSection b 11 8 64
   let (n,p) ← read b d.lo
   let mut cursor := p
-  let mut found := false
+  let mut found : Option Nat := none
   for _ in [0:n] do
     guard (matchesAt b cursor [0,0x41])
     let (start,q) ← nonnegative b (cursor+2)
@@ -408,11 +409,15 @@ private def literalData (b : Bytes) (addr : Nat) (name : List Nat) : Option Unit
     let s ← sized b (q+1)
     cursor := s.hi
     let stop := start + (s.hi-s.lo)
-    if start < addr + name.length && addr < stop then
-      guard (!found && start ≤ addr && addr+name.length ≤ stop)
-      guard (matchesAt b (s.lo+(addr-start)) name)
-      found := true
-  guard (cursor == d.hi && found)
+    if start < addr + len && addr < stop then
+      guard (found.isNone && start ≤ addr && addr+len ≤ stop)
+      found := some (s.lo+(addr-start))
+  guard (cursor == d.hi)
+  found
+
+private def literalData (b : Bytes) (addr : Nat) (name : List Nat) : Option Unit := do
+  let p ← dataPosition b addr name.length
+  guard (matchesAt b p name)
 
 end HaleWasm
 namespace HaleWasm

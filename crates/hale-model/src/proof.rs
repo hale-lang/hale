@@ -190,6 +190,14 @@ pub struct Rejection {
     pub guard: Condition<usize>,
     /// Canonical error type and nullary constructor.
     pub variant: String,
+    /// The constructor's position in its enum, which is the number a
+    /// compiled method stores for it where the enum is `tagged`.
+    pub index: usize,
+    /// Whether no constructor of the error type carries a payload. Then
+    /// a compiled method hands an error over as its number. With a
+    /// payload anywhere in the type it hands every error over as an
+    /// object it allocates, the constructors without one included.
+    pub tagged: bool,
 }
 
 /// A pure request adapter followed by one resolved method and a pure
