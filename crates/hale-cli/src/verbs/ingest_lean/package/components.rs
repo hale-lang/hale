@@ -120,6 +120,25 @@ example : HaleIR.Buffer.Source.Checked source_{id}
     Ok(())
 }
 
+/// A routine without a symbolic buffer: its arrays and its totality.
+fn routine(row: &Value, lean: &mut String) -> Result<(), String> {
+    if row["status"] != "proved" {
+        return Ok(());
+    }
+    let id = index(row, "function")?;
+    let widths: Vec<Option<usize>> = field(row, "widths")?;
+    contract(row, buffer_reports::sequence(id, &widths))?;
+    let widths = widths.iter().map(optional).collect::<Vec<_>>().join(", ");
+    writeln!(
+        lean,
+        "
+example : HaleTrace.Arrays.Returns source_{id} := returns_{id}
+example : shape_{id}.widths = [{widths}] := rfl"
+    )
+    .unwrap();
+    Ok(())
+}
+
 /// The report of a linked entry, against the premises of the theorem.
 pub(super) fn linked(row: &Value, id: u64) -> Result<(), String> {
     let registers: Vec<u32> = field(row, "registers")?;
@@ -394,6 +413,9 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
     let mut checks = String::new();
     for row in m["buffers"].as_array().into_iter().flatten() {
         buffer(row, &mut checks)?;
+    }
+    for row in m["array_routines"].as_array().into_iter().flatten() {
+        routine(row, &mut checks)?;
     }
     let mut operands = false;
     for row in m["external_transfers"].as_array().into_iter().flatten() {

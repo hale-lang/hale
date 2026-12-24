@@ -11,9 +11,13 @@ use serde_json::{json, Value};
 
 /// Build the fixture and run it, then emit its package against the file.
 fn linked(which: &str, tag: &str) -> PathBuf {
+    linked_for(tuning(true), which, tag)
+}
+
+fn linked_for(cpu: &[&str], which: &str, tag: &str) -> PathBuf {
     let dir = fixture(which, tag);
     let mut args = vec!["build", "main.hl", "-o", "app"];
-    args.extend(tuning(true));
+    args.extend(cpu);
     let (code, out, err) = run(&args, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let ran = std::process::Command::new(dir.join("app"))
@@ -214,8 +218,8 @@ fn an_entry_in_vector_registers_is_open_with_the_reason() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A tuned build uses VEX instructions for the row, and the entry beside
-/// it keeps its proof.
+/// A build for AVX-512 uses EVEX instructions for the row, and the entry
+/// beside it keeps its proof.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
@@ -223,7 +227,7 @@ fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
         return;
     }
     let dir = fixture("panel.hl", "linked-panel");
-    let build = ["build", "main.hl", "-o", "app", "--target-cpu", "x86-64-v3"];
+    let build = ["build", "main.hl", "-o", "app", "--target-cpu", "x86-64-v4"];
     let (code, out, err) = run(&build, &dir);
     assert_eq!(code, 0, "{out} {err}");
     let (code, text) = verify(&dir, "app", true);
@@ -234,6 +238,419 @@ fn a_vector_entry_of_a_tuned_build_leaves_the_rest_of_the_package_proved() {
     assert!(reason.contains("vector registers"), "{reason}");
     assert_eq!(row(&m, "needle")["status"], "linked");
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// Change one instruction of the entry, found by its bytes. The pattern
+/// has to occur once.
+fn patched(bytes: &mut [u8], entry: &Value, from: &[u8], to: &[u8]) {
+    let at = entry["offset"].as_u64().unwrap() as usize;
+    let code = &mut bytes[at..at + entry["window"].as_u64().unwrap() as usize];
+    let hits: Vec<_> = (0..=code.len() - from.len())
+        .filter(|&i| code[i..].starts_with(from))
+        .collect();
+    assert_eq!(hits.len(), 1, "{from:x?} in {code:x?}");
+    code[hits[0]..][..to.len()].copy_from_slice(to);
+}
+
+/// Copies that overlap themselves and writes under a guard. Their
+/// sources have no bounds evidence but the tests of their paths.
+#[test]
+fn overlapping_and_guarded_entries_keep_their_order_and_their_refusals() {
+    if lake().is_none() {
+        return;
+    }
+    let x86 = cfg!(target_arch = "x86_64");
+    for (which, claim, symbols, from, to) in [
+        // The literal of the guard, one lower, so that the entry refuses
+        // the shortest distance: sub x8,x21,#5 and cmp rcx,-4.
+        (
+            "pattern_fill.hl",
+            "knitted",
+            &["repeat_stitches"][..],
+            if x86 {
+                &[0x48, 0x83, 0xf9, 0xfc][..]
+            } else {
+                &[0x1f, 0x11, 0x00, 0xb1]
+            },
+            if x86 {
+                &[0x48, 0x83, 0xf9, 0xfd][..]
+            } else {
+                &[0x1f, 0x0d, 0x00, 0xb1]
+            },
+        ),
+        // One higher, so that it writes one word past the array.
+        (
+            "berths.hl",
+            "settled",
+            &["enter", "trade"],
+            if x86 {
+                &[0x49, 0x83, 0xfe, 0x04]
+            } else {
+                &[0x9f, 0x12, 0x00, 0xf1]
+            },
+            if x86 {
+                &[0x49, 0x83, 0xfe, 0x05]
+            } else {
+                &[0x9f, 0x16, 0x00, 0xf1]
+            },
+        ),
+        // A length one longer than the window has room for.
+        (
+            "back_reference.hl",
+            "expands",
+            &["expand"],
+            if x86 {
+                &[0x48, 0x83, 0xfb, 0x04]
+            } else {
+                &[0x7f, 0x12, 0x00, 0xf1]
+            },
+            if x86 {
+                &[0x48, 0x83, 0xfb, 0x05]
+            } else {
+                &[0x7f, 0x16, 0x00, 0xf1]
+            },
+        ),
+    ] {
+        let dir = linked(which, claim);
+        let (code, text) = verify(&dir, "app", true);
+        assert_eq!(code, 0, "{text}");
+        let m = manifest(&dir);
+        for symbol in symbols {
+            let entry = row(&m, symbol);
+            assert_eq!(entry["status"], "linked", "{entry}");
+            let id = entry["function"].as_u64().unwrap();
+            let routines = m["array_routines"].as_array().unwrap();
+            let routine = routines.iter().find(|r| r["function"] == id).unwrap();
+            assert_eq!(routine["status"], "proved");
+            assert_eq!(routine["theorem"], format!("returns_{id}"));
+        }
+        let (code, text) = audit(&dir, "app", "graph");
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains(" 0 flagged"), "{text}");
+
+        // A routine reported with other arrays than the theorem's.
+        let path = dir.join("pkg/MANIFEST.json");
+        let original = fs::read_to_string(&path).unwrap();
+        let mut forged = m.clone();
+        forged["array_routines"][0]["widths"][0] = json!(99);
+        fs::write(&path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let (code, text) = audit(&dir, "app", "forged");
+        assert_ne!(code, 0, "{text}");
+        fs::write(&path, original).unwrap();
+
+        let mut bytes = fs::read(dir.join("app")).unwrap();
+        patched(&mut bytes, row(&m, symbols[0]), from, to);
+        fs::write(dir.join("moved"), bytes).unwrap();
+        let (code, text) = verify(&dir, "moved", true);
+        assert_ne!(code, 0, "{text}");
+        assert!(text.contains("artifact proof refused"), "{text}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A subscript that some input takes out of its array leaves the claim
+/// uncertified, with the function named.
+#[test]
+fn an_array_routine_with_an_access_out_of_bounds_has_no_certificate() {
+    for (which, from, to, names) in [
+        (
+            "pattern_fill.hl",
+            "back > 4 {",
+            "back > 5 {",
+            Some("repeat_stitches"),
+        ),
+        (
+            "pattern_fill.hl",
+            "back < 1 ||",
+            "back < -3 ||",
+            Some("repeat_stitches"),
+        ),
+        (
+            "pattern_fill.hl",
+            "in 4..8 {",
+            "in 4..9 {",
+            Some("repeat_stitches"),
+        ),
+        ("berths.hl", "at >= 4 {", "at > 4 {", Some("enter")),
+        ("berths.hl", "at < 0 || ", "", Some("enter")),
+        (
+            "berths.hl",
+            "berths[3] = outer",
+            "berths[4] = outer",
+            Some("trade"),
+        ),
+        (
+            "back_reference.hl",
+            " || length > 4 {",
+            " || length > 5 {",
+            Some("expand"),
+        ),
+        (
+            "back_reference.hl",
+            " || length > 4 {",
+            " {",
+            Some("expand"),
+        ),
+        (
+            "back_reference.hl",
+            "back > 4 {",
+            "back > 5 {",
+            Some("expand"),
+        ),
+        ("shelves.hl", "count > 6 {", "count > 7 {", Some("empty")),
+        (
+            "shelves.hl",
+            "in 0..6 { if",
+            "in 0..=6 { if",
+            Some("first_free"),
+        ),
+        // Another refusal, and every access still in bounds.
+        ("back_reference.hl", "length < 0 || ", "", None),
+        ("shelves.hl", "count > 6 {", "count > 5 {", None),
+        ("pattern_fill.hl", "back < 1 ||", "back < 0 ||", None),
+        ("berths.hl", "at >= 4 {", "at >= 3 {", None),
+    ] {
+        let dir = fixture(which, "array-bounds");
+        let path = dir.join("main.hl");
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        fs::write(&path, text.replace(from, to)).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl"], &dir);
+        let said = format!("{out} {err}");
+        assert_eq!(code != 0, names.is_some(), "{to}: {said}");
+        if let Some(name) = names {
+            let reason =
+                format!("`{name}` has an array subscript that is not shown to be in bounds");
+            assert!(
+                said.contains("uncertified") && said.contains(&reason),
+                "{said}"
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// Where the compiler certifies a routine, Lean has to accept it too. A
+/// guard over a stored literal is decided, so its other arm is no path,
+/// and a stored choice is read whatever its condition is made of.
+#[test]
+fn a_certified_array_routine_is_accepted_by_lean() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("array-certified");
+    let program = |slot: &str, saved: &str, mask: &str| {
+        format!(
+            "fn forwarded(cells: [Int; 4]) -> Int {{
+    cells[0] = 4;
+    let i = cells[0];
+    if i == {slot} {{ return cells[i]; }}
+    return 0;
+}}
+fn chosen(cells: [Int; 4], at: Int, x: Int) -> Int {{
+    if at < 0 || at >= 4 {{ return 0; }}
+    cells[at] = if x != 0 {{ x }} else {{ 1 }};
+    cells[0] = if !(x > 3 && at < 2) || x == 9 {{ at }} else {{ x }};
+    return cells[at];
+}}
+fn masked(cells: [Int; 4], x: Int) -> Int {{
+    let low = x & {saved};
+    return cells[x & {mask}] + low;
+}}
+group all_cells = {{ forwarded, chosen, masked }};
+claims {{ inside: require terminates(all all_cells); }}
+fn main() {{
+    let mut cells = [1, 2, 3, 0];
+    println(forwarded(cells) + chosen(cells, 1, 7) + masked(cells, 5));
+}}
+"
+        )
+    };
+    fs::write(dir.join("main.hl"), program("1", "(1 + 2)", "3")).unwrap();
+    let args = [
+        "verify",
+        "main.hl",
+        "--lean",
+        "pkg",
+        "--lean-derive",
+        "--check-lean",
+        "pkg",
+    ];
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let routines = m["array_routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 3, "{m}");
+    assert!(routines.iter().all(|r| r["status"] == "proved"));
+
+    // The guard that the stored literal passes, and a mask that is a sum:
+    // Lean reads a bound from a literal mask alone, whether or not the
+    // same word was masked by a literal before.
+    for (which, text) in [
+        ("forwarded", program("4", "3", "3")),
+        ("masked", program("1", "3", "(1 + 2)")),
+        ("masked", program("1", "1", "(1 + 2)")),
+    ] {
+        fs::write(dir.join("main.hl"), text).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl"], &dir);
+        assert_ne!(code, 0, "{out} {err}");
+        let said = format!("{out} {err}");
+        assert!(
+            said.contains(&format!("`{which}` has an array subscript")),
+            "{said}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A branch in a loop goes on to the next round, and not to what follows
+/// the arm around the loop. Here the last rounds are out of bounds.
+#[test]
+fn a_branch_in_a_loop_goes_on_to_the_next_round() {
+    let dir = scratch("array-loop-branch");
+    let text = "fn clear(cells: [Int; 4], x: Int) -> Int {
+    if x > 0 {
+        for i in 0..6 { if cells[0] == x { cells[i] = 0; } }
+    }
+    return cells[0];
+}
+group clears = { clear };
+claims { done: require terminates(all clears); }
+fn main() {
+    let mut cells = [1, 2, 3, 4];
+    println(clear(cells, 9));
+}
+";
+    fs::write(dir.join("main.hl"), text).unwrap();
+    let (code, out, err) = run(&["verify", "main.hl"], &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out} {err}").contains("uncertified"),
+        "{out} {err}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Searches and edits that branch in every round, next to a loop that
+/// the compiler turns into a call.
+#[test]
+fn a_loop_that_became_a_library_call_is_open_beside_the_followed_ones() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("shelves.hl", "linked-shelves");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    for symbol in ["first_free", "lower"] {
+        assert_eq!(row(&m, symbol)["status"], "linked", "{m}");
+    }
+    let empty = row(&m, "empty");
+    assert_eq!(empty["status"], "open", "{empty}");
+    assert!(empty["reason"].as_str().unwrap().contains("no role"));
+    let routines = m["array_routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 3);
+    assert!(routines.iter().all(|r| r["status"] == "proved"));
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
+
+    // The same call through a word in memory, as a build without a
+    // procedure linkage table has it, or through a register on ARM64.
+    // The entry stays open and its neighbours stay linked.
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let (before, to): (&[u8], &[u8]) = if cfg!(target_arch = "x86_64") {
+        // lea rdx,[8*rbx]; mov rdi,r14; xor esi,esi, then mov r14,rax
+        // and the call give way to call [rip+0x2000] and a NOP.
+        (
+            &[
+                0x48, 0x8d, 0x14, 0xdd, 0, 0, 0, 0, 0x4c, 0x89, 0xf7, 0x31, 0xf6,
+            ],
+            &[0xff, 0x15, 0, 0x20, 0, 0, 0x66, 0x90],
+        )
+    } else {
+        // lsl x1,x19,#3; mov x21,x0; mov x0,x20, then blr x16.
+        (
+            &[
+                0x61, 0xf2, 0x7d, 0xd3, 0xf5, 0x03, 0, 0xaa, 0xe0, 0x03, 0x14, 0xaa,
+            ],
+            &[0, 0x02, 0x3f, 0xd6],
+        )
+    };
+    let hits: Vec<_> = (0..bytes.len() - before.len())
+        .filter(|&i| bytes[i..].starts_with(before))
+        .collect();
+    assert_eq!(hits.len(), 1);
+    bytes[hits[0] + before.len()..][..to.len()].copy_from_slice(to);
+    fs::write(dir.join("indirect"), bytes).unwrap();
+    fs::remove_dir_all(dir.join("pkg")).unwrap();
+    let (code, text) = verify(&dir, "indirect", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(row(&m, "empty")["status"], "open", "{m}");
+    for symbol in ["first_free", "lower"] {
+        assert_eq!(row(&m, symbol)["status"], "linked", "{m}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Sixteen bytes moved at once within one array, over a place that the
+/// same call reads again. The baseline x86-64 processor has SSE2 for it
+/// and the portable one AVX. The last two of each row are the store of
+/// the two words and the same store one place too early.
+#[test]
+fn moves_of_two_words_keep_the_order_of_the_words() {
+    if lake().is_none() {
+        return;
+    }
+    type Build = (&'static [&'static str], &'static [u8], &'static [u8]);
+    let builds: &[Build] = if cfg!(target_arch = "x86_64") {
+        &[
+            (
+                &["--target-cpu", "x86-64"],
+                &[0xf3, 0x0f, 0x7f, 0x43, 0x10],
+                &[0xf3, 0x0f, 0x7f, 0x43, 0x08],
+            ),
+            (
+                &["--target-cpu", "portable"],
+                &[0xc5, 0xfa, 0x7f, 0x43, 0x10],
+                &[0xc5, 0xfa, 0x7f, 0x43, 0x08],
+            ),
+        ]
+    } else {
+        // str q0,[x19,#16] and stur q0,[x19,#8].
+        &[(
+            &[],
+            &[0x60, 0x06, 0x80, 0x3d, 0x60],
+            &[0x60, 0x82, 0x80, 0x3c, 0x60],
+        )]
+    };
+    for (n, (cpu, from, to)) in builds.iter().enumerate() {
+        let dir = linked_for(cpu, "conveyor.hl", &format!("linked-conveyor-{n}"));
+        let (code, text) = verify(&dir, "app", true);
+        assert_eq!(code, 0, "{text}");
+        let m = manifest(&dir);
+        let advance = row(&m, "advance").clone();
+        assert_eq!(advance["status"], "linked", "{advance}");
+        assert_eq!(row(&m, "mirror")["status"], "linked");
+        if n == 0 {
+            // The instruction forms on words, and what the readers refuse.
+            check_examples(&dir, "vector_entries");
+            check_examples(&dir, "wide_entries");
+            check_examples(&dir, "choice_forms");
+        }
+        let (code, text) = audit(&dir, "app", "graph");
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains(" 0 flagged"), "{text}");
+
+        let mut bytes = fs::read(dir.join("app")).unwrap();
+        patched(&mut bytes, &advance, from, to);
+        fs::write(dir.join("early"), bytes).unwrap();
+        let (code, text) = verify(&dir, "early", true);
+        assert_ne!(code, 0, "{text}");
+        assert!(text.contains("artifact proof refused"), "{text}");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 /// The program's own command fails its assertion, so nothing can be

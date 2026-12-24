@@ -1145,16 +1145,72 @@ to them.
 
 Change one store in the binary and the proof is refused, although the
 source has not changed. A row with status `open` says why an entry was
-not followed. One that may use vector registers is such a case, and the
-claims about the source stand without it. For x86-64, add
-`--target-cpu portable` to the build so that the code does not depend
-on the machine that built it.
+not followed, and the claims about the source stand without it.
+Compilers move two or four words at once in a vector register, and such
+copies are followed: `conveyor.hl` in `tests/lean/verification` shifts
+words within one array that way. Vector arithmetic on parts of a word
+is not, and neither are the AVX-512 instructions a tuned build may use.
+For x86-64, add `--target-cpu portable` to the build so that the code
+does not depend on the machine that built it.
 
 Hale does not check a fixed array's subscript when the program runs. A
 subscript past the end reads or writes whatever lies there. `bounds_F`
 rules that out for the source, and `carries_F` for the entry. A
-function without `bounds_F` has no such guarantee, and one without
-`carries_F` has it for the source alone.
+function without `bounds_F` or `returns_F` has no such guarantee, and
+one without `carries_F` has it for the source alone.
+
+### Copies that overlap and guarded writes
+
+Claim `terminates` for a function that takes a subscript from its
+input. For an array function the claim includes that every access stays
+in its array:
+
+```hale,fragment
+fn repeat_stitches(row: [Int; 8], back: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    for i in 4..8 { row[i] = row[i - back]; }
+    return 4;
+}
+
+group repeats = { repeat_stitches };
+claims {
+    knitted: require terminates(all repeats);
+}
+```
+
+With `back` below four, the loop reads words it has just written, so
+the copies have to happen in order. Change the guard to `back > 5` and
+`hale verify` refuses the claim, because `row[4 - 5]` is outside the
+array. The tests that count are comparisons with literals. A test of
+one end is not enough: `at < 4` holds for every negative `at` too.
+
+In the package, `returns_F` is the theorem behind the claim, and
+`carries_F` holds the linked entry to the same steps. An entry that
+refuses a distance the source accepts fails that proof, and so does one
+that writes before it has tested its input. `berths.hl` beside
+`pattern_fill.hl` in `tests/lean/verification` has a swap in place and
+a guarded write.
+
+The length can come from the input as well. This is the copy of a
+dictionary coder, where a length beyond the distance repeats words that
+the same call has just written:
+
+```hale,fragment
+fn expand(window: [Int; 8], back: Int, length: Int) -> Int {
+    if back < 1 || back > 4 { return 0 - 1; }
+    if length < 0 || length > 4 { return 0 - 2; }
+    for i in 0..length { window[4 + i] = window[4 + i - back]; }
+    return length;
+}
+```
+
+Without the test of `length > 4` the claim is refused, since the fifth
+round writes past the window. A loop may also branch in each round, or
+return from the middle, as the searches in `shelves.hl` do. The routine
+has a step for every round of every path, up to 128 in all, so this is
+for short buffers. Where the compiler turns the loop into a call of
+`memset` or `memcpy`, `returns_F` still holds and the report lists the
+linked entry as open.
 
 ## Multi-stage quantized pipelines, saturation and memory-mapped weights
 

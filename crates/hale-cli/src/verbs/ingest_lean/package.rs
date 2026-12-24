@@ -188,6 +188,21 @@ fn inventory_with_origins<'a>(
             }
         }
     }
+    if m.get("array_routines").is_some() {
+        for row in rows(m, "array_routines")? {
+            let id = row["function"].as_u64().ok_or("invalid array routine function")?;
+            match row["status"].as_str() {
+                Some("proved") => {
+                    let name = theorem(row, "theorem")?;
+                    if name != format!("returns_{id}") || !roots.insert(name) {
+                        return Err(format!("invalid array routine for function {id}"));
+                    }
+                }
+                Some("open") if row.get("theorem").is_none() && row["reason"].is_string() => {}
+                _ => return Err(format!("invalid array routine status for function {id}")),
+            }
+        }
+    }
     if m.get("buffers").is_some() {
         for row in rows(m, "buffers")? {
             let id = row["function"].as_u64().ok_or("invalid buffer function id")?;
@@ -716,14 +731,15 @@ fn inventory_with_origins<'a>(
             let mut seen = BTreeSet::new();
             for row in rows(a, "buffers")? {
                 let id = row["function"].as_u64().ok_or("invalid linked buffer function")?;
-                if !seen.insert(id) || !roots.contains(format!("bounds_{id}").as_str()) {
+                let alone = roots.contains(format!("returns_{id}").as_str());
+                if !seen.insert(id) || !(alone || roots.contains(format!("bounds_{id}").as_str())) {
                     return Err(format!("invalid linked buffer row for function {id}"));
                 }
                 match row["status"].as_str() {
                     Some("linked") => {
                         components::linked(row, id)?;
                         let root = origins.read(row, "theorem")?;
-                        if !roots.contains(format!("execution_{id}").as_str()) || !roots.insert(root) {
+                        if !(alone || roots.contains(format!("execution_{id}").as_str())) || !roots.insert(root) {
                             return Err(format!("missing source execution for linked buffer {id}"));
                         }
                         tally(&mut evidence, row);
@@ -1146,7 +1162,7 @@ fn inventory_with_origins<'a>(
     let mut summary = json!({
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
-        "buffers":m["buffers"],"linked_buffers":a["buffers"],"external_transfers":m["external_transfers"],
+        "array_routines":m["array_routines"],"buffers":m["buffers"],"linked_buffers":a["buffers"],"external_transfers":m["external_transfers"],
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],

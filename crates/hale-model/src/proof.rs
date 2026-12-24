@@ -489,6 +489,9 @@ pub enum BufferStep {
     /// Invoke a resolved callee using the given scalar arguments and
     /// the same array allocations. Bind the reply in the caller.
     Call(String, Vec<Term>, Box<BufferSource>),
+    /// Where the condition holds, finish the frame with these steps and
+    /// their result over the current environment. Otherwise continue.
+    Exit(Condition<usize>, Box<BufferSource>),
 }
 
 impl BufferStep {
@@ -496,6 +499,16 @@ impl BufferStep {
     pub fn binds(&self) -> bool {
         matches!(self, Self::Iteration | Self::Load(..) | Self::Save(_) | Self::Call(..))
     }
+}
+
+/// The ordered steps of an array function without a symbolic buffer:
+/// it branches, reads what it wrote, or writes what it read.
+#[derive(Clone, Debug)]
+pub struct Sequence {
+    /// Signature in declaration order, as in `Buffer`.
+    pub widths: Vec<Option<usize>>,
+    /// The recorded steps. No subscript has been checked.
+    pub source: BufferSource,
 }
 
 /// Resolved status-returning C invocation. On any other status the
@@ -653,6 +666,8 @@ pub struct Facts {
     pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
     /// Sequential two-stage fixed-array pipelines indexed by canonical function name.
     pub pipelines: std::collections::BTreeMap<String, BufferPipeline>,
+    /// Ordered routines of the array functions `buffers` refuses.
+    pub sequences: std::collections::BTreeMap<String, Sequence>,
     /// Ordered source steps of explicitly declared run hooks.
     pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
     /// Sequenced bodies over the same slots and expressions as the word model.
@@ -713,7 +728,8 @@ impl Facts {
     /// Whether the function writes a caller's array and its ordered
     /// steps were recorded. Its linked entry can then be held to them.
     pub fn ordered(&self, function: &str) -> bool {
-        matches!(self.buffers.get(function), Some(Ok(b)) if matches!(b.source, Some(Ok(_))))
+        self.sequences.contains_key(function)
+            || matches!(self.buffers.get(function), Some(Ok(b)) if matches!(b.source, Some(Ok(_))))
     }
 }
 

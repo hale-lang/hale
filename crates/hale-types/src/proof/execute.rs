@@ -335,6 +335,24 @@ impl<'a> Evaluator<'a> {
                     return Err("local update across a branch needs a state join")
                 }
                 Stmt::Assign { .. } => self.assignment(s, &mut scope, next)?,
+                // A round that branches has the next one to go on to, and
+                // a range that ends at an input a test before each round.
+                Stmt::For {
+                    name,
+                    iter: Expr::Range { lo, hi, inclusive, .. },
+                    body,
+                    ..
+                } if self.forks()
+                    && (!matches!(hi.as_ref(), Expr::Literal(..))
+                        || body.stmts.iter().any(|s| !matches!(s, Stmt::Assign { .. }))) =>
+                {
+                    let rest = Block {
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                        ..b.clone()
+                    };
+                    return self.rounds(&name.name, lo, hi, *inclusive, body, scope, rest, next);
+                }
                 Stmt::For {
                     name,
                     iter:
@@ -415,6 +433,14 @@ impl<'a> Evaluator<'a> {
                     scope.remove(&name.name);
                 }
                 Stmt::Return(Some(x), _) => return self.word(x, &scope, next),
+                Stmt::If(branch) if self.forks() => {
+                    let rest = Block {
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                        ..b.clone()
+                    };
+                    return self.fork(branch, &scope, rest, next);
+                }
                 Stmt::If(_) if self.accesses.is_some() => {
                     self.issue = Some(ProjectionIssue::Unsupported("conditional_array_access"));
                     return Err("a branching array computation requires a path-sensitive footprint");
@@ -442,7 +468,13 @@ impl<'a> Evaluator<'a> {
             // In a statement arm with a continuation the tail expression
             // is evaluated and discarded. Only explicit returns escape.
             let tail = self.word(x, &scope, next)?;
+            if let Some(result) = self.resume(&scope, next) {
+                return result;
+            }
             return Ok(fallback.unwrap_or(tail));
+        }
+        if let Some(result) = self.resume(&scope, next) {
+            return result;
         }
         fallback.ok_or("a path has no value")
     }

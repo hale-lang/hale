@@ -49,6 +49,16 @@ pub(super) fn execution(id: usize) -> Value {
     json!({"theorem":format!("execution_{id}"), "status":"proved", "observation":"return_and_memory", "little_endian_requires":[FITS]})
 }
 
+/// A function with ordered steps and no symbolic buffer.
+pub(super) fn sequence(id: usize, widths: &[Option<usize>]) -> Value {
+    json!({"function":id,"status":"proved","theorem":format!("returns_{id}"),"widths":widths,
+        "bounds":"proved","observation":"return_and_memory","requires":["live_layout"]})
+}
+
+pub(super) fn unsequenced(id: usize, reason: &str) -> Value {
+    json!({"function":id,"status":"open","reason":reason})
+}
+
 /// The linked entry held to the ordered routine. Its premises are about
 /// the runtime and the caller, and none is about how two arrays lie.
 pub(super) fn linked(

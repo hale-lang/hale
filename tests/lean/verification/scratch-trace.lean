@@ -120,10 +120,15 @@ example : returns (readSysV 0 [] [0x48,0x8d,0x44,0xd6,0x10,0xc3]) =
 -- lea rax,[r14+rbx*2]; ret, with the extended base.
 example : returns (readSysV 0 [] [0x49,0x8d,0x04,0x5e,0xc3]) =
     some (.add (.arg 14) (.add (.arg 3) (.arg 3))) := by decide +kernel
--- No base and a 32-bit displacement, a 32-bit displacement after a
--- base, and the stack pointer as destination are not followed.
-example : returns (readSysV 0 [] [0x48,0x8d,0x04,0x75,0,0,0,0,0xc3]) = none := by decide +kernel
-example : returns (readSysV 0 [] [0x48,0x8d,0x84,0x76,0,0,0,0,0xc3]) = none := by decide +kernel
+-- lea rax,[rsi+rsi*2-256]; ret, with a 32-bit displacement.
+example : returns (readSysV 0 [] [0x48,0x8d,0x84,0x76,0x00,0xff,0xff,0xff,0xc3]) =
+    some (.plus (.add (.arg 6) (.shl (.arg 6) 1)) (-256)) := by decide +kernel
+-- lea rax,[rsi*2+0]; ret, with no base.
+example : returns (readSysV 0 [] [0x48,0x8d,0x04,0x75,0,0,0,0,0xc3]) =
+    some (.add (.arg 6) (.arg 6)) := by decide +kernel
+-- The stack pointer as destination or as the base beside an index is
+-- not followed.
+example : returns (readSysV 0 [] [0x48,0x8d,0x84,0x74,0,0,0,0,0xc3]) = none := by decide +kernel
 example : returns (readSysV 0 [] [0x48,0x8d,0x24,0x76,0xc3]) = none := by decide +kernel
 -- lsl x0,x1,#1 and #3; ret. A left shift by four is not followed. The
 -- same instruction with a shift by none is a right shift by zero, and

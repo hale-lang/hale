@@ -15,6 +15,7 @@ inductive Code : Nat → Type where
   | store {n : Nat} (port : Nat) (index value : Expr n .word) (next : Code n) : Code n
   | call {n k : Nat} (fn : Fn) (body : Code k) (args : Fin k → Expr n .word)
       (next : Code (n + 1)) : Code n
+  | branch {n : Nat} (p : Expr n .flag) (yes no : Code n) : Code n
 
 variable {s : Shape} {v : View}
 
@@ -53,6 +54,8 @@ def execute (widths : List (Option Nat)) (codec : Codec v) :
   | _, .call _ body args next, ρ, m, rest => do
     let (y, after) ← execute widths codec body (fun i => eval ρ (args i)) m none
     execute widths codec next (Program.extend ρ y) after rest
+  | _, .branch p yes no, ρ, m, rest =>
+    if eval ρ p then execute widths codec yes ρ m rest else execute widths codec no ρ m rest
 
 structure Routine (s : Shape) where
   params : List Nat

@@ -55,6 +55,18 @@ example : ok readFirst (load (a 0) 8 (.step (.call 77 [] []) (store (b 8) 8 (.li
 example : [Tree.halt, Tree.stuck 4].map (fun t =>
     ok readFirst (load (a 0) 8 (store (b 8) 8 (.lit 7) t))) = [false,false] := by decide +kernel
 
+-- let x = a[0]; m[1] = 7; a[0] = x; return x. Where m is a the last
+-- store changes nothing, and code may leave it out or not. Where m is b
+-- it may undo the one before, and has to be there.
+private def putBack (m : Fin 2) : Code 0 :=
+  .load 0 (lit 0) (.store m (lit 1) (lit 7) (.store 0 (lit 0) (.arg 0) (.pure (.result (.arg 0)))))
+private def kept (at_ : HaleTrace.Term) (last : Bool) : Tree :=
+  load (a 0) 8 (store at_ 8 (.lit 7)
+    (if last then store (a 0) 8 (.read 0) (.ret (.read 0)) else .ret (.read 0)))
+example : [ok (putBack 0) (kept (a 8) true), ok (putBack 0) (kept (a 8) false),
+    ok (putBack 1) (kept (b 8) true), ok (putBack 1) (kept (b 8) false)] =
+    [true,true,true,false] := by decide +kernel
+
 -- a[0] = 1; a[1] = 2; return a[0]. Words of one array a word apart can
 -- be stored in either order, and the last store to a word is the one
 -- that stays.
@@ -82,6 +94,56 @@ example : ok (.store 0 (lit 2) (lit 1) (.pure (.result (lit 0))))
     (store (a 16) 8 (.lit 1) (.ret (.lit 0))) = false := by decide +kernel
 example : ok (.store 0 (.lit (-1)) (lit 1) (.pure (.result (lit 0))))
     (store (a (-8)) 8 (.lit 1) (.ret (.lit 0))) = false := by decide +kernel
+
+/-! Guards. `i` is the word argument in register 6, and a path knows how
+    its tests went. A routine whose access no test confines has no result
+    for every input, so nothing carries it out. -/
+
+private def fourth (code : Code 1) (t : Tree) : Bool :=
+  settles (s := ⟨[some 4, none], [], []⟩) [77] [1,6] ⟨[1], code⟩ t
+private def i : HaleIR.Expr 1 .word := .arg ⟨0, by decide⟩
+private def cell (x : Term) : Term := .add (.arg 1) (.shl x 3)
+private def refusal : Code 1 := .pure (.result (lit 9))
+private def below (n : Nat) (rel : Rel := .lt) (yes no : Tree) : Tree :=
+  .branch ⟨8, .arg 6, .lit n, rel⟩ yes no
+
+-- if i < 0 { return 9; } if i >= 4 { return 9; } a[i] = 1; return 0;
+private def guarded (n : Nat) (write : Code 1) : Code 1 :=
+  .branch (.lt i (lit 0)) refusal (.branch (.lt i (lit n)) write refusal)
+private def write (x : HaleIR.Expr 1 .word) : Code 1 := .store 0 x (lit 1) (.pure (.result (lit 0)))
+private def wrote (x : Term) : Tree := store (cell x) 8 (.lit 1) (.ret (.lit 0))
+private def nine : Tree := .ret (.lit 9)
+-- The compiler's one unsigned test for the two of the source.
+private def once (n : Nat) (yes : Tree) : Tree :=
+  .branch ⟨8, (Term.arg 6).flipped, (Term.lit n).flipped, .lt⟩ yes nine
+
+example : [
+    fourth (guarded 4 (write i)) (below 0 .lt nine (below 4 .lt (wrote (.arg 6)) nine)),
+    fourth (guarded 4 (write i)) (once 4 (wrote (.arg 6))),
+    -- An entry that guards one word less or one word more.
+    fourth (guarded 4 (write i)) (once 3 (wrote (.arg 6))),
+    fourth (guarded 4 (write i)) (once 5 (wrote (.arg 6))),
+    -- The arms exchanged, no test for a negative index, and no guard.
+    fourth (guarded 4 (write i)) (.branch ⟨8, (Term.arg 6).flipped, (Term.lit 4).flipped, .lt⟩ nine
+      (wrote (.arg 6))),
+    fourth (guarded 4 (write i)) (below 4 .lt (wrote (.arg 6)) nine),
+    fourth (guarded 4 (write i)) (wrote (.arg 6)),
+    -- A write before the refusal.
+    fourth (guarded 4 (write i)) (store (cell (.lit 0)) 8 (.lit 1) (once 4 (wrote (.arg 6))))
+  ] = [true,true,false,false,false,false,false,false] := by decide +kernel
+-- A source that admits a fifth index, and one that tests nothing.
+example : [
+    fourth (guarded 5 (write i)) (once 5 (wrote (.arg 6))),
+    fourth (write i) (wrote (.arg 6))
+  ] = [false,false] := by decide +kernel
+-- The last word but i, as `3 - i` and as the compiler's `3 ^ i`, which
+-- is the same word under the guard alone. `2 ^ i` is another word.
+example : [
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.sub (.lit 3) (.arg 6)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.bxor (.arg 6) (.lit 3)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.bxor (.arg 6) (.lit 2)))),
+    fourth (guarded 4 (write (.sub (lit 3) i))) (once 4 (wrote (.arg 6)))
+  ] = [true,true,false,false] := by decide +kernel
 
 /-! The instructions these entries use, on words. The registers hold `x`
     and `y`, and a load answers `z`. -/
@@ -128,3 +190,73 @@ example : [0x9b227c20,0x9ba27c20,0x9b220420,0x9ba20420,0x9b020420].map
 -- msub, smsubl and umsubl are not read.
 example : [0x9b028420,0x9b228420,0x9ba28420].map (arm · 5 7) = [none,none,none] := by
   decide +kernel
+
+/-! A base with a scaled index. The address is part of the event. -/
+
+private def reads (code : List Nat) : Tree := followSysV 0 [] [] (code ++ [0xc3])
+private def readsARM (w : Nat) : Tree :=
+  followARM 0 [] [] ((List.range 4).map (fun i => w / 256^i % 256) ++ [0xc0,0x03,0x5f,0xd6])
+private def eq : Tree → Tree → Bool
+  | .step e t, .step f u => e == f && eq t u
+  | .ret a, .ret b => a == b
+  | .stuck i, .stuck j => i == j
+  | _, _ => false
+private def loaded (a : Term) (t : Tree) : Bool := eq t (.step (.load a 8) (.ret (.read 0)))
+
+-- mov rax,[rdi+rsi*8]; the same with +16 and with -256 (disp32);
+-- mov rax,[rdi+rsi]; mov rax,[r8+r9*8].
+example : loaded (.add (.arg 7) (.shl (.arg 6) 3)) (reads [0x48,0x8b,0x04,0xf7]) &&
+    loaded (.plus (.add (.arg 7) (.shl (.arg 6) 3)) 16) (reads [0x48,0x8b,0x44,0xf7,0x10]) &&
+    loaded (.plus (.add (.arg 7) (.shl (.arg 6) 3)) (-256))
+      (reads [0x48,0x8b,0x84,0xf7,0x00,0xff,0xff,0xff]) &&
+    loaded (.add (.arg 7) (.arg 6)) (reads [0x48,0x8b,0x04,0x37]) &&
+    loaded (.add (.arg 8) (.shl (.arg 9) 3)) (reads [0x4b,0x8b,0x04,0xc8]) := by decide +kernel
+-- mov [rdi+rsi*8],rdx; mov rax,rdx.
+example : eq (reads [0x48,0x89,0x14,0xf7,0x48,0x89,0xd0])
+    (.step (.store (.add (.arg 7) (.shl (.arg 6) 3)) 8 (.arg 2)) (.ret (.arg 2))) := by decide +kernel
+-- An index with no base, and the stack pointer as the base of one, are
+-- not read.
+example : eq (reads [0x48,0x8b,0x04,0xf5,0,0,0,0]) (.stuck 0) &&
+    eq (reads [0x48,0x8b,0x04,0xf4]) (.stuck 0) := by decide +kernel
+-- ldr x0,[x1,x2,lsl #3]. Unscaled, with a halfword index and with a
+-- zero-extended one it is not read.
+example : loaded (.add (.arg 1) (.shl (.arg 2) 3)) (readsARM 0xf8627820) := by decide +kernel
+example : [0xf8626820,0xf862d820,0xf8625820].map (fun w => eq (readsARM w) (.stuck 0)) =
+    [true,true,true] := by decide +kernel
+-- str x2,[x1,x0,lsl #3], and the zero register stored the same way.
+example : [(0xf8207822, Term.arg 2), (0xf820783f, .lit 0)].all (fun (w, v) => eq (readsARM w)
+    (.step (.store (.add (.arg 1) (.shl (.arg 0) 3)) 8 v) (.ret (.arg 0)))) = true := by
+  decide +kernel
+
+-- mov rax,-1 as a sign-extended literal; mov rax,rdi; xor rax,7; the
+-- same with -8.
+example : [
+    sys [0x48,0xc7,0xc0,0xff,0xff,0xff,0xff] 0 0 0,
+    sys [0x48,0xc7,0xc0,0x05,0,0,0] 0 0 0,
+    sys [0x48,0x89,0xf8,0x48,0x83,0xf0,0x07] 5 0 0,
+    sys [0x48,0x89,0xf8,0x48,0x83,0xf0,0xf8] 5 0 0
+  ] = [some (-1), some 5, some 2, some (-3)] := by decide +kernel
+
+/-! A comparison with a negative literal, on both sides of it: the word
+    returned is 1 where the jump is taken. -/
+
+private def taken (x : W) (t : Tree) (r : Nat) : Option Bool :=
+  let e : HaleTrace.Env := ⟨fun i => if i = r then x else 0, fun _ => 0, fun _ => 0⟩
+  match t with
+  | .branch c (.ret (.lit 1)) (.ret (.lit 0)) => some (c.holds 0 (fun _ => 8) e)
+  | .branch c (.ret (.lit 0)) (.ret (.lit 1)) => some !(c.holds 0 (fun _ => 8) e)
+  | _ => none
+-- cmp rdi,-4; j<cc> to mov eax,1; ret, over mov eax,0; ret.
+private def jump (cc : Nat) : Tree :=
+  reads [0x48,0x83,0xff,0xfc,cc,6,0xb8,0,0,0,0,0xc3,0xb8,1,0,0,0]
+-- cmn x1,#4; b.<cond> over mov x0,#0; ret to mov x0,#1; ret.
+private def jumpARM (cond : Nat) : Tree := followARM 0 [] []
+  ([0xb100103f, 0x54000060 + cond, 0xd2800000, 0xd65f03c0, 0xd2800020, 0xd65f03c0].flatMap
+    fun w => (List.range 4).map fun i => w / 256^i % 256)
+-- Signed less: jl and b.lt. Unsigned below: jb and b.lo.
+example : [(-5 : W), -4, -3, 0, 3].map (fun x => (taken x (jump 0x7c) 7, taken x (jumpARM 11) 1)) =
+    [(some true, some true), (some false, some false), (some false, some false),
+     (some false, some false), (some false, some false)] := by decide +kernel
+example : [(-5 : W), -4, -3, 0, 3].map (fun x => (taken x (jump 0x72) 7, taken x (jumpARM 3) 1)) =
+    [(some true, some true), (some false, some false), (some false, some false),
+     (some true, some true), (some true, some true)] := by decide +kernel
