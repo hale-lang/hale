@@ -23,8 +23,8 @@ private theorem fits_low {A : HaleTrace.W → Prop} {limit : Nat} (fits : ∀ a,
 
 private theorem truncate_meets {A : HaleTrace.W → Prop} {limit : Nat}
     (fits : ∀ a, A a → a.toNat < limit) (small : limit ≤ 2^32)
-    (quiet : List Int) (sp : Nat) (post : HaleTrace.W → Heap → Prop) (t : Tree)
-    (e : Env) (site : Nat) (w : Nat → Nat) (m : Heap) (h : t.Meets A quiet sp post e site w m) :
+    (quiet : List Int) (sp : Nat) (post : HaleTrace.W → HaleTrace.Arrays.Heap → Prop) (t : Tree)
+    (e : Env) (site : Nat) (w : Nat → Nat) (m : HaleTrace.Arrays.Heap) (h : t.Meets A quiet sp post e site w m) :
     (truncate t).Meets A quiet sp post e site w m := by
   induction t generalizing e site w m with
   | halt | stuck | ret => exact h
@@ -41,7 +41,7 @@ private theorem truncate_meets {A : HaleTrace.W → Prop} {limit : Nat}
     | load a n =>
       simp only [truncate,Tree.Meets] at h ⊢
       cases n with
-      | zero => simp only [Heap.load,HaleMemory.readLE] at h ⊢; exact ⟨fun _ lt => by omega, ih _ _ _ _ h.2⟩
+      | zero => simp only [HaleTrace.Arrays.Heap.load,HaleMemory.readLE] at h ⊢; exact ⟨fun _ lt => by omega, ih _ _ _ _ h.2⟩
       | succ k =>
         rw [fits_low fits small a sp w e _ h.1 (by omega)]
         exact ⟨h.1,ih _ _ _ _ h.2⟩
@@ -54,7 +54,7 @@ private theorem truncate_meets {A : HaleTrace.W → Prop} {limit : Nat}
         exact ⟨h.1,ih _ _ _ _ h.2⟩
 
 def ArrayCarries {s : Shape} (r : Routine s) (regs : List Nat) (code : Trace.ArrayEntry) : Prop :=
-  ∀ (e : Env) (v : View) (m : Heap), Placed regs v e.reg →
+  ∀ (e : Env) (v : View) (m : HaleTrace.Arrays.Heap), Placed regs v e.reg →
     (∀ a, Declared s.widths v a → a.toNat < code.bytes) →
     ∃ y after, r.run (view v) (codec v) m = some (y, after) ∧
       (truncate code.tree).Meets (Declared s.widths v) code.quiet 128
