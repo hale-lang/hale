@@ -4192,7 +4192,8 @@ and compares the dispatch, ordered reads, extents and success status to
 the imported theorem. The model assumes no termination of the host
 call. Source extraction, linking the selected C implementation, mapping
 the handle to the right allocation and relating its actual status and
-heap to the host contract remain external obligations.
+heap to the host contract remain external obligations. The conditional
+root contributes no additional model claim or linked evidence.
 
 **Extended signed interval rules, memory-mapped weights and two-stage buffer pipelines**
 
@@ -4240,8 +4241,7 @@ alone (without requiring a device accuracy premise), recovers the exact
 two-stage full-precision error intervals on device failure, and composes
 Stage-2 perturbation intervals on device success. `hale ingest-lean
 --package` verifies every mapped-weight and pipeline root, stage link,
-port list, and interval in the Lean kernel before reporting coverage. The conditional
-root contributes no additional model claim or linked evidence.
+port list, and interval in the Lean kernel before reporting coverage.
 
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
@@ -7160,6 +7160,73 @@ Wasm32 uses the same member proof, including groups of more than two
 functions in model order. The reference is a model definition and can
 be absent from the link. Each member needs its own linked result.
 A counted loop also has a separate obligation for its region calls.
+
+### Bit operations on a linked entry
+
+A function that only masks, shifts, ors and exclusive-ors is rewritten
+freely by the compiler: `bytes` in `tests/lean/verification/lengths.hl`
+assembles a word byte by byte in the source, and is five instructions
+on x86-64 and three on ARM64, neither of which looks like the source.
+`refine_F` for such an entry is not proved by rewriting one side into
+the other. The entry's decoded expression and the member's model term
+are compared on their 64 output wires.
+
+The decoded expression is a `HaleWord.Expr`, which has `band`, `bor`,
+`bxor`, `shl` and `shr`. `HaleWord.Expr.toIR` reads an expression built
+from inputs, literals and those five as an expression of the model's
+typed language, `HaleIR.Expr n .word`, and `eval_toIR` proves that the
+two evaluate alike. A product with a power of two, which is how a
+reader writes some left shifts, is read as the shift. The wires are
+the model's own: `HaleIR.Bits.route` gives each output bit as a
+constant, an input bit, or a gate over those.
+
+The model compares two routes as terms, which is enough between two
+expressions it normalized itself. Compiled code does not keep the
+order of an exclusive or or of the operands it ors together, so two
+wires are compared here as functions. `HaleIR.Bits.same` evaluates both
+under every assignment of the input bits either mentions, and
+`same_sound` proves that this decides whether they read alike under
+every assignment. It is carried out for a pair that mentions at most
+twelve input bits between the two, and any other pair counts as
+different. `alike` is that comparison on all 64 wires of two accepted
+expressions, and what it gives is
+
+```lean
+theorem HaleWord.bits_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
+    (h : bitsAgree code body = true) (ρ : Inputs n) :
+    run code (List.ofFn ρ) = some (HaleIR.eval ρ body)
+```
+
+On every input the entry returns the word the model's evaluator gives
+for the body. The verdict `bitsAgree linked_F body` is decided in the
+kernel. Where the comparison is carried out on every wire it decides:
+an entry it takes for different has no other proof, and the artifact
+proof is refused. Where it says nothing (`HaleWord.undecided`: the
+decoded expression is outside the fragment, for a sum or a choice in
+it, or a wire mentions more than twelve input bits), the entry keeps
+the proof `refine_F` had before. `refine_F` tries the three in that
+order, and a false verdict fails its step so that the next is tried.
+The comparison is tried only in a
+package whose model proved one of its own claims with a bit
+certificate, since it is stated over those definitions.
+
+A 32-bit instruction is read as its 64-bit operation under a mask of
+the low half. The readers follow, on x86-64, `MOVZX` from sixteen
+bits, `MOV`, `AND`, `OR`, `XOR` and `NOT` on 32-bit registers, `SHL`
+and `SHR` of one by a constant, and `OR` and `XOR` on whole registers.
+On ARM64 they follow `AND`, `ORR` and `EOR` with a bitmask immediate,
+those three and `BIC`, `ORN`, `EON` with a register shifted left or
+right by a constant, and the bit-field moves `BFM` and `UBFM`, which
+`BFXIL`, `UBFX` and the 32-bit `LSL` are. The flag-setting forms, an
+arithmetic shift, a rotation and the sign-extending `SBFM` are not
+read.
+
+`lengths.hl` has five such entries under four claims, and all four are
+bound on Linux x86-64 and macOS ARM64. Assumed, as for every linked
+entry: the reading of each instruction. Not covered: bit operations
+under a choice, which `fixed_codes.hl` has, or in a scratch subregion,
+which `tariff.hl` has, and the Wasm32 reader, which does not produce
+the three new operations yet.
 
 ### Entries in a scratch subregion
 

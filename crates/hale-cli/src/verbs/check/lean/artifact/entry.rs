@@ -31,6 +31,21 @@ const WORD: &str = include_str!("../../../../../../../lean/Verification/Word.lea
 const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native.lean");
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
+const WORD_BITS: &str = include_str!("../../../../../../../lean/Verification/WordBits.lean");
+
+/// Whether a model body is in the bit fragment: inputs, literals, and,
+/// or, exclusive or, complement and shifts. An entry with such a body
+/// is compared with it wire by wire.
+fn bitwise(t: &hale_model::proof::Term) -> bool {
+    use hale_model::proof::Term;
+    match t {
+        Term::Lit(_) | Term::Arg(_) => true,
+        Term::BitNot(x) => bitwise(x),
+        Term::Shl(x, k) | Term::Shr(x, k) => *k < 64 && bitwise(x),
+        Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => bitwise(x) && bitwise(y),
+        _ => false,
+    }
+}
 const SCRATCH: &str = include_str!("../../../../../../../lean/Verification/Scratch.lean");
 mod wasm_count;
 const WASM_ENTRY: &str = concat!(
@@ -585,6 +600,26 @@ pub(super) fn emit<'a>(
     {
         text.push_str(REFERENCE);
     }
+    // The wire comparison is stated over the model's bit certificates,
+    // which a package has only where a claim of its own uses one.
+    let bits_ready = theorems.iter().any(|t| {
+        table
+            .rows
+            .iter()
+            .find(|r| r.ordinal == t.ordinal)
+            .is_some_and(|row| match &row.law {
+                ClaimIr::Proof(q) => hale_types::proof::evaluate(table, model, q)
+                    .is_ok_and(|evidence| evidence.iter().any(replay::uses_bits)),
+                _ => false,
+            })
+    });
+    let by_wires = |f: usize| {
+        let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        bits_ready
+            && b.ranked_value.is_none()
+            && !b.inputs.is_empty()
+            && b.term.as_ref().is_ok_and(bitwise)
+    };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
     // its own subject. The caller gets a full source-to-entry refinement.
@@ -797,12 +832,46 @@ theorem scratch_{f} :
             };
             // Reduce only the closed decoder. The equality still quantifies
             // over every word in the ABI, including nonlinear products.
+            let mut tactic = format!("  conv => lhs; arg 1; cbv\n{tactic}");
+            if by_wires(f) {
+                // A body of the bit fragment is compared with the
+                // decoded expression on its 64 output wires, in the
+                // kernel. Where the comparison decides, nothing else is
+                // tried. The proof above is tried only where it says
+                // nothing: the reader gave something outside the
+                // fragment, or a wire mentions too many input bits.
+                if !text.contains(WORD_BITS) {
+                    text.push_str(WORD_BITS);
+                }
+                let body = replay::refinement::word(b.term.as_ref().map_err(|s| s.to_string())?);
+                let rest = tactic
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                // A false verdict has to fail its alternative, so that
+                // the next one is tried, and `decide` does: a goal left
+                // open at the end of a `by` is only reported, and the
+                // proof goes on with it admitted. What `decide` would
+                // say of a false verdict is costly to word, since it
+                // computes the verdict a second time and slowly, so
+                // its alternative is never the last: the last one only
+                // reports, and a tampered artifact is refused promptly.
+                tactic = format!(
+                    "  first
+    | exact HaleWord.bits_agree (code := linked_{f}) (body := ({body} : HaleIR.Expr {arity} .word))
+        (by decide +kernel) (fun i : Fin {arity} => [{list}].getD i.val 0)
+    | have _ : HaleWord.undecided linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | fail \"the linked entry is not shown to compute its body: the comparison of output bits takes them for different, or it says nothing and the general proof did not go through\""
+                );
+            }
             writeln!(
                 text,
                 "
 theorem refine_{f} : noHost linked_{f} ∧ {forall}run linked_{f} [{list}] = some {source} := by
   refine ⟨by unfold noHost; decide +kernel, ?_⟩{intro}
-  conv => lhs; arg 1; cbv
 {tactic}
 
 theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :

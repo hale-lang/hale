@@ -36,6 +36,8 @@ mod record;
 mod scratch_entries;
 #[path = "verification/wasm_record.rs"]
 mod wasm_record;
+#[path = "verification/word_bits.rs"]
+mod word_bits;
 #[path = "verification/session.rs"]
 mod session;
 #[path = "verification/wasm_session.rs"]
