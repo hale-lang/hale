@@ -109,7 +109,9 @@ private def immediate (b : Bytes) (op p : Nat) : Option (Nat × Nat) := do
   return (0,p)
 
 private def operand (structural : Bool) (b : Bytes) (op p : Nat) : Option (Nat × Nat) :=
-  if structural && [0x46,0x56,0x83,0x84,0x85,0x88,0xa7].contains op then some (0,p)
+  -- The two unsigned byte loads have identical memory operands.
+  if structural && op == 0x31 then immediate b 0x2d p
+  else if structural && [0x46,0x54,0x56,0x58,0x83,0x84,0x85,0x88,0xa7].contains op then some (0,p)
   else immediate b op p
 
 private def blockEnd (structural : Bool) (b : Bytes) (pc stop depth : Nat) : Nat → Option Nat
@@ -292,9 +294,11 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   if op == 0x21 || op == 0x22 then
     guard (y.ty == (← s.locals[a]?).ty)
     return .go {t with locals := s.locals.set a y, stack := if op == 0x21 then ys else s.stack}
-  if op == 0x28 || op == 0x29 || op == 0x2d then
+  if op == 0x28 || op == 0x29 || op == 0x2d || op == 0x31 then
     let .ptr base := y | none
     if let .frame _ := base then none
+    if op == 0x31 then
+      return .emit (.load (base.offset a) 1) {t with site := s.site+1, stack := .word (.read s.site) :: ys}
     if op == 0x2d then
       return .emit (.load (base.offset a) 1) {t with
         site := s.site+1, bytes := s.site :: s.bytes, stack := .ptr (.read s.site) :: ys}
@@ -318,9 +322,9 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
       return .go {t with stack := rest, frame := (off,8,v) :: keep}
     return .emit (.store (base.offset a) 8 v) {t with site := s.site+1, stack := rest}
   let .word u :: rest := ys | none
-  if s.structural && [0x56,0x83,0x84,0x85,0x88].contains op then
+  if s.structural && [0x54,0x56,0x58,0x83,0x84,0x85,0x88].contains op then
     let z ← match op with
-      | 0x56 => comparison 0x55 u.flipped v.flipped
+      | 0x54 | 0x56 | 0x58 => comparison (op-1) u.flipped v.flipped
       | 0x83 => some (Value.word (.band u v))
       | 0x84 => some (Value.word (.bor u v))
       | 0x85 => some (Value.word (.bxor u v))

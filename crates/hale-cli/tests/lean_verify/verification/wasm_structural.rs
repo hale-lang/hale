@@ -308,6 +308,17 @@ claims {{ doubled: require refines(all doubles, double); }}
     );
 }
 
+fn rejects_returned(dir: &Path) {
+    let (code, out, err) = verify(dir);
+    assert_ne!(code, 0, "{out} {err}");
+    let report = format!("{out}{err}");
+    assert!(
+        report.contains("Artifact.lean")
+            && report.contains("linked calls, data or printed result disagree"),
+        "{report}"
+    );
+}
+
 /// A checked call consumes and produces the entire image. Its scalar
 /// observation may only inspect the first element.
 fn returned_command(dir: &Path, answer: i64, ordinal: u32, laws: &[usize]) {
@@ -427,7 +438,7 @@ fn main() {{
             assert_eq!(code, 0, "{out} {err}");
             execute(&dir, 12817, 0);
             fs::write(path, src).unwrap();
-            rejects(&dir);
+            rejects_returned(&dir);
         }
     }
 }
@@ -482,5 +493,48 @@ fn wasm_rejects_a_wrong_returned_list_even_if_the_observer_repairs_it() {
     build(&dir);
     execute(&dir, 162435, 0);
     fs::write(path, src).unwrap();
-    rejects(&dir);
+    rejects_returned(&dir);
+}
+
+#[test]
+fn wasm_fixed_stream_checks_symbols_and_widths_on_both_paths() {
+    if !available() {
+        return;
+    }
+    let source =
+        fs::read_to_string(repo().join("tests/lean/verification/fixed_stream.hl")).unwrap();
+    let (definitions, _) = source.split_once("fn main()").unwrap();
+    for reader in ["roundtrip", "fast"] {
+        let dir = scratch(&format!("wasm-fixed-{reader}"));
+        let path = dir.join("main.hl");
+        // The high bits of both octets are unrelated to the coding width.
+        // The linked encoder can read only the low byte of each slot.
+        let src = format!(
+            "{definitions}
+fn main() {{
+    let high = Octets {{ node: Input::Byte(400, Octets {{ node: Input::End }}) }};
+    let xs = Octets {{ node: Input::Byte(399, high) }};
+    println(total({reader}(xs)));
+}}
+"
+        );
+        fs::write(&path, &src).unwrap();
+        returned_command(&dir, 24, 1, &[0, 1]);
+        if reader == "fast" {
+            // A word load has the same result type and immediate format
+            // as i64.load8_u. Its high bytes change the encoded symbols.
+            let path = dir.join("app.wasm");
+            let mut module = fs::read(&path).unwrap();
+            let loads: Vec<_> = module
+                .windows(3)
+                .enumerate()
+                .filter_map(|(i, op)| (op == [0x31, 0, 4]).then_some(i))
+                .collect();
+            assert_eq!(loads.len(), 1);
+            module[loads[0]] = 0x29;
+            fs::write(path, module).unwrap();
+            execute(&dir, 16, 0);
+            rejects_returned(&dir);
+        }
+    }
 }
