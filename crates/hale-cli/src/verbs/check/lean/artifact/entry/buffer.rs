@@ -80,8 +80,11 @@ fn followed(code: &[u8], at: usize) -> bool {
         0xf2 => false,
         0xf3 => matches!(op, 0x6f | 0x7e | 0x7f) && !constant,
         0x66 => match op {
-            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6e | 0x6f | 0x7e | 0x7f | 0xd6 => !constant,
-            0x54 | 0x56 | 0x57 | 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef | 0xfb => registers,
+            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6f | 0x7f | 0xd6 => !constant,
+            // MOVD and MOVQ are read between registers. MOVQ has the
+            // forms F3 0F 7E and 66 0F D6 for memory.
+            0x6e | 0x7e | 0x54 | 0x56 | 0x57 | 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef
+            | 0xfb => registers,
             0x70 => {
                 registers
                     && code
@@ -220,6 +223,16 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
     }
 }
 
+/// Whether FF with this operand is a call or a jump through a register
+/// or a word in memory, a slot of the global offset table among them.
+/// The reader follows none. Two forms begin like an instruction that
+/// often comes after a negative displacement, a prefix 66 and a NOP:
+/// `jmp [rsi+d]` and `call [rax+d]` with four bytes. They are not listed
+/// here, and Lean refuses them.
+fn indirect(mode: u8) -> bool {
+    matches!(mode >> 3 & 7, 2 | 4) && !matches!(mode, 0x66 | 0x90)
+}
+
 /// Whether the code may call a function that is not one of the runtime
 /// routines above, or leave for one: `memset`, which a compiler makes of
 /// a loop, among them. Other bytes on x86-64 can look like such a call,
@@ -237,18 +250,21 @@ fn calls_out(
     match target.arch {
         TargetArch::Aarch64 => code.chunks_exact(4).enumerate().any(|(i, w)| {
             let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            // BLR, and B or BL.
+            // BR and BLR, and B or BL.
             let near = i64::from((w << 6) as i32 >> 6) * 4;
             let at = address + 4 * i as u64;
-            w & 0xffff_fc1f == 0xd63f_0000
+            w & 0xffdf_fc1f == 0xd61f_0000
                 || (w & 0x7c00_0000 == 0x1400_0000 && out(at.wrapping_add_signed(near)))
         }),
-        TargetArch::X86_64 => code.windows(5).enumerate().any(|(i, w)| {
-            let near = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
-            let next = address + i as u64 + 5;
-            let to = next.wrapping_add_signed(near.into());
-            matches!(w[0], 0xe8 | 0xe9) && out(to) && text.iter().any(|r| r.contains(&to))
-        }),
+        TargetArch::X86_64 => {
+            let direct = code.windows(5).enumerate().any(|(i, w)| {
+                let near = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
+                let next = address + i as u64 + 5;
+                let to = next.wrapping_add_signed(near.into());
+                matches!(w[0], 0xe8 | 0xe9) && out(to) && text.iter().any(|r| r.contains(&to))
+            });
+            direct || code.windows(2).any(|w| w[0] == 0xff && indirect(w[1]))
+        }
         TargetArch::Wasm32 => false,
     }
 }
@@ -391,11 +407,16 @@ mod tests {
     fn vector_instructions_are_told_from_the_scalar_ones_beside_them() {
         let x86 =
             |code: &[u8]| vectors(TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap(), code);
-        // pmuludq; movdqa of a constant; pshufd by halves of a word;
+        // pmuludq; movq xmm0,[rdi], movd xmm0,[rdi] and movq [rdi],xmm0
+        // in the forms that are read between registers alone;
+        // movdqa of a constant; pshufd by halves of a word;
         // vmovdqa ymm of memory; vpaddd ymm; vpand of a constant;
         // vpmuldq, map 2; vperm2i128, map 3; vmovdqu64 zmm.
         for code in [
             &[0x66, 0x0f, 0xf4, 0xcd, 0xc3][..],
+            &[0x66, 0x48, 0x0f, 0x6e, 0x07, 0xc3],
+            &[0x66, 0x0f, 0x6e, 0x07, 0xc3],
+            &[0x66, 0x48, 0x0f, 0x7e, 0x07, 0xc3],
             &[0x66, 0x0f, 0x6f, 0x0d, 0xdf, 0x9a, 0xeb, 0xff, 0xc3],
             &[0x66, 0x0f, 0x70, 0xc1, 0xf5, 0xc3],
             &[0xc5, 0xfd, 0x6f, 0x04, 0x24, 0xc3],
@@ -407,13 +428,16 @@ mod tests {
         ] {
             assert!(x86(code), "{code:x?}");
         }
-        // movdqu; movups to [r15]; movq r14,xmm0; pshufd by words; andn;
+        // movdqu; movups to [r15]; movq xmm0,[rdi] and movq [rdi],xmm0 in
+        // the forms for memory; movq r14,xmm0; pshufd by words; andn;
         // shlx; rorx; add rsp,16 with pop rbx; mov r13,rax with a
         // load; imul; cmovl; vmovdqu ymm with vzeroupper; vpaddq ymm;
         // vpbroadcastq ymm; vextracti128; vmovq rax,xmm0.
         for code in [
             &[0xf3, 0x0f, 0x6f, 0x06, 0xc3][..],
             &[0x41, 0x0f, 0x11, 0x07, 0xc3],
+            &[0xf3, 0x0f, 0x7e, 0x07, 0xc3],
+            &[0x66, 0x0f, 0xd6, 0x07, 0xc3],
             &[0x66, 0x49, 0x0f, 0x7e, 0xc6, 0xc3],
             &[0x66, 0x0f, 0x70, 0xc1, 0xee, 0xc3],
             &[0xc4, 0xe2, 0xf8, 0xf2, 0xc6, 0xc3],
@@ -466,5 +490,42 @@ mod tests {
             vectors(TargetSpec::parse("aarch64-apple-darwin").unwrap(), &code)
         };
         assert!(after_page(0x3dc0_0100) && !after_page(0x3dc0_0020));
+    }
+
+    #[test]
+    fn indirect_calls_and_jumps_leave_the_entry() {
+        let runtime = BTreeMap::from([("lotus_arena_destroy".to_owned(), 0x9000)]);
+        let text = [0x1000..0xa000];
+        let linux = TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap();
+        let x86 = |code: &[u8]| calls_out(linux, 0x1000, code, &runtime, &text);
+        // call and jmp through the slot at rip+0x2000; call r14 and rbx;
+        // jmp rax; call [rax+8]; a call of other code.
+        for code in [
+            &[0xff, 0x15, 0, 0x20, 0, 0, 0xc3][..],
+            &[0xff, 0x25, 0, 0x20, 0, 0],
+            &[0x41, 0xff, 0xd6, 0xc3],
+            &[0xff, 0xd3, 0xc3],
+            &[0xff, 0xe0],
+            &[0xff, 0x50, 0x08, 0xc3],
+            &[0xe8, 0, 0x10, 0, 0, 0xc3],
+        ] {
+            assert!(x86(code), "{code:x?}");
+        }
+        // The runtime routine; inc rax; push [rax]; lea rcx,[rax-1] before
+        // movdqu; a jump back within the entry.
+        for code in [
+            &[0xe8, 0xfb, 0x7f, 0, 0, 0xc3][..],
+            &[0x48, 0xff, 0xc0, 0xc3],
+            &[0xff, 0x30, 0xc3],
+            &[0x48, 0x8d, 0x48, 0xff, 0xf3, 0x0f, 0x6f, 0x06, 0xc3],
+            &[0x90, 0xe9, 0xfa, 0xff, 0xff, 0xff, 0x66, 0x90],
+        ] {
+            assert!(!x86(code), "{code:x?}");
+        }
+        let mac = TargetSpec::parse("aarch64-apple-darwin").unwrap();
+        let arm = |w: u32| calls_out(mac, 0x1000, &w.to_le_bytes(), &runtime, &text);
+        // br x16; blr x8; and ret; bl to the runtime routine.
+        assert!([0xd61f_0200, 0xd63f_0100].into_iter().all(arm));
+        assert!(![0xd65f_03c0, 0x9400_2000].into_iter().any(arm));
     }
 }

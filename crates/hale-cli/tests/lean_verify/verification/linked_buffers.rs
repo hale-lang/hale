@@ -554,6 +554,43 @@ fn a_loop_that_became_a_library_call_is_open_beside_the_followed_ones() {
     let (code, text) = audit(&dir, "app", "graph");
     assert_eq!(code, 0, "{text}");
     assert!(text.contains(" 0 flagged"), "{text}");
+
+    // The same call through a word in memory, as a build without a
+    // procedure linkage table has it, or through a register on ARM64.
+    // The entry stays open and its neighbours stay linked.
+    let mut bytes = fs::read(dir.join("app")).unwrap();
+    let (before, to): (&[u8], &[u8]) = if cfg!(target_arch = "x86_64") {
+        // lea rdx,[8*rbx]; mov rdi,r14; xor esi,esi, then mov r14,rax
+        // and the call give way to call [rip+0x2000] and a NOP.
+        (
+            &[
+                0x48, 0x8d, 0x14, 0xdd, 0, 0, 0, 0, 0x4c, 0x89, 0xf7, 0x31, 0xf6,
+            ],
+            &[0xff, 0x15, 0, 0x20, 0, 0, 0x66, 0x90],
+        )
+    } else {
+        // lsl x1,x19,#3; mov x21,x0; mov x0,x20, then blr x16.
+        (
+            &[
+                0x61, 0xf2, 0x7d, 0xd3, 0xf5, 0x03, 0, 0xaa, 0xe0, 0x03, 0x14, 0xaa,
+            ],
+            &[0, 0x02, 0x3f, 0xd6],
+        )
+    };
+    let hits: Vec<_> = (0..bytes.len() - before.len())
+        .filter(|&i| bytes[i..].starts_with(before))
+        .collect();
+    assert_eq!(hits.len(), 1);
+    bytes[hits[0] + before.len()..][..to.len()].copy_from_slice(to);
+    fs::write(dir.join("indirect"), bytes).unwrap();
+    fs::remove_dir_all(dir.join("pkg")).unwrap();
+    let (code, text) = verify(&dir, "indirect", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    assert_eq!(row(&m, "empty")["status"], "open", "{m}");
+    for symbol in ["first_free", "lower"] {
+        assert_eq!(row(&m, symbol)["status"], "linked", "{m}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
