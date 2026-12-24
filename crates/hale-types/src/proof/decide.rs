@@ -38,6 +38,7 @@ pub(super) fn projected<'a>(
         Reference::Count(..) | Reference::Element(..) => {
             Err(Invalid("list observations require receiver state".into()))
         }
+        Reference::Reply(_) => Err(Invalid("requires a method returning a record".into())),
         Reference::Result => {
             fuel = fuel.checked_sub(term.nodes()).ok_or_else(|| {
                 let mut b = limit("substitution_nodes", NODES, NODES - fuel + term.nodes());
@@ -62,6 +63,46 @@ pub(super) fn projected<'a>(
         .map(String::as_str)
         .collect();
     checked(name, inputs, goal, &names)
+}
+
+pub(super) fn buffer<'a>(
+    function: hale_model::FunctionId,
+    name: &str,
+    b: &Body,
+    buf: &'a hale_model::proof::Buffer,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
+    if b.inputs.iter().any(|p| p == "result") {
+        return Err(Invalid(format!("`{name}` shadows the result binder")));
+    }
+    if !spec.binders.is_empty() {
+        return Err(Refusal::Missing("expected a result-only array contract".into()));
+    }
+    let post = spec.body.bind(&mut |v| match v {
+        Reference::Result => Ok(Term::Arg(0)),
+        _ => Err(Refusal::Missing("expected a result-only array contract".into())),
+    })?;
+    let mut fuel = NODES;
+    let goal = post.bind(&mut |_| {
+        let size = buf.value.nodes();
+        fuel = fuel.checked_sub(size).ok_or_else(|| {
+            let mut b = limit("substitution_nodes", NODES, NODES - fuel + size);
+            b.consumed = NODES - fuel;
+            oversized(name, spec.to_string(), b)
+        })?;
+        Ok::<_, Refusal>(buf.value.clone())
+    })?;
+    let slots: Vec<_> = buf.reads.iter().map(|(p, index)| match index {
+        None => b.inputs[*p].clone(),
+        Some(j) => format!("{}[{j}]", b.inputs[*p]),
+    }).collect();
+    let names: Vec<_> = slots.iter().map(String::as_str).collect();
+    Ok(Evidence::Buffer {
+        source: buf,
+        function,
+        post,
+        scalar: checked(name, names.len(), goal, &names)?.into(),
+    })
 }
 
 pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidence<'a>, Refusal> {
@@ -91,10 +132,10 @@ fn checked<'a>(
     if let Goal::Compare(Compare::Eq, x, y) = &goal {
         use super::bits::{self, Outcome};
         if bits::agrees(x, y) {
-            return Ok(Evidence::Universal { inputs, goal });
+            return Ok(Evidence::Universal { inputs, goal, interval: None });
         }
         match bits::search(x, y) {
-            Outcome::Certified(_) => return Ok(Evidence::Universal { inputs, goal }),
+            Outcome::Certified(_) => return Ok(Evidence::Universal { inputs, goal, interval: None }),
             Outcome::Witness(i, value) => {
                 let mut xs = vec![0; inputs];
                 xs[i] = value;
@@ -109,7 +150,7 @@ fn checked<'a>(
         }
     }
     if proves(&goal, true, &mut vec![], inputs, &mut search) {
-        return Ok(Evidence::Universal { inputs, goal });
+        return Ok(Evidence::Universal { inputs, goal, interval: None });
     }
     if let Some(xs) = counterexample(&goal, inputs) {
         return Err(Violated(format!(
@@ -118,6 +159,14 @@ fn checked<'a>(
     }
     if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
         return Ok(Evidence::Position(Box::new(proof)));
+    }
+    if super::interval::candidate(&goal) {
+        const INTERVAL_NODES: usize = 512;
+        if goal.nodes() > INTERVAL_NODES {
+            search.record_limit(limit("interval_nodes", INTERVAL_NODES, goal.nodes()));
+        } else if let Some(certificate) = super::interval::certify(&goal) {
+            return Ok(Evidence::Universal { inputs, goal, interval: Some(Box::new(certificate)) });
+        }
     }
     if let Some(limit) = window_limit {
         search.record_limit(limit);
@@ -334,7 +383,23 @@ fn simple(
 
 fn split(t: &Term) -> Option<Goal> {
     match t {
-        Term::If(p, ..) => Some(*p.clone()),
+        Term::If(p, x, y) => {
+            // A comparison and its result can read different words
+            // selected by the same earlier decision. Split that test
+            // first so that the premise and value use the same path.
+            if let Goal::Compare(_, a, b) = p.as_ref() {
+                for t in [a, b] {
+                    let Term::If(test, ..) = t else { continue };
+                    if [x.as_ref(), y.as_ref()]
+                        .iter()
+                        .any(|arm| matches!(arm, Term::If(other, ..) if other == test))
+                    {
+                        return Some(*test.clone());
+                    }
+                }
+            }
+            Some(*p.clone())
+        }
         Term::Repeat(n, ..) => Some(Goal::Compare(Compare::Gt, *n.clone(), Term::Lit(0))),
         Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => split(x),
         Term::BitAnd(x, y) | Term::BitOr(x, y) | Term::BitXor(x, y) => {
@@ -349,6 +414,15 @@ fn select(t: &Term, guard: &Goal, yes: bool) -> Term {
     let sub = |x| Box::new(select(x, guard, yes));
     match t {
         Term::If(p, x, y) if p.as_ref() == guard => select(if yes { x } else { y }, guard, yes),
+        Term::If(p, x, y) => {
+            let p = match p.as_ref() {
+                Goal::Compare(op, a, b) => {
+                    Goal::Compare(*op, select(a, guard, yes), select(b, guard, yes)).into()
+                }
+                _ => p.clone(),
+            };
+            Term::If(p, sub(x), sub(y))
+        }
         Term::Repeat(n, x, start) if matches!(guard,Goal::Compare(Compare::Gt,a,Term::Lit(0)) if a==n.as_ref()) => {
             if yes {
                 Term::Add(start.clone(), Term::Mul(n.clone(), x.clone()).into())

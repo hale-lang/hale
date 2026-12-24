@@ -2,6 +2,8 @@
 //! word. No unsupported statement or argument can disappear by inlining.
 use hale_model::proof::{Condition, ProjectionIssue, RankedValue, Ranking, Term};
 
+mod buffer;
+
 const WORK: usize = 4096;
 const DEPTH: u8 = 128;
 use hale_syntax::ast::{
@@ -10,30 +12,92 @@ use hale_syntax::ast::{
 };
 use std::collections::BTreeMap;
 
+mod program;
+
 type Scope = BTreeMap<String, Term>;
 type Guard = Condition<usize>;
 mod choice;
 type Result<T> = std::result::Result<T, &'static str>;
 
+struct Imports<'a> {
+    renames: &'a [(Vec<String>, String)],
+    typed: &'a crate::typed_bodies::TypedBodies,
+}
+
 pub(super) struct Evaluator<'a> {
+    imports: Option<Imports<'a>>,
     pub functions: BTreeMap<&'a str, &'a FnDecl>,
     stack: Vec<String>,
+    accesses: Option<buffer::Accesses>,
     remaining: usize,
     pub issue: Option<ProjectionIssue>,
     pub scratch: bool,
+    recording: Option<program::Calls>,
     ranked: Option<(usize, Vec<(Ranking, Term)>)>,
 }
 
 impl<'a> Evaluator<'a> {
     pub fn new(functions: BTreeMap<&'a str, &'a FnDecl>) -> Self {
         Self {
+            imports: None,
             functions,
             stack: Vec::new(),
+            accesses: None,
             remaining: 0,
             issue: None,
             scratch: false,
+            recording: None,
             ranked: None,
         }
+    }
+
+    pub(super) fn with_imports(
+        mut self,
+        renames: &'a [(Vec<String>, String)],
+        typed: &'a crate::typed_bodies::TypedBodies,
+    ) -> Self {
+        self.imports = Some(Imports { renames, typed });
+        self
+    }
+
+    fn direct(
+        &self,
+        site: hale_syntax::ast::NodeId,
+        callee: &Expr,
+        scope: &Scope,
+    ) -> Result<&'a FnDecl> {
+        let name = match callee {
+            Expr::Ident(c) if scope.contains_key(&c.name) => {
+                return Err("indirect call needs a target set");
+            }
+            Expr::Ident(c) => c.name.as_str(),
+            Expr::Path(path) if path.segments.len() > 1 => {
+                let imports = self.imports.as_ref().ok_or("no checked import context")?;
+                // The complete path includes the seed-scoped alias. A
+                // local function of the same spelling is never a fallback.
+                let mut symbols = imports.renames.iter().filter_map(|(parts, symbol)| {
+                    parts
+                        .iter()
+                        .eq(path.segments.iter().map(|s| &s.name))
+                        .then_some(symbol.as_str())
+                });
+                let name = symbols.next().ok_or("no resolved imported function")?;
+                if symbols.any(|other| other != name) {
+                    return Err("ambiguous import");
+                }
+                let decl = *self
+                    .functions
+                    .get(name)
+                    .ok_or("no imported free function body")?;
+                program::check_target(site, decl.id, imports.typed)?;
+                return Ok(decl);
+            }
+            _ => return Err("requires a statically resolved callee"),
+        };
+        self.functions
+            .get(name)
+            .copied()
+            .ok_or("no checked body for callee")
     }
 
     pub fn expression(&mut self, x: &Expr, scope: &Scope) -> Result<Term> {
@@ -180,6 +244,19 @@ impl<'a> Evaluator<'a> {
         else {
             return Err("expected a local assignment in the counted loop");
         };
+        if let ([hale_syntax::ast::LValueSeg::Index(index)], AssignOp::Eq) =
+            (target.tail.as_slice(), op)
+        {
+            if self.accesses.is_some() {
+                let i = self.word(index, scope, depth)?;
+                let rhs = self.word(value, scope, depth)?;
+                // Pairwise disjointness requires one check per prior write.
+                self.charge(self.accesses.as_ref().unwrap().writes())?;
+                return self.accesses.as_mut().unwrap()
+                    .store(&target.head.name, scope, i, rhs)
+                    .inspect_err(|_| self.issue = Some(ProjectionIssue::Unsupported("array_store")));
+            }
+        }
         if !target.tail.is_empty() {
             return Err("expected a local Int update");
         }
@@ -194,7 +271,7 @@ impl<'a> Evaluator<'a> {
             AssignOp::StarEq => Term::Mul(old.clone().into(), rhs.into()),
             _ => return Err("unsupported compound assignment"),
         };
-        scope.insert(name.clone(), result);
+        scope.insert(name.clone(), self.saved(result)?);
         Ok(())
     }
 
@@ -250,7 +327,7 @@ impl<'a> Evaluator<'a> {
                     name, ty, value, ..
                 } if matches!(ty, None | Some(TypeExpr::Primitive(PrimType::Int, _))) => {
                     let v = self.word(value, &scope, next)?;
-                    scope.insert(name.name.clone(), v);
+                    scope.insert(name.name.clone(), self.saved(v)?);
                 }
                 // A shared continuation was projected over the incoming
                 // environment. A write in one arm requires a new join.
@@ -285,12 +362,20 @@ impl<'a> Evaluator<'a> {
                         if !target.tail.is_empty() {
                             return Err("expected a local accumulator");
                         }
+                        if self.accesses.as_ref().is_some_and(buffer::Accesses::recording) {
+                            return Err("input-dependent ranges require a separate loop simulation");
+                        }
                         let count = self.word(hi, &scope, next)?;
                         let x = &target.head.name;
                         let start = scope.remove(x).ok_or("missing accumulator")?;
                         // Neither the induction variable nor the changing
                         // accumulator is available to the increment.
+                        let before = self.accesses.as_ref().map(buffer::Accesses::writes);
                         let rate = self.word(value, &scope, next)?;
+                        if before != self.accesses.as_ref().map(buffer::Accesses::writes) {
+                            self.issue = Some(ProjectionIssue::Unsupported("repeated_array_store"));
+                            return Err("a repeated update cannot be evaluated only once");
+                        }
                         let sum = Term::Repeat(count.into(), rate.into(), start.into());
                         self.charge(sum.nodes())?;
                         scope.insert(x.clone(), sum);
@@ -316,16 +401,24 @@ impl<'a> Evaluator<'a> {
                         );
                     }
                     self.scratch = true;
+                    use hale_model::proof::BufferStep;
+                    self.buffer_step(BufferStep::Range(*low, *high, *inclusive))?;
                     for k in *low..end {
-                        scope.insert(name.name.clone(), Term::Lit(k));
+                        let induction = self.buffer_step(BufferStep::Iteration)?.unwrap_or(Term::Lit(k));
+                        scope.insert(name.name.clone(), induction);
                         for stmt in &body.stmts {
                             self.charge(1)?;
                             self.assignment(stmt, &mut scope, next)?;
                         }
                     }
+                    self.buffer_step(BufferStep::Done)?;
                     scope.remove(&name.name);
                 }
                 Stmt::Return(Some(x), _) => return self.word(x, &scope, next),
+                Stmt::If(_) if self.accesses.is_some() => {
+                    self.issue = Some(ProjectionIssue::Unsupported("conditional_array_access"));
+                    return Err("a branching array computation requires a path-sensitive footprint");
+                }
                 Stmt::If(branch) => {
                     if fallback.is_none() && self.join(branch, &mut scope, next)? {
                         continue;
@@ -381,6 +474,16 @@ impl<'a> Evaluator<'a> {
         Ok(match x {
             Expr::If(branch) => self.choice(branch, scope, next)?,
             Expr::Literal(Literal::Int(k), _) => Term::Lit(*k),
+            Expr::Index {
+                receiver, index, ..
+            } if self.accesses.is_some() => {
+                let i = self.word(index, scope, next)?;
+                let a = self.accesses.as_mut().unwrap();
+                let site = if a.writes() != 0 { "array_readback" } else { "array_subscript" };
+                a.load(receiver, scope, i).inspect_err(|_| {
+                    self.issue = Some(ProjectionIssue::Unsupported(site));
+                })?
+            }
             Expr::Call { .. }
                 if matches!(hale_syntax::bounded_ops::op_call(x), Some(("count", [_]))) =>
             {
@@ -475,22 +578,29 @@ impl<'a> Evaluator<'a> {
                     }
                 }
             }
-            Expr::Call { callee, args, .. } => {
-                let Expr::Ident(c) = callee.as_ref() else {
-                    return Err("requires a statically resolved callee");
-                };
-                if scope.contains_key(&c.name) {
-                    return Err("indirect call needs a target set");
+            Expr::Call {
+                id, callee, args, ..
+            } => {
+                let decl = self.direct(*id, callee, scope)?;
+                if let Some(a) = &mut self.accesses {
+                    a.call(*id, decl.id);
+                    return self.buffer_call(decl, args, scope, next);
                 }
-                let decl = *self
-                    .functions
-                    .get(c.name.as_str())
-                    .ok_or("no checked body for callee")?;
                 let values = args
                     .iter()
                     .map(|a| self.word(a, scope, next))
                     .collect::<Result<Vec<_>>>()?;
-                self.call(decl, values, next)?
+                if let Some(rec) = &mut self.recording {
+                    if values.len() != decl.params.len() {
+                        return Err("missing or extra call argument");
+                    }
+                    let slot = rec.base + rec.pending.len();
+                    rec.pending
+                        .push((*id, decl.id, decl.name.name.clone(), values));
+                    Term::Arg(slot)
+                } else {
+                    self.call(decl, values, next)?
+                }
             }
             _ => return Err("unmodeled word expression"),
         })

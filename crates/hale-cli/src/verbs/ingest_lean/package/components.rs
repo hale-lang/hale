@@ -1,0 +1,278 @@
+//! Bind the reported input footprint, destinations, numerical bounds and
+//! conditional premises to the imported proof. The inventory has checked
+//! the slot partition, ordering and root names before entering this pass.
+use super::{rows, Command, Path, Value};
+use crate::verbs::buffer_reports;
+use serde::de::DeserializeOwned;
+use std::fmt::Write;
+
+// Only typed integer literals and Booleans reach the Lean source.
+fn field<T: DeserializeOwned>(row: &Value, key: &str) -> Result<T, String> {
+    serde_json::from_value(row[key].clone()).map_err(|_| format!("invalid buffer {key}"))
+}
+
+fn index(row: &Value, key: &str) -> Result<usize, String> {
+    field(row, key)
+}
+
+fn optional(value: &Option<usize>) -> String {
+    value.map_or_else(|| "none".into(), |n| format!("some {n}"))
+}
+
+// Optional nested evidence (execution, calls, etc.) is checked separately.
+fn contract(row: &Value, expected: Value) -> Result<(), String> {
+    for (key, value) in expected.as_object().expect("buffer report") {
+        if row.get(key) != Some(value) {
+            return Err(format!("invalid buffer contract for {key}"));
+        }
+    }
+    Ok(())
+}
+
+fn buffer(row: &Value, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let widths: Vec<Option<usize>> = field(row, "widths")?;
+    let reads: Vec<(usize, Option<usize>)> = field(row, "reads")?;
+    let loads = index(row, "loads")?;
+    contract(row, buffer_reports::shape(id, &widths, &reads, loads))?;
+    let widths = widths.iter().map(optional).collect::<Vec<_>>().join(", ");
+    let reads = reads
+        .iter()
+        .map(|(p, i)| format!("({p}, {})", optional(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(
+        lean,
+        "
+example : HaleIR.Buffer.Safe shape_{id} := bounds_{id}
+example : (shape_{id}.widths, shape_{id}.reads, shape_{id}.loads.length) =
+    ([{widths}], [{reads}], {loads}) := rfl"
+    )
+    .unwrap();
+    let Some(store) = row.get("store") else {
+        return Ok(());
+    };
+    let port = index(store, "port")?;
+    let (family, bytes, update) = if store.get("words").is_some() {
+        let fields = rows(store, "words")?;
+        contract(store, buffer_reports::vector(id, port, fields))?;
+        let words = fields
+            .iter()
+            .map(|cell| {
+                let offset = index(cell, "index")?;
+                let count = index(cell, "readback_count")?;
+                Ok(format!("({offset}, {count})"))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .join(", ");
+        writeln!(
+            lean,
+            "
+example : assign_{id}.stores.map (fun a =>
+    ((HaleIR.Buffer.Assignment.subscript a.index).toNat, a.readback.length)) =
+    [{words}] := by decide +kernel"
+        )
+        .unwrap();
+        ("Scatter", "Scatter", format!("assign_{id}.update"))
+    } else {
+        let offset = index(store, "index")?;
+        let count = index(store, "readback_count")?;
+        contract(
+            store,
+            buffer_reports::word(
+                id,
+                port,
+                offset.try_into().map_err(|_| "invalid destination index")?,
+                count,
+            ),
+        )?;
+        writeln!(
+            lean,
+            "
+example : ((HaleIR.Buffer.Assignment.subscript assign_{id}.index).toNat,
+    assign_{id}.readback.length) = ({offset}, {count}) := by decide +kernel"
+        )
+        .unwrap();
+        (
+            "Assignment",
+            "LittleEndian",
+            format!("(HaleIR.Buffer.LittleEndian.update assign_{id})"),
+        )
+    };
+    writeln!(
+        lean,
+        "
+example : assign_{id}.port = {port} := rfl
+example : HaleIR.Buffer.{family}.Safe assign_{id} expanded_{id} := store_{id}
+example : HaleIR.Buffer.{bytes}.Projected assign_{id} expanded_{id} := bytes_{id}"
+    )
+    .unwrap();
+    if row["execution"]["status"] == "proved" {
+        contract(&row["execution"], buffer_reports::execution(id))?;
+        writeln!(
+            lean,
+            "
+example : HaleIR.Buffer.Source.Checked source_{id}
+    (fun _ codec m => assign_{id}.run codec m) expanded_{id} {update} := execution_{id}"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+fn components(row: &Value, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let complete: bool = field(row, "complete")?;
+    let missing: Vec<usize> = field(row, "unresolved_slots")?;
+    let fields = rows(row, "components")?;
+    let ordered = row.get("trajectory").is_some();
+    contract(
+        row,
+        buffer_reports::components(id, fields, &missing, ordered),
+    )?;
+    let reports = fields
+        .iter()
+        .map(|r| {
+            let slot = index(r, "slot")?;
+            let [lo, hi]: [i64; 2] = field(r, "error")?;
+            Ok(format!("({slot}, ({lo}), ({hi}))"))
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .join(", ");
+    writeln!(
+        lean,
+        "
+example : HaleIR.Buffer.Scatter.Transfer assign_{id} expanded_{id} observations_{id} {complete} :=
+  transfer_buffer_{id}
+example : ∀ r ∈ observations_{id}, r.Declared := transfer_buffer_{id}.declared
+example : observations_{id}.map (fun r => (r.slot.val, r.lo, r.hi)) =
+    [{reports}] := by decide +kernel"
+    )
+    .unwrap();
+    lean.push_str(&super::device::comparison(row)?);
+    if ordered {
+        writeln!(lean, "example : HaleIR.Buffer.Scatter.Trajectory source_{id} assign_{id} expanded_{id} observations_{id} {complete} := trajectory_{id}").unwrap();
+    }
+    Ok(())
+}
+
+// Recover both operands from the actual declared computation. A matching
+// interval alone would also fit a theorem about a different subtraction.
+const OPERANDS: &str = "
+namespace BufferInventory
+open HaleIR
+
+def left {n : Nat} (e : Expr n .word) : Expr n .word :=
+  match e with | .sub x _ => x | _ => e
+
+def right {n : Nat} (e : Expr n .word) : Expr n .word :=
+  match e with | .sub _ y => y | _ => e
+
+end BufferInventory
+";
+
+fn scalar(row: &Value, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let ordinal: u64 = field(row, "ordinal")?;
+    let member = index(row, "member")?;
+    let [lo, hi]: [i64; 2] = field(row, "source_error")?;
+    let written = row.get("written").is_some();
+    contract(
+        row,
+        buffer_reports::scalar(ordinal, member, id, [lo, hi], written),
+    )?;
+    if written {
+        writeln!(
+            lean,
+            "
+example : expanded_{id} = .sub (BufferInventory.left expanded_{id}) assign_{id}.value := rfl
+example : HaleIR.Buffer.LittleEndian.Transfer assign_{id} expanded_{id}
+    (BufferInventory.left expanded_{id}) ({lo}) ({hi}) := transfer_{ordinal}_{member}"
+        )
+        .unwrap();
+    } else {
+        let e = format!("compute_{ordinal}_{member}");
+        writeln!(
+            lean,
+            "
+example : {e} = .sub (BufferInventory.left {e}) (BufferInventory.right {e}) := rfl
+example : HaleIR.Buffer.Transfer shape_{id} (BufferInventory.left {e})
+    (BufferInventory.right {e}) ({lo}) ({hi}) := transfer_{ordinal}_{member}"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
+    let mut checks = String::new();
+    for row in m["buffers"].as_array().into_iter().flatten() {
+        buffer(row, &mut checks)?;
+    }
+    let mut operands = false;
+    for row in m["external_transfers"].as_array().into_iter().flatten() {
+        if row["origin"] == "buffer" {
+            components(row, &mut checks)?;
+        } else {
+            if !operands {
+                checks.push_str(OPERANDS);
+                operands = true;
+            }
+            scalar(row, &mut checks)?;
+        }
+    }
+
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let helper = out.join("Components.lean");
+    std::fs::write(&helper, format!("import Main\n{checks}")).map_err(|e| e.to_string())?;
+    let status = Command::new(lake)
+        .current_dir(dir)
+        .args(["env", "lean"])
+        .arg(&helper)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("could not confirm component coverage against the imported transfer".into());
+    }
+    Ok(())
+}
+
+// Distinct applications can have definitionally equal shapes and even
+// identical computations. Check the declaration selected by each direct
+// argument as well as the definitional comparison above.
+pub(super) fn links(
+    m: &Value,
+    declarations: &super::BTreeMap<String, super::Decl>,
+) -> Result<(), String> {
+    let uses = |name: &str, target: &str| {
+        declarations
+            .get(name)
+            .is_some_and(|d| d.type_uses.contains(target))
+    };
+    for row in m["external_transfers"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let id = index(row, "function")?;
+        let shape = format!("shape_{id}");
+        let assign = format!("assign_{id}");
+        let written = row.get("written").is_some();
+        if !uses(name, &shape) || (written && !uses(name, &assign)) {
+            return Err(format!("transfer function mismatch for {name}"));
+        }
+        if row["origin"] == "buffer" {
+            continue;
+        }
+        let claim = super::ordinal(row)?;
+        let member = index(row, "member")?;
+        let computation = if written {
+            assign
+        } else {
+            format!("compute_{claim}_{member}")
+        };
+        if !uses(&format!("c_{claim}"), &computation) || !uses(&computation, &shape) {
+            return Err(format!("transfer claim mismatch for {name}"));
+        }
+    }
+    Ok(())
+}

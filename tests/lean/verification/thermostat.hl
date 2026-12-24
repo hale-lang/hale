@@ -1,0 +1,54 @@
+// No repository driver or retry annotation. The child can reject a
+// request before writing, and a repeated success reports a new prior.
+type Policy = enum { Negative };
+locus Dial {
+    params { peak: Int = 0; }
+
+    fn raise_to(v: Int) -> Int fallible(Policy) {
+        if v < 0 { fail Policy::Negative; }
+        let previous = self.peak;
+        if self.peak < v { self.peak = v; }
+        return previous;
+    }
+}
+
+type Adjustment { goal: Int; fallback: Int; }
+type Reading { level: Int; }
+locus Console {
+    params { bias: Int = 3; dial: Dial = Dial { }; }
+
+    fn adjust(change: Adjustment) -> Reading {
+        let desired = change.goal + self.bias;
+        let before = self.dial.raise_to(desired) or change.fallback;
+        return Reading { level: before };
+    }
+}
+api Heat { rpc Console::adjust; }
+
+group changes = { Console::adjust };
+group consoles = { Console };
+claims {
+    answer: require ensures(
+        all changes,
+        result.level == choose(change.goal + bias < 0, change.fallback, old(dial.peak))
+    );
+    adjusted: require ensures(
+        all changes,
+        dial.peak == choose(
+            change.goal + bias < 0 || old(dial.peak) >= change.goal + bias,
+            old(dial.peak),
+            change.goal + bias
+        )
+    );
+    origin: require ensures(all changes, bias == old(bias));
+    safe: require invariant(all consoles, dial.peak >= 0);
+}
+fn main() {
+    let c = Console { };
+    let request = Adjustment { fallback: 80, goal: 8 };
+    let one = c.adjust(request);
+    let two = c.adjust(request);
+    let denied = c.adjust(Adjustment { fallback: 12, goal: -5 });
+    std::test::assert(one.level == 0 && two.level == 11, "consecutive");
+    std::test::assert(denied.level == 12 && c.dial.peak == 11, "rejection");
+}

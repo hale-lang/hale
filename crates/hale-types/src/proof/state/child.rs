@@ -21,8 +21,8 @@ impl<'a> Child<'a> {
         eval: &mut Evaluator<'_>,
     ) -> Checked<Self> {
         let state = sites.project(decl, eval, None)?;
-        if !state.framed.is_empty() || state.fields.iter().any(|n| n.contains('.')) {
-            return Err("needs a scalar child receiver");
+        if !state.framed.is_empty() {
+            return Err("needs a fully projected child receiver");
         }
         if offset + state.fields.len() > 64 {
             return Err("composed receiver exceeds field budget");
@@ -198,7 +198,7 @@ pub(super) fn invoke(
         .iter()
         .find(|u| u.method == name.name)
         .ok_or("unknown child update")?;
-    if args.len() != update.parameters {
+    if target.fallible.is_some() || target.ret.is_some() || args.len() != update.parameters {
         return Err("needs every child argument explicitly");
     }
     let mut inputs = snapshot[range.clone()].to_vec();

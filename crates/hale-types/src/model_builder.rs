@@ -4468,6 +4468,15 @@ pub fn derive_application_model_over(
     crate::proof::method::adapter::derive(&programs, &bundle.import_renames, inputs.typed_bodies,
         &model.relations.calls, &mut model.analyses.proof_bodies,
         |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()));
+    model.analyses.proof_bodies.lifecycles = crate::proof::lifecycle::derive(
+        &programs, &bundle.import_renames, inputs.typed_bodies, &model,
+        |id| site_of(id).and_then(|s| fn_of_site.get(&s).copied()),
+        |sp| {
+            let (src, ls) = loc(sp.start.as_usize() as u32);
+            let (_, le) = loc(sp.end.as_usize() as u32);
+            prov_map.get(&(src, ls, le.max(ls))).copied()
+        },
+    );
     // F.69 (LN4; F.41's second phase): the transition each step is,
     // read off the model's own relations.
     {
@@ -4494,7 +4503,7 @@ pub fn derive_application_model_over(
             }
         }
     }
-    crate::proof::subject::derive(&programs, &bundle.import_renames, &mut model, |id| {
+    crate::proof::subject::derive(&programs, &bundle.import_renames, inputs.typed_bodies, &mut model, |id| {
         site_of(id).and_then(|s| fn_of_site.get(&s).copied())
     });
     model

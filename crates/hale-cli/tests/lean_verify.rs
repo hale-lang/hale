@@ -13,6 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "lean_verify/inferred.rs"]
+mod inferred;
+
 #[path = "lean_verify/indices.rs"]
 mod indices;
 

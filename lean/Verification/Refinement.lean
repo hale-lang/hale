@@ -149,6 +149,17 @@ theorem RefinesBy.restrict {I A B : Type} {p q : I → Prop}
     (h : RefinesBy p r a b) (weaken : ∀ i, q i → p i) : RefinesBy q r a b :=
   fun i hi => h i (weaken i hi)
 
+/-- A total method must produce the entire observed outcome on each call.
+The input contains the entry state and explicit arguments. A missing
+answer cannot witness agreement, even for a unit result. -/
+def ReturnsStep {S A O : Type} (run : S → A → Option O) (step : S → A → O) : Prop :=
+  RefinesBy (fun _ : S × A => True) (fun _ actual expected => actual = some expected)
+    (fun i => run i.1 i.2) (fun i => step i.1 i.2)
+
+theorem ReturnsStep.at_call {S A O : Type} {run : S → A → Option O} {step : S → A → O}
+    (h : ReturnsStep run step) (s : S) (a : A) :
+    run s a = some (step s a) := h (s, a) True.intro
+
 /-- Compare the complete returned value, including all constructors and
 their payloads. The implementation and specification may use distinct
 internal data structures. -/

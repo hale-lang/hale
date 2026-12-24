@@ -24,8 +24,6 @@ mod record;
 mod session;
 mod text;
 mod wasm_scratch;
-const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
-const STORAGE: &str = include_str!("../../../../../../../lean/Verification/Storage.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
 const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
@@ -567,7 +565,14 @@ pub(super) fn emit<'a>(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let mut text = format!("import Proofs\n\n{WORD}\n{MEMORY}\n{STORAGE}\n{HEAP}\n");
+    // Array assignments already import the shared byte heap in Proofs.
+    let memory = if replay::buffer::uses_memory(model) {
+        ""
+    } else {
+        concat!(include_str!("../../../../../../../lean/Verification/Memory.lean"), "\n",
+            include_str!("../../../../../../../lean/Verification/Storage.lean"))
+    };
+    let mut text = format!("import Proofs\n\n{WORD}\n{memory}\n{HEAP}\n");
     if wasm {
         if !bytes.starts_with(b"\0asm\x01\0\0\0") {
             return Err("expected a Wasm v1 module".into());
@@ -1109,6 +1114,7 @@ theorem {label}_bytes : {forall}∃ x{arity} : W, run linked_{f} [{list}] = some
                 let args = names_lean.join(" ");
                 let goal = spec.body.bind(&mut |v| match v {
                     Reference::Count(..) | Reference::Element(..) => Err("needs a list layout"),
+                    Reference::Reply(_) => Err("needs a record reply"),
                     Reference::Result => Ok(Term::Arg(r)),
                     Reference::Current(x) | Reference::Old(x) => names
                         .iter()

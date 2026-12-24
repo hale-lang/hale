@@ -1,0 +1,12 @@
+fn head(src: [Int; 2]) -> Int { return src[0]; }
+fn tail(src: [Int; 2]) -> Int { return src[1]; }
+group offsets = { head, tail };
+claims {
+    address: require ensures(
+        all offsets,
+        implies(0 <= result && result < 64, 4 + result * 3 < 196)
+    );
+}
+fn main() {
+    std::test::assert(head([2, 8]) == 2 && tail([2, 8]) == 8, "offsets");
+}
