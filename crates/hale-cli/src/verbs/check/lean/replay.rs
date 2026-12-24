@@ -277,6 +277,10 @@ fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &m
                 proofs.push(proof);
                 continue;
             }
+            Evidence::Returns { function } => (
+                format!("(HaleTrace.Returns source_{})", function.index()),
+                "HaleTrace.returns (by decide +kernel)",
+            ),
             Evidence::Algebra(proof) => {
                 let member = first + rows.len() - goals.len() - 1;
                 let helper = format!("algebra_{ordinal}_{member}");

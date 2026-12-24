@@ -1,0 +1,322 @@
+//! Decide that every subscript of an ordered array routine is in bounds
+//! on every path. A comparison of `x + c` with a literal holds for the
+//! words of one arc of the circle of 2^64 words, and fails for those of
+//! another. Some word lies in every arc of a list only if the start of
+//! one of them does. `LinkedBuffer.lean` proves this and decides the
+//! same conditions, so a routine accepted here also has its theorem.
+use hale_model::proof::{BufferSource, BufferStep, Compare, Condition, Sequence, Term};
+use std::collections::BTreeMap;
+
+/// The words `x` with `x + shift` below `size`, which is at most 2^64.
+#[derive(Clone, Copy)]
+struct Arc {
+    shift: u64,
+    size: u128,
+}
+
+const ALL: u128 = 1 << 64;
+const TOP: u64 = 1 << 63;
+
+impl Arc {
+    fn other(self) -> Self {
+        Arc {
+            shift: self.shift.wrapping_sub(self.size as u64),
+            size: ALL - self.size,
+        }
+    }
+
+    /// The arc of `-x` where this is the arc of `x`.
+    fn mirror(self) -> Self {
+        Arc {
+            shift: (self.size as u64).wrapping_sub(1).wrapping_sub(self.shift),
+            size: self.size,
+        }
+    }
+
+    fn turn(self, yes: bool) -> Self {
+        if yes {
+            self
+        } else {
+            self.other()
+        }
+    }
+}
+
+/// No word is in every arc.
+fn vacant(arcs: &[Arc]) -> bool {
+    !arcs.is_empty()
+        && arcs.iter().all(|a| {
+            arcs.iter()
+                .any(|b| u128::from(b.shift.wrapping_sub(a.shift)) >= b.size)
+        })
+}
+
+/// A word that is not known, if there is one, and a literal added to it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Value(Option<usize>, u64);
+
+#[derive(Clone, Default)]
+struct Path {
+    env: Vec<Value>,
+    facts: Vec<(usize, Arc)>,
+}
+
+#[derive(Default)]
+struct Words {
+    next: usize,
+    /// The same operation on the same words is the same word.
+    named: BTreeMap<(String, Vec<Value>), usize>,
+    masks: BTreeMap<usize, Arc>,
+    negated: BTreeMap<usize, usize>,
+}
+
+impl Words {
+    fn fresh(&mut self) -> Value {
+        self.next += 1;
+        Value(Some(self.next - 1), 0)
+    }
+
+    fn named(&mut self, op: String, of: Vec<Value>) -> Value {
+        if let Some(x) = self.named.get(&(op.clone(), of.clone())) {
+            return Value(Some(*x), 0);
+        }
+        let Value(x, c) = self.fresh();
+        self.named.insert((op, of), x.expect("a fresh word"));
+        Value(x, c)
+    }
+
+    fn minus(&mut self, a: Value, b: Value) -> Value {
+        match (a, b) {
+            (Value(x, a), Value(None, b)) => Value(x, a.wrapping_sub(b)),
+            (Value(None, a), Value(Some(y), b)) => {
+                let v = self.named("neg".into(), vec![Value(Some(y), 0)]);
+                self.negated.insert(v.0.expect("a named word"), y);
+                Value(v.0, a.wrapping_sub(b))
+            }
+            (a, b) => self.named("sub".into(), vec![a, b]),
+        }
+    }
+
+    fn eval(&mut self, t: &Term, env: &[Value]) -> Value {
+        match t {
+            Term::Arg(i) => env[*i],
+            Term::Lit(k) => Value(None, *k as u64),
+            Term::Neg(x) => {
+                let x = self.eval(x, env);
+                self.minus(Value(None, 0), x)
+            }
+            Term::Add(x, y) => match (self.eval(x, env), self.eval(y, env)) {
+                (Value(x, a), Value(None, b)) | (Value(None, a), Value(x, b)) => {
+                    Value(x, a.wrapping_add(b))
+                }
+                (a, b) => self.named("add".into(), vec![a, b]),
+            },
+            Term::Sub(x, y) => {
+                let (x, y) = (self.eval(x, env), self.eval(y, env));
+                self.minus(x, y)
+            }
+            Term::Mul(x, y) => match (self.eval(x, env), self.eval(y, env)) {
+                (Value(None, a), Value(None, b)) => Value(None, a.wrapping_mul(b)),
+                (a, b) => self.named("mul".into(), vec![a, b]),
+            },
+            Term::Shl(x, k) => match self.eval(x, env) {
+                Value(None, a) => Value(None, a << k),
+                a => self.named(format!("shl {k}"), vec![a]),
+            },
+            Term::BitAnd(x, y) => {
+                let (a, b) = (self.eval(x, env), self.eval(y, env));
+                let v = self.named("and".into(), vec![a, b]);
+                if let (Value(Some(x), _), Term::Lit(m)) = (v, y.as_ref()) {
+                    let size = u128::from(*m as u64) + 1;
+                    self.masks.insert(x, Arc { shift: 0, size });
+                }
+                v
+            }
+            _ => self.fresh(),
+        }
+    }
+
+    fn arcs(&self, x: usize, path: &Path) -> Vec<Arc> {
+        let tested = |x: usize| {
+            let facts = path.facts.iter().filter(move |(y, _)| *y == x).map(|(_, a)| *a);
+            self.masks.get(&x).copied().into_iter().chain(facts)
+        };
+        let mirrored = self.negated.get(&x).into_iter().flat_map(|y| tested(*y).map(Arc::mirror));
+        mirrored.chain(tested(x)).collect()
+    }
+
+    /// The path with the outcome of a test, unless no word passes.
+    fn on(&mut self, path: &Path, test: &Condition<usize>, holds: bool) -> Option<Path> {
+        let mut path = path.clone();
+        let Condition::Compare(op, a, b) = test else {
+            return Some(path);
+        };
+        let (mut a, mut b) = (self.eval(a, &path.env), self.eval(b, &path.env));
+        if matches!(op, Compare::Gt | Compare::Ge) {
+            (a, b) = (b, a);
+        }
+        let holds = holds != matches!(op, Compare::Ne);
+        let equal = matches!(op, Compare::Eq | Compare::Ne);
+        let or_equal = u128::from(matches!(op, Compare::Le | Compare::Ge));
+        let top = |c: u64| c.wrapping_add(TOP);
+        let (x, arc) = match (a, b) {
+            (Value(Some(x), c), Value(None, k)) | (Value(None, k), Value(Some(x), c)) if equal => {
+                let arc = Arc { shift: c.wrapping_sub(k), size: 1 };
+                (x, arc.turn(holds))
+            }
+            (Value(Some(x), c), Value(None, k)) => {
+                let arc = Arc { shift: top(c), size: u128::from(top(k)) + or_equal };
+                (x, arc.turn(holds))
+            }
+            (Value(None, k), Value(Some(x), c)) => {
+                let arc = Arc { shift: top(c), size: u128::from(top(k)) + 1 - or_equal };
+                (x, arc.turn(!holds))
+            }
+            _ => return Some(path),
+        };
+        path.facts.push((x, arc));
+        (!vacant(&self.arcs(x, &path))).then_some(path)
+    }
+
+    fn inside(&self, i: Value, width: usize, path: &Path) -> bool {
+        match i {
+            Value(None, k) => usize::try_from(k).is_ok_and(|k| k < width),
+            Value(Some(x), shift) => {
+                let mut arcs = self.arcs(x, path);
+                arcs.push(Arc { shift, size: width as u128 }.other());
+                vacant(&arcs)
+            }
+        }
+    }
+
+    fn walk(&mut self, code: &BufferSource, widths: &[Option<usize>], mut path: Path) -> Option<Value> {
+        let mut left = Vec::new().into_iter();
+        let mut single = true;
+        for step in &code.steps {
+            match step {
+                BufferStep::Range(lo, hi, inclusive) => {
+                    left = (*lo..hi.checked_add(i64::from(*inclusive))?).collect::<Vec<_>>().into_iter();
+                }
+                BufferStep::Iteration => path.env.push(Value(None, left.next()? as u64)),
+                BufferStep::Done => {}
+                BufferStep::Save(x) => {
+                    let v = self.eval(x, &path.env);
+                    path.env.push(v);
+                }
+                BufferStep::Load(p, i) | BufferStep::Store(p, i, _) => {
+                    let i = self.eval(i, &path.env);
+                    if !self.inside(i, widths[*p]?, &path) {
+                        return None;
+                    }
+                    if matches!(step, BufferStep::Load(..)) {
+                        let v = self.fresh();
+                        path.env.push(v);
+                    }
+                }
+                BufferStep::Call(_, args, body) => {
+                    let env = args.iter().map(|a| self.eval(a, &path.env)).collect();
+                    let v = self.walk(body, widths, Path { env, facts: path.facts.clone() })?;
+                    path.env.push(v);
+                }
+                BufferStep::Exit(test, body) => {
+                    single = false;
+                    if let Some(taken) = self.on(&path, test, true) {
+                        self.walk(body, widths, taken)?;
+                    }
+                    match self.on(&path, test, false) {
+                        Some(other) => path = other,
+                        None => return Some(self.fresh()),
+                    }
+                }
+            }
+        }
+        // With several exits the caller learns nothing about the word.
+        Some(if single { self.eval(&code.result, &path.env) } else { self.fresh() })
+    }
+}
+
+/// Whether every access is in bounds for every input.
+pub fn hold(s: &Sequence) -> bool {
+    covered(&s.widths, &s.source)
+}
+
+pub(super) fn covered(widths: &[Option<usize>], source: &BufferSource) -> bool {
+    let mut words = Words::default();
+    let env = source.params.iter().map(|_| words.fresh()).collect();
+    words.walk(source, widths, Path { env, facts: Vec::new() }).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lit(k: i64) -> Term {
+        Term::Lit(k)
+    }
+
+    fn i() -> Term {
+        Term::Arg(0)
+    }
+
+    /// `if test { return 0; }` in front of one store at `at` in an array
+    /// of four words, for each test.
+    fn guarded(tests: &[(Compare, i64)], at: Term) -> bool {
+        let exit = |(op, k): &(Compare, i64)| {
+            let body = BufferSource { params: vec![0], steps: vec![], result: lit(0) };
+            BufferStep::Exit(Condition::Compare(*op, i(), lit(*k)), Box::new(body))
+        };
+        let mut steps: Vec<_> = tests.iter().map(exit).collect();
+        steps.push(BufferStep::Store(0, at, lit(1)));
+        let source = BufferSource { params: vec![0], steps, result: lit(1) };
+        hold(&Sequence { widths: vec![Some(4), None], source })
+    }
+
+    fn minus(a: Term, b: Term) -> Term {
+        Term::Sub(Box::new(a), Box::new(b))
+    }
+
+    #[test]
+    fn a_subscript_is_in_bounds_where_the_tests_of_its_path_say_so() {
+        use Compare::{Eq, Ge, Gt, Le, Lt, Ne};
+        for (tests, holds) in [
+            (&[(Lt, 0), (Ge, 4)][..], true),
+            (&[(Le, -1), (Gt, 3)], true),
+            (&[(Ge, 4), (Lt, 0)], true),
+            (&[(Ne, 2)], true),
+            // One word too many at either end, one test alone, none.
+            (&[(Lt, 0), (Ge, 5)], false),
+            (&[(Lt, 0), (Gt, 4)], false),
+            (&[(Lt, -1), (Ge, 4)], false),
+            (&[(Ge, 4)], false),
+            (&[(Lt, 0)], false),
+            (&[(Eq, 7)], false),
+            (&[], false),
+            // The least and the greatest word.
+            (&[(Lt, 0), (Ge, i64::MAX)], false),
+            (&[(Le, i64::MIN), (Ge, 4)], false),
+            // No word passes both tests, so the store is not reached.
+            (&[(Lt, 9), (Ge, 9)], true),
+        ] {
+            assert_eq!(guarded(tests, i()), holds, "{tests:?}");
+        }
+    }
+
+    #[test]
+    fn a_moved_or_mirrored_subscript_is_bounded_by_the_same_tests() {
+        use Compare::{Ge, Lt};
+        let inside = [(Lt, 0), (Ge, 4)];
+        assert!(guarded(&inside, minus(lit(3), i())));
+        assert!(!guarded(&inside, minus(lit(4), i())));
+        assert!(!guarded(&inside, minus(lit(2), i())));
+        assert!(!guarded(&inside, minus(i(), lit(1))));
+        let after = [(Lt, 1), (Ge, 5)];
+        assert!(guarded(&after, minus(i(), lit(1))));
+        assert!(guarded(&after, minus(lit(4), i())));
+        assert!(!guarded(&after, i()));
+        // A mask bounds a word that no test does.
+        let masked = |m| Term::BitAnd(Box::new(i()), Box::new(lit(m)));
+        assert!(guarded(&[], masked(3)));
+        assert!(!guarded(&[], masked(4)));
+        assert!(!guarded(&[], masked(-1)));
+    }
+}

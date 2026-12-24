@@ -3961,12 +3961,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let has_terms = theorems.iter().any(|t| matches!(t.proof, Proof::Terms { .. }));
     let adapters = !model.analyses.proof_bodies.adapters.is_empty();
     let arrays = replay::buffer::selected(model);
-    has_refinement |= !arrays.is_empty();
+    let ordered_arrays = !replay::buffer::sequences(model).is_empty();
+    let returns = theorems.iter().any(|t| matches!(&t.proof, Proof::Terms { statement, .. } if statement.contains("HaleTrace.Returns")));
+    has_refinement |= !arrays.is_empty() || ordered_arrays;
     has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     let mut buffer_definitions = String::new();
-    let buffers = if arrays.is_empty() { Vec::new() } else {
+    let (buffers, array_steps) = if arrays.is_empty() && !ordered_arrays { Default::default() } else {
         replay::buffer::shapes(&mut buffer_definitions, arrays, &mut transfers, model,
-            routine_sites, &mut structural_definitions)
+            routine_sites, &mut structural_definitions, returns)
     };
     if (adapters || functional || replay::binds_calls(&structural_definitions)) && with_derivation {
         pr.push_str("import Lower\n");
@@ -3977,7 +3979,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     } else {
         inferred::emit(model, &state_groups, with_derivation.then_some(&p.lower.call_sites))
     };
-    if has_terms || !restarts.is_empty() || adapters || !buffers.is_empty() || !inferred.is_empty() {
+    if has_terms || !restarts.is_empty() || adapters || !buffers.is_empty() || ordered_arrays || !inferred.is_empty() {
         // Only the graph rows have parallel HaleCore Claim / Cert entries.
         c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
@@ -4165,6 +4167,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     if !buffers.is_empty() {
         extra.push_str(&format!("  \"buffers\": {},\n", serde_json::Value::Array(buffers)));
     }
+    if !array_steps.is_empty() {
+        extra.push_str(&format!("  \"array_routines\": {},\n", serde_json::Value::Array(array_steps)));
+    }
     if !projections.is_empty() {
         extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
     }
@@ -4176,7 +4181,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of)?;
+        let (mut module, meta) = artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of)?;
+        for part in replay::buffer::TRACE {
+            if files["Proofs.lean"].contains(part) {
+                module = module.replace(part, "");
+            }
+        }
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);
