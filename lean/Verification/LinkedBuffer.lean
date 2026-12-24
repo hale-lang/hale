@@ -17,7 +17,7 @@
    by its address and by the stores before it that could have changed
    it. What the terms alone do not settle is left as a list of
    conditions on words, which are proved separately. -/
-namespace HaleTrace
+namespace HaleTrace.Arrays
 
 abbrev Heap := W → BitVec 8
 
@@ -28,7 +28,7 @@ def Heap.load (m : Heap) (a : W) (n : Nat) : W :=
 def Heap.store (m : Heap) (a : W) (n : Nat) (v : W) : Heap :=
   fun p => if (p - a).toNat < n then HaleMemory.octets v.toNat (p - a).toNat else m p
 
-def Env.answer (e : Env) (site : Nat) (x : W) : Env :=
+def _root_.HaleTrace.Env.answer (e : Env) (site : Nat) (x : W) : Env :=
   {e with oracle := fun s => if s = site then x else e.oracle s}
 
 /-- Two memories with the same bytes at the addresses of `A`. -/
@@ -42,7 +42,7 @@ def Covers (A : W → Prop) (a : W) (n : Nat) : Prop := ∀ i < n, A (a + BitVec
     `quiet` routine gives any word and changes no byte of `A`. A run that
     halts, leaves the reader's fragment or calls another routine meets
     nothing. -/
-def Tree.Meets (A : W → Prop) (quiet : List Int) (sp : Nat) (post : W → Heap → Prop) :
+def _root_.HaleTrace.Tree.Meets (A : W → Prop) (quiet : List Int) (sp : Nat) (post : W → Heap → Prop) :
     Tree → Env → Nat → (Nat → Nat) → Heap → Prop
   | .ret v, e, _, w, m => post (v.eval sp w e) m
   | .halt, _, _, _, _ => False
@@ -62,7 +62,7 @@ def Tree.Meets (A : W → Prop) (quiet : List Int) (sp : Nat) (post : W → Heap
     t ∈ quiet ∧ ∀ x m', Agree A m' m →
       rest.Meets A quiet sp post (e.answer site x) (site+1) (fun s => if s = site then 8 else w s) m'
 
-theorem Tree.Meets.mono {A : W → Prop} {quiet : List Int} {sp : Nat} {p q : W → Heap → Prop}
+theorem _root_.HaleTrace.Tree.Meets.mono {A : W → Prop} {quiet : List Int} {sp : Nat} {p q : W → Heap → Prop}
     (h : ∀ x m, p x m → q x m) : ∀ {t : Tree} {e : Env} {site : Nat} {w : Nat → Nat} {m : Heap},
       t.Meets A quiet sp p e site w m → t.Meets A quiet sp q e site w m := by
   intro t
@@ -85,7 +85,7 @@ theorem Tree.Meets.mono {A : W → Prop} {quiet : List Int} {sp : Nat} {p q : W 
 /-! ### Words as terms -/
 
 /-- A term over the registers at entry and the numbered reads. -/
-def Term.word (reg c : Nat → W) (t : Term) : W := t.eval 0 (fun _ => 8) ⟨reg, c, fun _ => 0⟩
+def _root_.HaleTrace.Term.word (reg c : Nat → W) (t : Term) : W := t.eval 0 (fun _ => 8) ⟨reg, c, fun _ => 0⟩
 
 theorem mask_eight (x : W) : x &&& mask 8 = x := by
   rw [show mask 8 = BitVec.allOnes 64 by decide, BitVec.and_allOnes]
@@ -96,7 +96,7 @@ def Lin.scale (k : W) (x : Lin) : Lin := (k * x.1, x.2.map fun p => (p.1, k * p.
 def Lin.add (x y : Lin) : Lin := (x.1 + y.1, x.2 ++ y.2)
 
 /-- A term as a constant and multiples of what is not a sum. -/
-def Term.lin : Term → Lin
+def _root_.HaleTrace.Term.lin : Term → Lin
   | .lit n => (BitVec.ofNat 64 n, [])
   | .plus b d => b.lin.add (BitVec.ofInt 64 d, [])
   | .add a b => a.lin.add b.lin
@@ -137,7 +137,7 @@ theorem Lin.word_scale (k : W) (x : Lin) : (x.scale k).word reg c = k * x.word r
 
 theorem minus (x : W) : (-1) * x = -x := by grind
 
-theorem Term.word_lin (t : Term) : t.lin.word reg c = t.word reg c := by
+theorem _root_.HaleTrace.Term.word_lin (t : Term) : t.lin.word reg c = t.word reg c := by
   induction t with
   | lit n => simp [Term.lin, Lin.word, sum, Term.word, Term.eval]
   | plus b d ih =>
@@ -311,7 +311,7 @@ theorem flipped_top (r : Nat) (h : r < 2^32) : r ^^^ 2^31 = (r + 2^31) % 2^32 :=
   have : r / 2^31 = 0 ∨ r / 2^31 = 1 := by omega
   rcases this with z | z <;> rw [z] at q <;> simp only [Nat.zero_xor, Nat.xor_self] at q <;> omega
 
-theorem Term.wide_word (t : Term) :
+theorem _root_.HaleTrace.Term.wide_word (t : Term) :
     t.wide.word reg c = ((t.word reg c).setWidth 32).signExtend 64 := by
   have : ∀ x : W, ((x &&& BitVec.ofNat 64 (2^32 - 1)) ^^^ BitVec.ofNat 64 (2^31)) +
       BitVec.ofInt 64 (-(2^31)) = (x.setWidth 32).signExtend 64 := by
@@ -331,7 +331,7 @@ theorem Term.wide_word (t : Term) :
   exact this _
 
 /-- `t` without what cannot change its low `k` bits. -/
-def Term.strip (k : Nat) : Term → Term
+def _root_.HaleTrace.Term.strip (k : Nat) : Term → Term
   | .band a (.lit m) =>
     if m % 2^k = 2^k - 1 then a.strip k else .band (a.strip k) (.lit m)
   | .add a b => .add (a.strip k) (b.strip k)
@@ -340,7 +340,7 @@ def Term.strip (k : Nat) : Term → Term
   | .plus a d => .plus (a.strip k) d
   | t => t
 
-theorem Term.strip_word {k : Nat} (le : k ≤ 64) (t : Term) :
+theorem _root_.HaleTrace.Term.strip_word {k : Nat} (le : k ≤ 64) (t : Term) :
     ((t.strip k).word reg c).setWidth k = (t.word reg c).setWidth k := by
   induction t using Term.strip.induct (k := k) with
   | case1 a m h ih =>
@@ -371,7 +371,7 @@ theorem Term.strip_word {k : Nat} (le : k ≤ 64) (t : Term) :
   | case7 t => rw [Term.strip]; all_goals assumption
 
 /-- Bounds of a word read as a signed number, where the term shows them. -/
-def Term.range : Term → Option (Int × Int)
+def _root_.HaleTrace.Term.range : Term → Option (Int × Int)
   | .lit n => if n < 2^63 then some (n, n) else none
   | .band _ (.lit m) => if m < 2^63 then some (0, m) else none
   | .plus a d => do
@@ -398,7 +398,7 @@ theorem small_sub {x y : W} (lo : -(2^63) ≤ x.toInt - y.toInt) (hi : x.toInt -
 theorem small_nat {n : Nat} (h : n < 2^63) : (BitVec.ofNat 64 n).toInt = n := by
   rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat]; omega
 
-theorem Term.range_word : ∀ {t : Term} {r : Int × Int}, t.range = some r →
+theorem _root_.HaleTrace.Term.range_word : ∀ {t : Term} {r : Int × Int}, t.range = some r →
     r.1 ≤ (t.word reg c).toInt ∧ (t.word reg c).toInt ≤ r.2 := by
   intro t
   induction t using Term.range.induct with
@@ -469,7 +469,7 @@ theorem Term.range_word : ∀ {t : Term} {r : Int × Int}, t.range = some r →
 
 /-- `a` under a mask, without the mask where `a` fits and without what
     the mask hides where it keeps a run of low bits. -/
-def Term.masked (a : Term) (m : Nat) : Term :=
+def _root_.HaleTrace.Term.masked (a : Term) (m : Nat) : Term :=
   let k := Nat.log2 (m + 1)
   if m + 1 = 2^k ∧ k ≤ 63 then
     match a.range with
@@ -486,7 +486,7 @@ theorem mask_low {x y : W} {k : Nat} (h : x.setWidth k = y.setWidth k) (le : k �
   rw [BitVec.toNat_and, BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega),
     Nat.and_two_pow_sub_one_eq_mod, Nat.and_two_pow_sub_one_eq_mod, this]
 
-theorem Term.masked_word (a : Term) (m : Nat) :
+theorem _root_.HaleTrace.Term.masked_word (a : Term) (m : Nat) :
     (a.masked m).word reg c = a.word reg c &&& BitVec.ofNat 64 m := by
   unfold Term.masked
   simp only
@@ -517,12 +517,12 @@ theorem Term.masked_word (a : Term) (m : Nat) :
   · rfl
 
 /-- `t` sign-extended from 32 bits, or `t` where it fits. -/
-def Term.widened (t : Term) : Term :=
+def _root_.HaleTrace.Term.widened (t : Term) : Term :=
   match t.range with
   | some (lo, hi) => if -(2^31) ≤ lo ∧ hi < 2^31 then t else t.wide
   | none => t.wide
 
-theorem Term.widened_word (t : Term) : t.widened.word reg c = t.wide.word reg c := by
+theorem _root_.HaleTrace.Term.widened_word (t : Term) : t.widened.word reg c = t.wide.word reg c := by
   unfold Term.widened
   split
   · rename_i lo hi bounds
@@ -541,7 +541,7 @@ theorem Term.widened_word (t : Term) : t.widened.word reg c = t.wide.word reg c 
   · rfl
 
 /-- The same word, with masks and sign extensions that do nothing removed. -/
-def Term.tidy : Term → Term
+def _root_.HaleTrace.Term.tidy : Term → Term
   | .plus (.bxor (.band t (.lit m)) (.lit n)) d =>
     if m = 2^32 - 1 ∧ n = 2^31 ∧ d = -(2^31) then t.tidy.widened
     else .plus (.bxor (t.tidy.masked m) (.lit n)) d
@@ -559,7 +559,7 @@ def Term.tidy : Term → Term
   | .pick n r a b t f => .pick n r a.tidy b.tidy t.tidy f.tidy
   | t => t
 
-theorem Term.tidy_word (t : Term) : t.tidy.word reg c = t.word reg c := by
+theorem _root_.HaleTrace.Term.tidy_word (t : Term) : t.tidy.word reg c = t.word reg c := by
   induction t using Term.tidy.induct with
   | case1 t m n d h ih =>
     rw [Term.tidy, ite_eq_left h, Term.widened_word]
@@ -794,7 +794,7 @@ def oracle (reg : Nat → W) (m : Heap) : List Read → Nat → W
     else oracle reg m rs k
 
 /-- Every read a term mentions is one of the first `n`. -/
-def Term.within (n : Nat) : Term → Bool
+def _root_.HaleTrace.Term.within (n : Nat) : Term → Bool
   | .read k => k < n
   | .plus b _ => b.within n
   | .add a b | .sub a b | .mul a b | .band a b | .bor a b | .bxor a b => a.within n && b.within n
@@ -890,7 +890,7 @@ def Path.visit (s : Path) (a : Term) : Path := {s with places := a :: s.places}
 /-- `a` is one of the words known to be inside. -/
 def Path.inside (s : Path) (a : Term) : Bool := s.places.any fun p => distance a p == some 0
 
-def Test.word (reg c : Nat → W) (t : Test) : Bool :=
+def _root_.HaleTrace.Test.word (reg c : Nat → W) (t : Test) : Bool :=
   t.rel.test t.bytes (t.a.word reg c) (t.b.word reg c)
 
 /-- The same read as one already in the table, by number. -/
@@ -1103,7 +1103,7 @@ theorem Holds.append {xs ys : List Condition} (h : Holds (xs ++ ys)) : Holds xs 
   | nil => exact ⟨trivial, h⟩
   | cons x xs ih => exact ⟨⟨h.1, (ih h.2).1⟩, (ih h.2).2⟩
 
-def Test.within (n : Nat) (t : Test) : Bool := t.a.within n && t.b.within n
+def _root_.HaleTrace.Test.within (n : Nat) (t : Test) : Bool := t.a.within n && t.b.within n
 
 /-- A path that some run has taken, from registers `reg` and memory `m`. -/
 structure Path.On (A : W → Prop) (s : Path) (reg : Nat → W) (m : Heap) : Prop where
@@ -1196,7 +1196,7 @@ theorem Ended.earlier {A : W → Prop} {m : Heap} {s u : Path} {k : Rest} {y : W
 
 /-- A word of the tree over the registers and the table, where `σ` gives
     the reads made so far. A word a call returned has none. -/
-def Term.over (σ : Nat → Option Term) : Term → Option Term
+def _root_.HaleTrace.Term.over (σ : Nat → Option Term) : Term → Option Term
   | .arg r => some (.arg r)
   | .lit n => some (.lit n)
   | .read s => σ s
@@ -1213,7 +1213,7 @@ def Term.over (σ : Nat → Option Term) : Term → Option Term
     return .pick n r (← a.over σ) (← b.over σ) (← t.over σ) (← f.over σ)
   | _ => none
 
-theorem Term.over_word {σ : Nat → Option Term} {sp : Nat} {w : Nat → Nat} {e : Env} {c : Nat → W}
+theorem _root_.HaleTrace.Term.over_word {σ : Nat → Option Term} {sp : Nat} {w : Nat → Nat} {e : Env} {c : Nat → W}
     {n : Nat}
     (h : ∀ s u, σ s = some u → u.within n = true ∧ u.word e.reg c = e.oracle s &&& mask (w s)) :
     ∀ {t u : Term}, t.over σ = some u → u.within n = true ∧ u.word e.reg c = t.eval sp w e := by
@@ -1278,9 +1278,9 @@ def note (σ : Nat → Option Term) (site : Nat) (u : Option Term) : Nat → Opt
   fun s => if s = site then u else σ s
 
 /-- What a load of `n` bytes keeps of the word there. -/
-def Term.low (n : Nat) (t : Term) : Term := if n = 8 then t else .band t (.lit (2^(8*n) - 1))
+def _root_.HaleTrace.Term.low (n : Nat) (t : Term) : Term := if n = 8 then t else .band t (.lit (2^(8*n) - 1))
 
-def Tree.check (quiet : List Int) :
+def _root_.HaleTrace.Tree.check (quiet : List Int) :
     Tree → (Nat → Option Term) → Nat → Path → Rest → Option (List Condition)
   | .ret v, σ, _, s, k => do k (← v.over σ) s
   | .halt, _, _, s, _ => some [⟨s.tests, .never⟩]
@@ -1312,7 +1312,7 @@ theorem mask_narrow {n : Nat} (h : n < 8) : mask n = BitVec.ofNat 64 (2^(8*n) - 
   unfold mask
   rw [ite_eq_right (by omega)]
 
-theorem Tree.check_meets (A : W → Prop) (quiet : List Int) (sp : Nat) (m : Heap) (k : Rest) :
+theorem _root_.HaleTrace.Tree.check_meets (A : W → Prop) (quiet : List Int) (sp : Nat) (m : Heap) (k : Rest) :
     ∀ (t : Tree) (σ : Nat → Option Term) (site : Nat) (s : Path) (e : Env) (w : Nat → Nat)
       (now : Heap) (cs : List Condition), t.check quiet σ site s k = some cs → Holds cs → s.On A e.reg m → Agree A now (s.heap e.reg m) →
       (∀ i u, σ i = some u → u.within s.reads.length = true ∧
@@ -1537,4 +1537,4 @@ theorem compare_word {tests : List (Test × Bool)} {y x : Term} {left right : Li
         · exact ok.1 reg c took
         · exact ih ok.2 g hg
 
-end HaleTrace
+end HaleTrace.Arrays
