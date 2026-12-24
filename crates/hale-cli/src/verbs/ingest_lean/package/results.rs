@@ -5,6 +5,33 @@ use std::fmt::Write;
 
 const CHECK: &str = include_str!("../../../../../../lean/Verification/CheckResults.lean");
 
+/// Check the role even when the optional obligation rows are absent.
+/// Origin checking has already located each compiled theorem in Artifact.
+/// An entry's invocation, refinement or cost proof is never a claim binding.
+pub(super) fn check_roles(artifact: &Value) -> Result<(), String> {
+    if artifact.is_null() {
+        return Ok(());
+    }
+    for row in rows(artifact, "bindings")? {
+        let claim = format!("c_{}", ordinal(row)?);
+        let root = theorem(row, "theorem")?;
+        let function = row["function"].as_u64();
+        let locus = row["locus"].as_u64();
+        if root != format!("{claim}_bytes")
+            && root != format!("{claim}_identity")
+            && !function.is_some_and(|f| {
+                root == format!("{claim}_f{f}_bytes")
+                    || root == format!("{claim}_service_{f}_bytes")
+                    || root == format!("{claim}_method_{f}_linked")
+            })
+            && !locus.is_some_and(|l| root == format!("{claim}_l{l}_bytes"))
+        {
+            return Err(format!("invalid binding for {claim}: {root}"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn statements(m: &Value) -> Result<String, String> {
     let a = &m["artifact"];
     if a.is_null() || rows(a, "bindings")?.is_empty() {

@@ -1495,6 +1495,7 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
     sampling::confirm(&manifest, &lake, dir, &path)?;
     wasm_receiver::histories(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
+    results::check_roles(&manifest["artifact"])?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),
         coverage["reachable_symbols"],coverage["flagged"].as_array().unwrap().len());

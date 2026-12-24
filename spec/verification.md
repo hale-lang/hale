@@ -5757,8 +5757,11 @@ quantified variables, and checks kernel definitional equality with
 the corresponding model proposition. A weaker postcondition fails
 even if its proof depends on the same declarations. Binding order is
 immaterial. A partial group fails, while an entirely unbound group
-retains only its model proof. The existing invocation assumptions and
-source freshness checks still apply.
+retains only its model proof. Even without the optional `obligations`
+array, each proposed claim binding must name the compiled binding
+for that ordinal and, where applicable, its member. An invocation
+or entry refinement alone cannot supply it. The existing invocation
+assumptions and source freshness checks still apply.
 
 If the manifest includes an `idempotency` table, the importer keeps its
 method results separate from claim ordinals. Both a proved result and

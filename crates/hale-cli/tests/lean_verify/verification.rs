@@ -2228,6 +2228,18 @@ fn an_unbound_caller_keeps_the_callee_and_the_full_claim_inventory() {
                 "borrowed",
                 Some("incorrect linked result group for c_1"),
             );
+            // Obligations are optional. Dropping one or all cannot
+            // supply the missing proof or lose an unbound model claim.
+            forged["obligations"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["ordinal"] != 1);
+            let refusal = Some("invalid binding for c_1");
+            audit_results(&dir, module, &forged, "missing-row", refusal);
+            forged.as_object_mut().unwrap().remove("obligations");
+            audit_results(&dir, module, &forged, "missing-array", refusal);
+            forged["artifact"]["bindings"].as_array_mut().unwrap().pop();
+            audit_results(&dir, module, &forged, "unbound-no-array", None);
         }
         if wasm && lake().is_some() {
             let mut reordered = m.clone();
