@@ -359,7 +359,8 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
   guard (b0 == 0xc4 && b1%32 == 2 && code[3]? == some 0xf7)
   let b2 ← code[2]?
   guard (b2/128 == 1 && b2/4%2 == 0)
-  let rex := (if b1/128 == 0 then 4 else 0) + (if b1/32%2 == 0 then 1 else 0)
+  let rex := (if b1/128 == 0 then 4 else 0) + (if b1/64%2 == 0 then 2 else 0) +
+    (if b1/32%2 == 0 then 1 else 0)
   let (reg,operand,next) ← modrm base code 4 rex 0 s
   let x ← named s operand 8
   let n := 15 - b2/8%16
@@ -1221,9 +1222,12 @@ structure Program where
   order : List Nat
   routines : List (Nat × Routine)
   roles : List (Nat × Role)
-  -- What a completed call of a routine has to satisfy: its address,
-  -- arguments and the heap it began in, then its result and heap.
-  holds : Nat → List (Option Nat) → HaleCommand.Heap → Option Nat → HaleCommand.Heap → Bool
+  -- A call of a routine, by its address, its arguments and the heap: the
+  -- words the routine may read, and what its result and heap have to be.
+  -- The routine runs with no other word, so it cannot use one that this
+  -- comparison did not account for.
+  call : Nat → List (Option Nat) → HaleCommand.Heap →
+    Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool))
 
 abbrev Out := Option (Option Nat × HaleCommand.Heap)
 /-- The rest of a run: routine, tree, registers, results, the number of
@@ -1234,6 +1238,11 @@ abbrev Go := Routine → Tree → Known → Known → Nat → HaleCommand.Heap �
 /-- The arguments of a call by register, and as a list. -/
 def given (regs got : Known) : List Nat → List Term → (Known → Out) → Out
   | r :: rs, t :: ts, k => optional (value regs got t) fun v => given regs got rs ts fun rest => k ((r,v) :: rest)
+  | _, _, k => k []
+
+/-- The same registers with the words a routine may read. -/
+def reaching : Known → List (Option Nat) → (Known → Out) → Out
+  | (r,_) :: regs, w :: words, k => reaching regs words fun rest => k ((r,w) :: rest)
   | _, _, k => k []
 
 def listed (regs got : Known) : List Term → (List (Option Nat) → Out) → Out
@@ -1288,10 +1297,14 @@ def onJump (go : Go) (f : Routine) (target : Nat) (args : List Term)
 def onRoutine (p : Program) (go : Go) (f : Routine) (target : Nat) (args : List Term)
     (rest : Tree) (regs got : Known) (site : Nat) (h : HaleCommand.Heap) : Out :=
   match p.routines.lookup target with
-  | some g => given regs got p.order args fun regs' => match go g (g.read 0 g.start) regs' [] 0 h with
-    | some (v,next) => match p.holds target (regs'.map (·.2)) h v next with
-      | true => optional v fun v => go f rest regs ((site,v) :: got) (Nat.succ site) next
-      | false => none
+  | some g => given regs got p.order args fun regs' =>
+    match p.call target (regs'.map (·.2)) h with
+    | some (words,returns) => reaching regs' words fun regs' =>
+      match go g (g.read 0 g.start) regs' [] 0 h with
+      | some (v,next) => match returns v next with
+        | true => optional v fun v => go f rest regs ((site,v) :: got) (Nat.succ site) next
+        | false => none
+      | none => none
     | none => none
   | none => none
 
@@ -1335,8 +1348,9 @@ def Program.enter (p : Program) (target : Nat) (args : List (Option Nat)) (h : H
   | some role => serve h role args
   | none => do
     let g ← p.routines.lookup target
-    let (v,next) ← p.run 8192 g (g.read 0 g.start) (p.order.zip args) [] 0 h
-    guard (p.holds target args h v next)
+    let (words,returns) ← p.call target args h
+    let (v,next) ← p.run 8192 g (g.read 0 g.start) (p.order.zip words) [] 0 h
+    guard (returns v next)
     return (v,next)
 
 /-! ### Constructor values in the arenas
@@ -1358,11 +1372,37 @@ def isWord (v : Option Nat) (x : BitVec 64) : Bool := v == some x.toNat
     beside an argument says that every source call has the same word there.
     The compiler can build such a word into the function. The linked call
     then has no word for it, and the next argument takes its place, or its
-    register is not set. -/
-def passed : List (Bool × (Option Nat → Bool)) → List (Option Nat) → Bool
-  | [], _ => true
-  | (fixed,is)::rest, args =>
-    (is args.head?.join && passed rest args.tail) ||
-      (fixed && (passed rest args || (args.head?.join.isNone && passed rest args.tail)))
+    register is not set.
+
+    The result is the words that were matched, in their places, with every
+    other place unknown. A routine that still reads a word left out here
+    has no result. -/
+def passed : List (Bool × (Option Nat → Bool)) → List (Option Nat) → Option (List (Option Nat))
+  | [], args => some (args.map fun _ => none)
+  | (fixed,is) :: rest, args =>
+    let without := fun (_ : Unit) => match fixed with
+      | false => none
+      | true => match passed rest args with
+        | some words => some words
+        | none => match args with
+          | none :: args => match passed rest args with
+            | some words => some (none :: words)
+            | none => none
+          | _ => none
+    match args with
+    | [] => without ()
+    | w :: args => match is w with
+      | true => match passed rest args with
+        | some words => some (w :: words)
+        | none => without ()
+      | false => without ()
+
+/-- A call of a source function. Its first word is the arena. -/
+def matched (args : List (Option Nat)) (words : Option (List (Option Nat)))
+    (returns : Option Nat → HaleCommand.Heap → Bool) :
+    Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool)) :=
+  match words with
+  | some words => some (args.head?.join :: words,returns)
+  | none => none
 
 end HaleProgram
