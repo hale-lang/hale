@@ -259,6 +259,156 @@ example : HaleIR.Buffer.Transfer shape_{id} (BufferInventory.left {e})
     Ok(())
 }
 
+fn mapped_check(row: &Value, m: &Value, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let out_port = index(row, "output_port")?;
+    let eligible: Vec<usize> = field(row, "eligible_ports")?;
+    let transfer_thm = super::theorem(row, "transfer")?;
+    let mapped_thm = super::theorem(row, "theorem")?;
+    let eligible_str = eligible
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(
+        lean,
+        "
+example : assign_{id}.port = {out_port} := rfl
+example : ((List.range shape_{id}.widths.length).filter
+    (fun p => p != {out_port} && (match shape_{id}.widths[p]? with | some (some _) => true | _ => false))) =
+    [{eligible_str}] := by decide +kernel"
+    )
+    .unwrap();
+    if transfer_thm.starts_with("transfer_buffer_") {
+        writeln!(
+            lean,
+            "example {{mapped : List Nat}} (h : {out_port} ∉ mapped) :
+    HaleIR.Buffer.Mapped.ScatterTransfer {transfer_thm} mapped := {mapped_thm} h"
+        )
+        .unwrap();
+    } else {
+        let t_row = m["external_transfers"]
+            .as_array()
+            .and_then(|ts| ts.iter().find(|t| t["theorem"].as_str() == Some(transfer_thm)))
+            .ok_or("missing underlying scalar transfer for mapped weights")?;
+        let [lo, hi]: [i64; 2] = field(t_row, "source_error")?;
+        writeln!(
+            lean,
+            "example {{mapped : List Nat}} (h : {out_port} ∉ mapped) :
+    HaleIR.Buffer.Mapped.WordTransfer assign_{id} expanded_{id}
+      (BufferInventory.left expanded_{id}) mapped ({lo}) ({hi}) := {mapped_thm} h"
+        )
+        .unwrap();
+    }
+    for d in row["dispatches"].as_array().into_iter().flatten() {
+        let disp_thm = super::theorem(d, "dispatch")?;
+        let mdisp = super::theorem(d, "theorem")?;
+        writeln!(
+            lean,
+            "example {{mapped : List Nat}} (h : {out_port} ∉ mapped) :
+    HaleIR.Buffer.Mapped.DispatchedMapped {disp_thm} mapped := @{mdisp} mapped h"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+fn pipeline_check(row: &Value, m: &Value, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let s1 = index(row, "stage1")?;
+    let s2 = index(row, "stage2")?;
+    let mid_port = index(row, "mid_port")?;
+    let out_port = index(row, "out_port")?;
+    let ports1: Vec<usize> = field(row, "ports1")?;
+    let ports2: Vec<usize> = field(row, "ports2")?;
+    let widths: Vec<Option<usize>> = field(row, "widths")?;
+    let reads: Vec<(usize, Option<usize>)> = field(row, "reads")?;
+    let eligible: Vec<usize> = field(row, "eligible_mapped_ports")?;
+    let widths_str = widths.iter().map(optional).collect::<Vec<_>>().join(", ");
+    let reads_str = reads
+        .iter()
+        .map(|(p, i)| format!("({p}, {})", optional(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ports1_str = ports1
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ports2_str = ports2
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let eligible_str = eligible
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let e2e = rows(row, "end_to_end")?
+        .iter()
+        .map(|r| {
+            let slot = index(r, "slot")?;
+            let idx = index(r, "index")?;
+            let [lo, hi]: [i64; 2] = field(r, "error")?;
+            Ok(format!("({slot}, {idx}, ({lo}), ({hi}))"))
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .join(", ");
+    let out_ranges = rows(row, "output_ranges")?
+        .iter()
+        .map(|r| {
+            let slot = index(r, "slot")?;
+            let idx = index(r, "index")?;
+            let [lo, hi]: [i64; 2] = field(r, "range")?;
+            Ok(format!("({slot}, {idx}, ({lo}), ({hi}))"))
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .join(", ");
+    writeln!(
+        lean,
+        "
+example : (pipe_shape_{id}.widths, pipe_shape_{id}.reads) = ([{widths_str}], [{reads_str}]) := rfl
+example : ((List.range pipe_shape_{id}.widths.length).filter
+    (fun p => p != {mid_port} && p != {out_port} &&
+      (match pipe_shape_{id}.widths[p]? with | some (some _) => true | _ => false))) =
+    [{eligible_str}] := by decide +kernel
+example : HaleIR.Buffer.Pipeline.Composed [{widths_str}]
+    assign_{s1} expanded_{s1} [{ports1_str}]
+    assign_{s2} expanded_{s2} [{ports2_str}]
+    {mid_port} {out_port} pipe_map1_{id} pipe_src2_{id}
+    pipe_end_to_end_{id} pipe_ranges_{id} := pipeline_{id}
+example : pipe_end_to_end_{id}.map (fun r =>
+    (r.slot.val, (HaleIR.Buffer.Assignment.subscript r.field.index).toNat, r.lo, r.hi)) =
+    [{e2e}] := by decide +kernel
+example : pipe_ranges_{id}.map (fun g =>
+    (g.slot.val, (HaleIR.Buffer.Assignment.subscript g.field.index).toNat, g.lo, g.hi)) =
+    [{out_ranges}] := by decide +kernel"
+    )
+    .unwrap();
+    if let Some(acc) = row.get("accelerated_stage1") {
+        let accel_thm = super::theorem(acc, "theorem")?;
+        let w_id = index(acc, "wrapper")?;
+        let ext_id = index(acc, "external")?;
+        let success = acc["success_status"].as_i64().ok_or("invalid accel status")? as u64;
+        let complete = m["external_transfers"]
+            .as_array()
+            .and_then(|ts| ts.iter().find(|t| t["origin"] == "buffer" && t["function"] == s1))
+            .and_then(|t| t["complete"].as_bool())
+            .ok_or("missing stage1 transfer completeness for accelerated pipeline")?;
+        writeln!(
+            lean,
+            "
+example : HaleIR.Buffer.Scatter.Dispatched lower full
+    ⟨{w_id}, {ext_id}, {s1}, shape_{s1}.widths.length, shape_{s1}.reads, {success}#64⟩
+    source_{s1} assign_{s1} expanded_{s1} observations_{s1} {complete} := dispatch_{w_id}_{ext_id}_{s1}
+example : HaleIR.Buffer.Pipeline.AcceleratedComposed pipeline_{id} dispatch_{w_id}_{ext_id}_{s1} := {accel_thm}"
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
 pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(), String> {
     let mut checks = String::new();
     for row in m["buffers"].as_array().into_iter().flatten() {
@@ -278,6 +428,20 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
             }
             scalar(row, &mut checks)?;
         }
+    }
+    for row in m["mapped_weights"].as_array().into_iter().flatten() {
+        if !row["transfer"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("transfer_buffer_"))
+            && !operands
+        {
+            checks.push_str(OPERANDS);
+            operands = true;
+        }
+        mapped_check(row, m, &mut checks)?;
+    }
+    for row in m["buffer_pipelines"].as_array().into_iter().flatten() {
+        pipeline_check(row, m, &mut checks)?;
     }
 
     let artifact = &m["artifact"];
@@ -336,6 +500,25 @@ pub(super) fn links(
         };
         if !uses(&format!("c_{claim}"), &computation) || !uses(&computation, &shape) {
             return Err(format!("transfer claim mismatch for {name}"));
+        }
+    }
+    for row in m["mapped_weights"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let id = index(row, "function")?;
+        if !uses(name, &format!("assign_{id}")) {
+            return Err(format!("mapped transfer function mismatch for {name}"));
+        }
+    }
+    for row in m["buffer_pipelines"].as_array().into_iter().flatten() {
+        let name = super::theorem(row, "theorem")?;
+        let id = index(row, "function")?;
+        let s1 = index(row, "stage1")?;
+        let s2 = index(row, "stage2")?;
+        if !uses(name, &format!("assign_{s1}"))
+            || !uses(name, &format!("assign_{s2}"))
+            || !uses(name, &format!("pipe_end_to_end_{id}"))
+        {
+            return Err(format!("pipeline stage mismatch for {name}"));
         }
     }
     Ok(())

@@ -3963,15 +3963,27 @@ whole return and post-state pair for every view, round-trip codec and
 input memory, including the possibility of a failed access. It also
 specializes to the same `HaleMemory` observation as `bytes_F`.
 
+An intermediate load may read a word already assigned in the same
+output before later stores to distinct words. The compiler uses
+`Scatter.written` for both the prefix ending at the load and the
+whole list of stores. The two observations agree because the stores
+are pairwise disjoint. Calls share the prefix count. When a destination
+is observed at a single prefix, `Scatter.atReads` can select that
+prefix per word and check the ordered execution once. The prefix must
+include the word's own store. For different observation times of the
+same word, `Scatter.readbacks` substitutes each individual load. Both
+proofs check the return and final memory, including failed accesses.
+This rule requires all store values to depend only on inputs. It does not allow reading a future
+destination, overwriting a word, or assuming another array is disjoint.
+
 The `buffers[].execution` row records a separate proof or an open
-projection. An unavailable callee, an input-dependent range, a store
-after a readback, or more than 128 ordered operations leaves this
-extra projection open. Independent arithmetic and footprint proofs
-remain available. An array function that these projections refuse can
-have an ordered routine of its own, described next. Selecting the
-checked declarations, resolving
-parameter ports and copying the loop body into the source routine
-remain trusted. The proof checks evaluation of those steps and calls,
+projection. An unavailable callee, an input-dependent range, or more
+than 128 ordered operations leaves this extra projection open.
+Independent arithmetic and footprint proofs remain available.
+An array function that these projections refuse can have an ordered
+routine of its own, described next. Selecting the checked declarations,
+resolving parameter ports and copying the loop body into the source
+routine remain trusted. The proof checks evaluation of those steps and calls,
 including argument substitution, against the actual projected values
 and effects.
 
@@ -4244,6 +4256,58 @@ call. Source extraction, linking the selected C implementation, mapping
 the handle to the right allocation and relating its actual status and
 heap to the host contract remain external obligations. The conditional
 root contributes no additional model claim or linked evidence.
+
+**Extended signed interval rules, memory-mapped weights and two-stage buffer pipelines**
+
+The signed word interval calculus (`HaleIR.Range`) extends correlated
+difference and range derivations across:
+
+- signed negation (`neg`, `byNeg`), left shifts (`shl`), and nonnegative
+  logical right-shift scaling and quotient error (`shr`, `shrDiff`, used
+  for offset-binary round-to-nearest fixed-point downscaling);
+- dual-quantized bilinear product differences (`byBilinear` and
+  `byBilinearAlt`), choosing the tighter safe decomposition when both
+  operands carry approximation error;
+- additive/subtractive offset composition (`byAddRight`, `bySubRight`,
+  `byAddLeft`, `bySubLeft`) and reflected `BitVec 64` commutative-ring
+  reassociation/cancellation (`HaleIR.Algebra.eq_of_norm` with
+  `HaleIR.Range.byEqual`) inside `exactDelta`;
+- guard-refined conditional branches (`choose`, `chooseWith`, `refine*`)
+  and compositional saturation/ReLU trees (`IsClamp`, `clampBounds`,
+  `clampBothDiff`, `clampRightDiff`, `clampLeftDiff`), accounting
+  explicitly for clipping whenever the reference range exceeds the clamp
+  window.
+
+When a written transfer has read-only array input ports distinct from
+the output port, `MANIFEST.json.mapped_weights` records
+`mapped_transfer_*` (`HaleIR.Buffer.Mapped.WordTransfer` or
+`ScatterTransfer`) and, when dispatches are present, `mapped_dispatch_*`
+(`dispatchedMapped`). `Mapped.Placement` requires arena ownership and
+privacy only on the output port and unmapped arena input ports, while
+requiring `Fits` and byte-span disjointness from the output span on
+read-only memory-mapped weight ports.
+
+For a sequential two-stage routine executing Stage 1 into intermediate
+array port `mid_port` and Stage 2 from `mid_port` (and outer read-only
+ports) into `out_port ≠ mid_port`, `MANIFEST.json.buffer_pipelines`
+records `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) when both
+underlying stage buffer programs are selected. There is no model or
+linked claim credit: an ordinary `require ensures` claim over a wrapper
+whose Stage 2 reads another array parameter after Stage 1's store
+remains open because callers may alias array arguments. Under explicit
+`Fits` and `Separated` (disjointness of Stage 2's non-`mid_port` ports
+from `mid_port`), `pipeline_P` proves the two-stage byte frame, each
+reported `end_to_end` error interval against pre-state two-stage
+references, and Stage 2's unconditional `output_ranges` on an arbitrary
+intermediate heap (`independentStage2`). When Stage 1 is a status-checked external
+dispatch wrapper with `--lean-derive`, `pipeline_accel_P`
+(`composeAcceleratedStage1`) preserves Stage 2's unconditional
+saturation ranges and outer frame under Stage 1's write-frame contract
+alone (without requiring a device accuracy premise), recovers the exact
+two-stage full-precision error intervals on device failure, and composes
+Stage-2 perturbation intervals on device success. `hale ingest-lean
+--package` verifies every mapped-weight and pipeline root, stage link,
+port list, and interval in the Lean kernel before reporting coverage.
 
 For an uncertified proof claim, the diagnostic records the first
 obligation that still blocks the proof. In bounded case search this is
@@ -4770,10 +4834,13 @@ the preconditions on admissible list counterexamples.
 An admission test can select several post-state words, such as a
 list count and the corresponding element. When a comparison and
 one of its result branches both read words selected by the same
-condition, the existing case split resolves the shared condition
-first. Substitution then applies to the comparison and the selected
-value. This ordering also applies to ordinary scalar conditionals.
-The compiler emits the original obligation with its original guards.
+condition, the case split resolves the shared condition first.
+When that condition itself reads a word selected by an earlier
+shared condition, the split follows these dependencies inward before
+recording an assumption. Substitution then applies to the comparison
+and the selected value on the same path. This ordering also applies to
+ordinary scalar conditionals. The discovery budget is unchanged.
+Replay checks the original obligation with its original guards.
 
 The scalar projection uses a monomorphic repository whose state consists
 of `Int` fields. Explicit arguments and replies may be words or flat
@@ -5325,8 +5392,22 @@ evaluating `check` on the stated rows.
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
-  Main.lean                 imports Proofs; what `lake build` builds
+  Main.lean                 imports the evidence and exposes source names
 ```
+
+After `import Main`, use `#check HaleClaims.Demo.once` for the claim
+named `once` in `main locus Demo`. Its doc comment gives the Hale
+statement. The theorem takes its exact type from the checked ordinal
+with `type_of% @_root_.c_2`, including all premises. A library alias or
+constitution name also qualifies its claims. An open claim has no
+theorem. A replayed recovery witness has a separate name such as
+`HaleCounterexamples.Demo.once`.
+
+A linked binding gets its own name, for example
+`HaleLinked.Demo.once.c_2_bytes`. Its type retains the observation and
+assumptions of that particular binding. Other claims in the same
+package may have only a model theorem. Ordinal declarations remain
+the roots for package ingestion and dependency audits.
 
 `MANIFEST.json`'s `theorems` rows carry each law row's ordinal, name,
 the theorem's line in `Proofs.lean`, and the row's provenance (source
@@ -6874,6 +6955,43 @@ model leaves the command out.
   valid stack, successful runtime contracts and host calls, and arena
   blocks that are fresh and disjoint. A block's address has no known
   value, so a run that depends on one is not certified.
+
+For Wasm32, `hale-command-v1` also covers a closed command that
+prints the result of a certified member on one constructor input.
+Each assertion compares two calls of a member or the reference on the
+same input. A family can have recursive fields and 64-bit words. The
+reader follows the export wrapper, `main(0,0)`, and reached direct
+calls, including typed returns and dispatch through `br_table`. The
+Wasm file itself supplies the instruction stream.
+
+Arena handles stay opaque across locals and nested calls, including
+subregion creation. A routine can pass a handle to another routine or
+an arena service. Using it as a number, condition, address or return
+value fails the check. An ordinary integer cannot stand in for a handle.
+
+* `input_frame` names `command_input`. It relates the decoder in each
+  direct call's pre-call memory to the family's constructor tags,
+  pointers and word slots in live blocks.
+* `command_checked` compares the direct application calls in order,
+  including their arguments and results, the assertion pass events,
+  the signed print and the zero export result. Expanding those
+  applications through their source equations must give the request
+  list of `command_calls`. Nested target calls execute from the
+  module. The comparison of call identities is at the boundary of
+  `main`. The command uses `reference_outcome` and the certified
+  member's print transfer to obtain `command_prints`.
+* This profile requires a validated single-memory module on a fresh
+  instance, the reserved runtime contracts, clear assertion state,
+  separate stack and runtime storage, and sufficient memory.
+  Successful allocations must follow the aligned fresh addresses
+  modeled by `HaleWasm.Trace.reserve`. The host renders the checked
+  `%lld` conversion and newline with no other output. The exit
+  observation is the return from the export. A JavaScript launcher
+  may ignore that value.
+* A failed assertion, an unsupported reached instruction, or
+  exhaustion of a reader bound cannot certify a successful command.
+  The limits are 2,048 command steps, 512 instructions on a function
+  path, 128 nested activations and 64 constructor levels for decoding.
 
 This is a theorem about the one command in `main`. The universal claim
 quantifies over every input, and no linked proof of that is made here.

@@ -1,7 +1,7 @@
 //! Connect ordered source operations to the same memory and result
 //! observation as the symbolic buffer. Pure suffixes are HaleIR.Program.
 use super::{super::refinement::flag, reports, word, ApplicationModel, Buffer, FunctionKind};
-use hale_model::proof::{BufferSource, BufferStep, Sequence};
+use hale_model::proof::{BufferSource, BufferStep, Sequence, Term, WordStore};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -113,6 +113,38 @@ pub(super) fn resolved(m: &ApplicationModel, source: &BufferSource) -> bool {
     steps(m, source, source.params.len()).is_some()
 }
 
+// Number of stores that precede each output load, including across calls.
+fn read_times<'a>(source: &'a BufferSource, written: &mut usize, reads: &mut Vec<(usize, &'a Term)>) {
+    for step in &source.steps {
+        match step {
+            BufferStep::Store(..) => *written += 1,
+            BufferStep::Load(_, i) if *written != 0 => reads.push((*written, i)),
+            BufferStep::Call(_, _, body) => read_times(body, written, reads),
+            _ => {}
+        }
+    }
+}
+
+// When the closed destination is known and each slot has one read
+// time, the kernel can compare against the result expression directly.
+// Otherwise the proof indexes individual loads in the ordered body.
+fn schedule(stores: &[WordStore], reads: &[(usize, &Term)]) -> Option<Vec<usize>> {
+    let mut counts = vec![0; stores.len()];
+    for &(k, index) in reads {
+        let slot = stores.iter().position(|store| &store.index == index)?;
+        if counts[slot] != 0 && counts[slot] != k {
+            return None;
+        }
+        counts[slot] = k;
+    }
+    for k in &mut counts {
+        if *k == 0 {
+            *k = stores.len();
+        }
+    }
+    Some(counts)
+}
+
 pub(super) fn emit(
     out: &mut String,
     m: &ApplicationModel,
@@ -135,6 +167,26 @@ pub(super) fn emit(
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(", ");
+    let stores = &b.assignment.as_ref().expect("ordered write projection").stores;
+    let mut reads = Vec::new();
+    if stores.len() > 1 {
+        read_times(source, &mut 0, &mut reads);
+    }
+    let projection = if reads.iter().any(|(k, _)| *k < stores.len()) {
+        const READBACK: &str =
+            include_str!("../../../../../../../../lean/Verification/Readback.lean");
+        if !out.contains(READBACK) {
+            out.push_str(READBACK);
+        }
+        if let Some(counts) = schedule(stores, &reads) {
+            let counts = counts.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+            format!("(HaleIR.Buffer.Scatter.atReads source_{id} assign_{id} [{counts}] (by decide +kernel) (fun _ _ _ => rfl))")
+        } else {
+            format!("(HaleIR.Buffer.Scatter.readbacks source_{id} assign_{id} (by decide +kernel) (fun _ _ _ => rfl) (fun _ _ _ => rfl))")
+        }
+    } else {
+        "(fun _ _ _ _ => rfl)".to_owned()
+    };
     let (update, bytes) = if super::multiple(b) {
         (format!("assign_{id}.update"), format!("bytes_{id}.result"))
     } else {
@@ -151,7 +203,7 @@ def source_{id} : HaleIR.Buffer.Source.Routine shape_{id} :=
 set_option maxHeartbeats 4000000 in
 theorem execution_{id} : HaleIR.Buffer.Source.Checked source_{id}
     (fun _ codec m => assign_{id}.run codec m) expanded_{id} {update} :=
-  HaleIR.Buffer.Source.checked (fun _ _ _ _ => rfl) {bytes}"
+  HaleIR.Buffer.Source.checked {projection} {bytes}"
     )
     .unwrap();
     let mut execution = reports::execution(id);

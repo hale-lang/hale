@@ -18,6 +18,8 @@ mod linked_buffers;
 mod device;
 #[path = "verification/interval.rs"]
 mod interval;
+#[path = "verification/quantized_m4b.rs"]
+mod quantized_m4b;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/programs.rs"]
@@ -60,6 +62,8 @@ mod wasm_shift;
 mod wasm_calls;
 #[path = "verification/wasm_reference.rs"]
 mod wasm_reference;
+#[path = "verification/wasm_structural.rs"]
+mod wasm_structural;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
@@ -487,6 +491,9 @@ fn refinement_references_cannot_be_supplied_by_an_importer() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1, 2]));
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert!(main.contains("agreed: require refines(all scales, twice);"));
+    assert!(main.contains("theorem HaleClaims.cost.agreed : type_of% @_root_.c_0 := @_root_.c_0"));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -643,11 +650,13 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
                 String::from_utf8_lossy(&done.stdout),
                 String::from_utf8_lossy(&done.stderr)
             );
+            let lower = log.to_ascii_lowercase();
             assert!(
                 !done.status.success()
-                    && (log.contains("failed")
-                        || log.contains("is false")
-                        || log.contains("type mismatch")),
+                    && log.contains("ChangedNonlinear.lean:3:")
+                    && (lower.contains("failed")
+                        || lower.contains("is false")
+                        || lower.contains("type mismatch")),
                 "{bad}\n{log}"
             );
         }

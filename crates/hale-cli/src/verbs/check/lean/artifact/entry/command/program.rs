@@ -6,6 +6,7 @@
 //! Nothing here knows what the functions compute. The routines are the
 //! functions of the command's own dependency list that the artifact
 //! still defines, and the copies the compiler emitted for their types.
+mod wasm;
 use super::{super::session, *};
 use crate::verbs::check::lean::{replay::structural_calls, structural_functions};
 use hale_model::proof::structural::{Function, Sort};
@@ -51,9 +52,6 @@ pub(in super::super) fn select<'a>(
     theorems: &[Theorem],
     target: TargetSpec,
 ) -> Option<Source<'a>> {
-    if target.arch == TargetArch::Wasm32 {
-        return None;
-    }
     let mut found = None;
     for t in theorems {
         let Some(ClaimIr::Proof(q)) = table
@@ -75,6 +73,9 @@ pub(in super::super) fn select<'a>(
                 continue;
             };
             let related = proof.observation(command).is_some();
+            if target.arch == TargetArch::Wasm32 && (!related || wasm::script(&proof).is_none()) {
+                continue;
+            }
             let source = Source {
                 ordinal: t.ordinal,
                 proof,
@@ -414,6 +415,9 @@ pub(in super::super) fn emit(
         .iter()
         .position(|f| f.kind == FunctionKind::Free && f.name == "main")
         .ok_or("the command has no main")?;
+    if target.arch == TargetArch::Wasm32 {
+        return wasm::emit(source, index, &calls.text, text, checked);
+    }
     let program = source.proof.program;
     let arm = target.arch == TargetArch::Aarch64;
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;

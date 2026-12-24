@@ -94,6 +94,19 @@ pub(super) fn uses_interval(ev: &Evidence<'_>) -> bool {
     }
 }
 
+pub(super) fn uses_algebra(ev: &Evidence<'_>) -> bool {
+    match ev {
+        Evidence::Algebra(_) => true,
+        Evidence::Universal {
+            interval: Some(cert),
+            ..
+        } => hale_types::proof::interval::uses_algebra_cert(cert),
+        Evidence::Refinement { entries, .. } => entries.iter().any(|(_, _, p)| p.is_some()),
+        Evidence::Buffer { scalar, .. } => uses_algebra(scalar),
+        _ => false,
+    }
+}
+
 // Retry without the global hint database when expansion of nonlinear
 // signed guards into remainders exhausts recursion before a case split.
 const SOLVE: &str = "by first | grind | grind [BitVec.eq_of_toInt_eq] | grind only";
@@ -256,13 +269,23 @@ pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
 
 /// One conjunct per member. Even multiple members with identical
 /// arithmetic have their own obligation.
-pub(super) fn statement(rows: &[Evidence<'_>], ordinal: u32, definitions: &mut String,
-    routine_sites: Option<&[(usize, usize)]>) -> (String, String, Vec<serde_json::Value>) {
+pub(super) fn statement(
+    rows: &[Evidence<'_>],
+    ordinal: u32,
+    definitions: &mut String,
+    routine_sites: Option<&[(usize, usize)]>,
+) -> (String, String, Vec<serde_json::Value>) {
     statements(rows, ordinal, 0, definitions, None, routine_sites)
 }
 
-fn statements(rows: &[Evidence<'_>], ordinal: u32, first: usize, definitions: &mut String,
-    array: Option<(usize, &hale_model::proof::Buffer)>, routine_sites: Option<&[(usize, usize)]>) -> (String, String, Vec<serde_json::Value>) {
+fn statements(
+    rows: &[Evidence<'_>],
+    ordinal: u32,
+    first: usize,
+    definitions: &mut String,
+    array: Option<(usize, &hale_model::proof::Buffer)>,
+    routine_sites: Option<&[(usize, usize)]>,
+) -> (String, String, Vec<serde_json::Value>) {
     let mut adapters = Vec::new();
     assert!(!rows.is_empty());
     let mut goals = Vec::new();

@@ -2063,6 +2063,7 @@ mod expanded;
 mod delivery;
 mod idempotency;
 mod inferred;
+mod names;
 mod replay;
 mod slice_replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
@@ -3350,13 +3351,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         sample_bounds.record(&evidence, row.ordinal);
                         sampling.extend(replay::sampling::discover(&evidence, row.ordinal));
                     }
+                    algebraic |= evidence.iter().any(replay::uses_algebra);
                     for (member, ev) in evidence.iter().enumerate() {
                         if let hale_types::proof::Evidence::Algebra(ap) = ev {
-                            algebraic = true;
                             measured |= replay::quantity::uniform_quantity_domain(&ap.domains, ap.result_domain.as_ref()).is_some();
                         }
                         if let hale_types::proof::Evidence::Refinement { entries, .. } = ev {
-                            algebraic |= entries.iter().any(|(_, _, p)| p.is_some());
                             measured |= replay::quantity::refinement_uniform_quantity(entries).is_some();
                         }
                         measured |= matches!(ev, hale_types::proof::Evidence::Measured { .. } | hale_types::proof::Evidence::Conversion { .. });
@@ -3440,7 +3440,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     continue;
                 }
                 Err(hale_types::proof::Refusal::Restart { key, reason }) if verdict == "violated" => {
-                    restarts.push(replay::restart(row.ordinal, key));
+                    restarts.push((row.ordinal, replay::restart(row.ordinal, key)));
                     reason
                 }
                 Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
@@ -3448,7 +3448,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     let key = q.topics.first().and_then(|t| t.topic)
                         .and_then(|t| model.analyses.proof_bodies.meanings.topic_key(t))
                         .ok_or("missing recovery key domain")?;
-                    restarts.push(replay::keyed_restart(row.ordinal, &key.ty));
+                    restarts.push((row.ordinal, replay::keyed_restart(row.ordinal, &key.ty)));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -3983,10 +3983,24 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     has_refinement |= !arrays.is_empty() || ordered_arrays;
     has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     let mut buffer_definitions = String::new();
-    let (buffers, array_steps) = if arrays.is_empty() && !ordered_arrays { Default::default() } else {
-        replay::buffer::shapes(&mut buffer_definitions, arrays, &mut transfers, model,
-            routine_sites, &mut structural_definitions, returns)
-    };
+    let (buffers, array_steps, mapped_weights, buffer_pipelines) =
+        if arrays.is_empty() && !ordered_arrays {
+            Default::default()
+        } else {
+            replay::buffer::shapes(
+                &mut buffer_definitions,
+                arrays,
+                &mut transfers,
+                model,
+                routine_sites,
+                &mut structural_definitions,
+                returns,
+            )
+        };
+    algebraic |= buffer_definitions.contains("HaleIR.Algebra.")
+        || structural_definitions.contains("HaleIR.Algebra.");
+    has_interval |= buffer_definitions.contains("HaleIR.Range.")
+        || structural_definitions.contains("HaleIR.Range.");
     if (adapters || functional || replay::binds_calls(&structural_definitions)) && with_derivation {
         pr.push_str("import Lower\n");
     }
@@ -4035,8 +4049,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     // A negative witness can be replayed even when no positive law
     // was admitted. Keep the failed ordinal out of the theorem list.
-    for witness in restarts {
-        pr.push_str(&witness);
+    for (_, witness) in &restarts {
+        pr.push_str(witness);
     }
     if prove_absence {
         pr.push_str("-- Globally absent effects are proved directly from the label rows.\n");
@@ -4197,6 +4211,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     if !array_steps.is_empty() {
         extra.push_str(&format!("  \"array_routines\": {},\n", serde_json::Value::Array(array_steps)));
     }
+    if !mapped_weights.is_empty() {
+        extra.push_str(&format!("  \"mapped_weights\": {},\n", serde_json::Value::Array(mapped_weights)));
+    }
+    if !buffer_pipelines.is_empty() {
+        extra.push_str(&format!("  \"buffer_pipelines\": {},\n", serde_json::Value::Array(buffer_pipelines)));
+    }
     if !projections.is_empty() {
         extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));
     }
@@ -4207,8 +4227,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
+    let names = names::Names::new(snap, &bundle, laws, &table);
+    let mut public = String::new();
+    for t in &theorems {
+        names.model(&mut public, t.ordinal);
+    }
+    for (n, _) in restarts {
+        names.counterexample(&mut public, n);
+    }
     if let Some(path) = opts.artifact {
-        let (mut module, meta) =
+        let (mut module, artifact) =
             artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         for part in replay::buffer::TRACE {
             if files["Proofs.lean"].contains(part) {
@@ -4217,9 +4245,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
+        names.linked(&mut public, &artifact["bindings"]);
+        let meta = format!("  \"artifact\": {artifact},\n");
         extra.push_str(&meta);
         extra.push_str(&crate::verbs::build::build_record::manifest_field(path, &meta));
     }
+    files.get_mut("Main.lean").unwrap().push_str(&public);
     let not: Vec<String> = not_emitted
         .iter()
         .map(|n| {

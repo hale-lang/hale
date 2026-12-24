@@ -1,0 +1,28 @@
+// Observe one cell twice, before and after a call that writes a different cell.
+fn save(dst: [Int; 6], i: Int, n: Int) -> Int {
+    dst[i + i] = n & 7;
+    return dst[2 * i];
+}
+
+fn sample(dst: [Int; 6], x: Int, y: Int) -> Int {
+    let first = save(dst, 2, x);
+    let other = save(dst, 0, y);
+    let again = dst[4];
+    let last = save(dst, 1, x + y);
+    return first + other + again + last;
+}
+
+group loops = { sample };
+claims {
+    low: require ensures(all loops, result >= 0);
+    high: require ensures(all loops, result <= 28);
+}
+
+fn main() {
+    let mut dst = [9, 8, 7, 6, 5, 4];
+    std::test::assert(sample(dst, 6, 3) == 16, "first word counted twice");
+    std::test::assert(dst[0] == 3 && dst[2] == 1 && dst[4] == 6, "three stores");
+    std::test::assert(sample(dst, -1, 2) == 17, "new inputs and earlier state");
+    std::test::assert(dst[0] == 2 && dst[2] == 1 && dst[4] == 7, "new words");
+    std::test::assert(dst[1] == 8 && dst[3] == 6 && dst[5] == 4, "untouched cells");
+}

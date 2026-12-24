@@ -714,6 +714,18 @@ fn packed_rows_retain_signed_errors_after_repeated_writes() {
     assert_eq!(t["failure"], "no_value_guarantee");
     check(&dir);
 
+    // Read the low channel before writing the high one. This must
+    // preserve both error bounds and their ordered transfer.
+    let earlier = src
+        .replace("output[1] = a;", "output[1] = a; let saved = output[1];")
+        .replace("lo - output[1]", "lo - saved");
+    assert_ne!(earlier, src);
+    let before = package(&dir, &earlier, true);
+    assert_eq!(before["term_proofs"], m["term_proofs"]);
+    assert_eq!(before["buffers"], m["buffers"]);
+    assert_eq!(before["external_transfers"], m["external_transfers"]);
+    check(&dir);
+
     // The per-word proofs and the complete transition survive a
     // stronger aggregate claim even if a counterexample is not found.
     for (from, to, keep) in [(">= -6096", ">= -6095", 1), ("<= 6144", "<= 6143", 0)] {
@@ -824,9 +836,9 @@ fn only_explicit_component_differences_receive_external_contracts() {
         let proof = fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
         let wrong = proof.replacen("observations_0 false :=", "observations_0 true :=", 1);
         assert_ne!(proof, wrong);
-        fs::write(pkg.join("Complete.lean"), wrong).unwrap();
+        fs::write(dir.join("Complete.lean"), wrong).unwrap();
         let result = std::process::Command::new(lake)
-            .args(["env", "lean", "Complete.lean"])
+            .args(["env", "lean", "../Complete.lean"])
             .current_dir(&pkg)
             .output()
             .unwrap();
@@ -970,8 +982,7 @@ fn only_explicit_component_differences_receive_external_contracts() {
         0
     );
 
-    // Reading one written cell before a later store is safe here.
-    // The ordered projection needs an intermediate heap relation.
+    // The saved word survives both subsequent stores.
     let mixed = src
         .replace(
             "for i in 0..3 {\n        dst[2 * i + 1] = base + i;\n    }",
@@ -980,9 +991,9 @@ fn only_explicit_component_differences_receive_external_contracts() {
         .replace("+ dst[1] + dst[5]", "+ first + dst[5]");
     let still = package(&dir, &mixed, true);
     assert_eq!(still["term_proofs"], json!([0]));
-    assert_eq!(still["buffers"][0]["execution"]["status"], "open");
-    assert!(still["buffers"][0]["execution"].get("theorem").is_none());
-    assert_eq!(still["external_transfers"][0], abstract_only);
+    assert_eq!(still["buffers"][0]["execution"]["status"], "proved");
+    assert_eq!(still["external_transfers"][0], *t);
+    check(&dir);
 
     // Even when earlier stores exist, a data-dependent loop cannot
     // silently project another by evaluating its body once.
