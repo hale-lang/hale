@@ -3962,7 +3962,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let adapters = !model.analyses.proof_bodies.adapters.is_empty();
     let arrays = replay::buffer::selected(model);
     let ordered_arrays = !replay::buffer::sequences(model).is_empty();
-    let returns = theorems.iter().any(|t| matches!(&t.proof, Proof::Terms { statement, .. } if statement.contains("HaleTrace.Returns")));
+    let returns = theorems.iter().any(|t| matches!(&t.proof, Proof::Terms { statement, .. } if statement.contains("HaleTrace.Arrays.Returns")));
     has_refinement |= !arrays.is_empty() || ordered_arrays;
     has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     let mut buffer_definitions = String::new();
