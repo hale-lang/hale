@@ -187,6 +187,52 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
     }
 }
 
+/// Whether FF with this operand is a call or a jump through a register
+/// or a word in memory, a slot of the global offset table among them.
+/// The reader follows none. Two forms begin like an instruction that
+/// often comes after a negative displacement, a prefix 66 and a NOP:
+/// `jmp [rsi+d]` and `call [rax+d]` with four bytes. They are not listed
+/// here, and Lean refuses them.
+fn indirect(mode: u8) -> bool {
+    matches!(mode >> 3 & 7, 2 | 4) && !matches!(mode, 0x66 | 0x90)
+}
+
+/// Whether the code may call a function that is not one of the runtime
+/// routines above, or leave for one: `memset`, which a compiler makes of
+/// a loop, among them. Other bytes on x86-64 can look like such a call,
+/// so one counts there where it leads to code, and an entry may still be
+/// left open without need.
+fn calls_out(
+    target: TargetSpec,
+    address: u64,
+    code: &[u8],
+    runtime: &BTreeMap<String, u64>,
+    text: &[std::ops::Range<u64>],
+) -> bool {
+    let own = address..address + code.len() as u64;
+    let out = |to: u64| !own.contains(&to) && !runtime.values().any(|r| *r == to);
+    match target.arch {
+        TargetArch::Aarch64 => code.chunks_exact(4).enumerate().any(|(i, w)| {
+            let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            // BR and BLR, and B or BL.
+            let near = i64::from((w << 6) as i32 >> 6) * 4;
+            let at = address + 4 * i as u64;
+            w & 0xffdf_fc1f == 0xd61f_0000
+                || (w & 0x7c00_0000 == 0x1400_0000 && out(at.wrapping_add_signed(near)))
+        }),
+        TargetArch::X86_64 => {
+            let direct = code.windows(5).enumerate().any(|(i, w)| {
+                let near = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
+                let next = address + i as u64 + 5;
+                let to = next.wrapping_add_signed(near.into());
+                matches!(w[0], 0xe8 | 0xe9) && out(to) && text.iter().any(|r| r.contains(&to))
+            });
+            direct || code.windows(2).any(|w| w[0] == 0xff && indirect(w[1]))
+        }
+        TargetArch::Wasm32 => false,
+    }
+}
+
 pub(super) fn emit(
     functions: &[usize],
     model: &ApplicationModel,
@@ -204,6 +250,7 @@ pub(super) fn emit(
             runtime.insert(name.to_owned(), window(target, bytes, name, true)?.address);
         }
     }
+    let text_ranges = native_window::code(target, bytes)?;
     let quiet = lean_list(&runtime.values().collect::<Vec<_>>());
     let mut rows = Vec::new();
     for &id in functions {
@@ -234,7 +281,16 @@ pub(super) fn emit(
             ));
             continue;
         }
-        if vectors(target, &uncalled(target, w.address, w.bytes, &runtime)) {
+        if calls_out(target, w.address, w.bytes, &runtime, &text_ranges) {
+            rows.push(buffer_reports::unlinked(
+                id,
+                name,
+                "the entry may call a function that has no role here",
+            ));
+            continue;
+        }
+        let plain = uncalled(target, w.address, w.bytes, &runtime);
+        if vectors(target, &plain) {
             rows.push(buffer_reports::unlinked(
                 id,
                 name,
@@ -282,6 +338,34 @@ theorem carries_{id} :
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call or a jump to anything but a runtime routine leaves. The
+    /// entry stands at 0x1000 and the routine at 0x2000.
+    #[test]
+    fn a_call_of_a_function_without_a_role_is_told_from_one_of_a_runtime_routine() {
+        let runtime = BTreeMap::from([("lotus_arena_destroy".to_owned(), 0x2000)]);
+        let out = |triple: &str, code: &[u8]| {
+            let target = TargetSpec::parse(triple).unwrap();
+            calls_out(target, 0x1000, code, &runtime, &[0x1000..0x4000])
+        };
+        let x86 = |code: &[u8]| out("x86_64-unknown-linux-gnu", code);
+        // call 0x2000; call 0x3000; jmp 0x3000; jmp to the entry itself;
+        // and mov rax,rbp before bytes that lead to no code.
+        assert!(!x86(&[0xe8, 0xfb, 0x0f, 0, 0, 0xc3]));
+        assert!(x86(&[0xe8, 0xfb, 0x1f, 0, 0, 0xc3]));
+        assert!(x86(&[0xe9, 0xfb, 0x1f, 0, 0, 0xc3]));
+        assert!(!x86(&[0xe9, 0xfb, 0xff, 0xff, 0xff, 0xc3]));
+        assert!(!x86(&[0x48, 0x89, 0xe8, 0x48, 0x83, 0xc4, 0x08, 0xc3]));
+        let arm = |w: u32| out("aarch64-apple-darwin", &w.to_le_bytes());
+        // bl 0x2000; bl 0x9000, a stub outside the code; b 0x3000;
+        // b to the entry itself; blr x8; ret.
+        assert!(!arm(0x9400_0400));
+        assert!(arm(0x9400_2000));
+        assert!(arm(0x1400_0800));
+        assert!(!arm(0x1400_0000));
+        assert!(arm(0xd63f_0100));
+        assert!(!arm(0xd65f_03c0));
+    }
 
     #[test]
     fn vector_instructions_are_told_from_the_scalar_ones_beside_them() {
@@ -362,5 +446,42 @@ mod tests {
             vectors(TargetSpec::parse("aarch64-apple-darwin").unwrap(), &code)
         };
         assert!(after_page(0x3dc0_0100) && !after_page(0x3dc0_0020));
+    }
+
+    #[test]
+    fn indirect_calls_and_jumps_leave_the_entry() {
+        let runtime = BTreeMap::from([("lotus_arena_destroy".to_owned(), 0x9000)]);
+        let text = [0x1000..0xa000];
+        let linux = TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap();
+        let x86 = |code: &[u8]| calls_out(linux, 0x1000, code, &runtime, &text);
+        // call and jmp through the slot at rip+0x2000; call r14 and rbx;
+        // jmp rax; call [rax+8]; a call of other code.
+        for code in [
+            &[0xff, 0x15, 0, 0x20, 0, 0, 0xc3][..],
+            &[0xff, 0x25, 0, 0x20, 0, 0],
+            &[0x41, 0xff, 0xd6, 0xc3],
+            &[0xff, 0xd3, 0xc3],
+            &[0xff, 0xe0],
+            &[0xff, 0x50, 0x08, 0xc3],
+            &[0xe8, 0, 0x10, 0, 0, 0xc3],
+        ] {
+            assert!(x86(code), "{code:x?}");
+        }
+        // The runtime routine; inc rax; push [rax]; lea rcx,[rax-1] before
+        // movdqu; a jump back within the entry.
+        for code in [
+            &[0xe8, 0xfb, 0x7f, 0, 0, 0xc3][..],
+            &[0x48, 0xff, 0xc0, 0xc3],
+            &[0xff, 0x30, 0xc3],
+            &[0x48, 0x8d, 0x48, 0xff, 0xf3, 0x0f, 0x6f, 0x06, 0xc3],
+            &[0x90, 0xe9, 0xfa, 0xff, 0xff, 0xff, 0x66, 0x90],
+        ] {
+            assert!(!x86(code), "{code:x?}");
+        }
+        let mac = TargetSpec::parse("aarch64-apple-darwin").unwrap();
+        let arm = |w: u32| calls_out(mac, 0x1000, &w.to_le_bytes(), &runtime, &text);
+        // br x16; blr x8; and ret; bl to the runtime routine.
+        assert!([0xd61f_0200, 0xd63f_0100].into_iter().all(arm));
+        assert!(![0xd65f_03c0, 0x9400_2000].into_iter().any(arm));
     }
 }

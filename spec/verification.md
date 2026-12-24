@@ -4000,10 +4000,26 @@ loop reaches that after eleven rounds, and the routine is then refused.
 A selected function's routine is certified under `terminates`, and the
 certificate is refused as `uncertified` when a subscript is not shown
 to be in bounds. `array_routines[]` in the manifest lists each routine
-with its array `widths`, its `status` and the premise `live_layout`. A
-branch inside a loop, a loop whose range depends on the input and more
+with its array `widths`, its `status` and the premise `live_layout`. More
 than 128 recorded operations have no routine. The operations count
 once for each path that contains them.
+
+A loop is recorded round by round. A branch in a round goes on to the
+next round, or leaves by a `return`. A range may end at a value from
+the input when it starts at a literal. Each round is then preceded by a
+test of that end, which is evaluated once, and no array has room for
+more rounds than its width, so the certificate needs a comparison that
+keeps the end within some array. The proof covers every length that
+comparison admits, zero and negative ones included.
+
+Two comparisons of the same two words exclude each other's paths, and
+so do comparisons of one word with literals. A value that the
+comparisons of a path leave no choice for counts as that value.
+
+An entry that calls a function without a role here is `open` with the
+reason. A compiler makes calls of `memset` and `memcpy` of some loops,
+and their entries are among these, also where the call goes through a
+register or a word in memory. `returns_F` does not depend on it.
 
 #### Calls in ordered routines
 
@@ -7453,6 +7469,21 @@ writes V8 to V15 is refused, since their low halves belong to the
 caller. Operations on narrower lanes, vector multiplication and shifts,
 constants loaded from beside the code, and VEX and EVEX instructions on
 vectors are not followed.
+
+A store that a later one overwrites, and a store of the word that is
+there already, make no difference to the comparison, so the compiler may
+leave them out. Words are compared as terms under the tests of the path.
+Where the compiler simplified a word from the range those tests leave it,
+as `x + 4` to `x | 4` for an `x` below 4, or used that a subscript can
+only be one literal, the terms differ and Lean refuses the entry, and
+with it the package.
+
+A choice between two values may also be computed. On x86-64 the
+readers follow SETcc into a register that was cleared before the
+comparison, SBB of a register with itself after a subtraction, which is
+all ones on a borrow and zero otherwise, and LEA with a scaled index and
+no base. On ARM64 they follow CSINC, CSINV and CSNEG. Any other SBB is
+not followed.
 
 An `open` row gives the reason: an argument on the stack, a function
 with no entry of its own in the file, an entry of 1024 bytes or more,

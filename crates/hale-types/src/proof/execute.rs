@@ -335,6 +335,24 @@ impl<'a> Evaluator<'a> {
                     return Err("local update across a branch needs a state join")
                 }
                 Stmt::Assign { .. } => self.assignment(s, &mut scope, next)?,
+                // A round that branches has the next one to go on to, and
+                // a range that ends at an input a test before each round.
+                Stmt::For {
+                    name,
+                    iter: Expr::Range { lo, hi, inclusive, .. },
+                    body,
+                    ..
+                } if self.forks()
+                    && (!matches!(hi.as_ref(), Expr::Literal(..))
+                        || body.stmts.iter().any(|s| !matches!(s, Stmt::Assign { .. }))) =>
+                {
+                    let rest = Block {
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                        ..b.clone()
+                    };
+                    return self.rounds(&name.name, lo, hi, *inclusive, body, scope, rest, next);
+                }
                 Stmt::For {
                     name,
                     iter:
