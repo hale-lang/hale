@@ -486,6 +486,47 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
+            Derivation::FoldSteps { steps, outer } => {
+                let lift_name = format!("ite_lift_{i}_{depth}");
+                writeln!(
+                    out,
+                    "private theorem {lift_name} {{A : Type}} (p : Prop) [Decidable p] (a b c : BitVec 64) (x y : A) :
+    (if (if p then a else b) = c then x else y) = (if p then (if a = c then x else y) else (if b = c then x else y)) := by
+  split <;> rfl"
+                )
+                .unwrap();
+                let mut rules = format!("{defs}, ↓{lift_name}");
+                for (j, step) in steps.iter().enumerate() {
+                    let ns = format!("Cut_fold_{i}_{j}_{depth}");
+                    writeln!(out, "namespace {ns}").unwrap();
+                    let (a, b) = (step.entry, step.reference);
+                    let evidence = self.evidence(out, a, b, &step.proof, "", depth + 1);
+                    let entry = &self.program.functions[a];
+                    let binders = entry
+                        .inputs
+                        .iter()
+                        .enumerate()
+                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                        .collect::<String>();
+                    let args = (0..entry.inputs.len())
+                        .map(|n| format!(" x{n}"))
+                        .collect::<String>();
+                    let lhs = term(&step.left);
+                    let rhs = term(&step.right);
+                    writeln!(
+                        out,
+                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+theorem step_rule{binders} : {lhs} = {rhs} := by
+  first | exact equality{args} | simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
+end {ns}"
+                    )
+                    .unwrap();
+                    write!(rules, ", {ns}.step_rule").unwrap();
+                }
+                let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
             Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
             Derivation::Split { lemma, slot, value } => {
                 let test = split_test(*slot, *value);

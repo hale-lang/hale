@@ -4,8 +4,8 @@
 //! then instantiate it with the actual intermediate suffix in replay.
 use super::*;
 
-// Allow two ordinary induction budgets across all arms and both stages.
-const WORK: usize = 2 * 131_072;
+// Allow bounded induction budgets across all arms and sequential stages.
+const WORK: usize = 4 * 131_072;
 
 // Look for a proper subexpression on the path to the recursive call.
 // Prefer the innermost common helper. Distinct occurrences are replaced
@@ -201,35 +201,39 @@ impl Pipeline<'_> {
         };
         let input = n + fields.len();
         let continuation = Some((child, self.consume(Slot(input))?));
-        let tail = [
+        let mut base = [
             Apply(producer, vec![Slot(child)]),
             Apply(reference, vec![Slot(child)]),
         ];
-        let s = suffix(
-            self.ir,
-            &full[0],
-            &tail[0],
-            self.intermediate,
-            input,
-            &mut self.fuel,
-        );
-        let t = suffix(
-            self.ir,
-            &full[1],
-            &tail[1],
-            self.result,
-            input + 1,
-            &mut self.fuel,
-        );
-        let steps = if let (Some(s), Some(t)) = (s, t) {
+        let mut steps = Vec::new();
+        while steps.len() < 7 {
+            let s = suffix(
+                self.ir,
+                &full[0],
+                &base[0],
+                self.intermediate,
+                input,
+                &mut self.fuel,
+            );
+            let t = suffix(
+                self.ir,
+                &full[1],
+                &base[1],
+                self.result,
+                input + 1,
+                &mut self.fuel,
+            );
+            let (Some(s), Some(t)) = (s, t) else {
+                break;
+            };
             let cut = [s, t];
-            vec![
-                self.step(fields, cut.clone(), Some(tail))?,
-                self.step(fields, full, Some(cut))?,
-            ]
-        } else {
-            vec![self.step(fields, full, Some(tail))?]
-        };
+            let Some(stage) = self.step(fields, cut.clone(), Some(base.clone())) else {
+                break;
+            };
+            steps.push(stage);
+            base = cut;
+        }
+        steps.push(self.step(fields, full, Some(base))?);
         Some(StagedArm {
             continuation,
             steps,

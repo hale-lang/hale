@@ -1653,7 +1653,38 @@ The reference expands the match and then limits the result. The fused
 copy stops early. The proof compares the entire prefix and the final
 status for every history and requested span. The capacity argument
 has zero-based index 2, so its separate root is `c_0_capacity_arg2`.
-This operation assumes a parsed match and a 32 KiB window.
+This standalone operation assumes a parsed match and a 32 KiB window.
+
+To drop the fixed 32 KiB history assumption, replace the two-pass
+Adler-32 inspection with a single-pass online decoder, check the RFC
+1951 §3.2.5 code tables against explicit specifications and packed
+single-word lookups, and extend compressor round trips to multi-distance
+periodic overlapping matches (`length > distance` at `distance >= 2`,
+including extra length and distance bits), run
+
+```sh
+hale verify tests/lean/verification/rfc_tables.hl --lean tables --lean-derive --check-lean tables
+hale verify tests/lean/verification/sliding_window.hl --lean window --lean-derive --check-lean window
+hale verify tests/lean/verification/overlap_codec.hl --lean overlap --lean-derive --check-lean overlap
+```
+
+In `sliding_window.hl`, `windowCap` proves `c_0_capacity` and
+`c_0_capacity_bytes` (`word_fit`) on the retained `window`-bounded slice,
+`trimLaw` and `loadLaw` prove push-and-trim retention and in-window
+lookup agreement against unbounded history across all negotiated CINFO
+windows (`256..=32768`), `boundedCopyRun` proves direct overlapping
+copy-run execution with bounded history, and `singlePassFrame` proves
+the single-pass online Adler-32 + bounded-window frame decoder
+`inflateSinglePass` equivalent to `frameSpec` over arbitrary wire inputs
+(including malformed headers, block trees, distances, trailers and exact
+`Distance > Full > Checksum` precedence) with `c_19_capacity_bytes`. In
+`overlap_codec.hl`, `compactOverlap` coalesces both distance-one repeats
+and distance-two periodic self-overlapping runs (`ABABAB`) and round-trips
+through both `baseline` and `inflateSinglePass` to `observed(xs, n)` with
+`c_19_capacity_bytes`. For unrelated uses of the same multi-helper fold,
+signed-offset interval and multi-stage rules, see
+`tests/lean/verification/ring_telemetry.hl` and
+`tests/lean/verification/packet_bursts.hl`.
 
 The same rule checks `tests/lean/verification/playlist.hl`. Its two
 independent inputs are a stream of actions and an album. Pausing keeps

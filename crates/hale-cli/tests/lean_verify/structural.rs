@@ -29,6 +29,8 @@ mod fold;
 mod scan;
 #[path = "structural/staged.rs"]
 mod staged;
+#[path = "structural/compression_m3.rs"]
+mod compression_m3;
 use super::{lake, repo, run, scratch};
 use std::{fs, path::Path, process::Command};
 

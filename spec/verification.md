@@ -3401,6 +3401,36 @@ Both layers count toward the 64-use limit on expanded proofs.
 `journal_fold.hl` batches adjacent records and recovers their order
 before computing a charge at an arbitrary rate.
 
+When a constructor case requires rewriting several independent subterms
+(such as bounded history trimming together with a guarded window lookup),
+the opt-in `FoldSteps` derivation composes up to four independently
+proved universal helper equations across both sides of the constructor
+cases, provided at least one outer endpoint pattern-matches the primary
+structural input, each helper's left-hand side is a composed
+producer-consumer application (`f(g(...), ...)`), and each helper
+strictly eliminates its head symbol or peels an un-recreated wrapper
+argument without cyclic rewrite heads. Each
+helper equation is re-proved without assuming the outer goal and emitted
+in its own `Cut_fold_` namespace, charging one plus its own auxiliary
+inductions toward the same 64-use ceiling. Similarly, `Staged` sequential
+producer/consumer decomposition peels up to seven nested suffix cuts (up
+to eight sequential emission stages per constructor arm) under a bounded
+524,288-unit normalization allowance, replaying each quantified stage
+lemma in order from the child hypothesis outward (`packet_bursts.hl`,
+`overlap_codec.hl`).
+
+In `tests/lean/verification/sliding_window.hl`, `FoldSteps`, signed
+subtraction interval propagation and backward congruence synthesis prove
+a bounded-window single-pass zlib/DEFLATE decoder (`inflateSinglePass`,
+fusing `room` output limiting, `window`-bounded sliding history and
+online Adler-32 accumulation) equivalent to `frameSpec` over arbitrary
+wire inputs, with `c_0_capacity_bytes` on the retained window and
+`c_19_capacity_bytes` on the decoded output. `ring_telemetry.hl` checks
+the same bounded-horizon ring and single-pass rolling modular seal rules
+in an unrelated sensor telemetry domain, and `rfc_tables.hl` checks the
+shared RFC 1951 §3.2.5 length/distance helpers and single-word packed
+lookup tables against explicit specification tables.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes
@@ -3763,7 +3793,11 @@ no restriction on the original inputs.
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
 It also closes a matrix of possible signed orderings over at most 24
-terms by intersection and composition until stable. Only established
+terms by intersection and composition until stable, and propagates
+non-wrapping signed integer intervals across equalities, inequalities,
+endpoint disequalities and constant additions or subtractions (`x ± k`)
+only after checking that `lo <= hi` and neither shifted endpoint wraps
+64-bit signed arithmetic. Only established
 equalities allow substitution into a polynomial over wrapping words.
 The polynomial pass bounds degree at 16, live monomials at 128 and work
 at 4096 units. It never assumes addition or multiplication preserves

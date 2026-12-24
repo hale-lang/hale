@@ -83,6 +83,15 @@ fn compare(
             return arguments(a, b)
         }
         (Apply(f, a), Apply(g, b)) if f == g && a.len() == b.len() => return arguments(a, b),
+        (Binary(f, a0, a1), Binary(g, b0, b1))
+            if f == g
+                && (word(x, &mut vec![]).is_none() || word(y, &mut vec![]).is_none()) =>
+        {
+            return arguments(
+                &[(**a0).clone(), (**a1).clone()],
+                &[(**b0).clone(), (**b1).clone()],
+            )
+        }
         _ => {}
     }
     // Keep the original test in both executable equations. We need no
@@ -90,6 +99,8 @@ fn compare(
     // every input. The extended pass can first prove two remainder
     // operands equal. Otherwise use ordinary path analysis.
     if let (Branch(op, args, a, b), Branch(other, tests, c, d)) = (x, y) {
+        let opaque =
+            word(&args[0], &mut vec![]).is_none() || word(&args[1], &mut vec![]).is_none();
         let aligned = if paired && extended && op == other && args != tests {
             (0..2).find_map(|i| {
                 if args[1 - i] != tests[1 - i] {
@@ -105,7 +116,10 @@ fn compare(
         } else {
             None
         };
-        if paired && op == other && (args == tests || aligned.is_some() || balanced.is_some()) {
+        if (paired || opaque)
+            && op == other
+            && (args == tests || aligned.is_some() || balanced.is_some())
+        {
             let (yes, t) = compare(a, c, names, paired, extended, fuel)?;
             let (no, f) = compare(b, d, names, paired, extended, fuel)?;
             return Some((
@@ -126,6 +140,9 @@ fn compare(
         let Branch(op, test, yes, no) = side else {
             continue;
         };
+        if word(&test[0], &mut vec![]).is_none() || word(&test[1], &mut vec![]).is_none() {
+            continue;
+        }
         spend(fuel, size(&test[0]) + size(&test[1])).ok()?;
         let mut child = |v| {
             if left {

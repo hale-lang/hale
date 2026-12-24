@@ -1,0 +1,663 @@
+import "./deflate" as wire {
+    Octets,
+    Item,
+    put,
+    take,
+    at,
+    Plan,
+    Action,
+    copies,
+    expand,
+    Output,
+    ResultCode,
+    normalized,
+    limit,
+    Tape,
+    Bit,
+    bit,
+    seven,
+    eight,
+    nine,
+    pack,
+    parse,
+    aligned,
+    padded,
+    unpacked,
+    fused,
+    expected,
+    tokens,
+    relative,
+    restored,
+    payload,
+    observed,
+    totalBytes,
+    status,
+    wrap,
+    adler,
+    baseline,
+    inflate,
+    stamped,
+    original,
+    openFrame,
+    contents,
+    checkedPrefix,
+    restricted,
+    clippedDelivery,
+    delivery,
+    windowed,
+    windowSpec,
+    stream,
+    aStep,
+    bStep,
+    digest,
+    inspect,
+    Envelope,
+    prefix,
+    compressed,
+    trailer,
+    allowance,
+    deliver,
+    framedBlock
+};
+
+// Bounded sliding-window + online Adler-32 single-pass decoder so the
+// multi-distance overlapping writer is proved against both the multi-pass
+// scalar baseline and the single-pass bounded-window decoder.
+fn trimStep(h: Octets, w: Int) -> Octets {
+    return match h.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> if w == 0 {
+            Octets { node: Item::End }
+        } else {
+            if w - 1 == 0 {
+                Octets { node: Item::End }
+            } else {
+                put(x, trimStep(t, w - 1))
+            }
+        },
+    };
+}
+
+fn trimFromFull(h: Octets, w: Int) -> Octets {
+    return if w == 0 { Octets { node: Item::End } } else { take(h, w - 1) };
+}
+
+fn trimmedStep(h: Octets, w: Int) -> Octets {
+    return trimStep(take(h, w), w);
+}
+
+fn pushBounded(x: Int, h: Octets, w: Int) -> Octets {
+    return if w == 0 {
+        Octets { node: Item::End }
+    } else {
+        put(x, trimStep(h, w))
+    };
+}
+
+fn windowLoad(h: Octets, d: Int, rem: Int) -> Int {
+    return match h.node {
+        Item::End -> 256,
+        Item::More(b, t) -> if d < 1 {
+            256
+        } else {
+            if d > rem {
+                256
+            } else {
+                if d == 1 { b & 255 } else { windowLoad(t, d - 1, rem - 1) }
+            }
+        },
+    };
+}
+
+fn guardedAt(h: Octets, d: Int, w: Int) -> Int {
+    return if d < 1 {
+        256
+    } else {
+        if d > w { 256 } else { at(h, d) }
+    };
+}
+
+fn trimmedWindowLoad(h: Octets, d: Int, w: Int) -> Int {
+    return windowLoad(take(h, w), d, w);
+}
+
+fn streamWindow(s: Plan, room: Int, h: Octets, window: Int) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> Output { node: ResultCode::End },
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> if room == 0 {
+            Output { node: ResultCode::Full }
+        } else {
+            Output {
+                node: ResultCode::Byte(
+                    x,
+                    streamWindow(t, room - 1, pushBounded(x, h, window), window),
+                ),
+            }
+        },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if ((d - 1) & 32767) == d - 1 {
+                if windowLoad(h, d, window) == 256 {
+                    Output { node: ResultCode::Distance }
+                } else {
+                    if room == 0 {
+                        Output { node: ResultCode::Full }
+                    } else {
+                        Output {
+                            node: ResultCode::Byte(
+                                windowLoad(h, d, window),
+                                streamWindow(
+                                    t,
+                                    room - 1,
+                                    pushBounded(windowLoad(h, d, window), h, window),
+                                    window,
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Output { node: ResultCode::Distance }
+            }
+        },
+    };
+}
+
+fn streamFromWindow(s: Plan, room: Int, h: Octets, window: Int) -> Output {
+    return streamWindow(s, room, take(h, window), window);
+}
+
+fn windowedBounded(s: Plan, n: Int, window: Int) -> Output {
+    return streamWindow(s, n, Octets { node: Item::End }, window);
+}
+
+fn streamCheckedWindow(
+    s: Plan,
+    room: Int,
+    h: Octets,
+    window: Int,
+    w: Int,
+    a: Int,
+    b: Int
+) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> if digest(a, b) == w {
+            Output { node: ResultCode::End }
+        } else {
+            Output { node: ResultCode::Checksum }
+        },
+        Action::End -> if digest(a, b) == w {
+            Output { node: ResultCode::End }
+        } else {
+            Output { node: ResultCode::Checksum }
+        },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> if room == 0 {
+            Output { node: ResultCode::Full }
+        } else {
+            Output {
+                node: ResultCode::Byte(
+                    x,
+                    streamCheckedWindow(
+                        t,
+                        room - 1,
+                        pushBounded(x, h, window),
+                        window,
+                        w,
+                        aStep(a, x),
+                        bStep(b, a, x),
+                    ),
+                ),
+            }
+        },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if ((d - 1) & 32767) == d - 1 {
+                if windowLoad(h, d, window) == 256 {
+                    Output { node: ResultCode::Distance }
+                } else {
+                    if room == 0 {
+                        Output { node: ResultCode::Full }
+                    } else {
+                        Output {
+                            node: ResultCode::Byte(
+                                windowLoad(h, d, window),
+                                streamCheckedWindow(
+                                    t,
+                                    room - 1,
+                                    pushBounded(windowLoad(h, d, window), h, window),
+                                    window,
+                                    w,
+                                    aStep(a, windowLoad(h, d, window)),
+                                    bStep(b, a, windowLoad(h, d, window)),
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Output { node: ResultCode::Distance }
+            }
+        },
+    };
+}
+
+fn twoPassBoundedStream(
+    s: Plan,
+    room: Int,
+    h: Octets,
+    window: Int,
+    w: Int,
+    a: Int,
+    b: Int
+) -> Output {
+    return inspect(streamWindow(s, room, h, window), w, a, b);
+}
+
+fn checkedWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return streamCheckedWindow(s, n, Octets { node: Item::End }, window, w, 1, 0);
+}
+
+fn twoPassBoundedWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return inspect(windowedBounded(s, n, window), w, 1, 0);
+}
+
+fn twoPassWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return inspect(windowed(s, n, window), w, 1, 0);
+}
+
+fn readBytesSinglePass(p: Envelope, n: Int) -> Output {
+    return deliver(
+        p,
+        checkedWindowed(framedBlock(compressed(p)), n, allowance(p), trailer(p)),
+    );
+}
+
+fn inflateSinglePass(xs: Octets, n: Int) -> Output {
+    return readBytesSinglePass(prefix(xs, 0, 0), n);
+}
+
+// Multi-distance overlapping LZ77 runs:
+// - One: single literal byte
+// - Four: 1 literal + length 3 at distance 1 (length > distance)
+// - PeriodTwoSix: 2 literals + length 4 at distance 2 (length > distance)
+// - PeriodTwoThirteen: 2 literals + length 11 at distance 2 (extra length bit)
+// - PeriodFiveEleven: 4x literal/RLE + 1 literal + length 6 at distance 5 (extra distance bit, len > dist)
+type Runs { node: MatchBatch = MatchBatch::End; }
+type MatchBatch = enum {
+    End,
+    One(Int, Runs),
+    Four(Int, Runs),
+    PeriodTwoSix(Int, Int, Runs),
+    PeriodTwoThirteen(Int, Int, Runs),
+    PeriodFiveEleven(Int, Int, Runs)
+};
+
+fn rawRuns(xs: Runs) -> Octets {
+    return match xs.node {
+        MatchBatch::End -> Octets { node: Item::End },
+        MatchBatch::One(x, t) -> put(x, rawRuns(t)),
+        MatchBatch::Four(x, t) -> put(x, put(x, put(x, put(x, rawRuns(t))))),
+        MatchBatch::PeriodTwoSix(a, b, t) ->
+            put(a, put(b, put(a, put(b, put(a, put(b, rawRuns(t))))))),
+        MatchBatch::PeriodTwoThirteen(a, b, t) ->
+            put(
+                a,
+                put(
+                    b,
+                    put(
+                        a,
+                        put(
+                            b,
+                            put(
+                                a,
+                                put(
+                                    b,
+                                    put(
+                                        a,
+                                        put(
+                                            b,
+                                            put(
+                                                a,
+                                                put(b, put(a, put(b, put(a, rawRuns(t))))),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        MatchBatch::PeriodFiveEleven(a, b, t) ->
+            put(
+                a,
+                put(
+                    a,
+                    put(
+                        a,
+                        put(a, put(b, put(a, put(a, put(a, put(a, put(b, put(a, rawRuns(t))))))))),
+                    ),
+                ),
+            ),
+    };
+}
+
+fn plannedRuns(xs: Runs) -> Plan {
+    return match xs.node {
+        MatchBatch::End -> Plan { node: Action::End },
+        MatchBatch::One(x, t) -> Plan { node: Action::Literal(x & 255, plannedRuns(t)) },
+        MatchBatch::Four(x, t) ->
+            Plan { node: Action::Literal(x & 255, copies(3, 1, plannedRuns(t))) },
+        MatchBatch::PeriodTwoSix(a, b, t) -> Plan {
+            node: Action::Literal(
+                a & 255,
+                Plan { node: Action::Literal(b & 255, copies(4, 2, plannedRuns(t))) },
+            ),
+        },
+        MatchBatch::PeriodTwoThirteen(a, b, t) -> Plan {
+            node: Action::Literal(
+                a & 255,
+                Plan { node: Action::Literal(b & 255, copies(11, 2, plannedRuns(t))) },
+            ),
+        },
+        MatchBatch::PeriodFiveEleven(a, b, t) -> Plan {
+            node: Action::Literal(
+                a & 255,
+                copies(
+                    3,
+                    1,
+                    Plan {
+                        node: Action::Literal(b & 255, copies(6, 5, plannedRuns(t))),
+                    },
+                ),
+            ),
+        },
+    };
+}
+
+fn emitLitBits(x: Int, s: Tape) -> Tape {
+    return if (x & 255) < 144 {
+        eight((x & 255) + 48, s)
+    } else {
+        nine((x & 255) + 256, s)
+    };
+}
+
+// Length 3 (257 -> 7-bit 1), distance 1 (code 0 -> 5-bit 00000).
+fn matchLen3Dist1(s: Tape) -> Tape {
+    return seven(1, bit(0, bit(0, bit(0, bit(0, bit(0, s))))));
+}
+
+// Length 4 (258 -> 7-bit 2), distance 2 (code 1 -> 5-bit 00001).
+fn matchLen4Dist2(s: Tape) -> Tape {
+    return seven(2, bit(0, bit(0, bit(0, bit(0, bit(1, s))))));
+}
+
+// Length 11 (265 -> 7-bit 9 + extra bit 0), distance 2 (code 1 -> 5-bit 00001).
+fn matchLen11Dist2(s: Tape) -> Tape {
+    return seven(9, bit(0, bit(0, bit(0, bit(0, bit(0, bit(1, s)))))));
+}
+
+// Length 6 (260 -> 7-bit 4), distance 5 (code 4 -> 5-bit 00100 + extra bit 0).
+fn matchLen6Dist5(s: Tape) -> Tape {
+    return seven(4, bit(0, bit(0, bit(1, bit(0, bit(0, bit(0, s)))))));
+}
+
+fn runBits(xs: Runs) -> Tape {
+    return match xs.node {
+        MatchBatch::End -> seven(0, Tape { node: Bit::End }),
+        MatchBatch::One(x, t) -> emitLitBits(x, runBits(t)),
+        MatchBatch::Four(x, t) -> emitLitBits(x, matchLen3Dist1(runBits(t))),
+        MatchBatch::PeriodTwoSix(a, b, t) ->
+            emitLitBits(a, emitLitBits(b, matchLen4Dist2(runBits(t)))),
+        MatchBatch::PeriodTwoThirteen(a, b, t) ->
+            emitLitBits(a, emitLitBits(b, matchLen11Dist2(runBits(t)))),
+        MatchBatch::PeriodFiveEleven(a, b, t) ->
+            emitLitBits(a, matchLen3Dist1(emitLitBits(b, matchLen6Dist5(runBits(t))))),
+    };
+}
+
+fn plannedRunsSpec(xs: Runs, phase: Int, framed: Int) -> Plan {
+    return plannedRuns(xs);
+}
+
+fn parsedRuns(xs: Runs, phase: Int, framed: Int) -> Plan {
+    return parse(aligned(runBits(xs), phase), 1, 0, 0, 0, 1, framed, 1);
+}
+
+fn restoredRuns(xs: Runs, h: Octets) -> Output {
+    return expand(plannedRuns(xs), h, 32768);
+}
+
+fn runsPayload(xs: Runs, h: Octets) -> Output {
+    return normalized(rawRuns(xs));
+}
+
+fn encodeRuns(xs: Runs) -> Octets {
+    return pack(bit(1, bit(1, bit(0, runBits(xs)))), 0, 0);
+}
+
+fn baselineRuns(xs: Runs, n: Int) -> Output {
+    return limit(normalized(rawRuns(xs)), n);
+}
+
+fn wrappedRuns(xs: Runs) -> Octets {
+    return wrap(encodeRuns(xs), adler(rawRuns(xs), 1, 0));
+}
+
+fn scalarFrameRuns(xs: Runs, n: Int) -> Output {
+    return baseline(wrappedRuns(xs), n);
+}
+
+fn singlePassFrameRuns(xs: Runs, n: Int) -> Output {
+    return inflateSinglePass(wrappedRuns(xs), n);
+}
+
+// Coalescing encoder recognizing both distance-1 repeats (`Four`) and
+// distance-2 periodic self-overlapping runs (`PeriodTwoSix`, "ABABAB").
+type OverlapPending { node: OverlapStage = OverlapStage::Fresh(Runs { }); }
+type OverlapStage = enum {
+    Fresh(Runs),
+    First(Int, Runs),
+    Same2(Int, Runs),
+    Same3(Int, Runs),
+    Alt2(Int, Int, Runs),
+    Alt3(Int, Int, Runs),
+    Alt4(Int, Int, Runs),
+    Alt5(Int, Int, Runs)
+};
+
+fn oneRun(x: Int, xs: Runs) -> Runs {
+    return Runs { node: MatchBatch::One(x, xs) };
+}
+
+fn flushOverlap(p: OverlapPending) -> Runs {
+    return match p.node {
+        OverlapStage::Fresh(t) -> t,
+        OverlapStage::First(a, t) -> oneRun(a, t),
+        OverlapStage::Same2(a, t) -> oneRun(a, oneRun(a, t)),
+        OverlapStage::Same3(a, t) -> oneRun(a, oneRun(a, oneRun(a, t))),
+        OverlapStage::Alt2(a, b, t) -> oneRun(a, oneRun(b, t)),
+        OverlapStage::Alt3(a, b, t) -> oneRun(b, oneRun(a, oneRun(b, t))),
+        OverlapStage::Alt4(a, b, t) -> oneRun(a, oneRun(b, oneRun(a, oneRun(b, t)))),
+        OverlapStage::Alt5(a, b, t) -> oneRun(b, oneRun(a, oneRun(b, oneRun(a, oneRun(b, t))))),
+    };
+}
+
+fn absorbOverlap(p: OverlapPending, x: Int) -> OverlapPending {
+    return match p.node {
+        OverlapStage::Fresh(t) -> OverlapPending { node: OverlapStage::First(x, t) },
+        OverlapStage::First(a, t) -> if x == a {
+            OverlapPending { node: OverlapStage::Same2(x, t) }
+        } else {
+            OverlapPending { node: OverlapStage::Alt2(x, a, t) }
+        },
+        OverlapStage::Same2(a, t) -> if x == a {
+            OverlapPending { node: OverlapStage::Same3(x, t) }
+        } else {
+            OverlapPending { node: OverlapStage::Alt2(x, a, oneRun(a, t)) }
+        },
+        OverlapStage::Same3(a, t) -> if x == a {
+            OverlapPending { node: OverlapStage::Fresh(Runs { node: MatchBatch::Four(x, t) }) }
+        } else {
+            OverlapPending { node: OverlapStage::Alt2(x, a, oneRun(a, oneRun(a, t))) }
+        },
+        OverlapStage::Alt2(a, b, t) -> if x == b {
+            OverlapPending { node: OverlapStage::Alt3(a, b, t) }
+        } else {
+            if x == a {
+                OverlapPending { node: OverlapStage::Same2(a, oneRun(b, t)) }
+            } else {
+                OverlapPending { node: OverlapStage::Alt2(x, a, oneRun(b, t)) }
+            }
+        },
+        OverlapStage::Alt3(a, b, t) -> if x == a {
+            OverlapPending { node: OverlapStage::Alt4(a, b, t) }
+        } else {
+            if x == b {
+                OverlapPending { node: OverlapStage::Same2(b, oneRun(a, oneRun(b, t))) }
+            } else {
+                OverlapPending { node: OverlapStage::Alt2(x, b, oneRun(a, oneRun(b, t))) }
+            }
+        },
+        OverlapStage::Alt4(a, b, t) -> if x == b {
+            OverlapPending { node: OverlapStage::Alt5(a, b, t) }
+        } else {
+            if x == a {
+                OverlapPending { node: OverlapStage::Same2(a, oneRun(b, oneRun(a, oneRun(b, t)))) }
+            } else {
+                OverlapPending {
+                    node: OverlapStage::Alt2(x, a, oneRun(b, oneRun(a, oneRun(b, t)))),
+                }
+            }
+        },
+        OverlapStage::Alt5(a, b, t) -> if x == a {
+            OverlapPending {
+                node: OverlapStage::Fresh(Runs { node: MatchBatch::PeriodTwoSix(a, b, t) }),
+            }
+        } else {
+            if x == b {
+                OverlapPending {
+                    node: OverlapStage::Same2(b, oneRun(a, oneRun(b, oneRun(a, oneRun(b, t))))),
+                }
+            } else {
+                OverlapPending {
+                    node: OverlapStage::Alt2(x, b, oneRun(a, oneRun(b, oneRun(a, oneRun(b, t))))),
+                }
+            }
+        },
+    };
+}
+
+fn collectOverlap(xs: Octets) -> OverlapPending {
+    return match xs.node {
+        Item::End -> OverlapPending { node: OverlapStage::Fresh(Runs { node: MatchBatch::End }) },
+        Item::More(x, t) -> absorbOverlap(collectOverlap(t), x),
+    };
+}
+
+fn prependedOverlap(p: OverlapPending, x: Int) -> Octets {
+    return rawRuns(flushOverlap(absorbOverlap(p, x)));
+}
+
+fn directOverlap(p: OverlapPending, x: Int) -> Octets {
+    return put(x, rawRuns(flushOverlap(p)));
+}
+
+fn coalesceRuns(xs: Octets) -> Runs {
+    return flushOverlap(collectOverlap(xs));
+}
+
+fn flattenedOverlap(xs: Octets) -> Octets {
+    return rawRuns(coalesceRuns(xs));
+}
+
+fn unchangedOctets(xs: Octets) -> Octets {
+    return xs;
+}
+
+fn compactOverlap(xs: Octets) -> Octets {
+    return wrappedRuns(coalesceRuns(xs));
+}
+
+fn scalarOverlapDecode(xs: Octets, n: Int) -> Output {
+    return baseline(compactOverlap(xs), n);
+}
+
+fn singlePassOverlapDecode(xs: Octets, n: Int) -> Output {
+    return inflateSinglePass(compactOverlap(xs), n);
+}
+
+group trimSteps = { trimmedStep };
+group loadSteps = { trimmedWindowLoad };
+group rawStreams = { stream };
+group windows = { windowed };
+group twoPassStreams = { twoPassBoundedStream };
+group twoPassWindows = { twoPassBoundedWindowed };
+group checkedWindows = { checkedWindowed };
+group singlePassDecoders = { inflateSinglePass };
+group insertions = { prependedOverlap };
+group collected = { flattenedOverlap };
+group octetReaders = { unpacked };
+group emitted = { parsedRuns };
+group runBodies = { restoredRuns };
+group envelopes = { openFrame };
+group sums = { stamped };
+group clippingChecks = { checkedPrefix };
+group boundedDelivery = { clippedDelivery };
+group frames = { scalarFrameRuns, singlePassFrameRuns };
+group pipelines = { scalarOverlapDecode, singlePassOverlapDecode };
+claims {
+    trimLaw: require refines(all trimSteps, trimFromFull);
+    loadLaw: require refines(all loadSteps, guardedAt);
+    streamInv: require refines(all rawStreams, streamFromWindow);
+    windowedBridge: require refines(all windows, windowedBounded);
+    fusedStreamInv: require refines(all twoPassStreams, streamCheckedWindow);
+    fusedBridge: require refines(all twoPassWindows, checkedWindowed);
+    fusedWindowLaw: require refines(all checkedWindows, twoPassWindowed);
+    step: require refines(all insertions, directOverlap);
+    lossless: require refines(all collected, unchangedOctets);
+    padding: require refines(all octetReaders, padded);
+    valid: require refines(all emitted, plannedRunsSpec);
+    content: require refines(all runBodies, runsPayload);
+    header: require refines(all envelopes, contents);
+    stamp: require refines(all sums, original);
+    checked: require refines(all clippingChecks, restricted);
+    failures: require refines(all boundedDelivery, delivery);
+    expansion: require refines(all windows, windowSpec);
+    singlePassBaseline: require refines(all singlePassDecoders, baseline);
+    zlibRound: require refines(all frames, baselineRuns);
+    roundTrip: require refines(all pipelines, observed);
+}
+
+fn main() {
+    let end = Runs { };
+    let r2 = Runs { node: MatchBatch::PeriodFiveEleven(65, 66, end) };
+    let r1 = Runs { node: MatchBatch::PeriodTwoThirteen(10, 20, r2) };
+    let r0 = Runs { node: MatchBatch::PeriodTwoSix(143, 144, r1) };
+    std::test::assert(
+        totalBytes(scalarFrameRuns(r0, 30)) == totalBytes(singlePassFrameRuns(r0, 30)),
+        "multi-distance overlapping matches agree across scalar and single-pass decoders",
+    );
+    std::test::assert(status(singlePassFrameRuns(r0, 30)) == 0, "valid Adler-32 trailer");
+    std::test::assert(status(singlePassFrameRuns(r0, 12)) == 5, "bounded prefix inside overlap");
+    let ababab = put(65, put(66, put(65, put(66, put(65, put(66, Octets { }))))));
+    std::test::assert(
+        totalBytes(singlePassOverlapDecode(ababab, 6)) == 393,
+        "coalesced distance-2 periodic stream round-trips",
+    );
+    std::test::assert(status(singlePassOverlapDecode(ababab, 6)) == 0, "periodic frame status");
+}

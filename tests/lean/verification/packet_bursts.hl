@@ -1,0 +1,175 @@
+// Unrelated framed packet-burst verification example: multi-stage wire
+// cell serializer and stateful burst parser with up to four sequential
+// emission stages per burst constructor.
+
+type Bursts { node: BurstItem = BurstItem::End; }
+type BurstItem = enum {
+    End,
+    Ping(Bursts),
+    PairFrame(Int, Int, Bursts),
+    TriadFrame(Int, Int, Int, Bursts)
+};
+
+type WireCells { node: CellNode = CellNode::Stop; }
+type CellNode = enum { Stop, Cell(Int, WireCells) };
+
+type Decoded { node: DecodedNode = DecodedNode::End; }
+type DecodedNode = enum {
+    End,
+    Malformed,
+    Ping(Decoded),
+    Sample(Int, Decoded)
+};
+
+fn emitCell(word: Int, rest: WireCells) -> WireCells {
+    return WireCells { node: CellNode::Cell(word & 255, rest) };
+}
+
+// Inter-frame idle fill byte (0x01) ignored between frames.
+fn emitIdle(rest: WireCells) -> WireCells {
+    return emitCell(1, rest);
+}
+
+fn idle2(rest: WireCells) -> WireCells {
+    return emitIdle(emitIdle(rest));
+}
+
+fn idle4(rest: WireCells) -> WireCells {
+    return idle2(idle2(rest));
+}
+
+fn idle8(rest: WireCells) -> WireCells {
+    return idle4(idle4(rest));
+}
+
+fn idle16(rest: WireCells) -> WireCells {
+    return idle8(idle8(rest));
+}
+
+fn idle32(rest: WireCells) -> WireCells {
+    return idle16(idle16(rest));
+}
+
+// Header 0x10 marks a heartbeat frame after 32 inter-frame idle cells.
+fn emitPing(rest: WireCells) -> WireCells {
+    return idle32(emitCell(16, rest));
+}
+
+// Header 0x20 carries one 8-bit sample cell after 32 inter-frame idle cells.
+fn emitSample(x: Int, rest: WireCells) -> WireCells {
+    return idle32(emitCell(32, emitCell(x & 255, rest)));
+}
+
+// Header 0x30 carries a 4-bit nibble pair after 32 inter-frame idle cells.
+fn emitNibbles(x: Int, rest: WireCells) -> WireCells {
+    return idle32(emitCell(48 | ((x >> 4) & 15), emitCell(x & 15, rest)));
+}
+
+fn serializeBursts(bs: Bursts) -> WireCells {
+    return match bs.node {
+        BurstItem::End -> emitCell(0, WireCells { node: CellNode::Stop }),
+        BurstItem::Ping(rest) -> emitPing(serializeBursts(rest)),
+        BurstItem::PairFrame(a, b, rest) ->
+            emitSample(a, emitNibbles(b, serializeBursts(rest))),
+        BurstItem::TriadFrame(a, b, c, rest) ->
+            emitPing(emitSample(a, emitSample(b, emitNibbles(c, serializeBursts(rest))))),
+    };
+}
+
+fn expectPing(rest: Decoded) -> Decoded {
+    return Decoded { node: DecodedNode::Ping(rest) };
+}
+
+fn expectSample(x: Int, rest: Decoded) -> Decoded {
+    return Decoded { node: DecodedNode::Sample(x & 255, rest) };
+}
+
+fn expectedBursts(bs: Bursts) -> Decoded {
+    return match bs.node {
+        BurstItem::End -> Decoded { node: DecodedNode::End },
+        BurstItem::Ping(rest) -> expectPing(expectedBursts(rest)),
+        BurstItem::PairFrame(a, b, rest) ->
+            expectSample(a, expectSample(b, expectedBursts(rest))),
+        BurstItem::TriadFrame(a, b, c, rest) ->
+            expectPing(expectSample(a, expectSample(b, expectSample(c, expectedBursts(rest))))),
+    };
+}
+
+// mode 0: expecting frame header
+// mode 1: expecting raw sample payload byte
+// mode 2: expecting low nibble after saved high nibble in `high`
+fn parseWire(cells: WireCells, mode: Int, high: Int) -> Decoded {
+    return match cells.node {
+        CellNode::Stop -> Decoded { node: DecodedNode::Malformed },
+        CellNode::Cell(w, rest) -> if mode == 1 {
+            Decoded { node: DecodedNode::Sample(w & 255, parseWire(rest, 0, 0)) }
+        } else {
+            if mode == 2 {
+                if (w & 240) != 0 {
+                    Decoded { node: DecodedNode::Malformed }
+                } else {
+                    Decoded {
+                        node: DecodedNode::Sample(
+                            ((high & 15) << 4) | (w & 15),
+                            parseWire(rest, 0, 0),
+                        ),
+                    }
+                }
+            } else {
+                if w == 0 {
+                    Decoded { node: DecodedNode::End }
+                } else {
+                    if w == 1 {
+                        parseWire(rest, 0, 0)
+                    } else {
+                        if w == 16 {
+                            Decoded { node: DecodedNode::Ping(parseWire(rest, 0, 0)) }
+                        } else {
+                            if w == 32 {
+                                parseWire(rest, 1, 0)
+                            } else {
+                                if (w & 240) == 48 {
+                                    parseWire(rest, 2, w & 15)
+                                } else {
+                                    Decoded { node: DecodedNode::Malformed }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    };
+}
+
+fn parsedBursts(bs: Bursts) -> Decoded {
+    return parseWire(serializeBursts(bs), 0, 0);
+}
+
+fn scoreDecoded(d: Decoded) -> Int {
+    return match d.node {
+        DecodedNode::End -> 0,
+        DecodedNode::Malformed -> -1,
+        DecodedNode::Ping(rest) -> 1 + scoreDecoded(rest),
+        DecodedNode::Sample(x, rest) -> 10 + x + scoreDecoded(rest),
+    };
+}
+
+group burstDecoders = { parsedBursts };
+claims {
+    burstRoundTrip: require refines(all burstDecoders, expectedBursts);
+}
+
+fn main() {
+    let end = Bursts { node: BurstItem::End };
+    let b1 = Bursts { node: BurstItem::PairFrame(19, 241, end) };
+    let b0 = Bursts { node: BurstItem::TriadFrame(7, 128, 63, b1) };
+    std::test::assert(
+        scoreDecoded(parsedBursts(b0)) == scoreDecoded(expectedBursts(b0)),
+        "multi-stage burst round trip",
+    );
+    let bad = WireCells {
+        node: CellNode::Cell(48, WireCells { node: CellNode::Cell(31, WireCells { }) }),
+    };
+    std::test::assert(scoreDecoded(parseWire(bad, 0, 0)) == -1, "high bits in low nibble cell");
+}
