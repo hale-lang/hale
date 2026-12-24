@@ -8008,6 +8008,24 @@ linked check holds each of these methods' instructions to its step,
 whether or not a claim names its locus. The compiler keeps such a
 method in the linked file for the check to read.
 
+A method needs no annotation for this. Where a claim about one
+invocation selects a caller over a method, the model finds the step of
+the method the chain ends in and composes the callers' steps from it
+(see [Repetition through a method or callable seam](#repetition-through-a-method-or-callable-seam)), and those methods
+are held to their steps as annotated ones are.
+`tests/lean/regressions/wasm-dial.hl` is such a service. A method that
+claims name directly, with no annotation and no caller above it, is
+held to its step as well, in the `Functional.method_N` form described
+below: `Ledger::apply` in `tests/lean/verification/methods.hl` is one.
+
+A native build inlines a private method into its callers and drops its
+body, and the linked check reads a method by its own body. So on native
+targets the compiler also keeps each method that a claim about one
+invocation selects, and each method its step calls through to. In
+`tests/lean/regressions/wasm-knob.hl` nothing is annotated and no claim
+names a locus, and its three methods are in the linked file for that
+reason alone.
+
 The method is read as a tree of events, as a record method is, and
 `HaleTrace.respond` gives what every run of it leaves in its state
 words and what it returns. Three things a handler does are followed
@@ -8062,6 +8080,17 @@ is the one the model's own theorems are about. For a composed caller
 `method_N` is the composition the model wrote, so its `handles_N` is
 about the whole handler: the request adapted, the callee's step, the
 reply adapted.
+
+The model composes a caller's `method_N` only where its callee's step
+repeats, and it proves that a claim's invocation is `method_N` only
+for a method whose step it proved to repeat. It has a selected
+method's step in another form either way: `Functional.method_N`, over
+the same state words in one row, which is the form its claims are
+stated over. On a native target a caller with no `method_N`, and a
+method a claim selects whose step is not proved to repeat, are held
+to `Functional.method_N` instead. The entry names that definition
+under `model`, its `handles_N` is the same obligation, and it has no
+`repeats_N`, since nothing says the step repeats.
 
 Where the model proved the step idempotent, the linked method inherits
 the law:
@@ -8118,6 +8147,80 @@ names: that the pointer in the register is the request the caller
 meant is the caller's. Not covered: the method's callers, the dispatch
 that reaches it, a second request that arrives while the first is
 running, and Wasm32.
+
+### A claim about one invocation on its linked method
+
+Some claims are about one invocation of a method: `ensures(all G, P)`
+where `P` relates a method's result and the state it leaves to the
+state and request it started with, and `refines(all G, f)` where a
+member of `G` is a method with a step. The model proves such a claim
+from the method's step. Its theorem `c_N` says that for every state
+and every request the invocation gives a state and a reply that
+satisfy the claim's condition.
+
+Where the linked check holds the method to its step, the claim is
+bound to the linked method. What the method owes is
+
+```lean
+def HaleTrace.Upholds (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (t : Tree)
+    (P : List W → List W → Reply W → Prop) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens →
+    Lives p (e.reg self) m0 scope allocs (fun b => ∃ g ∈ givens, b = givenAt e g) m0
+      (t.run sp e 0 fun _ => 8).1 m' →
+    ∃ r : Reply W, r.delivered m' (t.value sp e 0 fun _ => 8) ∧
+      P (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs givens)
+        (state p (e.reg self) m0 m' scope) r
+```
+
+On every run replayed on the memory it started with, the run delivers
+a reply, and `P` holds of the state words at entry followed by the
+inputs, the state words the run leaves, and that reply. The premises
+are those of `Answers`, and the statement names no instruction.
+
+`c_N_method_M_linked` is `Upholds` for the method with function id `M`,
+with `P` the claim's own condition. `hclaim_N_M` states it over the
+same numbered words as `c_N`: the state words at entry, the request,
+the state words after, the reply. A reply that is a record of one word
+is that word. The theorem is `HaleTrace.Answers.upholds` applied to
+`handles_M` and to `c_N`, by way of `functional_retry_M`, the model's
+proof that the invocation `c_N` speaks of and the step `handles_M`
+speaks of are the same function. Nothing about the claim is proved a
+second time on the instructions: the linked method does the step, and
+the step satisfies the claim.
+
+A `refines` claim says one thing more. Where the group's reference is
+`f`, the condition includes that the reply is `f`'s body, as the model
+records it, evaluated on the state words at entry and the request.
+
+Each bound claim is a row of `artifact.bindings` with the ordinal, the
+method's `function` and `symbol`, the `theorem`, `execution` naming
+`handles_M`, and an `observation`: `method-commit-and-word` for a
+method that returns a word, `method-commit-and-receipt` for one that
+replies a record of one word, `method-commit` for one that replies
+nothing.
+
+An ordinal is bound only when every invocation its evidence speaks of
+is of a method whose row in `artifact.methods` is `linked`, whose
+state words are the fields the model lists for it, in the model's
+order, and for which the model has a theorem that ties the invocation
+to the step the method is held to. Any other ordinal keeps its
+model theorem, is listed in `coverage.model_only_ordinals`, and
+refuses nothing.
+
+`tests/lean/verification/settings.hl` has four such claims. `prior`
+holds the seam `Panel::commit` to the reference `previous_level`.
+`receipt`, `stored` and `value` relate the handler `Panel::apply`'s
+reply and the state it leaves to the state and the request it started
+with. All four are bound on Linux x86-64 and macOS ARM64.
+
+Assumed: the premises of `Answers`, as above. Not covered: everything
+`Answers` does not cover. The theorem is about one run of one linked
+method. It does not say the claim holds of the program's executions:
+the method's callers, the dispatch that reaches it and a second
+request that arrives while the first is running are outside it, and
+`coverage.whole_program` stays `false`.
 
 ### Linked session handlers
 
