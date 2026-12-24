@@ -6,7 +6,8 @@ use crate::verbs::device::Dispatch;
 use serde_json::{json, Value};
 use std::fmt::Write;
 
-const DEVICE: &str = include_str!("../../../../../../../../lean/Verification/Device.lean");
+pub(super) const DEVICE: &str =
+    include_str!("../../../../../../../../lean/Verification/Device.lean");
 
 pub(super) fn emit(
     definitions: &mut String,

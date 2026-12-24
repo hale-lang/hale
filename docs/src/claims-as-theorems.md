@@ -429,6 +429,13 @@ the JSON diagnostic. Group failures by `proof.kind` and use
 is on the corresponding `not_emitted` row in `open-proof/MANIFEST.json`.
 The other claim still gets its own theorem.
 
+Range diagnostics use the same fields. If a loop would need 257
+iterations of static unrolling, the projection checks the entire
+range first. The `loop_iterations` budget reports 256 configured, zero
+consumed and 257 requested. An input-dependent range outside the
+supported loop forms reports an unsupported operation without charging
+that budget. Other claims in the same file can still be checked.
+
 For recursive comparisons the report also shows the constructor and
 the induction hypothesis on each recursive child. In plain verification of
 `tests/lean/verification/playback.hl`, `reading` needs more normalization
@@ -820,6 +827,24 @@ a different expression is refused.
 the same way. It prices the legs of a delivery route and prints a
 negative total.
 
+For Wasm32, check the same expression against the entire linked module.
+
+```sh
+src=tests/lean/verification/expression.hl
+hale build "$src" --target wasm32 -o expr.wasm
+hale verify "$src" --target wasm32 --lean expr-wasm --lean-derive \
+  --lean-artifact expr.wasm --check-lean expr-wasm
+hale ingest-lean --fold-imports --package expr-wasm --artifact expr.wasm -o expr-audit
+```
+
+`command_input` checks how to read the expression from live arena
+blocks. The ordered calls made by `main` must have the expected
+arguments and results, even when switching to another input would
+print the same number. `command_checked` also requires the assertion
+to pass and the export to return zero. The host must render the signed
+argument with one newline. The same check on
+`tests/lean/regressions/wasm-weights.hl` gives `-13`.
+
 The linked proof covers the expression in `main`. The equality for all
 expressions is still a theorem about the source, so its ordinal stays in
 `model_only_ordinals`. The runtime's allocator, its assertion counter
@@ -1095,6 +1120,13 @@ ordered calls in `execution_0` and the signed bounds, memory and
 external contracts in `transfer_buffer_0`. Its proof feeds the
 updated memory of every call to the next invocation.
 
+You can also save `output[1]` immediately after writing it, before
+writing `output[3]`, and use the saved word in the return expression.
+Lean checks that the second store cannot change the first word.
+The two error bounds and the repeated-call guarantee still hold
+under the same assumptions. A later store to the same position
+would need a different proof.
+
 With `--lean-derive`, inspect `buffer_calls_0` beside that trajectory.
 It includes the same `execution_0` proof and checks every selected
 caller and callee against the typed sites and model edges. The list
@@ -1211,6 +1243,51 @@ has a step for every round of every path, up to 128 in all, so this is
 for short buffers. Where the compiler turns the loop into a call of
 `memset` or `memcpy`, `returns_F` still holds and the report lists the
 linked entry as open.
+
+## Multi-stage quantized pipelines, saturation and memory-mapped weights
+
+```sh
+hale verify tests/lean/verification/spectral_filter_bank.hl --lean bank --lean-derive --check-lean bank
+hale ingest-lean --fold-imports --package bank -o bank-graph
+hale verify tests/lean/verification/accelerated_classifier.hl --lean accel --lean-derive --check-lean accel
+hale ingest-lean --fold-imports --package accel -o accel-graph
+```
+
+In `tests/lean/verification/spectral_filter_bank.hl`, Stage 1 decodes
+quantized samples and FIR taps, compares a sequential accumulation loop
+against a permuted pairwise sum via `HaleIR.Algebra.eq_of_norm` and
+`HaleIR.Range.byEqual`, rescales with offset-binary round-to-nearest
+logical right shifts (`HaleIR.Range.shr` and `shrDiff`), and saturates
+intermediate sub-bands to `[−128, 127]`. Stage 2 mixes the intermediate
+buffer with Stage-2 filter gains and saturates output band energies to
+`[0, 255]`. Bilinear product error (`byBilinear`, `byBilinearAlt`) and
+compositional clamp rules (`IsClamp`, `clampBounds`, `clampBothDiff`,
+`clampRightDiff`) keep overflow and clipping obligations explicit.
+
+Inspect `mapped_weights` and `buffer_pipelines` in `MANIFEST.json`:
+
+- `mapped_transfer_buffer_F` (`HaleIR.Buffer.Mapped.ScatterTransfer`)
+  and `mapped_dispatch_O_E_F` (`dispatchedMapped`) partition array ports
+  into Hale-arena allocations and external read-only memory-mapped byte
+  spans disjoint from the private output allocation, preserving mapped
+  weight spans across single calls, repeated trajectories and device
+  fallback without assuming arena handles for mapped weights.
+- `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) composes Stage 1's
+  intermediate stores in `mid_port` with Stage 2's reads into `out_port`
+  under explicit `Fits` and `Separated` premises, certifying end-to-end
+  error against the full-precision two-stage reference alongside
+  unconditional Stage-2 output saturation ranges (`output_ranges`) that
+  hold on any intermediate heap. Because a legal Hale caller can alias
+  an intermediate array parameter with a Stage-2 input array, an
+  ordinary `require ensures` claim over the unseparated two-stage
+  wrapper stays open; `pipeline_P` stands independently as a conditional
+  component theorem.
+- In `accelerated_classifier.hl`, `pipeline_accel_P`
+  (`composeAcceleratedStage1`) composes a Stage-1 external `@ffi("c")`
+  accelerator dispatch with Stage 2: under the Stage-1 write-frame
+  premise alone, Stage 2's `[0, 255]` output saturation and outer byte
+  frame hold even on untrusted device outputs, while nonzero status
+  failure recovers the exact two-stage full-precision error bounds.
 
 ## Auditing an application with a linked record and an array result
 
@@ -2366,6 +2443,18 @@ repetition proof and transfers it to the API handler. See
 `inferred_repetition` for these results. In `station.hl` the counter
 increments on every call, so the compiler refutes the inferred law
 while proving the five declared observations.
+
+In `list_commit.hl`, `Recorder::replace` pushes a sample, replaces the
+first element, then truncates the list to zero. The retry proof follows
+the count and element choices through both calls. It covers the operation
+and all three callers, including the `Monitor::forward` seam.
+
+Try the same check on `fallback_reading.hl`. The meter uses a backup
+when the reading is zero, then caps the result at seven. Change the
+backup guard to `self.reading == 7`. Starting at 12 with a backup of
+4, both programs return 12 and then 7. Only the changed program ends
+at 4. The claim about the previous reading still holds, while the
+second call refutes state preservation.
 
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The

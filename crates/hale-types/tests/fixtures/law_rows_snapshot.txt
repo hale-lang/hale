@@ -32,6 +32,8 @@ crates/hale-cli/tests/fixtures/imported-main-world/aacc/main.hl	a_touches_nothin
 crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
+crates/hale-cli/tests/fixtures/saved_reads/main.hl	high	require ensures(all loops, (result <= 28))	Holds	None
+crates/hale-cli/tests/fixtures/saved_reads/main.hl	low	require ensures(all loops, (result >= 0))	Holds	None
 crates/hale-cli/tests/fixtures/stride/main.hl	channel_bound	require ensures(all rows, forall(height, implies((((0 <= j) && (j < height)) && (height <= 1000000000)), ((5 <= result) && (result < (5 + (height * 3)))))))	Holds	None
 crates/hale-cli/tests/fixtures/strided/main.hl	extrema	require ensures(all shifted, ((result >= 0) && (result <= 384)))	Holds	None
 crates/hale-cli/tests/fixtures/strided/main.hl	same_cell	require ensures(all duplicate, (result == 0))	Holds	None
@@ -89,6 +91,9 @@ crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(al
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	count	require refines(all totals, four)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	small	require ensures(all writes, ((result >= 0) && (result <= 31)))	Holds	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	final_value	require ensures(all limits, (result == 260))	Holds	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	low	require ensures(all offsets, (result != 0))	Uncertified	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	within	require ensures(all counts, (result <= 257))	Uncertified	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None
 crates/hale-cli/tests/placement_artifact.rs#0	separated	require separate_domains(all left, all right)	Holds	None

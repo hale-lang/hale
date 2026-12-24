@@ -1,0 +1,32 @@
+// A zero reading selects a backup before the high limit is applied.
+locus Meter {
+    params { reading: Int = 12; }
+
+    fn calibrate(backup: Int) -> Int {
+        let previous = self.reading;
+        if self.reading == 0 { self.reading = backup; }
+        if 7 < self.reading { self.reading = 7; }
+        return previous;
+    }
+}
+
+locus Gauge {
+    params { meter: Meter = Meter { }; }
+
+    fn sample(backup: Int) -> Int {
+        return self.meter.calibrate(backup);
+    }
+}
+
+group readings = { Gauge::sample };
+claims {
+    before: require ensures(all readings, result == old(meter.reading));
+}
+
+fn main() {
+    let gauge = Gauge { };
+    let first = gauge.sample(4);
+    let second = gauge.sample(4);
+    std::test::assert(first == 12 && second == 7, "two different replies");
+    std::test::assert(gauge.meter.reading == 7, "one stored value");
+}

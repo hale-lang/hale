@@ -1,0 +1,207 @@
+// Two-stage edge telemetry anomaly classifier with external C accelerator
+// dispatch, nonzero status failure fallback, read-only memory-mapped weights,
+// and independent Stage-2 saturation guarantees across untrusted intermediate heaps.
+
+@ffi("c") fn npu_embed(handle: Int, x0: Int, x1: Int, w0: Int, w1: Int) -> Int;
+
+fn sat_i8(x: Int) -> Int {
+    return if x < -128 { -128 } else if x > 127 { 127 } else { x };
+}
+
+fn sat_u8(x: Int) -> Int {
+    return if x < 0 { 0 } else if x > 255 { 255 } else { x };
+}
+
+fn unpack_zp128(w: Int) -> Int {
+    return (w & 255) - 128;
+}
+
+fn full_feat(v: Int) -> Int {
+    return (v & 63) - 32;
+}
+
+fn quant_feat(v: Int) -> Int {
+    return (v & 62) - 32;
+}
+
+fn full_embed_w(v: Int) -> Int {
+    return (v & 31) - 16;
+}
+
+fn round_embed_w(v: Int) -> Int {
+    return (full_embed_w(v) + 1) & -2;
+}
+
+fn full_head_w(v: Int) -> Int {
+    return (v & 15) - 8;
+}
+
+fn quant_head_w(v: Int) -> Int {
+    return (v & 14) - 8;
+}
+
+fn rescale_q4_zp128(acc: Int) -> Int {
+    return (acc + 8 + 2048) >> 4;
+}
+
+fn rescale_u8(acc: Int) -> Int {
+    return (acc + 8 + 2040) >> 4;
+}
+
+fn stage1_embed_fallback(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    hidden: [Int; 2]
+) -> Int {
+    let x0 = telemetry[0];
+    let x1 = telemetry[1];
+    let w0 = embed_weights[0];
+    let w1 = embed_weights[1];
+    let ref0 = rescale_q4_zp128(
+        full_feat(x0) * full_embed_w(w0) + full_feat(x1) * full_embed_w(w1),
+    );
+    let ref1 = rescale_q4_zp128(
+        full_feat(x0) * full_embed_w(w1) - full_feat(x1) * full_embed_w(w0),
+    );
+    let q0 = rescale_q4_zp128(
+        quant_feat(x0) * round_embed_w(w0) + quant_feat(x1) * round_embed_w(w1),
+    );
+    let q1 = rescale_q4_zp128(
+        quant_feat(x0) * round_embed_w(w1) - quant_feat(x1) * round_embed_w(w0),
+    );
+    hidden[0] = sat_u8(q0);
+    hidden[1] = sat_u8(q1);
+    return (ref0 - hidden[0]) + (ref1 - hidden[1]);
+}
+
+fn stage1_embed_dispatch(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    hidden: [Int; 2],
+    handle: Int
+) -> Int {
+    let status = npu_embed(
+        handle,
+        telemetry[0],
+        telemetry[1],
+        embed_weights[0],
+        embed_weights[1]
+    );
+    if status != 0 {
+        stage1_embed_fallback(telemetry, embed_weights, hidden);
+    }
+    return status;
+}
+
+fn stage2_head(
+    hidden: [Int; 2],
+    head_weights: [Int; 2],
+    scores: [Int; 2]
+) -> Int {
+    let h0 = unpack_zp128(hidden[0]);
+    let h1 = unpack_zp128(hidden[1]);
+    let gw0 = head_weights[0];
+    let gw1 = head_weights[1];
+    let ref0 = rescale_u8(h0 * full_head_w(gw0) + h1 * full_head_w(gw1));
+    let ref1 = rescale_u8(h0 * full_head_w(gw1) - h1 * full_head_w(gw0));
+    scores[0] = sat_u8(rescale_u8(h0 * quant_head_w(gw0) + h1 * quant_head_w(gw1)));
+    scores[1] = sat_u8(rescale_u8(h0 * quant_head_w(gw1) - h1 * quant_head_w(gw0)));
+    return (ref0 - scores[0]) + (ref1 - scores[1]);
+}
+
+fn full_classifier_ch0(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    head_weights: [Int; 2]
+) -> Int {
+    let x0 = telemetry[0];
+    let x1 = telemetry[1];
+    let w0 = embed_weights[0];
+    let w1 = embed_weights[1];
+    let e0 = rescale_q4_zp128(full_feat(x0) * full_embed_w(w0) + full_feat(x1) * full_embed_w(w1))
+        - 128;
+    let e1 = rescale_q4_zp128(full_feat(x0) * full_embed_w(w1) - full_feat(x1) * full_embed_w(w0))
+        - 128;
+    return rescale_u8(e0 * full_head_w(head_weights[0]) + e1 * full_head_w(head_weights[1]));
+}
+
+fn full_classifier_ch1(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    head_weights: [Int; 2]
+) -> Int {
+    let x0 = telemetry[0];
+    let x1 = telemetry[1];
+    let w0 = embed_weights[0];
+    let w1 = embed_weights[1];
+    let e0 = rescale_q4_zp128(full_feat(x0) * full_embed_w(w0) + full_feat(x1) * full_embed_w(w1))
+        - 128;
+    let e1 = rescale_q4_zp128(full_feat(x0) * full_embed_w(w1) - full_feat(x1) * full_embed_w(w0))
+        - 128;
+    return rescale_u8(e0 * full_head_w(head_weights[1]) - e1 * full_head_w(head_weights[0]));
+}
+
+fn classify_local(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    hidden: [Int; 2],
+    head_weights: [Int; 2],
+    scores: [Int; 2]
+) -> Int {
+    let ref0 = full_classifier_ch0(telemetry, embed_weights, head_weights);
+    let ref1 = full_classifier_ch1(telemetry, embed_weights, head_weights);
+    stage1_embed_fallback(telemetry, embed_weights, hidden);
+    stage2_head(hidden, head_weights, scores);
+    return (ref0 - scores[0]) + (ref1 - scores[1]);
+}
+
+fn classify_accelerated(
+    telemetry: [Int; 2],
+    embed_weights: [Int; 2],
+    hidden: [Int; 2],
+    head_weights: [Int; 2],
+    scores: [Int; 2],
+    handle: Int
+) -> Int {
+    let ref0 = full_classifier_ch0(telemetry, embed_weights, head_weights);
+    let ref1 = full_classifier_ch1(telemetry, embed_weights, head_weights);
+    stage1_embed_dispatch(telemetry, embed_weights, hidden, handle);
+    stage2_head(hidden, head_weights, scores);
+    return (ref0 - scores[0]) + (ref1 - scores[1]);
+}
+
+fn alert_clamp_envelope(raw_score: Int) -> Int {
+    return sat_u8(sat_i8(raw_score) + 128);
+}
+
+group embed_fallback_stage = { stage1_embed_fallback };
+group head_stage = { stage2_head };
+group alert_envelope = { alert_clamp_envelope };
+
+claims {
+    embed_bound: require ensures(all embed_fallback_stage, result >= -12 && result <= 12);
+    head_bound: require ensures(all head_stage, result >= -32 && result <= 32);
+    independent_alert_range: require ensures(all alert_envelope, result >= 0 && result <= 255);
+}
+
+fn main() {
+    let telemetry = [61, 12];
+    let embed_weights = [28, 9];
+    let head_weights = [14, 5];
+    let mut hidden = [0, 0];
+    let mut scores = [0, 0];
+    let err = classify_local(telemetry, embed_weights, hidden, head_weights, scores);
+    std::test::assert(err >= -28 && err <= 28, "separated two-stage classifier bound");
+    std::test::assert(scores[0] >= 0 && scores[0] <= 255, "score 0 saturated");
+    std::test::assert(scores[1] >= 0 && scores[1] <= 255, "score 1 saturated");
+    let zero_telemetry = [0, 0];
+    let zero_embed = [0, 0];
+    let mut aliased_h = [8, 8];
+    let mut aliased_scores = [0, 0];
+    std::test::assert(
+        classify_local(zero_telemetry, zero_embed, aliased_h, aliased_h, aliased_scores) == 64,
+        "caller alias between intermediate hidden and stage2 head_weights",
+    );
+    std::test::assert(alert_clamp_envelope(-9999) == 0, "alert floor");
+    std::test::assert(alert_clamp_envelope(9999) == 255, "alert ceiling");
+}

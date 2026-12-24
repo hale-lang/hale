@@ -1,0 +1,163 @@
+// Two-stage fixed-point acoustic spectral filter bank.
+// Stage 1 decodes 6-bit samples and memory-mapped FIR analysis taps,
+// compares sequential loop accumulation against a permuted pairwise tree,
+// rescales with round-to-nearest offset-binary shifts and saturates to u8 (zero-point 128).
+// Stage 2 unpacks the zero-point-128 intermediate sub-bands, mixes them with
+// memory-mapped gains, and saturates output band energies to [0, 255].
+
+fn sat_i8(x: Int) -> Int {
+    return if x < -128 { -128 } else if x > 127 { 127 } else { x };
+}
+
+fn sat_u8(x: Int) -> Int {
+    return if x < 0 { 0 } else if x > 255 { 255 } else { x };
+}
+
+fn relu(x: Int) -> Int {
+    return if x < 0 { 0 } else { x };
+}
+
+fn unpack_zp128(w: Int) -> Int {
+    return (w & 255) - 128;
+}
+
+fn full_sample(w: Int) -> Int {
+    return (w & 63) - 32;
+}
+
+fn quant_sample(w: Int) -> Int {
+    return (w & 62) - 32;
+}
+
+fn full_tap(w: Int) -> Int {
+    return (w & 31) - 16;
+}
+
+fn quant_tap(w: Int) -> Int {
+    return (w & 30) - 16;
+}
+
+fn full_gain(w: Int) -> Int {
+    return (w & 15) - 8;
+}
+
+fn quant_gain(w: Int) -> Int {
+    return (w & 14) - 8;
+}
+
+fn rescale_q5_zp128(acc: Int) -> Int {
+    return (acc + 16 + 4096) >> 5;
+}
+
+fn rescale_u8(acc: Int) -> Int {
+    return (acc + 8 + 2032) >> 4;
+}
+
+fn full_subband_low(samples: [Int; 4], taps: [Int; 4]) -> Int {
+    let mut acc = 0;
+    for i in 0..4 {
+        acc += full_sample(samples[i]) * full_tap(taps[i]);
+    }
+    return rescale_q5_zp128(acc);
+}
+
+fn full_subband_high(samples: [Int; 4], taps: [Int; 4]) -> Int {
+    let p0 = full_sample(samples[0]) * full_tap(taps[0]);
+    let p1 = full_sample(samples[1]) * full_tap(taps[1]);
+    let p2 = full_sample(samples[2]) * full_tap(taps[2]);
+    let p3 = full_sample(samples[3]) * full_tap(taps[3]);
+    return rescale_q5_zp128((p0 - p1) + (p2 - p3));
+}
+
+fn stage1_subbands(samples: [Int; 4], taps: [Int; 4], mid: [Int; 2]) -> Int {
+    let ref_low = full_subband_low(samples, taps);
+    let ref_high = full_subband_high(samples, taps);
+    let q0 = quant_sample(samples[0]) * quant_tap(taps[0]);
+    let q1 = quant_sample(samples[1]) * quant_tap(taps[1]);
+    let q2 = quant_sample(samples[2]) * quant_tap(taps[2]);
+    let q3 = quant_sample(samples[3]) * quant_tap(taps[3]);
+    let low_tree = (q0 + q2) + (q1 + q3);
+    let high_tree = (q0 + q2) - (q1 + q3);
+    mid[0] = sat_u8(rescale_q5_zp128(low_tree));
+    mid[1] = sat_u8(rescale_q5_zp128(high_tree));
+    return (ref_low - mid[0]) + (ref_high - mid[1]);
+}
+
+fn stage2_mixer(mid: [Int; 2], mixer_weights: [Int; 4], out: [Int; 2]) -> Int {
+    let b0 = unpack_zp128(mid[0]);
+    let b1 = unpack_zp128(mid[1]);
+    let w0 = mixer_weights[0];
+    let w1 = mixer_weights[1];
+    let w2 = mixer_weights[2];
+    let w3 = mixer_weights[3];
+    let ref0 = rescale_u8(b0 * full_gain(w0) + b1 * full_gain(w1));
+    let ref1 = rescale_u8(b0 * full_gain(w2) + b1 * full_gain(w3));
+    let q0 = sat_u8(rescale_u8(b0 * quant_gain(w0) + b1 * quant_gain(w1)));
+    let q1 = sat_u8(rescale_u8(b0 * quant_gain(w2) + b1 * quant_gain(w3)));
+    out[0] = q0;
+    out[1] = q1;
+    return (ref0 - out[0]) + (ref1 - out[1]);
+}
+
+fn full_band_energy(
+    samples: [Int; 4],
+    taps: [Int; 4],
+    mixer_weights: [Int; 4],
+    base: Int
+) -> Int {
+    let low = full_subband_low(samples, taps) - 128;
+    let high = full_subband_high(samples, taps) - 128;
+    let g0 = full_gain(mixer_weights[base]);
+    let g1 = full_gain(mixer_weights[base + 1]);
+    return rescale_u8(low * g0 + high * g1);
+}
+
+fn run_filter_bank(
+    samples: [Int; 4],
+    taps: [Int; 4],
+    mid: [Int; 2],
+    mixer_weights: [Int; 4],
+    out: [Int; 2]
+) -> Int {
+    let ref0 = full_band_energy(samples, taps, mixer_weights, 0);
+    let ref1 = full_band_energy(samples, taps, mixer_weights, 2);
+    stage1_subbands(samples, taps, mid);
+    stage2_mixer(mid, mixer_weights, out);
+    return (ref0 - out[0]) + (ref1 - out[1]);
+}
+
+fn relu_subband_drift(w: Int) -> Int {
+    return (relu(full_sample(w)) - relu(quant_sample(w)))
+        + (sat_i8(full_sample(w)) - sat_i8(quant_sample(w)));
+}
+
+group analysis_stage = { stage1_subbands };
+group mixer_stage = { stage2_mixer };
+group relu_stage = { relu_subband_drift };
+
+claims {
+    stage1_error: require ensures(all analysis_stage, result >= -12 && result <= 12);
+    stage2_error: require ensures(all mixer_stage, result >= -32 && result <= 32);
+    relu_error: require ensures(all relu_stage, result >= 0 && result <= 2);
+}
+
+fn main() {
+    let samples = [55, 19, 47, 9];
+    let taps = [29, 7, 25, 11];
+    let mixer_weights = [15, 3, 5, 13];
+    let mut mid = [999, -999];
+    let mut out = [777, 888];
+    let drift = run_filter_bank(samples, taps, mid, mixer_weights, out);
+    std::test::assert(drift >= -28 && drift <= 28, "end-to-end bounded drift");
+    std::test::assert(mid[0] >= 0 && mid[0] <= 255, "stage1 low saturated");
+    std::test::assert(mid[1] >= 0 && mid[1] <= 255, "stage1 high saturated");
+    std::test::assert(out[0] >= 0 && out[0] <= 255, "stage2 ch0 saturated");
+    std::test::assert(out[1] >= 0 && out[1] <= 255, "stage2 ch1 saturated");
+    std::test::assert(taps[0] == 29 && taps[3] == 11, "mapped analysis taps preserved");
+    std::test::assert(
+        mixer_weights[0] == 15 && mixer_weights[3] == 13,
+        "mapped mixer weights preserved"
+    );
+    let drift_again = run_filter_bank(samples, taps, mid, mixer_weights, out);
+    std::test::assert(drift_again == drift, "deterministic two-stage replay");
+}

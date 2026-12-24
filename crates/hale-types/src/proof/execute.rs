@@ -6,6 +6,7 @@ mod buffer;
 
 const WORK: usize = 4096;
 const DEPTH: u8 = 128;
+const LOOP_ITERATIONS: usize = 256;
 use hale_syntax::ast::{
     AssignOp, BinOp, Block, ElseBranch, Expr, FnDecl, IfStmt, Literal, PrimType, Stmt, TypeExpr,
     UnaryOp,
@@ -375,9 +376,13 @@ impl<'a> Evaluator<'a> {
                             ..
                         }] = &body.stmts[..]
                         else {
+                            self.issue =
+                                Some(ProjectionIssue::Unsupported("input_dependent_loop_update"));
                             return Err("input-dependent ranges need a single additive update");
                         };
                         if !target.tail.is_empty() {
+                            self.issue =
+                                Some(ProjectionIssue::Unsupported("nonlocal_loop_accumulator"));
                             return Err("expected a local accumulator");
                         }
                         if self.accesses.as_ref().is_some_and(buffer::Accesses::recording) {
@@ -389,7 +394,12 @@ impl<'a> Evaluator<'a> {
                         // Neither the induction variable nor the changing
                         // accumulator is available to the increment.
                         let before = self.accesses.as_ref().map(buffer::Accesses::writes);
-                        let rate = self.word(value, &scope, next)?;
+                        let rate = self.word(value, &scope, next).inspect_err(|_| {
+                            // Preserve a more specific refusal inside the increment.
+                            self.issue.get_or_insert(ProjectionIssue::Unsupported(
+                                "input_dependent_loop_update",
+                            ));
+                        })?;
                         if before != self.accesses.as_ref().map(buffer::Accesses::writes) {
                             self.issue = Some(ProjectionIssue::Unsupported("repeated_array_store"));
                             return Err("a repeated update cannot be evaluated only once");
@@ -403,20 +413,32 @@ impl<'a> Evaluator<'a> {
                     let (Expr::Literal(Literal::Int(low), _), Expr::Literal(Literal::Int(high), _)) =
                         (lo.as_ref(), hi.as_ref())
                     else {
+                        self.issue = Some(ProjectionIssue::Unsupported("dynamic_range_bounds"));
                         return Err("loop bounds need concrete integers");
                     };
-                    let end = high
-                        .checked_add(i64::from(*inclusive))
-                        .ok_or("range overflows")?;
-                    if *low < 0
-                        || end < *low
-                        || end - low > 256
-                        || body.tail.is_some()
-                        || scope.contains_key(&name.name)
-                    {
-                        return Err(
-                            "needs an unshadowed, finite range with at most 256 iterations",
-                        );
+                    let Some(end) = high.checked_add(i64::from(*inclusive)) else {
+                        self.issue = Some(ProjectionIssue::Unsupported("inclusive_range_overflow"));
+                        return Err("range overflows");
+                    };
+                    if *low < 0 || end < *low {
+                        self.issue =
+                            Some(ProjectionIssue::Unsupported("negative_or_reversed_range"));
+                        return Err("needs an ascending range with nonnegative bounds");
+                    }
+                    if body.tail.is_some() || scope.contains_key(&name.name) {
+                        self.issue = Some(ProjectionIssue::Unsupported("loop_tail_or_shadowing"));
+                        return Err("needs an unshadowed loop variable and a statement body");
+                    }
+                    // The whole range is checked before the first iteration.
+                    // Work on the enclosing block belongs to execution_nodes.
+                    if end - low > LOOP_ITERATIONS as i64 {
+                        self.issue = Some(match usize::try_from(end - low) {
+                            Ok(n) => {
+                                ProjectionIssue::Limit("loop_iterations", LOOP_ITERATIONS, 0, n)
+                            }
+                            Err(_) => ProjectionIssue::Unsupported("unrepresentable_range_length"),
+                        });
+                        return Err("loop exceeds the static unrolling limit");
                     }
                     self.scratch = true;
                     use hale_model::proof::BufferStep;

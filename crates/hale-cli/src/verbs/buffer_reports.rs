@@ -172,3 +172,79 @@ pub(super) fn components(id: usize, rows: &[Value], unresolved: &[usize], ordere
     }
     row
 }
+
+pub(super) fn mapped_transfer(
+    id: usize,
+    transfer_theorem: &str,
+    mapped_theorem: &str,
+    output_port: usize,
+    eligible_ports: &[usize],
+    dispatches: &[Value],
+) -> Value {
+    let mut row = json!({
+        "function": id,
+        "transfer": transfer_theorem,
+        "theorem": mapped_theorem,
+        "output_port": output_port,
+        "eligible_ports": eligible_ports,
+        "status": "conditional",
+        "requires": [
+            FITS,
+            "output_port_unmapped",
+            "private_output",
+            "arena_output_and_unmapped_inputs",
+            "mapped_spans_disjoint_from_output_span"
+        ]
+    });
+    if !dispatches.is_empty() {
+        row["dispatches"] = Value::Array(dispatches.to_vec());
+    }
+    row
+}
+
+pub(super) fn pipeline_report(
+    id: usize,
+    stage1: usize,
+    stage2: usize,
+    ports1: &[usize],
+    ports2: &[usize],
+    mid_port: usize,
+    out_port: usize,
+    widths: &[Option<usize>],
+    reads: &[(usize, Option<usize>)],
+    end_to_end: &[Value],
+    output_ranges: &[Value],
+    eligible_mapped_ports: &[usize],
+    accelerated_stage1: Option<Value>,
+) -> Value {
+    let mut row = json!({
+        "function": id,
+        "theorem": format!("pipeline_{id}"),
+        "stage1": stage1,
+        "stage2": stage2,
+        "ports1": ports1,
+        "ports2": ports2,
+        "mid_port": mid_port,
+        "out_port": out_port,
+        "widths": widths,
+        "reads": reads,
+        "end_to_end": end_to_end,
+        "output_ranges": output_ranges,
+        "eligible_mapped_ports": eligible_mapped_ports,
+        "status": "conditional",
+        "requires": [
+            FITS,
+            "mid_port_ne_out_port",
+            "stage2_non_mid_ports_disjoint_from_mid_port"
+        ],
+        "independent_stage2": {
+            "status": "conditional",
+            "scope": "any_intermediate_heap",
+            "requires": [FITS]
+        }
+    });
+    if let Some(accel) = accelerated_stage1 {
+        row["accelerated_stage1"] = accel;
+    }
+    row
+}
