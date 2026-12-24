@@ -24,6 +24,7 @@
 //! projection cannot carry, such as `cover keys` without an interval,
 //! appears in the manifest with its reason and has no theorem.
 
+use crate::verbs::lean_evidence::lean_list;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -2125,10 +2126,6 @@ fn lean_string(s: &str) -> String {
     }
     out.push('"');
     out
-}
-
-fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
-    format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
 }
 
 /// A lowered claim: the operands the package states, by index, with the

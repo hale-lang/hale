@@ -5,6 +5,16 @@ pub(super) mod sampling;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub(super) fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
+    format!(
+        "[{}]",
+        xs.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 /// Canonical command services shared by the producer and import checks.
 pub(super) fn runtime_symbols() -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -26,6 +36,14 @@ pub(super) fn runtime_symbols() -> BTreeMap<String, String> {
         map.insert(s.to_owned(), role.to_owned());
     }
     map
+}
+
+pub(super) fn wasm_services() -> String {
+    let names = runtime_symbols()
+        .into_iter()
+        .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
+        .collect::<Vec<_>>();
+    lean_list(&names)
 }
 
 pub(super) fn sha(data: &[u8]) -> String {

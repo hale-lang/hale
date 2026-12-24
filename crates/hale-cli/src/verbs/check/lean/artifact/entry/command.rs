@@ -64,11 +64,7 @@ pub(super) fn wasm_heap(text: &mut String) -> String {
             text.push_str(lib);
         }
     }
-    let names = runtime_symbols()
-        .into_iter()
-        .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
-        .collect::<Vec<_>>();
-    lean_list(&names)
+    crate::verbs::lean_evidence::wasm_services()
 }
 
 pub(super) fn emit(
