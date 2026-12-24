@@ -2271,6 +2271,18 @@ repetition proof and transfers it to the API handler. See
 increments on every call, so the compiler refutes the inferred law
 while proving the five declared observations.
 
+In `list_commit.hl`, `Recorder::replace` pushes a sample, replaces the
+first element, then truncates the list to zero. The retry proof follows
+the count and element choices through both calls. It covers the operation
+and all three callers, including the `Monitor::forward` seam.
+
+Try the same check on `fallback_reading.hl`. The meter uses a backup
+when the reading is zero, then caps the result at seven. Change the
+backup guard to `self.reading == 7`. Starting at 12 with a backup of
+4, both programs return 12 and then 7. Only the changed program ends
+at 4. The claim about the previous reading still holds, while the
+second call refutes state preservation.
+
 Look for `failure_theorem` to check that rejection preserves every
 receiver field. It can stand even when the retry law fails. The
 compiler uses the actual guard order and projects flat record fields
