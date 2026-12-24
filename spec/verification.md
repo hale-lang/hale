@@ -6817,12 +6817,20 @@ right by a constant, and the bit-field moves `BFM` and `UBFM`, which
 arithmetic shift, a rotation and the sign-extending `SBFM` are not
 read.
 
+The Wasm32 word reader follows `i64.and`, `i64.or`, `i64.xor`, `i64.shl`
+and `i64.shr_u`. Both shifts require a constant count and use its low
+six bits. Multiplication can duplicate a field. For a word masked by
+`m` and a factor `1 + 2^s`, the reader checks that `m` and `m << s`
+have no set bit in common. Only then can it express the product as
+the bitwise or of the word and its shifted copy. The proof of
+`product_eval` checks this equality for every input with wrapping
+64-bit arithmetic. The instruction trace still counts one multiply.
+
 `lengths.hl` has five such entries under four claims, and all four are
-bound on Linux x86-64 and macOS ARM64. Assumed, as for every linked
-entry: the reading of each instruction. Not covered: bit operations
-under a choice, which `fixed_codes.hl` has, or in a scratch subregion,
-which `tariff.hl` has, and the Wasm32 reader, which does not produce
-the three new operations yet.
+bound on Linux x86-64, macOS ARM64 and Wasm32. These results assume
+the instruction semantics of the readers. Bit operations under a choice
+in `fixed_codes.hl` and inside a scratch subregion in `tariff.hl`
+remain open.
 
 ### A choice over a few input bits
 
@@ -6945,6 +6953,14 @@ the argument registers, and refuses a word that a load or a call
 returned, an address, a register the function lost across a call, and
 a choice made on less than a whole word.
 
+The tree may branch between the creation and the release. A branch
+makes no event, so every path through it has to end in the release of
+what the creation returned and a return, and the word returned is the
+choice on the branch's test, each path's word under it. A test of less
+than a whole word, and a path that returns without the release or
+releases another word, are refused. The x86-64 compiler builds a chain
+of early returns this way, where the ARM64 one selects.
+
 `Scratch.balanced` connects a run to the subregion contract
 `HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
 on the contract: a creation has to be of a fresh child of the parent,
@@ -6973,8 +6989,8 @@ arguments arrive, the calling convention of the two routines, and the
 subregion contract, which covers neither the allocator's internals nor
 a failed creation. Not followed, and so left to the model theorem: an
 entry that allocates in its subregion or makes any other call, a
-branch between the two calls, more arguments than arrive in registers,
-and the other native targets. Such a claim was left to its model
+second subregion inside the first, more arguments than arrive in
+registers, and the other native targets. Such a claim was left to its model
 theorem before as well. What is new is that an entry of this kind
 whose instructions the readers do not know is refused with the rest of
 the artifact proof, as any other linked entry is. A runtime that

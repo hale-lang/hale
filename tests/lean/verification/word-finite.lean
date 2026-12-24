@@ -165,6 +165,59 @@ example : stuckAt 4 (HaleTrace.readARM 0 []
     (word 0xf27d043f ++ word 0x54000043 ++ word 0xd65f03c0 ++ word 0xd65f03c0)) = true := by
   decide +kernel
 
+/-- `lookup(x)` of `fixed_codes.hl`: the fixed Huffman alphabet on a
+    nine-bit prefix, five ranges of it. -/
+private def lookupBody : HaleIR.Expr 1 .word :=
+  let p : HaleIR.Expr 1 .word := .band (.arg ⟨0, by decide⟩) (.lit 511)
+  .choose (.le (.lit 400) p) (.sub p (.lit 256))
+    (.choose (.le (.lit 396) p) (.lit (-1))
+      (.choose (.le (.lit 384) p) (.add (.shr p ⟨1, by decide⟩) (.lit 88))
+        (.choose (.le (.lit 96) p) (.shr (.sub p (.lit 96)) ⟨1, by decide⟩)
+          (.bor (.shr p ⟨2, by decide⟩) (.lit 256)))))
+
+-- ARM64 `lookup` is straight-line: and x8,x19,#0x1ff; sub x9,x8,#0x100;
+-- mov x10,#-1; lsr x11,x8,#2; orr x11,x11,#0x100; subs x12,x8,#0x60;
+-- lsr x12,x12,#1; csel x11,x11,x12,lo; lsr x12,x8,#1; add x12,x12,#0x58;
+-- cmp x8,#0x180; csel x11,x11,x12,lo; cmp x8,#0x18b; csel x10,x10,x11,hi;
+-- cmp x8,#0x18f; csel x19,x9,x10,hi, between the two region calls. It
+-- reads nine input bits, and is compared on their 512 values.
+private def armLookup : Option Expr :=
+  HaleTrace.bracket 4294979392 4294980480 0 [1] (HaleTrace.readARM 4294969548 []
+    (word 0xa9be4ff4 ++ word 0xa9017bfd ++ word 0xaa0103f3 ++ word 0x9400099a ++
+     word 0x92402268 ++ word 0xd1040109 ++ word 0x9280000a ++ word 0xd342fd0b ++
+     word 0xb278016b ++ word 0xf101810c ++ word 0xd341fd8c ++ word 0x9a8c316b ++
+     word 0xd341fd0c ++ word 0x9101618c ++ word 0xf106011f ++ word 0x9a8c316b ++
+     word 0xf1062d1f ++ word 0x9a8b814a ++ word 0xf1063d1f ++ word 0x9a8a8133 ++
+     word 0x94000a99 ++ word 0xaa1303e0 ++ word 0xa9417bfd ++ word 0xa8c24ff4 ++
+     word 0xd65f03c0))
+example : finiteAgree armLookup lookupBody = true := by decide +kernel
+
+/-! A scratch entry may branch between the creation and the release.
+Every path has to end in the release of what the creation returned and
+a return, and the word returned is the choice on the tests. -/
+
+private def released (v : HaleTrace.Term) : HaleTrace.Tree :=
+  .step (.call 200 [.result 0] []) (.ret v)
+private def branching (other : HaleTrace.Tree) : HaleTrace.Tree :=
+  .step (.call 100 [.arg 7] []) (.branch ⟨8, .arg 6, .lit 5, .lt⟩ (released (.arg 6)) other)
+
+-- The argument where it is below five, and five elsewhere.
+example : [3, 9].map (fun x => run (HaleTrace.bracket 100 200 7 [6]
+    (branching (released (.lit 5)))) [x]) = [some 3, some 5] := by decide +kernel
+-- What the check gives for such a tree is the obligation on its runs.
+example : HaleTrace.Scratch 100 200 7 4 [6] (branching (released (.lit 5)))
+    (run (HaleTrace.bracket 100 200 7 [6] (branching (released (.lit 5))))) :=
+  HaleTrace.bracket_checked (by decide +kernel) 4
+-- A path that returns without the release, one that releases another
+-- word, and a test of less than a whole word are refused.
+example : HaleTrace.bracket 100 200 7 [6] (branching (.ret (.lit 5))) = none := by
+  decide +kernel
+example : HaleTrace.bracket 100 200 7 [6]
+    (branching (.step (.call 200 [.arg 6] []) (.ret (.lit 5)))) = none := by decide +kernel
+example : HaleTrace.bracket 100 200 7 [6] (.step (.call 100 [.arg 7] [])
+    (.branch ⟨4, .arg 6, .lit 5, .eq⟩ (released (.arg 6)) (released (.lit 5)))) = none := by
+  decide +kernel
+
 -- The trace reader and the word reader decode the immediate of an
 -- ARM64 logical instruction alike, on every value of its three fields.
 example : ((List.range 2).all fun n => (List.range 64).all fun r => (List.range 64).all fun s =>

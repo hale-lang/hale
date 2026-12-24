@@ -201,12 +201,116 @@ def Scratch (create release : Int) (arena sp : Nat) (regs : List Nat) (t : Tree)
         .call release (e.oracle 0 :: more₂) [] (e.oracle 1)], .ret) ∧
     (t.value sp e 0 fun _ => 8) = f (regs.map e.reg)
 
-/-- The check: a tree of exactly that shape whose returned word has an
-    expression over the arguments. Neither call is handed an address in
-    this function's frame. -/
+/-- Whether an event is the release of the word the creation returned. -/
+def Event.releases (release : Int) : Event → Bool
+  | .call r (.result 0 :: _) [] => r == release
+  | _ => false
+
+/-- The words a call is handed after its first. -/
+def Event.others (sp : Nat) (w : Nat → Nat) (e : Env) : Event → List W
+  | .call _ (_ :: xs) _ => xs.map fun a => a.eval sp w e
+  | _ => []
+
+theorem Event.releases_did {release : Int} (sp : Nat) (w : Nat → Nat) (e : Env) (ev : Event)
+    (h : ev.releases release = true) :
+    ev.did sp w e 1 = .call release (e.oracle 0 :: ev.others sp w e) [] (e.oracle 1) := by
+  unfold Event.releases at h
+  split at h
+  · have same := beq_iff_eq.mp h
+    subst same
+    simp [Event.did, Event.others, Term.eval]
+  · cases h
+
+/-- After the creation: on every path the release of what it returned,
+    and then the return. A branch on a test of whole words is a choice
+    of the word returned, and makes no event. -/
+def tail (release : Int) (regs : List Nat) : Tree → Option Expr
+  | .step ev (.ret v) => if ev.releases release then v.expr regs else none
+  | .branch c yes no =>
+    if c.bytes = 8 then do
+      return .pick c.rel.cmp (← c.a.expr regs) (← c.b.expr regs)
+        (← tail release regs yes) (← tail release regs no)
+    else none
+  | _ => none
+
+/-- Whatever path a run takes through such a tree, it is the one
+    release and the return, and the word returned is the expression. -/
+theorem tail_checked {release : Int} {regs : List Nat} (sp : Nat) (e : Env) (w : Nat → Nat) :
+    ∀ (t : Tree) (x : Expr), tail release regs t = some x →
+      ∃ more, t.run sp e 1 w = ([.call release (e.oracle 0 :: more) [] (e.oracle 1)], .ret) ∧
+        t.value sp e 1 w = x.eval (regs.map e.reg) := by
+  intro t
+  induction t generalizing w with
+  | step ev rest _ =>
+    intro x h
+    cases rest with
+    | ret v =>
+      simp only [tail] at h
+      split at h
+      · rename_i ok
+        refine ⟨ev.others sp w e, ?_, ?_⟩
+        · simp [Tree.run, Event.releases_did sp w e ev ok]
+        · simp only [Tree.value]
+          exact (Term.expr_eval regs sp _ e v x h).symm
+      · cases h
+    | step _ _ => simp [tail] at h
+    | branch _ _ _ => simp [tail] at h
+    | halt => simp [tail] at h
+    | stuck _ => simp [tail] at h
+  | branch c yes no ihy ihn =>
+    intro x h
+    simp only [tail] at h
+    split at h
+    · rename_i eight
+      simp only [Option.bind_eq_bind, Option.pure_def] at h
+      cases ha : c.a.expr regs with
+      | none => simp [ha] at h
+      | some xa =>
+        cases hb : c.b.expr regs with
+        | none => simp [ha, hb] at h
+        | some xb =>
+          cases hy : tail release regs yes with
+          | none => simp [ha, hb, hy] at h
+          | some xy =>
+            cases hn : tail release regs no with
+            | none => simp [ha, hb, hy, hn] at h
+            | some xn =>
+              simp [ha, hb, hy, hn] at h
+              subst h
+              obtain ⟨my, runy, valy⟩ := ihy w xy hy
+              obtain ⟨mn, runn, valn⟩ := ihn w xn hn
+              have ea := Term.expr_eval regs sp w e c.a xa ha
+              have eb := Term.expr_eval regs sp w e c.b xb hb
+              -- Both sides return, so both expressions have a value.
+              obtain ⟨wy, vy⟩ : ∃ wy, xy.eval (regs.map e.reg) = some wy := by
+                have := (value_isSome sp e yes 1 w).mpr (by rw [runy])
+                rw [valy] at this
+                exact Option.isSome_iff_exists.mp this
+              obtain ⟨wn, vn⟩ : ∃ wn, xn.eval (regs.map e.reg) = some wn := by
+                have := (value_isSome sp e no 1 w).mpr (by rw [runn])
+                rw [valn] at this
+                exact Option.isSome_iff_exists.mp this
+              have test : c.rel.test 8 (c.a.eval sp w e) (c.b.eval sp w e) = c.holds sp w e := by
+                simp [Test.holds, eight]
+              by_cases holds : c.holds sp w e = true
+              · refine ⟨my, ?_, ?_⟩
+                · simp [Tree.run, holds, runy]
+                · simp [Tree.value, holds, valy, Expr.eval, ea, eb, vy, vn, Rel.select, test]
+              · refine ⟨mn, ?_, ?_⟩
+                · simp [Tree.run, holds, runn]
+                · simp [Tree.value, holds, valn, Expr.eval, ea, eb, vy, vn, Rel.select, test]
+    · cases h
+  | ret v => intro x h; simp [tail] at h
+  | halt => intro x h; simp [tail] at h
+  | stuck pc => intro x h; simp [tail] at h
+
+/-- The check: a creation in the caller's arena, and then on every path
+    the release of what it returned and the return of a word that has
+    an expression over the arguments. Neither call is handed an address
+    in this function's frame. -/
 def bracket (create release : Int) (arena : Nat) (regs : List Nat) : Tree → Option Expr
-  | .step (.call c (.arg a :: _) []) (.step (.call r (.result 0 :: _) []) (.ret v)) =>
-    if c == create && r == release && a == arena then v.expr regs else none
+  | .step (.call c (.arg a :: _) []) rest =>
+    if c == create && a == arena then tail release regs rest else none
   | _ => none
 
 /-- A tree that passes the check meets the obligation, with the
@@ -217,19 +321,19 @@ theorem bracket_checked {create release : Int} {arena : Nat} {regs : List Nat} {
   intro e
   unfold bracket at h ⊢
   split at h
-  · rename_i c a as r xs v
+  · rename_i c a as rest
     split at h
     · rename_i ok
       simp only [Bool.and_eq_true, beq_iff_eq] at ok
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ok
-      refine ⟨as.map fun a => a.eval sp (fun _ => 8) e,
-        xs.map fun a => a.eval sp (fun s => if s = 0 then 8 else 8) e, ?_, ?_⟩
-      · simp [Tree.run, Event.did, Event.width, Term.eval]
-      · cases hv : v.expr regs with
-        | none => simp [hv] at h
-        | some x =>
-          simp [Tree.value, HaleWord.run]
-          exact (Term.expr_eval regs sp _ e v x hv).symm
+      obtain ⟨rfl, rfl⟩ := ok
+      cases hx : tail release regs rest with
+      | none => simp [hx] at h
+      | some x =>
+        obtain ⟨more, run, value⟩ :=
+          tail_checked (release := release) (regs := regs) sp e (fun _ => 8) rest x hx
+        refine ⟨as.map fun a => a.eval sp (fun _ => 8) e, more, ?_, ?_⟩
+        · simp [Tree.run, Event.did, Event.width, Term.eval, run]
+        · simp [Tree.value, Event.width, value, HaleWord.run]
     · simp at h
   · simp at h
 

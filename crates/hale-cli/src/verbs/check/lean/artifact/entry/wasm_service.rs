@@ -665,10 +665,10 @@ pub(super) fn claims(
                     .map(|k| format!("(n.word (locations.base e n + {k}))")),
             );
             args.push(reply.into());
-            let mut lets = String::new();
+            let mut conclusion = String::new();
             for (k, v) in args.iter().enumerate() {
                 if k <= d || k >= inputs {
-                    writeln!(lets, "    let x{k} := {v}").unwrap();
+                    writeln!(conclusion, "    let x{k} := {v}").unwrap();
                 }
             }
             let xs = (inputs..inputs + d + 1)
@@ -678,7 +678,10 @@ pub(super) fn claims(
             let (reference_goal, reference_proof) = if let Some((_, reference, members, claim)) =
                 &group
             {
-                let index = members.iter().position(|(f, _, _)| f.index() == id).unwrap();
+                let index = members
+                    .iter()
+                    .position(|(f, _, _)| f.index() == id)
+                    .unwrap();
                 let method = if entry.link == 0 {
                     format!("method_behavior_{id}")
                 } else {
@@ -698,6 +701,7 @@ pub(super) fn claims(
                 (String::new(), "  exact post".to_owned())
             };
             let property = replay::condition(post, None);
+            write!(conclusion, "    ({property}){reference_goal}").unwrap();
             let eq = "rfl,".repeat(d);
             writeln!(
                 text,
@@ -706,7 +710,7 @@ open WasmService{id} HaleWasm.Trace HaleTrace in
 theorem {label} (e : Env) (m n : Mem){binders}
     (ok : {live} locations (runtime artifactBytes) e m n (serviceTree.run 128 e 0 (fun _ => 8)).1) :
     ∃ p, serviceTree.value 128 e 0 (fun _ => 8) = some p ∧
-{lets}    ({property}){reference_goal} := by
+{conclusion} := by
   obtain ⟨p,ret,call⟩ := service_{id}_invoke e m n ok
   obtain ⟨{xs},spec,post⟩ := {law} {supplied}
   refine ⟨p,ret,?_⟩

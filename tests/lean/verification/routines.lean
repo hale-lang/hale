@@ -30,6 +30,28 @@ example : [0,1,4,5,10,11].map (armBranch 0xea01003f · 0 0) =
 example : [0,1,4,5,10,11].map (armBranch 0xea01003f · (2^63) 0) =
     [some 1,some 2,some 2,some 1,some 1,some 2] := by decide +kernel
 
+-- ldr w8,[x1], then `second` and a conditional branch: 2 when it is
+-- taken, 1 when not. The word in memory is `value`.
+private def armLoaded (second cc value : Nat) : Option Nat := do
+  let words := [0xb9400028,second,0x54000060+cc,0xd2800020,0xd65f03c0,0xd2800040,0xd65f03c0]
+  let r := readArm [] ⟨0,28,packed 32 words,[]⟩
+  let (src,h) ← ({} : Heap).alloc (handle 0) 8 8
+  let h ← h.store src 8 value
+  let (v,_) ← program.run 64 r (r.read 0 {}) [(1,some src)] [] 0 h
+  v
+
+-- A half loaded from memory is zero-extended. Compared with one as a
+-- whole word, 0x80000001 is not below it and B.LT falls through. As a
+-- half it is negative and the branch is taken. SUBS and CMP, to X and
+-- to W: subs x9,x8,#1; subs w9,w8,#1; cmp x8,#1; cmp w8,#1.
+example : [0xf1000509,0x71000509,0xf100051f,0x7100051f].map (armLoaded · 11 0x80000001) =
+    [some 1,some 2,some 1,some 2] := by decide +kernel
+-- Where the half is small the two widths agree: 0 is below one, 5 is not.
+example : [0xf1000509,0x71000509,0xf100051f,0x7100051f].map (armLoaded · 11 0) =
+    [some 2,some 2,some 2,some 2] := by decide +kernel
+example : [0xf1000509,0x71000509,0xf100051f,0x7100051f].map (armLoaded · 11 5) =
+    [some 1,some 1,some 1,some 1] := by decide +kernel
+
 -- `first` on RDI and RSI, then JE: 0 when it is taken, 1 when not.
 private def sysEqual (first : List Nat) (x y : Nat) : Option Nat := do
   let code := first ++ [0x74,0x06,0xb8,1,0,0,0,0xc3,0xb8,0,0,0,0,0xc3]
