@@ -72,7 +72,13 @@ impl<'a> Bodies<'a> {
         if entries.next().is_some() {
             return None; // Leave an ambiguous name to Lean.
         }
-        let mut body = *self.code.get(index)?;
+        self.unsupported_body(*index, true)
+    }
+
+    fn unsupported_body(&self, index: u64, allow_helper: bool) -> Option<&'static str> {
+        let Some(mut body) = self.code.get(&index).copied() else {
+            return Some("a linked call has no array runtime contract");
+        };
         for _ in 0..body.read_uleb128().ok()? {
             body.read_uleb128().ok()?;
             body.read::<u8>().ok()?;
@@ -81,15 +87,23 @@ impl<'a> Bodies<'a> {
             match *body.read::<u8>().ok()? {
                 0x10 => {
                     let callee = body.read_uleb128().ok()?;
-                    let name = self.names.get(&callee)?;
-                    if !RUNTIME.iter().any(|role| role.as_bytes() == *name) {
-                        return Some("a linked call has no array runtime contract");
+                    if !self
+                        .names
+                        .get(&callee)
+                        .is_some_and(|name| RUNTIME.iter().any(|role| role.as_bytes() == *name))
+                    {
+                        if !allow_helper || callee == index {
+                            return Some("nested array helpers are not supported");
+                        }
+                        if let Some(reason) = self.unsupported_body(callee, false) {
+                            return Some(reason);
+                        }
                     }
                 }
                 0x02 | 0x0c | 0x0d | 0x20..=0x22 => {
                     body.read_uleb128().ok()?;
                 }
-                0x29 | 0x37 => {
+                0x29 | 0x31 | 0x33 | 0x35 | 0x37 => {
                     body.read_uleb128().ok()?;
                     body.read_uleb128().ok()?;
                 }
@@ -137,6 +151,20 @@ pub(super) fn emit(
             text.push_str(lib);
         }
     }
+    let buffers = replay::buffer::selected(model);
+    let multi = |id| {
+        buffers
+            .get(&id)
+            .is_some_and(|b| replay::buffer::multiple(b))
+    };
+    if functions.iter().copied().any(multi) {
+        text.push_str(include_str!(
+            "../../../../../../../../../lean/Verification/WasmArrayRange.lean"
+        ));
+        text.push_str(include_str!(
+            "../../../../../../../../../lean/Verification/WasmArrayBytes.lean"
+        ));
+    }
     let index = Bodies::read(bytes);
     let mut rows = Vec::new();
     for &id in functions {
@@ -159,19 +187,43 @@ pub(super) fn emit(
         let registers: Vec<_> = (1..=ports as u32).collect();
         let regs = lean_list(&registers);
         let symbol = lean_list(name.as_bytes());
+        let carries = format!("HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id}");
         writeln!(
             text,
-            "
-def array_entry_{id} := HaleWasm.Trace.arrayEntry artifactBytes {symbol} shape_{id}.widths
-
-theorem carries_{id} : HaleWasm.ArrayCarries source_{id} {regs} array_entry_{id} :=
-  HaleWasm.array_carries (by decide +kernel)
-    (HaleTrace.Arrays.settled_carries (by
+            "\ndef array_entry_{id} := HaleWasm.Trace.arrayEntry artifactBytes {symbol} shape_{id}.widths"
+        )
+        .unwrap();
+        let check = if multi(id) {
+            "HaleWasm.ArrayRange.sound"
+        } else {
+            "HaleTrace.Arrays.settled_carries"
+        };
+        let routine = format!(
+            "HaleWasm.array_carries (by decide +kernel)
+    ({check} (by
       first
       | decide +kernel
       | fail \"the linked Wasm entry is not shown to carry out its ordered routine\") 128)"
-        )
-        .unwrap();
+        );
+        if multi(id) {
+            // The ordinary carries root includes both additional byte
+            // proofs in its dependencies. Keep its type and ABI stable.
+            writeln!(
+                text,
+                "
+theorem wasm_checked_{id} : {carries} ∧
+    HaleWasm.Words array_entry_{id} {regs} assign_{id} expanded_{id} ∧
+    HaleWasm.OutputOnly array_entry_{id} {regs} assign_{id} := by
+  have carried : {carries} := {routine}
+  exact ⟨carried, HaleWasm.ArrayCarries.words carried (by decide +kernel) execution_{id} bytes_{id},
+    HaleWasm.outputOnly (by decide +kernel) (by decide +kernel)⟩
+
+theorem carries_{id} : {carries} := wasm_checked_{id}.1"
+            )
+            .unwrap();
+        } else {
+            writeln!(text, "\ntheorem carries_{id} : {carries} :=\n  {routine}").unwrap();
+        }
         rows.push(buffer_reports::linked_wasm(id, name, &registers));
     }
     rows

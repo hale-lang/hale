@@ -7871,7 +7871,12 @@ load results, so a copy can read what it just wrote. A malformed input
 return must preserve exactly the bytes that the source preserves.
 
 The reader lifts wrapping i32 addition, subtraction, exclusive or and
-left shifts up to an eight-byte access with zero memory offset.
+left shifts up to a memory access with zero offset. Loads can read a
+full word or zero-extend one, two or four bytes into an i64. Stores
+write a full word. The reader also follows one level of direct calls
+to defined helpers returning an i64. The typed operands initialize
+fresh locals. Each helper shares the caller's memory and event numbers.
+An imported function cannot serve as a helper.
 `WasmArrayProof.lean` uses the shared proof that every touched byte
 belongs to a declared array. Under
 `declared_bytes_inside_initial_wasm_memory`, truncating those addresses
@@ -7879,6 +7884,26 @@ to 32 bits preserves each load and store and all the bytes fit.
 The caller also supplies `live_layout`. The three named runtime calls
 above must return and preserve declared arrays. The proof assumes no
 separation between array parameters.
+
+For a supported multi-word assignment, `wasm_checked_F` proves three
+results. Its first projection is the ordinary `carries_F`. The second,
+`HaleWasm.Words`, relates the return value to the typed expression and
+reads each reported component from the final linear memory. Applying
+the source transfer gives its signed error bounds, including the
+direction of subtraction. Unreported components receive no error bound.
+Declared bytes outside the destination words are unchanged. The third,
+`HaleWasm.OutputOnly`, confines every explicit store, including temporary
+stores, to the output span. This check supports a constant byte offset
+from the output parameter. With weight spans disjoint from the output,
+no such store targets the weights. Quiet runtime calls still require
+their frame contract. Host mapping permissions and accelerator behavior
+remain external.
+
+`WasmArrayRange.lean` discharges remaining word equalities after the
+ordered access check. It proves the range conditions for removing a
+saturation guard, combines successive logical shifts and distributes
+centered products modulo 2^64. It cannot discharge a missing access
+bound or assume a branch unreachable.
 
 A linked row records the Wasm ABI, argument locals, runtime roles and
 premises. Ingestion checks `carries_F` against the symbol bytes and

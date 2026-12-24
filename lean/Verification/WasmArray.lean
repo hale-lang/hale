@@ -1,5 +1,6 @@
 /- Array bodies use the same stack, calls, tests and event numbers
-   as methods. Only i64 words cross the memory boundary. i32 arithmetic
+   as methods. Loads return i64 words, including unsigned extensions
+   of low bytes. Stores write a full i64. i32 arithmetic
    on addresses can be lifted until the access: add, sub, xor and shl
    depend only on the low 32 bits. In this profile the memarg offset
    must be zero, so no nonwrapping displacement is lost. -/
@@ -45,23 +46,61 @@ private def arrayStep (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) :
         let .lit k := y | none
         pure (if op == 0x86 then Term.shl x (k % 64) else Term.shr x (k % 64))
     return .go {t with stack := .word z :: rest}
+  if op == 0x31 || op == 0x33 || op == 0x35 then
+    -- i64.load8_u, i64.load16_u and i64.load32_u. Emit the actual
+    -- width so Meets reads just these bytes, even with aliased ports.
+    let .ptr base :: rest := s.stack | none
+    let (align,p) ← read b t.pc
+    let (off,q) ← read b p
+    let log := (op-0x31)/2
+    guard (align ≤ log && off == 0)
+    return .emit (.load base (2^log))
+      {t with pc := q, site := s.site+1, stack := .word (.read s.site) :: rest}
   if op == 0x29 || op == 0x37 then
     guard ((← immediate b op t.pc).1 == 0)
-  -- Never observe a lifted address as a word or a narrower load.
+  -- Never convert a lifted address into a word.
   guard ([0x00,0x01,0x0b,0x0c,0x0d,0x10,0x1a,0x1b,0x20,0x21,0x22,0x29,0x37,
           0x41,0x42,0x45,0x50,0x51,0x52,0x53,0x55,0x57,0x59,0x7c,0x7d,0x7e].contains op)
   step b stop targets s
 
-private def arrayFollow (b : Bytes) (stop : Nat) (targets : Calls) : Nat → Machine → Tree
-  | 0, s => .stuck s.pc
-  | fuel+1, s =>
-    match arrayStep b stop targets s with
-    | some (.ret v) => .ret v
+-- A direct helper has its own locals and labels. Pass the actual
+-- operands, keeping the caller's residual stack for the return.
+-- Unlike a runtime service, the helper contributes its own events.
+private def helper (m : Module) (targets : Calls) (s : Machine) :
+    Option (Nat × Machine × Machine) := do
+  let (f,q) ← read m.bytes (s.pc+1)
+  guard (targets.lookup f).isNone
+  let sig ← typed m f
+  guard (sig.result == .word && sig.args.head? == some 127)
+  let args := (s.stack.take sig.args.length).reverse
+  guard (args.map Value.ty == sig.args)
+  let body ← m.bodies[f - m.imported]?
+  let frame ← start m.bytes body sig.args
+  let locals := args ++ frame.locals.drop args.length
+  return (body.hi, {frame with locals, site := s.site, result := .word},
+    {s with pc := q, stack := s.stack.drop args.length})
+
+private def arrayFollow (m : Module) (targets : Calls) :
+    Nat → Nat → Machine → Option (Nat × Machine) → Tree
+  | 0, _, s, _ => .stuck s.pc
+  | fuel+1, stop, s, caller =>
+    match arrayStep m.bytes stop targets s with
+    | some (.ret v) =>
+      match caller with
+      | none => .ret v
+      | some (hi,t) =>
+        arrayFollow m targets fuel hi {t with site := s.site, stack := .word v :: t.stack} none
     | some .halt => .halt
-    | some (.go t) => arrayFollow b stop targets fuel t
-    | some (.emit ev t) => .step ev (arrayFollow b stop targets fuel t)
+    | some (.go t) => arrayFollow m targets fuel stop t caller
+    | some (.emit ev t) => .step ev (arrayFollow m targets fuel stop t caller)
     | some (.fork c y n) =>
-      .branch c (arrayFollow b stop targets fuel y) (arrayFollow b stop targets fuel n)
+      .branch c (arrayFollow m targets fuel stop y caller) (arrayFollow m targets fuel stop n caller)
+    | none =>
+      if caller.isNone && s.pc < stop && byte m.bytes s.pc == 0x10 then
+        match helper m targets s with
+        | some (hi,t,cont) => arrayFollow m targets fuel hi t (some (stop,cont))
+        | none => .stuck s.pc
+      else .stuck s.pc
     | _ => .stuck s.pc
 
 structure ArrayEntry where
@@ -80,7 +119,8 @@ def arrayEntry (b : Bytes) (name : List Nat) (widths : List (Option Nat)) : Arra
     let frame ← start b body args
     let rt ← calls m [(symbol "lotus_arena_create_subregion",[127],true),
       (symbol "lotus_arena_destroy",[127],false),(symbol "lotus_set_caller_arena",[127],false)]
-    let code := arrayFollow b body.hi rt (body.hi-body.lo) {frame with result := .word}
+    -- One level of local calls with a shared allowance for inlined steps.
+    let code := arrayFollow m rt (body.hi-body.lo+2048) body.hi {frame with result := .word} none
     return ⟨code,rt.map (fun r => Int.ofNat r.1),size⟩
   run.getD ⟨.stuck 0,[],0⟩
 

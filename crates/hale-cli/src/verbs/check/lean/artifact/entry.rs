@@ -760,7 +760,8 @@ pub(super) fn emit<'a>(
     };
     // The comparison on every value of the bits read is stated over
     // the model's typed expressions, which a package has where a claim
-    // of its own is a refinement or uses a bit certificate.
+    // of its own is a refinement or uses a bit certificate. Ordered
+    // arrays also bring the typed expression module into Proofs.lean.
     let typed_ready = bits_ready
         || theorems.iter().any(|t| {
             table
@@ -776,7 +777,8 @@ pub(super) fn emit<'a>(
         });
     let by_values = |f: usize| {
         let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
-        typed_ready && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
+        (typed_ready || (wasm && !arrays.is_empty()))
+            && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
     };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
@@ -892,6 +894,9 @@ pub(super) fn emit<'a>(
         // A table read and a successful arena call are conditional value
         // evidence. Neither can discharge a progress, isolation or cost law.
         let checked_value = wasm
+            // Enabling the finite comparison for a sibling of an array
+            // must not change which entries can assume a runtime table.
+            && typed_ready
             && !b.export
             && !scratch
             && refined.contains(&f)
