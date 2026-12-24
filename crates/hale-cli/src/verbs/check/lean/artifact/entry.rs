@@ -983,7 +983,7 @@ def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
     whatever the three calls return. -/
 theorem scratch_{f} :
     HaleTrace.ScratchSet {create} {release} {set} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
-  HaleTrace.bracketSet_checked (by decide +kernel) {stack}"
+  HaleTrace.bracketSet_checked (by first | decide +kernel | fail \"the linked entry is not a creation in the arena it was given, the hand-over of that arena as its caller's, then on every path the release of that subregion and a return\") {stack}"
                 )
             } else {
                 format!(
@@ -1000,7 +1000,7 @@ def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
     entry and whatever the two calls return. -/
 theorem scratch_{f} :
     HaleTrace.Scratch {create} {release} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
-  HaleTrace.bracket_checked (by decide +kernel) {stack}"
+  HaleTrace.bracket_checked (by first | decide +kernel | fail \"the linked entry is not a creation in the arena it was given, then on every path the release of that subregion and a return\") {stack}"
                 )
             }
         } else {
