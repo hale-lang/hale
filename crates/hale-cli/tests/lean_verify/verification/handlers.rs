@@ -947,6 +947,14 @@ fn claims_are_bound_where_the_callee_does_not_repeat() {
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 fn bound_symbols(m: &serde_json::Value, claim: &str) -> Vec<String> {
+    observed_symbols(m, claim, "method-commit-and-word")
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn observed_symbols(m: &serde_json::Value, claim: &str, observation: &str) -> Vec<String> {
     let n = m["theorems"]
         .as_array()
         .unwrap()
@@ -960,12 +968,47 @@ fn bound_symbols(m: &serde_json::Value, claim: &str) -> Vec<String> {
         .iter()
         .filter(|b| b["ordinal"] == n)
         .map(|b| {
-            assert_eq!(b["observation"], "method-commit-and-word", "{b}");
+            assert_eq!(b["observation"], observation, "{b}");
             b["symbol"].as_str().unwrap().to_owned()
         })
         .collect();
     symbols.sort();
     symbols
+}
+
+/// A state-only step still has an exact response in the model. Binding
+/// its postcondition must neither require nor advertise a returned word.
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn state_only_methods_bind_the_commit_without_a_reply() {
+    if lake().is_none() {
+        return;
+    }
+    let (dir, _) = program("tests/lean/verification/bin_stock.hl", "state-only-methods", &[]);
+    let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    for claim in ["stock", "fixed"] {
+        assert_eq!(
+            observed_symbols(&m, claim, "method-commit"),
+            ["Bin.ship", "Bin.unload"]
+        );
+    }
+
+    let (code, out, err) = audit_methods(&dir, "app", &m, "valid");
+    assert_eq!(code, 0, "{out} {err}");
+    m["artifact"]["bindings"][0]["observation"] = "method-commit-and-word".into();
+    let f = m["artifact"]["bindings"][0]["function"].clone();
+    let methods = m["artifact"]["methods"].as_array_mut().unwrap();
+    methods.iter_mut().find(|r| r["function"] == f).unwrap()["reply"] = true.into();
+    let (code, out, err) = audit_methods(&dir, "app", &m, "word");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("method observation mismatch"), "{out} {err}");
+    assert!(!dir.join("word/coverage.json").exists());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A service that returns a word, held to a reference. Nothing in
@@ -1006,6 +1049,7 @@ fn a_scalar_service_is_bound_against_its_reference_member_by_member() {
     let artifact = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(artifact.contains("HaleReference.member c_0.2.2 0 (by decide)"), "{artifact}");
 
+    audit_method_group(&dir, "app");
     // The same store with a different returned word, checked against
     // the reference as it was: refused.
     let (other, _) = program(
