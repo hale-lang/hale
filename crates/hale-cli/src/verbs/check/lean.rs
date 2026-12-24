@@ -2063,6 +2063,7 @@ mod expanded;
 mod delivery;
 mod idempotency;
 mod inferred;
+mod names;
 mod replay;
 mod slice_replay;
 pub(crate) use replay::{expr as word_expression, condition as claim_expression};
@@ -3423,7 +3424,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     continue;
                 }
                 Err(hale_types::proof::Refusal::Restart { key, reason }) if verdict == "violated" => {
-                    restarts.push(replay::restart(row.ordinal, key));
+                    restarts.push((row.ordinal, replay::restart(row.ordinal, key)));
                     reason
                 }
                 Err(hale_types::proof::Refusal::KeyedRestart(reason)) if verdict == "violated" => {
@@ -3431,7 +3432,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     let key = q.topics.first().and_then(|t| t.topic)
                         .and_then(|t| model.analyses.proof_bodies.meanings.topic_key(t))
                         .ok_or("missing recovery key domain")?;
-                    restarts.push(replay::keyed_restart(row.ordinal, &key.ty));
+                    restarts.push((row.ordinal, replay::keyed_restart(row.ordinal, &key.ty)));
                     reason
                 }
                 Err(e @ (hale_types::proof::Refusal::Missing(_) | hale_types::proof::Refusal::Open(_))) if verdict != "holds" => {
@@ -4018,8 +4019,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     // A negative witness can be replayed even when no positive law
     // was admitted. Keep the failed ordinal out of the theorem list.
-    for witness in restarts {
-        pr.push_str(&witness);
+    for (_, witness) in &restarts {
+        pr.push_str(witness);
     }
     if prove_absence {
         pr.push_str("-- Globally absent effects are proved directly from the label rows.\n");
@@ -4190,8 +4191,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
+    let names = names::Names::new(snap, &bundle, laws, &table);
+    let mut public = String::new();
+    for t in &theorems {
+        names.model(&mut public, t.ordinal);
+    }
+    for (n, _) in restarts {
+        names.counterexample(&mut public, n);
+    }
     if let Some(path) = opts.artifact {
-        let (mut module, meta) =
+        let (mut module, artifact) =
             artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         for part in replay::buffer::TRACE {
             if files["Proofs.lean"].contains(part) {
@@ -4200,9 +4209,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
+        names.linked(&mut public, &artifact["bindings"]);
+        let meta = format!("  \"artifact\": {artifact},\n");
         extra.push_str(&meta);
         extra.push_str(&crate::verbs::build::build_record::manifest_field(path, &meta));
     }
+    files.get_mut("Main.lean").unwrap().push_str(&public);
     let not: Vec<String> = not_emitted
         .iter()
         .map(|n| {
