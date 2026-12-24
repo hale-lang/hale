@@ -641,11 +641,13 @@ fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
                 String::from_utf8_lossy(&done.stdout),
                 String::from_utf8_lossy(&done.stderr)
             );
+            let lower = log.to_ascii_lowercase();
             assert!(
                 !done.status.success()
-                    && (log.contains("failed")
-                        || log.contains("is false")
-                        || log.contains("type mismatch")),
+                    && log.contains("ChangedNonlinear.lean:3:")
+                    && (lower.contains("failed")
+                        || lower.contains("is false")
+                        || lower.contains("type mismatch")),
                 "{bad}\n{log}"
             );
         }
