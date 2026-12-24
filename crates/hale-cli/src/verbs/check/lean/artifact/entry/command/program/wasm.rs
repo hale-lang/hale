@@ -133,9 +133,10 @@ fn represent_case(text: &mut String, fields: &[Sort]) {
     writeln!(text, "          simp at hy").unwrap();
 }
 
-fn field_image(i: usize, field: &Sort) -> String {
+fn field_image(family: usize, i: usize, field: &Sort) -> String {
     match field {
         Sort::Word => format!(".word x{i}"),
+        Sort::Data(k) if *k != family => format!(".ref (Family{k}.image x{i})"),
         Sort::Data(_) => format!(".ref (image x{i})"),
     }
 }
@@ -153,7 +154,7 @@ fn family_image(text: &mut String, program: &Program, family: usize) {
         let images = fields
             .iter()
             .enumerate()
-            .map(|(i, field)| field_image(i, field))
+            .map(|(i, field)| field_image(family, i, field))
             .collect::<Vec<_>>();
         writeln!(
             text,
@@ -181,7 +182,7 @@ fn input_frame(text: &mut String, program: &Program, family: usize, ordinal: u32
         for (i, field) in fields.iter().enumerate() {
             write!(args, " x{i}").unwrap();
             let offset = 4 + 8 * i;
-            let value = field_image(i, field);
+            let value = field_image(family, i, field);
             writeln!(slots, "      have slot{i} : Stored heap lo hi n ({value}) (q+{offset}) := slots {i} _ rfl").unwrap();
             match field {
                 Sort::Word => write!(reads, ", slot{i}.word_read").unwrap(),

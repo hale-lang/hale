@@ -2,34 +2,13 @@
 //! Compare every linked call of a source function on the incoming and
 //! outgoing heaps. Keep the closed observation distinct from the law.
 use super::*;
-
-fn families(p: &Program, order: &[usize]) -> BTreeSet<usize> {
-    order
-        .iter()
-        .flat_map(|&i| {
-            let f = &p.functions[i];
-            f.inputs.iter().chain([&f.result])
-        })
-        .filter_map(|s| match s {
-            Sort::Data(k) => Some(*k),
-            Sort::Word => None,
-        })
-        .collect()
-}
+use hale_types::proof::structural::families;
 
 pub(in super::super) fn supports(p: &Proof<'_>) -> bool {
     let Some(c) = p.program.command.as_ref() else {
         return false;
     };
-    matches!(p.program.functions[p.spec.1].result, Sort::Data(_))
-        && c.equalities.is_empty()
-        && families(p.program, &c.order).iter().all(|&k| {
-            p.program.families[k].variants.iter().all(|(_, fields)| {
-                fields
-                    .iter()
-                    .all(|s| matches!(s, Sort::Word) || *s == Sort::Data(k))
-            })
-        })
+    matches!(p.program.functions[p.spec.1].result, Sort::Data(_)) && c.equalities.is_empty()
 }
 
 fn image(sort: &Sort, x: &str) -> String {
@@ -58,6 +37,8 @@ pub(super) fn emit(
         "\nnamespace WasmCommand\nopen HaleWasm HaleIR.Equations{n}"
     )
     .unwrap();
+    // Use the same transitive family order as the source equations.
+    // A type can occur only in a constructor of another type.
     for k in families(program, order) {
         writeln!(text, "namespace Family{k}").unwrap();
         super::family_image(text, program, k);

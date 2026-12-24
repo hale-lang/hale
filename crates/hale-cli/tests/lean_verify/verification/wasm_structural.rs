@@ -538,3 +538,34 @@ fn main() {{
         }
     }
 }
+#[test]
+fn wasm_window_reads_overlapping_copies_and_a_nested_bit_tape() {
+    if !available() {
+        return;
+    }
+    let dir = scratch("wasm-window");
+    let modules = dir.join("deflate");
+    fs::create_dir(&modules).unwrap();
+    for entry in fs::read_dir(repo().join("tests/lean/verification/deflate")).unwrap() {
+        let file = entry.unwrap();
+        fs::copy(file.path(), modules.join(file.file_name())).unwrap();
+    }
+    // The second copy reads the first one. The tape occurs only inside
+    // a boundary, which the expander does not include in the result.
+    fs::write(
+        dir.join("main.hl"),
+        r#"import "./deflate" as wire { Plan, Action, Tape, Bit, status, windowed, windowSpec };
+group expansions = { windowed };
+claims { expansion: require refines(all expansions, windowSpec); }
+fn main() {
+    let tape = Tape { node: Bit::Next(1, Tape { node: Bit::End }) };
+    let end = Plan { node: Action::Boundary(tape) };
+    let reuse = Plan { node: Action::Copy(1, Plan { node: Action::Copy(1, end) }) };
+    let input = Plan { node: Action::Literal(65, reuse) };
+    println(status(windowed(input, 3, 1)));
+}
+"#,
+    )
+    .unwrap();
+    returned_command(&dir, 0, 0, &[0]);
+}

@@ -7011,8 +7011,8 @@ Wasm signatures distinguish i32 pointers from i64 words. A data value
 has a four-byte pointer to a tagged constructor. Starting four bytes
 past the tag address, each eight-byte slot holds a word or a four-byte
 child pointer. Only the active fields of the selected constructor
-are read, and every access must be in a live block. Each family can
-refer to itself. A command can use several such families.
+are read, and every access must be in a live block. Constructors can
+refer to their own family or any earlier family in the source equations.
 `command_input` proves that a successful read satisfies the same
 `HaleWasm.Heap.Stored` relation as the single-family decoder.
 `command_reference` uses the source outcome to transport the printed
