@@ -526,7 +526,7 @@ pub(super) fn emit<'a>(
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Option<(String, serde_json::Value)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
     let (states, reads) = heap::select(model, table, theorems, target)?;
@@ -1361,5 +1361,5 @@ theorem {label}_bytes : noHost linked_{f} ∧
     if !methods.is_empty() {
         meta["methods"] = json!(methods);
     }
-    Ok(Some((text, format!("  \"artifact\": {meta},\n"))))
+    Ok(Some((text, meta)))
 }

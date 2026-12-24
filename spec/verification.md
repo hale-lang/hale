@@ -5328,8 +5328,22 @@ evaluating `check` on the stated rows.
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
-  Main.lean                 imports Proofs; what `lake build` builds
+  Main.lean                 imports the evidence and exposes source names
 ```
+
+After `import Main`, use `#check HaleClaims.Demo.once` for the claim
+named `once` in `main locus Demo`. Its doc comment gives the Hale
+statement. The theorem takes its exact type from the checked ordinal
+with `type_of% @_root_.c_2`, including all premises. A library alias or
+constitution name also qualifies its claims. An open claim has no
+theorem. A replayed recovery witness has a separate name such as
+`HaleCounterexamples.Demo.once`.
+
+A linked binding gets its own name, for example
+`HaleLinked.Demo.once.c_2_bytes`. Its type retains the observation and
+assumptions of that particular binding. Other claims in the same
+package may have only a model theorem. Ordinal declarations remain
+the roots for package ingestion and dependency audits.
 
 `MANIFEST.json`'s `theorems` rows carry each law row's ordinal, name,
 the theorem's line in `Proofs.lean`, and the row's provenance (source

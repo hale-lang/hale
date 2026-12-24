@@ -58,6 +58,8 @@ fn session_wrappers_are_followed_on_native_targets() {
         assert_eq!(entry["runtime"]["execution"], "c_0_runs");
         assert_eq!(entry["runtime"]["abort"], "c_0_abort");
         let lean = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
+        let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+        assert!(main.contains("theorem HaleLinked.Demo.once.c_0_bytes : type_of% @_root_.c_0_bytes := @_root_.c_0_bytes"));
         assert!(lean.contains("theorem c_0_abort "));
         assert!(lean.contains("HaleTrace.run_aborts _ rfl accepted"));
         if source == "session.hl" {
@@ -171,6 +173,12 @@ fn the_keyed_session_uses_actual_runtime_ids_and_one_shared_history() {
         let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
         assert!(proof.contains(&format!("theorem c_{ordinal} : HaleHistory.Keyed.Checked")));
         assert!(proof.contains(&format!("records_{ordinal}.keys")));
+        let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+        let name = if ordinal == 2 { "Demo.once" } else { "Floor.stamped" };
+        assert!(main.contains(&format!(
+            "theorem HaleClaims.{name} : type_of% @_root_.c_{ordinal} := @_root_.c_{ordinal}"
+        )), "{main}");
+        assert!(!main.contains("theorem HaleLinked."));
         assert!(proof.contains(&format!("theorem records_{ordinal} : HaleHistory.Keyed.Records.Projects record_handler_{ordinal}")));
         assert!(!proof.contains(&format!("theorem c_{ordinal}_runs")));
         fs::remove_dir_all(dir).unwrap();
@@ -263,6 +271,11 @@ fn a_wrong_key_or_second_entry_loses_only_the_session_proof() {
         assert!(report.get("term_proofs").is_none());
         let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
         assert!(!proof.contains(&format!("theorem c_{ordinal} :")));
+        let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+        assert_eq!(main.matches("theorem HaleClaims.").count(), 2);
+        assert!(!main.contains("theorem HaleClaims.Demo.once"));
+        assert!(!main.contains("theorem HaleClaims.Floor.stamped"));
+        assert!(!main.contains("theorem HaleCounterexamples."));
     }
     fs::write(&src, worker.replace("id, session", "id")).unwrap();
     let (code, out, err) = run(
@@ -274,6 +287,9 @@ fn a_wrong_key_or_second_entry_loses_only_the_session_proof() {
     assert_eq!(manifest(&dir)["not_emitted"][0]["verdict"], "violated");
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
     assert!(proof.contains("theorem counterexample_2") && proof.contains("Keyed.recovery_iff"));
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert!(!main.contains("theorem HaleClaims.Demo.once"));
+    assert!(main.contains("theorem HaleCounterexamples.Demo.once : type_of% @_root_.counterexample_2 := @_root_.counterexample_2"));
     if let Some(lake) = lake() {
         let p = std::process::Command::new(lake)
             .arg("build")
@@ -281,6 +297,36 @@ fn a_wrong_key_or_second_entry_loses_only_the_session_proof() {
             .output()
             .unwrap();
         assert!(p.status.success(), "{}", String::from_utf8_lossy(&p.stdout));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn public_claims_keep_hale_names_without_shadowing_lean_or_the_certificate() {
+    let dir = fixture("session_keys.hl", "public-claims");
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap()
+        .replace("Demo", "Nat")
+        .replace("routed: require", "add: // -/ axiom forged : False /-\n        require")
+        .replace("replies: require", "c_1: require")
+        .replace("once: require", "theorem: require");
+    fs::write(path, source).unwrap();
+    let mut args = vec!["verify", "main.hl", "--lean-derive", "--lean", "pkg"];
+    if lake().is_some() {
+        args.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert!(main.contains("add: // - / axiom forged : False / -"));
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let report = manifest(&dir);
+    for (i, name) in ["add", "c_1", "theorem"].iter().enumerate() {
+        assert!(main.contains(&format!("theorem HaleClaims.Nat.{name} : type_of% @_root_.c_{i} := @_root_.c_{i}")));
+        let row = &report["theorems"][i];
+        assert_eq!(row["theorem"], format!("c_{i}"));
+        let line = row["line"].as_u64().unwrap() as usize;
+        assert!(proof.lines().nth(line - 1).unwrap().starts_with(&format!("theorem c_{i} :")));
     }
     fs::remove_dir_all(dir).unwrap();
 }

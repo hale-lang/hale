@@ -487,6 +487,9 @@ fn refinement_references_cannot_be_supplied_by_an_importer() {
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1, 2]));
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    assert!(main.contains("agreed: require refines(all scales, twice);"));
+    assert!(main.contains("theorem HaleClaims.cost.agreed : type_of% @_root_.c_0 := @_root_.c_0"));
     fs::remove_dir_all(dir).unwrap();
 }
 

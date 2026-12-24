@@ -295,6 +295,18 @@ fn wasm_runtime_keys_use_the_whole_word_and_a_private_ledger() {
     build(&dir);
     let (code, out, err) = prove(&dir);
     assert_eq!(code, 0, "{out} {err}");
+    let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
+    for (n, name, predicate) in [
+        (0, "routed", "no_silent_loss(topic Requests)"),
+        (1, "replies", "no_silent_loss(topic Replies)"),
+        (2, "once", "exactly_once(topic Requests, topic Replies, id, session)"),
+    ] {
+        assert!(main.contains(&format!(
+            "{name}: require {predicate};\n```\n-/\ntheorem HaleClaims.Demo.{name} : type_of% @_root_.c_{n} := @_root_.c_{n}"
+        )), "{main}");
+    }
+    assert_eq!(main.matches("theorem HaleLinked.").count(), 1);
+    assert!(main.contains("theorem HaleLinked.Demo.once.c_2_bytes : type_of% @_root_.c_2_bytes := @_root_.c_2_bytes"));
     let a = &manifest(&dir)["artifact"];
     assert_eq!(a["profile"], "hale-session-v1");
     assert_eq!(a["coverage"]["whole_program"], false);

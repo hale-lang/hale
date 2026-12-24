@@ -23,7 +23,7 @@ pub(super) fn emit<'a>(
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
-) -> Result<(String, String), String> {
+) -> Result<(String, serde_json::Value), String> {
     let target = snap
         .demand_target()
         .map_err(|_| "could not resolve artifact target")?;
@@ -118,5 +118,5 @@ theorem c_{n}_bytes : isolated artifactBytes export_{n} := by
         .collect::<String>();
     let meta = serde_json::json!({"profile":"wasm32-env-notify-v1","size":bytes.len(),
         "target":target.effective.triple,"sha256":digest,"entries":[],"bindings":bindings});
-    Ok((text, format!("  \"artifact\": {meta},\n")))
+    Ok((text, meta))
 }
