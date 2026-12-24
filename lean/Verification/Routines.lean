@@ -182,8 +182,9 @@ def compare (s : State) (o : Order) : Option Test := do
   if o == .eq then return {c with rel := .eq}
   if o == .negative then
     guard (c.b == .lit 0)
-    -- The sign of a byte, whose word is below 256.
-    if c.bytes == 1 then return ⟨8,.lit 127,c.a,.lt⟩
+    -- The sign of a byte. The record can hold the whole register, since
+    -- equality at one byte reads only the low one.
+    if c.bytes == 1 then return ⟨8,.lit 127,.band c.a (.lit 255),.lt⟩
   let rel := if o == .lt || o == .below || o == .negative then Rel.lt else Rel.le
   let unsigned := o == .below || o == .most
   if c.bytes == 8 then

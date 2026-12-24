@@ -851,7 +851,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   if op == 0x24 then
     -- AND AL,imm8, the short form of the first of the rules below.
     let v := Term.band (s.get 0) (.lit (2^64 - 256 + (← code[p+1]?)))
-    return .go (p+2) {s.put 0 v with flags := some ⟨1, v, .lit 0, .eq⟩}
+    return .go (p+2) {s.put 0 v with flags := some ⟨1, .band v (.lit 255), .lit 0, .eq⟩}
   if (op == 0x80 || op == 0xd0 || op == 0xfe) && (code[p+1]?).any (· / 64 == 3) then
     -- On the low byte of a register, the rest of which stays: AND
     -- with a literal, SHR by one, INC and DEC. Without REX the
@@ -866,7 +866,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     match op, m / 8 % 8 with
     | 0x80, 4 =>
       let v := Term.band x (.lit (2^64 - 256 + (← code[p+2]?)))
-      return .go (p+3) {s.put r v with flags := some ⟨1, v, .lit 0, .eq⟩}
+      return .go (p+3) {s.put r v with flags := some ⟨1, .band v (.lit 255), .lit 0, .eq⟩}
     | 0xd0, 5 =>
       return .go (p+2) {s.put r (.bor rest (.shr (.band x (.lit 255)) 1)) with flags := none}
     | 0xfe, 0 =>

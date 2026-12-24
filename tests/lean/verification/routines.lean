@@ -264,3 +264,10 @@ example : passed [(false,(· == some 9)),(false,(· == some 2)),(false,(· == so
     [some 9,some 7] = false := by decide +kernel
 example : passed [(false,(· == some 9)),(true,(· == some 2)),(false,(· == some 7))]
     [some 7,some 9] = false := by decide +kernel
+-- and al,0x80; js L; mov eax,1; ret; L: mov eax,2; ret. The sign is the
+-- byte's, whatever the rest of the register holds. The same for the form
+-- that names its register.
+example : sysWord [0x24,0x80,0x78,6,0xb8,1,0,0,0,0xc3,0xb8,2,0,0,0,0xc3] 0x100 = some 1 := by decide +kernel
+example : sysWord [0x24,0x80,0x78,6,0xb8,1,0,0,0,0xc3,0xb8,2,0,0,0,0xc3] (2^63+0x80) = some 2 := by decide +kernel
+example : sysWord [0x80,0xe0,0x80,0x78,6,0xb8,1,0,0,0,0xc3,0xb8,2,0,0,0,0xc3] 0x100 = some 1 := by decide +kernel
+example : sysWord [0x80,0xe0,0x80,0x78,6,0xb8,1,0,0,0,0xc3,0xb8,2,0,0,0,0xc3] (2^63+0x80) = some 2 := by decide +kernel
