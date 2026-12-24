@@ -6,6 +6,46 @@ open Source
 
 variable {s : Shape} {v : View}
 
+/-- Supply one store count per result slot. A count can only select
+    a prefix that includes this word. A short schedule uses the final
+    memory for any remaining slots. -/
+private def readAt (p : Program s) (counts : List Nat) (codec : Codec v) (m : Memory) : List W :=
+  (List.finRange p.stores.length).map fun i =>
+    let k := max (i.val + 1) (counts[i.val]?.getD p.stores.length)
+    let prior := commit (inputs s v m) codec (p.stores.take k) m
+    ((p.stores.get i).target v).word v prior
+
+private theorem readAt_eq (p : Program s) (counts : List Nat) (disjoint : p.stores.Pairwise apart)
+    (codec : Codec v) (m : Memory) :
+    readAt p counts codec m = p.stores.map (fun a => (a.target v).word v (p.after codec m)) := by
+  unfold readAt
+  apply List.ext_getElem
+  · simp
+  intro j hj hk
+  simp only [List.getElem_map, List.getElem_finRange, List.get_eq_getElem]
+  have h : j < p.stores.length := by simpa using hk
+  let k := max (j + 1) (counts[j]?.getD p.stores.length)
+  have before : j < k := Nat.lt_of_succ_le (Nat.le_max_left _ _)
+  have mem : p.stores[j] ∈ p.stores.take k := by
+    have h' : j < (p.stores.take k).length := by simp; omega
+    have z := List.getElem_mem h'
+    rw [List.getElem_take] at z
+    exact z
+  exact (written disjoint.take mem).trans (written disjoint (List.mem_of_mem_take mem)).symm
+
+/-- When a result slot has a single observation time, check the
+    ordered execution once. No second evaluation of the call tree. -/
+theorem atReads (r : Source.Routine s) (p : Program s) (counts : List Nat)
+    (disjoint : p.stores.Pairwise apart)
+    (source : ∀ v (codec : Codec v) m, r.run v codec m =
+      if s.valid && p.valid then
+        some (eval (extend (inputs s v m) (readAt p counts codec m)) p.result, p.after codec m)
+      else none) :
+    Source.Projects r (fun _ codec m => p.run codec m) := by
+  intro v codec m _
+  rw [source, readAt_eq p counts disjoint]
+  rfl
+
 private abbrev Samples := Nat → List (W × W)
 
 /-- Only destinations already written at step k may be sampled. -/
@@ -39,6 +79,9 @@ private def pick {n : Nat} (i : Expr n .word) : List (W × W) → Expr n .word
 private def fill (xs : Samples) (total : Nat) :
     {n : Nat} → Code n → Nat → Code n × Nat
   | _, .pure b, k => (.pure b, k)
+  -- Only path-sensitive sequences have an early exit. A symbolic
+  -- scatter program has a single store schedule.
+  | _, .branch c yes no, k => (.branch c yes no, k)
   | _, .range lo hi inc next, k =>
     let (r, j) := fill xs total next k
     (.range lo hi inc r, j)

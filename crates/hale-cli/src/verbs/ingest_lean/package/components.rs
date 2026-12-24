@@ -4,7 +4,7 @@
 use super::{rows, Command, Path, Value};
 use crate::verbs::buffer_reports;
 use serde::de::DeserializeOwned;
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 // Only typed integer literals and Booleans reach the Lean source.
 fn field<T: DeserializeOwned>(row: &Value, key: &str) -> Result<T, String> {
@@ -120,6 +120,61 @@ example : HaleIR.Buffer.Source.Checked source_{id}
     Ok(())
 }
 
+/// A routine without a symbolic buffer: its arrays and its totality.
+fn routine(row: &Value, lean: &mut String) -> Result<(), String> {
+    if row["status"] != "proved" {
+        return Ok(());
+    }
+    let id = index(row, "function")?;
+    let widths: Vec<Option<usize>> = field(row, "widths")?;
+    contract(row, buffer_reports::sequence(id, &widths))?;
+    let widths = widths.iter().map(optional).collect::<Vec<_>>().join(", ");
+    writeln!(
+        lean,
+        "
+example : HaleTrace.Arrays.Returns source_{id} := returns_{id}
+example : shape_{id}.widths = [{widths}] := rfl"
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// The report of a linked entry, against the premises of the theorem.
+pub(super) fn linked(row: &Value, id: u64) -> Result<(), String> {
+    let registers: Vec<u32> = field(row, "registers")?;
+    let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
+    let symbol: String = field(row, "symbol")?;
+    let place = [field(row, "address")?, field(row, "offset")?, field(row, "window")?];
+    contract(row, buffer_reports::linked(id as usize, &symbol, &registers, &runtime, place))
+}
+
+/// The theorem is about these registers, these runtime addresses and the
+/// code read at this address, for the reader of the artifact's target.
+fn entry(row: &Value, target: &str, lean: &mut String) -> Result<(), String> {
+    let id = index(row, "function")?;
+    let (reader, stack) = if target.starts_with("aarch64") {
+        ("followARM", 31)
+    } else if target.starts_with("x86_64") {
+        ("followSysV", 4)
+    } else {
+        return Err("no reader for a linked buffer entry on this target".into());
+    };
+    let registers: Vec<u32> = field(row, "registers")?;
+    let runtime: BTreeMap<String, u64> = field(&row["runtime"], "targets")?;
+    let quiet: Vec<u64> = runtime.into_values().collect();
+    let address: u64 = field(row, "address")?;
+    let window = index(row, "window")?;
+    writeln!(
+        lean,
+        "
+example : array_window_{id}.length = {window} := by decide +kernel
+example : HaleTrace.Arrays.Carries {quiet:?} {stack} {registers:?} source_{id}
+    (HaleTrace.{reader} {address} [] {quiet:?} array_window_{id}) := carries_{id}"
+    )
+    .unwrap();
+    Ok(())
+}
+
 fn components(row: &Value, lean: &mut String) -> Result<(), String> {
     let id = index(row, "function")?;
     let complete: bool = field(row, "complete")?;
@@ -209,6 +264,9 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
     for row in m["buffers"].as_array().into_iter().flatten() {
         buffer(row, &mut checks)?;
     }
+    for row in m["array_routines"].as_array().into_iter().flatten() {
+        routine(row, &mut checks)?;
+    }
     let mut operands = false;
     for row in m["external_transfers"].as_array().into_iter().flatten() {
         if row["origin"] == "buffer" {
@@ -222,6 +280,12 @@ pub(super) fn check(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<()
         }
     }
 
+    let artifact = &m["artifact"];
+    for row in artifact["buffers"].as_array().into_iter().flatten() {
+        if row["status"] == "linked" {
+            entry(row, artifact["target"].as_str().unwrap_or_default(), &mut checks)?;
+        }
+    }
     if checks.is_empty() {
         return Ok(());
     }

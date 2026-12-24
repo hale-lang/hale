@@ -274,12 +274,14 @@ impl Evaluator<'_> {
         }
         let a = self.accesses.as_mut().unwrap();
         let old = std::mem::replace(&mut a.ports, ports);
-        let parent = a.record.as_mut().map(|trace| trace.enter(params));
+        let parent = a.record.as_mut().map(|trace| (trace.enter(params), trace.outer(Vec::new())));
         let result = self.buffer_body(f, scope, d);
         let a = self.accesses.as_mut().unwrap();
         a.ports = old;
-        if let Some(frame) = parent {
-            a.record.as_mut().unwrap().leave(frame, f, actuals, result?)
+        if let Some((frame, after)) = parent {
+            let trace = a.record.as_mut().unwrap();
+            trace.outer(after);
+            trace.leave(frame, f, actuals, result?)
         } else {
             result
         }

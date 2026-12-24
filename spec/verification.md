@@ -1946,7 +1946,7 @@ name denotes an outstanding obligation. Naming it confers no evidence.
 | `require noninterference(all G, secret)` | Any two inputs differing only at the named parameter give equal returns. This observation excludes time, memory traffic and other traces. |
 | `require invariant(all G, P)` | The formula holds at initialization and is preserved by every write. A primitive unsigned field proves a nonpositive lower bound by its range. |
 | `require preserves(all G, P)` | Every assignment satisfies P over the states immediately before and after it. |
-| `require terminates(all G)` | Each invocation finishes in a finite number of abstract expression steps. |
+| `require terminates(all G)` | Each invocation finishes in a finite number of abstract expression steps. For a function with fixed array parameters this includes that every subscript is inside its array, on every path and for every input. |
 | `require deadlock_free(all G)` | No invocation can wait. This sufficient condition covers the straight-line fragment. General blocking needs a wait graph and blocking semantics. |
 | `require exactly_once(topic T, topic U, id)` | Each accepted request has exactly one corresponding outcome across retries and recovery. Both topics must be keyed by the named field with matching types. Identity, acknowledgement and recovery histories remain required. |
 | `require exactly_once(topic T, topic U, id, session)` | The first successful delivery for the selected identity produces one reply. Duplicate deliveries produce none in this worker incarnation. |
@@ -3967,21 +3967,57 @@ An intermediate load may read a word already assigned in the same
 output before later stores to distinct words. The compiler uses
 `Scatter.written` for both the prefix ending at the load and the
 whole list of stores. The two observations agree because the stores
-are pairwise disjoint. Calls share the prefix count. Lean checks both
-ends of this substitution against the ordered execution and the
-projected result with its final memory. This rule requires all store
-values to depend only on inputs. It does not allow reading a future
+are pairwise disjoint. Calls share the prefix count. When a destination
+is observed at a single prefix, `Scatter.atReads` can select that
+prefix per word and check the ordered execution once. The prefix must
+include the word's own store. For different observation times of the
+same word, `Scatter.readbacks` substitutes each individual load. Both
+proofs check the return and final memory, including failed accesses.
+This rule requires all store values to depend only on inputs. It does not allow reading a future
 destination, overwriting a word, or assuming another array is disjoint.
 
 The `buffers[].execution` row records a separate proof or an open
 projection. An unavailable callee, an input-dependent range, or more
 than 128 ordered operations leaves this extra projection open.
 Independent arithmetic and footprint proofs remain available.
-Selecting the checked declarations, resolving
-parameter ports and copying the loop body into the source routine
-remain trusted. The proof checks evaluation of those steps and calls,
+An array function that these projections refuse can have an ordered
+routine of its own, described next. Selecting the checked declarations,
+resolving parameter ports and copying the loop body into the source
+routine remain trusted. The proof checks evaluation of those steps and calls,
 including argument substitution, against the actual projected values
 and effects.
+
+#### Branches, readback and overlap in one array
+
+A function that branches around its array accesses, stores what it has
+read back, or uses a subscript that depends on the input has no single
+substituted buffer. Its steps are recorded in order instead, as another
+`source_F`. An `if` forks the routine: an arm carries its own steps and
+everything that follows it. The right operand of `&&` and `||` belongs
+to the path that evaluates it, so a read behind a guard is made only
+where the guard holds.
+
+`returns_F` states that this routine has a result for every memory,
+every scalar argument and every address of each array. The routine
+fails at an access outside its array, so the theorem gives the bounds
+of every access on every path that some input takes. A subscript is
+shown to be inside by the comparisons of its path with literals, for a
+word plus a constant, a constant minus a word, or a word under a
+literal mask. Two's complement wrapping is included: `i < 4` alone does
+not bound a signed `i`.
+The words of all steps, written out over the inputs, may have at most
+16,384 operations and leaves between them. A word that is doubled in a
+loop reaches that after eleven rounds, and the routine is then refused.
+
+A selected function's routine is certified under `terminates`, and the
+certificate is refused as `uncertified` when a subscript is not shown
+to be in bounds. `array_routines[]` in the manifest lists each routine
+with its array `widths`, its `status` and the premise `live_layout`. A
+branch inside a loop, a loop whose range depends on the input and more
+than 128 recorded operations have no routine. The operations count
+once for each path that contains them.
+
+#### Calls in ordered routines
 
 With `--lean-derive`, `buffers[].execution.calls` can name an additional
 `buffer_calls_F` theorem for a writing function with calls. It includes
@@ -7374,6 +7410,79 @@ register shifted left by up to three bits, `LSL` by one to three, and
 `MUL`. A term of the tree can be a wrapping product. The record
 analysis of the next section still refuses a product stored to a state
 word.
+
+### Array entries in caller memory
+
+A free function that writes a caller's fixed array has an ordered
+source routine, `source_F`, when `buffers[].execution` is proved or
+`array_routines[]` has a `returns_F` for it. With
+`--lean-artifact` on Linux x86-64 and macOS ARM64, `carries_F` holds
+the linked entry to that routine. It says, for every memory, every
+register at entry and every address of each array:
+
+- the source has a result, so every subscript is inside its array;
+- every run of the entry returns, and returns the source's word;
+- every byte the entry loads or stores is in a declared array;
+- the entry leaves the source's bytes in every declared array.
+
+The arrays can overlap in any way, partly or as one array passed
+twice. The check keeps the order of a load and a store, or of two
+stores, unless their addresses are a constant distance of a word or
+more apart in one array. Different array parameters are never assumed
+apart. On a branch each path is compared with the paths of the source
+that some input takes together with it, and a comparison the compiler
+merged, such as one unsigned test for a lower and an upper bound, is
+held to the source's own tests. A load narrower than a word, a 32-bit operation and a product of
+sign- or zero-extended halves are compared with the source's word by
+the bits the source keeps.
+
+The entry's calls are to `lotus_arena_create_subregion`,
+`lotus_arena_destroy` and `lotus_set_caller_arena`. Such a call can
+return any word and can change any byte outside the declared arrays.
+Any other call is refused. `artifact.buffers[]` gives each function's
+`status`. A `linked` row names the theorem, the entry's address and
+window, the argument registers, the runtime addresses and the premises
+the theorem leaves to the caller and the runtime:
+
+| premise | meaning |
+|---|---|
+| `live_layout` | each array's words are mapped for the whole call |
+| `arrays_outside_entry_frame` | no array overlaps the entry's own stack frame |
+| `runtime_calls_return` | the three runtime calls return |
+| `runtime_calls_preserve_declared_arrays` | they change no byte of a declared array |
+
+A 128-bit register is read as two words. The readers follow the moves
+of 16 and 8 bytes between memory, vector registers and general
+registers, the moves of a half within and between vector registers, the
+bitwise operations, and addition and subtraction of the two halves
+(SSE2 on x86-64, AdvSIMD on ARM64). A 16-byte load is two loads and a
+16-byte store two stores, the lower address first, and both words are
+loaded before either is stored. A vector register keeps nothing across
+a call, and one that has not been written since is not read. An x86-64
+form that faults on a misaligned address is followed only in the
+entry's own frame, where the address is known. An ARM64 entry that
+writes V8 to V15 is refused, since their low halves belong to the
+caller. Operations on narrower lanes, vector multiplication and shifts,
+constants loaded from beside the code, and VEX and EVEX instructions on
+vectors are not followed.
+
+An `open` row gives the reason: an argument on the stack, a function
+with no entry of its own in the file, an entry of 1024 bytes or more,
+or an entry that uses vector registers in a way the reader does not
+follow. Any other instruction the
+reader does not follow makes Lean refuse the package. A package whose
+only linked evidence is of this kind has the profile `hale-buffer-v1`.
+If every such row is open, and there is nothing else to link, there is
+no package and the first reason is reported.
+
+`carries_F` is evidence about the function. It is not a linked binding
+of a claim about its result, and such a claim stays in
+`model_only_ordinals`. `hale ingest-lean` requires `execution_F` or
+`returns_F` beside it, checks its statement against the row and counts
+it under `instruction_semantics`. A function whose ordered routine is
+open has no row. Hale does not check a fixed array's subscript at run time. For such a
+function `bounds_F`, where the package has it, speaks of the source
+alone, and nothing is shown of the entry.
 
 ### Linked Wasm service histories
 

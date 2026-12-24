@@ -63,8 +63,10 @@ fn ordered_call_targets_are_checked_even_for_discarded_and_pure_results() {
         // the different return or the different memory respectively.
         let split_id = id("split");
         let trace = block(&format!("def source_{split_id} :"), "\n/-");
-        assert!(trace.contains("Scatter.readbacks"));
+        assert!(trace.contains("Scatter.atReads"));
+        assert!(trace.contains("[1, 2] (by decide +kernel)"));
         for (before, after) in [
+            ("[1, 2] (by decide +kernel)", "[2, 2] (by decide +kernel)"),
             ("(.load 2 (.lit (0 :", "(.load 2 (.lit (1 :"),
             ("(.store 2 (.lit (1 :", "(.store 2 (.lit (0 :"),
         ] {
@@ -214,6 +216,8 @@ fn main() {}
     let b = &m["buffers"][0];
     assert_eq!(b["execution"]["calls"]["status"], "proved");
     assert_eq!(b["store"]["words"][0]["readback_count"], 2);
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    assert!(proof.contains("Scatter.readbacks source_"));
     if lake().is_some() {
         let (code, out, err) = run(
             &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],

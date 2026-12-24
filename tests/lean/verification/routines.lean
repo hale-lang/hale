@@ -98,3 +98,28 @@ example : words [0xc5,0xfc,0x77] = [some 0,some 0,some 0,some 0] := by decide +k
 -- A 128-bit VMOVUPS clears the upper half and the older MOVUPS does not.
 example : words [0xc5,0xf8,0x10,0x06] = [some 11,some 12,some 0,some 0] := by decide +kernel
 example : words [0x0f,0x10,0x06] = [some 11,some 12,some 13,some 14] := by decide +kernel
+
+-- One register takes two words from memory, then a constant of the image,
+-- and is stored: the constant is what arrives. movups xmm0,[rsi]; movaps
+-- xmm0,[rip+0xff6]; movups [rdi],xmm0.
+private def constant (code : List Nat) (read : Code → Routine) (dst src : Nat) : Option Nat := do
+  let r := read ⟨0,code.length,packed 8 code,[(0x1000,16,21+22*2^64)]⟩
+  let (a,h) ← ({} : Heap).alloc (handle 0) 16 8
+  let (b,h) ← h.alloc (handle 0) 16 8
+  let h ← h.store a 8 11
+  let h ← h.store (a+8) 8 12
+  let (v,_) ← program.run 64 r (r.read 0 {}) [(dst,some b),(src,some a)] [] 0 h
+  v
+
+private def sysConstant (i : Nat) : Option Nat :=
+  constant [0x0f,0x10,0x06,0x0f,0x28,0x05,0xf6,0x0f,0,0,0x0f,0x11,0x07,0x48,0x8b,0x47,8*i,0xc3]
+    (readSys []) 7 6
+
+example : [0,1].map sysConstant = [some 21,some 22] := by decide +kernel
+
+-- ldr q0,[x1]; adrp x8 to the next page; ldr q0,[x8]; str q0,[x0].
+private def armConstant (i : Nat) : Option Nat :=
+  let words := [0x3dc00020,0xb0000008,0x3dc00100,0x3d800000,0xf9400000+i*1024,0xd65f03c0]
+  constant (words.flatMap fun w => (List.range 4).map fun k => w / 256^k % 256) (readArm []) 0 1
+
+example : [0,1].map armConstant = [some 21,some 22] := by decide +kernel

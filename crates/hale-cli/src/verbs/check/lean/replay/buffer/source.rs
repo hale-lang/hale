@@ -1,7 +1,7 @@
 //! Connect ordered source operations to the same memory and result
 //! observation as the symbolic buffer. Pure suffixes are HaleIR.Program.
-use super::{reports, word, ApplicationModel, Buffer, FunctionKind};
-use hale_model::proof::{BufferSource, BufferStep};
+use super::{super::refinement::flag, reports, word, ApplicationModel, Buffer, FunctionKind};
+use hale_model::proof::{BufferSource, BufferStep, Sequence, Term, WordStore};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -34,18 +34,22 @@ fn trace(
     calls: &mut Vec<(usize, usize)>,
 ) {
     for step in &source.steps {
-        if let BufferStep::Call(name, _, child) = step {
-            let id = function(m, name).expect("callee resolved during source serialization");
-            calls.push((owner, id));
-            trace(m, id, child, calls);
+        match step {
+            BufferStep::Call(name, _, child) => {
+                let id = function(m, name).expect("callee resolved during source serialization");
+                calls.push((owner, id));
+                trace(m, id, child, calls);
+            }
+            BufferStep::Exit(_, body) => trace(m, owner, body, calls),
+            _ => {}
         }
     }
 }
 
 // Work backwards. A pure call and its continuation can use the
 // existing program evaluator without introducing memory instructions.
-fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> {
-    let mut n = source.params.len() + source.steps.iter().filter(|s| s.binds()).count();
+fn steps(m: &ApplicationModel, source: &BufferSource, inputs: usize) -> Option<(bool, String)> {
+    let mut n = inputs + source.steps.iter().filter(|s| s.binds()).count();
     let mut pure = true;
     let mut tail = format!("(.result {})", word(&source.result));
     for step in source.steps.iter().rev() {
@@ -79,9 +83,15 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
                 pure = false;
                 format!("(.load {p} {} {next})", word(i))
             }
+            BufferStep::Exit(p, body) => {
+                let (body_pure, body) = steps(m, body, n)?;
+                let next = code(pure, tail);
+                pure = false;
+                format!("(.branch {} {} {next})", flag(p), code(body_pure, body))
+            }
             BufferStep::Call(name, args, child) => {
                 let id = function(m, name)?;
-                let (callee_pure, body) = steps(m, child)?;
+                let (callee_pure, body) = steps(m, child, child.params.len())?;
                 let (callee, next) = if pure && callee_pure {
                     (body, tail)
                 } else {
@@ -98,18 +108,41 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
     Some((pure, tail))
 }
 
-// The ordinary projection reduces by definition unless a load sees a
-// proper, nonempty prefix of the stores. Calls share the same memory.
-fn intermediate(source: &BufferSource, written: &mut usize, total: usize) -> bool {
-    source.steps.iter().any(|step| match step {
-        BufferStep::Store(..) => {
-            *written += 1;
-            false
+/// Whether every call of the source resolves, so that `emit` writes it.
+pub(super) fn resolved(m: &ApplicationModel, source: &BufferSource) -> bool {
+    steps(m, source, source.params.len()).is_some()
+}
+
+// Number of stores that precede each output load, including across calls.
+fn read_times<'a>(source: &'a BufferSource, written: &mut usize, reads: &mut Vec<(usize, &'a Term)>) {
+    for step in &source.steps {
+        match step {
+            BufferStep::Store(..) => *written += 1,
+            BufferStep::Load(_, i) if *written != 0 => reads.push((*written, i)),
+            BufferStep::Call(_, _, body) => read_times(body, written, reads),
+            _ => {}
         }
-        BufferStep::Load(..) => 0 < *written && *written < total,
-        BufferStep::Call(_, _, body) => intermediate(body, written, total),
-        _ => false,
-    })
+    }
+}
+
+// When the closed destination is known and each slot has one read
+// time, the kernel can compare against the result expression directly.
+// Otherwise the proof indexes individual loads in the ordered body.
+fn schedule(stores: &[WordStore], reads: &[(usize, &Term)]) -> Option<Vec<usize>> {
+    let mut counts = vec![0; stores.len()];
+    for &(k, index) in reads {
+        let slot = stores.iter().position(|store| &store.index == index)?;
+        if counts[slot] != 0 && counts[slot] != k {
+            return None;
+        }
+        counts[slot] = k;
+    }
+    for k in &mut counts {
+        if *k == 0 {
+            *k = stores.len();
+        }
+    }
+    Some(counts)
 }
 
 pub(super) fn emit(
@@ -124,7 +157,7 @@ pub(super) fn emit(
         Ok(source) => source,
         Err(reason) => return json!({"status":"open","reason":reason}),
     };
-    let Some((pure, term)) = steps(m, source) else {
+    let Some((pure, term)) = steps(m, source, source.params.len()) else {
         return json!({"status":"open","reason":"unresolved application callee"});
     };
     let body = code(pure, term);
@@ -134,19 +167,23 @@ pub(super) fn emit(
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let total = b
-        .assignment
-        .as_ref()
-        .expect("ordered write projection")
-        .stores
-        .len();
-    let projection = if total > 1 && intermediate(source, &mut 0, total) {
+    let stores = &b.assignment.as_ref().expect("ordered write projection").stores;
+    let mut reads = Vec::new();
+    if stores.len() > 1 {
+        read_times(source, &mut 0, &mut reads);
+    }
+    let projection = if reads.iter().any(|(k, _)| *k < stores.len()) {
         const READBACK: &str =
             include_str!("../../../../../../../../lean/Verification/Readback.lean");
         if !out.contains(READBACK) {
             out.push_str(READBACK);
         }
-        format!("(HaleIR.Buffer.Scatter.readbacks source_{id} assign_{id} (by decide +kernel) (fun _ _ _ => rfl) (fun _ _ _ => rfl))")
+        if let Some(counts) = schedule(stores, &reads) {
+            let counts = counts.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+            format!("(HaleIR.Buffer.Scatter.atReads source_{id} assign_{id} [{counts}] (by decide +kernel) (fun _ _ _ => rfl))")
+        } else {
+            format!("(HaleIR.Buffer.Scatter.readbacks source_{id} assign_{id} (by decide +kernel) (fun _ _ _ => rfl) (fun _ _ _ => rfl))")
+        }
     } else {
         "(fun _ _ _ _ => rfl)".to_owned()
     };
@@ -199,6 +236,33 @@ theorem buffer_calls_{id} : HaleIR.Buffer.Source.Bound lower full {id} [{expecte
     .unwrap();
     execution["calls"] = json!({"status":"proved","theorem":format!("buffer_calls_{id}")});
     execution
+}
+
+/// The routine of a function without a symbolic buffer, and the theorem
+/// that it has a result wherever its arrays lie.
+pub(super) fn sequence(out: &mut String, m: &ApplicationModel, id: usize, s: &Sequence) -> Value {
+    let Some((pure, term)) = steps(m, &s.source, s.source.params.len()) else {
+        return reports::unsequenced(id, "unresolved application callee");
+    };
+    if !hale_types::proof::bounds::hold(s) {
+        return reports::unsequenced(id, "a subscript is not shown to be in bounds on every path");
+    }
+    let widths = s.widths.iter().map(|w| super::index(*w)).collect::<Vec<_>>().join(", ");
+    let params = s.source.params.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+    writeln!(
+        out,
+        "
+def shape_{id} : HaleIR.Buffer.Shape := ⟨[{widths}], [], []⟩
+def source_{id} : HaleIR.Buffer.Source.Routine shape_{id} :=
+  ⟨[{params}], {}⟩
+theorem returns_{id} : HaleTrace.Arrays.Returns source_{id} := HaleTrace.Arrays.returns (by
+    first
+    | decide +kernel
+    | fail \"the routine of source_{id} is not shown to stay in bounds\")",
+        code(pure, term)
+    )
+    .unwrap();
+    reports::sequence(id, &s.widths)
 }
 
 pub(super) fn include_calls(definitions: &mut String) {

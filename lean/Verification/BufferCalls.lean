@@ -18,6 +18,7 @@ def Code.sites (owner : Fn) : {n : Nat} → Code n → List CallSite
   | _, .load _ _ tail | _, .store _ _ _ tail => Code.sites owner tail
   | _, .call fn body _ tail =>
       ⟨owner, fn⟩ :: (Code.sites fn body ++ Code.sites owner tail)
+  | _, .branch _ y z => Code.sites owner y ++ Code.sites owner z
 
 def Code.Calls (p : Fn → Fn → Prop) (owner : Fn) : {n : Nat} → Code n → Prop
   | _, .pure body => Program.Calls p owner body
@@ -25,6 +26,7 @@ def Code.Calls (p : Fn → Fn → Prop) (owner : Fn) : {n : Nat} → Code n → 
   | _, .load _ _ tail | _, .store _ _ _ tail => Code.Calls p owner tail
   | _, .call fn body _ tail =>
       p owner fn ∧ Code.Calls p fn body ∧ Code.Calls p owner tail
+  | _, .branch _ y z => Code.Calls p owner y ∧ Code.Calls p owner z
 
 variable {p : Fn → Fn → Prop} {owner : Fn} {n : Nat}
 
@@ -50,6 +52,9 @@ theorem Code.calls {code : Code n}
   | call _ _ _ _ inner outer =>
     simp only [Code.sites, List.forall_mem_cons, List.forall_mem_append] at h
     exact ⟨h.1, inner h.2.1, outer h.2.2⟩
+  | branch _ _ _ y z =>
+    simp only [Code.sites, List.forall_mem_append] at h
+    exact ⟨y h.1, z h.2⟩
 
 variable {s : Shape} {r : Routine s} {l : Lower} {m : Model} {expected : List CallSite}
   {model : Semantics} {value : Expr s.reads.length .word}

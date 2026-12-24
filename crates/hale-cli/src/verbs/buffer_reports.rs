@@ -49,6 +49,38 @@ pub(super) fn execution(id: usize) -> Value {
     json!({"theorem":format!("execution_{id}"), "status":"proved", "observation":"return_and_memory", "little_endian_requires":[FITS]})
 }
 
+/// A function with ordered steps and no symbolic buffer.
+pub(super) fn sequence(id: usize, widths: &[Option<usize>]) -> Value {
+    json!({"function":id,"status":"proved","theorem":format!("returns_{id}"),"widths":widths,
+        "bounds":"proved","observation":"return_and_memory","requires":["live_layout"]})
+}
+
+pub(super) fn unsequenced(id: usize, reason: &str) -> Value {
+    json!({"function":id,"status":"open","reason":reason})
+}
+
+/// The linked entry held to the ordered routine. Its premises are about
+/// the runtime and the caller, and none is about how two arrays lie.
+pub(super) fn linked(
+    id: usize,
+    symbol: &str,
+    registers: &[u32],
+    runtime: &std::collections::BTreeMap<String, u64>,
+    [address, offset, window]: [u64; 3],
+) -> Value {
+    json!({"function":id,"symbol":symbol,"status":"linked","theorem":format!("carries_{id}"),
+        "source":format!("source_{id}"),"evidence":"instruction-semantics",
+        "observation":"return_and_declared_arrays","bounds":"proved",
+        "address":address,"offset":offset,"window":window,"registers":registers,
+        "runtime":{"targets":runtime},
+        "requires":["live_layout","arrays_outside_entry_frame","runtime_calls_return",
+            "runtime_calls_preserve_declared_arrays"]})
+}
+
+pub(super) fn unlinked(id: usize, symbol: &str, reason: &str) -> Value {
+    json!({"function":id,"symbol":symbol,"status":"open","reason":reason})
+}
+
 pub(super) fn scalar(
     ordinal: u64,
     member: usize,

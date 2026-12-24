@@ -750,6 +750,7 @@ pub(crate) fn identity_options(
             || (!facts.keyed_ledgers.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
+            || facts.buffers.keys().any(|f| facts.ordered(f))
             || wasm_methods
             || native_methods
             || facts.methods.values().any(Result::is_ok)
