@@ -8,8 +8,8 @@
 //! still defines, and the copies the compiler emitted for their types.
 mod wasm;
 use super::{super::session, *};
-use crate::verbs::check::lean::replay::structural_calls;
-use hale_model::proof::structural::Sort;
+use crate::verbs::check::lean::{replay::structural_calls, structural_functions};
+use hale_model::proof::structural::{Function, Sort};
 use hale_types::proof::{structural::Proof, Evidence};
 
 const ROUTINES: &str = include_str!("../../../../../../../../../lean/Verification/Routines.lean");
@@ -136,11 +136,9 @@ fn routines<'a>(
     arm: bool,
 ) -> Result<Vec<Routine<'a>>, String> {
     let program = source.proof.program;
-    let named = source
-        .proof
-        .order
-        .iter()
-        .map(|&i| (program.functions[i].name.as_str(), i))
+    let named = structural_functions(&source.proof)
+        .into_iter()
+        .map(|i| (program.functions[i].name.as_str(), i))
         .collect::<BTreeMap<_, _>>();
     let mut local = BTreeMap::new();
     for s in file.symbols() {
@@ -250,12 +248,24 @@ fn tables(
 }
 
 /// The same data as Lean literals: address, size and bytes.
-pub(in super::super) fn constants(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<String, String> {
+pub(in super::super) fn constants(
+    file: &object::File<'_>,
+    w: &Window<'_>,
+    arm: bool,
+) -> Result<String, String> {
     let rows = tables(file, w, arm)?
         .iter()
         .map(|(a, d)| format!("({a},{},{})", d.len(), number(d)))
         .collect::<Vec<_>>();
     Ok(lean_list(&rows))
+}
+
+/// The word arguments of a function, by position.
+fn words(f: &Function) -> impl Iterator<Item = (usize, &Sort)> {
+    f.inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s == Sort::Word)
 }
 
 fn number(bytes: &[u8]) -> String {
@@ -270,7 +280,7 @@ fn number(bytes: &[u8]) -> String {
 /// claim, and what a completed call of a source function has to be.
 fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<usize, u64>) {
     let program = source.proof.program;
-    let order = &source.proof.order;
+    let order = &structural_functions(&source.proof);
     let families = order
         .iter()
         .flat_map(|i| {
@@ -310,12 +320,34 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
             .unwrap();
         }
     }
+    // The compiler builds a word that every caller passes into the
+    // function, and then no caller sets its register.
+    for i in order.iter().filter(|i| linked.contains_key(i)) {
+        let f = &program.functions[*i];
+        for (j, _) in words(f) {
+            let xs = (0..f.inputs.len())
+                .map(|k| if k == j { " x" } else { " _" })
+                .collect::<String>();
+            writeln!(
+                text,
+                "/-- Every call the source makes of `{}` has the same word as argument {j}. -/
+def fixed{i}_{j} : Bool :=
+  match commandCalls.filterMap (fun | ⟨_,.r{i}{xs}⟩ => some x | _ => none) with
+  | [] => false
+  | x :: rest => rest.all (· == x)",
+                f.name
+            )
+            .unwrap();
+        }
+    }
     writeln!(
         text,
         "/-- The call was this one: it went to the function's linked address
-    with the call's arguments, and returned its value. -/
-def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Option Nat)
-    (next : HaleCommand.Heap) : (Σ A : Type, Request A) → Bool"
+    with the call's arguments, except for `omitted` words that are the
+    same in every source call (`passed`). The answer has the words the
+    function may read and the check that it returned the call's value. -/
+def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (omitted : Nat) :
+    (Σ A : Type, Request A) → List (List (Option Nat) × Returns)"
     )
     .unwrap();
     let holds = |s: &Sort, heap: &str, value: &str, place: &str| match s {
@@ -325,37 +357,54 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Opt
     for i in order {
         let f = &program.functions[*i];
         let Some(address) = linked.get(i) else {
-            writeln!(
-                text,
-                "  | ⟨_,.r{i}{}⟩ => false",
-                " _".repeat(f.inputs.len())
-            )
-            .unwrap();
+            writeln!(text, "  | ⟨_,.r{i}{}⟩ => []", " _".repeat(f.inputs.len())).unwrap();
             continue;
         };
         let xs = (0..f.inputs.len())
             .map(|j| format!(" x{j}"))
             .collect::<String>();
-        write!(text, "  | ⟨_,.r{i}{xs}⟩ => t == {address}").unwrap();
+        let checks = f
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(j, s)| {
+                let same = holds(s, "h", &format!("x{j}"), "w");
+                match s {
+                    Sort::Word => format!("(fixed{i}_{j},fun w => {same})"),
+                    Sort::Data(_) => format!("(false,fun w => {same})"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         // The first argument of a linked function is its arena.
-        for (j, s) in f.inputs.iter().enumerate() {
-            let place = format!("(args[{}]?.join)", j + 1);
-            write!(text, " && {}", holds(s, "h", &format!("x{j}"), &place)).unwrap();
-        }
         writeln!(
             text,
-            " && {}",
+            "  | ⟨_,.r{i}{xs}⟩ => match t == {address} with
+    | true => (passed omitted [{checks}] args.tail).map fun words =>
+      (args.take 1 ++ words,fun v next => {})
+    | false => []",
             holds(&f.result, "next", &format!("(f{i}{xs})"), "v")
         )
         .unwrap();
     }
-    let addresses = json!(linked.values().collect::<Vec<_>>());
+    let table = linked
+        .iter()
+        .map(|(i, address)| {
+            let f = &program.functions[*i];
+            format!("({address},{})", words(f).count())
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     writeln!(
         text,
-        "/-- A call of a source function is one the source command makes. -/
-def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Option Nat)
-    (next : HaleCommand.Heap) : Bool :=
-  !({addresses} : List Nat).contains t || commandCalls.any (answers t args h v next)
+        "/-- A call of a source function is one the source command makes. The
+    table has each linked address with the number of its arguments that
+    are words. -/
+def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
+    List (List (Option Nat) × Returns) :=
+  match ([{table}] : List (Nat × Nat)).lookup t with
+  | some words => ways (fun omitted => commandCalls.flatMap (answers t args h omitted)) (words+1) 0
+  | none => [(args,fun _ _ => true)]
 end {ns}"
     )
     .unwrap();
@@ -441,9 +490,9 @@ pub(in super::super) fn emit(
         info.push(row);
     }
     let order = if arm {
-        "[0,1,2,3,4,5,6]"
+        "[0,1,2,3,4,5,6,7,500,501,502,503,504,505,506,507]"
     } else {
-        "[7,6,2,1,8,9]"
+        "[7,6,2,1,8,9,500,501,502,503,504,505,506,507]"
     };
     let services = roles
         .iter()
@@ -476,7 +525,9 @@ def targetCommand : Option HaleCommand.Result :=
 
 theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
   unfold HaleCommand.agrees sourceCommand
-  decide +kernel
+  first
+    | decide +kernel
+    | fail \"the linked command does not print the source's line in the source's steps\"
 ",
         calls.checks,
         constants(&file, &main, arm)?

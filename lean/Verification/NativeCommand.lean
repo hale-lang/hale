@@ -28,8 +28,11 @@ inductive Blocks where
 
 def Blocks.get : Blocks → Nat → Option Block
   | .leaf, _ => none
-  | .node here odd even, k =>
-    if k == 0 then here else if k%2 == 1 then odd.get (k/2) else even.get (k/2-1)
+  | .node here odd even, k => match k with
+    | 0 => here
+    | j+1 => match Nat.beq (Nat.mod j 2) 0 with
+      | true => odd.get (Nat.div j 2)
+      | false => even.get (Nat.div j 2)
 
 /-- `k n`, with `n` reduced to a numeral first. A proof by evaluation
     would otherwise carry the expression that computes it along. -/
@@ -41,55 +44,113 @@ def settle {A : Type} (n : Nat) (k : Nat → A) : A :=
 /-- Replace block `i` and continue with the new tree. -/
 def Blocks.set {A : Type} (v : Block) : Nat → Blocks → Nat → (Blocks → A) → A
   | 0, t, _, k => k t
-  | fuel+1, .leaf, i, k =>
-    if i == 0 then k (.node (some v) .leaf .leaf)
-    else if i%2 == 1 then Blocks.leaf.set v fuel (i/2) fun t => k (.node none t .leaf)
-    else Blocks.leaf.set v fuel (i/2-1) fun t => k (.node none .leaf t)
-  | fuel+1, .node here odd even, i, k =>
-    if i == 0 then k (.node (some v) odd even)
-    else if i%2 == 1 then odd.set v fuel (i/2) fun t => k (.node here t even)
-    else even.set v fuel (i/2-1) fun t => k (.node here odd t)
+  | fuel+1, t, i, k => match t with
+    | .leaf => match i with
+      | 0 => k (.node (some v) .leaf .leaf)
+      | j+1 => match Nat.beq (Nat.mod j 2) 0 with
+        | true => Blocks.leaf.set v fuel (Nat.div j 2) fun t => k (.node none t .leaf)
+        | false => Blocks.leaf.set v fuel (Nat.div j 2) fun t => k (.node none .leaf t)
+    | .node here odd even => match i with
+      | 0 => k (.node (some v) odd even)
+      | j+1 => match Nat.beq (Nat.mod j 2) 0 with
+        | true => odd.set v fuel (Nat.div j 2) fun t => k (.node here t even)
+        | false => even.set v fuel (Nat.div j 2) fun t => k (.node here odd t)
+
+/-- Go on with a value that is there, as a numeral. -/
+def known {A : Type} (v : Option Nat) (k : Nat → Option A) : Option A :=
+  match v with
+  | some x => settle x k
+  | none => none
+
+def has : List Nat → Nat → Bool
+  | [], _ => false
+  | a :: rest, n => match Nat.beq a n with
+    | true => true
+    | false => has rest n
 
 structure Heap where
   next : Nat := 0
   blocks : Blocks := .leaf
+  -- The newest blocks by number, before they move to `blocks`. A
+  -- constructor is filled right after its block is allocated.
+  young : List (Nat × Block) := []
   opened : Nat := 0
   -- Open subregions, newest first. The root arena is not among them.
   scopes : List Nat := []
   passes : Nat := 0
 
-def Heap.live (h : Heap) (arena : Nat) : Bool := arena == handle 0 || h.scopes.contains arena
+/- The kernel runs what follows for every event of a linked routine. The
+   tests are of numerals by `Nat.beq` and `Nat.ble`, which it computes
+   directly, and each step continues with reduced values. -/
 
-/-- The live block and offset of `n` bytes at `p`. A freed block and an
-    access past the end of a block have none. -/
-def Heap.at (h : Heap) (p n : Nat) : Option (Nat × Nat × Block) := do
-  guard (p ≥ block 0)
-  let i := (p - block 0) / 2^32
-  let o := (p - block 0) % 2^32
-  let b ← h.blocks.get i
-  guard (h.live b.arena && o+n ≤ b.size)
-  return (i,o,b)
+def Heap.live (h : Heap) (arena : Nat) : Bool :=
+  match Nat.beq arena (handle 0) with
+  | true => true
+  | false => has h.scopes arena
 
-def Heap.load (h : Heap) (p n : Nat) : Option Nat := do
-  let (_,o,b) ← h.at p n
-  HaleCommand.load o n b.cells
+def recent : List (Nat × Block) → Nat → Option Block
+  | [], _ => none
+  | e :: rest, i => match Nat.beq e.1 i with
+    | true => some e.2
+    | false => recent rest i
 
-def Heap.store (h : Heap) (p n v : Nat) : Option Heap := do
-  let (i,o,b) ← h.at p n
-  guard (v < 2^(8*n) || n == 8)
-  settle o fun o => settle v fun v =>
-    let ⟨arena,size,cells⟩ := b
-    h.blocks.set ⟨arena,size,⟨o,n,some v⟩ :: cells⟩ 32 i fun blocks =>
-      let ⟨next,_,opened,scopes,passes⟩ := h
-      some ⟨next,blocks,opened,scopes,passes⟩
+def Heap.find (h : Heap) (i : Nat) : Option Block :=
+  match recent h.young i with
+  | some b => some b
+  | none => h.blocks.get i
+
+/-- Replace block `i` among the newest, if it is one of them. -/
+def renew {A : Type} (v : Block) (i : Nat) : List (Nat × Block) → (List (Nat × Block) → A) → A → A
+  | [], _, old => old
+  | e :: rest, k, old => match Nat.beq e.1 i with
+    | true => k ((i,v) :: rest)
+    | false => renew v i rest (fun rest => k (e :: rest)) old
+
+/-- Add a block to the newest. The oldest of four moves to the tree. -/
+def admit {A : Type} (i : Nat) (v : Block) (blocks : Blocks) : List (Nat × Block) →
+    (Blocks → List (Nat × Block) → A) → A
+  | [a,b,c,d], k => blocks.set d.2 32 d.1 fun blocks => k blocks [(i,v),a,b,c]
+  | list, k => k blocks ((i,v) :: list)
+
+/-- The number, offset and contents of the live block that holds `n`
+    bytes at `p`. A freed block and an access past the end of a block
+    have none. -/
+def Heap.within {A : Type} (h : Heap) (p n : Nat) (k : Nat → Nat → Block → Option A) : Option A :=
+  match Nat.ble (block 0) p with
+  | false => none
+  | true => settle (Nat.div (Nat.sub p (block 0)) 4294967296) fun i =>
+    settle (Nat.mod (Nat.sub p (block 0)) 4294967296) fun o => match h.find i with
+      | none => none
+      | some b => match h.live b.arena, Nat.ble (Nat.add o n) b.size with
+        | true, true => k i o b
+        | _, _ => none
+
+def Heap.load (h : Heap) (p n : Nat) : Option Nat :=
+  h.within p n fun _ o b => HaleCommand.load o n b.cells
+
+def Heap.write {A : Type} (h : Heap) (p n v : Nat) (k : Heap → Option A) : Option A :=
+  h.within p n fun i o b => settle v fun v =>
+    match Nat.beq n 8 || Nat.blt v (Nat.pow 2 (Nat.mul 8 n)) with
+    | true =>
+      let new : Block := ⟨b.arena,b.size,⟨o,n,some v⟩ :: b.cells⟩
+      renew new i h.young (fun young => k ⟨h.next,h.blocks,young,h.opened,h.scopes,h.passes⟩)
+        (h.blocks.set new 32 i fun blocks => k ⟨h.next,blocks,h.young,h.opened,h.scopes,h.passes⟩)
+    | false => none
+
+def Heap.store (h : Heap) (p n v : Nat) : Option Heap := h.write p n v some
 
 /-- A successful allocation: a block no live block shares. -/
-def Heap.alloc (h : Heap) (arena size align : Nat) : Option (Nat × Heap) := do
-  guard (h.live arena && 0 < size && size < 2^31 && [1,2,4,8,16].contains align && h.next < 2^32)
-  let ⟨next,blocks,opened,scopes,passes⟩ := h
-  settle arena fun arena => settle size fun size => settle (next+1) fun after =>
-    blocks.set ⟨arena,size,[]⟩ 32 next fun blocks =>
-      some (block next,⟨after,blocks,opened,scopes,passes⟩)
+def Heap.take {A : Type} (h : Heap) (arena size align : Nat) (k : Nat → Heap → Option A) : Option A :=
+  settle arena fun arena => settle size fun size => settle align fun align =>
+    match h.live arena, Nat.ble 1 size && Nat.blt size 2147483648, has [1,2,4,8,16] align,
+        Nat.blt h.next 4294967296 with
+    | true, true, true, true => settle (Nat.succ h.next) fun after =>
+      admit h.next ⟨arena,size,[]⟩ h.blocks h.young fun blocks young => settle (block h.next) fun p =>
+        k p ⟨after,blocks,young,h.opened,h.scopes,h.passes⟩
+    | _, _, _, _ => none
+
+def Heap.alloc (h : Heap) (arena size align : Nat) : Option (Nat × Heap) :=
+  h.take arena size align fun p h => some (p,h)
 
 structure Image where
   start : Nat
@@ -142,6 +203,9 @@ structure CPU where
   world : World := {}
   heap : Heap := {}
   regs : List (Nat × Nat)
+  -- Registers with no known word and a known low byte. A register with a
+  -- word in `regs` does not use its entry here.
+  low : List (Nat × Nat) := []
   order : Option Ordering := none
   vector : Option (Nat × Nat) := none
   zeros : List (Nat × Nat) := []
@@ -191,7 +255,8 @@ def CPU.store (s : CPU) (im : Image) (sp p n v : Nat) : Option CPU := do
 
 def CPU.clobber (s : CPU) (keep : List Nat) (value : Option Nat) : CPU :=
   let regs := keep.filterMap fun r => (s.get r).map (r,·)
-  let s := {s with regs, order := none, vector := none, zeros := []}
+  let low := s.low.filter fun (r,_) => keep.contains r && (s.get r).isNone
+  let s := {s with regs, low, order := none, vector := none, zeros := []}
   match value with
   | some v => s.put 0 v
   | none => s
@@ -205,7 +270,8 @@ def CPU.call (s : CPU) (im : Image) (addr sp arg : Nat) (mac : Bool)
   -- constructor values calls its own routines and uses the arenas.
   if let some enter := s.enter then
     if s.world.phase == .installed || s.world.phase == .ready then
-      let args := (if mac then [0,1,2,3,4,5,6] else [7,6,2,1,8,9]).map s.get
+      let args := (if mac then [0,1,2,3,4,5,6,7] else [7,6,2,1,8,9]).map s.get ++
+        (List.range 8).map fun k => s.read im (sp+8*k) 8
       if let some (v,heap) := enter addr args s.heap then
         let world := {s.world with phase := .ready}
         return {s.clobber keep v with world, heap}

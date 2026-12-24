@@ -896,6 +896,13 @@ a different expression is refused.
 the same way. It prices the legs of a delivery route and prints a
 negative total.
 
+A command prints one word, and a function under a claim may return a
+list. `main` can then reduce the list with a function of its own, as
+`summary` does in `tests/lean/verification/stop_sheet.hl`. No claim has
+to name that function. Lean follows its linked code too and compares
+each of its calls with the source, so an error in the list that the
+reduction hides is still refused.
+
 For Wasm32, check the same expression against the entire linked module.
 
 ```sh

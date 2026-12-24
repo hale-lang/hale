@@ -138,6 +138,12 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     guard (x < queue)
     let d := (w >>> 10 % 4096 : Nat)
     return {s with order := some (compare (signed x 64) (if op == 0xf1000000 then (d:Int) else -(d:Int)))}
+  if w &&& 0xffc0001f == 0x7100001f then
+    -- CMP of a W register with a literal: the signed order of the lower
+    -- halves.
+    let x ← s.get rn
+    guard (rn != 31 && x < queue)
+    return {s with order := some (compare (signed (x%2^32) 32) (w >>> 10 % 4096 : Nat))}
   if w &&& 0xffe0fc1f == 0xeb00001f then
     -- CMP of two whole registers.
     let x ← scalar s rn

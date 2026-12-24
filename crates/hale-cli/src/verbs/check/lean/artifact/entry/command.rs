@@ -202,7 +202,9 @@ def targetCommand : Option HaleCommand.Result := {code} {arg}
 
 theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
   unfold HaleCommand.agrees sourceCommand{fold}
-  decide +kernel
+  first
+    | decide +kernel
+    | fail \"the linked command does not print the source's line in the source's steps\"
 ",
         lean_list(&fields),
         c.commits
