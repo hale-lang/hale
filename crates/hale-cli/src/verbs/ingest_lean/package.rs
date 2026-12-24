@@ -1,6 +1,7 @@
 //! Inventory an emitted package, build its pinned Lean project and
 //! extract the union of the dependency cones in one environment.
 //! Never infer target coverage from the existence of a model theorem.
+mod results;
 mod sampling;
 use super::{declarations, lake, project, sha, Decl, DUMP, USAGE};
 use serde_json::{json, Value};
@@ -1374,11 +1375,12 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
     lifecycle::statements(m, &mut text)?;
     let calls_end = text.len();
     wasm::statements(m, &mut text)?;
-    if text.is_empty() {
+    let results = results::statements(m)?;
+    if text.is_empty() && results.is_empty() {
         return Ok(());
     }
     let helper = out.join("FrameInventory.lean");
-    std::fs::write(&helper, format!("import Main\n{text}")).map_err(|e| e.to_string())?;
+    std::fs::write(&helper, format!("import Main\n{results}{text}")).map_err(|e| e.to_string())?;
     let status = Command::new(lake)
         .current_dir(dir)
         .args(["env", "lean"])
@@ -1397,6 +1399,9 @@ fn check_inventory(m: &Value, lake: &Path, dir: &Path, out: &Path) -> Result<(),
         }
         if text.len() > calls_end {
             reasons.push("Wasm method layouts do not match the imported steps or Wasm receiver layouts do not match the imported methods");
+        }
+        if !results.is_empty() {
+            reasons.push("linked result bindings do not match the imported claims");
         }
         return Err(reasons.join(" or "));
     }

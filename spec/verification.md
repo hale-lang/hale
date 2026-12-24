@@ -5746,6 +5746,20 @@ executions. An unchecked caller remains visible in
 labels earn those counts. Missing or unfamiliar labels count as
 `unknown`.
 
+For scalar word entries, a binding for `ensures` or a named `theorem`
+requires the compiled result theorem for each member of that claim.
+The importer checks the entry, input order, refinement and source
+conjunct used by the theorem. For a direct return equation it compares
+the refined result with the specified value. For an existential return
+it substitutes the refined value for the witness in the postcondition.
+It then closes the original parameters, including any additional
+quantified variables, and checks kernel definitional equality with
+the corresponding model proposition. A weaker postcondition fails
+even if its proof depends on the same declarations. Binding order is
+immaterial. A partial group fails, while an entirely unbound group
+retains only its model proof. The existing invocation assumptions and
+source freshness checks still apply.
+
 If the manifest includes an `idempotency` table, the importer keeps its
 method results separate from claim ordinals. Both a proved result and
 a refuted result supply a theorem root. An assumed or unresolved result
