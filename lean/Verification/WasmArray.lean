@@ -46,13 +46,12 @@ private def arrayStep (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) :
         let .lit k := y | none
         pure (if op == 0x86 then Term.shl x (k % 64) else Term.shr x (k % 64))
     return .go {t with stack := .word z :: rest}
-  if op == 0x31 || op == 0x33 || op == 0x35 then
+  if let some log := narrowLoadLog op then
     -- i64.load8_u, i64.load16_u and i64.load32_u. Emit the actual
     -- width so Meets reads just these bytes, even with aliased ports.
     let .ptr base :: rest := s.stack | none
     let (align,p) ← read b t.pc
     let (off,q) ← read b p
-    let log := (op-0x31)/2
     guard (align ≤ log && off == 0)
     return .emit (.load base (2^log))
       {t with pc := q, site := s.site+1, stack := .word (.read s.site) :: rest}

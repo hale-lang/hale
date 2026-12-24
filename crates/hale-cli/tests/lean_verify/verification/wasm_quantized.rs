@@ -105,6 +105,28 @@ example : HaleWasm.OutputOnly array_entry_{id} [1,2,3] assign_{id} := wasm_check
 example : HaleWasm.Words array_entry_{id} [1,2,3] assign_{id} expanded_{id} := wasm_checked_{id}.2.1
 "
     );
+    test.push_str(
+        "
+-- A private (i32, i32) -> i64 function. Save a narrow load in
+-- local 2 inside an empty-result block and return it after the end.
+def blockLoad (op align off : Nat) : Option Nat :=
+  let body := [1,1,0x7e, 2,0x40, 0x20,1, op,align,off, 0x21,2, 0x0b, 0x20,2, 0x0b]
+  let b := [0,97,115,109,1,0,0,0, 1,7,1,0x60,2,127,127,1,126, 3,2,1,0,
+    5,3,1,0,1, 7,1,0, 10,body.length+2,1,body.length] ++ body ++
+    [0,11,4,110,97,109,101,1,4,1,0,1,120]
+  let image : HaleWasm.Bytes := ⟨b.length,b.foldr (fun x y => x + 256*y) 1⟩
+  match (HaleWasm.Trace.arrayEntry image [120] [some 1]).tree with
+  | .step (.load (.arg 1) n) (.ret (.read 0)) => some n
+  | _ => none
+
+example : blockLoad 0x29 3 0 = some 8 := by decide +kernel
+example : blockLoad 0x31 0 0 = some 1 := by decide +kernel
+example : blockLoad 0x33 1 0 = some 2 := by decide +kernel
+example : blockLoad 0x35 2 0 = some 4 := by decide +kernel
+example : blockLoad 0x31 1 0 = none := by decide +kernel
+example : blockLoad 0x33 1 11 = none := by decide +kernel
+",
+    );
     edit(&bytes, &mut |pos, value, bad_destination| {
         let mask = bytes[pos] ^ value;
         assert_ne!(mask, 0);
