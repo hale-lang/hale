@@ -16,6 +16,7 @@ use std::{
     path::Path,
 };
 
+mod buffer;
 mod command;
 mod handler;
 mod heap;
@@ -531,6 +532,7 @@ pub(super) fn emit<'a>(
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
     let handlers = handler::select(model, target);
     let program = command::program::select(checks, table, theorems, target);
+    let arrays = buffer::select(model, target);
     if selected.is_empty()
         && program.is_none()
         && counts.is_empty()
@@ -540,6 +542,7 @@ pub(super) fn emit<'a>(
         && keyed.is_empty()
         && strings.is_empty()
         && handlers.is_empty()
+        && arrays.is_empty()
     {
         return Ok(None);
     }
@@ -1205,12 +1208,20 @@ theorem {label}_bytes : noHost linked_{f} ∧
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
+    let buffers = buffer::emit(&arrays, model, target, &bytes, &mut text)?;
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
     // write, as when the program has no such method at all.
     let unbound =
         entries.is_empty() && bindings.is_empty() && sessions.is_empty() && strings.is_empty();
-    if unbound && program.is_none() {
+    if unbound && program.is_none() && !buffers.iter().any(|b| b["status"] == "linked") {
+        if let Some(row) = buffers.first() {
+            return Err(format!(
+                "`{}` has no linked proof: {}",
+                row["symbol"].as_str().unwrap_or_default(),
+                row["reason"].as_str().unwrap_or_default()
+            ));
+        }
         return Ok(None);
     }
     let only_text = bindings.is_empty();
@@ -1226,7 +1237,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
             &mut bindings,
         )?;
     }
-    let profile = if unbound {
+    let profile = if unbound && program.is_none() {
+        "hale-buffer-v1"
+    } else if unbound {
         "hale-command-v1"
     } else if !strings.is_empty() {
         if only_text {
@@ -1315,6 +1328,9 @@ theorem {label}_bytes : noHost linked_{f} ∧
     let mut meta = json!({"profile":profile,"target":target.triple,"size":bytes.len(),"sha256":digest,"entries":entries,"bindings":bindings,"coverage":coverage});
     if let Some(info) = command {
         meta["command"] = info;
+    }
+    if !buffers.is_empty() {
+        meta["buffers"] = json!(buffers);
     }
     if !methods.is_empty() {
         meta["methods"] = json!(methods);

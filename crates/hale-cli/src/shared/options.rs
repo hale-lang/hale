@@ -746,6 +746,7 @@ pub(crate) fn identity_options(
             || (!facts.keyed_ledgers.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
+            || facts.buffers.keys().any(|f| facts.ordered(f))
             || facts.methods.values().any(Result::is_ok)
         {
             if let Ok(laws) = snap.demand_law_selection() {
