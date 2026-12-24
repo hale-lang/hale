@@ -180,7 +180,10 @@ inductive Order where
 def compare (s : State) (o : Order) : Option Test := do
   let c ← s.flags
   if o == .eq then return {c with rel := .eq}
-  if o == .negative then guard (c.b == .lit 0)
+  if o == .negative then
+    guard (c.b == .lit 0)
+    -- The sign of a byte, whose word is below 256.
+    if c.bytes == 1 then return ⟨8,.lit 127,c.a,.lt⟩
   let rel := if o == .lt || o == .below || o == .negative then Rel.lt else Rel.le
   let unsigned := o == .below || o == .most
   if c.bytes == 8 then
@@ -225,6 +228,63 @@ def loadAs (s : State) (a : Term) (bytes r pc : Nat) (f : Term → Term) : Optio
   | .frame _ => none
   | a => some (.next (.emit (.load a bytes) pc
       ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths, flags := none}.put r (f (.read s.site)))))
+
+/-- A store of the low bytes of a word, outside the frame. -/
+def storeLow (s : State) (a : Term) (bytes : Nat) (v : Term) (next : Nat) : Option Move :=
+  match a with
+  | .frame _ => none
+  | a => if v.hasFrame then none else
+    some (.next (.emit (.store a bytes (.band v (.lit (2^(8*bytes)-1)))) next {s with site := s.site+1}))
+
+/-- A register or a slot of the frame, as the value an operand names. -/
+def named (s : State) (o : Operand) (bytes : Nat) : Option Term :=
+  match o with
+  | .reg r => if r == 4 then none else some (s.get r)
+  | .mem (.frame a) => do
+    let (n,v) ← s.frame.lookup a
+    guard (n == bytes)
+    return v
+  | _ => none
+
+/-- The words of a call that do not fit in registers, in their order.
+    A routine finds them above its return address, or at its first stack
+    pointer on AArch64, under these names. They are its caller's
+    slots, and the readers refuse a store there, so the caller
+    finds them unchanged. -/
+def onStack (i : Nat) : Term := .arg (500+i)
+def stackArguments : Nat := 8
+
+/-- The entry state of a routine: its stack arguments are in place. -/
+def entered (first : Int) : State :=
+  {frame := (List.range stackArguments).map fun (i : Nat) => (first+8*(i : Int),8,onStack i)}
+
+/-- A call that lists its first `keep` words, `more` and the words at
+    the stack pointer. A word that is not known is listed without a
+    value, and one that is an address in the frame is not followed. -/
+def passing (s : State) (keep : Nat) (more : List Term) (n : Option Next) : Option Next := do
+  -- A register that a call preserves and that was pushed as an argument
+  -- is among the saved ones.
+  let slot (i : Nat) := match s.frame.lookup (s.sp+8*(i : Int)) with
+    | some (8,v) => some v
+    | _ => s.saved.lookup (s.sp+8*(i : Int))
+  -- What lies past the last known word is left out.
+  let count := (List.range stackArguments).foldl (fun n i => if (slot i).isSome then i+1 else n) 0
+  let words := more ++ (List.range count).map fun i => (slot i).getD (.fresh (64*s.site+40))
+  match n with
+  | some (.emit (.call t args passed) p next) =>
+    guard (!words.any Term.hasFrame)
+    return .emit (.call t (args.take keep ++ words) passed) p next
+  | n => n
+
+/-- The one of the targets that is `t`. A reader asks for no other, and
+    the kernel compares naturals faster than integers. -/
+def only : List Int → Nat → List Int
+  | .ofNat n :: rest, t => match Nat.beq n t with
+    | true => [.ofNat n]
+    | false => only rest t
+  | _, _ => []
+
+def offset (p : Nat) (d : Int) : Nat := ((p : Int)+d).toNat
 
 namespace Sys
 
@@ -278,9 +338,14 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
       if b1 == 0xf8 then return .next (.go 3 (clearLanes s 2))
       guard (b1 == 0xfc)
       return .next (.go 3 (clearLanes s 0))
-    guard (b1/8%16 == 15 && b1%4 == 0)
     let rex := if b1/128 == 0 then 4 else 0
     let (reg,operand,next) ← modrm base code 3 rex 0 s
+    if b2 == 0x57 && b1%4 == 0 then
+      -- VXORPS of a register with itself clears all of it.
+      let .reg r := operand | none
+      guard (r == 15-b1/8%16)
+      return .next (.go next ((List.range 4).foldl (fun s i => s.put (lane (4*reg) i) (.lit 0)) s))
+    guard (b1/8%16 == 15 && b1%4 == 0)
     let .mem a := operand | none
     let n := if b1/4%2 == 1 then 4 else 2
     if b2 == 0x10 || b2 == 0x28 then
@@ -295,11 +360,11 @@ def vex (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
   guard (b2/128 == 1 && b2/4%2 == 0)
   let rex := (if b1/128 == 0 then 4 else 0) + (if b1/32%2 == 0 then 1 else 0)
   let (reg,operand,next) ← modrm base code 4 rex 0 s
-  let .reg r := operand | none
+  let x ← named s operand 8
   let n := 15 - b2/8%16
   let o ← match b2%4 with | 1 => some Op.shl | 2 => some .sar | 3 => some .shr | _ => none
-  guard (r != 4 && n != 4)
-  match finish s true o (s.get r) (lowByte (s.get n)) reg next false with
+  guard (n != 4)
+  match finish s true o x (lowByte (s.get n)) reg next false with
   | some (.all es p t) => return .all es p {t with flags := s.flags}
   | _ => none
 
@@ -330,6 +395,37 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
     if let some (_,_,_,_,_,next) := indexed code (p+2) rex then return .next (.go next s)
     let (_,_,next) ← modrm base code (p+2) rex 0 s
     return .next (.go next s)
+  if op == 0x24 || op == 0x80 && (code[p+1]?).any (fun m => m/64 == 3 && m/8%8 == 4) then
+    -- AND of a register's low byte with a literal keeps its other bits.
+    let (r,next) ← if op == 0x24 then some (0,p+1)
+      else (code[p+1]?).map fun m => (m%8 + 8*(rex%2),p+2)
+    guard (r != 4 && (rex != 0 || r < 4))
+    let v ← code[next]?
+    return .next (.go (next+1) {s.put r (.band (s.get r) (.lit (2^64-256+v))) with flags := none})
+  if op == 0xff && (code[p+1]?).any (fun m => m/8%8 == 6) || op == 0x0f && wide && code[p+1]? == some 0xaf then
+    -- PUSH and IMUL of a word of the frame.
+    let (reg,operand,next) ← modrm base code (if op == 0xff then p+1 else p+2) rex 0 s
+    if let .mem (.frame a) := operand then
+      let v ← named s operand 8
+      if op == 0xff then
+        guard (a ≥ s.sp)
+        return .next (.go next {s with sp := s.sp-8, frame := (s.sp-8,8,v) :: s.frame})
+      guard (reg != 4)
+      return .next (.go next {s.put reg (.mul (s.get reg) v) with flags := none})
+  if op == 0x89 && !wide then
+    -- MOV of a 32-bit register to memory, not of a literal.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    if let .mem a := operand then
+      guard (reg != 4)
+      return ← storeLow s a 4 (s.get reg) next
+  if op == 0xc0 && (code[p+1]?).any (fun m => m/64 == 3 && m/8%8 == 5) then
+    -- SHR of a register's low byte keeps its other bits.
+    let r := (← code[p+1]?)%8 + 8*(rex%2)
+    let n ← code[p+2]?
+    guard (r != 4 && (rex != 0 || r < 4) && 0 < n && n < 8)
+    let x := s.get r
+    let low := Term.shr (.band x (.lit 255)) n
+    return .next (.go (p+3) {s.put r (.bor (.band x (.lit (2^64-256))) low) with flags := none})
   if op == 0xf6 || op == 0x80 || op == 0x84 || op == 0xa8 || op == 0x3c then
     -- TEST and CMP of the low byte of a register.
     let (reg,r,next) ← if op == 0xa8 then some (0,0,p+1) else if op == 0x3c then some (7,0,p+1) else do
@@ -386,6 +482,10 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
       let (reg,operand,next) ← modrm base code (p+2) rex 0 s
       guard (reg != 4)
       match operand with
+      | .mem (.frame a) =>
+        -- The low bytes of a word this function put in its frame.
+        let v ← named s (.mem (.frame a)) 8
+        return .next (.go next (s.put reg (.band v (.lit (2^(8*n)-1)))))
       | .mem a => return .next (← s.load a n reg next)
       | .reg r =>
         guard (r != 4 && (n == 2 || rex != 0 || r < 4))
@@ -448,6 +548,31 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
     | .reg r =>
       guard (small s (s.get r))
       return .next (.go next (s.put reg (extend (s.get r))))
+  if 0xb8 ≤ op && op < 0xc0 && wide then
+    -- MOVABS.
+    let r := op-0xb8 + 8*(rex%2)
+    guard (r != 4)
+    return .next (.go (p+9) (s.put r (.lit ((← le32 code (p+1)) + 2^32*(← le32 code (p+5))))))
+  if op == 0x6a || op == 0x68 then
+    -- PUSH of a literal.
+    let (d,next) ← if op == 0x6a then (code[p+1]?).map fun v => (signed v 8,p+2)
+      else (le32 code (p+1)).map fun v => (signed v 32,p+5)
+    let sp := s.sp-8
+    return .next (.go next {s with sp, frame := (sp,8,.lit (word d)) :: s.frame})
+  if (op == 0x05 || op == 0x2d) && wide then
+    let d := signed (← le32 code (p+1)) 32
+    return .next (.go (p+5)
+      {s.put 0 ((s.get 0).offset (if op == 0x05 then d else -d)) with flags := none})
+  if op == 0xff && (code[p+1]?).any (fun m => m/64 == 3 && m/8%8 < 2) then
+    -- INC and DEC leave the carry. Their flags are recorded as those of
+    -- nine bytes, which only the tests of equality read.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4)
+    let x := (s.get r).offset (if reg%8 == 0 then 1 else -1)
+    if wide then return .next (.go next {s.put r x with flags := some ⟨9,x,.lit 0,.eq⟩})
+    let (e,t,s) := work s (.low 4) x (.lit 0)
+    return .all [e] next {s.put r t with flags := some ⟨9,t,.lit 0,.eq⟩}
   if op == 0xff then
     let (reg,operand,_) ← modrm base code (p+1) rex 0 s
     let .reg r := operand | none
@@ -470,6 +595,8 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
     | .reg r, 7 =>
       guard (r != 4)
       return .next (.go next {s with flags := some ⟨bytes,s.get r,.lit v,.eq⟩})
+    | .mem (.frame a), 7 =>
+      return .next (.go next {s with flags := some ⟨bytes,← named s (.mem (.frame a)) bytes,.lit v,.eq⟩})
     | .mem a, 7 => return .next (← s.probe a bytes v next)
     | .reg 4, 5 =>
       guard (wide && 0 ≤ d && d%8 == 0)
@@ -515,8 +642,9 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
         let (e,t,s) := work s .and x (.lit v)
         return .all [e] (next+4) {s with flags := some ⟨bytes,t,.lit 0,.eq⟩}
       | 2 =>
-        guard wide
-        return .next (.go next (s.put r (.sub (.lit (2^64-1)) x)))
+        if wide then return .next (.go next (s.put r (.sub (.lit (2^64-1)) x)))
+        let (es,x,s) := half s x
+        return .all es next (s.put r (.sub (.lit (2^32-1)) x))
       | 3 =>
         guard wide
         return .next (.go next {s.put r (.sub (.lit 0) x) with flags := none})
@@ -585,7 +713,19 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     return ← condition s (b0%16) (← c.near ((pc+2 : Nat) + signed (← code[1]?) 8)) (pc+2)
   if b0 == 0x0f && (code[1]?).any (·/16 == 8) then
     return ← condition s ((← code[1]?)%16) (← c.near ((pc+6 : Nat) + signed (← le32 code 2) 32)) (pc+6)
-  if let some n := scalar (HaleTrace.step (c.base+pc) [] quiet code 0 s) then return .next n
+  if b0/8 == 9 && code[1]? == some 0xff && (code[2]?).any (fun m => m/64 == 3 && m/8%8 < 2) then
+    -- INC and DEC of a register, whose flags the shared reader drops.
+    return ← more c code pc s
+  let quiet := if b0 == 0xe8 then only quiet (offset (c.base+pc+5) (signed ((le32 code 1).getD 0) 32)) else []
+  if let some n := scalar (HaleTrace.step (c.base+pc) [] quiet code 0 s) then
+    -- The shared reader lists six registers and the word at RSP.
+    if b0 == 0xe8 then return .next (← passing s 6 [] (some n))
+    if b0/8 == 9 && code[1]? == some 0x01 && (code[2]?).any (·/64 == 3) then
+      -- ADD of two registers. Its flags answer equality alone.
+      if let .go next t := n then
+        let r := (← code[2]?)%8 + 8*(b0%2)
+        return .next (.go next {t with flags := some ⟨9,t.get r,.lit 0,.eq⟩})
+    return .next n
   if b0 == 0xc5 || b0 == 0xc4 then return ← vex c code pc s
   more c code pc s
 
@@ -663,6 +803,9 @@ def more (c : Code) (w pc : Nat) (s : State) : Option Move := do
     guard (rd != 31)
     let (es,s) ← c.load s (address.offset (n*(w >>> 10 % 4096))) n rd
     return .all es 4 s
+  if w &&& 0xffc00000 == 0xb9000000 then
+    -- STR of a W register whose word is not a literal.
+    return ← storeLow s (address.offset (4*(w >>> 10 % 4096))) 4 (source rd) 4
   if w &&& 0x7e000000 == 0x36000000 then
     -- TBZ and TBNZ.
     let bit := w >>> 31 * 32 + w >>> 19 % 32
@@ -718,21 +861,50 @@ def more (c : Code) (w pc : Nat) (s : State) : Option Move := do
     let immr := w >>> 16 % 64
     let imms := w >>> 10 % 64
     let down := if w >>> 29 % 4 == 0 then Op.sar else .shr
-    let (e,t,s) := work s .shl (source rn) (.lit (63-imms))
-    if imms ≥ immr then
-      let (f,t,s) := work s down t (.lit (63-imms+immr))
-      guard (rd != 31)
-      return .all [e,f] 4 (s.put rd t)
-    guard (imms+1 == immr && down == .shr)
-    let (f,t,s) := work s .shr t (.lit 0)
     guard (rd != 31)
+    if imms ≥ immr then
+      let (e,t,s) := work s .shl (source rn) (.lit (63-imms))
+      let (f,t,s) := work s down t (.lit (63-imms+immr))
+      return .all [e,f] 4 (s.put rd t)
+    guard (down == .shr)
+    let (e,t,s) := work s .and (source rn) (.lit (2^(imms+1)-1))
+    let (f,t,s) := work s .shl t (.lit (64-immr))
     return .all [e,f] 4 (s.put rd t)
+  if w &&& 0xffe00000 == 0x53000000 && w >>> 10 % 64 < w >>> 16 % 64 then
+    -- UBFM of a W register, a field moved up: LSL and UBFIZ. The
+    -- result fits in the lower half.
+    let immr := w >>> 16 % 64
+    guard (rd != 31 && immr < 32)
+    let (e,t,s) := work s .and (source rn) (.lit (2^(w >>> 10 % 64 + 1)-1))
+    let (f,t,s) := work s .shl t (.lit (32-immr))
+    return .all [e,f] 4 ({s with widths := (s.site-1,4) :: s.widths}.put rd t)
+  if w &&& 0xffc00000 == 0xa9400000 && rn == 31 then
+    -- LDP of two words of the frame.
+    let next := w >>> 10 % 32
+    guard (rd != 31 && next != 31 && rd != next)
+    let at_ := s.sp + 8*field w 15 7
+    let x ← named s (.mem (.frame at_)) 8
+    let y ← named s (.mem (.frame (at_+8))) 8
+    return ← go ((s.put rd x).put next y)
+  if w &&& 0x7fe00410 == 0x7a400000 then
+    -- CCMP. Where its condition fails the flags are a literal. What is
+    -- recorded answers equality alone: a word that is zero where Z is
+    -- set, as nine bytes.
+    let y := if w >>> 11 % 2 == 1 then Term.lit rm else source rm
+    guard (w >>> 31 == 1 || small s (source rn) && small s y)
+    let (t,h) ← holds s (w >>> 12 % 16)
+    let met := Term.bxor (source rn) y
+    let unmet := Term.lit (if w >>> 2 % 2 == 1 then 0 else 1)
+    let (a,b) := if h then (met,unmet) else (unmet,met)
+    return ← go {s with flags := some ⟨9,.pick t.bytes t.rel t.a t.b a b,.lit 0,.eq⟩}
   if w &&& 0xffe00c00 == 0xf8000000 || w &&& 0xffe00c00 == 0xf8400000 ||
       w &&& 0xffe00c00 == 0xb8000000 || w &&& 0xffe00c00 == 0xb8400000 then
     -- LDUR and STUR of a word or its low half.
     let bytes := if w >>> 30 == 3 then 8 else 4
     let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset (field w 12 9)
-    if w >>> 22 % 2 == 0 then return .next (← s.store a bytes (source rd) 4)
+    if w >>> 22 % 2 == 0 then
+      if let some n := s.store a bytes (source rd) 4 then return .next n
+      return ← storeLow s a bytes (source rd) 4
     guard (rd != 31)
     return .next (← s.load a bytes rd 4)
   if w &&& 0x7fe0fc1f == 0x6b00001f then
@@ -743,12 +915,47 @@ def more (c : Code) (w pc : Nat) (s : State) : Option Move := do
     let v := w >>> 10 % 4096
     guard (rn != 31 && v != 0)
     return ← go {s with flags := some ⟨8,s.get rn,.lit (2^64-v),.eq⟩}
+  if w &&& 0xffc0001f == 0xf140001f then
+    -- CMP with a literal shifted left by twelve.
+    guard (rn != 31)
+    return ← go {s with flags := some ⟨8,s.get rn,.lit (w >>> 10 % 4096 * 4096),.eq⟩}
+  if w &&& 0xffe0001f == 0xeb40001f then
+    -- CMP with a register shifted right.
+    return ← go {s with flags := some ⟨8,source rn,.shr (source rm) (w >>> 10 % 64),.eq⟩}
   if w &&& 0xffe00000 == 0xeb000000 && rd == 31 then
     -- CMP with a register shifted left.
     let shift := w >>> 10 % 64
     guard (shift ≤ 6)
     return ← go {s with flags := some ⟨8,source rn,(source rm).doubled shift,.eq⟩}
   guard (rd != 31)
+  if w &&& 0xffc00000 == 0xb1000000 then
+    -- ADDS with a literal, whose flags are CMN's.
+    let v := w >>> 10 % 4096
+    guard (rn != 31 && v != 0)
+    return ← go {s.put rd ((s.get rn).offset v) with flags := some ⟨8,s.get rn,.lit (2^64-v),.eq⟩}
+  if w &&& 0xffe00000 == 0xab000000 then
+    -- ADDS of registers. Its flags answer equality alone.
+    let shift := w >>> 10 % 64
+    guard (shift ≤ 6)
+    let t := Term.add (source rn) ((source rm).doubled shift)
+    return ← go {s.put rd t with flags := some ⟨9,t,.lit 0,.eq⟩}
+  if w &&& 0xffe00000 == 0x8b200000 || w &&& 0xffe00000 == 0xcb200000 then
+    -- ADD and SUB of a register's low part, zero-extended.
+    let part := w >>> 13 % 8
+    let shift := w >>> 10 % 8
+    guard (rn != 31 && part < 3 && shift ≤ 4)
+    let y := (Term.band (source rm) (.lit (2^(8*2^part)-1))).doubled shift
+    return ← go (s.put rd (if w >>> 30 == 2 then .add (s.get rn) y else .sub (s.get rn) y))
+  if w &&& 0xffe00000 == 0x8b400000 || w &&& 0xffe00000 == 0xcb400000 then
+    -- ADD and SUB of a register shifted right.
+    let y := Term.shr (source rm) (w >>> 10 % 64)
+    return ← go (s.put rd (if w >>> 30 == 2 then .add (source rn) y else .sub (source rn) y))
+  if w &&& 0xffe0ffe0 == 0x2a2003e0 then
+    -- MVN of a W register.
+    let (e,t,s) := work s (.low 4) (source rm) (.lit 0)
+    return .all [e] 4 (s.put rd (.bxor t (.lit (2^32-1))))
+  if w &&& 0xffe0ffe0 == 0xaa2003e0 then
+    return ← go (s.put rd (.sub (.lit (2^64-1)) (source rm)))
   if w &&& 0x9f000000 == 0x10000000 then
     let d := signed (w >>> 5 % 524288 * 4 + w >>> 29 % 4) 21
     return ← go (s.put rd (.image ((c.base+pc : Nat)+d)))
@@ -795,6 +1002,9 @@ def more (c : Code) (w pc : Nat) (s : State) : Option Move := do
     return ← go (s.put rd ((s.get rn).doubled shift))
   none
 
+/-- A register that still holds the word a call must preserve. -/
+def kept (s : State) (r : Nat) : Bool := (30 :: HaleTrace.Arm.preserved).contains r && s.get r == .arg r
+
 def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := do
   let code := c.slice pc 4
   let w ← le32 code 0
@@ -807,7 +1017,19 @@ def step (quiet : List Int) (c : Code) (pc : Nat) (s : State) : Option Move := d
     let t := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get (w%32)) 0
     let yes ← c.near ((pc : Int) + 4*field w 5 19)
     return if w >>> 24 % 2 == 0 then .fork t yes (pc+4) s else .fork t (pc+4) yes s
-  if let some n := scalar (HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s) then return .next n
+  if w &&& 0xffc003e0 == 0xa90003e0 && !(kept s (w%32) && kept s (w >>> 10 % 32)) then
+    -- STP of two words of the frame. The shared reader takes a pair on
+    -- the stack for registers this function saves, which a call leaves
+    -- alone and only a restore reads.
+    let word (r : Nat) := if r == 31 then Term.lit 0 else s.get r
+    let at_ := s.sp + 8*field w 15 7
+    let some (.go _ s) := s.store (.frame at_) 8 (word (w%32)) 4 | none
+    let some (.go _ s) := s.store (.frame (at_+8)) 8 (word (w >>> 10 % 32)) 4 | none
+    return .next (.go 4 s)
+  let quiet := if w >>> 26 == 0x25 then only quiet (offset (c.base+pc) (4*signed (w%2^26) 26)) else []
+  if let some n := scalar (HaleTrace.Arm.step (c.base+pc) [] quiet code 0 s) then
+    -- The shared reader lists X0 to X6.
+    return .next (← if w >>> 26 == 0x25 then passing s 7 [s.get 7] (some n) else some n)
   more c w pc s
 
 end Arm
@@ -827,9 +1049,12 @@ def atLoop (r : Nat) : Term := .arg (200+r)
 def inSlot (i : Nat) : Term := .arg (300+i)
 
 def back (c : Code) (pc : Nat) (s : State) : Tree :=
+  -- A register pushed with another word than at entry is a slot of the
+  -- frame here. Its word has to be renamed like theirs.
+  let (own,other) := s.saved.partition fun e => match e.2 with | .arg r => r < 32 | _ => false
   .step (.call (c.base+pc)
-    (.frame s.sp :: .lit s.saved.length :: .lit (if s.exposed then 1 else 0) :: (List.range 32).map s.get)
-    (s.saved.map (fun e => (e.1,8,e.2)) ++ s.frame)) (.ret (.result s.site))
+    (.frame s.sp :: .lit own.length :: .lit (if s.exposed then 1 else 0) :: (List.range 32).map s.get)
+    ((own ++ other).map (fun e => (e.1,8,e.2)) ++ s.frame)) (.ret (.result s.site))
 
 /-- Follow every path of the window from `pc`. A jump to `pc` or
     before leaves the tree. -/
@@ -871,6 +1096,7 @@ def arrive (value : Term → Option Nat) (args : List Term) (passed : List (Int 
 structure Routine where
   code : Code
   step : Nat → State → Option Move
+  start : State := {}
 
 def Routine.read (r : Routine) (pc : Nat) (s : State) : Tree := follow r.code r.step 4096 pc s
 
@@ -878,11 +1104,11 @@ def Routine.read (r : Routine) (pc : Nat) (s : State) : Tree := follow r.code r.
     target in its window is a jump back. -/
 def Routine.inside (r : Routine) (t : Nat) : Bool := r.code.base < t && t < r.code.base+r.code.size
 
-/-- `quiet` lists the targets that take their arguments in registers.
-    A callee that reads a stack argument has no value for it, so
-    listing one admits nothing. -/
-def readSys (quiet : List Int) (c : Code) : Routine := ⟨c,Sys.step quiet c⟩
-def readArm (quiet : List Int) (c : Code) : Routine := ⟨c,Arm.step quiet c⟩
+/-- `quiet` lists the targets that leave the caller's frame as it was: a
+    routine read here stores nothing at or above its return address, and
+    a service takes its arguments in registers. -/
+def readSys (quiet : List Int) (c : Code) : Routine := ⟨c,Sys.step quiet c,entered 8⟩
+def readArm (quiet : List Int) (c : Code) : Routine := ⟨c,Arm.step quiet c,entered 0⟩
 
 /-! ### Running a tree -/
 
@@ -894,7 +1120,8 @@ inductive Role where
     `failed` answers zero because no failure can have been recorded:
     the routine that records one has no role, so a run reaching it is
     refused. -/
-def serve (h : HaleCommand.Heap) : Role → List (Option Nat) → Option (Option Nat × HaleCommand.Heap)
+def serve (h : HaleCommand.Heap) : Role → List (Option Nat) →
+    Option (Option Nat × HaleCommand.Heap)
   | .alloc, some a :: some n :: some k :: _ => do
     let (p,h) ← h.alloc a n k
     return (some p,h)
@@ -926,66 +1153,62 @@ def test (bytes : Nat) (rel : Rel) (x y : Nat) : Option Bool := do
   guard (rel == .eq && bytes == 8 && x ≥ HaleCommand.region 0 && y == 0)
   return false
 
+/-- The word recorded under `n`. -/
+def find : Known → Nat → Option Nat
+  | [], _ => none
+  | e :: rest, n => match Nat.beq e.1 n with
+    | true => e.2
+    | false => find rest n
+
+def isWordValue (n : Nat) : Bool := Nat.ble n 18446744073709551615
+
+/-- An operation of two words, which no address is. -/
+def words (f : Nat → Nat → Nat) : Option Nat → Option Nat → Option Nat
+  | some x, some y => match isWordValue x with
+    | true => match isWordValue y with
+      | true => some (f x y)
+      | false => none
+    | false => none
+  | _, _ => none
+
 /-- A term's value from the registers at entry and the results so far.
     An address in the frame and a register a call left behind have none. -/
 def value (regs : Known) (got : Known) : Term → Option Nat
-  | .arg r => (regs.lookup r).join
-  | .lit n => if n < HaleCommand.queue then some n else none
+  | .arg r => find regs r
+  | .lit n => match isWordValue n with | true => some n | false => none
   | .image a => if a ≥ 0 then some (HaleCommand.relocated a.toNat) else none
-  | .plus b d => do HaleCommand.plus (← value regs got b) d
-  | .read s => (got.lookup s).join
-  | .result s => (got.lookup s).join
-  | .add a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    if x < HaleCommand.queue then HaleCommand.plus y (HaleCommand.signed x 64)
-    else
-      guard (y < HaleCommand.queue)
-      HaleCommand.plus x (HaleCommand.signed y 64)
-  | .sub a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    guard (x < HaleCommand.queue && y < HaleCommand.queue)
-    return (HaleCommand.queue+x-y) % HaleCommand.queue
-  | .mul a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    guard (x < HaleCommand.queue && y < HaleCommand.queue)
-    return x*y % HaleCommand.queue
-  | .pick bytes rel a b t f => do
-    if ← test bytes rel (← value regs got a) (← value regs got b) then value regs got t
-    else value regs got f
-  -- The bit operations are of two words, never of an address.
-  | .band a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    guard (x < HaleCommand.queue && y < HaleCommand.queue)
-    return x &&& y
-  | .bor a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    guard (x < HaleCommand.queue && y < HaleCommand.queue)
-    return x ||| y
-  | .bxor a b => do
-    let x ← value regs got a
-    let y ← value regs got b
-    guard (x < HaleCommand.queue && y < HaleCommand.queue)
-    return x ^^^ y
-  | .shl a n => do
-    let x ← value regs got a
-    guard (x < HaleCommand.queue)
-    return (x <<< n) % 2^64
-  | .shr a n => do
-    let x ← value regs got a
-    guard (x < HaleCommand.queue)
-    return x >>> n
+  | .plus b d => match value regs got b with
+    | some x => HaleCommand.plus x d
+    | none => none
+  | .read s => find got s
+  | .result s => find got s
+  | .add a b => match value regs got a, value regs got b with
+    | some x, some y => match isWordValue x with
+      | true => HaleCommand.plus y (HaleCommand.signed x 64)
+      | false => match isWordValue y with
+        | true => HaleCommand.plus x (HaleCommand.signed y 64)
+        | false => none
+    | _, _ => none
+  | .sub a b => words (fun x y => (HaleCommand.queue+x-y) % HaleCommand.queue) (value regs got a) (value regs got b)
+  | .mul a b => words (fun x y => x*y % HaleCommand.queue) (value regs got a) (value regs got b)
+  | .pick bytes rel a b t f => match value regs got a, value regs got b with
+    | some x, some y => match test bytes rel x y with
+      | some true => value regs got t
+      | some false => value regs got f
+      | none => none
+    | _, _ => none
+  | .band a b => words Nat.land (value regs got a) (value regs got b)
+  | .bor a b => words Nat.lor (value regs got a) (value regs got b)
+  | .bxor a b => words Nat.xor (value regs got a) (value regs got b)
+  | .shl a n => words (fun x n => (x <<< n) % 2^64) (value regs got a) (some n)
+  | .shr a n => words Nat.shiftRight (value regs got a) (some n)
   | _ => none
 
-/-- Reduce the words before they are used. -/
-def settledArgs {A : Type} : List (Option Nat) → (List (Option Nat) → A) → A
-  | [], k => k []
-  | none :: xs, k => settledArgs xs fun xs => k (none :: xs)
-  | some x :: xs, k => HaleCommand.settle x fun x => settledArgs xs fun xs => k (some x :: xs)
+/-- Reduce a word before it is used. -/
+def optional {A : Type} (v : Option Nat) (k : Option Nat → A) : A :=
+  match v with
+  | some x => HaleCommand.settle x fun x => k (some x)
+  | none => k none
 
 def settled {A : Type} : Known → (Known → A) → A
   | [], k => k []
@@ -1001,56 +1224,117 @@ structure Program where
   -- arguments and the heap it began in, then its result and heap.
   holds : Nat → List (Option Nat) → HaleCommand.Heap → Option Nat → HaleCommand.Heap → Bool
 
+abbrev Out := Option (Option Nat × HaleCommand.Heap)
+/-- The rest of a run: routine, tree, registers, results, the number of
+    the next event and the heap. Each kind of event has a function of its
+    own, so the kernel instantiates only the one a step needs. -/
+abbrev Go := Routine → Tree → Known → Known → Nat → HaleCommand.Heap → Out
+
+/-- The arguments of a call by register, and as a list. -/
+def given (regs got : Known) : List Nat → List Term → (Known → Out) → Out
+  | r :: rs, t :: ts, k => optional (value regs got t) fun v => given regs got rs ts fun rest => k ((r,v) :: rest)
+  | _, _, k => k []
+
+def listed (regs got : Known) : List Term → (List (Option Nat) → Out) → Out
+  | t :: ts, k => optional (value regs got t) fun v => listed regs got ts fun rest => k (v :: rest)
+  | [], k => k []
+
+def serviced (h : HaleCommand.Heap) (role : Role) (args : List (Option Nat))
+    (k : Option Nat → HaleCommand.Heap → Out) : Out :=
+  match role with
+  | .alloc => match args with
+    | some a :: some n :: some b :: _ => h.take a n b fun p h => k (some p) h
+    | _ => none
+  | role => match serve h role args with
+    | some (v,h) => optional v fun v => k v h
+    | none => none
+
+def onBranch (go : Go) (f : Routine) (c : Test) (yes no : Tree) (regs got : Known) (site : Nat)
+    (h : HaleCommand.Heap) : Out :=
+  HaleCommand.known (value regs got c.a) fun x => HaleCommand.known (value regs got c.b) fun y =>
+    match test c.bytes c.rel x y with
+    | some true => go f yes regs got site h
+    | some false => go f no regs got site h
+    | none => none
+
+def onLoad (go : Go) (f : Routine) (a : Term) (n : Nat) (rest : Tree) (regs got : Known)
+    (site : Nat) (h : HaleCommand.Heap) : Out :=
+  HaleCommand.known (value regs got a) fun p => HaleCommand.known (h.load p n) fun v =>
+    go f rest regs ((site,some v) :: got) (Nat.succ site) h
+
+def onStore (go : Go) (f : Routine) (a : Term) (n : Nat) (v : Term) (rest : Tree)
+    (regs got : Known) (site : Nat) (h : HaleCommand.Heap) : Out :=
+  HaleCommand.known (value regs got a) fun a => HaleCommand.known (value regs got v) fun v => h.write a n v fun h =>
+    go f rest regs got (Nat.succ site) h
+
+def onWork (go : Go) (f : Routine) (k : Nat) (args : List Term) (rest : Tree) (regs got : Known)
+    (site : Nat) (h : HaleCommand.Heap) : Out :=
+  match args with
+  | [a,b] => HaleCommand.known (value regs got a) fun x => HaleCommand.known (value regs got b) fun y =>
+    match isWordValue x, isWordValue y, Op.decode k with
+    | true, true, some o => HaleCommand.known (o.eval x y) fun v =>
+        go f rest regs ((site,some v) :: got) (Nat.succ site) h
+    | _, _, _ => none
+  | _ => none
+
+def onJump (go : Go) (f : Routine) (target : Nat) (args : List Term)
+    (passed : List (Int × Nat × Term)) (regs got : Known) (h : HaleCommand.Heap) : Out :=
+  match resume args passed with
+  | some s => settled (arrive (value regs got) args passed) fun words =>
+    go f (f.read (target - f.code.base) s) (words ++ regs.filter fun e => Nat.ble e.1 199) [] 0 h
+  | none => none
+
+def onRoutine (p : Program) (go : Go) (f : Routine) (target : Nat) (args : List Term)
+    (rest : Tree) (regs got : Known) (site : Nat) (h : HaleCommand.Heap) : Out :=
+  match p.routines.lookup target with
+  | some g => given regs got p.order args fun regs' => match go g (g.read 0 g.start) regs' [] 0 h with
+    | some (v,next) => match p.holds target (regs'.map (·.2)) h v next with
+      | true => optional v fun v => go f rest regs ((site,v) :: got) (Nat.succ site) next
+      | false => none
+    | none => none
+  | none => none
+
+def onCall (p : Program) (go : Go) (f : Routine) (target : Nat) (args : List Term)
+    (passed : List (Int × Nat × Term)) (rest : Tree) (regs got : Known) (site : Nat)
+    (h : HaleCommand.Heap) : Out :=
+  match p.roles.lookup target with
+  | some role => listed regs got (args.take 3) fun args => serviced h role args fun v h =>
+    go f rest regs ((site,v) :: got) (Nat.succ site) h
+  | none => match f.inside target with
+    | true => onJump go f target args passed regs got h
+    | false => onRoutine p go f target args rest regs got site h
+
+def onEvent (p : Program) (go : Go) (f : Routine) (e : Event) (rest : Tree) (regs got : Known)
+    (site : Nat) (h : HaleCommand.Heap) : Out :=
+  match e with
+  | .load a n => onLoad go f a n rest regs got site h
+  | .store a n v => onStore go f a n v rest regs got site h
+  | .call target args passed => match target with
+    | .negSucc k => onWork go f (Nat.succ k) args rest regs got site h
+    | .ofNat target => onCall p go f target args passed rest regs got site h
+
+def onTree (p : Program) (go : Go) (f : Routine) (t : Tree) (regs got : Known) (site : Nat)
+    (h : HaleCommand.Heap) : Out :=
+  match t with
+  | .ret v => some (value regs got v,h)
+  | .step e rest => onEvent p go f e rest regs got site h
+  | .branch c yes no => onBranch go f c yes no regs got site h
+  | _ => none
+
 /-- One call of a routine. `site` numbers the events on the path, as
     the readers do. The budget bounds the depth of calls and events
     together, and a run that exhausts it has no result. -/
-def Program.run (p : Program) : Nat → Routine → Tree → Known → Known → Nat → HaleCommand.Heap →
-    Option (Option Nat × HaleCommand.Heap)
-  | 0, _, _, _, _, _, _ => none
-  | fuel+1, f, t, regs, got, site, h =>
-    match t with
-    | .ret v => some (value regs got v,h)
-    | .halt => none
-    | .stuck _ => none
-    | .branch c yes no => do
-      let b ← test c.bytes c.rel (← value regs got c.a) (← value regs got c.b)
-      p.run fuel f (if b then yes else no) regs got site h
-    | .step (.load a n) rest => do
-      let v ← h.load (← value regs got a) n
-      HaleCommand.settle v fun v => p.run fuel f rest regs ((site,some v) :: got) (site+1) h
-    | .step (.store a n v) rest => do
-      let h ← h.store (← value regs got a) n (← value regs got v)
-      p.run fuel f rest regs got (site+1) h
-    | .step (.call target args passed) rest => do
-      if target < 0 then
-        let [a,b] := args | none
-        let x ← value regs got a
-        let y ← value regs got b
-        guard (x < HaleCommand.queue && y < HaleCommand.queue)
-        let v ← (← Op.decode target.natAbs).eval x y
-        return ← HaleCommand.settle v fun v => p.run fuel f rest regs ((site,some v) :: got) (site+1) h
-      if f.inside target.toNat then
-        let t := f.read (target.toNat - f.code.base) (← resume args passed)
-        return ← settled (arrive (value regs got) args passed) fun words =>
-          p.run fuel f t (words ++ regs.filter (·.1 < 200)) [] 0 h
-      let args ← settledArgs (args.map (value regs got)) some
-      let (v,next) ← match p.roles.lookup target.toNat with
-        | some role => serve h role args
-        | none => do
-          let g ← p.routines.lookup target.toNat
-          let (v,next) ← p.run fuel g (g.read 0 {}) (p.order.zip args) [] 0 h
-          guard (p.holds target.toNat args h v next)
-          pure (v,next)
-      p.run fuel f rest regs ((site,v) :: got) (site+1) next
-
+def Program.run (p : Program) : Nat → Go
+  | 0 => fun _ _ _ _ _ _ => none
+  | fuel+1 => onTree p (p.run fuel)
 /-- A call from main, to a service or to a routine. -/
 def Program.enter (p : Program) (target : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
-    Option (Option Nat × HaleCommand.Heap) :=
+    Out :=
   match p.roles.lookup target with
   | some role => serve h role args
   | none => do
     let g ← p.routines.lookup target
-    let (v,next) ← p.run 8192 g (g.read 0 {}) (p.order.zip args) [] 0 h
+    let (v,next) ← p.run 8192 g (g.read 0 g.start) (p.order.zip args) [] 0 h
     guard (p.holds target args h v next)
     return (v,next)
 
@@ -1068,5 +1352,16 @@ def node (h : HaleCommand.Heap) (p tag : Nat) : Option Nat := do
 def field (h : HaleCommand.Heap) (q i : Nat) : Option Nat := h.load (q+4+8*i) 8
 
 def isWord (v : Option Nat) (x : BitVec 64) : Bool := v == some x.toNat
+
+/-- The words a call passed are these arguments, in order. The Boolean
+    beside an argument says that every source call has the same word there.
+    The compiler can build such a word into the function. The linked call
+    then has no word for it, and the next argument takes its place, or its
+    register is not set. -/
+def passed : List (Bool × (Option Nat → Bool)) → List (Option Nat) → Bool
+  | [], _ => true
+  | (fixed,is)::rest, args =>
+    (is args.head?.join && passed rest args.tail) ||
+      (fixed && (passed rest args || (args.head?.join.isNone && passed rest args.tail)))
 
 end HaleProgram

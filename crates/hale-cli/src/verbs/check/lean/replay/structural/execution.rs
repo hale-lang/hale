@@ -3,7 +3,7 @@
 mod calls;
 mod command;
 pub(in crate::verbs::check::lean) use calls::calls;
-use super::super::super::{structural_command, word_transfers};
+use super::super::super::{structural_command, structural_functions, word_transfers};
 use super::{literal, sort, Equations, Op, Proof, Sort, Value};
 use std::fmt::Write;
 
@@ -99,8 +99,9 @@ impl Evaluation {
 }
 
 pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
+    let functions = structural_functions(p);
     writeln!(out, "namespace {ns}\nopen HaleIR.Structural\nset_option maxRecDepth 4096\ninductive Request : Type → Type where").unwrap();
-    for &i in &p.order {
+    for &i in &functions {
         let f = &p.program.functions[i];
         let args = f
             .inputs
@@ -113,7 +114,7 @@ pub(super) fn emit(out: &mut String, p: &Proof<'_>, ordinal: u32, ns: &str) {
     let mut runs = String::new();
     let mut goals = "True".to_owned();
     let mut proofs = "trivial".to_owned();
-    for &i in &p.order {
+    for &i in &functions {
         let f = &p.program.functions[i];
         let xs = (0..f.inputs.len())
             .map(|j| format!(" x{j}"))

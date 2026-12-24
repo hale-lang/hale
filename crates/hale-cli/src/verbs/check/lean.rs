@@ -3120,8 +3120,25 @@ fn structural_command<'a>(
     let command = p.program.command.as_ref()?;
     let relevant = command.order.contains(&p.spec.1)
         || p.entries.iter().any(|(_, i, _)| command.order.contains(i));
-    (relevant && command.order.iter().all(|i| p.order.contains(i))
+    let observers = command.order.iter().filter(|i| !p.order.contains(i)).count();
+    (relevant && p.order.len() + observers <= STRUCTURAL_FUNCTIONS
         && command.equalities.len() <= 64).then_some(command)
+}
+
+/// The most functions one structural projection defines, as the proof's
+/// own dependency list allows.
+const STRUCTURAL_FUNCTIONS: usize = 192;
+
+/// The functions a projection defines: those of the claim, then those
+/// only its command calls, such as a digest of a decoded list. The
+/// second part takes no part in the claim's proof, so its rewriting
+/// still uses `p.order` alone. Callees come before callers in both.
+fn structural_functions(p: &hale_types::proof::structural::Proof<'_>) -> Vec<usize> {
+    let mut order = p.order.clone();
+    if let Some(command) = structural_command(p) {
+        order.extend(command.order.iter().filter(|i| !p.order.contains(i)));
+    }
+    order
 }
 
 /// Each transfer is conditional on an actual command observation. Its
@@ -3354,7 +3371,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     for e in &evidence {
                         if let hale_types::proof::Evidence::Structural(p) = e {
                             has_offsets |= p.entries.iter().any(|(_, _, d)| d.uses_offsets());
-                            let functions: Vec<_> = p.order.iter().map(|i| {
+                            let functions: Vec<_> = structural_functions(p).iter().map(|i| {
                                 serde_json::json!({"index":i,"name":p.program.functions[*i].name})
                             }).collect();
                             let mut projection = serde_json::json!({

@@ -1,0 +1,51 @@
+type Sheet { node: Stop = Stop::End; }
+type Stop = enum { End, Halt(Int, Sheet), Closed(Sheet) };
+
+fn open(s: Sheet) -> Sheet {
+    return match s.node {
+        Stop::End -> Sheet { node: Stop::End },
+        Stop::Halt(at, rest) -> Sheet { node: Stop::Halt(at, open(rest)) },
+        Stop::Closed(rest) -> open(rest),
+    };
+}
+
+fn later(s: Sheet, by: Int) -> Sheet {
+    return match s.node {
+        Stop::End -> Sheet { node: Stop::End },
+        Stop::Halt(at, rest) -> Sheet { node: Stop::Halt(at + by, later(rest, by)) },
+        Stop::Closed(rest) -> Sheet { node: Stop::Closed(later(rest, by)) },
+    };
+}
+
+fn twoPasses(s: Sheet, by: Int) -> Sheet {
+    return later(open(s), by);
+}
+
+fn onePass(s: Sheet, by: Int) -> Sheet {
+    return match s.node {
+        Stop::End -> Sheet { node: Stop::End },
+        Stop::Halt(at, rest) -> Sheet { node: Stop::Halt(at + by, onePass(rest, by)) },
+        Stop::Closed(rest) -> onePass(rest, by),
+    };
+}
+
+// Only `main` names this function. The claim is about whole sheets.
+fn summary(s: Sheet, seen: Int) -> Int {
+    return match s.node {
+        Stop::End -> seen,
+        Stop::Halt(at, rest) -> summary(rest, seen * 100 + at),
+        Stop::Closed(rest) -> summary(rest, 0 - seen),
+    };
+}
+
+group sheets = { onePass };
+claims {
+    onTime: require refines(all sheets, twoPasses);
+}
+
+fn main() {
+    let end = Sheet { node: Stop::End };
+    let evening = Sheet { node: Stop::Closed(Sheet { node: Stop::Halt(31, end) }) };
+    let day = Sheet { node: Stop::Halt(12, Sheet { node: Stop::Halt(20, evening) }) };
+    println(summary(onePass(day, 4), 0));
+}

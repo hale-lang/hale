@@ -140,7 +140,7 @@ fn a_linked_expression_compiler_prints_the_interpreters_word() {
 /// Link `source` without its claims, so an edit that breaks one still
 /// builds, and hold the result to the unedited program in `main.hl`.
 fn foreign(dir: &Path, name: &str, source: &str) -> (i32, String) {
-    let start = source.find("group invoices").unwrap();
+    let start = source.find("\ngroup ").unwrap();
     let end = source.find("fn main()").unwrap();
     let file = format!("{name}.hl");
     fs::write(
@@ -353,4 +353,72 @@ fn surcharge(load: Int) -> Int {",
         a["coverage"]["model_only_ordinals"],
         serde_json::json!([0, 1, 3])
     );
+}
+
+/// The claim is about lists and the command prints a word, so `main`
+/// calls a digest that no claim names. Its linked code is followed and
+/// held to the source like the rest.
+#[test]
+fn a_command_may_observe_a_list_with_a_function_no_claim_names() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = fixture("stop_sheet.hl", "program-observer");
+    let source = fs::read_to_string(dir.join("main.hl")).unwrap();
+    build(&dir, "main.hl", "app");
+    assert_eq!(execute(&dir, "app"), (Some(0), "162435\n".into()));
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    let c = &m["artifact"]["command"];
+    assert_eq!(c["reference_outcome"], "c_0_outcome", "{c}");
+    let linked = c["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["function"].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(linked, ["onePass", "summary"].into(), "{c}");
+    let (code, out, err) = run(
+        &[
+            "ingest-lean",
+            "--fold-imports",
+            "--package",
+            "pkg",
+            "--artifact",
+            "app",
+            "-o",
+            "graph",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(format!("{out}{err}").contains(" 0 flagged"), "{out} {err}");
+
+    // Each of these prints the right line and exits with success. In
+    // the first the list is wrong and the digest puts it right. In the
+    // second the digest is another function that agrees on the result.
+    let corrected = edit(
+        &source,
+        &[
+            (
+                "Stop::Halt(at + by, onePass(rest, by))",
+                "Stop::Halt(at + by + 1, onePass(rest, by))",
+            ),
+            ("seen * 100 + at)", "seen * 100 + at - 1)"),
+        ],
+    );
+    let other_steps = edit(
+        &source,
+        &[
+            ("Stop::End -> seen,", "Stop::End -> seen - 1000000,"),
+            ("summary(onePass(day, 4), 0)", "summary(onePass(day, 4), 1)"),
+        ],
+    );
+    for (name, source) in [("corrected", corrected), ("steps", other_steps)] {
+        let (code, text) = foreign(&dir, name, &source);
+        assert_eq!(execute(&dir, name), (Some(0), "162435\n".into()), "{name}");
+        assert_ne!(code, 0, "{name}: {text}");
+        assert!(text.contains("Artifact.lean"), "{name}: {text}");
+    }
 }

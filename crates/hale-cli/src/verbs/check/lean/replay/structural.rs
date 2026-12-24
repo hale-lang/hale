@@ -546,7 +546,10 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
     writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
-    for k in hale_types::proof::structural::families(p.program, &p.order) {
+    // The command's own observers are defined here too. The rewriting
+    // below names the claim's functions only.
+    let functions = super::super::structural_functions(p);
+    for k in hale_types::proof::structural::families(p.program, &functions) {
         writeln!(out, "inductive D{k} where").unwrap();
         for (j, (_, fields)) in p.program.families[k].variants.iter().enumerate() {
             let args = fields
@@ -556,7 +559,7 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             writeln!(out, "  | c{j} : {args}D{k}").unwrap();
         }
     }
-    for &i in &p.order {
+    for &i in &functions {
         let f = &p.program.functions[i];
         let result = sort(f.result);
         match f

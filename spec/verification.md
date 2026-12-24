@@ -6835,7 +6835,9 @@ x86-64 and macOS ARM64 under the profile `hale-command-v1`. Its `main`
 works with constructor values, calls source functions that stay
 separate in the linked file, and may make assertions before its one
 signed `println`. The checker follows the linked instructions of `main`
-and of every local function reached from it by direct calls. There can
+and of every local function reached from it by direct calls. That includes
+functions `main` alone uses, such as one that reduces a list to the
+printed word, which no claim has to name. There can
 be up to 64 such functions, each within 16 KiB. No function or
 constructor is recognized by name. A shape that the readers do not
 model leaves the command out.
@@ -6857,7 +6859,11 @@ model leaves the command out.
   final word from other data, or with two errors that cancel, is
   refused. The check is per call. It does not state that the linked
   calls occur in the same order or number, since the optimizer may
-  inline or merge them.
+  inline or merge them. When every source call of a function passes
+  the same word in one place, the optimizer may build that word into
+  the function. A linked call may then leave it out. The other
+  arguments must match in order, and the result must be the source
+  function's at that word.
 * `reference_outcome` names the source theorem for the claim's
   reference. `command_reference` equates the printed word with it, and
   `command_prints` states `HaleIR.PrintsWord` for the reference word.
