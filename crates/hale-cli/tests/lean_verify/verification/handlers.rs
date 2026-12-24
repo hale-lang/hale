@@ -925,36 +925,7 @@ fn state_only_methods_bind_the_commit_without_a_reply() {
     if lake().is_none() {
         return;
     }
-    let dir = scratch("state-only-methods");
-    fs::write(
-        dir.join("main.hl"),
-        r#"
-locus Bin {
-    params { quantity: Int = 5; aisle: Int = 8; }
-    fn unload(n: Int) { self.quantity = self.quantity - n; }
-    fn ship(n: Int) {
-        let next = self.quantity - n;
-        self.quantity = next;
-    }
-}
-group issues = { Bin::unload, Bin::ship };
-claims {
-    stock: require ensures(all issues, quantity == old(quantity) - n);
-    fixed: require ensures(all issues, aisle == old(aisle));
-}
-fn main() {
-    let bin = Bin { };
-    bin.unload(1);
-    bin.ship(2);
-    std::test::assert(bin.quantity == 2 && bin.aisle == 8, "two shipments");
-}
-"#,
-    )
-    .unwrap();
-    let mut build = vec!["build", "main.hl", "-o", "app"];
-    build.extend_from_slice(tuning(true));
-    let (code, out, err) = run(&build, &dir);
-    assert_eq!(code, 0, "{out} {err}");
+    let (dir, _) = program("tests/lean/verification/bin_stock.hl", "state-only-methods", &[]);
     let (code, out, err) = check_linked(&dir);
     assert_eq!(code, 0, "{out} {err}");
     let mut m = manifest(&dir);
