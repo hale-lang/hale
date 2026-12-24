@@ -7112,8 +7112,9 @@ Unsigned byte loads extend a single initialized byte to the result
 width. Unsigned word comparisons use the same signed order after
 flipping both high bits. Integer remainders use the actual signed or
 unsigned Wasm operation. Both refuse a zero divisor. The signed
-minimum word modulo minus one gives zero. The trace names the result
-of each remainder by a negative index, disjoint from the unsigned
+minimum word modulo minus one gives zero. Both left and logical right
+shifts use the low six bits of the count. The trace names a remainder
+or variable shift by a negative index, disjoint from the unsigned
 indices of linked functions. The calculation preserves the heap and
 uses no runtime assumption.
 

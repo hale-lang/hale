@@ -34,10 +34,11 @@ abbrev Inspector := Option (Invocation → Bool)
 -- signed remainder of the minimum integer by minus one is defined.
 private def arithmetic (op : Nat) (xs : List W) : Option W := do
   let [x,y] := xs | none
-  guard (y != 0)
   match op with
-  | 0x81 => return x.srem y
-  | 0x82 => return x % y
+  | 0x81 => if y == 0 then none else some (x.srem y)
+  | 0x82 => if y == 0 then none else some (x % y)
+  | 0x86 => some (x <<< (y.toNat % 64))
+  | 0x88 => some (x >>> (y.toNat % 64))
   | _ => none
 
 def executeWith (b : Bytes) (services : List (Int × Role)) (inspectCall : Inspector) : Nat → Invoke

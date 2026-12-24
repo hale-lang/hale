@@ -333,7 +333,10 @@ private def step (b : Bytes) (stop : Nat) (targets : Calls) (s : Machine) : Opti
   let .word u :: rest := ys | none
   -- As in the native command reader, negative indices name internal
   -- arithmetic. A Wasm call reads an unsigned function index.
-  if s.structural && (op == 0x81 || op == 0x82) then
+  let variableShift := match v with
+    | .lit _ => false
+    | _ => op == 0x86 || op == 0x88
+  if s.structural && (op == 0x81 || op == 0x82 || variableShift) then
     return .emit (.call (-(op : Int)) [u,v] [])
       {t with site := s.site+1, stack := .word (.result s.site) :: rest}
   if s.structural && [0x54,0x56,0x58,0x5a,0x83,0x84,0x85,0x88].contains op then

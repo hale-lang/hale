@@ -17,6 +17,12 @@ example : binary [0x82] (-7) 3 = some 0 := by decide +kernel
 example : binary [0x81] (1 <<< 63) (-1) = some 0 := by decide +kernel
 example : binary [0x81] 7 0 = none := by decide +kernel
 example : binary [0x82] 7 0 = none := by decide +kernel
+example : binary [0x86] 3 0 = some 3 := by decide +kernel
+example : binary [0x86] 3 64 = some 3 := by decide +kernel
+example : binary [0x86] 3 65 = some 6 := by decide +kernel
+example : binary [0x86] 2 63 = some 0 := by decide +kernel
+example : binary [0x88] (-1) 65 = some (BitVec.ofNat 64 (2^63 - 1)) := by decide +kernel
+example : binary [0x88] (-1) (-1) = some 1 := by decide +kernel
 example : binary [0x5a,0xad] (-1) 1 = some 1 := by decide +kernel
 example : binary [0x59,0xad] (-1) 1 = some 0 := by decide +kernel
 
