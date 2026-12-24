@@ -89,6 +89,9 @@ crates/hale-cli/tests/lean_verify/verification.rs#0	ordered	require invariant(al
 crates/hale-cli/tests/lean_verify/verification.rs#0	warm	require invariant(all gauges, observed >= 0)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	count	require refines(all totals, four)	Holds	None
 crates/hale-cli/tests/lean_verify/verification/buffer_calls.rs#0	small	require ensures(all writes, ((result >= 0) && (result <= 31)))	Holds	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	final_value	require ensures(all limits, (result == 260))	Holds	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	low	require ensures(all offsets, (result != 0))	Uncertified	None
+crates/hale-cli/tests/lean_verify/verification/diagnostics.rs#0	within	require ensures(all counts, (result <= 257))	Uncertified	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None
 crates/hale-cli/tests/placement_artifact.rs#0	separated	require separate_domains(all left, all right)	Holds	None
