@@ -1130,10 +1130,14 @@ Inspect `mapped_weights` and `buffer_pipelines` in `MANIFEST.json`:
   fallback without assuming arena handles for mapped weights.
 - `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) composes Stage 1's
   intermediate stores in `mid_port` with Stage 2's reads into `out_port`
-  under `Fits` and `Separated`, certifying end-to-end error against the
-  full-precision two-stage reference alongside unconditional Stage-2
-  output saturation ranges (`output_ranges`) that hold on any
-  intermediate heap.
+  under explicit `Fits` and `Separated` premises, certifying end-to-end
+  error against the full-precision two-stage reference alongside
+  unconditional Stage-2 output saturation ranges (`output_ranges`) that
+  hold on any intermediate heap. Because a legal Hale caller can alias
+  an intermediate array parameter with a Stage-2 input array, an
+  ordinary `require ensures` claim over the unseparated two-stage
+  wrapper stays open; `pipeline_P` stands independently as a conditional
+  component theorem.
 - In `accelerated_classifier.hl`, `pipeline_accel_P`
   (`composeAcceleratedStage1`) composes a Stage-1 external `@ffi("c")`
   accelerator dispatch with Stage 2: under the Stage-1 write-frame

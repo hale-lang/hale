@@ -55,7 +55,7 @@ fn spectral_filter_bank_proves_two_stage_bilinear_shift_saturation_and_mapped_we
     let src =
         fs::read_to_string(repo().join("tests/lean/verification/spectral_filter_bank.hl")).unwrap();
     let m = emit_pkg(&dir, &src, true);
-    assert_eq!(m["term_proofs"], json!([0, 1, 2, 3]));
+    assert_eq!(m["term_proofs"], json!([0, 1, 2]));
 
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
     assert!(!proof.contains("sorry") && !proof.contains("native_decide"));
@@ -80,8 +80,8 @@ fn spectral_filter_bank_proves_two_stage_bilinear_shift_saturation_and_mapped_we
     assert!(
         proof.contains("HaleIR.Buffer.Mapped.ScatterTransfer")
             && proof.contains("HaleIR.Buffer.Pipeline.Composed")
-            && proof.contains("HaleIR.Buffer.Pipeline.Ensures"),
-        "expected mapped-weight and two-stage pipeline theorems"
+            && !proof.contains("HaleIR.Buffer.Pipeline.Ensures"),
+        "expected mapped-weight and conditional two-stage pipeline theorems without unseparated claim credit"
     );
 
     // Check mapped-weight and pipeline manifest records.
@@ -206,16 +206,24 @@ fn spectral_filter_bank_proves_two_stage_bilinear_shift_saturation_and_mapped_we
     }
 
     // Negative program mutations:
-    // 1. Tightening end-to-end bound beyond actual error fails just `end_to_end_error` (ordinal 2),
-    //    preserving independent stage1 (ordinal 0), stage2 (ordinal 1), and mapped_weights!
-    let too_tight = src.replace(
-        "result >= -28 && result <= 28",
-        "result >= -2 && result <= 2",
+    // 1. An ordinary `require ensures` claim on `run_filter_bank` has no `Separated`
+    //    precondition and must remain open (`uncertified`), while the conditional
+    //    `buffer_pipelines` theorem stands independently!
+    let unsep_claim = src.replace(
+        "group relu_stage = { relu_subband_drift };\n\nclaims {",
+        "group relu_stage = { relu_subband_drift };\ngroup full_pipeline = { run_filter_bank };\n\nclaims {\n    end_to_end_error: require ensures(all full_pipeline, result >= -28 && result <= 28);",
     );
-    let m_tight = emit_pkg(&dir, &too_tight, false);
-    assert_eq!(m_tight["term_proofs"], json!([0, 1, 3]));
-    assert_eq!(m_tight["not_emitted"][0]["ordinal"], json!(2));
-    assert_eq!(m_tight["mapped_weights"].as_array().unwrap().len(), 2);
+    let m_unsep = emit_pkg(&dir, &unsep_claim, false);
+    assert_eq!(m_unsep["term_proofs"], json!([1, 2, 3]));
+    assert_eq!(m_unsep["not_emitted"][0]["ordinal"], json!(0));
+    assert_eq!(m_unsep["not_emitted"][0]["verdict"], json!("uncertified"));
+    assert_eq!(
+        m_unsep["not_emitted"][0]["proof"]["kind"],
+        json!("unresolved"),
+        "{m_unsep}"
+    );
+    assert_eq!(m_unsep["buffer_pipelines"].as_array().unwrap().len(), 1);
+    assert_eq!(m_unsep["mapped_weights"].as_array().unwrap().len(), 2);
 
     // 2. Narrowing Stage-1 clamp window from [0, 255] to [120, 135] introduces severe clipping
     //    error when reference reaches [65, 192], so `stage1_error` ([-12, 12]) is rejected!
@@ -247,12 +255,13 @@ fn spectral_filter_bank_proves_two_stage_bilinear_shift_saturation_and_mapped_we
     );
 
     // 4. Aliasing intermediate buffer `mid` as final output `out` in `run_filter_bank`
-    //    must refuse two-stage pipeline certification!
+    //    must refuse conditional two-stage pipeline emission while single-stage claims hold!
     let aliased_pipe = src.replace(
         "stage2_mixer(mid, mixer_weights, out);",
         "stage2_mixer(mid, mixer_weights, mid);",
     );
-    let m_alias = emit_pkg(&dir, &aliased_pipe, false);
+    let m_alias = emit_pkg(&dir, &aliased_pipe, true);
+    assert_eq!(m_alias["term_proofs"], json!([0, 1, 2]));
     assert!(
         m_alias.get("buffer_pipelines").is_none(),
         "aliased mid == out must not emit a buffer_pipeline: {m_alias}"
@@ -267,7 +276,7 @@ fn accelerated_classifier_preserves_independent_guarantees_across_ffi_and_mapped
     let src = fs::read_to_string(repo().join("tests/lean/verification/accelerated_classifier.hl"))
         .unwrap();
     let m = emit_pkg(&dir, &src, true);
-    assert_eq!(m["term_proofs"], json!([0, 1, 2, 3]));
+    assert_eq!(m["term_proofs"], json!([0, 1, 2]));
 
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
     assert!(!proof.contains("sorry") && !proof.contains("native_decide"));
@@ -343,7 +352,12 @@ fn accelerated_classifier_preserves_independent_guarantees_across_ffi_and_mapped
         fs::write(&manifest_path, orig_bytes).unwrap();
     }
 
-    // Native C FFI execution (`hale run --csrc glue.c main.hl`):
+    // Native execution check on `main.hl` (including the caller-alias case
+    // `classify_local([0, 0], [0, 0], aliased_h, aliased_h, aliased_scores) == 64`).
+    let (code, out, err) = run(&["run", "main.hl"], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+
+    // Native C FFI execution (`hale run --csrc glue.c ffi_run.hl`):
     // - `handle == 42` returns status 0 WITHOUT writing `hidden` (leaving untrusted
     //   out-of-range sentinel words `[999999, -999999]` in `hidden`), yet Stage 2 STILL
     //   saturates `scores` cleanly into `[0, 255]` and preserves mapped weights!
@@ -381,19 +395,70 @@ fn accelerated_classifier_preserves_independent_guarantees_across_ffi_and_mapped
     let (code, out, err) = run(&["run", "--csrc", "glue.c", "ffi_run.hl"], &dir);
     assert_eq!(code, 0, "{out}\n{err}");
 
-    // Independent sibling survival: breaking `classifier_bound` leaves `embed_bound`,
-    // `head_bound`, `independent_alert_range`, and all mapped/accelerated theorems intact!
-    let broken_one = src.replace(
-        "result >= -28 && result <= 28",
-        "result >= 0 && result <= 1",
+    // Legal caller alias (`classify_local(telemetry, embed_weights, h, h, scores)` returns 64,
+    // outside `[-28, 28]`): an ordinary `require ensures` claim on `classify_local` has no
+    // `Separated` precondition and must stay open (`uncertified`), while `embed_bound`,
+    // `head_bound`, `independent_alert_range`, and both conditional `buffer_pipelines`
+    // theorems (`pipeline_*` and `pipeline_accel_*`) stand independently!
+    let unseparated_classifier_claim = src.replace(
+        "group alert_envelope = { alert_clamp_envelope };\n\nclaims {",
+        "group alert_envelope = { alert_clamp_envelope };\ngroup local_classifier = { classify_local };\n\nclaims {\n    classifier_bound: require ensures(all local_classifier, result >= -28 && result <= 28);",
     );
-    let m_partial = emit_pkg(&dir, &broken_one, false);
-    assert_eq!(m_partial["term_proofs"], json!([0, 1, 3]));
+    let m_partial = emit_pkg(&dir, &unseparated_classifier_claim, false);
+    assert_eq!(m_partial["term_proofs"], json!([1, 2, 3]));
+    assert_eq!(m_partial["not_emitted"][0]["ordinal"], json!(0));
+    assert_eq!(m_partial["not_emitted"][0]["verdict"], json!("uncertified"));
+    assert_eq!(
+        m_partial["not_emitted"][0]["proof"]["kind"],
+        json!("unresolved"),
+        "{m_partial}"
+    );
+    assert_eq!(m_partial["buffer_pipelines"].as_array().unwrap().len(), 2);
     assert!(m_partial["buffer_pipelines"]
         .as_array()
         .unwrap()
         .iter()
         .any(|row| row.get("accelerated_stage1").is_some()));
 
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn redundant_nested_low_masks_return_promptly_with_independent_bounds() {
+    let dir = scratch("m4b-redundant-low-masks");
+    let mask16 = |v: &str| {
+        let mut s = v.to_owned();
+        for _ in 0..16 {
+            s = format!("({s} & 255)");
+        }
+        s
+    };
+    let prog = [
+        &format!("fn mask16(v: Int) -> Int {{ return {}; }}", mask16("v")),
+        "fn store_and_diff(a: [Int; 1], b: [Int; 1], out: [Int; 2]) -> Int {",
+        "    let lhs = mask16(a[0]);",
+        "    out[0] = mask16(b[0]);",
+        "    out[1] = 0;",
+        "    return lhs - out[0];",
+        "}",
+        "group masked_diff = { store_and_diff };",
+        "claims {",
+        "    independent_bounds: require ensures(all masked_diff, result >= -255 && result <= 255);",
+        "}",
+        "fn main() {",
+        "    let mut out = [9, 9];",
+        "    std::test::assert(store_and_diff([200], [50], out) == 150, \"masked diff\");",
+        "}",
+    ]
+    .join("\n");
+    let start = std::time::Instant::now();
+    let m = emit_pkg(&dir, &prog, true);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(15),
+        "16x low-mask package emission took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(m["term_proofs"], json!([0]));
+    check_lean_pkg(&dir);
     fs::remove_dir_all(dir).unwrap();
 }

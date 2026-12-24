@@ -1,14 +1,14 @@
-//! Emit multi-stage sequential buffer pipeline theorems (`HaleIR.Buffer.Pipeline`),
-//! including unconditional Stage-2 output saturation bounds on arbitrary intermediate
-//! heaps and Stage-1 external accelerator composition (`composeAcceleratedStage1`).
+//! Emit conditional multi-stage sequential buffer pipeline theorems
+//! (`HaleIR.Buffer.Pipeline`), including unconditional Stage-2 output saturation
+//! bounds on arbitrary intermediate heaps and Stage-1 external accelerator
+//! composition (`composeAcceleratedStage1`). There is no model or linked claim
+//! credit; pipeline theorems carry explicit `Fits` and `Separated` premises.
 use super::super::{
-    condition, interval,
+    interval,
     refinement::{term_has_if, word},
 };
-use super::{index, mapped, reports, source, ApplicationModel, Buffer, Evidence, FunctionKind};
-use hale_model::proof::{
-    Assignment, BufferPipeline, Condition, PipelineReadSource, PipelineStage1, Term,
-};
+use super::{index, mapped, reports, source, ApplicationModel, Buffer, FunctionKind};
+use hale_model::proof::{Assignment, BufferPipeline, PipelineReadSource, PipelineStage1, Term};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -31,7 +31,7 @@ pub(super) fn include_pipeline_prelude(buffer_definitions: &mut String) {
     }
 }
 
-pub(super) fn stage_functions(
+fn stage_functions(
     m: &ApplicationModel,
     pipe: &BufferPipeline,
 ) -> Option<(usize, usize)> {
@@ -69,15 +69,24 @@ pub(super) fn emit_all(
         if !super::multiple(b1) || !super::multiple(b2) {
             continue;
         }
-        // Only emit pipelines when either the pipeline function itself is selected
-        // or (for accelerated Stage-1 pipelines) both stage buffers are selected and
-        // when `sites` is present the pipeline's call edges are checked.
-        let pipe_in_group = m.relations.group_members.iter().any(|r| {
-            r.member == hale_model::EntityRef::Function(hale_model::FunctionId(id as u32))
-        });
-        let is_accel = matches!(pipe.stage1, PipelineStage1::Accelerated { .. });
-        if !pipe_in_group && !is_accel {
+        let stage1_call_id = match &pipe.stage1 {
+            PipelineStage1::Direct(_) => s1_id,
+            PipelineStage1::Accelerated { wrapper, .. } => {
+                let Some(w_id) = source::function(m, wrapper) else {
+                    continue;
+                };
+                w_id
+            }
+        };
+        if id == stage1_call_id || id == s2_id {
             continue;
+        }
+        if let Some(sites) = sites {
+            if sites.binary_search(&(id, stage1_call_id)).is_err()
+                || sites.binary_search(&(id, s2_id)).is_err()
+            {
+                continue;
+            }
         }
 
         include_pipeline_prelude(buffer_definitions);
@@ -311,85 +320,4 @@ theorem {accel_thm} : HaleIR.Buffer.Pipeline.AcceleratedComposed pipeline_{id} {
         ));
     }
     rows
-}
-
-pub(in crate::verbs::check::lean) fn statement(
-    out: &mut String,
-    ordinal: u32,
-    member: usize,
-    id: usize,
-    pipe: &BufferPipeline,
-    post: &Condition<usize>,
-    scalar: &Evidence<'_>,
-    m: &ApplicationModel,
-) -> (String, String) {
-    let (goal, proof, _) = super::super::statements(
-        std::slice::from_ref(scalar),
-        ordinal,
-        member,
-        out,
-        None,
-        None,
-        Some(m),
-    );
-    let (s1_id, s2_id) = stage_functions(m, pipe).expect("checked pipeline stages");
-    let widths_str = pipe
-        .widths
-        .iter()
-        .map(|w| index(*w))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let ports1_str = pipe
-        .ports1
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let ports2_str = pipe
-        .ports2
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let result_expr = word(&pipe.result);
-    let expanded_expr = word(&pipe.expanded);
-    let pred = condition(post, None);
-    let n_outer = pipe.reads.len();
-    let args = (0..n_outer)
-        .map(|i| format!(" (ρ0 ⟨{i}, by decide⟩)"))
-        .collect::<String>();
-
-    let res_def = format!("pipe_result_{ordinal}_{member}");
-    let exp_def = format!("pipe_expanded_{ordinal}_{member}");
-    writeln!(
-        out,
-        "
-def {res_def} : HaleIR.Expr (pipe_shape_{id}.reads.length + assign_{s2_id}.stores.length) .word := {result_expr}
-def {exp_def} : HaleIR.Expr pipe_shape_{id}.reads.length .word := {expanded_expr}"
-    )
-    .unwrap();
-
-    let body_proof = if !term_has_if(&pipe.expanded) {
-        format!("by intro ρ0; have h : {goal} := ({proof}); exact h{args}")
-    } else {
-        format!(
-            "by intro ρ0; have h : {goal} := ({proof}); rw [HaleIR.eval_eq_evalProp]; exact h{args}"
-        )
-    };
-
-    let mid_port = pipe.mid_port;
-    let out_port = pipe.out_port;
-    let ensures_stmt = format!(
-        "(HaleIR.Buffer.Pipeline.Ensures [{widths_str}] assign_{s1_id} expanded_{s1_id} [{ports1_str}] assign_{s2_id} expanded_{s2_id} [{ports2_str}] {mid_port} {out_port} pipe_map1_{id} pipe_src2_{id} {res_def} {exp_def} pipe_end_to_end_{id} pipe_ranges_{id} (fun x0 => {pred}))"
-    );
-    let helper = format!("pipe_ensures_{ordinal}_{member}");
-    writeln!(
-        out,
-        "
-set_option maxHeartbeats 4000000 in
-theorem {helper} : {ensures_stmt} :=
-  HaleIR.Buffer.Pipeline.ensures pipeline_{id} (by decide +kernel) (fun _ => rfl) ({body_proof})"
-    )
-    .unwrap();
-    (ensures_stmt, helper)
 }

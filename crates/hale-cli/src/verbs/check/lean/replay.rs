@@ -81,9 +81,7 @@ pub(super) mod buffer;
 pub(super) fn uses_position(ev: &Evidence<'_>) -> bool {
     match ev {
         Evidence::Position(_) => true,
-        Evidence::Buffer { scalar, .. } | Evidence::Pipeline { scalar, .. } => {
-            uses_position(scalar)
-        }
+        Evidence::Buffer { scalar, .. } => uses_position(scalar),
         _ => false,
     }
 }
@@ -91,9 +89,7 @@ pub(super) fn uses_position(ev: &Evidence<'_>) -> bool {
 pub(super) fn uses_interval(ev: &Evidence<'_>) -> bool {
     match ev {
         Evidence::Universal { interval: Some(_), .. } => true,
-        Evidence::Buffer { scalar, .. } | Evidence::Pipeline { scalar, .. } => {
-            uses_interval(scalar)
-        }
+        Evidence::Buffer { scalar, .. } => uses_interval(scalar),
         _ => false,
     }
 }
@@ -106,9 +102,7 @@ pub(super) fn uses_algebra(ev: &Evidence<'_>) -> bool {
             ..
         } => hale_types::proof::interval::uses_algebra_cert(cert),
         Evidence::Refinement { entries, .. } => entries.iter().any(|(_, _, p)| p.is_some()),
-        Evidence::Buffer { scalar, .. } | Evidence::Pipeline { scalar, .. } => {
-            uses_algebra(scalar)
-        }
+        Evidence::Buffer { scalar, .. } => uses_algebra(scalar),
         _ => false,
     }
 }
@@ -264,7 +258,7 @@ fn table_cases(machine: &hale_model::proof::StateMachine) -> (String, Vec<String
 pub(super) fn uses_bits(ev: &Evidence<'_>) -> bool {
     use hale_types::proof::bits::certifies;
     match ev {
-        Evidence::Buffer {scalar, ..} | Evidence::Pipeline {scalar, ..} => uses_bits(scalar),
+        Evidence::Buffer {scalar, ..} => uses_bits(scalar),
         Evidence::Structural(p) => p.entries.iter().any(|(_,_,proof)| proof.uses_bits()),
         Evidence::Universal {goal: Condition::Compare(Compare::Eq,x,y), ..} => certifies(x,y),
         Evidence::Refinement {entries, reference, ..} =>
@@ -280,9 +274,8 @@ pub(super) fn statement(
     ordinal: u32,
     definitions: &mut String,
     routine_sites: Option<&[(usize, usize)]>,
-    model: &hale_model::ApplicationModel,
 ) -> (String, String, Vec<serde_json::Value>) {
-    statements(rows, ordinal, 0, definitions, None, routine_sites, Some(model))
+    statements(rows, ordinal, 0, definitions, None, routine_sites)
 }
 
 fn statements(
@@ -292,7 +285,6 @@ fn statements(
     definitions: &mut String,
     array: Option<(usize, &hale_model::proof::Buffer)>,
     routine_sites: Option<&[(usize, usize)]>,
-    model: Option<&hale_model::ApplicationModel>,
 ) -> (String, String, Vec<serde_json::Value>) {
     let mut adapters = Vec::new();
     assert!(!rows.is_empty());
@@ -304,22 +296,6 @@ fn statements(
                 let member = first + rows.len() - goals.len() - 1;
                 let (goal, proof, extra) = buffer::statement(definitions, ordinal, member, function.index(), source, post, scalar);
                 adapters.extend(extra);
-                goals.push(goal);
-                proofs.push(proof);
-                continue;
-            }
-            Evidence::Pipeline {function, pipeline, post, scalar} => {
-                let member = first + rows.len() - goals.len() - 1;
-                let (goal, proof) = buffer::pipeline::statement(
-                    definitions,
-                    ordinal,
-                    member,
-                    function.index(),
-                    pipeline,
-                    post,
-                    scalar,
-                    model.expect("application model supplied for pipeline replay"),
-                );
                 goals.push(goal);
                 proofs.push(proof);
                 continue;

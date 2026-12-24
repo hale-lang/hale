@@ -133,13 +133,11 @@ fn relu_subband_drift(w: Int) -> Int {
 
 group analysis_stage = { stage1_subbands };
 group mixer_stage = { stage2_mixer };
-group full_pipeline = { run_filter_bank };
 group relu_stage = { relu_subband_drift };
 
 claims {
     stage1_error: require ensures(all analysis_stage, result >= -12 && result <= 12);
     stage2_error: require ensures(all mixer_stage, result >= -32 && result <= 32);
-    end_to_end_error: require ensures(all full_pipeline, result >= -28 && result <= 28);
     relu_error: require ensures(all relu_stage, result >= 0 && result <= 2);
 }
 

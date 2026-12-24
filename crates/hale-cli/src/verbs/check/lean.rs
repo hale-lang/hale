@@ -3414,7 +3414,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites, model);
+                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,

@@ -436,7 +436,7 @@ impl Evaluator<'_> {
         }
         let updated_stores: Vec<WordStore> =
             final_write.stores.into_iter().map(|(_, c)| c).collect();
-        let expanded = result
+        result
             .bind(&mut |i| {
                 if let Some(slot) = i.checked_sub(n_reads_before_tail) {
                     Ok::<_, ()>(updated_stores.get(slot).ok_or(())?.value.clone())
@@ -460,7 +460,6 @@ impl Evaluator<'_> {
             src2,
             composed_stores: updated_stores,
             result,
-            expanded,
         })
     }
 }

@@ -674,12 +674,6 @@ pub enum Evidence<'a> {
         post: Condition<usize>,
         scalar: Box<Evidence<'a>>,
     },
-    Pipeline {
-        pipeline: &'a hale_model::proof::BufferPipeline,
-        function: hale_model::FunctionId,
-        post: Condition<usize>,
-        scalar: Box<Evidence<'a>>,
-    },
     Position(Box<index::word::Proof>),
     Projection(Box<projection::Projection<'a>>),
     /// Projected outcome variables follow the entry words and binders.
@@ -1282,20 +1276,6 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                 let (name, b) = free(m, *x)?;
                 if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, x) {
                     let symbol = &m.entities.functions[id.index()].name;
-                    if let Some(pipe) = m.analyses.proof_bodies.pipelines.get(symbol) {
-                        if matches!(pipe.stage1, hale_model::proof::PipelineStage1::Direct(_)) {
-                            evidence.push(decide::pipeline(
-                                search,
-                                &m.analyses.proof_bodies.meanings,
-                                *id,
-                                name,
-                                b,
-                                pipe,
-                                spec,
-                            )?);
-                            continue;
-                        }
-                    }
                     if let Some(projection) = m.analyses.proof_bodies.buffers.get(symbol) {
                         let buf = projection.as_ref().map_err(|why| {
                             diagnostic::projection(name, why, b.projection_issue.as_ref())

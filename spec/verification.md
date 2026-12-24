@@ -4228,12 +4228,16 @@ read-only memory-mapped weight ports.
 For a sequential two-stage routine executing Stage 1 into intermediate
 array port `mid_port` and Stage 2 from `mid_port` (and outer read-only
 ports) into `out_port ≠ mid_port`, `MANIFEST.json.buffer_pipelines`
-records `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`). Under `Fits`
-and `Separated` (disjointness of Stage 2's non-`mid_port` ports from
-`mid_port`), `pipeline_P` proves the two-stage byte frame, each reported
-`end_to_end` error interval against pre-state two-stage references, and
-Stage 2's unconditional `output_ranges` on an arbitrary intermediate
-heap (`independentStage2`). When Stage 1 is a status-checked external
+records `pipeline_P` (`HaleIR.Buffer.Pipeline.Composed`) when both
+underlying stage buffer programs are selected. There is no model or
+linked claim credit: an ordinary `require ensures` claim over a wrapper
+whose Stage 2 reads another array parameter after Stage 1's store
+remains open because callers may alias array arguments. Under explicit
+`Fits` and `Separated` (disjointness of Stage 2's non-`mid_port` ports
+from `mid_port`), `pipeline_P` proves the two-stage byte frame, each
+reported `end_to_end` error interval against pre-state two-stage
+references, and Stage 2's unconditional `output_ranges` on an arbitrary
+intermediate heap (`independentStage2`). When Stage 1 is a status-checked external
 dispatch wrapper with `--lean-derive`, `pipeline_accel_P`
 (`composeAcceleratedStage1`) preserves Stage 2's unconditional
 saturation ranges and outer frame under Stage 1's write-frame contract

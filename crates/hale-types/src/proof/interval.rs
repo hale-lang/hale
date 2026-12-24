@@ -251,17 +251,55 @@ pub(super) fn candidate(goal: &Condition<usize>) -> bool {
     }
 }
 
+const MAX_DIFF_STEPS: usize = 8_192;
+
+struct SearchState {
+    steps: usize,
+    exhausted: bool,
+    bound_memo: std::collections::HashMap<Term, Option<Bound>>,
+    diff_memo: std::collections::HashMap<(Term, Term, u8, bool), Option<Bound>>,
+}
+
+impl SearchState {
+    fn new() -> Self {
+        Self {
+            steps: MAX_DIFF_STEPS,
+            exhausted: false,
+            bound_memo: std::collections::HashMap::new(),
+            diff_memo: std::collections::HashMap::new(),
+        }
+    }
+
+    fn step(&mut self) -> bool {
+        if let Some(next) = self.steps.checked_sub(1) {
+            self.steps = next;
+            true
+        } else {
+            self.exhausted = true;
+            false
+        }
+    }
+}
+
 pub(super) fn certify(goal: &Condition<usize>) -> Option<Certificate> {
+    let mut state = SearchState::new();
+    certify_with_state(goal, &mut state)
+}
+
+fn certify_with_state(goal: &Condition<usize>, state: &mut SearchState) -> Option<Certificate> {
     match goal {
-        Condition::And(a, b) => Some(Certificate::Both(certify(a)?.into(), certify(b)?.into())),
+        Condition::And(a, b) => Some(Certificate::Both(
+            certify_with_state(a, state)?.into(),
+            certify_with_state(b, state)?.into(),
+        )),
         Condition::Compare(op, x, y) => {
             let (x, y) = match op {
                 Compare::Lt | Compare::Le => (x, y),
                 Compare::Gt | Compare::Ge => (y, x),
                 _ => return None,
             };
-            let left = bound(x)?;
-            let right = bound(y)?;
+            let left = bound_with_state(x, state)?;
+            let right = bound_with_state(y, state)?;
             let strict = matches!(op, Compare::Lt | Compare::Gt);
             (left.hi < right.lo || (!strict && left.hi == right.lo)).then_some(
                 Certificate::Ordered {
@@ -620,7 +658,12 @@ fn discarded(m: &Term) -> Option<i64> {
 }
 
 fn bound(t: &Term) -> Option<Bound> {
-    bound_in_env(t, &GuardEnv::default())
+    let mut state = SearchState::new();
+    bound_with_state(t, &mut state)
+}
+
+fn bound_with_state(t: &Term, state: &mut SearchState) -> Option<Bound> {
+    bound_in_env(t, &GuardEnv::default(), state)
 }
 
 fn guard_refinements(
@@ -628,6 +671,7 @@ fn guard_refinements(
     env: &GuardEnv,
     hyp_yes: &str,
     hyp_no: &str,
+    state: &mut SearchState,
 ) -> Option<(Option<GuardFact>, Option<GuardFact>)> {
     let Condition::Compare(op, lhs, rhs) = cond else {
         return None;
@@ -642,7 +686,7 @@ fn guard_refinements(
 
     if let Some(k) = const_word_val(high_side) {
         // `low_side < k` or `low_side ≤ k`
-        let base = bound_in_env(low_side, env)
+        let base = bound_in_env(low_side, env, state)
             .unwrap_or_else(|| Bound::new(i64::MIN, i64::MAX, Rule::WordBounds(low_side.clone())));
         let yes_fact = if strict {
             k.checked_sub(1).and_then(|hi_cap| {
@@ -726,18 +770,23 @@ fn guard_refinements(
     None
 }
 
-fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
+fn bound_in_env(t: &Term, env: &GuardEnv, state: &mut SearchState) -> Option<Bound> {
     if let Some(refined) = env.lookup(t) {
         return Some(refined);
     }
-    match t {
+    if env.facts.is_empty() {
+        if let Some(cached) = state.bound_memo.get(t) {
+            return cached.clone();
+        }
+    }
+    let res = match t {
         Term::Lit(k) => Some(Bound::new(*k, *k, Rule::Literal(t.clone()))),
         Term::Neg(x) => {
             if let Term::Lit(n) = **x {
                 let k = n.checked_neg()?;
                 return Some(Bound::new(k, k, Rule::Literal(t.clone())));
             }
-            let bx = bound_in_env(x, env)?;
+            let bx = bound_in_env(x, env, state)?;
             let lo = bx.hi.checked_neg()?;
             let hi = bx.lo.checked_neg()?;
             Some(Bound::new(lo, hi, Rule::Neg(bx)))
@@ -746,7 +795,7 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
             if *k >= 63 {
                 return None;
             }
-            let bx = bound_in_env(x, env)?;
+            let bx = bound_in_env(x, env, state)?;
             let scale = 1i64 << (*k as u32);
             let lo = bx.lo.checked_mul(scale)?;
             let hi = bx.hi.checked_mul(scale)?;
@@ -756,7 +805,7 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
             if *k >= 64 {
                 return None;
             }
-            let bx = bound_in_env(x, env)?;
+            let bx = bound_in_env(x, env, state)?;
             if bx.lo < 0 {
                 return None;
             }
@@ -770,7 +819,7 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
         Term::BitAnd(x, m) => {
             if let Some((word, k)) = mask(t) {
                 if let Some(bits) = low_mask_bits(k) {
-                    if let Some(bx) = bound_in_env(word, env) {
+                    if let Some(bx) = bound_in_env(word, env, state) {
                         if bx.lo >= 0 && bx.hi <= k && (bx.lo, bx.hi) != (0, k) {
                             return Some(Bound::new(
                                 bx.lo,
@@ -787,27 +836,31 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
                 return Some(Bound::new(0, k, Rule::Mask(word.clone(), k)));
             }
             let loss = discarded(m)?;
-            let input = bound_in_env(x, env)?;
+            let input = bound_in_env(x, env, state)?;
             Some(Bound::new(
                 input.lo.checked_sub(loss)?,
                 input.hi,
                 Rule::HighMask((**m).clone(), input),
             ))
         }
-        Term::Add(x, y) => sum(bound_in_env(x, env)?, bound_in_env(y, env)?),
-        Term::Mul(x, y) => product(bound_in_env(x, env)?, bound_in_env(y, env)?),
+        Term::Add(x, y) => sum(bound_in_env(x, env, state)?, bound_in_env(y, env, state)?),
+        Term::Mul(x, y) => product(bound_in_env(x, env, state)?, bound_in_env(y, env, state)?),
         Term::Sub(x, y) => {
-            let (left, right) = (bound_in_env(x, env)?, bound_in_env(y, env)?);
+            let (left, right) = (bound_in_env(x, env, state)?, bound_in_env(y, env, state)?);
             let lo = left.lo.checked_sub(right.hi)?;
             let hi = left.hi.checked_sub(right.lo)?;
             if env.facts.is_empty() {
-                if let Some(tight) = difference(x, y) {
+                if let Some(tight) = difference_with_depth(x, y, 2, true, state) {
                     if tight.lo >= lo && tight.hi <= hi && (tight.lo, tight.hi) != (lo, hi) {
-                        return Some(Bound::new(
+                        let out = Some(Bound::new(
                             tight.lo,
                             tight.hi,
                             Rule::Exact { left, right, tight },
                         ));
+                        if !state.exhausted {
+                            state.bound_memo.insert(t.clone(), out.clone());
+                        }
+                        return out;
                     }
                 }
             }
@@ -815,7 +868,7 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
         }
         Term::If(cond, yes, no) => {
             if let Some(clamp) = recognize_clamp_node(t) {
-                let inner = bound_in_env(&clamp.inner, env).unwrap_or_else(|| {
+                let inner = bound_in_env(&clamp.inner, env, state).unwrap_or_else(|| {
                     Bound::new(
                         i64::MIN,
                         i64::MAX,
@@ -824,13 +877,17 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
                 });
                 let lo = clamp.lo.max(clamp.hi.min(inner.lo));
                 let hi = clamp.lo.max(clamp.hi.min(inner.hi));
-                return Some(Bound::new(lo, hi, Rule::ClampBounds { clamp, inner }));
+                let out = Some(Bound::new(lo, hi, Rule::ClampBounds { clamp, inner }));
+                if env.facts.is_empty() && !state.exhausted {
+                    state.bound_memo.insert(t.clone(), out.clone());
+                }
+                return out;
             }
             if env.depth < 8 {
                 let hyp_yes = format!("hif_p_{}", env.depth);
                 let hyp_no = format!("hif_np_{}", env.depth);
                 if let Some((yes_fact, no_fact)) =
-                    guard_refinements(cond, env, &hyp_yes, &hyp_no)
+                    guard_refinements(cond, env, &hyp_yes, &hyp_no, state)
                 {
                     if yes_fact.is_some() || no_fact.is_some() {
                         let mut env_yes = env.clone();
@@ -843,10 +900,11 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
                         if let Some(f) = no_fact {
                             env_no.facts.push(f);
                         }
-                        if let (Some(by), Some(bn)) =
-                            (bound_in_env(yes, &env_yes), bound_in_env(no, &env_no))
-                        {
-                            return Some(Bound::new(
+                        if let (Some(by), Some(bn)) = (
+                            bound_in_env(yes, &env_yes, state),
+                            bound_in_env(no, &env_no, state),
+                        ) {
+                            let out = Some(Bound::new(
                                 by.lo.min(bn.lo),
                                 by.hi.max(bn.hi),
                                 Rule::ChooseWith {
@@ -857,12 +915,16 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
                                     no: bn,
                                 },
                             ));
+                            if env.facts.is_empty() && !state.exhausted {
+                                state.bound_memo.insert(t.clone(), out.clone());
+                            }
+                            return out;
                         }
                     }
                 }
             }
-            let by = bound_in_env(yes, env)?;
-            let bn = bound_in_env(no, env)?;
+            let by = bound_in_env(yes, env, state)?;
+            let bn = bound_in_env(no, env, state)?;
             Some(Bound::new(
                 by.lo.min(bn.lo),
                 by.hi.max(bn.hi),
@@ -874,7 +936,11 @@ fn bound_in_env(t: &Term, env: &GuardEnv) -> Option<Bound> {
             ))
         }
         _ => None,
+    };
+    if env.facts.is_empty() && !state.exhausted {
+        state.bound_memo.insert(t.clone(), res.clone());
     }
+    res
 }
 
 fn pick_tighter(current: &mut Option<Bound>, candidate: Option<Bound>) {
@@ -888,24 +954,52 @@ fn pick_tighter(current: &mut Option<Bound>, candidate: Option<Bound>) {
 
 // Identities here are word identities. The outer Exact rule separately
 // proves that interpreting the final difference as an integer is valid.
+#[cfg(test)]
 fn difference(x: &Term, y: &Term) -> Option<Bound> {
-    difference_with_depth(x, y, 2, true)
+    let mut state = SearchState::new();
+    difference_with_depth(x, y, 2, true, &mut state)
 }
 
-fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) -> Option<Bound> {
+fn difference_with_depth(
+    x: &Term,
+    y: &Term,
+    alg_depth: u8,
+    allow_offset: bool,
+    state: &mut SearchState,
+) -> Option<Bound> {
     if x == y {
         return Some(Bound::new(0, 0, Rule::Same(x.clone())));
     }
+    let key = (x.clone(), y.clone(), alg_depth, allow_offset);
+    if let Some(cached) = state.diff_memo.get(&key) {
+        return cached.clone();
+    }
+    if !state.step() {
+        return None;
+    }
+    let res = difference_uncached(x, y, alg_depth, allow_offset, state);
+    if !state.exhausted {
+        state.diff_memo.insert(key, res.clone());
+    }
+    res
+}
 
+fn difference_uncached(
+    x: &Term,
+    y: &Term,
+    alg_depth: u8,
+    allow_offset: bool,
+    state: &mut SearchState,
+) -> Option<Bound> {
     // Saturation / clamp error propagation.
     let cx = recognize_clamp_node(x);
     let cy = recognize_clamp_node(y);
     if let (Some(lc), Some(rc)) = (&cx, &cy) {
         if (lc.lo, lc.hi) == (rc.lo, rc.hi) {
             if let (Some(hu), Some(hv), Some(hdiff)) = (
-                bound(&lc.inner),
-                bound(&rc.inner),
-                difference_with_depth(&lc.inner, &rc.inner, alg_depth, true),
+                bound_with_state(&lc.inner, state),
+                bound_with_state(&rc.inner, state),
+                difference_with_depth(&lc.inner, &rc.inner, alg_depth, true, state),
             ) {
                 if hu.lo.checked_sub(hv.hi).is_some() && hu.hi.checked_sub(hv.lo).is_some() {
                     let lo = 0i64.min(hdiff.lo);
@@ -927,9 +1021,9 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     }
     if let Some(rc) = &cy {
         if let (Some(hu), Some(hv), Some(hdiff)) = (
-            bound(x),
-            bound(&rc.inner),
-            difference_with_depth(x, &rc.inner, alg_depth, true),
+            bound_with_state(x, state),
+            bound_with_state(&rc.inner, state),
+            difference_with_depth(x, &rc.inner, alg_depth, true, state),
         ) {
             if hu.lo.checked_sub(hv.hi).is_some() && hu.hi.checked_sub(hv.lo).is_some() {
                 if let (Some(clip_lo), Some(clip_hi)) =
@@ -953,9 +1047,9 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     }
     if let Some(lc) = &cx {
         if let (Some(hu), Some(hv), Some(hdiff)) = (
-            bound(&lc.inner),
-            bound(y),
-            difference_with_depth(&lc.inner, y, alg_depth, true),
+            bound_with_state(&lc.inner, state),
+            bound_with_state(y, state),
+            difference_with_depth(&lc.inner, y, alg_depth, true, state),
         ) {
             if hu.lo.checked_sub(hv.hi).is_some() && hu.hi.checked_sub(hv.lo).is_some() {
                 if let (Some(clip_lo), Some(clip_hi)) =
@@ -981,9 +1075,10 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     if let Term::BitAnd(base, m) = y {
         if let Some((_, k)) = mask(y) {
             if let Some(bits) = low_mask_bits(k) {
-                if let Some(hy) = bound(base) {
+                if let Some(hy) = bound_with_state(base, state) {
                     if hy.lo >= 0 && hy.hi <= k {
-                        if let Some(hdiff) = difference_with_depth(x, base, alg_depth, allow_offset)
+                        if let Some(hdiff) =
+                            difference_with_depth(x, base, alg_depth, allow_offset, state)
                         {
                             return Some(Bound::new(
                                 hdiff.lo,
@@ -1001,7 +1096,7 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         if let Some(loss) = discarded(m) {
-            if let Some(before) = difference_with_depth(x, base, alg_depth, true) {
+            if let Some(before) = difference_with_depth(x, base, alg_depth, true, state) {
                 if let Some(hi) = before.hi.checked_add(loss) {
                     return Some(Bound::new(
                         before.lo,
@@ -1015,9 +1110,10 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     if let Term::BitAnd(base, m) = x {
         if let Some((_, k)) = mask(x) {
             if let Some(bits) = low_mask_bits(k) {
-                if let Some(hx) = bound(base) {
+                if let Some(hx) = bound_with_state(base, state) {
                     if hx.lo >= 0 && hx.hi <= k {
-                        if let Some(hdiff) = difference_with_depth(base, y, alg_depth, allow_offset)
+                        if let Some(hdiff) =
+                            difference_with_depth(base, y, alg_depth, allow_offset, state)
                         {
                             return Some(Bound::new(
                                 hdiff.lo,
@@ -1037,13 +1133,15 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     }
 
     let direct = match (x, y) {
-        (_, Term::Add(base, offset)) if x == base.as_ref() => bound(offset).and_then(|delta| {
-            Some(Bound::new(
-                delta.hi.checked_neg()?,
-                delta.lo.checked_neg()?,
-                Rule::ByOffset(x.clone(), delta),
-            ))
-        }),
+        (_, Term::Add(base, offset)) if x == base.as_ref() => {
+            bound_with_state(offset, state).and_then(|delta| {
+                Some(Bound::new(
+                    delta.hi.checked_neg()?,
+                    delta.lo.checked_neg()?,
+                    Rule::ByOffset(x.clone(), delta),
+                ))
+            })
+        }
         (Term::BitAnd(..), Term::BitAnd(..)) => {
             if let (Some((a, m)), Some((b, n))) = (mask(x), mask(y)) {
                 (a == b && m & n == n)
@@ -1053,7 +1151,7 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         (Term::Neg(a), Term::Neg(b)) => {
-            difference_with_depth(a, b, alg_depth, allow_offset).and_then(|d| {
+            difference_with_depth(a, b, alg_depth, allow_offset, state).and_then(|d| {
                 Some(Bound::new(
                     d.hi.checked_neg()?,
                     d.lo.checked_neg()?,
@@ -1063,8 +1161,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
         }
         (Term::Add(a, b), Term::Add(c, d)) => {
             if let (Some(da), Some(db)) = (
-                difference_with_depth(a, c, alg_depth, false),
-                difference_with_depth(b, d, alg_depth, false),
+                difference_with_depth(a, c, alg_depth, false, state),
+                difference_with_depth(b, d, alg_depth, false, state),
             ) {
                 let is_sum = |t: &Term| matches!(t, Term::Add(..) | Term::Sub(..) | Term::Neg(..));
                 let cross_alg = alg_depth > 0
@@ -1074,7 +1172,7 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
                     && (uses_algebra_bound(&da) || uses_algebra_bound(&db));
                 let mut cand = sum(da, db).map(|s| s.via(Rule::BySum));
                 if cross_alg {
-                    pick_tighter(&mut cand, algebraic_difference(x, y, alg_depth - 1));
+                    pick_tighter(&mut cand, algebraic_difference(x, y, alg_depth - 1, state));
                 }
                 cand
             } else {
@@ -1083,8 +1181,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
         }
         (Term::Sub(a, b), Term::Sub(c, d)) => {
             if let (Some(da), Some(db)) = (
-                difference_with_depth(a, c, alg_depth, false),
-                difference_with_depth(b, d, alg_depth, false),
+                difference_with_depth(a, c, alg_depth, false, state),
+                difference_with_depth(b, d, alg_depth, false, state),
             ) {
                 let is_sum = |t: &Term| matches!(t, Term::Add(..) | Term::Sub(..) | Term::Neg(..));
                 let cross_alg = alg_depth > 0
@@ -1094,7 +1192,7 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
                     && (uses_algebra_bound(&da) || uses_algebra_bound(&db));
                 let mut cand = sub(da, db).map(|s| s.via(Rule::ByDiff));
                 if cross_alg {
-                    pick_tighter(&mut cand, algebraic_difference(x, y, alg_depth - 1));
+                    pick_tighter(&mut cand, algebraic_difference(x, y, alg_depth - 1, state));
                 }
                 cand
             } else {
@@ -1102,18 +1200,20 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         (Term::Mul(a, b), Term::Mul(c, d)) if a == c => {
-            if let (Some(ba), Some(dbd)) =
-                (bound(a), difference_with_depth(b, d, alg_depth, true))
-            {
+            if let (Some(ba), Some(dbd)) = (
+                bound_with_state(a, state),
+                difference_with_depth(b, d, alg_depth, true, state),
+            ) {
                 product(ba, dbd).map(|p| p.via(Rule::ByLeft))
             } else {
                 None
             }
         }
         (Term::Mul(a, b), Term::Mul(c, d)) if b == d => {
-            if let (Some(dac), Some(bb)) =
-                (difference_with_depth(a, c, alg_depth, true), bound(b))
-            {
+            if let (Some(dac), Some(bb)) = (
+                difference_with_depth(a, c, alg_depth, true, state),
+                bound_with_state(b, state),
+            ) {
                 product(dac, bb).map(|p| p.via(Rule::ByRight))
             } else {
                 None
@@ -1121,16 +1221,20 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
         }
         (Term::Mul(a, b), Term::Mul(c, d)) => {
             let mut best = None;
-            if let Some(dac) = difference_with_depth(a, c, alg_depth, true) {
-                if let Some(dbd) = difference_with_depth(b, d, alg_depth, true) {
-                    if let (Some(ba), Some(bd)) = (bound(a), bound(d)) {
+            if let Some(dac) = difference_with_depth(a, c, alg_depth, true, state) {
+                if let Some(dbd) = difference_with_depth(b, d, alg_depth, true, state) {
+                    if let (Some(ba), Some(bd)) =
+                        (bound_with_state(a, state), bound_with_state(d, state))
+                    {
                         let c1 = product(ba, dbd.clone())
                             .zip(product(dac.clone(), bd))
                             .and_then(|(p1, p2)| sum(p1, p2))
                             .map(|s| s.via(Rule::ByBilinear));
                         pick_tighter(&mut best, c1);
                     }
-                    if let (Some(bb), Some(bc)) = (bound(b), bound(c)) {
+                    if let (Some(bb), Some(bc)) =
+                        (bound_with_state(b, state), bound_with_state(c, state))
+                    {
                         let c2 = product(dac, bb)
                             .zip(product(bc, dbd))
                             .and_then(|(p1, p2)| sum(p1, p2))
@@ -1142,13 +1246,14 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             best
         }
         (Term::Shr(v, k1), Term::Shr(u, k2)) if k1 == k2 && *k1 < 63 => {
-            if let (Some(hv), Some(hu)) = (bound(v), bound(u)) {
+            if let (Some(hv), Some(hu)) = (bound_with_state(v, state), bound_with_state(u, state))
+            {
                 if hv.lo >= 0
                     && hu.lo >= 0
                     && hv.lo.checked_sub(hu.hi).is_some()
                     && hv.hi.checked_sub(hu.lo).is_some()
                 {
-                    difference_with_depth(v, u, alg_depth, true).and_then(|hdiff| {
+                    difference_with_depth(v, u, alg_depth, true, state).and_then(|hdiff| {
                         let s: i128 = 1i128 << (*k1 as u32);
                         let lo128 = (hdiff.lo as i128).div_euclid(s);
                         let hi128 = -((-(hdiff.hi as i128)).div_euclid(s));
@@ -1178,8 +1283,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     if best.is_none() && allow_offset {
         // Peel a single unmatched outer bias/offset without exponential re-peeling.
         if let Term::Add(y_core, z) = y {
-            if let Some(bz) = bound(z) {
-                if let Some(dxy) = difference_with_depth(x, y_core, 0, false) {
+            if let Some(bz) = bound_with_state(z, state) {
+                if let Some(dxy) = difference_with_depth(x, y_core, 0, false, state) {
                     if let (Some(lo), Some(hi)) =
                         (dxy.lo.checked_sub(bz.hi), dxy.hi.checked_sub(bz.lo))
                     {
@@ -1192,8 +1297,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         if let Term::Sub(y_core, z) = y {
-            if let Some(bz) = bound(z) {
-                if let Some(dxy) = difference_with_depth(x, y_core, 0, false) {
+            if let Some(bz) = bound_with_state(z, state) {
+                if let Some(dxy) = difference_with_depth(x, y_core, 0, false, state) {
                     if let (Some(lo), Some(hi)) =
                         (dxy.lo.checked_add(bz.lo), dxy.hi.checked_add(bz.hi))
                     {
@@ -1206,8 +1311,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         if let Term::Add(x_core, z) = x {
-            if let Some(bz) = bound(z) {
-                if let Some(dxy) = difference_with_depth(x_core, y, 0, false) {
+            if let Some(bz) = bound_with_state(z, state) {
+                if let Some(dxy) = difference_with_depth(x_core, y, 0, false, state) {
                     if let (Some(lo), Some(hi)) =
                         (dxy.lo.checked_add(bz.lo), dxy.hi.checked_add(bz.hi))
                     {
@@ -1220,8 +1325,8 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
             }
         }
         if let Term::Sub(x_core, z) = x {
-            if let Some(bz) = bound(z) {
-                if let Some(dxy) = difference_with_depth(x_core, y, 0, false) {
+            if let Some(bz) = bound_with_state(z, state) {
+                if let Some(dxy) = difference_with_depth(x_core, y, 0, false, state) {
                     if let (Some(lo), Some(hi)) =
                         (dxy.lo.checked_sub(bz.hi), dxy.hi.checked_sub(bz.lo))
                     {
@@ -1236,7 +1341,7 @@ fn difference_with_depth(x: &Term, y: &Term, alg_depth: u8, allow_offset: bool) 
     }
 
     if best.is_none() && alg_depth > 0 {
-        best = algebraic_difference(x, y, alg_depth - 1);
+        best = algebraic_difference(x, y, alg_depth - 1, state);
     }
     best
 }
@@ -1370,7 +1475,15 @@ fn flatten_signed_sum(
 /// Normalize `x - y` across commutative-ring reassociation, zero-point distribution,
 /// and shared-term cancellation, pairing correlated atoms and certifying the ring
 /// identity in `BitVec 64` via `HaleIR.Algebra.eq_of_norm` + `HaleIR.Range.byEqual`.
-fn algebraic_difference(x: &Term, y: &Term, next_alg_depth: u8) -> Option<Bound> {
+fn algebraic_difference(
+    x: &Term,
+    y: &Term,
+    next_alg_depth: u8,
+    state: &mut SearchState,
+) -> Option<Bound> {
+    if state.exhausted {
+        return None;
+    }
     let target = Term::Sub(Box::new(x.clone()), Box::new(y.clone()));
 
     // Fast path: check if `x - y` normalizes directly to a constant in `Z/2^64Z`.
@@ -1422,7 +1535,7 @@ fn algebraic_difference(x: &Term, y: &Term, next_alg_depth: u8) -> Option<Bound>
 
     let mut best = None;
     if let Some((cand, all_paired)) =
-        algebraic_pair_attempt(x, y, &target, &cfg, next_alg_depth, false)
+        algebraic_pair_attempt(x, y, &target, &cfg, next_alg_depth, false, state)
     {
         best = Some(cand);
         if all_paired {
@@ -1430,7 +1543,7 @@ fn algebraic_difference(x: &Term, y: &Term, next_alg_depth: u8) -> Option<Bound>
         }
     }
     if let Some((cand, _)) =
-        algebraic_pair_attempt(x, y, &target, &cfg, next_alg_depth, true)
+        algebraic_pair_attempt(x, y, &target, &cfg, next_alg_depth, true, state)
     {
         pick_tighter(&mut best, Some(cand));
     }
@@ -1444,6 +1557,7 @@ fn algebraic_pair_attempt(
     cfg: &hale_model::proof::algebra::Limits,
     next_alg_depth: u8,
     distribute_mul: bool,
+    state: &mut SearchState,
 ) -> Option<(Bound, bool)> {
     let mut pos = Vec::new();
     let mut neg = Vec::new();
@@ -1468,14 +1582,23 @@ fn algebraic_pair_attempt(
 
     // Greedily pair correlated `(p_i, n_j)` summands by tightest error width,
     // checking both `+(p_i - n_j)` and `-(n_j - p_i)` so asymmetric rules (`Lost`, `ByMask`, `ByOffset`) work in both signs.
-    let mut pos_bounds: Vec<Option<Bound>> = pos.iter().map(bound).collect();
-    let mut neg_bounds: Vec<Option<Bound>> = neg.iter().map(bound).collect();
+    let mut pos_bounds: Vec<Option<Bound>> = pos
+        .iter()
+        .map(|t| bound_with_state(t, state))
+        .collect();
+    let mut neg_bounds: Vec<Option<Bound>> = neg
+        .iter()
+        .map(|t| bound_with_state(t, state))
+        .collect();
     let mut acc: Option<(Term, Bound)> = None;
     let mut paired_any = false;
     while !pos.is_empty() && !neg.is_empty() {
         let mut best_pair: Option<(usize, usize, bool, Bound)> = None;
         for (pi, p_term) in pos.iter().enumerate() {
             for (nj, n_term) in neg.iter().enumerate() {
+                if state.exhausted {
+                    return None;
+                }
                 let uncorr = pos_bounds[pi]
                     .as_ref()
                     .zip(neg_bounds[nj].as_ref())
@@ -1485,11 +1608,11 @@ fn algebraic_pair_attempt(
                 for (reverse, cand_opt) in [
                     (
                         false,
-                        difference_with_depth(p_term, n_term, next_alg_depth, false),
+                        difference_with_depth(p_term, n_term, next_alg_depth, false, state),
                     ),
                     (
                         true,
-                        difference_with_depth(n_term, p_term, next_alg_depth, false),
+                        difference_with_depth(n_term, p_term, next_alg_depth, false, state),
                     ),
                 ] {
                     let Some(d) = cand_opt else {
@@ -1554,7 +1677,7 @@ fn algebraic_pair_attempt(
     let all_paired = pos.is_empty() && neg.is_empty();
 
     for p_term in pos {
-        let bp = bound(&p_term)?;
+        let bp = bound_with_state(&p_term, state)?;
         acc = Some(match acc {
             None => (p_term, bp),
             Some((prev_t, prev_b)) => (
@@ -1566,7 +1689,7 @@ fn algebraic_pair_attempt(
     for n_term in neg {
         match acc {
             Some((prev_t, prev_b)) => {
-                let bn = bound(&n_term)?;
+                let bn = bound_with_state(&n_term, state)?;
                 acc = Some((
                     Term::Sub(Box::new(prev_t), Box::new(n_term)),
                     sub(prev_b, bn)?,
@@ -1574,7 +1697,7 @@ fn algebraic_pair_attempt(
             }
             None => {
                 let neg_t = Term::Neg(Box::new(n_term));
-                let bn = bound(&neg_t)?;
+                let bn = bound_with_state(&neg_t, state)?;
                 acc = Some((neg_t, bn));
             }
         }
@@ -1832,5 +1955,50 @@ mod tests {
         let mid0 = clamp_i8(rescale_q5(tree_low));
         let d_low = difference_bound(&ref_low, &mid0).unwrap();
         assert_eq!((d_low.lo, d_low.hi), (-6, 6));
+    }
+
+    #[test]
+    fn deeply_nested_redundant_low_masks_finish_promptly_and_keep_independent_bounds() {
+        let nest = |arg: usize, layers: usize| {
+            let mut t = Arg(arg);
+            for _ in 0..layers {
+                t = Term::BitAnd(t.into(), Lit(255).into());
+            }
+            t
+        };
+        let x16 = nest(0, 16);
+        let y16 = nest(1, 16);
+        let diff = Term::Sub(x16.clone().into(), y16.clone().into());
+        assert_eq!(diff.nodes(), 67);
+
+        let start = std::time::Instant::now();
+        // Uncorrelated inputs have no `Exact` improvement in `written`,
+        // and `written` must return immediately via memoized difference search.
+        let update = Assignment {
+            port: 2,
+            stores: vec![hale_model::proof::WordStore {
+                index: Lit(0),
+                value: y16.clone(),
+                readback: vec![Lit(0)],
+            }],
+            result: Term::Sub(x16.into(), Arg(2).into()),
+        };
+        let obs = written(&update, 2);
+        assert_eq!(obs.len(), 1);
+        assert!(obs[0].is_none());
+
+        // Independent `[0, 255] - [0, 255] = [-255, 255]` bounds remain available.
+        let b = term_bound(&diff).expect("independent bounds available");
+        assert_eq!((b.lo, b.hi), (-255, 255));
+        let goal = Condition::And(
+            Condition::Compare(Compare::Ge, diff.clone(), Term::Neg(Lit(255).into())).into(),
+            Condition::Compare(Compare::Le, diff, Lit(255)).into(),
+        );
+        assert!(certify(&goal).is_some());
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(250),
+            "memoized low-mask search took {:?}",
+            start.elapsed()
+        );
     }
 }

@@ -176,13 +176,11 @@ fn alert_clamp_envelope(raw_score: Int) -> Int {
 
 group embed_fallback_stage = { stage1_embed_fallback };
 group head_stage = { stage2_head };
-group local_classifier = { classify_local };
 group alert_envelope = { alert_clamp_envelope };
 
 claims {
     embed_bound: require ensures(all embed_fallback_stage, result >= -12 && result <= 12);
     head_bound: require ensures(all head_stage, result >= -32 && result <= 32);
-    classifier_bound: require ensures(all local_classifier, result >= -28 && result <= 28);
     independent_alert_range: require ensures(all alert_envelope, result >= 0 && result <= 255);
 }
 
@@ -193,9 +191,17 @@ fn main() {
     let mut hidden = [0, 0];
     let mut scores = [0, 0];
     let err = classify_local(telemetry, embed_weights, hidden, head_weights, scores);
-    std::test::assert(err >= -28 && err <= 28, "local two-stage classifier bound");
+    std::test::assert(err >= -28 && err <= 28, "separated two-stage classifier bound");
     std::test::assert(scores[0] >= 0 && scores[0] <= 255, "score 0 saturated");
     std::test::assert(scores[1] >= 0 && scores[1] <= 255, "score 1 saturated");
+    let zero_telemetry = [0, 0];
+    let zero_embed = [0, 0];
+    let mut aliased_h = [8, 8];
+    let mut aliased_scores = [0, 0];
+    std::test::assert(
+        classify_local(zero_telemetry, zero_embed, aliased_h, aliased_h, aliased_scores) == 64,
+        "caller alias between intermediate hidden and stage2 head_weights",
+    );
     std::test::assert(alert_clamp_envelope(-9999) == 0, "alert floor");
     std::test::assert(alert_clamp_envelope(9999) == 255, "alert ceiling");
 }

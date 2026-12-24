@@ -589,8 +589,6 @@ pub struct BufferPipeline {
     pub composed_stores: Vec<WordStore>,
     /// Return expression over `(reads.len() + composed_stores.len())`, before substituting Stage-2 reads.
     pub result: Term,
-    /// Return expression over `reads.len()`, with Stage-2 output reads substituted by `composed_stores`.
-    pub expanded: Term,
 }
 
 /// A finite rectangular sweep that prints one zero-seeded reduction

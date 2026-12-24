@@ -38,8 +38,7 @@ pub(in crate::verbs::check::lean) fn uses_memory(m: &ApplicationModel) -> bool {
 }
 
 pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<usize, &Buffer> {
-    let mut out: BTreeMap<usize, &Buffer> = m
-        .relations
+    m.relations
         .group_members
         .iter()
         .filter_map(|row| {
@@ -59,31 +58,7 @@ pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<
                 .ok()?;
             Some((id.index(), buf))
         })
-        .collect();
-    // Ensure stage buffers referenced by any group-selected two-stage pipeline
-    // are also included in `selected`.
-    for row in &m.relations.group_members {
-        let EntityRef::Function(id) = row.member else {
-            continue;
-        };
-        let f = &m.entities.functions[id.index()];
-        if f.kind != FunctionKind::Free {
-            continue;
-        }
-        let Some(pipe) = m.analyses.proof_bodies.pipelines.get(&f.name) else {
-            continue;
-        };
-        let Some((s1_id, s2_id)) = pipeline::stage_functions(m, pipe) else {
-            continue;
-        };
-        for sid in [s1_id, s2_id] {
-            let sf = &m.entities.functions[sid];
-            if let Some(Ok(buf)) = m.analyses.proof_bodies.buffers.get(&sf.name) {
-                out.entry(sid).or_insert(buf);
-            }
-        }
-    }
-    out
+        .collect()
 }
 
 pub(in crate::verbs::check::lean) fn ownership(out: &mut String) {
@@ -250,7 +225,6 @@ pub(super) fn statement(
         member,
         out,
         Some((id, src)),
-        None,
         None,
     );
     let name = format!("compute_{ordinal}_{member}");
