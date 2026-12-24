@@ -27,11 +27,17 @@ claims {
 fn main() {
     let mut row = [4, 9, 0, 7, 0, 1];
     std::test::assert(first_free(row) == 2, "the first of two");
-    std::test::assert(lower(row, 5) == 4 && row[0] == 4 && row[1] == 5 && row[2] == 0 && row[3] == 7, "the high one");
+    std::test::assert(
+        lower(row, 5) == 4 && row[0] == 4 && row[1] == 5 && row[2] == 0 && row[3] == 7,
+        "the high one",
+    );
     std::test::assert(empty(row, 0) == 0 && row[0] == 4, "none");
     std::test::assert(empty(row, -2) == -2 && row[0] == 4, "less than none");
     std::test::assert(empty(row, 7) == 0 && row[0] == 4, "too many");
-    std::test::assert(empty(row, 1) == 1 && row[0] == 0 && row[1] == 5 && first_free(row) == 0, "one");
+    std::test::assert(
+        empty(row, 1) == 1 && row[0] == 0 && row[1] == 5 && first_free(row) == 0,
+        "one",
+    );
     let mut full = [1, 2, 3, 4, 5, 6];
     std::test::assert(first_free(full) == -1, "no room");
 }
