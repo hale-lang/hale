@@ -356,11 +356,12 @@ fn relation(text: &mut String, source: &Source<'_>, ns: &str, linked: &BTreeMap<
     writeln!(
         text,
         "/-- The call was this one: it went to the function's linked address
-    with the call's arguments, and returned its value. A word that is
+    with the call's arguments, and has to return its value. A word that is
     the same in every source call may be absent, since the compiler
     can build it into the function (`passed`). The result is compared at that word. -/
-def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Option Nat)
-    (next : HaleCommand.Heap) : (Σ A : Type, Request A) → Bool"
+def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
+    (Σ A : Type, Request A) →
+      Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool))"
     )
     .unwrap();
     let holds = |s: &Sort, heap: &str, value: &str, place: &str| match s {
@@ -372,7 +373,7 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Opt
         let Some(address) = linked.get(i) else {
             writeln!(
                 text,
-                "  | ⟨_,.r{i}{}⟩ => false",
+                "  | ⟨_,.r{i}{}⟩ => none",
                 " _".repeat(f.inputs.len())
             )
             .unwrap();
@@ -397,7 +398,9 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Opt
         // The first argument of a linked function is its arena.
         writeln!(
             text,
-            "  | ⟨_,.r{i}{xs}⟩ => t == {address} && passed [{checks}] args.tail && {}",
+            "  | ⟨_,.r{i}{xs}⟩ => match t == {address} with
+    | true => matched args (passed [{checks}] args.tail) fun v next => {}
+    | false => none",
             holds(&f.result, "next", &format!("(f{i}{xs})"), "v")
         )
         .unwrap();
@@ -406,9 +409,11 @@ def answers (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Opt
     writeln!(
         text,
         "/-- A call of a source function is one the source command makes. -/
-def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) (v : Option Nat)
-    (next : HaleCommand.Heap) : Bool :=
-  !({addresses} : List Nat).contains t || commandCalls.any (answers t args h v next)
+def fromSource (t : Nat) (args : List (Option Nat)) (h : HaleCommand.Heap) :
+    Option (List (Option Nat) × (Option Nat → HaleCommand.Heap → Bool)) :=
+  match ({addresses} : List Nat).contains t with
+  | true => commandCalls.findSome? (answers t args h)
+  | false => some (args,fun _ _ => true)
 end {ns}"
     )
     .unwrap();

@@ -2,7 +2,7 @@ import Artifact
 open HaleCommand HaleProgram
 
 -- Run a few instructions as a routine of their own.
-private def program : Program := ⟨[],[],[],fun _ _ _ _ _ => true⟩
+private def program : Program := ⟨[],[],[],fun _ args _ => some (args,fun _ _ => true)⟩
 
 private def packed (width : Nat) (xs : List Nat) : Nat :=
   xs.foldr (fun x rest => x + 2^width*rest) 0
@@ -166,7 +166,7 @@ private def linked (order : List Nat) (read : Code → Routine) (caller callee :
   let at_ := 0x1000+caller.length
   let f := read ⟨0x1000,caller.length,packed 8 caller,[]⟩
   let g := read ⟨at_,callee.length,packed 8 callee,[]⟩
-  let p : Program := ⟨order,[(at_,g)],[],fun _ _ _ _ _ => true⟩
+  let p : Program := ⟨order,[(at_,g)],[],fun _ args _ => some (args,fun _ _ => true)⟩
   let (v,_) ← p.run 64 f (f.read 0 f.start) [] [] 0 {}
   v
 
@@ -256,14 +256,34 @@ example : sysWord [0x53,0x48,0xf7,0xe0,0x48,0x89,0xd3,0x53,0xeb,0x0b,0xb8,1,0,0,
     0x58,0x5b,0xc3,0xeb,0xf3] (2^40) = some (2^16) := by decide +kernel
 -- Two words that every source call shares are gone from the call, and the
 -- last argument has moved up. Without that rule, or in another order, the
--- same words are no such call.
+-- same words are no such call. A word that was not matched is unknown.
 example : passed [(false,(· == some 9)),(true,(· == some 2)),(true,(· == some 5)),(false,(· == some 7))]
-    [some 9,some 7,none] = true := by decide +kernel
-example : passed [(true,(· == some 2)),(false,(· == some 7))] [none,some 7] = true := by decide +kernel
+    [some 9,some 7,some 1] = some [some 9,some 7,none] := by decide +kernel
+example : passed [(true,(· == some 2)),(false,(· == some 7))] [none,some 7] =
+    some [none,some 7] := by decide +kernel
 example : passed [(false,(· == some 9)),(false,(· == some 2)),(false,(· == some 7))]
-    [some 9,some 7] = false := by decide +kernel
+    [some 9,some 7] = none := by decide +kernel
 example : passed [(false,(· == some 9)),(true,(· == some 2)),(false,(· == some 7))]
-    [some 7,some 9] = false := by decide +kernel
+    [some 7,some 9] = none := by decide +kernel
+-- Every source call passes 4 and returns 4. A function with the 4 built
+-- in may be called with 5 left in its register. A function that reads the
+-- register may not, even if it returns 4: lea rax,[rsi-1]; ret.
+private def fixedWord (code : List Nat) (rsi : Nat) : Option Nat := do
+  let call := fun _ args _ => matched args (passed [(true,(· == some 4))] args.tail) fun v _ => v == some 4
+  let p : Program := ⟨[7,6],[(0,readSys [] ⟨0,code.length,packed 8 code,[]⟩)],[],call⟩
+  (← p.enter 0 [some 0,some rsi] {}).1
+
+example : fixedWord [0xb8,4,0,0,0,0xc3] 5 = some 4 := by decide +kernel
+example : fixedWord [0x48,0x8d,0x46,0xff,0xc3] 5 = none := by decide +kernel
+example : fixedWord [0x48,0x89,0xf0,0xc3] 4 = some 4 := by decide +kernel
+-- push r12; mov r12d,8; mov ecx,1; push 7; push 3; shlx rax,[rsp+r12],rcx;
+-- add rsp,16; pop r12; ret. The index is part of the address, and this
+-- form is not read. Without the index it shifts the 3.
+private def shifted (vex : Nat) : Option Nat :=
+  sysWord ([0x41,0x54,0x41,0xbc,8,0,0,0,0xb9,1,0,0,0,0x6a,7,0x6a,3] ++
+    [0xc4,vex,0xf1,0xf7,0x04,0x24,0x48,0x83,0xc4,0x10,0x41,0x5c,0xc3]) 0
+
+example : shifted 0xa2 = none ∧ shifted 0xe2 = some 6 := by decide +kernel
 -- and al,0x80; js L; mov eax,1; ret; L: mov eax,2; ret. The sign is the
 -- byte's, whatever the rest of the register holds. The same for the form
 -- that names its register.
