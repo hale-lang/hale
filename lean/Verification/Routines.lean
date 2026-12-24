@@ -144,6 +144,12 @@ def small (s : State) : Term → Bool
   | .read site => (s.widths.lookup site).any (· ≤ 4)
   | .result site => (s.widths.lookup site).any (· ≤ 4)
   | .pick _ _ _ _ a b => small s a && small s b
+  -- A mask by a literal below 2^32 clears the upper half whatever it
+  -- masks. The other bit operations keep it clear where both sides
+  -- have it clear, and a right shift where its operand does.
+  | .band a b => (match b with | .lit n => n < 2^32 | _ => false) || (small s a && small s b)
+  | .bor a b | .bxor a b => small s a && small s b
+  | .shr a _ => small s a
   | _ => false
 
 /-- The sign extension of a term `small` accepts. -/
@@ -937,6 +943,30 @@ def value (regs : Known) (got : Known) : Term → Option Nat
   | .pick bytes rel a b t f => do
     if ← test bytes rel (← value regs got a) (← value regs got b) then value regs got t
     else value regs got f
+  -- The bit operations are of two words, never of an address.
+  | .band a b => do
+    let x ← value regs got a
+    let y ← value regs got b
+    guard (x < HaleCommand.queue && y < HaleCommand.queue)
+    return x &&& y
+  | .bor a b => do
+    let x ← value regs got a
+    let y ← value regs got b
+    guard (x < HaleCommand.queue && y < HaleCommand.queue)
+    return x ||| y
+  | .bxor a b => do
+    let x ← value regs got a
+    let y ← value regs got b
+    guard (x < HaleCommand.queue && y < HaleCommand.queue)
+    return x ^^^ y
+  | .shl a n => do
+    let x ← value regs got a
+    guard (x < HaleCommand.queue)
+    return (x <<< n) % 2^64
+  | .shr a n => do
+    let x ← value regs got a
+    guard (x < HaleCommand.queue)
+    return x >>> n
   | _ => none
 
 /-- Reduce the words before they are used. -/

@@ -182,10 +182,27 @@ private def alu32 (r : Regs) (op m : Nat) : Option (Nat × Expr × Bool) := do
 def x64With (saved : List Nat) (flags : Option (Expr × Expr)) (r : Regs) : List Nat → Option Entry
   | 0xc3 :: rest => do return ⟨← reg r 0, [rest.length], 0⟩
   | 0x48 :: 0x83 :: m :: imm :: tail => do
-    -- CMP r64,signext(imm8).
-    guard (m >= 0xf8)
-    let cmp := (← reg r (m%8),signed8 imm)
-    (x64With saved (some cmp) r tail).map (·.atPC (tail.length + 3))
+    if m >= 0xf8 then
+      -- CMP r64,signext(imm8).
+      let cmp := (← reg r (m%8),signed8 imm)
+      (x64With saved (some cmp) r tail).map (·.atPC (tail.length + 3))
+    else
+      -- OR and AND r64 with a sign-extended imm8.
+      guard (m >= 0xc8 && m < 0xd0 || m >= 0xe0 && m < 0xe8)
+      let dst := m % 8
+      guard ([0,1,2,6,7].contains dst || saved.contains dst)
+      let x ← reg r dst
+      let v := if m < 0xd0 then Expr.bor x (signed8 imm) else Expr.band x (signed8 imm)
+      (x64With saved none ((dst,v) :: r) tail).map (·.atPC (tail.length + 3))
+  | 0x83 :: m :: imm :: tail => do
+    -- OR and AND r32 with a sign-extended imm8. The low half of the
+    -- 64-bit result is the 32-bit result, and the high half is cleared.
+    guard (m >= 0xc8 && m < 0xd0 || m >= 0xe0 && m < 0xe8)
+    let dst := m % 8
+    guard ([0,1,2,6,7].contains dst || saved.contains dst)
+    let x ← reg r dst
+    let v := if m < 0xd0 then Expr.bor x (signed8 imm) else Expr.band x (signed8 imm)
+    (x64With saved none ((dst,low32 v) :: r) tail).map (·.atPC (tail.length + 2))
   | 0x48 :: 0xba :: a :: b :: c :: d :: e :: f :: g :: h :: tail => do
     let lo := a + 256*b + 65536*c + 16777216*d
     let hi := e + 256*f + 65536*g + 16777216*h

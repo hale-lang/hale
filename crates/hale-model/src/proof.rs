@@ -6,6 +6,7 @@ pub mod closure;
 pub mod index;
 #[path = "proof/index/surface.rs"]
 mod index_surface;
+pub mod lifecycle;
 pub mod logic;
 pub mod meaning;
 pub mod structural;
@@ -83,6 +84,19 @@ pub struct RankedValue {
     pub result: Term,
 }
 
+/// Pure evaluation order, before elimination of local slots or calls.
+#[derive(Clone, Debug)]
+pub enum Routine {
+    /// Return a word in the current frame.
+    Result(Term),
+    /// Bind the evaluated word to a fresh slot for the continuation.
+    Save(Term, Box<Routine>),
+    /// Canonical callee, ordered arguments and continuation with the reply appended.
+    Call(String, Vec<Term>, Box<Routine>),
+    /// Exactly one arm executes in the incoming frame.
+    Branch(Condition<usize>, Box<Routine>, Box<Routine>),
+}
+
 /// Where scalar projection stopped, recorded before any further attempt
 /// to project a ranking or another property of the same body.
 #[derive(Clone, Debug)]
@@ -123,12 +137,15 @@ impl Body {
     }
 }
 
-/// One complete method step on a signed scalar receiver. Argument slots
+/// One complete method step on a projected receiver. Argument slots
 /// follow the receiver fields in the same order for the state and reply.
 #[derive(Clone, Debug)]
 pub struct Method {
     /// Receiver fields in declaration order.
     pub fields: Vec<String>,
+    /// Logical list paths with count slot and capacity. Live elements
+    /// follow the count. Outside the prefix the canonical value is zero.
+    pub bounded: std::collections::BTreeMap<String, (usize, usize)>,
     /// Explicit parameters in declaration order.
     pub arguments: Vec<String>,
     /// Final state after all assignments, using the state engine's term language.
@@ -137,10 +154,19 @@ pub struct Method {
     pub reply: Vec<Term>,
     /// Record layout, if the success reply is a record.
     pub reply_fields: Option<Vec<String>>,
-    /// Typed frame instructions and return expressions before substitution.
-    pub program: MethodProgram,
+    /// Original operation before substitution of values or call arguments.
+    pub program: MethodSource,
     /// First matching pre-write guard wins. Otherwise the update runs.
     pub rejections: Vec<Rejection>,
+}
+
+/// Checked implementation of one receiver operation.
+#[derive(Clone, Debug)]
+pub enum MethodSource {
+    /// A sequence of local assignments and explicit returns.
+    Frame(MethodProgram),
+    /// A call on this receiver or its child, including both adapters.
+    Call(Adapter),
 }
 
 /// A frame starts with fields and arguments, followed by fresh let slots.
@@ -150,6 +176,9 @@ pub struct MethodProgram {
     pub width: usize,
     /// Each destination and unmodified right hand side in program order.
     pub writes: Vec<(usize, Term)>,
+    /// Half-open instruction ranges of complete bounded-list operations.
+    /// Each captures new words in private slots before installing them.
+    pub list_writes: Vec<(usize, usize)>,
     /// Final reply words evaluated in the last frame, empty for unit.
     pub returns: Vec<Term>,
 }
@@ -164,21 +193,32 @@ pub struct Rejection {
 }
 
 /// A pure request adapter followed by one resolved method and a pure
-/// reply adapter. Slot order is frame, request, then the returned word.
+/// reply adapter. Slots contain the frame, request, earlier bindings,
+/// returned word and later bindings in that order.
 /// The selected child's storage is opaque to the adapters.
 #[derive(Clone, Debug)]
 pub struct Adapter {
     /// Resolved identity of the direct callee.
     pub target: crate::FunctionId,
+    /// Ordinal of this invocation in the caller's resolved call relation.
+    pub site: u32,
     /// None for a call on the same receiver.
     pub child: Option<String>,
+    /// Position of the child among the caller fields, zero for self.
+    pub offset: usize,
     /// Outer receiver fields preserved across the child update.
     pub frame: Vec<String>,
     /// Caller request paths in declaration order, after the frame slots.
     pub arguments: Vec<String>,
-    /// Actual inputs to the callee over the frame and request slots.
+    /// Ordered locals evaluated before forming the request.
+    pub before: Vec<Term>,
+    /// Actual inputs to the callee over the captured frame.
     pub prepare: Vec<Term>,
-    /// Caller reply over the same slots followed by the callee's result.
+    /// Expression to evaluate on a typed rejection, using only captured slots.
+    pub fallback: Option<Term>,
+    /// Ordered locals evaluated after binding the returned word.
+    pub after: Vec<Term>,
+    /// Caller reply over the completed frame.
     pub response: Term,
     /// A single-field record result retains its field name.
     pub result_field: Option<String>,
@@ -395,6 +435,106 @@ impl MeasuredBody {
     }
 }
 
+/// One independent element assignment.
+#[derive(Clone, Debug)]
+pub struct WordStore {
+    /// Closed word expression selecting the destination element.
+    pub index: Term,
+    /// Word assigned, expressed over the pre-state slots of this buffer.
+    pub value: Term,
+    /// Subsequent subscript expressions, each checked against the
+    /// destination index. Repeated reads remain distinct here.
+    pub readback: Vec<Term>,
+}
+
+/// Terminal writes to distinct elements of a single parameter.
+#[derive(Clone, Debug)]
+pub struct Assignment {
+    /// Zero-based position of the destination in the outer signature.
+    pub port: usize,
+    /// One or more writes, in execution order.
+    pub stores: Vec<WordStore>,
+    /// Return expression before substituting the post-state slots,
+    /// one for each written word in execution order.
+    pub result: Term,
+}
+
+/// Ordered operations before substituting local bindings, evaluating
+/// subscript expressions, or replacing mutable reads by result slots.
+#[derive(Clone, Debug)]
+pub struct BufferSource {
+    /// Scalar parameter positions. Array operands retain their entry ports.
+    pub params: Vec<usize>,
+    /// Bindings, calls and memory actions in execution order.
+    pub steps: Vec<BufferStep>,
+    /// Return expression over the final local environment.
+    pub result: Term,
+}
+
+/// One action of an ordered array routine.
+#[derive(Clone, Debug)]
+pub enum BufferStep {
+    /// Establish a literal range with its original endpoint convention.
+    Range(i64, i64, bool),
+    /// Consume and bind the next index supplied by the iterator.
+    Iteration,
+    /// Require exhaustion before leaving this range.
+    Done,
+    /// Evaluate the expression in the current frame and bind its value.
+    Save(Term),
+    /// Read the element at the evaluated index in the current memory.
+    Load(usize, Term),
+    /// Store one word at the evaluated destination in the current memory.
+    Store(usize, Term, Term),
+    /// Invoke a resolved callee using the given scalar arguments and
+    /// the same array allocations. Bind the reply in the caller.
+    Call(String, Vec<Term>, Box<BufferSource>),
+}
+
+impl BufferStep {
+    /// Does executing the step append a word to the current environment?
+    pub fn binds(&self) -> bool {
+        matches!(self, Self::Iteration | Self::Load(..) | Self::Save(_) | Self::Call(..))
+    }
+}
+
+/// Resolved status-returning C invocation. On any other status the
+/// caller runs the fallback on its original array and scalar ports.
+#[derive(Clone, Debug)]
+pub struct DeviceCall {
+    /// Canonical external symbol.
+    pub external: String,
+    /// Canonical source fallback.
+    pub fallback: String,
+    /// Final wrapper parameter, passed first to the device.
+    pub handle: usize,
+    /// Subsequent arguments in exact order.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// The only status for which the source fallback is skipped.
+    pub success: i64,
+}
+
+/// A word computation over the finite footprint of fixed arrays.
+#[derive(Clone, Debug)]
+pub struct Buffer {
+    /// Signature in declaration order. Scalars have no array extent.
+    pub widths: Vec<Option<usize>>,
+    /// Each slot is an input parameter and optionally a word index.
+    /// Repeated reads share slots. Unused reads remain in the footprint.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// Each load, including repeats. Parameter, closed index expression,
+    /// and slot in the read footprint.
+    pub loads: Vec<(usize, Term, usize)>,
+    /// Each subsequent load of a written location shares its
+    /// corresponding post-state slot.
+    pub assignment: Option<Assignment>,
+    /// For mutable arrays, an independently recorded ordered execution,
+    /// or the reason its projection to this buffer remains open.
+    pub source: Option<Result<BufferSource, &'static str>>,
+    /// Positional expression, with post-state reads substituted.
+    pub value: Term,
+}
+
 /// A finite rectangular sweep that prints one zero-seeded reduction
 /// per coordinate, consuming one fresh word at each update.
 #[derive(Clone, Debug)]
@@ -451,6 +591,14 @@ pub struct SampledCommand {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    /// Conditional external calls indexed by the enclosing free function.
+    pub devices: std::collections::BTreeMap<String, DeviceCall>,
+    /// Fixed-array projections indexed by canonical function name.
+    pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
+    /// Ordered source steps of explicitly declared run hooks.
+    pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
+    /// Sequenced bodies over the same slots and expressions as the word model.
+    pub routines: std::collections::BTreeMap<String, Routine>,
     /// Domain-checked operations for claims over quantity counts.
     pub measured: std::collections::BTreeMap<crate::FunctionId, MeasuredBody>,
     /// Resolved declarations, value domains and conversion evidence.

@@ -1,0 +1,2 @@
+import "./inner" as math;
+fn adjust(x: Int) -> Int { return math::translate(x); }

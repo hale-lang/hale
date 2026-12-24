@@ -1,0 +1,20 @@
+import "./rounded_layer" as layer { apply };
+
+// The host associates the opaque handle with the output allocation.
+// Fixed arrays never cross the C boundary. The actual packed inputs do.
+@ffi("c") fn run_layer(handle: Int, data: Int, first: Int, second: Int) -> Int;
+
+// A nonzero status reports the device failure even after recovery.
+// The fallback overwrites both destinations, including a partial result.
+fn dispatch(xs: [Int; 1], weights: [Int; 2], output: [Int; 5], handle: Int) -> Int {
+    let status = run_layer(handle, xs[0], weights[0], weights[1]);
+    if status != 0 { apply(xs, weights, output); }
+    return status;
+}
+
+fn main() {
+    let mut dst = [5, 0, 7, 0, 11];
+    let weights = [67372036, 134744072];
+    std::test::assert(apply([0], weights, dst) == 6144, "local reference");
+    std::test::assert(dst[1] == 61440 && dst[3] == 57344, "both destinations");
+}

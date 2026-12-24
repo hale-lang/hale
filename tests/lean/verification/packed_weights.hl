@@ -1,0 +1,46 @@
+// Each input array holds eight offset-binary bytes in one word.
+// The least significant byte is the first lane.
+fn lane(sample: Int, weight: Int, keep: Int) -> Int {
+    return ((sample & 255) - 128) * ((weight & keep) - 128);
+}
+
+fn pair(samples: Int, weights: Int, keep: Int) -> Int {
+    return lane(samples, weights, keep)
+        + lane(samples >> 8, weights >> 8, keep);
+}
+
+fn four(samples: Int, weights: Int, keep: Int) -> Int {
+    return pair(samples, weights, keep)
+        + pair(samples >> 16, weights >> 16, keep);
+}
+
+fn block(samples: [Int; 1], weights: [Int; 1], keep: Int) -> Int {
+    let x = samples[0];
+    let w = weights[0];
+    return four(x, w, keep) + four(x >> 32, w >> 32, keep);
+}
+
+fn error(samples: [Int; 1], weights: [Int; 1], output: [Int; 2]) -> Int {
+    let expected = block(samples, weights, 255);
+    output[0] = block(samples, weights, 240);
+    return expected - output[0];
+}
+
+group predictions = { error };
+claims {
+    lower: require ensures(all predictions, result >= -15360);
+    upper: require ensures(all predictions, result <= 15240);
+}
+
+fn main() {
+    let mut out = [0, 81];
+    let high = [-1];
+    std::test::assert(error(high, high, out) == 15240, "maximum");
+    std::test::assert(out[0] == 113792, "positive output");
+    std::test::assert(error([0], high, out) == -15360, "minimum");
+    std::test::assert(out[0] == -114688, "negative output");
+    let last = [-72057594037927936];
+    std::test::assert(error(high, last, out) == 1905, "most significant byte");
+    std::test::assert(out[0] == -99568 && out[1] == 81, "decoded result and frame");
+    std::test::assert(last[0] == -72057594037927936, "weights unchanged");
+}

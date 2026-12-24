@@ -9,6 +9,54 @@ use super::*;
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 #[test]
+fn a_fallible_child_is_not_lifted_as_an_ordinary_record_update() {
+    let dir = fixture("lease.hl", "fallible-child");
+    let mut build = vec!["build", "main.hl", "-o", "app"];
+    build.extend_from_slice(tuning(true));
+    let (code, out, err) = run(&build, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+
+    // The invariant over Kiosk selects the dotted fields of its Vault.
+    // All six source claims survive even without a linked calling convention.
+    let mut source = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    if lake().is_some() {
+        source.extend(["--check-lean", "pkg"]);
+    }
+    let (code, out, err) = run(&source, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], serde_json::json!([0, 1, 2, 3, 4, 5]));
+    assert_eq!(m["theorems"][5]["name"], "within_limit");
+    assert!(m.get("artifact").is_none());
+
+    // Vault.reserve has a hidden result pointer. Refuse the lift before
+    // producing a candidate theorem, even without running the kernel.
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean",
+            "linked",
+            "--lean-derive",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        err.contains("composed updates require a linked storage proof"),
+        "{out} {err}"
+    );
+    assert!(!dir.join("linked/Artifact.lean").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
 fn record_state_methods_are_followed_on_native_targets() {
     if lake().is_none() {
         return;

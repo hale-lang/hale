@@ -8348,6 +8348,12 @@ row	App@literal1	App	main	default
 row	App@literal1.a	A	pool:io	entry	off owner
 row	App@literal1.b	B	pool:io	entry	off owner
 
+== crates/hale-types/tests/proof_lifecycle.rs#5c400244
+root	Board
+row	Board@literal1	Board	main	default
+row	Board@literal1.east	Gauge	main	default
+row	Board@literal1.west	Gauge	main	default
+
 == crates/hale-types/tests/publish_in_default.rs#eee05eb7
 root	App
 row	App@literal1	App	main	default

@@ -291,7 +291,7 @@ pub(super) fn contract<'a>(
         ));
     }
     match decide::projected(name, body, term, spec)? {
-        Evidence::Universal { goal, inputs } => Ok(Evidence::Measured {
+        Evidence::Universal { goal, inputs, interval: None } => Ok(Evidence::Measured {
             domain,
             goal,
             inputs,

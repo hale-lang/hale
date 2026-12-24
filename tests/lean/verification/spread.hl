@@ -1,0 +1,23 @@
+// A calibration value is copied to alternate addresses. Only the
+// middle output has a corresponding full-precision reference.
+fn install(dst: [Int; 6], bits: Int) -> Int {
+    let source = (bits & 63) + 1;
+    let base = bits & 60;
+    for i in 0..3 {
+        dst[2 * i + 1] = base + i;
+    }
+    return (source - dst[3]) + dst[1] + dst[5];
+}
+
+group displays = { install };
+claims {
+    range_ok: require ensures(all displays, result >= 2 && result <= 125);
+}
+
+fn main() {
+    let mut dst = [9, 0, 8, 1, 7, 2];
+    std::test::assert(install(dst, 63) == 125, "upper");
+    std::test::assert(dst[1] == 60 && dst[3] == 61 && dst[5] == 62, "all writes");
+    std::test::assert(install(dst, 0) == 2, "lower");
+    std::test::assert(dst[0] == 9 && dst[2] == 8 && dst[4] == 7, "gaps");
+}

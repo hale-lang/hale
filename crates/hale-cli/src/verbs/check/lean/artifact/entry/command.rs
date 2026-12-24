@@ -71,6 +71,26 @@ pub(super) fn machine(text: &mut String, target: TargetSpec) {
     }
 }
 
+pub(super) fn wasm_heap(text: &mut String) -> String {
+    for lib in [
+        text::TEXT,
+        CORE,
+        WASM,
+        include_str!("../../../../../../../../lean/Verification/WasmHeap.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmStorage.lean"),
+        include_str!("../../../../../../../../lean/Verification/WasmTests.lean"),
+    ] {
+        if !text.contains(lib) {
+            text.push_str(lib);
+        }
+    }
+    let names = runtime_symbols()
+        .into_iter()
+        .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
+        .collect::<Vec<_>>();
+    lean_list(&names)
+}
+
 pub(super) fn emit(
     model: &ApplicationModel,
     target: TargetSpec,

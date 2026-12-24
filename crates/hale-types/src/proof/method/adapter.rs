@@ -59,7 +59,7 @@ pub(crate) fn derive<'a>(
                     {
                         let sites =
                             sites.get_or_insert_with(|| state::Sites::collect(programs, renames));
-                        project(sites, typed, methods[&id], methods[&target], target)
+                        project(sites, typed, methods[&id], methods[&target], c)
                     }
                     _ => Err("needs exactly one direct, non-looping method call"),
                 };
@@ -102,12 +102,12 @@ fn record(sites: &state::Sites<'_>, l: &LocusDecl, t: &TypeExpr) -> Result<Vec<S
     Ok(fields.iter().map(|f| f.name.name.clone()).collect())
 }
 
-fn project(
+pub(in crate::proof) fn project(
     sites: &state::Sites<'_>,
     typed: &TypedBodies,
     (l, f): Decl<'_>,
     (owner, callee): Decl<'_>,
-    target: FunctionId,
+    call: &Call,
 ) -> Result<Adapter> {
     if !l.generics.is_empty()
         || l.export
@@ -123,7 +123,6 @@ fn project(
         return Err("needs a local monomorphic method without failure or implicit effects");
     }
     if !callee.ret.as_ref().is_some_and(scalar)
-        || callee.fallible.is_some()
         || callee
             .params
             .iter()
@@ -174,17 +173,35 @@ fn project(
         .iter()
         .map(|(_, v)| *v)
         .chain([output])
-        .filter(|v| matches!(v, Expr::Call { .. }))
+        .filter_map(|v| match v {
+            Expr::Call { .. } => Some((v, v, None)),
+            Expr::Or {
+                inner,
+                disposition: OrDisposition::Substitute(other),
+                ..
+            } if matches!(inner.as_ref(), Expr::Call { .. }) => {
+                Some((v, inner.as_ref(), Some(other.as_ref())))
+            }
+            _ => None,
+        })
         .collect();
-    let [Expr::Call {
-        callee: called,
-        args,
-        id,
-        ..
-    }] = calls.as_slice()
+    let [(
+        _,
+        Expr::Call {
+            callee: called,
+            args,
+            id,
+            ..
+        },
+        _,
+    )] = calls.as_slice()
     else {
         return Err("the call must be a direct binding or return value");
     };
+    let (site, _, substitute) = calls[0];
+    if callee.fallible.is_some() != substitute.is_some() {
+        return Err("a fallible call needs an explicit substitute reply");
+    }
     let rows = typed.omitted_args().calls_at(id.0, &[]);
     if id.is_none()
         || callee.id.is_none()
@@ -203,6 +220,7 @@ fn project(
     };
     let mut frame = vec![];
     let mut scope = BTreeMap::new();
+    let mut offset = 0;
     let child = match receiver.as_ref() {
         Expr::KwSelf(_) if std::ptr::eq(l, owner) => None,
         Expr::Field { receiver, name, .. } if matches!(receiver.as_ref(), Expr::KwSelf(_)) => {
@@ -228,6 +246,7 @@ fn project(
                         {
                             return Err("the child declaration must match the selected method");
                         }
+                        offset = frame.len();
                         found = true;
                     } else if p.ty.as_ref().is_some_and(scalar) {
                         scope.insert(format!("self.{}", p.name.name), Term::Arg(frame.len()));
@@ -267,40 +286,61 @@ fn project(
         return Err("adapter slot budget exhausted");
     }
     let mut eval = Evaluator::new(BTreeMap::new());
-    let mut prepare = None;
+    // Preserve the order of every binding. The reply occupies the
+    // slot between the request-side and response-side locals.
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut captured = None;
     let mut fuel = 8192usize;
-    let mut value = |v: &Expr, scope: &BTreeMap<String, Term>| -> Result<Term> {
-        let mut pure = |e| {
-            let t = eval.expression(e, scope)?;
-            fuel = fuel
-                .checked_sub(t.nodes())
-                .ok_or("adapter term budget exhausted")?;
-            Ok(t)
-        };
-        if std::ptr::eq(v, calls[0]) {
-            prepare = Some(args.iter().map(&mut pure).collect::<Result<Vec<_>>>()?);
-            Ok(Term::Arg(n))
-        } else {
-            pure(v)
-        }
+    let mut pure = |e: &Expr, scope: &BTreeMap<String, Term>| {
+        let t = eval.expression(e, scope)?;
+        fuel = fuel
+            .checked_sub(t.nodes())
+            .ok_or("adapter term budget exhausted")?;
+        Ok::<_, &'static str>(t)
     };
-    for (key, v) in bindings {
+    for (i, (key, v)) in bindings.into_iter().enumerate() {
         if scope
             .keys()
             .any(|k| k == key || k.split('.').next() == Some(key))
         {
             return Err("an adapter binding shadows another value");
         }
-        let t = value(v, &scope)?;
-        scope.insert(key.to_owned(), t);
+        if std::ptr::eq(v, site) {
+            captured = Some(scope.clone());
+        } else if captured.is_none() {
+            before.push(pure(v, &scope)?);
+        } else {
+            after.push(pure(v, &scope)?);
+        }
+        scope.insert(key.to_owned(), Term::Arg(n + i));
     }
-    let response = value(output, &scope)?;
+    let response = if std::ptr::eq(output, site) {
+        captured = Some(scope);
+        Term::Arg(n + before.len())
+    } else {
+        pure(output, &scope)?
+    };
+    let mut captured = captured.ok_or("missing call")?;
+    let prepare = args
+        .iter()
+        .map(|arg| pure(arg, &captured))
+        .collect::<Result<Vec<_>>>()?;
+    // The error payload shadows a local named err. A substitute may
+    // inspect the prior bindings, never a later local or child storage.
+    captured.retain(|key, _| key.split('.').next() != Some("err"));
+    let fallback = substitute.map(|expr| pure(expr, &captured)).transpose()?;
     Ok(Adapter {
-        target,
+        target: call.to,
+        site: call.site,
         child,
+        offset,
         frame,
         arguments,
-        prepare: prepare.ok_or("missing call")?,
+        before,
+        prepare,
+        fallback,
+        after,
         response,
         result_field,
     })

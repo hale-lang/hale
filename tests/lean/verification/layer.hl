@@ -1,0 +1,35 @@
+// Two independent channels use different weight precisions. The
+// scalar result is the sum of errors, the two words are observable.
+fn channel(xs: [Int; 2], filters: [Int; 4], start: Int, keep: Int) -> Int {
+    let mut sum = 0;
+    for i in 0..2 {
+        sum += ((xs[i] & 255) - 128) * ((filters[start + i] & keep) - 128);
+    }
+    return sum;
+}
+
+fn layer(xs: [Int; 2], filters: [Int; 4], out: [Int; 3]) -> Int {
+    let left = channel(xs, filters, 0, 255);
+    let right = channel(xs, filters, 2, 255);
+    let first = channel(xs, filters, 0, 248);
+    let second = channel(xs, filters, 2, 252);
+    out[2] = second;
+    out[0] = first;
+    return (left - out[0]) + (right - out[2]);
+}
+
+group layers = { layer };
+claims {
+    total: require ensures(all layers, result >= -2560 && result <= 2540);
+}
+
+fn main() {
+    let mut output = [19, 17, 31];
+    let high = [255, 255, 255, 255];
+    std::test::assert(layer([255, 255], high, output) == 2540, "maximum");
+    std::test::assert(output[0] == 30480 && output[2] == 31496, "different precisions");
+    std::test::assert(layer([0, 0], high, output) == -2560, "minimum");
+    std::test::assert(layer([254, 2], [250, 130, 6, 29], output) == 126, "mixed error");
+    std::test::assert(output[0] == 15120 && output[2] == -3024, "two signed outputs");
+    std::test::assert(output[1] == 17 && high[2] == 255, "untouched");
+}
