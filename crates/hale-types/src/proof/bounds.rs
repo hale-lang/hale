@@ -20,6 +20,12 @@ struct Arc {
     size: u128,
 }
 
+/// How many nodes the terms of all steps may have, as trees. A step can
+/// use an earlier word twice, and here that word is shared, but Lean walks
+/// both copies. 36 doublings of one word would be 2^37 nodes. Lean takes
+/// about half a millisecond for each.
+const NODES: u64 = 1 << 14;
+
 const ALL: u128 = 1 << 64;
 const TOP: u64 = 1 << 63;
 
@@ -67,19 +73,60 @@ enum Node {
 
 /// A term that is not a sum with a literal, if one is left, and the
 /// literal added to it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Value(Option<usize>, u64);
 
-#[derive(Clone, Default)]
+/// A store: the array, the subscript, the size of the word, and whether
+/// every run that comes here has made it.
+#[derive(Clone)]
+struct Stored(usize, Value, u64, bool);
+
+#[derive(Clone)]
 struct Path {
     env: Vec<usize>,
     facts: Vec<(usize, Arc)>,
+    stored: Vec<Stored>,
+    /// How many paths this is in Lean, where what follows a call is
+    /// checked for each exit of the call.
+    ways: u64,
+}
+
+impl Path {
+    fn new(env: Vec<usize>) -> Self {
+        Path { env, facts: Vec::new(), stored: Vec::new(), ways: 1 }
+    }
+
+    /// The largest term that a load may give. Lean puts a stored word in
+    /// the place of a load of the same subscript.
+    fn loaded(&self, array: usize, at: Value) -> u64 {
+        let mut size = 1;
+        for Stored(_, i, n, sure) in self.stored.iter().rev().filter(|s| s.0 == array) {
+            if *i == at || i.0 != at.0 {
+                size = size.max(*n);
+            }
+            if *i == at && *sure {
+                break;
+            }
+        }
+        size
+    }
+}
+
+/// What the exits of a routine leave to its caller.
+struct End {
+    value: usize,
+    stored: Vec<Stored>,
+    ways: u64,
 }
 
 #[derive(Default)]
 struct Words {
     nodes: Vec<Node>,
+    /// The nodes of each term as a tree.
+    sizes: Vec<u64>,
     places: BTreeMap<Node, usize>,
+    /// What the steps so far have used of `NODES`.
+    used: u64,
 }
 
 impl Words {
@@ -87,13 +134,47 @@ impl Words {
         if let Some(at) = self.places.get(&n) {
             return *at;
         }
+        let size = match &n {
+            Node::Of(_, parts) => parts.iter().fold(1, |n: u64, p| n.saturating_add(self.sizes[*p])),
+            _ => 1,
+        };
+        self.place(n, size)
+    }
+
+    fn place(&mut self, n: Node, size: u64) -> usize {
+        self.sizes.push(size);
         self.nodes.push(n.clone());
         self.places.insert(n, self.nodes.len() - 1);
         self.nodes.len() - 1
     }
 
-    fn fresh(&mut self) -> usize {
-        self.node(Node::Fresh(self.nodes.len()))
+    fn fresh(&mut self, size: u64) -> usize {
+        self.place(Node::Fresh(self.nodes.len()), size)
+    }
+
+    /// The nodes of a choice between terms of sizes `t` and `f`, which
+    /// `Flag.pick` makes of one comparison at a time.
+    fn pick(&mut self, p: &Condition<usize>, env: &[usize], t: u64, f: u64) -> u64 {
+        match p {
+            Condition::Bool(b) => if *b { t } else { f },
+            Condition::Compare(_, a, b) => {
+                let (a, b) = (self.term(a, env), self.term(b, env));
+                [self.sizes[a], self.sizes[b], t, f].into_iter().fold(1, u64::saturating_add)
+            }
+            Condition::Not(p) => self.pick(p, env, f, t),
+            Condition::And(p, q) => {
+                let t = self.pick(q, env, t, f);
+                self.pick(p, env, t, f)
+            }
+            Condition::Or(p, q) => {
+                let f = self.pick(q, env, t, f);
+                self.pick(p, env, t, f)
+            }
+            Condition::Implies(p, q) => {
+                let f = self.pick(q, env, t, f);
+                self.pick(p, env, f, t)
+            }
+        }
     }
 
     fn lit(&mut self, k: u64) -> usize {
@@ -126,7 +207,12 @@ impl Words {
                 return self.of(format!("shr {k}"), parts);
             }
             // No two of these are taken for one word.
-            Term::If(..) | Term::Repeat(..) => return self.fresh(),
+            Term::If(p, x, y) => {
+                let (x, y) = (self.term(x, env), self.term(y, env));
+                let size = self.pick(p, env, self.sizes[x], self.sizes[y]);
+                return self.fresh(size);
+            }
+            Term::Repeat(..) => return self.fresh(u64::MAX),
             Term::Add(x, y) => ("add", x, y),
             Term::Sub(x, y) => ("sub", x, y),
             Term::Mul(x, y) => ("mul", x, y),
@@ -208,18 +294,23 @@ impl Words {
         arcs
     }
 
-    fn eval(&mut self, t: &Term, env: &[usize]) -> Value {
-        let at = self.term(t, env);
-        self.peel(at)
+    /// The term of a step, unless the terms have become too large. No
+    /// term is taken apart before it is counted here.
+    fn step(&mut self, t: &Term, path: &Path) -> Option<usize> {
+        let at = self.term(t, &path.env);
+        self.used = self.used.saturating_add(self.sizes[at].saturating_mul(path.ways));
+        (self.used <= NODES).then_some(at)
+    }
+
+    fn eval(&mut self, t: &Term, path: &Path) -> Option<Value> {
+        let at = self.step(t, path)?;
+        Some(self.peel(at))
     }
 
     /// The path with the outcome of a test, unless no word passes.
-    fn on(&mut self, path: &Path, test: &Condition<usize>, holds: bool) -> Option<Path> {
+    fn on(&self, path: &Path, op: &Compare, sides: (Value, Value), holds: bool) -> Option<Path> {
         let mut path = path.clone();
-        let Condition::Compare(op, a, b) = test else {
-            return Some(path);
-        };
-        let (mut a, mut b) = (self.eval(a, &path.env), self.eval(b, &path.env));
+        let (mut a, mut b) = sides;
         if matches!(op, Compare::Gt | Compare::Ge) {
             (a, b) = (b, a);
         }
@@ -262,9 +353,10 @@ impl Words {
         }
     }
 
-    fn walk(&mut self, code: &BufferSource, widths: &[Option<usize>], mut path: Path) -> Option<usize> {
+    fn walk(&mut self, code: &BufferSource, widths: &[Option<usize>], mut path: Path) -> Option<End> {
         let mut left = Vec::new().into_iter();
-        let mut single = true;
+        let before = path.stored.len();
+        let mut exits: Vec<End> = Vec::new();
         for step in &code.steps {
             match step {
                 BufferStep::Range(lo, hi, inclusive) => {
@@ -276,38 +368,67 @@ impl Words {
                 }
                 BufferStep::Done => {}
                 BufferStep::Save(x) => {
-                    let v = self.term(x, &path.env);
+                    let v = self.step(x, &path)?;
                     path.env.push(v);
                 }
                 BufferStep::Load(p, i) | BufferStep::Store(p, i, _) => {
-                    let i = self.eval(i, &path.env);
+                    let array = *p;
+                    let i = self.eval(i, &path)?;
                     if !self.inside(i, widths[*p]?, &path) {
                         return None;
                     }
-                    if matches!(step, BufferStep::Load(..)) {
-                        let v = self.fresh();
+                    if let BufferStep::Store(_, _, x) = step {
+                        let x = self.step(x, &path)?;
+                        path.stored.push(Stored(array, i, self.sizes[x], true));
+                    } else {
+                        let v = self.fresh(path.loaded(array, i));
                         path.env.push(v);
                     }
                 }
                 BufferStep::Call(_, args, body) => {
-                    let env = args.iter().map(|a| self.term(a, &path.env)).collect();
-                    let v = self.walk(body, widths, Path { env, facts: path.facts.clone() })?;
-                    path.env.push(v);
+                    let env = args.iter().map(|a| self.step(a, &path)).collect::<Option<_>>()?;
+                    let end = self.walk(body, widths, Path { env, ..path.clone() })?;
+                    path.env.push(end.value);
+                    (path.stored, path.ways) = (end.stored, end.ways);
                 }
                 BufferStep::Exit(test, body) => {
-                    single = false;
-                    if let Some(taken) = self.on(&path, test, true) {
-                        self.walk(body, widths, taken)?;
+                    let Condition::Compare(op, a, b) = test else {
+                        return None;
+                    };
+                    let sides = (self.eval(a, &path)?, self.eval(b, &path)?);
+                    if let Some(taken) = self.on(&path, op, sides, true) {
+                        exits.push(self.walk(body, widths, taken)?);
                     }
-                    match self.on(&path, test, false) {
+                    match self.on(&path, op, sides, false) {
                         Some(other) => path = other,
-                        None => return Some(self.fresh()),
+                        None => return Some(self.joined(before, exits)),
                     }
                 }
             }
         }
-        // With several exits the caller learns nothing about the word.
-        Some(if single { self.term(&code.result, &path.env) } else { self.fresh() })
+        let value = self.step(&code.result, &path)?;
+        let last = End { value, stored: path.stored, ways: path.ways };
+        if exits.is_empty() {
+            return Some(last);
+        }
+        exits.push(last);
+        Some(self.joined(before, exits))
+    }
+
+    /// With a test on the way the caller learns nothing about the word,
+    /// and a store after the first `before` may not have been made.
+    fn joined(&mut self, before: usize, exits: Vec<End>) -> End {
+        let size = exits.iter().map(|e| self.sizes[e.value]).max().unwrap_or(1);
+        let ways = exits.iter().fold(0, |n: u64, e| n.saturating_add(e.ways));
+        let mut stored = Vec::new();
+        for (n, e) in exits.into_iter().enumerate() {
+            let own = if n == 0 { 0 } else { before };
+            stored.extend(e.stored.into_iter().skip(own));
+        }
+        for s in stored.iter_mut().skip(before) {
+            s.3 = false;
+        }
+        End { value: self.fresh(size), stored, ways }
     }
 }
 
@@ -361,8 +482,8 @@ pub(super) fn covered(widths: &[Option<usize>], source: &BufferSource) -> bool {
         return false;
     }
     let mut words = Words::default();
-    let env = source.params.iter().map(|_| words.fresh()).collect();
-    words.walk(source, widths, Path { env, facts: Vec::new() }).is_some()
+    let env = source.params.iter().map(|_| words.fresh(1)).collect();
+    words.walk(source, widths, Path::new(env)).is_some()
 }
 
 #[cfg(test)]
@@ -420,6 +541,32 @@ mod tests {
             hold(&Sequence { widths: vec![Some(4), None], source })
         };
         assert!(at(0) && at(3) && !at(4) && !at(-1));
+    }
+
+    /// Each sum has the one before it twice. The words are shared here, so
+    /// only their size as trees says what Lean would have to walk.
+    #[test]
+    fn sums_of_shared_words_are_counted_as_trees_before_they_are_walked() {
+        let doubled = |times: usize| {
+            let twice = |at| Term::Add(Box::new(Term::Arg(at)), Box::new(Term::Arg(at)));
+            let mut steps: Vec<_> = (0..times).map(|n| BufferStep::Save(twice(n))).collect();
+            let end = BufferSource { params: vec![0], steps: vec![], result: lit(0) };
+            steps.push(BufferStep::Exit(
+                Condition::Compare(Compare::Eq, Term::Arg(times), lit(0)),
+                Box::new(end),
+            ));
+            BufferSource { params: vec![0], steps, result: lit(1) }
+        };
+        let walk = |times| {
+            let mut words = Words::default();
+            let env = vec![words.fresh(1)];
+            let done = words.walk(&doubled(times), &[None], Path::new(env)).is_some();
+            (done, words.nodes.len())
+        };
+        assert!(walk(8).0);
+        // It stops at the sum that is too large, not at the last.
+        let (done, nodes) = walk(100);
+        assert!(!done && nodes < 20, "{nodes}");
     }
 
     /// What the comparison or the mask of one term says holds for that
