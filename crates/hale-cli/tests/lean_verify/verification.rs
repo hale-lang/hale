@@ -687,23 +687,7 @@ fn check_public_type(dir: &Path, name: &str, n: u32, expected: &[&str]) {
 
 #[test]
 fn word_names_follow_result_slots_with_keywords_and_overlapping_parameters() {
-    let dir = scratch("claim-words");
-    fs::write(
-        dir.join("main.hl"),
-        r#"
-fn theorem(x1: Int, by: Int) -> Int { return x1 + by; }
-fn combine(x1: Int, by: Int) -> Int { return by + x1; }
-fn shadow(BitVec: Int) -> Int { return BitVec; }
-group sums = { theorem, combine };
-group copies = { shadow };
-claims {
-    c_0: require ensures(all sums, result == x1 + by);
-    copies_input: require ensures(all copies, result == BitVec);
-}
-fn main() {}
-"#,
-    )
-    .unwrap();
+    let dir = fixture("word_names.hl", "claim-words");
     let mut args = vec!["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
     if lake().is_some() {
         args.extend(["--check-lean", "pkg"]);
