@@ -741,6 +741,8 @@ pub(crate) fn identity_options(
         let facts = &model.analyses.proof_bodies;
         let wasm_methods =
             !facts.subjects.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32());
+        let native_methods =
+            !facts.subjects.is_empty() && snap.demand_target().is_ok_and(|t| !t.is_wasm32());
         if facts.functions.values().any(|b| !b.export && b.has_projection())
             || facts.states.values().any(Result::is_ok)
             || (!facts.measured.is_empty() && snap.demand_target().is_ok_and(|t| t.is_wasm32()))
@@ -749,6 +751,7 @@ pub(crate) fn identity_options(
             || !facts.unsigned.is_empty()
             || !facts.text.is_empty()
             || wasm_methods
+            || native_methods
             || facts.methods.values().any(Result::is_ok)
         {
             if let Ok(laws) = snap.demand_law_selection() {
@@ -764,6 +767,9 @@ pub(crate) fn identity_options(
                 }
                 if wasm_methods {
                     super::wasm_service::retain(&mut o.proof_roots, model, &table);
+                }
+                if native_methods {
+                    super::native_service::retain(&mut o.proof_roots, model, &table);
                 }
             }
         }

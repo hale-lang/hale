@@ -1215,7 +1215,17 @@ theorem {label}_bytes : noHost linked_{f} ∧
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
     wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
     wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
-    let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    let (methods, held) =
+        handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
+    handler::claims(
+        &held,
+        model,
+        table,
+        theorems,
+        stable,
+        &mut text,
+        &mut bindings,
+    );
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
     // file. With no bound claim either, there is no artifact proof to
