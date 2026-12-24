@@ -2839,8 +2839,11 @@ and the error's number through pointers the caller hands it. On macOS
 ARM64 its linked body is held to the model's guarded step:
 `handles_N` is `HaleTrace.Sends`, which says what the method leaves in
 the state, the flag it returns, and what each of the caller's slots
-holds at return. In `tests/lean/verification/store.hl`, `remove` is
-such a method. The same file has five plain methods that are linked on
+holds at return. The error's number is the place of its constructor
+in the declaration. That is how an error travels where no constructor
+of its type carries a payload. Where one does, every error of the type
+is handed over as an object, and a method that fails with it is open.
+In `tests/lean/verification/store.hl`, `remove` is such a method. The same file has five plain methods that are linked on
 both targets and two, `create` and `put`, that reply a record and are
 open.
 

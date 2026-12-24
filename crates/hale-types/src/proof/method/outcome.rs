@@ -118,6 +118,7 @@ pub(super) fn prefix<'a>(
             guard,
             variant: format!("{name}::{tag}"),
             index,
+            tagged: variants.iter().all(|v| v.fields.is_empty()),
         });
         body = rest;
     }

@@ -187,6 +187,14 @@ fn leaf(
     if !fails.is_empty() && (!flag || direct) {
         return Err("a method that can fail writes its result through a pointer");
     }
+    // With a payload in any constructor of the error type the compiler
+    // hands every error over as an object it allocates, the errors
+    // without a payload included. No number is stored then, so there
+    // is nothing here to hold the method to. This is the source's
+    // layout, whatever the linked file was built from.
+    if m.rejections.iter().any(|r| !r.tagged) {
+        return Err("an error type with a payload variant is handed over as an object");
+    }
     let f = &model.entities.functions[id.index()];
     let (locus, _) = f.name.split_once("::").ok_or("not a method")?;
     let cells = m

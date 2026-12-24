@@ -8341,7 +8341,12 @@ update runs. `handles_N` is `Sends` with `F` the state of that step,
 number in the error's slot where it fails, and each slot's word at
 entry where the method has nothing to put there. The error's number is
 the position of its variant in the enum, which the entry lists under
-`errors`. `Clear` is what the caller owes for the slots: each shares
+`errors`. That is how an error is handed over where no constructor of
+its type carries a payload. With a payload anywhere in the type the
+compiler hands every error over as an object it allocates, the
+constructors without a payload included, so a method that fails with
+such a type is open on every target. The source's declaration decides
+this, not the linked file. `Clear` is what the caller owes for the slots: each shares
 no byte with a state word, with one of the receiver's pointers, with a
 given word or with another slot. Read on macOS ARM64. On Linux x86-64
 the flag comes back in a byte register, which that reader does not

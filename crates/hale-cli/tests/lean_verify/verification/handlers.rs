@@ -1165,75 +1165,93 @@ fn an_error_number_is_held_to_its_place_in_the_declaration() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// An error type with a variant that carries a payload. The place of
-/// each constructor still counts every variant before it, so the two
-/// rejections of `store.hl` are numbered 1 and 2 after a payload
-/// variant is put first. The compiler hands such an error over as an
-/// object it allocates, not as a number through a four-byte slot, so
-/// the linked method does not store what the reader holds it to and
-/// the artifact is refused. On x86-64 the two methods are open.
+/// An error type with a variant that carries a payload. The compiler
+/// hands every error of such a type over as an object it allocates,
+/// the constructors without a payload included, so nothing stores a
+/// number and a method that fails with one is open on every target.
+/// That is decided by the source's declaration, whatever the linked
+/// file was built from: with the payload variant appended in the
+/// source after the build, the two rejections keep their places and
+/// the old file still stores those numbers, and neither method gets a
+/// linked result from it.
 #[cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
 #[test]
-fn a_payload_variant_counts_in_the_place_and_its_layout_is_refused() {
+fn an_error_type_with_a_payload_variant_leaves_its_methods_open() {
     if lake().is_none() {
         return;
     }
     let arm = cfg!(target_arch = "aarch64");
+    let declared = "type Fault = enum { @not_found Missing, @conflict Taken };";
+    let open = |dir: &Path| {
+        let (code, out, err) = check_linked(dir);
+        assert_eq!(code, 0, "{out} {err}");
+        let a = manifest(dir)["artifact"].clone();
+        for name in ["Store::remove", "Store::lower"] {
+            let r = a["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["method"] == name)
+                .unwrap_or_else(|| panic!("no row for `{name}`: {a}"))
+                .clone();
+            assert_eq!(r["status"], "open", "{r}");
+            let reason = r["reason"].as_str().unwrap();
+            if arm {
+                assert!(reason.contains("handed over as an object"), "{r}");
+            } else {
+                assert!(reason.contains("can fail"), "{r}");
+            }
+            // No entry is read for it, so no number and no slot is
+            // claimed of the linked file.
+            assert!(
+                a["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|e| e["function"] != r["function"] && e["errors"].is_null()),
+                "{a}"
+            );
+        }
+    };
+    // Built with the payload variant first.
     let (dir, _) = program(
         "tests/lean/verification/store.hl",
         "error-payload",
         &[(
-            "type Fault = enum { @not_found Missing, @conflict Taken };",
+            declared,
             "type Fault = enum { Detail(Int), @not_found Missing, @conflict Taken };",
         )],
     );
-    // The package is written before Lean is asked, and names the
-    // numbers the linked methods are held to.
-    let (code, out, err) = run(
-        &[
-            "verify",
-            "main.hl",
-            "--lean",
-            "pkg",
-            "--lean-derive",
-            "--lean-artifact",
-            "app",
-        ],
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    let a = manifest(&dir)["artifact"].clone();
-    let errors = |symbol: &str| {
-        a["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["symbol"] == symbol)
-            .map(|e| e["errors"].clone())
-    };
-    if arm {
-        assert_eq!(
-            errors("Store.remove"),
-            Some(serde_json::json!([["Fault::Missing", 1]])),
-            "{a}"
-        );
-        assert_eq!(
-            errors("Store.lower"),
-            Some(serde_json::json!([["Fault::Taken", 2]])),
-            "{a}"
-        );
-    } else {
-        assert_eq!(errors("Store.remove"), None, "{a}");
-    }
+    open(&dir);
+    fs::remove_dir_all(dir).unwrap();
+
+    // Built without a payload variant, then one is appended in the
+    // source alone. `Missing` and `Taken` are still first and second,
+    // and the file still stores 0 and 1 through a four-byte slot,
+    // where a build of this source would store a pointer.
+    let (dir, source) = program("tests/lean/verification/store.hl", "error-appended", &[]);
     let (code, out, err) = check_linked(&dir);
+    assert_eq!(code, 0, "{out} {err}");
     if arm {
-        assert_ne!(code, 0, "{out} {err}");
-        assert!(format!("{out}{err}").contains("Artifact.lean"), "{out} {err}");
-    } else {
-        assert_eq!(code, 0, "{out} {err}");
+        let a = manifest(&dir)["artifact"].clone();
+        assert!(
+            a["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["method"] == "Store::remove" && r["status"] == "linked"),
+            "{a}"
+        );
     }
+    assert!(source.contains(declared), "{source}");
+    let appended = source.replace(
+        declared,
+        "type Fault = enum { @not_found Missing, @conflict Taken, Detail(Int) };",
+    );
+    fs::write(dir.join("main.hl"), appended).unwrap();
+    open(&dir);
     fs::remove_dir_all(dir).unwrap();
 }
