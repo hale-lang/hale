@@ -1,0 +1,24 @@
+// Two stages both limit a channel to its three-bit range.
+fn clip(x: Int) -> Int {
+    if x <= 0 { return 0; }
+    if x > 7 { return 7; }
+    return x;
+}
+
+fn twice(x: Int) -> Int { return clip(clip(x)); }
+
+group stages = { clip, twice };
+group filters = { twice };
+main locus Channel {
+    claims {
+        bounded_level: require ensures(all stages, 0 <= result && result <= 7);
+        stable: require refines(all filters, clip);
+    }
+    run {
+        println(twice(-2));
+        println(twice(4));
+        println(twice(11));
+    }
+}
+
+fn main() { Channel { }; }

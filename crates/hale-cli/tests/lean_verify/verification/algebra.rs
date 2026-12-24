@@ -65,6 +65,7 @@ fn replay_exported_terms_if_available(pkg_dir: &Path, roots: &[String]) {
 #[test]
 fn ordinary_hale_examples_prove_replay_audit_and_execute_under_lean_derive() {
     for (fixture_name, expected_theorems, expected_output) in [
+        ("clipping.hl", 2usize, "0\n4\n7"),
         (
             "escrow_settlement.hl",
             4usize,
@@ -135,7 +136,28 @@ fn ordinary_hale_examples_prove_replay_audit_and_execute_under_lean_derive() {
 
         // 3. Full `ingest-lean --fold-imports --package pkg` dependency audit + policy verification
         //    + independent `leanchecker` replay when `lake` is installed!
-        if lake().is_some() {
+        if let Some(lake) = lake() {
+            if fixture_name == "clipping.hl" {
+                // This leaf reduces to reflexivity. Its own certificate
+                // must still be checked if simplification solves the goal.
+                let changed = pr.replacen(
+                    "have selected : (x0 = x0)",
+                    "have selected : (x0 = (3 : BitVec 64))",
+                    1,
+                );
+                assert_ne!(changed, pr);
+                fs::write(dir.join("Changed.lean"), changed).unwrap();
+                let result = Command::new(lake)
+                    .current_dir(dir.join("pkg"))
+                    .args(["env", "lean", "../Changed.lean"])
+                    .output()
+                    .unwrap();
+                let log = String::from_utf8_lossy(&result.stdout);
+                assert!(
+                    !result.status.success() && log.contains("mismatch"),
+                    "{log}"
+                );
+            }
             let (icode, iout, ierr) = run(
                 &[
                     "ingest-lean",
@@ -215,6 +237,28 @@ fn ordinary_hale_examples_prove_replay_audit_and_execute_under_lean_derive() {
 
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn preserving_the_output_range_does_not_establish_refinement() {
+    let dir = fixture("clipping.hl", "algebra-altered-clip");
+    let src = dir.join("main.hl");
+    let original = fs::read_to_string(&src).unwrap();
+    let changed = original.replace("clip(clip(x))", "clip(clip(x) - 1)");
+    assert_ne!(original, changed);
+    fs::write(src, changed).unwrap();
+
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_ne!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["term_proofs"], json!([0]));
+    assert_eq!(m["theorems"][0]["name"], "bounded_level");
+    assert_eq!(m["not_emitted"][0]["name"], "stable");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

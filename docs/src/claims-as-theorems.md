@@ -448,6 +448,16 @@ hale verify tests/lean/verification/diagnostics.hl --lean closed-proof --lean-de
 
 ### Algebraic identities and guarded signed bounds over typed domains
 
+In `clipping.hl`, both stages produce a value between 0 and 7. The
+separate `refines` claim checks whether clipping twice gives the same
+result as clipping once for every signed input. Replacing `clip(clip(x))`
+with `clip(clip(x) - 1)` preserves both bounds but changes the result
+for input 1 from 1 to 0.
+
+```sh
+hale verify tests/lean/verification/clipping.hl --lean clip-proof --lean-derive --check-lean clip-proof
+```
+
 Run the escrow settlement and spatial telemetry examples from the
 repository root with `--lean-derive`:
 
@@ -876,7 +886,8 @@ The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
 The same four claims are checked on the linked code. Build the program
-and add `--lean-artifact`:
+and add `--lean-artifact`. For Wasm32, pass `--target wasm32` to both
+commands and use `lengths.wasm` as the output and artifact path.
 
 ```sh
 hale build tests/lean/verification/lengths.hl -o lengths.bin
@@ -894,9 +905,14 @@ for the source body, and compares the two circuits as functions.
 `HaleWord.bits_agree` then says the linked entry returns, on every
 input, what the model's evaluator gives for the body. Change one bit
 of a constant in the linked function and the comparison fails, and
-with it the artifact proof. This works on Linux x86-64 and macOS ARM64
-today, for functions made of masks, constant shifts, or, exclusive or
-and complement.
+with it the artifact proof. This works on Linux x86-64, macOS ARM64
+and Wasm32 for functions made of masks, constant shifts, or, exclusive
+or and complement.
+
+On Wasm32 the compiler can duplicate the low sixteen bits by multiplying
+them by 65,537. The reader checks that the two copies occupy disjoint
+bits before treating the product as a bitwise or. With a wider mask
+the copies could overlap and the addition could carry.
 
 ## Checking precision loss
 
@@ -1188,6 +1204,30 @@ to see the same proof on a capped charge. Both implementations use
 64 possible field values and substitutes the original subtraction
 back into both expressions. The comparison covers every pair of
 64-bit inputs, including those where subtraction wraps.
+
+The linked code of `charge` is checked the same way in spirit, and
+with less to go on. Build the program and add `--lean-artifact`:
+
+```sh
+hale build tests/lean/verification/tariff.hl -o tariff.bin
+hale verify tests/lean/verification/tariff.hl --lean tariff --lean-derive \
+    --lean-artifact tariff.bin --check-lean tariff
+```
+
+The compiler subtracts in 32-bit registers, tests the unsigned order
+and selects, so the instructions share no subterm with the source to
+substitute through. `Artifact.lean` works out which input bits each
+side can read: a mask by a literal narrows them, a sum reaches every
+bit below the highest one asked for, and a comparison reads its
+operands whole. That analysis is proved, so two inputs that agree on
+those bits give the same result. Here it finds the low six bits of
+each argument, and the linked code and the source body are evaluated
+on all 4096 values of them. `HaleWord.finite_agree` then says the
+linked entry returns, on every pair of 64-bit inputs, what the model's
+evaluator gives for the body. Change the bound the linked code
+compares with from 23 to 22 and the proof is refused. This works on
+Linux x86-64 and macOS ARM64 for a function that reads at most twelve
+input bits in all.
 
 ## Checking coded streams
 
@@ -2310,6 +2350,32 @@ the old level. The handler must put that value in `result.previous`,
 install key 7 and store the requested level clamped below at zero.
 The receipt can be wrong even when both attempts leave identical
 storage. Changing the reply leaves the state and effect laws available.
+
+For a linked Wasm record handler, look up `dispatch_scope.entry` on
+its artifact entry. That computation follows the exported command
+through startup to the first decoded pair of calls. In `settings.hl`
+the request at this boundary is 18. If a branch skips the pair, the
+computation yields `none` and the individual method proofs remain
+available. The prefix assumes a quiescent queue, successful allocations
+and the stated runtime contracts. It does not prove that a reply was
+lost or that the whole command completed.
+
+When the source proof also supplies a pair of call sites, inspect
+`caller_segments`. Each segment names a `registered` computation.
+It checks which child the startup frame points to, the request read
+from that call and the initial journal word, if present. In the
+later pair in `settings.hl` the request is 27. Changing that journal
+increment can invalidate this match while leaving the earlier pair
+intact.
+
+The `outcome` computation replays both calls on the same memory.
+Check the result before using `verified`. An absent outcome leaves the
+execution open. On the later pair the two calls return 18 and 27,
+the stored level stays at 27 after the retry, and the journal moves
+from 0 to 1. Follow `store.routed` to compare those receipts and
+updates with provider attempts. The comparison requires `Implements`
+and `ReportsWith` for the resolved store operation and `Routes` for
+the queue. A loss can occur before admission or after the write.
 
 In `tests/lean/verification/station.hl` the method on a child increments
 a tag on every call. It has no retry marker. The same checks apply

@@ -5257,6 +5257,11 @@ and odd-unit ideal reductions in `Z/2^64Z`, stratified `SignedFits`
 no-overflow bounds, linear Farkas / Chvátal-Gomory refutations, guarded
 integral cancellations, enforced `Kind::Range` hypotheses, and uniform
 `Kind::Quantity` unit obligations (`HaleIR.Quantity.ExactArithmetic`).
+For a conditional, Lean checks the selected branch certificate against
+its own proposition before simplifying the enclosing goal. Simplification
+can close that goal by reflexivity. Otherwise the checked branch proof
+must discharge the remaining goal.
+
 Distinct identities, incompatible unit dimensions or denomination scales,
 incompatible point origins, descriptive quantity ranges, and overflowing
 or lossy conversions are rejected or refuted with concrete counterexamples
@@ -7225,20 +7230,112 @@ right by a constant, and the bit-field moves `BFM` and `UBFM`, which
 arithmetic shift, a rotation and the sign-extending `SBFM` are not
 read.
 
+The Wasm32 word reader follows `i64.and`, `i64.or`, `i64.xor`, `i64.shl`
+and `i64.shr_u`. Both shifts require a constant count and use its low
+six bits. Multiplication can duplicate a field. For a word masked by
+`m` and a factor `1 + 2^s`, the reader checks that `m` and `m << s`
+have no set bit in common. Only then can it express the product as
+the bitwise or of the word and its shifted copy. The proof of
+`product_eval` checks this equality for every input with wrapping
+64-bit arithmetic. The instruction trace still counts one multiply.
+
 `lengths.hl` has five such entries under four claims, and all four are
-bound on Linux x86-64 and macOS ARM64. Assumed, as for every linked
-entry: the reading of each instruction. Not covered: bit operations
-under a choice, which `fixed_codes.hl` has, or in a scratch subregion,
-which `tariff.hl` has, and the Wasm32 reader, which does not produce
-the three new operations yet.
+bound on Linux x86-64, macOS ARM64 and Wasm32. These results assume
+the instruction semantics of the readers. Bit operations under a choice
+in `fixed_codes.hl` and inside a scratch subregion in `tariff.hl`
+remain open.
+
+### A choice over a few input bits
+
+`charge` in `tests/lean/verification/tariff.hl` masks a difference to
+six bits and returns twice that where it is below 23, and 46
+elsewhere. The compiler subtracts in 32-bit registers, tests the
+unsigned order and selects, and on ARM64 the other function of that
+file tests two bits the source never names. A comparison is not a wire,
+so the two are not compared bit by bit, and nothing rewrites one into
+the other. They are compared on every value of the input bits they
+read.
+
+`HaleWord.Expr.model` reads a decoded expression as an expression of
+the model's typed language, with its sums, products and choices, and
+`eval_model` proves that the two evaluate alike. Which bits an
+expression reads is computed. `HaleIR.Finite.need e d i` is a mask of
+the bits of input `i` that the bits `d` of the value of `e` can depend
+on. An input needs what is asked of it. A mask by a literal asks for
+less, by way of `maybe`, the bits an expression can have set. A shift
+moves what is asked. A sum, a difference or a product reaches every
+bit below the highest one asked for. A comparison reads both its
+operands whole. The computation is proved:
+
+```lean
+theorem HaleIR.Finite.need_sound (ρ σ : Inputs n) : ∀ {t : Ty} (e : Expr n t) (d : BitVec 64),
+    (∀ i, ρ i &&& need e d i = σ i &&& need e d i) → Alike t d (eval ρ e) (eval σ e)
+```
+
+Two inputs alike on the bits needed give values alike on the bits
+asked for. `width` is how many low bits of each input the two
+expressions read between them, `settles` whether those come to at most
+twelve in all, and `agree` evaluates both on every value of them, with
+every other bit zero. `agree_sound` follows from `need_sound`, and what
+it gives for an entry is
+
+```lean
+theorem HaleWord.finite_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
+    (h : finiteAgree code body = true) (ρ : Inputs n) :
+    run code (List.ofFn ρ) = some (HaleIR.eval ρ body)
+```
+
+`refine_F` tries this first for an entry with a typed body, in a
+package whose model has typed expressions: one with a refinement claim
+or a bit certificate. Where the comparison is carried out it decides,
+and an entry it takes for different has no other proof. Where it says
+nothing (`HaleWord.unsettled`: the entry was refused, or the two read
+more than twelve bits), the entry keeps the proof it had. The verdicts
+are decided in the kernel, each failing its step so that the next is
+tried. Twelve bits are 4096 evaluations of both expressions, which
+takes about twenty seconds.
+
+An unsigned order is read from the carry of a subtraction and from
+nothing else. The trace readers keep, beside the recorded comparison,
+whether it is a subtraction's (`State.carry`): `CMP` and, on x86-64, a
+`SUB` of a literal. A test of a result against zero has no such carry,
+and neither is a subtraction of zero recorded as one. The order itself
+is written with the signed relations the trees already have: two
+halves are compared as the words they zero-extend to, and two whole
+words with the top bit of each inverted. The terms of a tree gained
+`band`, `bor`, `bxor` and shifts by a constant for this.
+
+The trace readers follow, on x86-64, `AND` and `OR` with an 8-bit
+literal, the 32-bit register forms of `MOV`, `ADD`, `OR`, `AND` and
+`SUB`, a 32-bit `LEA` with an index register, 64-bit `AND` and `OR` of
+two registers, and `CMOVB`, `CMOVAE`, `CMOVBE` and `CMOVA`. On ARM64
+they follow `AND`, `ORR`, `EOR` and `ANDS` with a bitmask immediate,
+the 32-bit `ADD` and `SUB` of a shifted register, and `CSEL` on `LO`,
+`HS`, `LS` and `HI`. The x86-64 word reader follows `AND` and `OR`
+with an 8-bit literal as well.
+
+The compiler may remove the choice altogether. `marker` in
+`scalar_choice.hl` is one where a bit is clear and zero where it is
+set, shifted left by one, and both compilers build it as a complement
+and a mask. The two read one input bit and are compared on its two
+values.
+
+Both claims of `tariff.hl` and both of `scalar_choice.hl` are bound on
+Linux x86-64 and macOS ARM64. Assumed, as for every linked entry: the
+reading of each instruction. Not covered: a branch between the two
+region calls, which `fixed_codes.hl` has on x86-64, and Wasm32.
 
 ### Entries in a scratch subregion
 
 A free function with a counted loop lowers to arithmetic between two
 runtime calls: `lotus_arena_create_subregion` on the caller's arena,
-and `lotus_arena_destroy` on what that returned. On Linux x86-64 and
-macOS ARM64 the instruction readers follow such an entry into a tree,
-and the obligation is on the tree's runs:
+and `lotus_arena_destroy` on what that returned. So does one with a
+block that returns early, which the model does not mark as working in
+a scratch subregion. On a native target the reader is chosen by what
+the linked code does: an entry that calls the first routine is read as
+a scratch entry and owes what follows, whatever the model says of it.
+On Linux x86-64 and macOS ARM64 the instruction readers follow such an
+entry into a tree, and the obligation is on the tree's runs:
 
 ```lean
 def HaleTrace.Scratch (create release : Int) (arena sp : Nat) (regs : List Nat)
@@ -7269,6 +7366,14 @@ the argument registers, and refuses a word that a load or a call
 returned, an address, a register the function lost across a call, and
 a choice made on less than a whole word.
 
+The tree may branch between the creation and the release. A branch
+makes no event, so every path through it has to end in the release of
+what the creation returned and a return, and the word returned is the
+choice on the branch's test, each path's word under it. A test of less
+than a whole word, and a path that returns without the release or
+releases another word, are refused. The x86-64 compiler builds a chain
+of early returns this way, where the ARM64 one selects.
+
 `Scratch.balanced` connects a run to the subregion contract
 `HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
 on the contract: a creation has to be of a fresh child of the parent,
@@ -7288,7 +7393,7 @@ indices by name and signature. The same `bracket_checked` proof and
 `regions.execution` root apply to the arithmetic, repetition and
 whole-word selection fragment. The word reader also supports masks.
 Those keep the value and scope proofs without an extra event theorem
-because the shared event terms lack bitwise AND. No execution cost
+because the Wasm reader writes no mask as an event term. No execution cost
 bound follows from the arithmetic result.
 
 Proved, for one artifact: the obligation and the balance above.
@@ -7297,8 +7402,8 @@ arguments arrive, the calling convention of the two routines, and the
 subregion contract, which covers neither the allocator's internals nor
 a failed creation. Not followed, and so left to the model theorem: an
 entry that allocates in its subregion or makes any other call, a
-branch between the two calls, more arguments than arrive in registers,
-and the other native targets. Such a claim was left to its model
+second subregion inside the first, more arguments than arrive in
+registers, and the other native targets. Such a claim was left to its model
 theorem before as well. What is new is that an entry of this kind
 whose instructions the readers do not know is refused with the rest of
 the artifact proof, as any other linked entry is. A runtime that
@@ -7311,6 +7416,292 @@ register shifted left by up to three bits, `LSL` by one to three, and
 `MUL`. A term of the tree can be a wrapping product. The record
 analysis of the next section still refuses a product stored to a state
 word.
+
+### Linked Wasm service histories
+
+A method projection retains its displayed `method` and the resolved
+`canonical_method`. The Wasm symbol uses the canonical owner and
+method, even when the source refers to an imported locus through
+an alias. The importer checks the reader on those symbol bytes.
+
+The importer checks each history name against the projected method
+and its symbol, then checks the ordered offsets and method reader
+against the imported definitions. The history must use that receiver's
+tree, layout and answer proof. Record histories must also retain the
+allocated receipts. A scalar history with identical state offsets
+cannot supply that guarantee.
+
+For a supported service with one word in the request and one in the
+receipt, the state words live on the receiver itself or on a child
+reached through a single link. The Wasm reader starts at the named linked method.
+It follows the operand stack, locals, integer arithmetic, loads, stores,
+direct runtime calls and both successors of conditional control flow.
+For records the return theorem requires a pointer on every path. A separate proof
+uses the actual returned address to read the receipt after the last
+store, including the path that copies it into the caller's arena.
+
+For each supported model step, `handles_F` also proves the shared
+`HaleTrace.Answers` relation on this same instruction tree.
+`HaleTrace.respond` uses four-byte pointers, receiver local 0 and
+either the word in local 1 or the word at offset zero from that pointer.
+The proof compares the state in source field order and the actual reply
+to the two projections of one `method_F` application. It requires
+separate receiver cells (`Sep`), disjoint request memory (`Apart`)
+and runtime effects and fresh allocations satisfying `Lives`.
+The reader follows the same annotated and inferred call chains as the
+source proof. Where the model proves idempotence, `repeats_F` uses
+that law for successive executions with the same receiver and input. It proves
+equality of final state words. The replies can differ.
+
+Package replay selects these roots through `method_step` and
+`repetition`. Ingestion checks their proof dependencies, method identity,
+request and reply shapes, field order and physical cells against the
+service entry and source projection. A method outside the supported
+calling conventions, including a fallible method returning through an
+extra pointer, remains open. A failed state or reply equation fails
+the linked check. The method proofs alone establish no claim about
+caller reachability, repository effects or queue delivery.
+
+For a record method, the conditional `dispatch` theorem also uses
+the exported entry's actual forwarding wrapper. It scans instruction
+boundaries in the forwarded command and interprets straight-line
+intervals between direct calls to the same linked method. The first
+arguments come from a pure prefix of at most 32 instructions. The
+reader follows at most 256 instructions through the second call and
+scans at most 4095 instructions in the caller. No branch, mutable global,
+indirect call or other service may intervene. The manifest names the
+interval computation. A missing or empty result provides no dispatch
+evidence and leaves the separate method theorems available.
+
+The optional entry replay starts from a fresh exported call with
+arguments (0, 0). It follows up to 4095 command instructions, including
+the branches before the selected pair. It uses the same command frames,
+shadow stack, world and live allocation checks as the command proofs.
+It stops only on the active path at the selected interval's start with an
+empty operand stack. The local values at that point supply the argument
+expressions. The request must be initialized and come from a local.
+At the join, initialized pointer, word and byte loads from the
+allocation and stack logs must agree with the supplied byte memory.
+Both calls must honor the resulting caller-arena override. The proof
+derives agreement of intervening setter operands with this override
+from the interpreted events and the values of the entry locals.
+The joined caller arena must be live. Below the active stack, replay
+records only distinct aligned registrations of the initial root handle,
+queue or frame pointer. The host must identify these slots as reserved
+and disjoint from runtime-private state.
+
+This prefix assumes enough memory growth for a monotone, 16-byte aligned
+schedule above the initial stack, including fresh opaque handle values
+and the effective fallback arena. The installed queue must stay idle.
+Initialization and unwind registration must succeed without invoking
+teardown, revealing events or modifying application bytes. Runtime-private
+storage, including TLS, must be disjoint from application accesses.
+An unsupported prefix or a skipped pair provides no entry evidence.
+The general interval theorem remains
+available under an explicit reachability assumption with supplied locals.
+
+The manifest's entry computation selects the first decoded interval.
+Replaying to a later interval executes earlier calls to the same linked
+method against the evolving allocation log. It records their arguments,
+return addresses and receipt words, including discarded results. This
+requires initialized reads, truthful arena membership, balanced releases
+and a restored caller arena. A linked assertion must take the success
+path and record exactly one pass at its position among the calls. The test
+state must start clear and the host must honor the pass and status calls.
+The prefix alone gives no retry or transport evidence for earlier calls.
+
+Both calls must return on the same live receiver. A caller-arena setter
+may update only the runtime override, with the same live handle, and
+must be silent for this observer. A separate byte replay checks loads
+and stores between the calls. The private-step proof requires each
+write to miss the protected headers, link, fields and retained receipts.
+The two invocation equations use the actual request words at the two
+boundaries. Reuse of a request local is derived from interpreted
+operands. It proves equal requests when intervening stores also miss
+that word. Equal requests yield one ordered retry history including
+both receipts. Each visible row also records the projected state at
+the return of that call, even on loss. Dropping a result does
+not establish transport loss. These intervals leave source-site
+matching and command completion open.
+
+Where the inferred parent frame has a checked retry projection,
+`service_F_session` applies `Partition.bind` to the linked method's
+simulation. A single live receiver has one routing key. Every attempt
+carries its own input and the actual receipt observation, including
+when the transport loses the acknowledgement. A returned record
+contributes its word at the result pointer. A scalar seam contributes
+its returned word. Injectivity is proved for each reply encoding.
+A private step has to preserve the observed state and emit nothing.
+Bounds require a reachable initial state. Classification of a retry
+requires the same input throughout that history. This gives no routing
+guarantee for different receivers and assumes no durable store.
+
+When the frame names a store operation, `service_F_commit` uses the
+same invocation for the projected update and the word returned by the
+linked method. The additional `service_F_routed` theorem takes a
+provider attempt starting at that projection with the same request.
+It applies the source's `frame_session_F`, which requires `Implements`
+and `ReportsWith` for the resolved operation and `Routes` for the
+queue. A completed attempt gives the linked post-state at the routed
+key, the returned word or a loss notice, and the provider's ordered
+completion events. An attempt stopped before entry leaves that key
+unchanged and carries a refusal or loss and its own event sequence.
+Every other key keeps its projected state in both cases. A lost
+notice alone cannot distinguish these outcomes. These assumptions
+neither supply a physical provider nor cover restarts.
+
+With a derived caller proof, `caller_segments` names separate Wasm
+theorems for the hook's checked pairs. The caller must reach the pair on
+the specified child of the live owner. Given the hook mapping and
+preservation of direct call order, a check compares the count and
+ordinal among **all** direct uses of this target, including uses outside
+the supported intervals. It requires the two instruction addresses, a
+reused request local and the source's private update. The `registered` reader
+finds the unique stack address registered at startup and the unique
+i32 local holding the outer frame base. It adds their displacement to
+the source layout, checks the live owner header and requires the child
+pointer to be the start of a block allocated in that arena. The child
+has its own live header. This assumes faithful startup registration.
+The reader also reloads the root, queue and owner pointers from their
+registered slots. A missing or ambiguous registration leaves the
+conditional interval proof with a supplied owner local available.
+
+For each selected pair the execution theorem connects the two
+actual requests and receipts, ordered events, source reply bindings
+and optional private increment to the checked source trace. It requires
+an execution satisfying the interval's memory and runtime contracts.
+A lost acknowledgement requires a separate transport observation.
+The importer matches the hook, target, ordinal and both call sites to
+the source row. It checks that row against the imported trace and
+segment, including the request, reply bindings and private increment.
+It checks the caller link, private field and offset against the imported
+cursor for every frame local. These extra roots add no claim credit.
+An unavailable interval leaves the method proofs intact.
+
+A service execution needs its own frame transfer and the corresponding
+session theorem, even if a sibling already uses that theorem as a root.
+
+The optional `outcome` continues through both calls and the gap. It
+checks the request and owner link at entry, executes the linked method
+for each call, and reads both replies from the returned addresses.
+Each initialized read used at the join must agree with the individual
+bytes of the allocation log or stack. This supplies a concrete initial
+byte memory. The theorem also applies to every memory agreeing on these
+reads. It replays the stores on a single memory, checks the repository
+fields in declaration order at entry and after each call, and checks
+that the first reply remains readable after the second call. Each
+earlier receipt must still be readable at its own address at the join
+and at exit. The two new receipts extend that list in return order
+even if the transport loses a reply. A private increment requires
+the initial and final journal words. Replay checks
+the intermediate and final fields against the interpreter's heaps.
+
+The kernel checks whether the linked reader returned an outcome.
+The generated `verified` theorem is a separate replay root. On success
+it supplies the decoded intervals, the concrete outcome and the
+execution proof. Otherwise it establishes that the outcome is absent.
+Independent method evidence is available in either case.
+The importer also checks that selection, arrival and registration
+names refer to this segment.
+
+For the same receiver, every earlier call in the prefix now contributes
+its actual request, reply and repository post-state to one ordered
+`Partition.stamp` history through both attempts. The checker compares
+the child pointer and projected words at each join. Intervening caller
+writes must miss the headers, link, observed words and retained receipts.
+The history takes a notice for each earlier return and both attempts.
+A later request may change the state again. Only the selected repeated
+pair receives the source retry classification. The history covers the
+method observations under a silent host for the intervening operations.
+It does not establish execution of the rest of the enclosing command.
+
+With a composed retry view, the same steps give the nested repository
+update and actual reply at each call. An external store still needs `Implements`
+and `ReportsWith` for the named operation and a routed schedule needs
+`Routes`. The direct-call replay assumes a quiescent installed queue,
+serialized execution, fresh aligned allocations and live arenas.
+The named runtime calls preserve application bytes and emit no events
+under the chosen observer. Runtime metadata is separate. Unavailable
+outcomes leave the interval and independent method proofs intact.
+
+For a caller segment with that provider contract, `store.routed`
+specializes the verified outcome to two attempts for the selected key
+and request. At entry the provider projection must equal the linked
+receiver state. Between attempts, a history with no visible rows must
+preserve every key and have an empty event list. These properties
+follow from the routed session. Both attempts preserve every other
+key. A first completion uses the first linked receipt and makes the
+second linked receipt available on a completed retry. A first stop
+leaves the state unchanged, so a completed retry uses the first
+receipt instead. A lost notice admits both cases. Each attempt keeps
+the corresponding ordered completion or stop events. This comparison
+does not turn a dropped local return into a transport observation.
+
+The resulting `Lifecycle.run` equation uses the actual child state and
+receipt bytes, both ordered observations, the source's saved replies
+and the projected private word at entry and exit. It describes the
+source bindings. Later use of saved values by the command is outside
+this interval. A separate loss history requires a transport observation.
+No match gives no caller result. Method proofs remain separate.
+The later retry in `settings.hl` observes receipts 18 and 27 and
+advances the private journal word from 0 to 1. Whole-command
+completion and restart behavior remain open.
+
+The scalar profile reads an i32 receiver followed by an i64 request
+and checks the i64 return on every path. The request can be zero or
+any other word. No allocation is needed for either argument or reply.
+`Scalar.Ready` replays loads and stores against a single memory and
+frames both headers, the child link and observed fields at runtime calls.
+The proof checks the parent passed to creation, the handles released
+and the restored caller. Every store must hit a declared field. The
+ordered history uses the returned word even on a completed loss.
+Caller-owned words held before the history remain readable.
+
+A direct method has a null child offset in the inventory. Its first
+four bytes hold the arena header. Offsets are measured from the actual
+receiver, with no implicit pointer read. A method which never changes
+the caller need not query it. When an adapter calls a scalar write
+method, the independent write entry has its own checked history and,
+where proved, repetition theorem. These checks stand separately from
+the enclosing adapter proof, including after inlining.
+
+For a scalar reference the binding projects both the invocation and
+the group theorem. It evaluates the reference with the original field
+words in declaration order followed by the request. The index of a
+member in that theorem comes from the sorted group, independently of
+the position of its invocation in the evidence. A missing member
+leaves the claim at model level. This entry proof does not cover the
+caller's surrounding code.
+
+Each record invocation assumes a validated module and defined accesses to
+live, disjoint storage as specified by `HaleWasm.Trace.Live`. The
+request, headers, child link and state words are protected across
+runtime calls. Allocations are fresh and successful, caller queries
+return the effective handle, and a successful subregion creation
+returns a nonzero handle. Clearing the override or releasing the active
+handle permits the next query to return the fallback. The routing proof checks the actual operands
+for creation, restoration, release and receipt allocation. The proof
+does not establish allocator correctness or availability.
+
+One linked history threads a single memory and a list of retained
+receipts through finite serialized attempts at the same receiver.
+The same request word may arrive at different addresses. Completion
+records the actual post-state and receipt even if the acknowledgement
+is lost. A refusal or loss before entry leaves memory unchanged.
+`Captured` relates the final list of readable words to those attempts
+in newest-first order. The caller must retain the allocations, runtime
+calls must frame them, and method stores must stay away from them.
+
+The observer selects ordered events from the two states, request and
+receipt, or a separate sequence for a stopped attempt. Runtime calls
+must contribute no additional visible events. A private step has no
+notice. Its byte replay rules out calls and checks that every store
+misses the observed locations, headers, link and retained receipts.
+Consequently the state projection and event sequence justify each
+stutter. The claim neither hides transport loss nor infers exactly-once
+delivery. The single-call and history results remain available without
+an idempotency theorem. Where repetition is proved, the same history
+also satisfies `HaleCore.Retry.PrivateService`.
 
 ### Record state behind the receiver's pointers
 

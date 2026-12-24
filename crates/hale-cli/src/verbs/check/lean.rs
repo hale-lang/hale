@@ -4051,13 +4051,23 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     if positions {
         pr.push_str(include_str!("../../../../../lean/Verification/Position.lean"));
     }
-    let (mut extra, mut idempotency, stable) = idempotency::emit(model, &mut pr, with_derivation);
-    let (methods, direct) = idempotency::functional::emit(
+    let linked_history = opts.artifact.is_some()
+        && snap.demand_target().is_ok_and(|t| t.is_wasm32())
+        && !crate::shared::wasm_service::invocations(model, &table).is_empty();
+    let (mut extra, mut idempotency, stable) =
+        idempotency::emit(model, &mut pr, with_derivation, linked_history);
+    let (methods, lifecycle, direct) = idempotency::functional::emit(
         model, &mut pr, with_derivation, &p.lower.call_sites, &stable, &mut idempotency,
     );
     extra.push_str(&methods);
     pr.push_str(&inferred);
     idempotency::partition::emit(&mut pr, model, &mut states, &stable, &direct);
+    if linked_history && !lifecycle.is_empty() {
+        let partition = include_str!("../../../../../lean/Verification/Partition.lean");
+        if !pr.contains(partition) {
+            pr.push_str(partition);
+        }
+    }
     pr.push_str(&structural_definitions);
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
@@ -4187,7 +4197,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
     if let Some(path) = opts.artifact {
-        let (module, meta) = artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of)?;
+        let (module, meta) =
+            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
         extra.push_str(&meta);
