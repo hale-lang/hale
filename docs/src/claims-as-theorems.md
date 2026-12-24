@@ -448,6 +448,16 @@ hale verify tests/lean/verification/diagnostics.hl --lean closed-proof --lean-de
 
 ### Algebraic identities and guarded signed bounds over typed domains
 
+In `clipping.hl`, both stages produce a value between 0 and 7. The
+separate `refines` claim checks whether clipping twice gives the same
+result as clipping once for every signed input. Replacing `clip(clip(x))`
+with `clip(clip(x) - 1)` preserves both bounds but changes the result
+for input 1 from 1 to 0.
+
+```sh
+hale verify tests/lean/verification/clipping.hl --lean clip-proof --lean-derive --check-lean clip-proof
+```
+
 Run the escrow settlement and spatial telemetry examples from the
 repository root with `--lean-derive`:
 

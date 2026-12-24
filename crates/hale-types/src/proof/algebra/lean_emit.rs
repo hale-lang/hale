@@ -61,6 +61,13 @@ pub fn render_cond(c: &Condition<usize>) -> String {
     }
 }
 
+// Simplifying an if can close the goal by reflexivity. Check the selected
+// branch against its own proposition first, even when no goal will remain.
+fn branch_proof(goal: &Condition<usize>, positive: bool, proof: &str) -> String {
+    let sign = if positive { "" } else { "¬ " };
+    format!("have selected : {sign}{} := {proof}", render_cond(goal))
+}
+
 fn wrap_negative_compare(op: Compare, inner_proof: &str) -> String {
     match op {
         Compare::Eq => inner_proof.to_owned(),
@@ -1234,6 +1241,8 @@ impl Emitter {
                 let pf = self.emit_derivation(when_false, &sub_false, positive, domains, facts)?;
                 facts.truncate(saved);
 
+                let pt = branch_proof(&sub_true, positive, &pt);
+                let pf = branch_proof(&sub_false, positive, &pf);
                 let simp_true = if has_repeat {
                     format!(
                         "try simp only [show ((0 : BitVec 64).toInt = 0) from rfl] at {hrew}\n    try simp only [HaleControl.repeatAdd_eq]\n    try simp only [{hrew}]\n    try simp only [↓reduceIte]"
@@ -1250,7 +1259,7 @@ impl Emitter {
                 };
 
                 Ok(format!(
-                    "(by\n  by_cases {hg} : {g_str}\n  · have {hrew} : {g_str} = True := propext ⟨fun _ => True.intro, fun _ => {hg}⟩\n    {simp_true}\n    exact {pt}\n  · have {hrew} : {g_str} = False := propext ⟨fun hp => {hg} hp, False.elim⟩\n    {simp_false}\n    exact {pf})"
+                    "(by\n  by_cases {hg} : {g_str}\n  · have {hrew} : {g_str} = True := propext ⟨fun _ => True.intro, fun _ => {hg}⟩\n    {pt}\n    {simp_true}\n    all_goals exact selected\n  · have {hrew} : {g_str} = False := propext ⟨fun hp => {hg} hp, False.elim⟩\n    {pf}\n    {simp_false}\n    all_goals exact selected)"
                 ))
             }
             Derivation::DeadBranch {
@@ -1271,6 +1280,7 @@ impl Emitter {
                 self.push_fact_with_lean(facts, guard, *live_polarity, hg.clone());
                 let pl = self.emit_derivation(live_proof, &sub_live, positive, domains, facts)?;
                 facts.truncate(saved);
+                let pl = branch_proof(&sub_live, positive, &pl);
                 if *live_polarity {
                     let simp_cmd = if has_repeat {
                         format!(
@@ -1280,7 +1290,7 @@ impl Emitter {
                         format!("try simp only [{hrew}]\n  try simp only [↓reduceIte]")
                     };
                     Ok(format!(
-                        "(by\n  have {hg} : {g_str} := {p_guard}\n  have {hrew} : {g_str} = True := propext ⟨fun _ => True.intro, fun _ => {hg}⟩\n  {simp_cmd}\n  exact {pl})"
+                        "(by\n  have {hg} : {g_str} := {p_guard}\n  have {hrew} : {g_str} = True := propext ⟨fun _ => True.intro, fun _ => {hg}⟩\n  {pl}\n  {simp_cmd}\n  all_goals exact selected)"
                     ))
                 } else {
                     let simp_cmd = if has_repeat {
@@ -1291,7 +1301,7 @@ impl Emitter {
                         format!("try simp only [{hrew}]\n  try simp only [↓reduceIte]")
                     };
                     Ok(format!(
-                        "(by\n  have {hg} : ¬ {g_str} := {p_guard}\n  have {hrew} : {g_str} = False := propext ⟨fun hp => {hg} hp, False.elim⟩\n  {simp_cmd}\n  exact {pl})"
+                        "(by\n  have {hg} : ¬ {g_str} := {p_guard}\n  have {hrew} : {g_str} = False := propext ⟨fun hp => {hg} hp, False.elim⟩\n  {pl}\n  {simp_cmd}\n  all_goals exact selected)"
                     ))
                 }
             }
