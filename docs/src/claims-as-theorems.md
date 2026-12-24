@@ -880,6 +880,30 @@ to see the same proof on a capped charge. Both implementations use
 back into both expressions. The comparison covers every pair of
 64-bit inputs, including those where subtraction wraps.
 
+The linked code of `charge` is checked the same way in spirit, and
+with less to go on. Build the program and add `--lean-artifact`:
+
+```sh
+hale build tests/lean/verification/tariff.hl -o tariff.bin
+hale verify tests/lean/verification/tariff.hl --lean tariff --lean-derive \
+    --lean-artifact tariff.bin --check-lean tariff
+```
+
+The compiler subtracts in 32-bit registers, tests the unsigned order
+and selects, so the instructions share no subterm with the source to
+substitute through. `Artifact.lean` works out which input bits each
+side can read: a mask by a literal narrows them, a sum reaches every
+bit below the highest one asked for, and a comparison reads its
+operands whole. That analysis is proved, so two inputs that agree on
+those bits give the same result. Here it finds the low six bits of
+each argument, and the linked code and the source body are evaluated
+on all 4096 values of them. `HaleWord.finite_agree` then says the
+linked entry returns, on every pair of 64-bit inputs, what the model's
+evaluator gives for the body. Change the bound the linked code
+compares with from 23 to 22 and the proof is refused. This works on
+Linux x86-64 and macOS ARM64 for a function that reads at most twelve
+input bits in all.
+
 ## Checking coded streams
 
 `tests/lean/verification/fixed_stream.hl` compares readers on arbitrary

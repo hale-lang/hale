@@ -34,6 +34,7 @@ const NATIVE: &str = include_str!("../../../../../../../lean/Verification/Native
 const SETTER: &str = include_str!("../../../../../../../lean/Verification/Setter.lean");
 const REFERENCE: &str = include_str!("../../../../../../../lean/Verification/Reference.lean");
 const WORD_BITS: &str = include_str!("../../../../../../../lean/Verification/WordBits.lean");
+const WORD_FINITE: &str = include_str!("../../../../../../../lean/Verification/WordFinite.lean");
 
 /// Whether a model body is in the bit fragment: inputs, literals, and,
 /// or, exclusive or, complement and shifts. An entry with such a body
@@ -254,6 +255,36 @@ fn scratch_reader(target: TargetSpec) -> Option<(&'static str, u32, u32, &'stati
         (TargetArch::X86_64, TargetOs::Linux) => Some(("readSysV", 7, 4, &[6, 2, 1, 8, 9])),
         (TargetArch::Aarch64, TargetOs::MacOs) => Some(("readARM", 0, 31, &[1, 2, 3, 4, 5, 6, 7])),
         _ => None,
+    }
+}
+
+/// Whether a native entry's linked code calls the routine that opens a
+/// subregion. The model marks a counted loop as working in a scratch
+/// subregion, and the compiler also opens one around a block that
+/// returns early, which the model does not mark. The reader is chosen
+/// by what the linked code does. A wrong answer here only chooses a
+/// reader that refuses the entry.
+fn opens_subregion(target: TargetSpec, bytes: &[u8], name: &str, create: &str) -> bool {
+    let (Ok(w), Ok(c)) = (
+        window_size(target, bytes, name, false, 512),
+        window(target, bytes, create, true),
+    ) else {
+        return false;
+    };
+    match target.arch {
+        // BL: 100101 and a 26-bit count of words from this instruction.
+        TargetArch::Aarch64 => w.bytes.chunks_exact(4).enumerate().any(|(i, word)| {
+            let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            let words = i64::from(word & 0x03ff_ffff) << 38 >> 38;
+            word >> 26 == 0b10_0101
+                && (w.address + 4 * i as u64).wrapping_add((words * 4) as u64) == c.address
+        }),
+        // CALL rel32, from the end of the instruction.
+        TargetArch::X86_64 => w.bytes.windows(5).enumerate().any(|(i, b)| {
+            let rel = i64::from(i32::from_le_bytes([b[1], b[2], b[3], b[4]]));
+            b[0] == 0xe8 && (w.address + i as u64 + 5).wrapping_add(rel as u64) == c.address
+        }),
+        TargetArch::Wasm32 => false,
     }
 }
 
@@ -615,6 +646,26 @@ pub(super) fn emit<'a>(
             && !b.inputs.is_empty()
             && b.term.as_ref().is_ok_and(bitwise)
     };
+    // The comparison on every value of the bits read is stated over
+    // the model's typed expressions, which a package has where a claim
+    // of its own is a refinement or uses a bit certificate.
+    let typed_ready = bits_ready
+        || theorems.iter().any(|t| {
+            table
+                .rows
+                .iter()
+                .find(|r| r.ordinal == t.ordinal)
+                .is_some_and(|row| match &row.law {
+                    ClaimIr::Proof(q) => {
+                        matches!(q.predicate, hale_model::proof::Predicate::Refines(_))
+                    }
+                    _ => false,
+                })
+        });
+    let by_values = |f: usize| {
+        let b = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
+        typed_ready && b.ranked_value.is_none() && !b.inputs.is_empty() && b.term.is_ok()
+    };
     // Check optimized enclosing entries, including call sites where LLVM
     // eliminated the original call entirely. The claim remains attached to
     // its own subject. The caller gets a full source-to-entry refinement.
@@ -641,6 +692,8 @@ pub(super) fn emit<'a>(
         enclosing.insert(f);
     }
     let mut has_countdown = false;
+    // The entries read as scratch entries, for the claims below.
+    let mut scratched = BTreeSet::new();
     for &f in &functions {
         let body = &model.analyses.proof_bodies.functions[&model.entities.functions[f].name];
         if body.ranked_value.is_some() {
@@ -692,7 +745,15 @@ pub(super) fn emit<'a>(
         }
         const CREATE: &str = "lotus_arena_create_subregion";
         const RELEASE: &str = "lotus_arena_destroy";
-        if b.scratch {
+        // On a native target an entry is read as a scratch entry where
+        // the model says so, or where its linked code opens a subregion.
+        let scratch = b.scratch
+            || (!wasm
+                && !b.export
+                && scratch_reader(target).is_some()
+                && opens_subregion(target, &bytes, &entry.name, CREATE));
+        if scratch {
+            scratched.insert(f);
             if b.export
                 || (!wasm && scratch_reader(target).is_none_or(|r| arity > r.3.len()))
                 || selected.iter().any(|s| {
@@ -743,7 +804,7 @@ pub(super) fn emit<'a>(
                 "`{}`: a native callback has no interpreted linked proof",
                 entry.name
             ));
-        } else if b.scratch {
+        } else if scratch {
             // Read as a tree of events, with the two region calls in it.
             let Some((read, arena, stack, registers)) = scratch_reader(target) else {
                 return Err(format!(
@@ -828,6 +889,48 @@ theorem scratch_{f} :
             // Reduce only the closed decoder. The equality still quantifies
             // over every word in the ABI, including nonlinear products.
             let mut tactic = format!("  conv => lhs; arg 1; cbv\n{tactic}");
+            if by_values(f) {
+                // An entry and a body that read few input bits between
+                // them are compared on every value of those bits, in
+                // the kernel. Where that comparison is carried out it
+                // decides: the proof above is tried where it is not,
+                // or where it holds and only the step from the typed
+                // body to its rendering here did not go through. Each
+                // verdict is asked for with `decide`, which fails its
+                // alternative on a false one so that the next is tried.
+                // Its error for a false verdict is costly to word and
+                // is never shown: the last alternative only reports.
+                if !text.contains(WORD_FINITE) {
+                    text.push_str(WORD_FINITE);
+                }
+                let body = replay::refinement::word(b.term.as_ref().map_err(|s| s.to_string())?);
+                let at: Vec<_> = (0..arity).map(|i| format!("(ρ ⟨{i}, by decide⟩)")).collect();
+                let rest = tactic
+                    .lines()
+                    .map(|line| format!("    {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                tactic = format!(
+                    "  first
+    | have model : ∀ ρ : HaleIR.Inputs {arity}, (fun {vars} : W => {source}) {applied} =
+          HaleIR.eval ρ ({body} : HaleIR.Expr {arity} .word) := by
+        intro ρ
+        simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]
+      have agreed := HaleWord.finite_agree (code := linked_{f})
+        (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
+        (fun i : Fin {arity} => [{list}].getD i.val 0)
+      exact agreed.trans (congrArg some (model _).symm)
+    | have _ : HaleWord.unsettled linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | have _ : HaleWord.finiteAgree linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+{rest}
+    | fail \"the linked entry is not shown to compute its body: it differs from the body on some value of the input bits they read, or that comparison says nothing and the general proof did not go through\"",
+                    vars = args.join(" "),
+                    applied = at.join(" "),
+                );
+            }
             if by_wires(f) {
                 // A body of the bit fragment is compared with the
                 // decoded expression on its 64 output wires, in the
@@ -875,7 +978,7 @@ theorem invoke_{f} (rt : HaleWord.Runtime) (h : ABI.live .{convention} rt) :
                 args.join(" ")
             )
             .unwrap();
-            if b.scratch {
+            if scratch {
                 let vars = args.join(" ");
                 writeln!(
                     text,
@@ -1045,7 +1148,7 @@ theorem {label}_cost (step delay : Nat) : within entry_{f} (delay + step * {limi
             Property::Budget(ns,step,delay)=>writeln!(text,"
 theorem {label}_bytes : within entry_{f} {ns} {step} {delay} :=
   within_of_cost entry_{f} {ns} {step} {delay} (by unfold noHost; decide +kernel) (by decide +kernel)"),
-            Property::Termination | Property::NoWait if b.scratch => {
+            Property::Termination | Property::NoWait if scratched.contains(&f) => {
                 record["requires"]=json!("fresh child, successful nonblocking runtime calls");
                 writeln!(text,"
 theorem {label}_bytes (r : Regions) (child : W) (ok : (r.create child).isSome = true) :

@@ -26,6 +26,8 @@ mod record;
 mod scratch_entries;
 #[path = "verification/wasm_record.rs"]
 mod wasm_record;
+#[path = "verification/finite_entries.rs"]
+mod finite_entries;
 #[path = "verification/word_bits.rs"]
 mod word_bits;
 #[path = "verification/session.rs"]

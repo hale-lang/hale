@@ -22,12 +22,46 @@ structure State where
   -- taken to leave the frame alone.
   exposed : Bool := false
   flags : Option Test := none
+  -- The comparison in `flags` where it is a subtraction's: its carry
+  -- is then the unsigned order of the two operands. A test of a result
+  -- against zero has no such carry. An unsigned condition is read only
+  -- where this is the record in `flags`, so a rule that writes `flags`
+  -- alone makes the two differ and need not clear it. A record that is
+  -- not a subtraction's has `.lit 0` as its second operand, and a
+  -- subtraction of `.lit 0` is never recorded here.
+  carry : Option Test := none
   site : Nat := 0
   -- How many bytes each load read, by its event number.
   widths : List (Nat × Nat) := []
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
+
+/-- The low half of a word, as a 32-bit instruction leaves it. -/
+def Term.low32 : Term → Term
+  | .lit n => .lit (n % 2^32)
+  | t => .band t (.lit (2^32 - 1))
+
+/-- A word with its top bit inverted. The signed order of two such
+    words is the unsigned order of the two they came from. -/
+def Term.flipped : Term → Term
+  | .lit n => .lit (n % 2^64 ^^^ 2^63)
+  | t => .bxor t (.lit (2^63))
+
+/-- The flags of a subtraction `a - b`, which are a comparison's. -/
+def State.subtracted (s : State) (c : Test) : State :=
+  {s with flags := some c, carry := if c.b == .lit 0 then none else some c}
+
+/-- The recorded comparison where it is a subtraction's, as a test of
+    the unsigned order of its two operands. Halves are compared as the
+    words they zero-extend to, and whole words with the top bit of each
+    inverted. Either way the relation is the signed one on whole words. -/
+def State.unsigned (s : State) (rel : Rel) : Option Test := do
+  let c ← s.flags
+  guard (s.carry == some c)
+  if c.bytes == 4 then return ⟨8, c.a.low32, c.b.low32, rel⟩
+  if c.bytes == 8 then return ⟨8, c.a.flipped, c.b.flipped, rel⟩
+  none
 
 def signed (n bits : Nat) : Int :=
   if n < 2^(bits-1) then (n : Int) else (n : Int) - (2^bits : Nat)
@@ -300,7 +334,22 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return ← s.probe a bytes imm (next+1)
     | .reg r, 7 =>
       guard (r != 4 && imm < 128)
-      return .go (next+1) {s with flags := some ⟨bytes, s.get r, .lit imm, .eq⟩}
+      return .go (next+1) (s.subtracted ⟨bytes, s.get r, .lit imm, .eq⟩)
+    | .reg r, 4 =>
+      -- AND with imm8, which is sign-extended to the operand size. A
+      -- 32-bit result has nothing above its low half either way. AND
+      -- and OR clear the carry and the overflow and leave the flags
+      -- of their result against zero.
+      guard (r != 4)
+      let mask := if imm < 128 then imm else (if wide then 2^64 else 2^32) - 256 + imm
+      let v := Term.band (s.get r) (.lit mask)
+      return .go (next+1) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
+    | .reg r, 1 =>
+      -- OR with a non-negative imm8.
+      guard (r != 4 && imm < 128)
+      let v := Term.bor (s.get r) (.lit imm)
+      let v := if wide then v else v.low32
+      return .go (next+1) {s.put r v with flags := some ⟨bytes, v, .lit 0, .eq⟩}
     | .reg 4, 5 =>
       guard (wide && imm < 128 && imm % 8 == 0)
       return .go (next+1) {s with sp := s.sp - imm, flags := none}
@@ -312,8 +361,11 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       guard (wide && imm < 128)
       return .go (next+1) {s.put r ((s.get r).offset imm) with flags := none}
     | .reg r, 5 =>
+      -- SUB leaves the flags of comparing what the register held with
+      -- the literal.
       guard (wide && imm < 128)
-      return .go (next+1) {s.put r ((s.get r).offset (-(imm : Int))) with flags := none}
+      let x := s.get r
+      return .go (next+1) ((s.put r (x.offset (-(imm : Int)))).subtracted ⟨8, x, .lit imm, .eq⟩)
     | .mem a, 0 =>
       guard (wide && imm < 128)
       return ← s.modify a (·.offset imm) (next+1)
@@ -321,6 +373,36 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       guard (wide && imm < 128)
       return ← s.modify a (·.offset (-(imm : Int))) (next+1)
     | _, _ => none
+  if !wide && [0x89, 0x8b, 0x01, 0x03, 0x09, 0x0b, 0x21, 0x23, 0x29, 0x2b].contains op then
+    -- MOV, ADD, OR, AND and SUB r32,r32. The low half of the result
+    -- depends on the low halves of the operands alone, and the high
+    -- half of the destination is cleared.
+    let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    let .reg r := operand | none
+    guard (r != 4 && reg != 4)
+    let (dst, src) := if op % 4 < 2 then (r, reg) else (reg, r)
+    let x := s.get dst
+    let y := s.get src
+    if op == 0x89 || op == 0x8b then return .go next (s.put dst y.low32)
+    let v := (if op < 0x08 then Term.add x y else if op < 0x10 then .bor x y
+      else if op < 0x28 then .band x y else .sub x y).low32
+    -- OR and AND leave the flags of their result against zero. What
+    -- ADD and SUB leave is not recorded.
+    let logical := 0x08 ≤ op && op < 0x28
+    return .go next {s.put dst v with
+      flags := if logical then some ⟨4, v, .lit 0, .eq⟩ else none}
+  if !wide && op == 0x8d then
+    -- LEA r32 with an index register: the low half of the sum.
+    let m ← code[p+1]?
+    let sib ← code[p+2]?
+    let index := sib / 8 % 8 + 8 * (rex / 2 % 2)
+    guard (m / 64 < 2 && m % 8 == 4 && index != 4)
+    let reg := m / 8 % 8 + 8 * (rex / 4 % 2)
+    let b := sib % 8 + 8 * (rex % 2)
+    guard (reg != 4 && b != 4 && !(m / 64 == 0 && sib % 8 == 5))
+    let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
+    if m / 64 == 0 then return .go (p+3) (s.put reg sum.low32)
+    return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)).low32)
   -- Everything below has a 64-bit operand size.
   guard wide
   if op == 0x0f then
@@ -332,6 +414,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       -- IMUL r64,r64 keeps the low word of the product. What it leaves
       -- in the flags is not a comparison.
       return .go next {s.put reg (.mul (s.get reg) (s.get r)) with flags := none}
+    if cc == 0x42 || cc == 0x43 || cc == 0x46 || cc == 0x47 then
+      -- CMOVB, CMOVAE, CMOVBE and CMOVA: the unsigned order, which is
+      -- the carry of a subtraction. B and BE move where it holds.
+      let t ← s.unsigned (if cc < 0x44 then .lt else .le)
+      let (yes, no) := if cc % 2 == 0 then (s.get r, s.get reg) else (s.get reg, s.get r)
+      return .go next (s.put reg (.pick 8 t.rel t.a t.b yes no))
     -- CMOVcc r64,r64 on the recorded comparison: equal, not equal and
     -- the signed orders of a whole-word compare.
     let c ← s.flags
@@ -389,10 +477,28 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   | 0x39, .reg r =>
     -- CMP r/m64,r64 compares the first operand with the second.
     guard (r != 4 && reg != 4)
-    return .go next {s with flags := some ⟨8, s.get r, s.get reg, .eq⟩}
+    return .go next (s.subtracted ⟨8, s.get r, s.get reg, .eq⟩)
   | 0x3b, .reg r =>
     guard (r != 4 && reg != 4)
-    return .go next {s with flags := some ⟨8, s.get reg, s.get r, .eq⟩}
+    return .go next (s.subtracted ⟨8, s.get reg, s.get r, .eq⟩)
+  | 0x21, .reg r =>
+    -- AND and OR of two registers, which leave the flags of their
+    -- result against zero.
+    guard (r != 4 && reg != 4)
+    let v := Term.band (s.get r) (s.get reg)
+    return .go next {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
+  | 0x23, .reg r =>
+    guard (r != 4 && reg != 4)
+    let v := Term.band (s.get reg) (s.get r)
+    return .go next {s.put reg v with flags := some ⟨8, v, .lit 0, .eq⟩}
+  | 0x09, .reg r =>
+    guard (r != 4 && reg != 4)
+    let v := Term.bor (s.get r) (s.get reg)
+    return .go next {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
+  | 0x0b, .reg r =>
+    guard (r != 4 && reg != 4)
+    let v := Term.bor (s.get reg) (s.get r)
+    return .go next {s.put reg v with flags := some ⟨8, v, .lit 0, .eq⟩}
   | 0x01, .reg r =>
     -- ADD and SUB of two registers, or of a register to a word.
     guard (r != 4 && reg != 4)
@@ -436,6 +542,22 @@ namespace Arm
 def preserved : List Nat := [19,20,21,22,23,24,25,26,27,28,29]
 
 def field (w lo bits : Nat) : Int := signed ((w >>> lo) % 2^bits) bits
+
+/-- The immediate of AND, ORR, EOR and ANDS. The three fields choose an
+    element of 2, 4, 8, 16, 32 or 64 bits that is `S+1` ones rotated
+    right by `R`, and the element is repeated across the word. `none`
+    for the fields that encode no immediate. -/
+def bitmask (n immr imms : Nat) : Option Nat :=
+  let key := n * 64 + (63 - imms % 64)
+  let len := Nat.log2 key
+  if key == 0 || len == 0 then none else
+  let esize := 2 ^ len
+  let s := imms % esize
+  let r := immr % esize
+  if s == esize - 1 then none else
+  let ones := 2 ^ (s + 1) - 1
+  let elem := ((ones >>> r) ||| (ones <<< (esize - r))) % 2 ^ esize
+  some (elem * ((2 ^ 64 - 1) / (2 ^ esize - 1)))
 
 /-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
     where the encoding says so and is refused elsewhere. -/
@@ -532,6 +654,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let cond := (w >>> 12) % 16
     if cond == 0 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b n m))
     if cond == 1 then return .go (pc+4) (s.put rd (.pick c.bytes .eq c.a c.b m n))
+    if cond == 2 || cond == 3 || cond == 8 || cond == 9 then
+      -- HS, LO, HI and LS: the unsigned order, which is the carry of a
+      -- subtraction. LO and LS choose Xn where it holds.
+      let t ← s.unsigned (if cond < 4 then .lt else .le)
+      return .go (pc+4) (s.put rd (if cond == 3 || cond == 9 then .pick 8 t.rel t.a t.b n m
+        else .pick 8 t.rel t.a t.b m n))
     guard (c.bytes == 8)
     match cond with
     | 10 => return .go (pc+4) (s.put rd (.pick 8 .lt c.a c.b m n))
@@ -543,7 +671,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- CMP Xn,Xm.
     let rm := (w >>> 16) % 32
     guard (rn != 31 && rm != 31)
-    return .go (pc+4) {s with flags := some ⟨8, s.get rn, s.get rm, .eq⟩}
+    return .go (pc+4) (s.subtracted ⟨8, s.get rn, s.get rm, .eq⟩)
   if w >>> 22 == 0x2a6 then
     -- STP Xt1,Xt2,[SP,#imm]!: lower SP, then save the pair there.
     let rt2 := (w >>> 10) % 32
@@ -570,7 +698,36 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- CMP Rn,#imm12.
     guard (rn != 31)
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rn) ((w >>> 10) % 4096)
-    return .go (pc+4) {s with flags := some c}
+    return .go (pc+4) (s.subtracted c)
+  if w &&& 0x1f800000 == 0x12000000 then
+    -- AND, ORR, EOR and ANDS with a bitmask immediate, on a whole word
+    -- or on its low half. ANDS leaves the flags of its result against
+    -- zero, and to the zero register it is TST.
+    let whole := w >>> 31 == 1
+    let n := (w >>> 22) % 2
+    guard (whole || n == 0)
+    let mask ← bitmask n ((w >>> 16) % 64) ((w >>> 10) % 64)
+    let m := Term.lit (if whole then mask else mask % 2^32)
+    let x := if rn == 31 then Term.lit 0 else s.get rn
+    let opc := (w >>> 29) % 4
+    let v := if opc == 1 then Term.bor x m else if opc == 2 then .bxor x m else .band x m
+    let v := if whole then v else v.low32
+    if opc == 3 then
+      let c : Test := ⟨if whole then 8 else 4, v, .lit 0, .eq⟩
+      return .go (pc+4) (if rd == 31 then {s with flags := some c}
+        else {s.put rd v with flags := some c})
+    -- Register 31 as the destination of the other three is SP.
+    guard (rd != 31)
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe00000 == 0x0b000000 || w &&& 0xffe00000 == 0x4b000000 then
+    -- ADD and SUB Wd,Wn,Wm, with Wm as it is or shifted left by up to
+    -- three bits: the low half of the 64-bit result.
+    let rm := (w >>> 16) % 32
+    let amount := (w >>> 10) % 64
+    guard (rd != 31 && rn != 31 && rm != 31 && amount ≤ 3)
+    let m := (s.get rm).doubled amount
+    let v := if w >>> 30 == 0 then Term.add (s.get rn) m else .sub (s.get rn) m
+    return .go (pc+4) (s.put rd v.low32)
   if w &&& 0xbfc00000 == 0x91000000 then
     -- ADD and SUB Xd|SP,Xn|SP,#imm12.
     let imm : Int := ((w >>> 10) % 4096 : Nat)
