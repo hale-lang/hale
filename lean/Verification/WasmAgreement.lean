@@ -67,21 +67,22 @@ private theorem parts_sound {n : Nat} (ρ : Inputs n) (k : Nat) (x y : Expr n .w
         simp [hp,hq] at eq ⊢
     · contradiction
 
-def agrees {n : Nat} (code : Option HaleWord.Expr) (body : Expr n .word) : Bool :=
+-- A package can also open HaleCommand and use its agrees on results.
+def wordAgrees {n : Nat} (code : Option HaleWord.Expr) (body : Expr n .word) : Bool :=
   match code.bind (HaleWord.Expr.model n) with
   | some e => parts 8 e body
   | none => false
 
 theorem agrees_run {n : Nat} {code : Option HaleWord.Expr} {body : Expr n .word}
-    (h : agrees code body = true) (ρ : Inputs n) :
+    (h : wordAgrees code body = true) (ρ : Inputs n) :
     HaleWord.run code (List.ofFn ρ) = some (eval ρ body) := by
   cases code with
   | none => contradiction
   | some x =>
     cases e : x.model n with
-    | none => simp [agrees,e] at h
+    | none => simp [wordAgrees,e] at h
     | some y =>
-      simp only [agrees,Option.bind,e] at h
+      simp only [wordAgrees,Option.bind,e] at h
       show x.eval (List.ofFn ρ) = _
       rw [HaleWord.Expr.eval_model ρ x y e, parts_sound ρ 8 y body h]
 
