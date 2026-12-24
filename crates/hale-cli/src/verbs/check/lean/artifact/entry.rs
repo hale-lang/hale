@@ -65,9 +65,9 @@ const WASM_AGREEMENT: &str =
 // large choice table need not be split into paths again after replay.
 fn model_tactic(wasm_value: bool) -> &'static str {
     if wasm_value {
-        "simp only [HaleIR.eval, ↓HaleWasm.choose_eq, ↓HaleWasm.choose_ne, ↓HaleWasm.choose_lt, ↓HaleWasm.choose_le, gt_iff_lt, ge_iff_le] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
+        "simp only [HaleIR.eval, ↓HaleIR.eval_choose_eq, ↓HaleWasm.choose_ne, ↓HaleIR.eval_choose_lt, ↓HaleIR.eval_choose_le, gt_iff_lt, ge_iff_le] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
     } else {
-        "simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq]"
+        MODEL
     }
 }
 
@@ -299,6 +299,82 @@ fn opens_subregion(target: TargetSpec, bytes: &[u8], name: &str, create: &str) -
         }),
         TargetArch::Wasm32 => false,
     }
+}
+
+/// The tactic for "a source function's value is its model's". The
+/// first way unfolds a choice on a comparison to an `if` on that
+/// comparison, which is the text the source function has, so the two
+/// sides are the same however deep the choices nest. The second splits
+/// cases, which is what a condition of another form needs and what a
+/// deep nest exhausts.
+const MODEL: &str = "first | (set_option linter.unusedSimpArgs false in simp only [↓ HaleIR.eval_choose_lt, ↓ HaleIR.eval_choose_le, ↓ HaleIR.eval_choose_eq, HaleIR.eval] <;> rfl) | (simp only [HaleIR.eval] <;> first | rfl | grind | grind [BitVec.eq_of_toInt_eq])";
+
+/// The addresses a native function's code calls directly: BL on ARM64,
+/// which is exact, and CALL rel32 on x86-64, which is a scan and can
+/// name an address that is no call's target.
+fn call_targets(target: TargetSpec, w: &Window<'_>) -> Vec<u64> {
+    match target.arch {
+        TargetArch::Aarch64 => w
+            .bytes
+            .chunks_exact(4)
+            .enumerate()
+            .filter_map(|(i, word)| {
+                let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                let words = i64::from(word & 0x03ff_ffff) << 38 >> 38;
+                (word >> 26 == 0b10_0101)
+                    .then(|| (w.address + 4 * i as u64).wrapping_add((words * 4) as u64))
+            })
+            .collect(),
+        TargetArch::X86_64 => w
+            .bytes
+            .windows(5)
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let rel = i64::from(i32::from_le_bytes([b[1], b[2], b[3], b[4]]));
+                (b[0] == 0xe8).then(|| (w.address + i as u64 + 5).wrapping_add(rel as u64))
+            })
+            .collect(),
+        TargetArch::Wasm32 => Vec::new(),
+    }
+}
+
+/// The free functions of the model that a native entry's code calls
+/// directly, and the ones those call, a few levels down. The trace
+/// reader follows a call to one of them into its code, so the entry is
+/// read together with them. A runtime routine is never among them: it
+/// is no function of the model.
+fn near_callees(
+    model: &ApplicationModel,
+    target: TargetSpec,
+    bytes: &[u8],
+    name: &str,
+) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut frontier = vec![name.to_owned()];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for caller in &frontier {
+            let Ok(w) = window_size(target, bytes, caller, false, 1024) else {
+                continue;
+            };
+            for address in call_targets(target, &w) {
+                let Some(callee) = native_window::symbol_at(target, bytes, address) else {
+                    continue;
+                };
+                let free = model
+                    .entities
+                    .functions
+                    .iter()
+                    .any(|x| x.kind == FunctionKind::Free && x.name == callee);
+                if free && callee != name && !found.contains(&callee) {
+                    found.push(callee.clone());
+                    next.push(callee);
+                }
+            }
+        }
+        frontier = next;
+    }
+    found
 }
 
 /// Decide support before emitting any member of a claim. The hidden
@@ -885,9 +961,75 @@ pub(super) fn emit<'a>(
                 text.push_str(SCRATCH);
             }
             let regs = lean_list(&registers[..arity]);
-            format!(
-                "def window_{f} : List Nat := {}
-def tree_{f} : HaleTrace.Tree := HaleTrace.{read} {} [] window_{f}
+            // The model's functions this entry calls are read with it,
+            // as one piece of code with the read-only data it forms
+            // addresses of. With none, the entry is read by itself.
+            let near = near_callees(model, target, &bytes, &entry.name);
+            let mut names = vec![entry.name.as_str()];
+            names.extend(near.iter().map(String::as_str));
+            let image = object::File::parse(&bytes[..]).map_err(|e| e.to_string())?;
+            let arm = target.arch == TargetArch::Aarch64;
+            let together = native_window::span(target, &bytes, &names, 4096)
+                .or_else(|_| native_window::span(target, &bytes, &names[..1], 4096))
+                .ok()
+                .map(|(whole, addresses)| {
+                    command::program::constants(&image, &whole, arm)
+                        .map(|data| (whole, addresses, data))
+                })
+                .transpose()?
+                // With no callee and no data the entry is read as before.
+                .filter(|(_, addresses, data)| addresses.len() > 1 || data != "[]");
+            let (code, tree) = if let Some((whole, addresses, data)) = together {
+                if addresses.len() > 1 {
+                    info["follows"] = json!(near);
+                }
+                (
+                    lean_list(whole.bytes),
+                    format!(
+                        "HaleTrace.{read}Near {} {} {data} window_{f} {}",
+                        whole.address,
+                        lean_list(&addresses[1..]),
+                        addresses[0] - whole.address
+                    ),
+                )
+            } else {
+                (
+                    lean_list(w.bytes),
+                    format!("HaleTrace.{read} {} [] window_{f}", w.address),
+                )
+            };
+            // An entry that calls a function of the model first hands
+            // the runtime its caller's arena, between the two region
+            // calls. Its shape has that call in it. A wrong answer here
+            // only chooses a shape the entry does not have.
+            const SET: &str = "lotus_set_caller_arena";
+            let set = address(SET)
+                .ok()
+                .filter(|a| call_targets(target, &w).contains(a));
+            if let Some(set) = set {
+                info["regions"]["targets"][SET] = json!(set);
+                info["regions"]["requires"] = json!("fresh subregion, successful runtime calls preserving the parent, and a caller-arena call that changes no region");
+                format!(
+                    "def window_{f} : List Nat := {code}
+def tree_{f} : HaleTrace.Tree := {tree}
+def linked_{f} : Option HaleWord.Expr :=
+  HaleTrace.bracketSet {create} {release} {set} {arena} {regs} tree_{f}
+def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
+
+/-- Every run of the linked entry makes three calls and no other event:
+    it opens a subregion of the arena it was given, hands the runtime
+    that same arena as its caller's, and releases the subregion the
+    first call returned. Then it returns, and the word it returns is
+    `linked_{f}` of its arguments, whatever the registers at entry and
+    whatever the three calls return. -/
+theorem scratch_{f} :
+    HaleTrace.ScratchSet {create} {release} {set} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
+  HaleTrace.bracketSet_checked (by first | decide +kernel | fail \"the linked entry is not a creation in the arena it was given, the hand-over of that arena as its caller's, then on every path the release of that subregion and a return\") {stack}"
+                )
+            } else {
+                format!(
+                    "def window_{f} : List Nat := {code}
+def tree_{f} : HaleTrace.Tree := {tree}
 def linked_{f} : Option HaleWord.Expr :=
   HaleTrace.bracket {create} {release} {arena} {regs} tree_{f}
 def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
@@ -899,10 +1041,9 @@ def entry_{f} : Option HaleWord.Entry := linked_{f}.map fun x => ⟨x, [], 0⟩
     entry and whatever the two calls return. -/
 theorem scratch_{f} :
     HaleTrace.Scratch {create} {release} {arena} {stack} {regs} tree_{f} (run linked_{f}) :=
-  HaleTrace.bracket_checked (by decide +kernel) {stack}",
-                lean_list(w.bytes),
-                w.address,
-            )
+  HaleTrace.bracket_checked (by first | decide +kernel | fail \"the linked entry is not a creation in the arena it was given, then on every path the release of that subregion and a return\") {stack}"
+                )
+            }
         } else {
             let w = window(target, &bytes, &entry.name, b.export)?;
             info["address"] = json!(w.address);
@@ -910,10 +1051,69 @@ theorem scratch_{f} :
             info["window"] = json!(w.bytes.len());
             let arm = target.arch == TargetArch::Aarch64;
             let decoder = if arm { "haleARM" } else { "haleSysV" };
-            format!(
-                "def entry_{f} : Option HaleWord.Entry := HaleWord.{decoder} {arity} {}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value",
-                lean_list(w.bytes)
-            )
+            // An entry is read a second way where the word reader does
+            // not follow it: by the trace reader, as a tree of branches
+            // and returns that makes no event. The word reader follows
+            // straight-line code in the forms it knows, and the trace
+            // reader knows more forms, branches and calls of the
+            // model's own functions.
+            let near = near_callees(model, target, &bytes, &entry.name);
+            let tree = scratch_reader(target).filter(|r| arity <= r.3.len());
+            if let Some((read, _, stack, registers)) = tree {
+                // The entry and the functions it calls, as one piece of
+                // code. The reader starts at the entry and follows a
+                // call to one of the others into its code.
+                let mut names = vec![entry.name.as_str()];
+                names.extend(near.iter().map(String::as_str));
+                // Callees too far away to read as one piece are not
+                // followed: the entry is read by itself, and a call
+                // in it stops the reading.
+                let (whole, addresses) = native_window::span(target, &bytes, &names, 4096)
+                    .or_else(|_| native_window::span(target, &bytes, &names[..1], 4096))?;
+                let start = addresses[0] - whole.address;
+                let followed = lean_list(&addresses[1..]);
+                // The read-only data this code forms addresses of, as
+                // the command reader collects it: bytes of the image
+                // in a mapping that is not writable.
+                let image = object::File::parse(&bytes[..]).map_err(|e| e.to_string())?;
+                let data = command::program::constants(&image, &whole, arm)?;
+                info["registers"] = json!(&registers[..arity]);
+                info["execution"] = json!(format!("pure_{f}"));
+                if addresses.len() > 1 {
+                    info["follows"] = json!(near);
+                }
+                session::events(&mut text);
+                if !text.contains(SCRATCH) {
+                    text.push_str(SCRATCH);
+                }
+                let regs = lean_list(&registers[..arity]);
+                format!(
+                    "def entry_{f} : Option HaleWord.Entry := HaleWord.{decoder} {arity} {}
+def window_{f} : List Nat := {}
+def tree_{f} : HaleTrace.Tree := HaleTrace.{read}Near {} {followed} {data} window_{f} {start}
+def linked_{f} : Option HaleWord.Expr :=
+  (entry_{f}.map HaleWord.Entry.value).orElse fun _ => HaleTrace.plain {regs} tree_{f}
+
+/-- The word reader followed the entry, or every run of it makes no
+    call, load or store, returns, and returns the word its tree gives
+    for the arguments, whatever the registers at entry. Where the word
+    reader did not follow it, `linked_{f}` is that word. -/
+theorem pure_{f} : entry_{f}.isSome = true ∨
+    HaleTrace.Pure {stack} {regs} tree_{f} (run (HaleTrace.plain {regs} tree_{f})) := by
+  first
+    | exact Or.inl (by decide +kernel)
+    | exact Or.inr (HaleTrace.plain_checked (by decide +kernel) {stack})
+    | fail \"neither reader followed the linked entry\"",
+                    lean_list(w.bytes),
+                    lean_list(whole.bytes),
+                    whole.address,
+                )
+            } else {
+                format!(
+                    "def entry_{f} : Option HaleWord.Entry := HaleWord.{decoder} {arity} {}\ndef linked_{f} : Option HaleWord.Expr := entry_{f}.map HaleWord.Entry.value",
+                    lean_list(w.bytes)
+                )
+            }
         };
         entries.push(info);
         writeln!(text, "\n{definitions}").unwrap();
@@ -954,7 +1154,10 @@ theorem scratch_{f} :
                 // the kernel. Where that comparison is carried out it
                 // decides: the proof above is tried where it is not,
                 // or where it holds and only the step from the typed
-                // body to its rendering here did not go through. Each
+                // body to its rendering here did not go through. Where
+                // it says nothing because the two read too many bits at
+                // once, they are compared by cases of one input before
+                // the proof above is tried. Each
                 // verdict is asked for with `decide`, which fails its
                 // alternative on a false one so that the next is tried.
                 // Its error for a false verdict is costly to word and
@@ -982,6 +1185,16 @@ theorem scratch_{f} :
         intro ρ
         {convert}
       have agreed := {agreement} (code := linked_{f})
+        (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
+        (fun i : Fin {arity} => [{list}].getD i.val 0)
+      exact agreed.trans (congrArg some (model _).symm)
+    | have _ : HaleWord.unsettled linked_{f} ({body} : HaleIR.Expr {arity} .word) = true := by
+        decide +kernel
+      have model : ∀ ρ : HaleIR.Inputs {arity}, (fun {vars} : W => {source}) {applied} =
+          HaleIR.eval ρ ({body} : HaleIR.Expr {arity} .word) := by
+        intro ρ
+        {MODEL}
+      have agreed := HaleWord.staged_agree (code := linked_{f})
         (body := ({body} : HaleIR.Expr {arity} .word)) (by decide +kernel)
         (fun i : Fin {arity} => [{list}].getD i.val 0)
       exact agreed.trans (congrArg some (model _).symm)

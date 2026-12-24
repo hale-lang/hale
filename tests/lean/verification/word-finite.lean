@@ -208,17 +208,82 @@ example : [3, 9].map (fun x => run (HaleTrace.bracket 100 200 7 [6]
 example : HaleTrace.Scratch 100 200 7 4 [6] (branching (released (.lit 5)))
     (run (HaleTrace.bracket 100 200 7 [6] (branching (released (.lit 5))))) :=
   HaleTrace.bracket_checked (by decide +kernel) 4
--- A path that returns without the release, one that releases another
--- word, and a test of less than a whole word are refused.
+-- A path that returns without the release and one that releases
+-- another word are refused.
 example : HaleTrace.bracket 100 200 7 [6] (branching (.ret (.lit 5))) = none := by
   decide +kernel
 example : HaleTrace.bracket 100 200 7 [6]
     (branching (.step (.call 200 [.arg 6] []) (.ret (.lit 5)))) = none := by decide +kernel
-example : HaleTrace.bracket 100 200 7 [6] (.step (.call 100 [.arg 7] [])
-    (.branch ⟨4, .arg 6, .lit 5, .eq⟩ (released (.arg 6)) (released (.lit 5)))) = none := by
-  decide +kernel
+-- An equality of four bytes is the equality of the two low halves: the
+-- argument where its low half is five, and five elsewhere.
+private def halves (rel : HaleTrace.Rel) : HaleTrace.Tree :=
+  .step (.call 100 [.arg 7] [])
+    (.branch ⟨4, .arg 6, .lit 5, rel⟩ (released (.arg 6)) (released (.lit 5)))
+example : [5, 4294967301, 9].map (fun x => run (HaleTrace.bracket 100 200 7 [6] (halves .eq)) [x]) =
+    [some 5, some 4294967301, some 5] := by decide +kernel
+-- An order on less than a whole word is refused.
+example : HaleTrace.bracket 100 200 7 [6] (halves .lt) = none := by decide +kernel
 
 -- The trace reader and the word reader decode the immediate of an
 -- ARM64 logical instruction alike, on every value of its three fields.
 example : ((List.range 2).all fun n => (List.range 64).all fun r => (List.range 64).all fun s =>
     HaleTrace.Arm.bitmask n r s == HaleWord.bitmask n r s) = true := by decide +kernel
+
+/-! By cases of one input. A selector picks a base and a mask, and the
+mask says how many bits of a second input are taken: the shape of a
+table entry that carries its own extra-bits mask. The two inputs are
+read on fifteen bits between them, which is more than is enumerated.
+With the selector given, what is left of the two is the same text up
+to the order of a sum. -/
+
+private def selector : HaleIR.Expr 2 .word := .band (.arg ⟨0, by decide⟩) (.lit 3)
+
+/-- The body: a choice of the mask, then the base added. -/
+private def takeBody (last : W) : HaleIR.Expr 2 .word :=
+  let mask : HaleIR.Expr 2 .word :=
+    .choose (.eq selector (.lit 0)) (.lit 0)
+      (.choose (.eq selector (.lit 1)) (.lit 1)
+        (.choose (.eq selector (.lit 2)) (.lit 255) (.lit last)))
+  .add (.mul selector (.lit 10)) (.band (.arg ⟨1, by decide⟩) mask)
+
+/-- The code: the mask as a word looked up by the selector and shifted
+    down, as a compiler builds it, and the sum the other way round.
+    `again` masks the second input a second time, which changes no
+    value and makes the text another. -/
+private def takeCode (table : W) (again : Bool) : Expr :=
+  let s : Expr := .band (.input 0) (.lit 3)
+  let packed : Expr :=
+    .pick .eq s (.lit 0) (.lit 0)
+      (.pick .eq s (.lit 1) (.lit (1 <<< 20))
+        (.pick .eq s (.lit 2) (.lit (255 <<< 20)) (.lit table)))
+  let taken : Expr := .band (.input 1) (.shr packed 20)
+  .add (if again then .band taken (.shr packed 20) else taken) (.add (.shl s 3) (.add s s))
+
+example : unsettled (some (takeCode (8191 <<< 20) false)) (takeBody 8191) = true := by
+  decide +kernel
+example : stagedAgree (some (takeCode (8191 <<< 20) false)) (takeBody 8191) = true := by
+  decide +kernel
+-- What it gives: on every input the code returns the body's word.
+example (ρ : HaleIR.Inputs 2) :
+    run (some (takeCode (8191 <<< 20) false)) (List.ofFn ρ) =
+      some (HaleIR.eval ρ (takeBody 8191)) :=
+  staged_agree (by decide +kernel) ρ
+-- A table whose last mask has one bit less differs from the body on
+-- one value of the selector, and is refused.
+example : stagedAgree (some (takeCode (4095 <<< 20) false)) (takeBody 8191) = false := by
+  decide +kernel
+-- With the selector given, what is left reads only the bits its mask
+-- lets through: none for selector 0, thirteen for selector 3.
+example : [0, 1, 2, 3].map (fun v =>
+    ((takeCode (8191 <<< 20) false).model 2).map fun ir =>
+      HaleIR.Finite.width (HaleIR.Finite.given ⟨0, by decide⟩ v ir)
+        (HaleIR.Finite.given ⟨0, by decide⟩ v (takeBody 8191)) ⟨1, by decide⟩) =
+    [some 0, some 1, some 8, some 13] := by decide +kernel
+
+-- Masked twice, what is left is another text than the body's, though
+-- no value differs, and is refused: the comparison is of texts, and
+-- only the selector's values are enumerated.
+example : stagedAgree (some (takeCode (1023 <<< 20) true)) (takeBody 1023) = false := by
+  decide +kernel
+-- An entry that was refused has nothing to compare.
+example : stagedAgree none (takeBody 8191) = false := by decide +kernel

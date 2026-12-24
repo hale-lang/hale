@@ -387,6 +387,23 @@ def width (x y : Expr n .word) (i : Fin n) : Nat := span (need x whole i ||| nee
 def settles (x y : Expr n .word) : Bool :=
   decide (((List.finRange n).map (width x y)).sum ≤ 12)
 
+/-- An input masked to the bits two expressions read of it is that
+    input on any part of those bits. -/
+theorem masked (x y : Expr n .word) (ρ : Inputs n) (m k : BitVec 64) (i : Fin n)
+    (e : m ||| k = need x whole i ||| need y whole i) :
+    ρ i &&& m = (ρ i &&& low (width x y i)) &&& m := by
+  have cov := covered (need x whole i ||| need y whole i)
+  rw [← e] at cov
+  have inner : m &&& low (width x y i) = m := by
+    unfold width
+    rw [← e]
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    have c := congrArg (·.getLsbD j) cov
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at c ⊢
+    grind
+  rw [BitVec.and_assoc, BitVec.and_comm (low _), inner]
+
 /-- Whether two expressions evaluate alike on every value of the input
     bits they read. A pair the comparison is not carried out for counts
     as different. -/
@@ -404,28 +421,345 @@ theorem agree_sound {x y : Expr n .word} (h : agree x y = true) (ρ : Inputs n) 
     rw [toNat_low (span_le _)]
     exact Nat.mod_lt _ (Nat.two_pow_pos _)
   have at_σ := every_sound _ _ _ _ h.2 σ small fun i out => absurd (List.mem_finRange i) out
-  have reads : ∀ (m k : BitVec 64) (i : Fin n), m ||| k = need x whole i ||| need y whole i →
-      ρ i &&& m = σ i &&& m := by
-    intro m k i e
-    have cov := covered (need x whole i ||| need y whole i)
-    rw [← e] at cov
-    show ρ i &&& m = (ρ i &&& low (width x y i)) &&& m
-    have inner : m &&& low (width x y i) = m := by
-      have := left_of_or (a := m ||| k) (b := (m ||| k) &&& low (span (m ||| k))) (m := m) (k := k)
-        (by rw [cov])
-      unfold width
-      rw [← e]
-      apply BitVec.eq_of_getLsbD_eq
-      intro j hj
-      have c := congrArg (·.getLsbD j) cov
-      simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at c ⊢
-      grind
-    rw [BitVec.and_assoc, BitVec.and_comm (low _), inner]
-  have ex := of_whole (need_sound ρ σ x whole fun i => reads _ _ i rfl)
-  have ey := of_whole (need_sound ρ σ y whole fun i =>
-    reads _ _ i (BitVec.or_comm _ _))
+  have ex := of_whole (need_sound ρ σ x whole fun i => masked x y ρ _ _ i rfl)
+  have ey := of_whole (need_sound ρ σ y whole fun i => masked x y ρ _ _ i (BitVec.or_comm _ _))
   rw [ex, ey]
   simpa using at_σ
+
+/-! ### By cases of one input
+
+Two expressions can read more bits between them than are worth
+enumerating and still be easy to compare: one input selects, and what
+is done with the others depends on what it selected. A table entry
+that carries a mask for the bits to take from a second input is the
+usual shape. Here one input is given each of its values in turn, what
+then reads no input is evaluated, and the two that are left have to be
+the same text up to the order of operands. Nothing is enumerated but
+the values of the one input. -/
+
+/-- The value of an expression that reads no input. -/
+def value? : {t : Ty} → Expr n t → Option t.denote
+  | _, .lit x => some x
+  | _, .arg _ => none
+  | _, .neg x => (value? x).map fun a => -(a : BitVec 64)
+  | _, .add x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) + b
+  | _, .sub x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) - b
+  | _, .mul x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) * b
+  | _, .band x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) &&& b
+  | _, .bor x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) ||| b
+  | _, .bxor x y => (value? x).bind fun a => (value? y).map fun b => (a : BitVec 64) ^^^ b
+  | _, .shl x k => (value? x).map fun a => (a : BitVec 64) <<< k.val
+  | _, .shr x k => (value? x).map fun a => (a : BitVec 64) >>> k.val
+  | _, .choose p x y => (value? p).bind fun c => if (c : Bool) then value? x else value? y
+  | _, .repeatAdd _ _ _ => none
+  | _, .flag b => some b
+  | _, .eq x y => (value? x).bind fun a => (value? y).map fun b => decide ((a : BitVec 64) = b)
+  | _, .lt x y => (value? x).bind fun a => (value? y).map fun b =>
+      decide ((a : BitVec 64).toInt < (b : BitVec 64).toInt)
+  | _, .le x y => (value? x).bind fun a => (value? y).map fun b =>
+      decide ((a : BitVec 64).toInt ≤ (b : BitVec 64).toInt)
+  | _, .negated p => (value? p).map fun a => !(a : Bool)
+  | _, .both p q => (value? p).bind fun a => (value? q).map fun b => (a : Bool) && b
+  | _, .either p q => (value? p).bind fun a => (value? q).map fun b => (a : Bool) || b
+
+theorem value?_sound (ρ : Inputs n) : ∀ {t : Ty} (e : Expr n t) (v : t.denote),
+    value? e = some v → eval ρ e = v := by
+  intro t e
+  induction e with
+  | lit x => intro v h; simpa [value?, eval] using h
+  | arg i => intro v h; simp [value?] at h
+  | repeatAdd k x s => intro v h; simp [value?] at h
+  | flag b => intro v h; simpa [value?, eval] using h
+  | neg x hx | shl x k hx | shr x k hx | negated x hx =>
+    intro v h
+    cases a : value? x with
+    | none => simp [value?, a] at h
+    | some u =>
+      simp only [value?, a, Option.map_some, Option.some.injEq] at h
+      simp [eval, hx u a, ← h]
+  | add x y hx hy | sub x y hx hy | mul x y hx hy | band x y hx hy | bor x y hx hy
+  | bxor x y hx hy | eq x y hx hy | lt x y hx hy | le x y hx hy | both x y hx hy
+  | either x y hx hy =>
+    intro v h
+    cases a : value? x with
+    | none => simp [value?, a] at h
+    | some u =>
+      cases b : value? y with
+      | none => simp [value?, a, b] at h
+      | some w =>
+        simp only [value?, a, b, Option.bind_some, Option.map_some, Option.some.injEq] at h
+        simp [eval, hx u a, hy w b, ← h]
+  | choose p x y hp hx hy =>
+    intro v h
+    cases a : value? p with
+    | none => simp [value?, a] at h
+    | some c =>
+      simp only [value?, a, Option.bind_some] at h
+      cases c with
+      | true => simpa [eval, hp true a] using hx v (by simpa using h)
+      | false => simpa [eval, hp false a] using hy v (by simpa using h)
+
+/-- A word expression that reads no input, as its value. -/
+def lit? (e : Expr n .word) : Expr n .word :=
+  match value? e with
+  | some v => .lit v
+  | none => e
+
+theorem lit?_sound (ρ : Inputs n) (e : Expr n .word) : eval ρ (lit? e) = eval ρ e := by
+  unfold lit?
+  split
+  · rename_i v h
+    exact (value?_sound ρ e v h).symm
+  · rfl
+
+/-- An expression with what reads no input evaluated: a word that does
+    not is its value, and a choice whose condition does not is the side
+    the condition takes. -/
+def fold : {t : Ty} → Expr n t → Expr n t
+  | _, .lit x => .lit x
+  | _, .arg i => .arg i
+  | _, .neg x => lit? (.neg (fold x))
+  | _, .add x y => lit? (.add (fold x) (fold y))
+  | _, .sub x y => lit? (.sub (fold x) (fold y))
+  | _, .mul x y => lit? (.mul (fold x) (fold y))
+  | _, .band x y => lit? (.band (fold x) (fold y))
+  | _, .bor x y => lit? (.bor (fold x) (fold y))
+  | _, .bxor x y => lit? (.bxor (fold x) (fold y))
+  | _, .shl x k => lit? (.shl (fold x) k)
+  | _, .shr x k => lit? (.shr (fold x) k)
+  | _, .choose p x y =>
+    match value? p with
+    | some true => fold x
+    | some false => fold y
+    | none => .choose p (fold x) (fold y)
+  | _, .repeatAdd k x s => .repeatAdd k x s
+  | _, .flag b => .flag b
+  | _, .eq x y => .eq x y
+  | _, .lt x y => .lt x y
+  | _, .le x y => .le x y
+  | _, .negated p => .negated p
+  | _, .both p q => .both p q
+  | _, .either p q => .either p q
+
+theorem fold_sound (ρ : Inputs n) : ∀ {t : Ty} (e : Expr n t), eval ρ (fold e) = eval ρ e := by
+  intro t e
+  induction e with
+  | neg x hx | shl x k hx | shr x k hx =>
+    simp only [fold, lit?_sound, eval, hx]
+  | add x y hx hy | sub x y hx hy | mul x y hx hy | band x y hx hy | bor x y hx hy
+  | bxor x y hx hy =>
+    simp only [fold, lit?_sound, eval, hx, hy]
+  | choose p x y hp hx hy =>
+    simp only [fold]
+    split
+    · rename_i h
+      simp [eval, value?_sound ρ p true h, hx]
+    · rename_i h
+      simp [eval, value?_sound ρ p false h, hy]
+    · simp only [eval, hx, hy]
+  | _ => rfl
+
+/-- An expression with one input given a value. -/
+def fix (i : Fin n) (v : BitVec 64) : {t : Ty} → Expr n t → Expr n t
+  | _, .lit x => .lit x
+  | _, .arg j => if j = i then .lit v else .arg j
+  | _, .neg x => .neg (fix i v x)
+  | _, .add x y => .add (fix i v x) (fix i v y)
+  | _, .sub x y => .sub (fix i v x) (fix i v y)
+  | _, .mul x y => .mul (fix i v x) (fix i v y)
+  | _, .band x y => .band (fix i v x) (fix i v y)
+  | _, .bor x y => .bor (fix i v x) (fix i v y)
+  | _, .bxor x y => .bxor (fix i v x) (fix i v y)
+  | _, .shl x k => .shl (fix i v x) k
+  | _, .shr x k => .shr (fix i v x) k
+  | _, .choose p x y => .choose (fix i v p) (fix i v x) (fix i v y)
+  | _, .repeatAdd k x s => .repeatAdd (fix i v k) (fix i v x) (fix i v s)
+  | _, .flag b => .flag b
+  | _, .eq x y => .eq (fix i v x) (fix i v y)
+  | _, .lt x y => .lt (fix i v x) (fix i v y)
+  | _, .le x y => .le (fix i v x) (fix i v y)
+  | _, .negated p => .negated (fix i v p)
+  | _, .both p q => .both (fix i v p) (fix i v q)
+  | _, .either p q => .either (fix i v p) (fix i v q)
+
+theorem fix_sound (ρ : Inputs n) (i : Fin n) : ∀ {t : Ty} (e : Expr n t),
+    eval ρ (fix i (ρ i) e) = eval ρ e := by
+  intro t e
+  induction e with
+  | arg j =>
+    simp only [fix]
+    split
+    · rename_i h
+      simp [eval, h]
+    · rfl
+  | lit x => rfl
+  | flag b => rfl
+  | neg x hx | shl x k hx | shr x k hx | negated x hx => simp only [fix, eval, hx]
+  | add x y hx hy | sub x y hx hy | mul x y hx hy | band x y hx hy | bor x y hx hy
+  | bxor x y hx hy | eq x y hx hy | lt x y hx hy | le x y hx hy | both x y hx hy
+  | either x y hx hy => simp only [fix, eval, hx, hy]
+  | choose p x y hp hx hy => simp only [fix, eval, hp, hx, hy]
+  | repeatAdd k x s hk hx hs => simp only [fix, eval, hk, hx, hs]
+
+/-- Whether two expressions are the same text, or differ only in the
+    order of the two operands of a sum, a product, a bitwise operation
+    or an equality. -/
+def same : {t : Ty} → Expr n t → Expr n t → Bool
+  | _, .lit a, .lit b => a == b
+  | _, .arg i, .arg j => i == j
+  | _, .neg x, .neg u => same x u
+  | _, .add x y, .add u v => (same x u && same y v) || (same x v && same y u)
+  | _, .sub x y, .sub u v => same x u && same y v
+  | _, .mul x y, .mul u v => (same x u && same y v) || (same x v && same y u)
+  | _, .band x y, .band u v => (same x u && same y v) || (same x v && same y u)
+  | _, .bor x y, .bor u v => (same x u && same y v) || (same x v && same y u)
+  | _, .bxor x y, .bxor u v => (same x u && same y v) || (same x v && same y u)
+  | _, .shl x k, .shl u j => k == j && same x u
+  | _, .shr x k, .shr u j => k == j && same x u
+  | _, .choose p x y, .choose q u v => same p q && (same x u && same y v)
+  | _, .flag a, .flag b => a == b
+  | _, .eq x y, .eq u v => (same x u && same y v) || (same x v && same y u)
+  | _, .lt x y, .lt u v => same x u && same y v
+  | _, .le x y, .le u v => same x u && same y v
+  | _, .negated p, .negated q => same p q
+  | _, .both p q, .both r s => same p r && same q s
+  | _, .either p q, .either r s => same p r && same q s
+  | _, _, _ => false
+
+theorem same_sound (ρ : Inputs n) : ∀ {t : Ty} (x y : Expr n t), same x y = true →
+    eval ρ x = eval ρ y := by
+  intro t x
+  induction x with
+  | lit a =>
+    intro z h
+    cases z <;> first | (simp [same] at h; simp [eval, h]) | simp [same] at h
+  | arg i =>
+    intro z h
+    cases z <;> first | (simp [same] at h; simp [eval, h]) | simp [same] at h
+  | flag a =>
+    intro z h
+    cases z <;> first | (simp [same] at h; simp [eval, h]) | simp [same] at h
+  | repeatAdd k x s =>
+    intro z h
+    cases z <;> simp [same] at h
+  | neg x hx | negated x hx =>
+    intro z h
+    cases z <;> first | (simp only [same] at h; simp only [eval, hx _ h]) | simp [same] at h
+  | shl x k hx | shr x k hx =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.and_eq_true, beq_iff_eq] at h
+         simp only [eval, hx _ h.2, h.1])
+      | simp [same] at h
+  | sub x y hx hy | lt x y hx hy | le x y hx hy | both x y hx hy | either x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.and_eq_true] at h
+         simp only [eval, hx _ h.1, hy _ h.2])
+      | simp [same] at h
+  | choose p x y hp hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.and_eq_true] at h
+         simp only [eval, hp _ h.1, hx _ h.2.1, hy _ h.2.2])
+      | simp [same] at h
+  | add x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact BitVec.add_comm _ _)
+      | simp [same] at h
+  | mul x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact BitVec.mul_comm _ _)
+      | simp [same] at h
+  | band x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact BitVec.and_comm _ _)
+      | simp [same] at h
+  | bor x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact BitVec.or_comm _ _)
+      | simp [same] at h
+  | bxor x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact BitVec.xor_comm _ _)
+      | simp [same] at h
+  | eq x y hx hy =>
+    intro z h
+    cases z <;> first
+      | (simp only [same, Bool.or_eq_true, Bool.and_eq_true] at h
+         rcases h with ⟨a, b⟩ | ⟨a, b⟩
+         · simp only [eval, hx _ a, hy _ b]
+         · simp only [eval, hx _ a, hy _ b]
+           exact decide_eq_decide.mpr eq_comm)
+      | simp [same] at h
+
+/-- An expression with one input given a value and what then reads no
+    input evaluated. -/
+def given (i : Fin n) (v : Nat) (e : Expr n .word) : Expr n .word :=
+  fold (fix i (BitVec.ofNat 64 v) e)
+
+/-- Whether two expressions evaluate alike, by cases of input `i`: for
+    each value of the bits of it they read, the two with that value
+    given are the same up to the order of operands. It is carried out
+    where `i` is read on at most twelve bits, and a pair it is not
+    carried out for counts as different. -/
+def staged (i : Fin n) (x y : Expr n .word) : Bool :=
+  decide (width x y i ≤ 12) &&
+    (List.range (2 ^ width x y i)).all fun v => same (given i v x) (given i v y)
+
+theorem staged_sound {i : Fin n} {x y : Expr n .word} (h : staged i x y = true) (ρ : Inputs n) :
+    eval ρ x = eval ρ y := by
+  simp only [staged, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  obtain ⟨_, each⟩ := h
+  -- The inputs with `i` masked to the bits the two read of it.
+  let σ : Inputs n := fun j => if j = i then ρ i &&& low (width x y i) else ρ j
+  have at_i : σ i = ρ i &&& low (width x y i) := by simp [σ]
+  have same_bits : ∀ (m k : BitVec 64) (j : Fin n),
+      m ||| k = need x whole j ||| need y whole j → ρ j &&& m = σ j &&& m := by
+    intro m k j e
+    by_cases c : j = i
+    · subst c
+      rw [at_i]
+      exact masked x y ρ m k j e
+    · simp [σ, c]
+  have ex := of_whole (need_sound ρ σ x whole fun j => same_bits _ _ j rfl)
+  have ey := of_whole (need_sound ρ σ y whole fun j => same_bits _ _ j (BitVec.or_comm _ _))
+  have small : (σ i).toNat < 2 ^ width x y i := by
+    rw [at_i]
+    unfold width
+    rw [toNat_low (span_le _)]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  have at_v := same_sound σ _ _ (each _ small)
+  have back : BitVec.ofNat 64 (σ i).toNat = σ i := by simp
+  unfold given at at_v
+  rw [back, fold_sound, fold_sound, fix_sound, fix_sound] at at_v
+  rw [ex, ey]
+  exact at_v
 
 end HaleIR.Finite
 
@@ -572,6 +906,32 @@ theorem finite_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
     · rename_i ir t
       simp only [run, Option.bind]
       rw [Expr.eval_model ρ e ir t, Finite.agree_sound h ρ]
+    · cases h
+  · cases h
+
+/-- Whether an entry's expression and a body agree by cases of one of
+    their inputs. False where the entry was refused, has no translation,
+    or with no input given are the two left the same. -/
+def stagedAgree {n : Nat} (code : Option Expr) (body : HaleIR.Expr n .word) : Bool :=
+  match code with
+  | some e => match e.model n with
+    | some ir => (List.finRange n).any fun i => Finite.staged i ir body
+    | none => false
+  | none => false
+
+/-- An entry that agrees with a body by cases of one input computes
+    that body. -/
+theorem staged_agree {n : Nat} {code : Option Expr} {body : HaleIR.Expr n .word}
+    (h : stagedAgree code body = true) (ρ : Inputs n) :
+    run code (List.ofFn ρ) = some (HaleIR.eval ρ body) := by
+  unfold stagedAgree at h
+  split at h
+  · rename_i e
+    split at h
+    · rename_i ir t
+      obtain ⟨i, _, hi⟩ := List.any_eq_true.mp h
+      simp only [run, Option.bind]
+      rw [Expr.eval_model ρ e ir t, Finite.staged_sound hi ρ]
     · cases h
   · cases h
 

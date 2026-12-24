@@ -3,18 +3,6 @@
 namespace HaleWasm
 open HaleIR
 variable {n : Nat} (ρ : Inputs n) (a b x y : Expr n .word)
-theorem choose_eq :
-    eval ρ (.choose (.eq a b) x y) =
-      if (eval ρ a : BitVec 64) = eval ρ b then eval ρ x else eval ρ y := by
-  simp [eval]
-theorem choose_lt :
-    eval ρ (.choose (.lt a b) x y) =
-      if (eval ρ a : BitVec 64).toInt < (eval ρ b : BitVec 64).toInt then eval ρ x else eval ρ y := by
-  simp [eval]
-theorem choose_le :
-    eval ρ (.choose (.le a b) x y) =
-      if (eval ρ a : BitVec 64).toInt ≤ (eval ρ b : BitVec 64).toInt then eval ρ x else eval ρ y := by
-  simp [eval]
 theorem choose_ne :
     eval ρ (.choose (.negated (.eq a b)) x y) =
       if (eval ρ a : BitVec 64) ≠ eval ρ b then eval ρ x else eval ρ y := by
