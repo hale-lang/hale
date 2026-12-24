@@ -470,10 +470,9 @@ pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<Handle
                 } else {
                     8
                 },
-                // The flag comes back in a whole register on ARM64. On
-                // x86-64 it is in a byte register, which that reader
-                // does not follow yet.
-                native && target.arch == TargetArch::Aarch64,
+                // The flag comes back in a whole register on ARM64 and
+                // in a byte register on x86-64.
+                native,
             ),
         })
         .collect()
@@ -606,7 +605,16 @@ pub(super) fn emit(
         );
         let (calls_l, allocs_l) = (listed(calls), listed(allocs));
         let id = h.id;
-        let tree = format!("def hbytes_{id} : List Nat := {}\ndef htree_{id} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {quiet} hbytes_{id}",lean_list(w.bytes),w.address);
+        // On x86-64 a method that can fail returns its flag in a byte
+        // register, and the rest of the returned word is what that
+        // register held. Such a method is read with the byte forms and
+        // held to the low byte of what it returns.
+        let bytewise = !p.fails.is_empty() && decode == "followSysV";
+        let tree = if bytewise {
+            format!("def hbytes_{id} : List Nat := {}\ndef hread_{id} : HaleTrace.Tree := HaleTrace.followSysVBytes {} [{panic}] {quiet} hbytes_{id}\n/-- The tree of the linked method with each returned word cut to its low\n    byte: the same events (`Tree.low8_run`), and the low byte of what it\n    returns (`Tree.low8_value`). -/\ndef htree_{id} : HaleTrace.Tree := hread_{id}.low8",lean_list(w.bytes),w.address)
+        } else {
+            format!("def hbytes_{id} : List Nat := {}\ndef htree_{id} : HaleTrace.Tree := HaleTrace.{decode} {} [{panic}] {quiet} hbytes_{id}",lean_list(w.bytes),w.address)
+        };
         if !p.fails.is_empty() {
             sends(
                 text,
@@ -771,6 +779,14 @@ fn sends(
         .map(|(name, index)| format!("if e = {} then ({index} : W) else ", lean_string(name)))
         .collect::<String>();
     let err = kept.last().unwrap();
+    // Where the flag comes back in a byte register the tree is the
+    // linked method's with each returned word cut to its low byte, and
+    // the statement about the flag is one about that byte.
+    let flag = if tree.contains(".low8") {
+        "a word whose low byte is 1"
+    } else {
+        "1"
+    };
     let mut slots = vec![];
     if p.out != Out::Nothing {
         slots.push(format!(
@@ -824,7 +840,7 @@ theorem hrun_{id} ({vars} : W) :
 
 /-- The linked method realizes the model's step. Every run of it,
     replayed on the memory it started with, leaves the state words as
-    `method_{id}` gives them, returns 1 where `method_{id}` fails and 0
+    `method_{id}` gives them, returns {flag} where `method_{id}` fails and 0
     where it does not, and leaves the error's number or the reply in
     the caller's slot for it. The premises are in `HaleTrace.Sends`.
     The statement names no instruction. -/
