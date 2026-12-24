@@ -3414,7 +3414,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                         }
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
-                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
+                    let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites, model);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3963,10 +3963,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     has_refinement |= !arrays.is_empty();
     has_interval |= arrays.values().any(|b| replay::buffer::multiple(b));
     let mut buffer_definitions = String::new();
-    let buffers = if arrays.is_empty() { Vec::new() } else {
+    let (buffers, mapped_weights, buffer_pipelines) = if arrays.is_empty() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
         replay::buffer::shapes(&mut buffer_definitions, arrays, &mut transfers, model,
             routine_sites, &mut structural_definitions)
     };
+    algebraic |= buffer_definitions.contains("HaleIR.Algebra.")
+        || structural_definitions.contains("HaleIR.Algebra.");
+    has_interval |= buffer_definitions.contains("HaleIR.Range.")
+        || structural_definitions.contains("HaleIR.Range.");
     if (adapters || functional || replay::binds_calls(&structural_definitions)) && with_derivation {
         pr.push_str("import Lower\n");
     }
@@ -4163,6 +4169,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     }
     if !buffers.is_empty() {
         extra.push_str(&format!("  \"buffers\": {},\n", serde_json::Value::Array(buffers)));
+    }
+    if !mapped_weights.is_empty() {
+        extra.push_str(&format!("  \"mapped_weights\": {},\n", serde_json::Value::Array(mapped_weights)));
+    }
+    if !buffer_pipelines.is_empty() {
+        extra.push_str(&format!("  \"buffer_pipelines\": {},\n", serde_json::Value::Array(buffer_pipelines)));
     }
     if !projections.is_empty() {
         extra.push_str(&format!("  \"structural_projections\": {},\n", serde_json::json!(projections)));

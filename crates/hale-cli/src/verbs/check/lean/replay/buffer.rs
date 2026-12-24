@@ -1,6 +1,9 @@
 //! Fixed arrays use the same typed expressions as scalar proofs. Keep
 //! their read proofs even when the result contract remains open.
-use super::{condition, refinement::word};
+use super::{
+    condition,
+    refinement::{term_has_if, word},
+};
 use crate::verbs::buffer_reports as reports;
 use hale_model::{
     proof::{Buffer, Condition},
@@ -11,6 +14,8 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Write};
 
 mod device;
+mod mapped;
+pub(in crate::verbs::check::lean) mod pipeline;
 mod scatter;
 mod source;
 
@@ -33,7 +38,8 @@ pub(in crate::verbs::check::lean) fn uses_memory(m: &ApplicationModel) -> bool {
 }
 
 pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<usize, &Buffer> {
-    m.relations
+    let mut out: BTreeMap<usize, &Buffer> = m
+        .relations
         .group_members
         .iter()
         .filter_map(|row| {
@@ -53,7 +59,31 @@ pub(in crate::verbs::check::lean) fn selected(m: &ApplicationModel) -> BTreeMap<
                 .ok()?;
             Some((id.index(), buf))
         })
-        .collect()
+        .collect();
+    // Ensure stage buffers referenced by any group-selected two-stage pipeline
+    // are also included in `selected`.
+    for row in &m.relations.group_members {
+        let EntityRef::Function(id) = row.member else {
+            continue;
+        };
+        let f = &m.entities.functions[id.index()];
+        if f.kind != FunctionKind::Free {
+            continue;
+        }
+        let Some(pipe) = m.analyses.proof_bodies.pipelines.get(&f.name) else {
+            continue;
+        };
+        let Some((s1_id, s2_id)) = pipeline::stage_functions(m, pipe) else {
+            continue;
+        };
+        for sid in [s1_id, s2_id] {
+            let sf = &m.entities.functions[sid];
+            if let Some(Ok(buf)) = m.analyses.proof_bodies.buffers.get(&sf.name) {
+                out.entry(sid).or_insert(buf);
+            }
+        }
+    }
+    out
 }
 
 pub(in crate::verbs::check::lean) fn ownership(out: &mut String) {
@@ -74,7 +104,7 @@ pub(in crate::verbs::check::lean) fn shapes(
     model: &ApplicationModel,
     sites: Option<&[(usize, usize)]>,
     definitions: &mut String,
-) -> Vec<Value> {
+) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     ownership(out);
     out.push_str(include_str!(
         "../../../../../../../lean/Verification/Buffer.lean"
@@ -110,7 +140,7 @@ pub(in crate::verbs::check::lean) fn shapes(
         }
     }
     let mut rows = Vec::new();
-    for (id, b) in sources {
+    for (&id, &b) in &sources {
         let widths = b
             .widths
             .iter()
@@ -200,7 +230,9 @@ theorem bytes_{id} : HaleIR.Buffer.LittleEndian.Projected assign_{id} expanded_{
         }
         rows.push(row);
     }
-    rows
+    let mapped_rows = mapped::emit(out, definitions, &sources, transfers);
+    let pipeline_rows = pipeline::emit_all(out, definitions, &sources, model, sites);
+    (rows, mapped_rows, pipeline_rows)
 }
 
 pub(super) fn statement(
@@ -219,6 +251,7 @@ pub(super) fn statement(
         out,
         Some((id, src)),
         None,
+        None,
     );
     let name = format!("compute_{ordinal}_{member}");
     let e = word(&src.value);
@@ -226,6 +259,13 @@ pub(super) fn statement(
     let args = (0..src.reads.len())
         .map(|i| format!(" (ρ ⟨{i}, by decide⟩)"))
         .collect::<String>();
+    let body_proof = if !term_has_if(&src.value) {
+        format!("by intro ρ; have h : {goal} := ({proof}); exact h{args}")
+    } else {
+        format!(
+            "by intro ρ; have h : {goal} := ({proof}); rw [HaleIR.eval_eq_evalProp]; exact h{args}"
+        )
+    };
     if src.assignment.is_some() {
         let namespace = if multiple(src) {
             "Scatter"
@@ -234,9 +274,7 @@ pub(super) fn statement(
         };
         return (
             format!("(HaleIR.Buffer.{namespace}.Ensures assign_{id} expanded_{id} (fun x0 => {pred}))"),
-            format!(
-                "HaleIR.Buffer.{namespace}.ensures store_{id} (by intro ρ; have h : {goal} := ({proof}); exact h{args})"
-            ),
+            format!("HaleIR.Buffer.{namespace}.ensures store_{id} ({body_proof})"),
             adapters,
         );
     }
@@ -247,9 +285,7 @@ pub(super) fn statement(
     .unwrap();
     (
         format!("(HaleIR.Buffer.Ensures shape_{id} {name} (fun x0 => {pred}))"),
-        format!(
-            "HaleIR.Buffer.ensures bounds_{id} (by intro ρ; have h : {goal} := ({proof}); exact h{args})"
-        ),
+        format!("HaleIR.Buffer.ensures bounds_{id} ({body_proof})"),
         adapters,
     )
 }
@@ -297,11 +333,22 @@ pub(super) fn transfer(
             format!("compose bounds_{id}"),
         )
     };
+    let delta_proof = if term_has_if(reference) || term_has_if(approx) {
+        if actual.is_empty() {
+            format!("(fun _ => by refine HaleIR.diff_evalProp ?_; exact {name}.2.2)")
+        } else {
+            format!("(fun ρ => by refine HaleIR.diff_evalProp ?_; exact ({name}{actual}).2.2)")
+        }
+    } else if actual.is_empty() {
+        format!("(fun _ => {name}.2.2)")
+    } else {
+        format!("(fun ρ => ({name}{actual}).2.2)")
+    };
     writeln!(
         out,
         "
 theorem {root} : HaleIR.Buffer.{goal} ({lo}) ({hi}) :=
-  HaleIR.Buffer.{proof} (fun ρ => ({name}{actual}).2.2)"
+  HaleIR.Buffer.{proof} {delta_proof}"
     )
     .unwrap();
     Some(reports::scalar(

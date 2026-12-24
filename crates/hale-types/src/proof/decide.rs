@@ -66,6 +66,8 @@ pub(super) fn projected<'a>(
 }
 
 pub(super) fn buffer<'a>(
+    search: bool,
+    meanings: &hale_model::proof::meaning::Meanings,
     function: hale_model::FunctionId,
     name: &str,
     b: &Body,
@@ -97,11 +99,125 @@ pub(super) fn buffer<'a>(
         Some(j) => format!("{}[{j}]", b.inputs[*p]),
     }).collect();
     let names: Vec<_> = slots.iter().map(String::as_str).collect();
+    let scalar = match checked(name, names.len(), goal.clone(), &names) {
+        Ok(ev) => ev,
+        Err(open_err @ Refusal::Open(_)) if search && b.projection_issue.is_none() => {
+            use hale_model::proof::algebra::{InputDomain, Limits};
+            let int_dom = InputDomain::int_word();
+            let params_compat = meanings.functions.get(&function).is_none_or(|sig| {
+                use hale_model::proof::meaning::{Carrier, Meaning};
+                sig.params.iter().all(|slot| match &slot.ty {
+                    Meaning::Integer(c) => *c == Carrier::INT,
+                    Meaning::Array(elem, Some(_)) => **elem == Meaning::Integer(Carrier::INT),
+                    _ => false,
+                }) && sig.result.ty == Meaning::Integer(Carrier::INT)
+                    && sig.error.is_none()
+            });
+            if !params_compat {
+                return Err(open_err);
+            }
+            let domains = vec![int_dom.clone(); names.len()];
+            match super::algebra::prove_typed_with_result(
+                &domains,
+                Some(int_dom),
+                &goal,
+                Limits::default(),
+            ) {
+                Ok(proof) if super::algebra::replay(&proof).is_ok() => {
+                    Evidence::Algebra(Box::new(proof))
+                }
+                _ => return Err(open_err),
+            }
+        }
+        Err(e) => return Err(e),
+    };
     Ok(Evidence::Buffer {
         source: buf,
         function,
         post,
-        scalar: checked(name, names.len(), goal, &names)?.into(),
+        scalar: scalar.into(),
+    })
+}
+
+pub(super) fn pipeline<'a>(
+    search: bool,
+    meanings: &hale_model::proof::meaning::Meanings,
+    function: hale_model::FunctionId,
+    name: &str,
+    b: &Body,
+    pipe: &'a hale_model::proof::BufferPipeline,
+    spec: &Formula,
+) -> Result<Evidence<'a>, Refusal> {
+    if b.inputs.iter().any(|p| p == "result") {
+        return Err(Invalid(format!("`{name}` shadows the result binder")));
+    }
+    if !spec.binders.is_empty() {
+        return Err(Refusal::Missing(
+            "expected a result-only array contract".into(),
+        ));
+    }
+    let post = spec.body.bind(&mut |v| match v {
+        Reference::Result => Ok(Term::Arg(0)),
+        _ => Err(Refusal::Missing(
+            "expected a result-only array contract".into(),
+        )),
+    })?;
+    let mut fuel = NODES;
+    let goal = post.bind(&mut |_| {
+        let size = pipe.expanded.nodes();
+        fuel = fuel.checked_sub(size).ok_or_else(|| {
+            let mut b = limit("substitution_nodes", NODES, NODES - fuel + size);
+            b.consumed = NODES - fuel;
+            oversized(name, spec.to_string(), b)
+        })?;
+        Ok::<_, Refusal>(pipe.expanded.clone())
+    })?;
+    let slots: Vec<_> = pipe
+        .reads
+        .iter()
+        .map(|(p, index)| match index {
+            None => b.inputs[*p].clone(),
+            Some(j) => format!("{}[{j}]", b.inputs[*p]),
+        })
+        .collect();
+    let names: Vec<_> = slots.iter().map(String::as_str).collect();
+    let scalar = match checked(name, names.len(), goal.clone(), &names) {
+        Ok(ev) => ev,
+        Err(open_err @ Refusal::Open(_)) if search => {
+            use hale_model::proof::algebra::{InputDomain, Limits};
+            let int_dom = InputDomain::int_word();
+            let params_compat = meanings.functions.get(&function).is_none_or(|sig| {
+                use hale_model::proof::meaning::{Carrier, Meaning};
+                sig.params.iter().all(|slot| match &slot.ty {
+                    Meaning::Integer(c) => *c == Carrier::INT,
+                    Meaning::Array(elem, Some(_)) => **elem == Meaning::Integer(Carrier::INT),
+                    _ => false,
+                }) && sig.result.ty == Meaning::Integer(Carrier::INT)
+                    && sig.error.is_none()
+            });
+            if !params_compat {
+                return Err(open_err);
+            }
+            let domains = vec![int_dom.clone(); names.len()];
+            match super::algebra::prove_typed_with_result(
+                &domains,
+                Some(int_dom),
+                &goal,
+                Limits::default(),
+            ) {
+                Ok(proof) if super::algebra::replay(&proof).is_ok() => {
+                    Evidence::Algebra(Box::new(proof))
+                }
+                _ => return Err(open_err),
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(Evidence::Pipeline {
+        pipeline: pipe,
+        function,
+        post,
+        scalar: scalar.into(),
     })
 }
 
@@ -149,19 +265,33 @@ fn checked<'a>(
             Outcome::Unknown => {}
         }
     }
-    if proves(&goal, true, &mut vec![], inputs, &mut search) {
-        return Ok(Evidence::Universal { inputs, goal, interval: None });
-    }
     if let Some(xs) = counterexample(&goal, inputs) {
         return Err(Violated(format!(
             "`{name}` on {xs:?} falsifies the contract"
         )));
     }
+    // Try direct interval certification ahead of propositional branching on
+    // large nested-conditional arithmetic goals (e.g. multi-stage saturation).
+    const FAST_INTERVAL_THRESHOLD: usize = 512;
+    let mut tried_interval = false;
+    if goal.nodes() > FAST_INTERVAL_THRESHOLD && super::interval::candidate(&goal) {
+        tried_interval = true;
+        if let Some(certificate) = super::interval::certify(&goal) {
+            return Ok(Evidence::Universal {
+                inputs,
+                goal,
+                interval: Some(Box::new(certificate)),
+            });
+        }
+    }
+    if proves(&goal, true, &mut vec![], inputs, &mut search) {
+        return Ok(Evidence::Universal { inputs, goal, interval: None });
+    }
     if let Some(proof) = super::index::word::prove(inputs, &goal, &mut search) {
         return Ok(Evidence::Position(Box::new(proof)));
     }
-    if super::interval::candidate(&goal) {
-        const INTERVAL_NODES: usize = 512;
+    if !tried_interval && super::interval::candidate(&goal) {
+        const INTERVAL_NODES: usize = NODES;
         if goal.nodes() > INTERVAL_NODES {
             search.record_limit(limit("interval_nodes", INTERVAL_NODES, goal.nodes()));
         } else if let Some(certificate) = super::interval::certify(&goal) {
@@ -546,7 +676,11 @@ fn attempt(
             if simple(op, a, b, facts, n, &mut limits) {
                 return true;
             }
-            let Some(guard) = split(a).or_else(|| split(b)) else {
+            const MAX_SPLIT_NODES: usize = 2048;
+            let Some(guard) = (a.nodes() + b.nodes() <= MAX_SPLIT_NODES)
+                .then(|| split(a).or_else(|| split(b)))
+                .flatten()
+            else {
                 return fuel.fail(goal, positive, facts, limits);
             };
             let guard = &guard;

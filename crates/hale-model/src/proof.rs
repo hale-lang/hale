@@ -535,6 +535,64 @@ pub struct Buffer {
     pub value: Term,
 }
 
+/// First stage of a sequential two-stage fixed-array pipeline.
+#[derive(Clone, Debug)]
+pub enum PipelineStage1 {
+    /// Direct source buffer routine writing the intermediate array.
+    Direct(String),
+    /// Status-checked external accelerator wrapper with local fallback.
+    Accelerated {
+        wrapper: String,
+        external: String,
+        fallback: String,
+        handle_port: usize,
+        success: i64,
+    },
+}
+
+/// Provenance of one Stage-2 read slot in a two-stage buffer pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipelineReadSource {
+    /// Pre-state outer read slot in `BufferPipeline::reads`.
+    Outer(usize),
+    /// Destination word slot written by Stage 1 in `mid_port`.
+    Stage1(usize),
+}
+
+/// Sequential two-stage fixed-array computation `stage1(...); stage2(...);`
+/// writing an intermediate buffer `mid_port` and final output `out_port`.
+#[derive(Clone, Debug)]
+pub struct BufferPipeline {
+    /// Outer parameter signature in declaration order (`Some(n)` for `[Int; n]`).
+    pub widths: Vec<Option<usize>>,
+    /// Pre-state outer reads `(port, index)`.
+    pub reads: Vec<(usize, Option<usize>)>,
+    /// Pre-state outer loads `(port, index_expr, slot)`.
+    pub loads: Vec<(usize, Term, usize)>,
+    /// Stage 1 callee (either direct scatter routine or external dispatch wrapper).
+    pub stage1: PipelineStage1,
+    /// Outer parameter index passed to each parameter of Stage 1's buffer signature.
+    pub ports1: Vec<usize>,
+    /// Canonical name of Stage 2's scatter buffer routine.
+    pub stage2: String,
+    /// Outer parameter index passed to each parameter of Stage 2's buffer signature.
+    pub ports2: Vec<usize>,
+    /// Outer parameter index written by Stage 1.
+    pub mid_port: usize,
+    /// Outer parameter index written by Stage 2 (`out_port != mid_port`).
+    pub out_port: usize,
+    /// Mapping from each Stage-1 read slot to its outer read slot.
+    pub map1: Vec<usize>,
+    /// Mapping from each Stage-2 read slot to either an outer read slot or a Stage-1 store slot.
+    pub src2: Vec<PipelineReadSource>,
+    /// Stage-2 destination stores with Stage-1 outputs substituted over `reads`.
+    pub composed_stores: Vec<WordStore>,
+    /// Return expression over `(reads.len() + composed_stores.len())`, before substituting Stage-2 reads.
+    pub result: Term,
+    /// Return expression over `reads.len()`, with Stage-2 output reads substituted by `composed_stores`.
+    pub expanded: Term,
+}
+
 /// A finite rectangular sweep that prints one zero-seeded reduction
 /// per coordinate, consuming one fresh word at each update.
 #[derive(Clone, Debug)]
@@ -595,6 +653,8 @@ pub struct Facts {
     pub devices: std::collections::BTreeMap<String, DeviceCall>,
     /// Fixed-array projections indexed by canonical function name.
     pub buffers: std::collections::BTreeMap<String, Result<Buffer, &'static str>>,
+    /// Sequential two-stage fixed-array pipelines indexed by canonical function name.
+    pub pipelines: std::collections::BTreeMap<String, BufferPipeline>,
     /// Ordered source steps of explicitly declared run hooks.
     pub lifecycles: std::collections::BTreeMap<crate::FunctionId, lifecycle::Trace>,
     /// Sequenced bodies over the same slots and expressions as the word model.

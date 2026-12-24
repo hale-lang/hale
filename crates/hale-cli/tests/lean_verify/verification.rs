@@ -16,6 +16,8 @@ mod buffer_calls;
 mod device;
 #[path = "verification/interval.rs"]
 mod interval;
+#[path = "verification/quantized_m4b.rs"]
+mod quantized_m4b;
 #[path = "verification/commands.rs"]
 mod commands;
 #[path = "verification/projection.rs"]

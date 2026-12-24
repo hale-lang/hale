@@ -227,6 +227,18 @@ pub(crate) fn derive(
             _ => {}
         }
     }
+    if terms {
+        for item in programs.iter().flat_map(|p| &p.items) {
+            let TopDecl::Fn(f) = item else {
+                continue;
+            };
+            if f.params.iter().any(|p| matches!(p.ty, TypeExpr::Array { .. })) {
+                if let Some(pipe) = evaluator.pipeline(f, &facts.devices, &facts.buffers, typed) {
+                    facts.pipelines.insert(f.name.name.clone(), pipe);
+                }
+            }
+        }
+    }
     if terms && !facts.meanings.scalars.is_empty() {
         quantity::project(&mut facts, &mut evaluator);
     }
@@ -658,6 +670,12 @@ pub enum Evidence<'a> {
     Structural(Box<structural::Proof<'a>>),
     Buffer {
         source: &'a hale_model::proof::Buffer,
+        function: hale_model::FunctionId,
+        post: Condition<usize>,
+        scalar: Box<Evidence<'a>>,
+    },
+    Pipeline {
+        pipeline: &'a hale_model::proof::BufferPipeline,
         function: hale_model::FunctionId,
         post: Condition<usize>,
         scalar: Box<Evidence<'a>>,
@@ -1275,11 +1293,33 @@ fn evaluate_row<'a>(batch: &Evaluation<'a, '_>, q: &Goal) -> Result<Vec<Evidence
                 let (name, b) = free(m, *x)?;
                 if let (Contract(spec), EntityRef::Function(id)) = (&q.predicate, x) {
                     let symbol = &m.entities.functions[id.index()].name;
+                    if let Some(pipe) = m.analyses.proof_bodies.pipelines.get(symbol) {
+                        if matches!(pipe.stage1, hale_model::proof::PipelineStage1::Direct(_)) {
+                            evidence.push(decide::pipeline(
+                                search,
+                                &m.analyses.proof_bodies.meanings,
+                                *id,
+                                name,
+                                b,
+                                pipe,
+                                spec,
+                            )?);
+                            continue;
+                        }
+                    }
                     if let Some(projection) = m.analyses.proof_bodies.buffers.get(symbol) {
                         let buf = projection.as_ref().map_err(|why| {
                             diagnostic::projection(name, why, b.projection_issue.as_ref())
                         })?;
-                        evidence.push(decide::buffer(*id, name, b, buf, spec)?);
+                        evidence.push(decide::buffer(
+                            search,
+                            &m.analyses.proof_bodies.meanings,
+                            *id,
+                            name,
+                            b,
+                            buf,
+                            spec,
+                        )?);
                         continue;
                     }
                 }

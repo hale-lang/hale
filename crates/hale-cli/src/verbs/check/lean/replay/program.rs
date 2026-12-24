@@ -192,11 +192,11 @@ pub(super) fn statement(
             continue;
         }
         let spec = reference.0.index();
-        let mut extra_defs = String::new();
         for (idx, (f, t, alg_proof)) in entries.iter().enumerate() {
             if !has(*f) {
                 continue;
             }
+            let mut extra_defs = String::new();
             let i = f.index();
             let lhs = word(t);
             let rhs = word(reference.1);
@@ -209,6 +209,7 @@ pub(super) fn statement(
                 reference.1,
                 alg_proof.as_ref(),
             );
+            out.push_str(&extra_defs);
             writeln!(out,"theorem execution_{i} : HaleIR.SameWord r{i}.code.run r{spec}.code.run := by
   have agree : ∀ ρ : HaleIR.Inputs {n}, (@HaleIR.eval {n} ρ .word {lhs}) = (@HaleIR.eval {n} ρ .word {rhs}) := {check}
   exact HaleIR.Projects.transfer projection_{i} projection_{spec} agree").unwrap();

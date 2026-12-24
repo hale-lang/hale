@@ -45,64 +45,7 @@ pub(in crate::verbs::check::lean) fn flag(p: &Condition<usize>) -> String {
     }
 }
 
-const EVAL_CONGR_PRELUDE: &str = "
-theorem algebra_if_congr {α : Type} {b : Bool} {P : Prop} {x1 x2 y1 y2 : α}
-    (hp : (b = true) ↔ P) [d2 : Decidable P] (hx : x1 = x2) (hy : y1 = y2) :
-    (if b = true then x1 else y1) = @ite α P d2 x2 y2 := by
-  cases b <;> cases d2 with
-  | isFalse h => first | exact hy | exact False.elim (h (hp.mp rfl))
-  | isTrue h => first | exact hx | exact False.elim (Bool.noConfusion (hp.mpr h))
-theorem algebra_neg_congr {a1 a2 : BitVec 64} (ha : a1 = a2) : (-a1) = (-a2) :=
-  congrArg (fun v : BitVec 64 => -v) ha
-theorem algebra_add_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 + b1) = (a2 + b2) := by subst ha; subst hb; rfl
-theorem algebra_sub_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 - b1) = (a2 - b2) := by subst ha; subst hb; rfl
-theorem algebra_mul_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 * b1) = (a2 * b2) := by subst ha; subst hb; rfl
-theorem algebra_band_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 &&& b1) = (a2 &&& b2) := by subst ha; subst hb; rfl
-theorem algebra_bor_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 ||| b1) = (a2 ||| b2) := by subst ha; subst hb; rfl
-theorem algebra_bxor_congr {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (a1 ^^^ b1) = (a2 ^^^ b2) := by subst ha; subst hb; rfl
-theorem algebra_shl_congr {k : Nat} {a1 a2 : BitVec 64} (ha : a1 = a2) :
-    (a1 <<< k) = (a2 <<< k) := by subst ha; rfl
-theorem algebra_shr_congr {k : Nat} {a1 a2 : BitVec 64} (ha : a1 = a2) :
-    (a1 >>> k) = (a2 >>> k) := by subst ha; rfl
-theorem algebra_repeat_congr {k1 k2 x1 x2 s1 s2 : BitVec 64}
-    (hk : k1 = k2) (hx : x1 = x2) (hs : s1 = s2) :
-    HaleControl.repeatAdd k1 x1 s1 = HaleControl.repeatAdd k2 x2 s2 := by
-  subst hk; subst hx; subst hs; rfl
-theorem algebra_flag_true : (true = true) ↔ True := ⟨fun _ => True.intro, fun _ => rfl⟩
-theorem algebra_flag_false : (false = true) ↔ False := ⟨fun h => Bool.noConfusion h, False.elim⟩
-theorem algebra_flag_eq {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (decide (a1 = b1) = true) ↔ (a2 = b2) := by subst ha; subst hb; exact decide_eq_true_iff
-theorem algebra_flag_lt {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (decide (a1.toInt < b1.toInt) = true) ↔ (a2.toInt < b2.toInt) := by
-  subst ha; subst hb; exact decide_eq_true_iff
-theorem algebra_flag_le {a1 a2 b1 b2 : BitVec 64} (ha : a1 = a2) (hb : b1 = b2) :
-    (decide (a1.toInt ≤ b1.toInt) = true) ↔ (a2.toInt ≤ b2.toInt) := by
-  subst ha; subst hb; exact decide_eq_true_iff
-theorem algebra_flag_not {b : Bool} {P : Prop} (h : (b = true) ↔ P) : ((!b) = true) ↔ ¬ P := by
-  cases b with
-  | true => exact ⟨fun hc => Bool.noConfusion hc, fun hn => False.elim (hn (h.mp rfl))⟩
-  | false => exact ⟨fun _ hp => Bool.noConfusion (h.mpr hp), fun _ => rfl⟩
-theorem algebra_flag_and {a b : Bool} {P Q : Prop} (ha : (a = true) ↔ P) (hb : (b = true) ↔ Q) :
-    ((a && b) = true) ↔ (P ∧ Q) := Iff.trans (iff_of_eq (Bool.and_eq_true a b)) (and_congr ha hb)
-theorem algebra_flag_or {a b : Bool} {P Q : Prop} (ha : (a = true) ↔ P) (hb : (b = true) ↔ Q) :
-    ((a || b) = true) ↔ (P ∨ Q) := Iff.trans (iff_of_eq (Bool.or_eq_true a b)) (or_congr ha hb)
-theorem algebra_flag_imp {a b : Bool} {P Q : Prop} (ha : (a = true) ↔ P) (hb : (b = true) ↔ Q) :
-    (((!a) || b) = true) ↔ (P → Q) := by
-  cases a with
-  | true =>
-    have hP : P := ha.mp rfl
-    exact ⟨fun h _ => hb.mp h, fun h => hb.mpr (h hP)⟩
-  | false =>
-    exact ⟨fun _ hp => False.elim (Bool.noConfusion (ha.mpr hp)), fun _ => rfl⟩
-";
-
-fn term_has_if(t: &Term) -> bool {
+pub(in crate::verbs::check::lean) fn term_has_if(t: &Term) -> bool {
     match t {
         Term::Lit(_) | Term::Arg(_) => false,
         Term::Neg(x) | Term::BitNot(x) | Term::Shl(x, _) | Term::Shr(x, _) => term_has_if(x),
@@ -114,78 +57,6 @@ fn term_has_if(t: &Term) -> bool {
         | Term::BitXor(a, b) => term_has_if(a) || term_has_if(b),
         Term::Repeat(k, x, s) => term_has_if(k) || term_has_if(x) || term_has_if(s),
         Term::If(..) => true,
-    }
-}
-
-fn eval_word_eq(t: &Term) -> String {
-    if !term_has_if(t) {
-        return "rfl".to_string();
-    }
-    match t {
-        Term::Lit(_) | Term::Arg(_) => "rfl".to_string(),
-        Term::Neg(x) => format!("(algebra_neg_congr {})", eval_word_eq(x)),
-        Term::BitNot(x) => format!("(algebra_bxor_congr {} rfl)", eval_word_eq(x)),
-        Term::Shl(x, k) => format!("(algebra_shl_congr (k := {k}) {})", eval_word_eq(x)),
-        Term::Shr(x, k) => format!("(algebra_shr_congr (k := {k}) {})", eval_word_eq(x)),
-        Term::BitAnd(a, b) => {
-            format!("(algebra_band_congr {} {})", eval_word_eq(a), eval_word_eq(b))
-        }
-        Term::BitOr(a, b) => {
-            format!("(algebra_bor_congr {} {})", eval_word_eq(a), eval_word_eq(b))
-        }
-        Term::BitXor(a, b) => {
-            format!("(algebra_bxor_congr {} {})", eval_word_eq(a), eval_word_eq(b))
-        }
-        Term::Add(a, b) => format!("(algebra_add_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
-        Term::Sub(a, b) => format!("(algebra_sub_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
-        Term::Mul(a, b) => format!("(algebra_mul_congr {} {})", eval_word_eq(a), eval_word_eq(b)),
-        Term::Repeat(k, x, s) => format!(
-            "(algebra_repeat_congr {} {} {})",
-            eval_word_eq(k),
-            eval_word_eq(x),
-            eval_word_eq(s)
-        ),
-        Term::If(p, x, y) => format!(
-            "(algebra_if_congr {} {} {})",
-            eval_flag_iff(p),
-            eval_word_eq(x),
-            eval_word_eq(y)
-        ),
-    }
-}
-
-fn eval_flag_iff(p: &Condition<usize>) -> String {
-    match p {
-        Condition::Bool(true) => "algebra_flag_true".to_string(),
-        Condition::Bool(false) => "algebra_flag_false".to_string(),
-        Condition::Compare(op, a, b) => match op {
-            Compare::Eq => format!("(algebra_flag_eq {} {})", eval_word_eq(a), eval_word_eq(b)),
-            Compare::Ne => format!(
-                "(algebra_flag_not (algebra_flag_eq {} {}))",
-                eval_word_eq(a),
-                eval_word_eq(b)
-            ),
-            Compare::Lt => format!("(algebra_flag_lt {} {})", eval_word_eq(a), eval_word_eq(b)),
-            Compare::Le => format!("(algebra_flag_le {} {})", eval_word_eq(a), eval_word_eq(b)),
-            Compare::Gt => format!("(algebra_flag_lt {} {})", eval_word_eq(b), eval_word_eq(a)),
-            Compare::Ge => format!("(algebra_flag_le {} {})", eval_word_eq(b), eval_word_eq(a)),
-        },
-        Condition::Not(x) => format!("(algebra_flag_not {})", eval_flag_iff(x)),
-        Condition::And(a, b) => format!(
-            "(algebra_flag_and {} {})",
-            eval_flag_iff(a),
-            eval_flag_iff(b)
-        ),
-        Condition::Or(a, b) => format!(
-            "(algebra_flag_or {} {})",
-            eval_flag_iff(a),
-            eval_flag_iff(b)
-        ),
-        Condition::Implies(a, b) => format!(
-            "(algebra_flag_imp {} {})",
-            eval_flag_iff(a),
-            eval_flag_iff(b)
-        ),
     }
 }
 
@@ -222,9 +93,6 @@ pub(super) fn member_equality(
             .collect();
         let intro_binder = if inputs == 0 { "_" } else { "ρ" };
         let needs_congr = term_has_if(actual) || term_has_if(expected);
-        if needs_congr && !definitions.contains("theorem algebra_if_congr ") {
-            definitions.push_str(EVAL_CONGR_PRELUDE);
-        }
         let helper = format!("algebra_refines_{ordinal}_{idx}");
         if !definitions.contains(&format!("\ntheorem {helper} :")) {
             let (stmt, cert_body) =
@@ -234,9 +102,7 @@ pub(super) fn member_equality(
         }
         if needs_congr {
             format!(
-                "by intro {intro_binder}; exact Eq.trans {} (Eq.trans ({helper}{args}) (Eq.symm {}))",
-                eval_word_eq(actual),
-                eval_word_eq(expected)
+                "by intro {intro_binder}; refine HaleIR.eq_evalProp ?_; exact {helper}{args}"
             )
         } else {
             format!("by intro {intro_binder}; exact {helper}{args}")

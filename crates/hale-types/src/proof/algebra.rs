@@ -1767,6 +1767,9 @@ fn check_spec_domains(
                 Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
                     "list observations require receiver state".into(),
                 )),
+                Reference::Reply(_) => Err(Failure::InvalidFormula(
+                    "requires a method returning a record".into(),
+                )),
                 Reference::Result => Ok(FormulaVal::Typed(ret_dom.clone())),
                 Reference::Current(x) => {
                     if let Some(idx) = inputs.iter().position(|n| n == x) {
@@ -2101,6 +2104,9 @@ pub fn prove_function_contract(
         .bind(&mut |v| match v {
             Reference::Count(..) | Reference::Element(..) => Err(Failure::InvalidFormula(
                 "list observations require receiver state".into(),
+            )),
+            Reference::Reply(_) => Err(Failure::InvalidFormula(
+                "requires a method returning a record".into(),
             )),
             Reference::Result => {
                 fuel = fuel.checked_sub(term.nodes()).ok_or_else(|| {
