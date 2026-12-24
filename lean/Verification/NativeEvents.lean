@@ -42,6 +42,11 @@ def Term.low32 : Term → Term
   | .lit n => .lit (n % 2^32)
   | t => .band t (.lit (2^32 - 1))
 
+/-- The low half of a word, sign-extended: bit 31 inverted and its
+    weight taken away again. -/
+def Term.wide (t : Term) : Term :=
+  .plus (.bxor (.band t (.lit (2^32 - 1))) (.lit (2^31))) (-(2^31))
+
 /-- A word with its top bit inverted. The signed order of two such
     words is the unsigned order of the two they came from. -/
 def Term.flipped : Term → Term
@@ -127,6 +132,18 @@ def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :
     return .go pc (s.put r v)
   | a => some (.emit (.load a bytes) pc
       ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
+
+/-- An instruction that reads `bytes` bytes of memory and goes on with
+    the value, zero-extended. -/
+def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → State) (pc : Nat) :
+    Option Next :=
+  match a with
+  | .frame o => do
+    let (n,v) ← s.frame.lookup o
+    guard (n == bytes)
+    return .go pc (f s v)
+  | a => some (.emit (.load a bytes) pc
+      (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
 
 /-- A comparison with a literal. A value zero-extended from a narrower
     load is compared at that load's width. -/
@@ -323,6 +340,17 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       return ← s.probe a 1 imm (next+1)
     guard (reg % 8 == 0)
     return ← s.store a 1 (.lit imm) (next+1)
+  if op == 0x25 || (op == 0x81 && (code[p+1]?).any fun m => m / 64 == 3 && m / 8 % 8 == 4) then
+    -- AND of a register with imm32, in the short form for RAX and the
+    -- general one. A 64-bit operand size sign-extends the literal, and
+    -- only a non-negative one is read there. The flags are those of the
+    -- result against zero.
+    let (r, at_) ← if op == 0x25 then some (0, p+1)
+      else (code[p+1]?).map fun m => (m % 8 + 8 * (rex % 2), p+2)
+    let imm ← le32 code at_
+    guard (r != 4 && (!wide || imm < 2^31))
+    let v := Term.band (s.get r) (.lit imm)
+    return .go (at_+4) {s.put r v with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩}
   if op == 0x83 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let imm ← code[next]?
@@ -378,6 +406,17 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- depends on the low halves of the operands alone, and the high
     -- half of the destination is cleared.
     let (reg,operand,next) ← modrm base code (p+1) rex 0 s
+    if let .mem a := operand then
+      -- The same with the source a doubleword in memory. A store of a
+      -- register's low half is not followed.
+      guard (reg != 4 && op % 4 == 3)
+      return ← s.fetch a 4 (fun s y =>
+        if op == 0x8b then s.put reg y else
+        let x := s.get reg
+        let v := (if op < 0x08 then Term.add x y else if op < 0x10 then .bor x y
+          else if op < 0x28 then .band x y else .sub x y).low32
+        let logical := 0x08 ≤ op && op < 0x28
+        {s.put reg v with flags := if logical then some ⟨4, v, .lit 0, .eq⟩ else none}) next
     let .reg r := operand | none
     guard (r != 4 && reg != 4)
     let (dst, src) := if op % 4 < 2 then (r, reg) else (reg, r)
@@ -403,6 +442,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let sum := Term.add (s.get b) ((s.get index).doubled (sib / 64))
     if m / 64 == 0 then return .go (p+3) (s.put reg sum.low32)
     return .go (p+4) (s.put reg (sum.offset (signed (← code[p+3]?) 8)).low32)
+  if op == 0x0f && code[p+1]? == some 0xb6 then
+    -- MOVZX r,m8 clears everything above the byte.
+    let (reg,operand,next) ← modrm base code (p+2) rex 0 s
+    let .mem a := operand | none
+    guard (reg != 4)
+    return ← s.load a 1 reg next
   -- Everything below has a 64-bit operand size.
   guard wide
   if op == 0x0f then
@@ -631,11 +676,17 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (rd != 31 && rn != 31 && rm == rn)
     let x := s.get rn
     return .go (pc+4) (s.put rd (.pick 8 .lt x (.lit 0) (.lit 0) x))
-  if w &&& 0xffe0fc00 == 0x9b007c00 then
-    -- MUL Xd,Xn,Xm, which is MADD with the zero register added.
+  if [0x9b000000, 0x9b200000, 0x9ba00000].contains (w &&& 0xffe08000) then
+    -- MADD Xd,Xn,Xm,Xa, and SMADDL and UMADDL Xd,Wn,Wm,Xa, which
+    -- sign-extend and zero-extend the two halves they multiply. MUL,
+    -- SMULL and UMULL add the zero register.
     let rm := (w >>> 16) % 32
+    let ra := (w >>> 10) % 32
     guard (rd != 31 && rn != 31 && rm != 31)
-    return .go (pc+4) (s.put rd (.mul (s.get rn) (s.get rm)))
+    let half := (w >>> 21) % 2 == 1
+    let extend := if !half then id else if (w >>> 23) % 2 == 1 then Term.low32 else Term.wide
+    let v := Term.mul (extend (s.get rn)) (extend (s.get rm))
+    return .go (pc+4) (s.put rd (if ra == 31 then v else .add (s.get ra) v))
   if w &&& 0xffc00000 == 0xd3400000 then
     -- LSL Xd,Xn,#n for n from one to three, which is UBFM with
     -- immr = 64 - n and imms = 63 - n.
