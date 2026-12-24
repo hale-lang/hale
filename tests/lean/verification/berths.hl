@@ -27,5 +27,8 @@ fn main() {
     std::test::assert(berths[0] == 21 && berths[3] == 24, "entered");
     std::test::assert(enter(berths, 4, 9) == 0 && enter(berths, -1, 9) == 0, "no such berth");
     std::test::assert(enter(berths, 2305843009213693952, 9) == 0, "nor one whose offset wraps");
-    std::test::assert(berths[0] == 21 && berths[1] == 12 && berths[2] == 13 && berths[3] == 24, "nothing written");
+    std::test::assert(
+        berths[0] == 21 && berths[1] == 12 && berths[2] == 13 && berths[3] == 24,
+        "nothing written",
+    );
 }

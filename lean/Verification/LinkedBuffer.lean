@@ -1468,18 +1468,47 @@ theorem arcs_has {x : Term} {a : Arc} {ts : List (Test × Bool)} (took : Taken r
     · exact tested_has took h
   · exact tested_has took h
 
-/-- No word passes the tests. Each word tested is tried. -/
+/-- A test of two literals that does not come out so. -/
+def Test.absurd (t : Test) (v : Bool) : Bool :=
+  match t.a.peel, t.b.peel with
+  | (none, a), (none, b) => t.rel.test t.bytes a b != v
+  | _, _ => false
+
+theorem Test.absurd_word {t : Test} {v : Bool} (h : t.absurd v = true) : t.word reg c ≠ v := by
+  have pa := Term.peel_word (reg := reg) (c := c) t.a
+  have pb := Term.peel_word (reg := reg) (c := c) t.b
+  unfold Test.absurd at h
+  split at h
+  · rename_i ha hb
+    simp only [ha, hb, base, BitVec.zero_add] at pa pb
+    unfold Test.word
+    rw [pa, pb]
+    simpa using h
+  · cases h
+
+theorem Taken.each {ts : List (Test × Bool)} (took : Taken reg c ts) :
+    ∀ p ∈ ts, p.1.word reg c = p.2 := by
+  induction ts with
+  | nil => intro p hp; cases hp
+  | cons q ts ih =>
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact took.1
+    · exact ih took.2 p hp
+
+/-- No word passes the tests. Each word tested is tried, and a test of
+    two literals by itself. -/
 def refuted (ts : List (Test × Bool)) : Bool :=
   ts.any fun p => match p.1.arc p.2 with
     | some (x, _) => vacant (arcs x ts)
-    | none => false
+    | none => p.1.absurd p.2
 
 theorem refuted_none {ts : List (Test × Bool)} (h : refuted ts = true) : ¬ Taken reg c ts := by
   intro took
-  obtain ⟨p, _, hp⟩ := List.any_eq_true.mp h
+  obtain ⟨p, mem, hp⟩ := List.any_eq_true.mp h
   split at hp
   · exact vacant_none hp _ fun a ha => arcs_has took ha
-  · cases hp
+  · exact Test.absurd_word hp (took.each p mem)
 
 /-- What is left to show under tests that may rule each other out. -/
 def possible (ts : List (Test × Bool)) (x : Option (List Condition)) : Option (List Condition) :=
