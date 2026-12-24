@@ -174,9 +174,13 @@ fn the_keyed_session_uses_actual_runtime_ids_and_one_shared_history() {
         assert!(proof.contains(&format!("theorem c_{ordinal} : HaleHistory.Keyed.Checked")));
         assert!(proof.contains(&format!("records_{ordinal}.keys")));
         let main = fs::read_to_string(dir.join("pkg/Main.lean")).unwrap();
-        let name = if ordinal == 2 { "Demo.once" } else { "Floor.stamped" };
+        let (name, rule) = if ordinal == 2 {
+            ("Demo.once", "Requests.Replies.id.session")
+        } else {
+            ("Floor.stamped", "Orders.Stamps.serial.session")
+        };
         assert!(main.contains(&format!(
-            "theorem HaleClaims.{name} : type_of% @_root_.c_{ordinal} := @_root_.c_{ordinal}"
+            "theorem HaleClaims.{name} : HaleHistory.Keyed.Checked _root_.HaleSessionRules.{rule} := @_root_.c_{ordinal}"
         )), "{main}");
         assert!(!main.contains("theorem HaleLinked."));
         assert!(proof.contains(&format!("theorem records_{ordinal} : HaleHistory.Keyed.Records.Projects record_handler_{ordinal}")));
@@ -322,7 +326,10 @@ fn public_claims_keep_hale_names_without_shadowing_lean_or_the_certificate() {
     let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
     let report = manifest(&dir);
     for (i, name) in ["add", "c_1", "theorem"].iter().enumerate() {
-        assert!(main.contains(&format!("theorem HaleClaims.Nat.{name} : type_of% @_root_.c_{i} := @_root_.c_{i}")));
+        let line = main.lines()
+            .find(|s| s.starts_with(&format!("theorem HaleClaims.Nat.{name} : ")))
+            .unwrap();
+        assert!(!line.contains("type_of%") && line.ends_with(&format!(":= @_root_.c_{i}")), "{line}");
         let row = &report["theorems"][i];
         assert_eq!(row["theorem"], format!("c_{i}"));
         let line = row["line"].as_u64().unwrap() as usize;

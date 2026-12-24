@@ -24,6 +24,7 @@
 //! projection cannot carry, such as `cover keys` without an interval,
 //! appears in the manifest with its reason and has no theorem.
 
+use crate::verbs::lean_evidence::lean_list;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -2114,7 +2115,7 @@ struct NotEmitted {
 }
 
 /// A Lean string literal.
-fn lean_string(s: &str) -> String {
+pub(crate) fn lean_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -2125,10 +2126,6 @@ fn lean_string(s: &str) -> String {
     }
     out.push('"');
     out
-}
-
-fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
-    format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
 }
 
 /// A lowered claim: the operands the package states, by index, with the
@@ -3321,6 +3318,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut has_interval = false;
     let mut transfers = Vec::new();
     let mut expanded_rows = None;
+    let mut public_names = names::Names::new(snap, &bundle, laws, &table);
     let mut histories = BTreeMap::new();
     let mut deliveries = BTreeMap::new();
     let mut incoming = BTreeMap::new();
@@ -3433,6 +3431,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     }
                     has_interval |= evidence.iter().any(replay::uses_interval);
                     let (statement, proof, extra) = replay::statement(&evidence, row.ordinal, &mut structural_definitions, routine_sites);
+                    public_names.terms(row.ordinal, model, q, &evidence);
                     transfers.extend(extra);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -4113,6 +4112,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 // recursion limit at a few hundred.
                 let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
                 let n = t.ordinal;
+                if let Some(row) = table.rows.iter().find(|r| r.ordinal == n) {
+                    public_names.graph(n, &row.law, &md);
+                }
                 let proof = if matches!(t.slice, Slice::Expanded(_)) {
                     format!("HaleExpanded.sound claim_{n} {md} (by decide +kernel)")
                 } else if absent(t) {
@@ -4152,9 +4154,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
+    let mut sampled = Vec::new();
     if with_derivation && !sampling.is_empty() {
         pr.push_str(include_str!("../../../../../lean/Verification/Sampling.lean"));
-        let mut rows = Vec::new();
         let mut capacity = false;
         let mut output = false;
         let mut visibility = false;
@@ -4183,9 +4185,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 scene = true;
             }
             law.emit(&mut pr);
-            rows.push(law.row);
+            sampled.push(law.row);
         }
-        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::Value::Array(rows)));
+        extra.push_str(&format!("  \"sampling\": {},\n", serde_json::to_string(&sampled).unwrap()));
     }
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
@@ -4227,17 +4229,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
         extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
     }
-    let names = names::Names::new(snap, &bundle, laws, &table);
-    let mut public = String::new();
+    let mut public = public_names.definitions();
     for t in &theorems {
-        names.model(&mut public, t.ordinal);
+        public_names.model(&mut public, t.ordinal);
     }
     for (n, _) in restarts {
-        names.counterexample(&mut public, n);
+        public_names.counterexample(&mut public, n);
     }
     if let Some(path) = opts.artifact {
         let (mut module, artifact) =
-            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states)?;
+            artifact::emit(snap, path, model, &replay_checks, &table, &p, &theorems, &model_of, &stable, &lifecycle, &states, &sampled)?;
         for part in replay::buffer::TRACE {
             if files["Proofs.lean"].contains(part) {
                 module = module.replace(part, "");
@@ -4245,7 +4246,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         }
         files.insert("Artifact.lean".into(), module);
         files.get_mut("Main.lean").unwrap().push_str("import Artifact\n");
-        names.linked(&mut public, &artifact["bindings"]);
+        public_names.linked(&mut public, &artifact["bindings"]);
         let meta = format!("  \"artifact\": {artifact},\n");
         extra.push_str(&meta);
         extra.push_str(&crate::verbs::build::build_record::manifest_field(path, &meta));

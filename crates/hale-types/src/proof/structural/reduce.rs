@@ -545,6 +545,60 @@ fn induct_using(
     .map(|open| open.is_none())
 }
 
+fn induct_steps(
+    ir: &Program,
+    family: usize,
+    lemma: &mut Lemma,
+    fuel: &mut usize,
+    mut rewrite: impl FnMut(&mut Value, &mut Value, &Hypothesis<'_>, &mut usize) -> Checked<()>,
+) -> Checked<Option<usize>> {
+    let mut laws = Vec::new();
+    let mut branches = Vec::new();
+    let n = lemma.params.len() + 1;
+    for (tag, (_, fields)) in ir.families[family].variants.iter().enumerate() {
+        let args = (0..fields.len()).map(|i| Slot(n + i)).collect();
+        let mut slots = vec![Construct(family, tag, args)];
+        slots.extend((1..n).map(Slot));
+        let children = fields
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t == Sort::Data(family))
+            .map(|(i, _)| n + i)
+            .collect();
+        let h = Hypothesis::induction(lemma, children);
+        let mut eval = |x| {
+            reduce_with(
+                Reduction::Induction,
+                ir,
+                bind_with(Reduction::Induction, x, &slots, fuel)?,
+                Some(&h),
+                DEPTH,
+                fuel,
+            )
+        };
+        let context = |failure: Failure| failure.at(ir, family, tag, lemma);
+        let (mut left, mut right) = (
+            eval(&lemma.left).map_err(context)?,
+            eval(&lemma.right).map_err(context)?,
+        );
+        if left != right {
+            rewrite(&mut left, &mut right, &h, fuel).map_err(context)?;
+        }
+        let checkpoint = laws.len();
+        if !equal(&left, &right, &mut laws) {
+            laws.truncate(checkpoint);
+            let Some(check) = guarded::guarded(left, right, &lemma.params, fields, fuel, true)
+            else {
+                return Ok(Some(tag));
+            };
+            branches.push(check);
+        }
+    }
+    lemma.guarded = branches;
+    lemma.bits = laws;
+    Ok(None)
+}
+
 // None means that all constructors closed. Otherwise retain the
 // first failed tag without re-evaluating the input.
 fn induct_case(

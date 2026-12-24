@@ -98,15 +98,45 @@ dictionary, at most 318 transmitted widths of at most 16384 entries
 each fit easily in one word. The general sum theorem itself is a word
 identity.
 
-The two decoders share the parser. Their equality cannot detect a
-common parsing error. For example, changing the ordering key breaks
-`canonical_entries` while the stream comparison can still pass.
-The local contracts do not amount to an independently proved full RFC
-parser, a proof of every intermediate cursor, or a compressor round trip.
+The two decoders in `dynamic_block.hl` share the block parser and the
+RFC 1951 §3.2.5 length/distance code tables. Three companion M3 suites
+close the remaining target-independent codec, sliding-window, table and
+overlapping-copy obligations over the same library:
+
+- [`rfc_tables.hl`](../tests/lean/verification/rfc_tables.hl) checks the
+  computed `extra`, `lengthBase`, `distanceExtra`, `distanceBase` and
+  `power` helpers — together with single-word packed lookup tables
+  (`base | (extra << 16) | (((1 << extra) - 1) << 20)`) — against
+  explicit 29-entry length (`257..=285`, `286..=287` rejected) and
+  30-entry distance (`0..=29`, `30..=31` rejected) specifications from
+  RFC 1951 §3.2.5 across all 64-bit inputs.
+- [`sliding_window.hl`](../tests/lean/verification/sliding_window.hl)
+  proves bounded `window`-sized sliding-history retention (`windowCap`
+  with `c_0_capacity` and `c_0_capacity_bytes` `word_fit`, `trimLaw` and
+  `loadLaw`), direct overlapping copy-run execution (`copyRunWindow` vs
+  `copyRunSpec` across arbitrary negotiated windows), bounded-window
+  plan expansion (`windowedBounded` vs `windowSpec`), and a single-pass
+  fused frame decoder (`inflateSinglePass` / `streamCheckedWindow`,
+  combining `room` limiting, `window`-bounded history maintenance and
+  online Adler-32 accumulation + trailer verification with no second
+  `Output` traversal) against `frameSpec` over arbitrary wire `Octets`,
+  preserving emitted byte prefixes, exact malformed-input precedence
+  (`Short`/`Header`/`Dictionary`/`Reserved`/`Length`/`Distance` before
+  `Full`; `Full` before `Trailing`/`Checksum`) and unconditional output
+  capacity + byte-fit (`c_19_capacity`, `c_19_capacity_buffer`,
+  `c_19_capacity_bytes`).
+- [`overlap_codec.hl`](../tests/lean/verification/overlap_codec.hl)
+  extends round-trip verification beyond distance-one runs to periodic
+  self-overlapping matches (`length > distance` at `distance = 2` and
+  `distance = 5`, including extra length and extra distance bits) and an
+  eight-state coalescing encoder `compactOverlap` proved lossless and
+  verified end-to-end through both `baseline` and `inflateSinglePass` to
+  `observed(xs, n)` with `c_19_capacity_bytes`.
+
 The checked execution starts at the extracted typed equations. Source
-extraction and runtime representation remain trusted until separately
-validated. Running the block reader on either backend supplies no artifact
-proof.
+extraction, runtime representation and target-linked instruction or
+linear-memory bindings remain separate obligations until validated
+against a linked binary or Wasm module.
 
 ## Reproduction
 
@@ -116,7 +146,11 @@ hale run "$source_file"
 hale verify "$source_file" --lean dynamic --lean-derive
 hale verify "$source_file" --lean-derive --check-lean dynamic
 hale ingest-lean --fold-imports --package dynamic -o dynamic-audit
+hale verify tests/lean/verification/rfc_tables.hl --lean tables --lean-derive --check-lean tables
+hale verify tests/lean/verification/sliding_window.hl --lean window --lean-derive --check-lean window
+hale verify tests/lean/verification/overlap_codec.hl --lean overlap --lean-derive --check-lean overlap
 cargo test --release -p hale-cli --test lean_verify -- structural::dynamic
+cargo test --release -p hale-cli --test lean_verify -- structural::compression_m3
 ```
 
 The regression changes eight independent aspects of the reader and

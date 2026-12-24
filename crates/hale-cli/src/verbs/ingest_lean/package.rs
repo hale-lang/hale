@@ -16,6 +16,7 @@ mod components;
 mod device;
 mod inferred;
 mod lifecycle;
+mod methods;
 mod origin;
 mod structural;
 mod wasm;
@@ -737,7 +738,7 @@ fn inventory_with_origins<'a>(
                 }
                 match row["status"].as_str() {
                     Some("linked") => {
-                        components::linked(row, id)?;
+                        components::linked(row, id, a["target"].as_str().unwrap_or_default())?;
                         let root = origins.read(row, "theorem")?;
                         if !(alone || roots.contains(format!("execution_{id}").as_str())) || !roots.insert(root) {
                             return Err(format!("missing source execution for linked buffer {id}"));
@@ -1190,6 +1191,7 @@ fn inventory_with_origins<'a>(
 /// The transitive cone of a caller can contain several valid leaves.
 fn check_callees(m: &Value, declarations: &BTreeMap<String, Decl>) -> Result<(), String> {
     device::check_callees(m, declarations)?;
+    wasm::check_values(m, declarations)?;
     for row in m["mapped_weights"].as_array().into_iter().flatten() {
         let name = theorem(row, "theorem")?;
         let transfer = theorem(row, "transfer")?;
@@ -1482,13 +1484,14 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
         structural::check(row, &rows)?;
     }
     structural::linked(&manifest["artifact"], &rows)?;
-    structural::observations(&manifest, &lake, dir, &path)?;
+    structural::observations(&manifest, &rows, &lake, dir, &path)?;
     check_callees(&manifest, &rows)?;
     byte_output::dependencies(&manifest, &rows, &lake, dir, &path)?;
     components::links(&manifest, &rows)?;
     sampling::check(&manifest, &rows)?;
     sampling::confirm(&manifest, &lake, dir, &path)?;
     wasm_receiver::histories(&manifest, &rows)?;
+    methods::check(&manifest, &rows)?;
     let (src, mut coverage) = project(&input, &rows, &roots, "package", fold)?;
     println!("{} claims, {} model theorems, {} linked claims, {} theorem roots, {} declarations, {} flagged",
         summary["claims"],summary["model_theorems"],summary["linked_claims"],roots.len(),

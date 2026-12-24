@@ -1,0 +1,471 @@
+import "./deflate" as wire {
+    Octets,
+    Item,
+    Plan,
+    Action,
+    Output,
+    ResultCode,
+    Envelope,
+    Field,
+    put,
+    octets,
+    take,
+    at,
+    load,
+    expand,
+    limit,
+    stream,
+    windowSpec,
+    windowed,
+    aStep,
+    bStep,
+    digest,
+    inspect,
+    fields,
+    prefix,
+    compressed,
+    trailer,
+    allowance,
+    deliver,
+    framedBlock,
+    allBytes,
+    checkedPrefix,
+    restricted,
+    clippedDelivery,
+    delivery,
+    baseline,
+    status,
+    totalBytes
+};
+
+// Bounded sliding-window retention: drop the oldest cell before inserting
+// a new byte so the retained history never exceeds `w` octets.
+fn trimStep(h: Octets, w: Int) -> Octets {
+    return match h.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> if w == 0 {
+            Octets { node: Item::End }
+        } else {
+            if w - 1 == 0 {
+                Octets { node: Item::End }
+            } else {
+                put(x, trimStep(t, w - 1))
+            }
+        },
+    };
+}
+
+fn trimFromFull(h: Octets, w: Int) -> Octets {
+    return if w == 0 { Octets { node: Item::End } } else { take(h, w - 1) };
+}
+
+fn trimmedStep(h: Octets, w: Int) -> Octets {
+    return trimStep(take(h, w), w);
+}
+
+fn pushBounded(x: Int, h: Octets, w: Int) -> Octets {
+    return if w == 0 {
+        Octets { node: Item::End }
+    } else {
+        put(x, trimStep(h, w))
+    };
+}
+
+fn limitOctets(xs: Octets, w: Int) -> Octets {
+    return match xs.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> if w == 0 {
+            Octets { node: Item::End }
+        } else {
+            Octets { node: Item::More(x, limitOctets(t, w - 1)) }
+        },
+    };
+}
+
+fn windowBytes(h: Octets, w: Int) -> Octets {
+    return match h.node {
+        Item::End -> Octets { node: Item::End },
+        Item::More(x, t) -> if w == 0 {
+            Octets { node: Item::End }
+        } else {
+            Octets { node: Item::More(x & 255, windowBytes(t, w - 1)) }
+        },
+    };
+}
+
+fn windowBytesSpec(h: Octets, w: Int) -> Octets {
+    return limitOctets(octets(h), w);
+}
+
+fn windowLoad(h: Octets, d: Int, rem: Int) -> Int {
+    return match h.node {
+        Item::End -> 256,
+        Item::More(b, t) -> if d < 1 {
+            256
+        } else {
+            if d > rem {
+                256
+            } else {
+                if d == 1 { b & 255 } else { windowLoad(t, d - 1, rem - 1) }
+            }
+        },
+    };
+}
+
+fn guardedAt(h: Octets, d: Int, w: Int) -> Int {
+    return if d < 1 {
+        256
+    } else {
+        if d > w { 256 } else { at(h, d) }
+    };
+}
+
+fn trimmedWindowLoad(h: Octets, d: Int, w: Int) -> Int {
+    return windowLoad(take(h, w), d, w);
+}
+
+// Direct overlapping copy-run execution with an arbitrary negotiated window
+// and bounded sliding-window history maintenance.
+type Span { node: Steps = Steps::End; }
+type Steps = enum { End, Next(Span) };
+
+fn expandCopyRun(n: Span, h: Octets, d: Int, window: Int) -> Output {
+    return match n.node {
+        Steps::End -> Output { node: ResultCode::End },
+        Steps::Next(rest) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if load(h, d) == 256 {
+                Output { node: ResultCode::Distance }
+            } else {
+                Output {
+                    node: ResultCode::Byte(
+                        load(h, d),
+                        expandCopyRun(rest, put(load(h, d), h), d, window),
+                    ),
+                }
+            }
+        },
+    };
+}
+
+fn copyRunSpec(n: Span, room: Int, h: Octets, d: Int, window: Int) -> Output {
+    return limit(expandCopyRun(n, h, d, window), room);
+}
+
+fn copyRunUnbounded(n: Span, room: Int, h: Octets, d: Int, window: Int) -> Output {
+    return match n.node {
+        Steps::End -> Output { node: ResultCode::End },
+        Steps::Next(rest) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if load(h, d) == 256 {
+                Output { node: ResultCode::Distance }
+            } else {
+                if room == 0 {
+                    Output { node: ResultCode::Full }
+                } else {
+                    Output {
+                        node: ResultCode::Byte(
+                            load(h, d),
+                            copyRunUnbounded(rest, room - 1, put(load(h, d), h), d, window),
+                        ),
+                    }
+                }
+            }
+        },
+    };
+}
+
+fn copyRunWindow(n: Span, room: Int, h: Octets, d: Int, window: Int) -> Output {
+    return match n.node {
+        Steps::End -> Output { node: ResultCode::End },
+        Steps::Next(rest) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if ((d - 1) & 32767) == d - 1 {
+                if windowLoad(h, d, window) == 256 {
+                    Output { node: ResultCode::Distance }
+                } else {
+                    if room == 0 {
+                        Output { node: ResultCode::Full }
+                    } else {
+                        Output {
+                            node: ResultCode::Byte(
+                                windowLoad(h, d, window),
+                                copyRunWindow(
+                                    rest,
+                                    room - 1,
+                                    pushBounded(windowLoad(h, d, window), h, window),
+                                    d,
+                                    window,
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Output { node: ResultCode::Distance }
+            }
+        },
+    };
+}
+
+fn copyRunFromWindow(n: Span, room: Int, h: Octets, d: Int, window: Int) -> Output {
+    return copyRunWindow(n, room, take(h, window), d, window);
+}
+
+// Bounded-window plan expander over arbitrary literal/copy/error plans.
+fn streamWindow(s: Plan, room: Int, h: Octets, window: Int) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> Output { node: ResultCode::End },
+        Action::End -> Output { node: ResultCode::End },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> if room == 0 {
+            Output { node: ResultCode::Full }
+        } else {
+            Output {
+                node: ResultCode::Byte(
+                    x,
+                    streamWindow(t, room - 1, pushBounded(x, h, window), window),
+                ),
+            }
+        },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if ((d - 1) & 32767) == d - 1 {
+                if windowLoad(h, d, window) == 256 {
+                    Output { node: ResultCode::Distance }
+                } else {
+                    if room == 0 {
+                        Output { node: ResultCode::Full }
+                    } else {
+                        Output {
+                            node: ResultCode::Byte(
+                                windowLoad(h, d, window),
+                                streamWindow(
+                                    t,
+                                    room - 1,
+                                    pushBounded(windowLoad(h, d, window), h, window),
+                                    window,
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Output { node: ResultCode::Distance }
+            }
+        },
+    };
+}
+
+fn streamFromWindow(s: Plan, room: Int, h: Octets, window: Int) -> Output {
+    return streamWindow(s, room, take(h, window), window);
+}
+
+fn windowedBounded(s: Plan, n: Int, window: Int) -> Output {
+    return streamWindow(s, n, Octets { node: Item::End }, window);
+}
+
+// Single-pass fused stream decoder: enforces `room`, maintains at most
+// `window` history bytes, accumulates Adler-32 online, and verifies the
+// 32-bit trailer at completion without a second Output pass.
+fn streamCheckedWindow(
+    s: Plan,
+    room: Int,
+    h: Octets,
+    window: Int,
+    w: Int,
+    a: Int,
+    b: Int
+) -> Output {
+    return match s.node {
+        Action::Length -> Output { node: ResultCode::Length },
+        Action::Boundary(t) -> if digest(a, b) == w {
+            Output { node: ResultCode::End }
+        } else {
+            Output { node: ResultCode::Checksum }
+        },
+        Action::End -> if digest(a, b) == w {
+            Output { node: ResultCode::End }
+        } else {
+            Output { node: ResultCode::Checksum }
+        },
+        Action::Short -> Output { node: ResultCode::Short },
+        Action::Header -> Output { node: ResultCode::Header },
+        Action::Reserved -> Output { node: ResultCode::Reserved },
+        Action::Trailing -> Output { node: ResultCode::Trailing },
+        Action::Literal(x, t) -> if room == 0 {
+            Output { node: ResultCode::Full }
+        } else {
+            Output {
+                node: ResultCode::Byte(
+                    x,
+                    streamCheckedWindow(
+                        t,
+                        room - 1,
+                        pushBounded(x, h, window),
+                        window,
+                        w,
+                        aStep(a, x),
+                        bStep(b, a, x),
+                    ),
+                ),
+            }
+        },
+        Action::Copy(d, t) -> if d > window {
+            Output { node: ResultCode::Distance }
+        } else {
+            if ((d - 1) & 32767) == d - 1 {
+                if windowLoad(h, d, window) == 256 {
+                    Output { node: ResultCode::Distance }
+                } else {
+                    if room == 0 {
+                        Output { node: ResultCode::Full }
+                    } else {
+                        Output {
+                            node: ResultCode::Byte(
+                                windowLoad(h, d, window),
+                                streamCheckedWindow(
+                                    t,
+                                    room - 1,
+                                    pushBounded(windowLoad(h, d, window), h, window),
+                                    window,
+                                    w,
+                                    aStep(a, windowLoad(h, d, window)),
+                                    bStep(b, a, windowLoad(h, d, window)),
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Output { node: ResultCode::Distance }
+            }
+        },
+    };
+}
+
+fn twoPassBoundedStream(
+    s: Plan,
+    room: Int,
+    h: Octets,
+    window: Int,
+    w: Int,
+    a: Int,
+    b: Int
+) -> Output {
+    return inspect(streamWindow(s, room, h, window), w, a, b);
+}
+
+fn checkedWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return streamCheckedWindow(s, n, Octets { node: Item::End }, window, w, 1, 0);
+}
+
+fn twoPassBoundedWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return inspect(windowedBounded(s, n, window), w, 1, 0);
+}
+
+fn twoPassWindowed(s: Plan, n: Int, window: Int, w: Int) -> Output {
+    return inspect(windowed(s, n, window), w, 1, 0);
+}
+
+fn payloadSpec(p: Envelope) -> Output {
+    return match p.node {
+        Field::Missing -> Output { node: ResultCode::Short },
+        Field::Pending(n, w) -> Output { node: ResultCode::Short },
+        Field::Invalid -> Output { node: ResultCode::Header },
+        Field::Preset -> Output { node: ResultCode::Dictionary },
+        Field::Body(body, w, window) -> inspect(
+            expand(framedBlock(body), Octets { node: Item::End }, window),
+            w,
+            1,
+            0,
+        ),
+    };
+}
+
+fn readBytesSinglePass(p: Envelope, n: Int) -> Output {
+    return deliver(
+        p,
+        checkedWindowed(framedBlock(compressed(p)), n, allowance(p), trailer(p)),
+    );
+}
+
+fn inflateSinglePass(xs: Octets, n: Int) -> Output {
+    return readBytesSinglePass(prefix(xs, 0, 0), n);
+}
+
+fn frameSpec(xs: Octets, n: Int) -> Output {
+    return limit(payloadSpec(fields(xs, 0, 0)), n);
+}
+
+fn tick(n: Span) -> Span {
+    return Span { node: Steps::Next(n) };
+}
+
+group windowSlices = { windowBytes };
+group trimSteps = { trimmedStep };
+group loadSteps = { trimmedWindowLoad };
+group copyUnbounded = { copyRunUnbounded };
+group copyWindows = { copyRunFromWindow };
+group rawStreams = { stream };
+group expansions = { windowed };
+group boundedWindows = { windowedBounded };
+group clipped = { checkedPrefix };
+group boundedDelivery = { clippedDelivery };
+group twoPassStreams = { twoPassBoundedStream };
+group twoPassBoundedWindows = { twoPassBoundedWindowed };
+group checkedWindows = { checkedWindowed };
+group envelopeScalar = { allBytes };
+group headerParsers = { prefix };
+group scalarFrames = { baseline };
+group singlePassDecoders = { inflateSinglePass };
+claims {
+    windowCap: require refines(all windowSlices, windowBytesSpec);
+    trimLaw: require refines(all trimSteps, trimFromFull);
+    loadLaw: require refines(all loadSteps, guardedAt);
+    copyRunLimit: require refines(all copyUnbounded, copyRunSpec);
+    copyRunInv: require refines(all copyUnbounded, copyRunFromWindow);
+    boundedCopyRun: require refines(all copyWindows, copyRunSpec);
+    streamInv: require refines(all rawStreams, streamFromWindow);
+    windowedBridge: require refines(all expansions, windowedBounded);
+    expansion: require refines(all expansions, windowSpec);
+    boundedWindowLaw: require refines(all boundedWindows, windowSpec);
+    clippedLaw: require refines(all clipped, restricted);
+    failures: require refines(all boundedDelivery, delivery);
+    fusedStreamInv: require refines(all twoPassStreams, streamCheckedWindow);
+    fusedBridge: require refines(all twoPassBoundedWindows, checkedWindowed);
+    fusedWindowLaw: require refines(all checkedWindows, twoPassWindowed);
+    outcomes: require refines(all envelopeScalar, payloadSpec);
+    headerLaw: require refines(all headerParsers, fields);
+    scalarFrame: require refines(all scalarFrames, frameSpec);
+    singlePassBaseline: require refines(all singlePassDecoders, baseline);
+    singlePassFrame: require refines(all singlePassDecoders, frameSpec);
+}
+
+fn main() {
+    let end = Octets { };
+    let ab = put(66, put(65, end));
+    let four = tick(tick(tick(tick(Span { }))));
+    let overlap = copyRunWindow(four, 4, ab, 2, 2);
+    std::test::assert(totalBytes(overlap) == 262, "periodic overlap in 2-byte window");
+    std::test::assert(status(overlap) == 0, "exact room for overlap");
+    std::test::assert(
+        status(copyRunWindow(four, 4, ab, 2, 1)) == 4,
+        "distance exceeding negotiated window rejected",
+    );
+    std::test::assert(
+        status(copyRunWindow(four, 0, ab, 2, 1)) == 4,
+        "distance error precedes output full",
+    );
+    std::test::assert(status(inflateSinglePass(put(120, put(1, end)), 2)) == 1, "short trailer");
+    std::test::assert(status(inflateSinglePass(put(136, end), 2)) == 2, "invalid CINFO > 7");
+    std::test::assert(status(inflateSinglePass(put(120, put(32, end)), 2)) == 7, "preset FDICT");
+}

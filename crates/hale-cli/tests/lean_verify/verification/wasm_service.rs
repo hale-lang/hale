@@ -331,6 +331,58 @@ fn audit(dir: &Path, out: &str) -> (i32, String, String) {
     )
 }
 
+#[test]
+fn wasm_service_and_ordered_array_keep_both_heaps_in_one_package() {
+    if !available() {
+        return;
+    }
+    let dir = dial("wasm-service-array");
+    let file = dir.join("main.hl");
+    let dial = fs::read_to_string(&file).unwrap();
+    let berths = fs::read_to_string(repo().join("tests/lean/verification/berths.hl")).unwrap();
+    let (trade, _) = berths.split_once("fn enter(").unwrap();
+    // A main locus owns the claims. Keep an actual call in its run
+    // so that both the service and the array function reach the link.
+    let dial = dial
+        .replace(
+            "    claims {",
+            "    claims {\n        settled: require terminates(all trades);",
+        )
+        .replace(
+            "    run() {",
+            "    run() {\n        let mut row = [11, 12, 13, 14];\n        std::test::assert(trade(row) == 3, \"trade\");",
+        );
+    fs::write(&file, format!("{trade}group trades = {{ trade }};\n{dial}")).unwrap();
+    build(&dir);
+    let (code, out, err) = prove(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let artifact = &package["artifact"];
+    let array = &artifact["buffers"][0];
+    assert_eq!(array["symbol"], "trade");
+    assert_eq!(array["status"], "linked");
+    let service = artifact["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["profile"] == "wasm-service" && entry["symbol"] == "Relay.rotate")
+        .unwrap();
+    let (code, out, err) = audit(&dir, "mixed");
+    assert_eq!(code, 0, "{out} {err}");
+    let roots = fs::read_to_string(dir.join("mixed/roots.txt")).unwrap();
+    for name in [
+        &array["theorem"],
+        &service["storage"],
+        &service["invocation"],
+    ] {
+        assert!(
+            roots.lines().any(|s| s == name.as_str().unwrap()),
+            "{roots}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn check_receiver_history(dir: &std::path::Path) {
     let (code, out, err) = audit(dir, "receiver-history");
     assert_eq!(code, 0, "{out} {err}");
@@ -1055,6 +1107,7 @@ fn scalar_adapter_proves_the_reference_but_cannot_credit_a_partial_group() {
     let proof = fs::read_to_string(dir.join("pkg/Artifact.lean")).unwrap();
     assert!(proof.contains("HaleReference.member c_0.2.2"));
     assert!(proof.contains("Scalar.attempts"));
+    audit_method_group(&dir, "app.wasm");
     // Same store, changed returned word. Check against the original law.
     fs::write(
         &path,
@@ -1100,6 +1153,17 @@ fn direct_receiver_retains_the_old_word_and_the_untouched_field() {
             "{artifact}"
         );
     }
+    // This direct service has an invocation but no separate step.
+    assert!(entry.get("method_step").is_none());
+    let (code, out, err) = audit_methods(&dir, "app.wasm", &package, "valid");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut changed = package.clone();
+    changed["artifact"]["bindings"][0]["observation"] = "method-commit-and-receipt".into();
+    let (code, out, err) = audit_methods(&dir, "app.wasm", &changed, "receipt");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("method observation mismatch"), "{out} {err}");
+    assert!(!dir.join("receipt/coverage.json").exists());
+    fs::write(dir.join("pkg/MANIFEST.json"), package.to_string()).unwrap();
     // Redirect the actual store to the other valid, aligned field.
     // The value returned from the original load is unchanged.
     let file = dir.join("app.wasm");

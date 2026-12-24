@@ -216,6 +216,48 @@ fn refinement_claims_are_bound_to_every_member_on_native_targets() {
     // One model theorem serves both members of the first claim.
     assert_eq!(places_of(&artifact, 0).len(), 2, "{artifact}");
     assert_eq!(places_of(&artifact, 1), ["0"], "{artifact}");
+
+    // The root set, ordinal and reference stay fixed when these member
+    // proofs trade places. An audit of the union alone would still pass.
+    let audit = |out| {
+        run(
+            &[
+                "ingest-lean",
+                "--package",
+                "pkg",
+                "--artifact",
+                "app",
+                "-o",
+                out,
+            ],
+            &dir,
+        )
+    };
+    let (code, out, err) = audit("valid");
+    assert_eq!(code, 0, "{out} {err}");
+    let mut m = manifest(&dir);
+    let rows = m["artifact"]["bindings"].as_array_mut().unwrap();
+    let mut pair = rows.iter_mut().filter(|b| b["ordinal"] == 0);
+    let (one, two) = (pair.next().unwrap(), pair.next().unwrap());
+    std::mem::swap(&mut one["theorem"], &mut two["theorem"]);
+    fs::write(dir.join("pkg/MANIFEST.json"), m.to_string()).unwrap();
+    let (code, out, err) = audit("swapped");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("linked reference mismatch"), "{out} {err}");
+    assert!(!dir.join("swapped/coverage.json").exists());
+
+    // Invocation alone establishes no agreement with the specification.
+    for row in m["artifact"]["bindings"].as_array_mut().unwrap() {
+        let fields = row.as_object_mut().unwrap();
+        fields.remove("reference_function");
+        fields.remove("reference_symbol");
+        row["theorem"] = format!("invoke_{}", row["function"]).into();
+    }
+    fs::write(dir.join("pkg/MANIFEST.json"), m.to_string()).unwrap();
+    let (code, out, err) = audit("invocations");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("missing reference function"), "{out} {err}");
+    assert!(!dir.join("invocations/coverage.json").exists());
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -124,6 +124,88 @@ theorem Mem.pointer_write_apart (m : Mem) (p : Pointer) {a q : W} (v : W) (h : a
     simp only [Mem.pointer, Pointer.bytes, Mem.word_low4, h0, hk 1 (by decide), hk 2 (by decide),
       hk 3 (by decide)]
 
+/-! A slot is the low bytes of a word, as a pointer is: the caller's
+place for a result a method writes through an argument. A store of a
+slot's width writes exactly those bytes. -/
+
+/-- A store of a slot's width reads back as the low bytes of the value. -/
+theorem Mem.pointer_write (m : Mem) (p : Pointer) (q v : W) :
+    (m.write q p.bytes v).pointer p q = v &&& mask p.bytes := by
+  cases p with
+  | eight => exact congrArg (· &&& mask 8) (Mem.word_write m q v)
+  | four =>
+    have h : ∀ k : W, k < 4 → (m.write q 4 v) (q + k) = byteOf v k.toNat := by
+      intro k hk
+      have e : q + k - q = k := by bv_omega
+      have hk' : k.toNat < 4 := by bv_omega
+      simp only [Mem.write, e, hk', ↓reduceIte]
+    have h0 : (m.write q 4 v) q = byteOf v 0 := by simpa using h 0 (by decide)
+    simp only [Mem.pointer, Pointer.bytes, Mem.word_low4, h0, h 1 (by decide), h 2 (by decide),
+      h 3 (by decide)]
+    apply BitVec.eq_of_toNat_eq
+    have hv := v.isLt
+    have hm : (mask 4).toNat = 2^32 - 1 := by decide
+    rw [BitVec.toNat_and, hm, Nat.and_two_pow_sub_one_eq_mod]
+    simp [byteOf]
+    omega
+
+/-- A store to a slot leaves a word that shares no byte with it. -/
+theorem Mem.word_write_slot_apart (m : Mem) (p : Pointer) {a q : W} (v : W)
+    (h : apartP p a q) : (m.write q p.bytes v).word a = m.word a := by
+  have hk : ∀ k : W, k < 8 → (m.write q p.bytes v) (a + k) = m (a + k) := by
+    intro k hk
+    have : ¬ ((a + k - q).toNat < p.bytes) := by
+      obtain ⟨h1, h2⟩ := h
+      cases p <;> simp only [Pointer.bytes] at h2 ⊢ <;> bv_omega
+    simp only [Mem.write, this, ↓reduceIte]
+  have h0 : (m.write q p.bytes v) a = m a := by simpa using hk 0 (by decide)
+  simp only [Mem.word, h0, hk 1 (by decide), hk 2 (by decide), hk 3 (by decide), hk 4 (by decide),
+    hk 5 (by decide), hk 6 (by decide), hk 7 (by decide)]
+
+/-- Two slots that share no byte: `p` bytes at `a` and `p'` bytes at
+    `b`. Two words are the case of two eight-byte slots, and a word
+    and a pointer the case of one. -/
+def apartQ (p : Pointer) (a : W) (p' : Pointer) (b : W) : Prop :=
+  BitVec.ofNat 64 p.bytes ≤ b - a ∧ BitVec.ofNat 64 p'.bytes ≤ a - b
+
+instance (p : Pointer) (a : W) (p' : Pointer) (b : W) : Decidable (apartQ p a p' b) := by
+  unfold apartQ; infer_instance
+
+theorem apartQ_symm {p p' : Pointer} {a b : W} (h : apartQ p a p' b) : apartQ p' b p a :=
+  ⟨h.2, h.1⟩
+
+theorem apartQ_words {a b : W} : apartQ .eight a .eight b ↔ apartW a b := Iff.rfl
+
+theorem apartQ_pointer {p : Pointer} {a q : W} : apartQ .eight a p q ↔ apartP p a q := Iff.rfl
+
+/-- The low bytes of a slot's word are its first bytes: each byte of a
+    slot is a byte of memory at its address. Two memories that agree
+    on a slot's bytes agree on the slot. -/
+theorem Mem.pointer_congr (m m' : Mem) (p : Pointer) (q : W)
+    (h : ∀ k : W, k.toNat < p.bytes → m' (q + k) = m (q + k)) :
+    m'.pointer p q = m.pointer p q := by
+  have h0 : m' q = m q := by simpa using h 0 (by cases p <;> decide)
+  cases p with
+  | eight =>
+    have hk : ∀ k : W, k < 8 → m' (q + k) = m (q + k) := fun k hk => h k (by
+      simp only [Pointer.bytes]; bv_omega)
+    simp only [Mem.pointer, Mem.word, h0, hk 1 (by decide), hk 2 (by decide), hk 3 (by decide),
+      hk 4 (by decide), hk 5 (by decide), hk 6 (by decide), hk 7 (by decide)]
+  | four =>
+    have hk : ∀ k : W, k < 4 → m' (q + k) = m (q + k) := fun k hk => h k (by
+      simp only [Pointer.bytes]; bv_omega)
+    simp only [Mem.pointer, Pointer.bytes, Mem.word_low4, h0, hk 1 (by decide), hk 2 (by decide),
+      hk 3 (by decide)]
+
+/-- A store to one slot leaves another that shares no byte with it. -/
+theorem Mem.pointer_write_apartQ (m : Mem) {p p' : Pointer} {a b : W} (v : W)
+    (h : apartQ p a p' b) : (m.write a p.bytes v).pointer p' b = m.pointer p' b := by
+  refine Mem.pointer_congr m _ p' b fun k hk => ?_
+  have : ¬ ((b + k - a).toNat < p.bytes) := by
+    obtain ⟨h1, h2⟩ := h
+    cases p <;> cases p' <;> simp only [Pointer.bytes] at h1 h2 hk ⊢ <;> bv_omega
+  simp only [Mem.write, this, ↓reduceIte]
+
 /-- A state word: the receiver's own word at `off`, or the word at
     `inner` in the record that the receiver's pointer at `field`
     refers to. -/

@@ -23,6 +23,7 @@ pub(super) fn emit<'a>(
     stable: &std::collections::BTreeSet<hale_model::FunctionId>,
     lifecycle: &[serde_json::Value],
     inferred_states: &[serde_json::Value],
+    sampled: &[serde_json::Value],
 ) -> Result<(String, serde_json::Value), String> {
     let target = snap
         .demand_target()
@@ -39,6 +40,7 @@ pub(super) fn emit<'a>(
         stable,
         lifecycle,
         inferred_states,
+        sampled,
     )? {
         return Ok(package);
     }

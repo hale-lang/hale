@@ -3,6 +3,42 @@
 //! before folding imports, even when both adapters have the same ABI.
 use super::{theorem, BTreeMap, Decl, Value};
 
+/// Check for the conditional decoder in the imported declarations.
+/// Deleting the same premise in both manifest rows must not hide it.
+pub(super) fn check_values(
+    m: &Value,
+    declarations: &BTreeMap<String, Decl>,
+) -> Result<(), String> {
+    use crate::verbs::buffer_reports::WASM_VALUE_REQUIRES;
+    let artifact = &m["artifact"];
+    for (name, def) in declarations {
+        let Some(id) = name.strip_prefix("linked_").and_then(|s| s.parse::<u64>().ok()) else {
+            continue;
+        };
+        if !def.proof_uses.contains("HaleWasm.checkedValue") {
+            continue;
+        }
+        let mut entries = super::rows(artifact, "entries")?
+            .iter()
+            .filter(|e| e["function"] == id);
+        let Some(entry) = entries.next() else {
+            return Err(format!("missing Wasm value entry for {name}"));
+        };
+        if entries.next().is_some() || entry["requires"] != WASM_VALUE_REQUIRES {
+            return Err(format!("invalid Wasm value premises for {name}"));
+        }
+        for row in super::rows(artifact, "bindings")? {
+            let root = theorem(row, "theorem")?;
+            let uses = declarations.get(root).is_some_and(|d| d.type_uses.contains(name));
+            let binds = row["function"] == id || row["other_function"] == id;
+            if uses != binds || (uses && row["requires"] != WASM_VALUE_REQUIRES) {
+                return Err(format!("invalid Wasm value premises for {root} and {name}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn dependencies(
     m: &Value,
     entry: &Value,

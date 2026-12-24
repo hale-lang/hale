@@ -262,47 +262,123 @@ fn offset_order(
     limits: &mut Vec<ProofBudget>,
 ) -> bool {
     fn shift(t: &Term) -> (&Term, i64) {
-        if let Term::Add(x, y) = t {
-            if let Term::Lit(k) = y.as_ref() {
-                return (x, *k);
-            }
-            if let Term::Lit(k) = x.as_ref() {
-                return (y, *k);
-            }
+        match t {
+            Term::Add(x, y) => match (x.as_ref(), y.as_ref()) {
+                (_, Term::Lit(k)) => (x, *k),
+                (Term::Lit(k), _) => (y, *k),
+                _ => (t, 0),
+            },
+            Term::Sub(x, y) => match y.as_ref() {
+                Term::Lit(k) => match k.checked_neg() {
+                    Some(neg) => (x, neg),
+                    None => (t, 0),
+                },
+                _ => (t, 0),
+            },
+            _ => (t, 0),
         }
-        (t, 0)
     }
     let (x, i) = shift(a);
     let (y, j) = shift(b);
-    if i == 0 && j == 0 {
-        return false;
-    }
-    let interval = |z: &Term, delta: i64| {
-        let (mut lo, mut hi) = (i64::MIN, i64::MAX);
-        if let Term::Lit(n) = z {
-            lo = *n;
-            hi = *n;
+    let mut terms = Vec::new();
+    for t in [x, y] {
+        if !matches!(t, Term::Lit(_)) && !terms.contains(&t) {
+            terms.push(t);
         }
+    }
+    for (p, _) in facts {
+        if let Goal::Compare(_, l, r) = p {
+            for t in [l, r] {
+                if !matches!(t, Term::Lit(_)) && terms.len() < 32 && !terms.contains(&t) {
+                    terms.push(t);
+                }
+            }
+        }
+    }
+    let mut bounds = vec![(i64::MIN, i64::MAX); terms.len()];
+    let read = |t: &Term, bounds: &[(i64, i64)]| -> Option<(i64, i64)> {
+        if let Term::Lit(n) = t {
+            return Some((*n, *n));
+        }
+        let idx = terms.iter().position(|u| *u == t)?;
+        Some(bounds[idx])
+    };
+    let rounds = facts.len().min(8) + 1;
+    for _ in 0..rounds {
+        let mut changed = false;
         for (p, positive) in facts {
             let Goal::Compare(c, l, r) = p else { continue };
             let c = if *positive { *c } else { c.negate() };
-            let (c, k) = match (l, r) {
-                (t, Term::Lit(k)) if t == z => (c, *k),
-                (Term::Lit(k), t) if t == z => (c.reverse(), *k),
-                _ => continue,
+            let (Some((ll, lh)), Some((rl, rh))) = (read(l, &bounds), read(r, &bounds)) else {
+                continue;
+            };
+            if ll > lh || rl > rh {
+                continue;
+            }
+            let mut tighten = |t: &Term, lo: i64, hi: i64| {
+                if let Some(idx) = terms.iter().position(|u| *u == t) {
+                    let (old_lo, old_hi) = bounds[idx];
+                    let next = (old_lo.max(lo), old_hi.min(hi));
+                    if next.0 <= next.1 && next != bounds[idx] {
+                        bounds[idx] = next;
+                        changed = true;
+                    }
+                }
             };
             match c {
                 Compare::Eq => {
-                    lo = lo.max(k);
-                    hi = hi.min(k);
+                    tighten(l, rl, rh);
+                    tighten(r, ll, lh);
                 }
-                Compare::Lt => hi = hi.min(k.saturating_sub(1)),
-                Compare::Le => hi = hi.min(k),
-                Compare::Gt => lo = lo.max(k.saturating_add(1)),
-                Compare::Ge => lo = lo.max(k),
-                Compare::Ne => (),
+                Compare::Le => {
+                    tighten(l, i64::MIN, rh);
+                    tighten(r, ll, i64::MAX);
+                }
+                Compare::Ge => {
+                    tighten(l, rl, i64::MAX);
+                    tighten(r, i64::MIN, lh);
+                }
+                Compare::Lt => {
+                    if rh > i64::MIN {
+                        tighten(l, i64::MIN, rh - 1);
+                    }
+                    if ll < i64::MAX {
+                        tighten(r, ll + 1, i64::MAX);
+                    }
+                }
+                Compare::Gt => {
+                    if rl < i64::MAX {
+                        tighten(l, rl + 1, i64::MAX);
+                    }
+                    if lh > i64::MIN {
+                        tighten(r, i64::MIN, lh - 1);
+                    }
+                }
+                Compare::Ne => {
+                    if rl == rh && ll < lh {
+                        if ll == rl {
+                            tighten(l, ll + 1, lh);
+                        } else if lh == rl {
+                            tighten(l, ll, lh - 1);
+                        }
+                    }
+                    if ll == lh && rl < rh {
+                        if rl == ll {
+                            tighten(r, rl + 1, rh);
+                        } else if rh == ll {
+                            tighten(r, rl, rh - 1);
+                        }
+                    }
+                }
             }
         }
+        if !changed {
+            break;
+        }
+    }
+    let interval = |z: &Term, delta: i64| {
+        let (lo, hi) = read(z, &bounds)?;
+        (lo <= hi).then_some(())?;
         Some((lo.checked_add(delta)?, hi.checked_add(delta)?))
     };
     let (Some((xl, xh)), Some((yl, yh))) = (interval(x, i), interval(y, j)) else {
@@ -311,17 +387,19 @@ fn offset_order(
     if x == y {
         return op.holds(i, j);
     }
-    // The representability checks above justify monotonicity even
-    // when one side has no offset and the terms are distinct.
-    let relation = match op {
-        Compare::Le if i <= j => Some(Compare::Le),
-        Compare::Lt if i < j => Some(Compare::Le),
-        Compare::Ge if i >= j => Some(Compare::Ge),
-        Compare::Gt if i > j => Some(Compare::Ge),
-        _ => None,
-    };
-    if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts, limits)) {
-        return true;
+    if i != 0 || j != 0 {
+        // The representability checks above justify monotonicity even
+        // when one side has no offset and the terms are distinct.
+        let relation = match op {
+            Compare::Le if i <= j => Some(Compare::Le),
+            Compare::Lt if i < j => Some(Compare::Le),
+            Compare::Ge if i >= j => Some(Compare::Ge),
+            Compare::Gt if i > j => Some(Compare::Ge),
+            _ => None,
+        };
+        if relation.is_some_and(|r| super::algebra::entails(r, x, y, facts, limits)) {
+            return true;
+        }
     }
     match op {
         Compare::Ne => xh < yl || yh < xl,
@@ -618,5 +696,51 @@ fn attempt(
                 ok
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_subtraction_offsets_follow_bounded_intervals_without_wrapping() {
+        let d = Term::Arg(0);
+        let w = Term::Arg(1);
+        let d_sub_1 = Term::Sub(d.clone().into(), Term::Lit(1).into());
+        let w_sub_1 = Term::Sub(w.clone().into(), Term::Lit(1).into());
+
+        // 1 <= d <= w <= 32768  ==>  !(d - 1 < 1) is not universally true,
+        // while !(d - 1 > w - 1) and (d != 1 ==> !(d - 1 < 1)) hold.
+        let ge_1 = Condition::Compare(Compare::Ge, d.clone(), Term::Lit(1));
+        let le_hi = Condition::Compare(Compare::Le, d.clone(), Term::Lit(32768));
+        let le_w = Condition::Compare(Compare::Le, d.clone(), w.clone());
+        let ne_1 = Condition::Compare(Compare::Ne, d.clone(), Term::Lit(1));
+
+        // If `w` has no lower bound above `i64::MIN`, `w - 1` could wrap;
+        // here `1 <= d` and `d <= w` implies `1 <= w`, so `w - 1` cannot wrap!
+        // Without `ge_1`, `d <= w` alone does NOT bound `d` or `w` away from `i64::MIN`:
+        let unbounded_low = Condition::Implies(
+            Condition::And(le_hi.clone().into(), le_w.into()).into(),
+            Condition::Compare(Compare::Le, d_sub_1.clone(), w_sub_1).into(),
+        );
+        assert!(
+            !follows(&unbounded_low, &[], 2),
+            "must refuse `d - 1 <= w - 1` when `d` can be i64::MIN"
+        );
+
+        let step_gt_neg = Condition::Implies(
+            Condition::And(
+                ge_1.into(),
+                Condition::And(le_hi.into(), ne_1.into()).into(),
+            )
+            .into(),
+            Condition::Compare(Compare::Ge, d_sub_1.clone(), Term::Lit(1)).into(),
+        );
+        assert!(follows(&step_gt_neg, &[], 2));
+
+        // Unbounded `x - 1 < x` must remain false under wrapping 64-bit signed words (x = i64::MIN wraps).
+        let wrapping = Condition::Compare(Compare::Lt, d_sub_1, d);
+        assert!(!follows(&wrapping, &[], 1));
     }
 }

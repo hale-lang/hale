@@ -3401,6 +3401,36 @@ Both layers count toward the 64-use limit on expanded proofs.
 `journal_fold.hl` batches adjacent records and recovers their order
 before computing a charge at an arbitrary rate.
 
+When a constructor case requires rewriting several independent subterms
+(such as bounded history trimming together with a guarded window lookup),
+the opt-in `FoldSteps` derivation composes up to four independently
+proved universal helper equations across both sides of the constructor
+cases, provided at least one outer endpoint pattern-matches the primary
+structural input, each helper's left-hand side is a composed
+producer-consumer application (`f(g(...), ...)`), and each helper
+strictly eliminates its head symbol or peels an un-recreated wrapper
+argument without cyclic rewrite heads. Each
+helper equation is re-proved without assuming the outer goal and emitted
+in its own `Cut_fold_` namespace, charging one plus its own auxiliary
+inductions toward the same 64-use ceiling. Similarly, `Staged` sequential
+producer/consumer decomposition peels up to seven nested suffix cuts (up
+to eight sequential emission stages per constructor arm) under a bounded
+524,288-unit normalization allowance, replaying each quantified stage
+lemma in order from the child hypothesis outward (`packet_bursts.hl`,
+`overlap_codec.hl`).
+
+In `tests/lean/verification/sliding_window.hl`, `FoldSteps`, signed
+subtraction interval propagation and backward congruence synthesis prove
+a bounded-window single-pass zlib/DEFLATE decoder (`inflateSinglePass`,
+fusing `room` output limiting, `window`-bounded sliding history and
+online Adler-32 accumulation) equivalent to `frameSpec` over arbitrary
+wire inputs, with `c_0_capacity_bytes` on the retained window and
+`c_19_capacity_bytes` on the decoded output. `ring_telemetry.hl` checks
+the same bounded-horizon ring and single-pass rolling modular seal rules
+in an unrelated sensor telemetry domain, and `rfc_tables.hl` checks the
+shared RFC 1951 §3.2.5 length/distance helpers and single-word packed
+lookup tables against explicit specification tables.
+
 In `tests/lean/verification/distance_writer.hl` a pending suffix of
 zero to three equal input words becomes one literal and a length-three
 copy at distance one on the fourth identical word. A mismatch flushes
@@ -3824,7 +3854,11 @@ no restriction on the original inputs.
 The checker splits on tests and uses equality of affine expressions over
 the word ring and implications between signed comparisons on a path.
 It also closes a matrix of possible signed orderings over at most 24
-terms by intersection and composition until stable. Only established
+terms by intersection and composition until stable, and propagates
+non-wrapping signed integer intervals across equalities, inequalities,
+endpoint disequalities and constant additions or subtractions (`x ± k`)
+only after checking that `lo <= hi` and neither shifted endpoint wraps
+64-bit signed arithmetic. Only established
 equalities allow substitution into a polynomial over wrapping words.
 The polynomial pass bounds degree at 16, live monomials at 128 and work
 at 4096 units. It never assumes addition or multiplication preserves
@@ -5396,12 +5430,28 @@ evaluating `check` on the stated rows.
 ```
 
 After `import Main`, use `#check HaleClaims.Demo.once` for the claim
-named `once` in `main locus Demo`. Its doc comment gives the Hale
-statement. The theorem takes its exact type from the checked ordinal
-with `type_of% @_root_.c_2`, including all premises. A library alias or
-constitution name also qualifies its claims. An open claim has no
-theorem. A replayed recovery witness has a separate name such as
-`HaleCounterexamples.Demo.once`.
+named `once` in `main locus Demo`. A library alias or constitution
+name also qualifies its claims. Each declaration retains the Hale
+statement as documentation and uses the original ordinal as its proof.
+An open claim has no theorem. A recovery counterexample has a separate
+name such as `HaleCounterexamples.Demo.once`.
+
+For a free function's signed word postcondition, `Main.lean` can name
+the projected expression with a transparent `HaleFunctions` abbreviation.
+The public type keeps the input and universal binder order, the group
+conjunction and the signed comparisons on wrapping 64-bit words. Only
+`result` occurrences become applications. Expanding them must recover
+each checked condition exactly. An unsupported member or an ambiguous
+name keeps the whole original type via `type_of% @_root_.c_N`.
+
+A topic's `no_silent_loss` uses `HaleCore.Claim.holds` on the same
+model with a transparent name for the topic index. A keyed session
+uses the full `HaleHistory.Keyed.Checked` or `Identified` predicate.
+The name of its projected rule records both topics and the key field.
+It abbreviates `HaleHistory.Keyed.direct`. Those source labels add no
+premises about dispatch or storage. In particular, the recovery
+equivalence still requires retention and atomic commit for a guarantee
+across restart. Lean checks each displayed type against its ordinal.
 
 A linked binding gets its own name, for example
 `HaleLinked.Demo.once.c_2_bytes`. Its type retains the observation and
@@ -5733,6 +5783,18 @@ This includes roots already selected in another role. Its dependencies
 may include model and derivation proofs from other modules. Module
 ownership alone does not check the meaning of an artifact theorem
 or establish which executable supplied its bytes.
+
+For a linked scalar `refines` group, the importer checks the complete
+set of member IDs against `groupFns` in the imported `HaleIR.Refines`
+law. A binding must identify one matching entry and use the model law
+and that member's refinement directly. Its `HaleReference.Computes`
+type must name the exact `run linked_F` and agree with the reference
+expression in the law. The imported reference ID must match the
+reported ID. The member and reference spellings are cross-checked
+against the entry and the claim operand within the manifest.
+Binding order is immaterial. A group without any bindings remains
+model-only. This check does not infer a link from equal return values
+or establish equivalence of other observations.
 
 The package report counts each claim ordinal once, even with several
 bindings. `open_ordinals` lists claims without a model theorem, with
@@ -6730,8 +6792,8 @@ fixture across a list of target CPUs.
   the distinction between words, comparisons and arena handles.
   An `i64.shr_u` with a constant count uses the low six bits of
   that word and shifts in zeros. It consumes two words and leaves
-  one. Signed right shifts and variable counts remain outside the
-  fragment. Each frame admits up to 64 extra locals in at most 64
+  one. Signed right shifts and variable right shifts remain outside
+  this fragment. Each frame admits up to 64 extra locals in at most 64
   groups. The whole
   straight-line path has a 4096-instruction decoding limit including
   nested calls and returns. For an `i64.mul` with a negative literal
@@ -6744,13 +6806,39 @@ fixture across a list of target CPUs.
   arithmetic and constant-offset memory accesses within the declared
   minimum memory. Unrecognized reachable code fails closed.
 * For the value of a private Wasm word function without a scratch
-  region, `WasmBranch.lean` also interprets empty blocks, `br` and
-  `br_if`. Branch depths count active blocks in the current function.
+  region, `WasmBranch.lean` also interprets empty blocks, `br`,
+  `br_if` and early `return`. Branch depths count active blocks in the current function.
   Each arm runs to completion with its own locals, operands and caller
   frames. The shared word comparison selects the returned value.
   Each path allows up to 512 instructions and six conditional branches.
   Both arms must check. A value derived this way supplies no fixed
   instruction trace for constant-time, step or deadline proofs.
+* A private Wasm value can also use the typed word comparison in
+  `WasmAgreement.lean`. Unsigned i64 order flips the high bit before a
+  signed comparison. A variable left shift uses the low six count
+  bits to select wrapping powers of two. An i32 shift uses five bits.
+  Wrapping to i32 discards the upper half. Extending an unsigned i32
+  fills it with zeros. The reader keeps arena handles separate from
+  these data words. Where the shared finite comparison cannot decide
+  a whole expression, it may compare a choice, sum or mask by its
+  parts. A negative verdict from the finite comparison is final.
+* `WasmTable.lean` follows direct helpers and reads little-endian words
+  from active data segments. The additional search has fuel 1024 and
+  spends one of twelve splits at a conditional branch or helper call.
+  Each load considers up to eight consecutive words starting at a
+  literal base. The proof compares the actual wrapped address and
+  adds the memory offset without wrapping. Every reachable load must
+  select a word wholly inside one unambiguous segment and the module's
+  initial memory. The shared finite checker verifies that coverage for
+  all inputs, even when the loaded value would be discarded. The caller
+  must preserve the initial bytes up to entry. When reached, the named
+  arena operations must succeed, create fresh children, preserve the
+  table bytes and implement their runtime contracts. The reader checks
+  the callee identities, signatures, parent and LIFO releases. This
+  conditional value path supplies no observation of cost or progress.
+  Ingestion reads the decoder dependency of each linked definition.
+  It checks these premises both on the entry and on every claim that
+  uses its value, including a comparison with a second entry.
 * `Word.lean` defines a common expression semantics. Lean reduces the
   decoder on closed bytes, proves the resulting expression agrees with
   the original projected expression for all tuples of 64-bit words
@@ -7780,6 +7868,33 @@ open has no row. Hale does not check a fixed array's subscript at run time. For 
 function `bounds_F`, where the package has it, speaks of the source
 alone, and nothing is shown of the entry.
 
+### Wasm32 array entries
+
+On Wasm32 the same ordered source routine and byte-memory comparison
+apply. `WasmArray.lean` resolves the private entry from the entire
+module. Local zero holds the caller arena. Remaining locals receive
+i32 array addresses or i64 scalars in parameter order. The entry
+returns one i64 word. Each arm of a branch carries its own stores and
+load results, so a copy can read what it just wrote. A malformed input
+return must preserve exactly the bytes that the source preserves.
+
+The reader lifts wrapping i32 addition, subtraction, exclusive or and
+left shifts up to an eight-byte access with zero memory offset.
+`WasmArrayProof.lean` uses the shared proof that every touched byte
+belongs to a declared array. Under
+`declared_bytes_inside_initial_wasm_memory`, truncating those addresses
+to 32 bits preserves each load and store and all the bytes fit.
+The caller also supplies `live_layout`. The three named runtime calls
+above must return and preserve declared arrays. The proof assumes no
+separation between array parameters.
+
+A linked row records the Wasm ABI, argument locals, runtime roles and
+premises. Ingestion checks `carries_F` against the symbol bytes and
+`shape_F` in the same module. A separate function proof leaves the
+claim's own ordinal unchanged. Missing entries, unsupported calls
+and SIMD outside the reader can leave individual rows open. Other
+uninterpreted reachable operations fail the proof.
+
 ### Linked Wasm service histories
 
 A method projection retains its displayed `method` and the resolved
@@ -8449,11 +8564,62 @@ reason: the method keeps its model evidence, the linked check says
 nothing of it, and nothing is refused on its account. Read today: a
 method with no rejection whose reply is nothing or one integer, on a
 receiver whose signed fields are its own words, and a caller the model
-composes a step for over such a method. Open: a method that can fail,
-which writes its result through a pointer, a method of its own that
-replies a record, a record inside a request record, a child of a
-child, and a seam the compiler folded into its caller, which has no
-body of its own to read.
+composes a step for over such a method, and on macOS ARM64 a method
+that can fail and replies nothing or one integer. Open: a method that
+can fail on Linux x86-64, a method of its own that replies a record, a
+record inside a request record, a child of a child, and a seam the
+compiler folded into its caller, which has no body of its own to
+read. A method that can fail has no `repeats_N` yet.
+
+A method that can fail does not return its result. It returns whether
+it failed, and writes its reply and the error's number through
+pointers the caller hands it after its arguments: the reply's slot,
+unless it replies nothing, then the error's, which is four bytes. The
+analysis records a store of a slot's width at exactly the slot's
+address, and what such a method owes is `Answers` with the slots:
+
+```lean
+def HaleTrace.Sends (p : Pointer) (self sp : Nat) (allocs : List Int) (scope : List Cell)
+    (regs : List Nat) (givens : List (Nat × Int)) (outs : List (Nat × Pointer)) (t : Tree)
+    (F : List W → List W) (G : List W → Reply W) (H : List W → List W) : Prop :=
+  ∀ (e : Env) (m0 m' : Mem), Sep p (e.reg self) m0 scope →
+    Apart p (e.reg self) m0 scope e givens → Clear p (e.reg self) m0 scope e givens outs →
+    Lives p (e.reg self) m0 scope allocs (slotsOf e outs)
+      (fun b => ∃ g ∈ givens, b = givenAt e g) m0 (t.run sp e 0 fun _ => 8).1 m' →
+    state p (e.reg self) m0 m' scope =
+      F (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs)) ∧
+    (∀ c ∈ scope, ∀ fl, c.through = some fl →
+      m'.pointer p (e.reg self + BitVec.ofInt 64 fl) =
+        m0.pointer p (e.reg self + BitVec.ofInt 64 fl)) ∧
+    (G (state p (e.reg self) m0 m0 scope ++ inputs e m0 regs (withSlots givens outs))).delivered
+      m' (t.value sp e 0 fun _ => 8) ∧
+    ∀ (i : Nat) (o : Nat × Pointer), outs[i]? = some o →
+      m'.pointer o.2 (e.reg o.1) =
+        (H (state p (e.reg self) m0 m0 scope ++
+          inputs e m0 regs (withSlots givens outs))).getD i 0 &&& mask o.2.bytes
+```
+
+Each slot holds at return the low bytes of the word `H` gives for it.
+A slot's word at entry is one of the inputs, after the given words,
+because a slot the method leaves alone holds what it held. The model's
+step of such a method is `HaleRetry.guarded reject_N commit_N`: a
+rejection leaves the state and names its error, and otherwise the
+update runs. `handles_N` is `Sends` with `F` the state of that step,
+`G` the word 1 where the step is an error and 0 where it is not, and
+`H` the reply in the reply's slot where the step succeeds, the error's
+number in the error's slot where it fails, and each slot's word at
+entry where the method has nothing to put there. The error's number is
+the position of its variant in the enum, which the entry lists under
+`errors`. That is how an error is handed over where no constructor of
+its type carries a payload. With a payload anywhere in the type the
+compiler hands every error over as an object it allocates, the
+constructors without a payload included, so a method that fails with
+such a type is open on every target. The source's declaration decides
+this, not the linked file. `Clear` is what the caller owes for the slots: each shares
+no byte with a state word, with one of the receiver's pointers, with a
+given word or with another slot. Read on macOS ARM64. On Linux x86-64
+the flag comes back in a byte register, which that reader does not
+follow yet, so such a method is open there.
 
 A method in a read shape whose instructions the readers do not follow,
 or whose linked body does not agree with its step, refuses the
@@ -8532,6 +8698,25 @@ order, and for which the model has a theorem that ties the invocation
 to the step the method is held to. Any other ordinal keeps its
 model theorem, is listed in `coverage.model_only_ordinals`, and
 refuses nothing.
+
+For each bound invocation claim, package ingestion compares the complete
+set of `Functional.invoke_M` occurrences in the imported model statement
+with the method IDs in its bindings. Each ID needs a unique entry.
+Native entries require a linked step. Wasm can prove an invocation
+directly without a separate step. A step required by a repetition
+proof still has to be present. The linked theorem must use the model
+claim directly and, for a refinement, the reference member proof.
+On native targets the audit follows the method tree, the claim relation,
+`handles_M` and its reply definition. On Wasm it checks the service tree,
+locations, invocation dependency and word or record premise. The reported
+observation must agree. This checks the assignment of existing proofs
+to methods. It supplies no additional evidence about physical layouts,
+external effects or the source-to-model translation.
+
+For a native state-only invocation, the step equality uses the same
+absent response as the model (`none` for an optional word or `()` for
+an empty record). The linked postcondition observes only the commit.
+There is no claim about a returned word.
 
 `tests/lean/verification/settings.hl` has four such claims. `prior`
 holds the seam `Panel::commit` to the reference `previous_level`.

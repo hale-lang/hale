@@ -282,6 +282,88 @@ def check_writer(hale):
             print(target, len(messages), "coalescing writer frames decoded by host zlib")
 
 
+def check_overlap_and_single_pass(hale):
+    observer = DRIVER[DRIVER.index("fn show"):DRIVER.index("fn checkBlock")]
+    overlap_src = (LIBRARY.parent / "overlap_codec.hl").read_text()
+    if overlap_src.count("fn main() {") != 1:
+        raise ValueError("missing overlap codec entry")
+    messages = [
+        b"",
+        b"AB" * 3,
+        b"AB" * 9,
+        b"XY" * 4 + b"Z",
+        bytes([143, 144]) * 6,
+        bytes([255, 0]) * 5 + b"QQQQ",
+        b"A" * 12 + b"BC" * 6,
+    ]
+    frame_checks = [
+        (zlib.compress(b"AB" * 20), 40, b"AB" * 20, 0),
+        (zlib.compress(b"AB" * 20), 11, (b"AB" * 20)[:11], 5),
+        (bytes([0x08, 0x1D]) + zlib.compressobj(9, zlib.DEFLATED, -9).compress(b"XY" * 16)
+         + zlib.compressobj(9, zlib.DEFLATED, -9).flush(), 32, b"", None),
+        (bytes([120, 32]), 4, b"", 7),
+        (bytes([136, 28]), 4, b"", 2),
+    ]
+    # Build valid 256-byte CINFO=0 stream and an out-of-window distance=257 stream.
+    enc_small = zlib.compressobj(9, zlib.DEFLATED, -9)
+    raw_small = enc_small.compress(b"AB" * 24) + enc_small.flush()
+    cmf0 = 0x08
+    flg0 = (-cmf0 * 256) % 31
+    cinfo0_ok = bytes([cmf0, flg0]) + raw_small + zlib.adler32(b"AB" * 24).to_bytes(4, "big")
+    cinfo0_bad_crc = cinfo0_ok[:-1] + bytes([cinfo0_ok[-1] ^ 1])
+    raw_257 = bytes.fromhex("8a881ce1003060000000")
+    msg_257 = b"X" + b"Y" * 256 + b"XYY"
+    cinfo0_dist = bytes([cmf0, flg0]) + raw_257 + zlib.adler32(msg_257).to_bytes(4, "big")
+    cinfo1_ok = bytes([0x18, (-0x18 * 256) % 31]) + raw_257 + zlib.adler32(msg_257).to_bytes(4, "big")
+    single_pass_vectors = [
+        (frame_checks[0][0], 40, b"AB" * 20, 0),
+        (frame_checks[1][0], 11, (b"AB" * 20)[:11], 5),
+        (cinfo0_ok, 48, b"AB" * 24, 0),
+        (cinfo0_bad_crc, 48, b"AB" * 24, 6),
+        (cinfo0_bad_crc, 10, (b"AB" * 24)[:10], 5),
+        (cinfo0_dist, 260, b"X" + b"Y" * 256, 4),
+        (cinfo0_dist, 257, b"X" + b"Y" * 256, 4),
+        (cinfo1_ok, 260, msg_257, 0),
+        (bytes([120, 32]), 4, b"", 7),
+        (bytes([136, 28]), 4, b"", 2),
+        (bytes([120, 1]), 4, b"", 1),
+    ]
+    calls = [f"    outputBytes(compactOverlap({octets(m)}));" for m in messages]
+    expected_reads = []
+    for frame, room, prefix, code in single_pass_vectors:
+        calls.append(f"    show(inflateSinglePass({octets(frame)}, {room}));")
+        expected_reads.extend([*prefix, 256 + code])
+    driver = overlap_src.replace("fn main() {", observer + "\nfn main() {\n" + "\n".join(calls))
+    with tempfile.TemporaryDirectory() as path:
+        shutil.copytree(LIBRARY, Path(path) / "deflate")
+        (Path(path) / "main.hl").write_text(driver)
+        subprocess.run([hale, "build", "--lean-derive", "main.hl", "--target", "wasm32",
+                        "-o", "main.wasm"], cwd=path, check=True)
+        for target, cmd in [("native", [hale, "run", "--lean-derive", "main.hl"]),
+                            ("wasm", ["node", "main.mjs"])]:
+            parts = subprocess.check_output(cmd, cwd=path, text=True).strip().split("-1")
+            if len(parts) != len(messages) + 1:
+                raise ValueError(f"{target} emitted an unexpected number of overlap sections")
+            for text, message in zip(parts[:-1], messages):
+                frame = bytes(map(int, text.split()))
+                decoder = zlib.decompressobj()
+                if (decoder.decompress(frame) != message or not decoder.eof
+                        or decoder.unused_data or decoder.unconsumed_tail or frame[2] & 7 != 3):
+                    raise ValueError(f"{target} emitted an invalid overlap frame for {message!r}")
+                # Six alternating octets ("ABABAB") use two literal codes,
+                # 7 length bits, 5 distance bits and 10 header/end bits:
+                # at most 5 raw block bytes + 6 wrapper bytes = 11 bytes.
+                if message == b"ABABAB" and len(frame) > 11:
+                    raise ValueError(f"{target} failed to compact periodic overlap {message!r}")
+            actual_reads = list(map(int, parts[-1].split()))
+            if actual_reads != expected_reads:
+                raise ValueError(
+                    f"{target} single-pass mismatch: got {actual_reads}, expected {expected_reads}"
+                )
+            print(target, len(messages), "periodic overlap frames and",
+                  len(single_pass_vectors), "single-pass bounded-window checks passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", type=Path, default=ROOT / "target/release/hale")
@@ -291,6 +373,7 @@ def main():
     messages = [b"", b"hello", bytes(range(13))]
     messages += [bytes([0, 143, 144, 255]) + bytes([200]) * i for i in range(8)]
     check_writer(hale)
+    check_overlap_and_single_pass(hale)
     check(hale, vectors(), [*frames(), *mixed()], messages)
     # A fresh process bounds retained Wasm arena space for the long
     # cross-block copies. Exercise all cases on both targets.

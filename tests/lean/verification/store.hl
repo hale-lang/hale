@@ -39,6 +39,15 @@ locus Store {
         return self.filled;
     }
 
+    // Lower the level, and reply the new one. A level cannot be raised
+    // this way.
+    @effects(is: { mutates(Reading) }) @idempotent
+    fn lower(x: Int) -> Int fallible(Fault) {
+        if self.level < x { fail Fault::Taken; }
+        self.level = x;
+        return x;
+    }
+
     @effects(is: { reads(Reading) })
     fn get(id: Int) -> Reading fallible(Fault) {
         if self.filled == 0 || self.key != id { fail Fault::Missing; }

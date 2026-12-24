@@ -1,0 +1,479 @@
+// Unrelated sensor-telemetry verification example: bounded-horizon ring
+// history and single-pass rolling modular seal versus unbounded two-pass
+// telemetry replay.
+
+type Readings { node: SampleCell = SampleCell::Empty; }
+type SampleCell = enum { Empty, Push(Int, Readings) };
+
+type Events { node: EventStep = EventStep::Done; }
+type EventStep = enum {
+    Done,
+    Corrupt,
+    Record(Int, Events),
+    Echo(Int, Events)
+};
+
+type Trace { node: TraceOutcome = TraceOutcome::Done; }
+type TraceOutcome = enum {
+    Done,
+    Corrupt,
+    StaleLag,
+    QuotaFull,
+    BadSeal,
+    Emit(Int, Trace)
+};
+
+fn pushReading(x: Int, log: Readings) -> Readings {
+    return Readings { node: SampleCell::Push(x, log) };
+}
+
+fn clampReadings(log: Readings) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> pushReading(x & 255, clampReadings(rest)),
+    };
+}
+
+fn keepRecent(log: Readings, horizon: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if horizon == 0 {
+            Readings { node: SampleCell::Empty }
+        } else {
+            pushReading(x, keepRecent(rest, horizon - 1))
+        },
+    };
+}
+
+fn limitReadings(log: Readings, horizon: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if horizon == 0 {
+            Readings { node: SampleCell::Empty }
+        } else {
+            Readings { node: SampleCell::Push(x, limitReadings(rest, horizon - 1)) }
+        },
+    };
+}
+
+fn ringBytes(log: Readings, horizon: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if horizon == 0 {
+            Readings { node: SampleCell::Empty }
+        } else {
+            Readings { node: SampleCell::Push(x & 255, ringBytes(rest, horizon - 1)) }
+        },
+    };
+}
+
+fn ringBytesSpec(log: Readings, horizon: Int) -> Readings {
+    return limitReadings(clampReadings(log), horizon);
+}
+
+fn dropOldest(log: Readings, horizon: Int) -> Readings {
+    return match log.node {
+        SampleCell::Empty -> Readings { node: SampleCell::Empty },
+        SampleCell::Push(x, rest) -> if horizon == 0 {
+            Readings { node: SampleCell::Empty }
+        } else {
+            if horizon - 1 == 0 {
+                Readings { node: SampleCell::Empty }
+            } else {
+                pushReading(x, dropOldest(rest, horizon - 1))
+            }
+        },
+    };
+}
+
+fn dropOldestSpec(log: Readings, horizon: Int) -> Readings {
+    return if horizon == 0 {
+        Readings { node: SampleCell::Empty }
+    } else {
+        keepRecent(log, horizon - 1)
+    };
+}
+
+fn trimmedDrop(log: Readings, horizon: Int) -> Readings {
+    return dropOldest(keepRecent(log, horizon), horizon);
+}
+
+fn recordBounded(x: Int, log: Readings, horizon: Int) -> Readings {
+    return if horizon == 0 {
+        Readings { node: SampleCell::Empty }
+    } else {
+        pushReading(x, dropOldest(log, horizon))
+    };
+}
+
+fn readingAt(log: Readings, lag: Int) -> Int {
+    return match log.node {
+        SampleCell::Empty -> 256,
+        SampleCell::Push(x, rest) -> if lag == 1 { x & 255 } else { readingAt(rest, lag - 1) },
+    };
+}
+
+fn loadLag(log: Readings, lag: Int) -> Int {
+    return if ((lag - 1) & 1023) == lag - 1 { readingAt(log, lag) } else { 256 };
+}
+
+fn ringReadingAt(log: Readings, lag: Int, rem: Int) -> Int {
+    return match log.node {
+        SampleCell::Empty -> 256,
+        SampleCell::Push(x, rest) -> if lag < 1 {
+            256
+        } else {
+            if lag > rem {
+                256
+            } else {
+                if lag == 1 { x & 255 } else { ringReadingAt(rest, lag - 1, rem - 1) }
+            }
+        },
+    };
+}
+
+fn guardedReadingAt(log: Readings, lag: Int, horizon: Int) -> Int {
+    return if lag < 1 {
+        256
+    } else {
+        if lag > horizon { 256 } else { readingAt(log, lag) }
+    };
+}
+
+fn trimmedReadingAt(log: Readings, lag: Int, horizon: Int) -> Int {
+    return ringReadingAt(keepRecent(log, horizon), lag, horizon);
+}
+
+fn expandTelemetry(ev: Events, log: Readings, horizon: Int) -> Trace {
+    return match ev.node {
+        EventStep::Done -> Trace { node: TraceOutcome::Done },
+        EventStep::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        EventStep::Record(x, rest) -> Trace {
+            node: TraceOutcome::Emit(
+                x & 255,
+                expandTelemetry(rest, pushReading(x & 255, log), horizon),
+            ),
+        },
+        EventStep::Echo(lag, rest) -> if lag > horizon {
+            Trace { node: TraceOutcome::StaleLag }
+        } else {
+            if loadLag(log, lag) == 256 {
+                Trace { node: TraceOutcome::StaleLag }
+            } else {
+                Trace {
+                    node: TraceOutcome::Emit(
+                        loadLag(log, lag),
+                        expandTelemetry(rest, pushReading(loadLag(log, lag), log), horizon),
+                    ),
+                }
+            }
+        },
+    };
+}
+
+fn capTrace(tr: Trace, quota: Int) -> Trace {
+    return match tr.node {
+        TraceOutcome::Done -> Trace { node: TraceOutcome::Done },
+        TraceOutcome::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        TraceOutcome::StaleLag -> Trace { node: TraceOutcome::StaleLag },
+        TraceOutcome::QuotaFull -> Trace { node: TraceOutcome::QuotaFull },
+        TraceOutcome::BadSeal -> Trace { node: TraceOutcome::BadSeal },
+        TraceOutcome::Emit(x, rest) -> if quota == 0 {
+            Trace { node: TraceOutcome::QuotaFull }
+        } else {
+            Trace { node: TraceOutcome::Emit(x, capTrace(rest, quota - 1)) }
+        },
+    };
+}
+
+fn sealStep(acc: Int, x: Int) -> Int {
+    return (acc * 131 + (x & 255) + 1) % 65521;
+}
+
+fn checkSeal(tr: Trace, expected: Int, acc: Int) -> Trace {
+    return match tr.node {
+        TraceOutcome::Done -> if acc == expected {
+            Trace { node: TraceOutcome::Done }
+        } else {
+            Trace { node: TraceOutcome::BadSeal }
+        },
+        TraceOutcome::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        TraceOutcome::StaleLag -> Trace { node: TraceOutcome::StaleLag },
+        TraceOutcome::QuotaFull -> Trace { node: TraceOutcome::QuotaFull },
+        TraceOutcome::BadSeal -> Trace { node: TraceOutcome::BadSeal },
+        TraceOutcome::Emit(x, rest) -> Trace {
+            node: TraceOutcome::Emit(x, checkSeal(rest, expected, sealStep(acc, x))),
+        },
+    };
+}
+
+fn streamUnbounded(ev: Events, quota: Int, log: Readings, horizon: Int) -> Trace {
+    return match ev.node {
+        EventStep::Done -> Trace { node: TraceOutcome::Done },
+        EventStep::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        EventStep::Record(x, rest) -> if quota == 0 {
+            Trace { node: TraceOutcome::QuotaFull }
+        } else {
+            Trace {
+                node: TraceOutcome::Emit(
+                    x & 255,
+                    streamUnbounded(rest, quota - 1, pushReading(x & 255, log), horizon),
+                ),
+            }
+        },
+        EventStep::Echo(lag, rest) -> if lag > horizon {
+            Trace { node: TraceOutcome::StaleLag }
+        } else {
+            if loadLag(log, lag) == 256 {
+                Trace { node: TraceOutcome::StaleLag }
+            } else {
+                if quota == 0 {
+                    Trace { node: TraceOutcome::QuotaFull }
+                } else {
+                    Trace {
+                        node: TraceOutcome::Emit(
+                            loadLag(log, lag),
+                            streamUnbounded(
+                                rest,
+                                quota - 1,
+                                pushReading(loadLag(log, lag), log),
+                                horizon,
+                            ),
+                        ),
+                    }
+                }
+            }
+        },
+    };
+}
+
+fn streamRingSealed(
+    ev: Events,
+    quota: Int,
+    log: Readings,
+    horizon: Int,
+    expected: Int,
+    acc: Int
+) -> Trace {
+    return match ev.node {
+        EventStep::Done -> if acc == expected {
+            Trace { node: TraceOutcome::Done }
+        } else {
+            Trace { node: TraceOutcome::BadSeal }
+        },
+        EventStep::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        EventStep::Record(x, rest) -> if quota == 0 {
+            Trace { node: TraceOutcome::QuotaFull }
+        } else {
+            Trace {
+                node: TraceOutcome::Emit(
+                    x & 255,
+                    streamRingSealed(
+                        rest,
+                        quota - 1,
+                        recordBounded(x & 255, log, horizon),
+                        horizon,
+                        expected,
+                        sealStep(acc, x & 255),
+                    ),
+                ),
+            }
+        },
+        EventStep::Echo(lag, rest) -> if lag > horizon {
+            Trace { node: TraceOutcome::StaleLag }
+        } else {
+            if ((lag - 1) & 1023) == lag - 1 {
+                if ringReadingAt(log, lag, horizon) == 256 {
+                    Trace { node: TraceOutcome::StaleLag }
+                } else {
+                    if quota == 0 {
+                        Trace { node: TraceOutcome::QuotaFull }
+                    } else {
+                        Trace {
+                            node: TraceOutcome::Emit(
+                                ringReadingAt(log, lag, horizon),
+                                streamRingSealed(
+                                    rest,
+                                    quota - 1,
+                                    recordBounded(ringReadingAt(log, lag, horizon), log, horizon),
+                                    horizon,
+                                    expected,
+                                    sealStep(acc, ringReadingAt(log, lag, horizon)),
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Trace { node: TraceOutcome::StaleLag }
+            }
+        },
+    };
+}
+
+fn streamRing(ev: Events, quota: Int, log: Readings, horizon: Int) -> Trace {
+    return match ev.node {
+        EventStep::Done -> Trace { node: TraceOutcome::Done },
+        EventStep::Corrupt -> Trace { node: TraceOutcome::Corrupt },
+        EventStep::Record(x, rest) -> if quota == 0 {
+            Trace { node: TraceOutcome::QuotaFull }
+        } else {
+            Trace {
+                node: TraceOutcome::Emit(
+                    x & 255,
+                    streamRing(rest, quota - 1, recordBounded(x & 255, log, horizon), horizon),
+                ),
+            }
+        },
+        EventStep::Echo(lag, rest) -> if lag > horizon {
+            Trace { node: TraceOutcome::StaleLag }
+        } else {
+            if ((lag - 1) & 1023) == lag - 1 {
+                if ringReadingAt(log, lag, horizon) == 256 {
+                    Trace { node: TraceOutcome::StaleLag }
+                } else {
+                    if quota == 0 {
+                        Trace { node: TraceOutcome::QuotaFull }
+                    } else {
+                        Trace {
+                            node: TraceOutcome::Emit(
+                                ringReadingAt(log, lag, horizon),
+                                streamRing(
+                                    rest,
+                                    quota - 1,
+                                    recordBounded(ringReadingAt(log, lag, horizon), log, horizon),
+                                    horizon,
+                                ),
+                            ),
+                        }
+                    }
+                }
+            } else {
+                Trace { node: TraceOutcome::StaleLag }
+            }
+        },
+    };
+}
+
+fn streamFromRing(ev: Events, quota: Int, log: Readings, horizon: Int) -> Trace {
+    return streamRing(ev, quota, keepRecent(log, horizon), horizon);
+}
+
+fn ringReplay(ev: Events, quota: Int, horizon: Int) -> Trace {
+    return streamRing(ev, quota, Readings { node: SampleCell::Empty }, horizon);
+}
+
+fn twoPassRingSealed(
+    ev: Events,
+    quota: Int,
+    log: Readings,
+    horizon: Int,
+    expected: Int,
+    acc: Int
+) -> Trace {
+    return checkSeal(streamRing(ev, quota, log, horizon), expected, acc);
+}
+
+fn unboundedReplay(ev: Events, quota: Int, horizon: Int) -> Trace {
+    return streamUnbounded(ev, quota, Readings { node: SampleCell::Empty }, horizon);
+}
+
+fn replaySpec(ev: Events, quota: Int, horizon: Int) -> Trace {
+    return capTrace(expandTelemetry(ev, Readings { node: SampleCell::Empty }, horizon), quota);
+}
+
+fn checkedCap(tr: Trace, quota: Int, expected: Int, acc: Int) -> Trace {
+    return checkSeal(capTrace(tr, quota), expected, acc);
+}
+
+fn capChecked(tr: Trace, quota: Int, expected: Int, acc: Int) -> Trace {
+    return capTrace(checkSeal(tr, expected, acc), quota);
+}
+
+fn singlePassTelemetry(ev: Events, quota: Int, horizon: Int, expected: Int) -> Trace {
+    return streamRingSealed(
+        ev,
+        quota,
+        Readings { node: SampleCell::Empty },
+        horizon,
+        expected,
+        7,
+    );
+}
+
+fn twoPassRingEntry(ev: Events, quota: Int, horizon: Int, expected: Int) -> Trace {
+    return checkSeal(ringReplay(ev, quota, horizon), expected, 7);
+}
+
+fn telemetrySpec(ev: Events, quota: Int, horizon: Int, expected: Int) -> Trace {
+    return capTrace(
+        checkSeal(
+            expandTelemetry(ev, Readings { node: SampleCell::Empty }, horizon),
+            expected,
+            7,
+        ),
+        quota,
+    );
+}
+
+fn traceDigest(tr: Trace) -> Int {
+    return match tr.node {
+        TraceOutcome::Done -> 0,
+        TraceOutcome::Corrupt -> 1,
+        TraceOutcome::StaleLag -> 2,
+        TraceOutcome::QuotaFull -> 3,
+        TraceOutcome::BadSeal -> 4,
+        TraceOutcome::Emit(x, rest) -> 10 * (x + 1) + traceDigest(rest),
+    };
+}
+
+group ringSlices = { ringBytes };
+group trimSteps = { trimmedDrop };
+group lagLookups = { trimmedReadingAt };
+group rawStreams = { streamUnbounded };
+group streaming = { unboundedReplay };
+group ringReplays = { ringReplay };
+group sealOrder = { checkedCap };
+group fusedPasses = { twoPassRingSealed };
+group twoPassEntries = { twoPassRingEntry };
+group singlePassEntries = { singlePassTelemetry };
+claims {
+    ringBound: require refines(all ringSlices, ringBytesSpec);
+    trimTelemetryLaw: require refines(all trimSteps, dropOldestSpec);
+    lookupTelemetryLaw: require refines(all lagLookups, guardedReadingAt);
+    streamRingInv: require refines(all rawStreams, streamFromRing);
+    ringBridge: require refines(all streaming, ringReplay);
+    quotaLaw: require refines(all streaming, replaySpec);
+    boundedQuotaLaw: require refines(all ringReplays, replaySpec);
+    sealCommutes: require refines(all sealOrder, capChecked);
+    fusedStepLaw: require refines(all fusedPasses, streamRingSealed);
+    entryBridge: require refines(all twoPassEntries, singlePassTelemetry);
+    telemetryEquiv: require refines(all singlePassEntries, telemetrySpec);
+}
+
+fn main() {
+    let end = Events { node: EventStep::Done };
+    let ev2 = Events { node: EventStep::Echo(2, end) };
+    let ev1 = Events { node: EventStep::Record(20, ev2) };
+    let ev0 = Events { node: EventStep::Record(10, ev1) };
+    let s1 = sealStep(7, 10);
+    let s2 = sealStep(s1, 20);
+    let s3 = sealStep(s2, 10);
+    std::test::assert(
+        traceDigest(singlePassTelemetry(ev0, 4, 2, s3))
+            == traceDigest(telemetrySpec(ev0, 4, 2, s3)),
+        "in-horizon echo with valid rolling seal",
+    );
+    std::test::assert(
+        traceDigest(singlePassTelemetry(ev0, 4, 1, s3)) == 2 + 10 * 11 + 10 * 21,
+        "stale lag rejected when horizon is 1",
+    );
+    std::test::assert(
+        traceDigest(singlePassTelemetry(ev0, 2, 1, 0)) == 2 + 10 * 11 + 10 * 21,
+        "stale lag precedes quota exhaustion",
+    );
+    std::test::assert(
+        traceDigest(singlePassTelemetry(ev0, 4, 2, s3 + 1)) == 4 + 10 * 11 + 10 * 21 + 10 * 11,
+        "corrupted seal reported after emitted samples",
+    );
+}

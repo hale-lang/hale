@@ -227,3 +227,395 @@ fn attempt(
     }
     None
 }
+
+const MAX_FOLD_STEPS: usize = 4;
+
+fn reachable_callees(ir: &Program, v: &Value) -> BTreeSet<usize> {
+    let mut set = BTreeSet::new();
+    callees(v, &mut set);
+    let mut work: Vec<usize> = set.iter().copied().collect();
+    while let Some(f) = work.pop() {
+        if let Ok(eq) = &ir.functions[f].equations {
+            let mut next = BTreeSet::new();
+            match eq {
+                Equations::Return(b) => callees(b, &mut next),
+                Equations::Cases(rs) => rs.iter().for_each(|r| callees(r, &mut next)),
+            }
+            for g in next {
+                if set.insert(g) {
+                    work.push(g);
+                }
+            }
+        }
+    }
+    set
+}
+
+fn rewrite_subterms(
+    v: &Value,
+    pattern: &Value,
+    replacement: &Value,
+    arity: usize,
+    fuel: &mut usize,
+    applied: &mut bool,
+) -> Checked<Value> {
+    spend(fuel, arity + 1)?;
+    let rewritten = match v {
+        Slot(_) | Lit(_) => v.clone(),
+        Binary(op, a, b) => Binary(
+            *op,
+            rewrite_subterms(a, pattern, replacement, arity, fuel, applied)?.into(),
+            rewrite_subterms(b, pattern, replacement, arity, fuel, applied)?.into(),
+        ),
+        Branch(op, test, yes, no) => Branch(
+            *op,
+            Box::new([
+                rewrite_subterms(&test[0], pattern, replacement, arity, fuel, applied)?,
+                rewrite_subterms(&test[1], pattern, replacement, arity, fuel, applied)?,
+            ]),
+            rewrite_subterms(yes, pattern, replacement, arity, fuel, applied)?.into(),
+            rewrite_subterms(no, pattern, replacement, arity, fuel, applied)?.into(),
+        ),
+        Construct(t, k, xs) => Construct(
+            *t,
+            *k,
+            xs.iter()
+                .map(|x| rewrite_subterms(x, pattern, replacement, arity, fuel, applied))
+                .collect::<Checked<_>>()?,
+        ),
+        Apply(f, xs) => Apply(
+            *f,
+            xs.iter()
+                .map(|x| rewrite_subterms(x, pattern, replacement, arity, fuel, applied))
+                .collect::<Checked<_>>()?,
+        ),
+    };
+    let mut bindings = vec![None; arity];
+    if matches(pattern, &rewritten, &mut bindings) {
+        if let Some(xs) = bindings.into_iter().collect::<Option<Vec<_>>>() {
+            let mut args = Vec::with_capacity(arity);
+            for x in xs {
+                spend(fuel, size(x))?;
+                args.push(x.clone());
+            }
+            *applied = true;
+            return bind(replacement, &args, fuel);
+        }
+    }
+    Ok(rewritten)
+}
+
+fn lift_eq_branch(v: &Value, fuel: &mut usize) -> Checked<Value> {
+    spend(fuel, 1)?;
+    Ok(match v {
+        Slot(_) | Lit(_) => v.clone(),
+        Binary(op, a, b) => Binary(
+            *op,
+            lift_eq_branch(a, fuel)?.into(),
+            lift_eq_branch(b, fuel)?.into(),
+        ),
+        Construct(t, k, xs) => Construct(
+            *t,
+            *k,
+            xs.iter()
+                .map(|x| lift_eq_branch(x, fuel))
+                .collect::<Checked<_>>()?,
+        ),
+        Apply(f, xs) => Apply(
+            *f,
+            xs.iter()
+                .map(|x| lift_eq_branch(x, fuel))
+                .collect::<Checked<_>>()?,
+        ),
+        Branch(op, test, yes, no) => {
+            let a = lift_eq_branch(&test[0], fuel)?;
+            let b = lift_eq_branch(&test[1], fuel)?;
+            let yes = lift_eq_branch(yes, fuel)?;
+            let no = lift_eq_branch(no, fuel)?;
+            if *op == Compare::Eq {
+                if let Branch(p_op, p_test, u, v) = a {
+                    spend(fuel, size(&b) + size(&yes) + size(&no))?;
+                    let t_arm = Branch(
+                        Compare::Eq,
+                        Box::new([*u, b.clone()]),
+                        yes.clone().into(),
+                        no.clone().into(),
+                    );
+                    let f_arm = Branch(Compare::Eq, Box::new([*v, b]), yes.into(), no.into());
+                    return lift_eq_branch(
+                        &Branch(p_op, p_test, t_arm.into(), f_arm.into()),
+                        fuel,
+                    );
+                }
+            }
+            Branch(*op, Box::new([a, b]), yes.into(), no.into())
+        }
+    })
+}
+
+struct MultiCandidate {
+    entry: usize,
+    reference: usize,
+    arity: usize,
+    head: usize,
+    left: Value,
+    right: Value,
+    rhs_reach: BTreeSet<usize>,
+}
+
+fn matches_slot0(ir: &Program, v: &Value) -> bool {
+    match v {
+        Apply(f, args) => {
+            matches!(ir.functions[*f].equations, Ok(Equations::Cases(_)))
+                && args.first() == Some(&Slot(0))
+        }
+        Branch(_, _, yes, no) => matches_slot0(ir, yes) || matches_slot0(ir, no),
+        _ => false,
+    }
+}
+
+pub(super) fn multi(
+    ir: &Program,
+    target: usize,
+    spec: usize,
+    order: &mut Vec<usize>,
+    hints: &[(usize, usize)],
+) -> Option<Derivation> {
+    let family = inputs(ir, target)?;
+    let mut fuel = 131072;
+    let base_outer = normal(ir, target, spec, &mut fuel).ok()?;
+    if !matches_slot0(ir, &base_outer.left) && !matches_slot0(ir, &base_outer.right) {
+        return None;
+    }
+    let fresh_outer = || Lemma {
+        params: base_outer.params.clone(),
+        left: base_outer.left.clone(),
+        right: base_outer.right.clone(),
+        bits: vec![],
+        guarded: vec![],
+    };
+
+    let mut seen = reachable_callees(ir, &base_outer.left);
+    seen.extend(reachable_callees(ir, &base_outer.right));
+
+    let mut pool = Vec::new();
+    for &(entry, reference) in hints {
+        if entry == target
+            || entry == reference
+            || (entry == spec && reference == target)
+            || pool.len() >= MAX_TRIALS
+        {
+            continue;
+        }
+        let a = &ir.functions[entry];
+        let b = &ir.functions[reference];
+        if a.inputs != b.inputs || a.result != b.result || inputs(ir, entry).is_none() {
+            continue;
+        }
+        let room = fuel.min(4096);
+        let mut local = room;
+        let candidate = normal(ir, entry, reference, &mut local);
+        spend(&mut fuel, room - local).ok()?;
+        let Ok(helper) = candidate else { continue };
+        let Apply(head, lhs_args) = &helper.left else {
+            continue;
+        };
+        if !matches!(lhs_args.first(), Some(Apply(..)))
+            || !seen.contains(head)
+            || helper.left == helper.right
+        {
+            continue;
+        }
+        let Ok(Equations::Cases(rows)) = &ir.functions[*head].equations else {
+            continue;
+        };
+        let mut head_callees = BTreeSet::new();
+        rows.iter().for_each(|r| callees(r, &mut head_callees));
+        if !head_callees.contains(head) && !matches!(ir.functions[*head].result, Sort::Data(_)) {
+            continue;
+        }
+        let rhs_reach = reachable_callees(ir, &helper.right);
+        let eliminates_head = !rhs_reach.contains(head);
+        let peels_arg = size(&helper.right) < size(&helper.left)
+            && matches!(&helper.right, Apply(rh, _) if rh == head)
+            && lhs_args
+                .iter()
+                .any(|arg| matches!(arg, Apply(inner, _) if !rhs_reach.contains(inner)));
+        if !eliminates_head && !peels_arg {
+            continue;
+        }
+        if pool
+            .iter()
+            .any(|c: &MultiCandidate| c.left == helper.left && c.right == helper.right)
+        {
+            continue;
+        }
+        pool.push(MultiCandidate {
+            entry,
+            reference,
+            arity: a.inputs.len(),
+            head: *head,
+            left: helper.left,
+            right: helper.right,
+            rhs_reach,
+        });
+    }
+    if pool.is_empty() {
+        return None;
+    }
+
+    let sub_hints: Vec<(usize, usize)> = hints
+        .iter()
+        .copied()
+        .filter(|&(a, b)| (a, b) != (target, spec) && (b, a) != (target, spec))
+        .collect();
+
+    let mut chosen_indices: Vec<usize> = Vec::new();
+    let mut steps: Vec<FoldStep> = Vec::new();
+    let mut deps = order.clone();
+    let mut total_extra = 0usize;
+
+    for _ in 0..MAX_FOLD_STEPS {
+        let mut added = false;
+        for (idx, cand) in pool.iter().enumerate() {
+            if chosen_indices.contains(&idx) {
+                continue;
+            }
+            // Keep step rewrite rules pairwise acyclic in Lean `simp`.
+            if chosen_indices.iter().any(|&prev| {
+                let p = &pool[prev];
+                (p.head != cand.head
+                    && (p.rhs_reach.contains(&cand.head) || cand.rhs_reach.contains(&p.head)))
+                    || p.left == cand.left
+            }) {
+                continue;
+            }
+            let mut trial_outer = fresh_outer();
+            let mut applied_cand = false;
+            let trial_indices: Vec<usize> =
+                chosen_indices.iter().copied().chain([idx]).collect();
+            let open = induct_steps(
+                ir,
+                family,
+                &mut trial_outer,
+                &mut fuel,
+                |left, right, hyp, fuel| {
+                    for &s_idx in &trial_indices {
+                        let rule = &pool[s_idx];
+                        let mut hit_l = false;
+                        let next_l = rewrite_subterms(
+                            left,
+                            &rule.left,
+                            &rule.right,
+                            rule.arity,
+                            fuel,
+                            &mut hit_l,
+                        )?;
+                        if hit_l {
+                            *left = reduce_with(
+                                Reduction::Induction,
+                                ir,
+                                next_l,
+                                Some(hyp),
+                                DEPTH,
+                                fuel,
+                            )?;
+                        }
+                        let mut hit_r = false;
+                        let next_r = rewrite_subterms(
+                            right,
+                            &rule.left,
+                            &rule.right,
+                            rule.arity,
+                            fuel,
+                            &mut hit_r,
+                        )?;
+                        if hit_r {
+                            *right = reduce_with(
+                                Reduction::Induction,
+                                ir,
+                                next_r,
+                                Some(hyp),
+                                DEPTH,
+                                fuel,
+                            )?;
+                        }
+                        if s_idx == idx && (hit_l || hit_r) {
+                            applied_cand = true;
+                        }
+                    }
+                    let lifted_l = lift_eq_branch(left, fuel)?;
+                    if &lifted_l != left {
+                        *left = reduce_with(
+                            Reduction::Induction,
+                            ir,
+                            lifted_l,
+                            Some(hyp),
+                            DEPTH,
+                            fuel,
+                        )?;
+                    }
+                    let lifted_r = lift_eq_branch(right, fuel)?;
+                    if &lifted_r != right {
+                        *right = reduce_with(
+                            Reduction::Induction,
+                            ir,
+                            lifted_r,
+                            Some(hyp),
+                            DEPTH,
+                            fuel,
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
+            .ok()?;
+            if !applied_cand {
+                continue;
+            }
+            let mut next_deps = deps.clone();
+            let mut active = BTreeSet::new();
+            if visit(ir, cand.entry, &mut next_deps, &mut active).is_err()
+                || visit(ir, cand.reference, &mut next_deps, &mut active).is_err()
+            {
+                continue;
+            }
+            let Some(proof) = discover(ir, cand.entry, cand.reference, &mut next_deps)
+                .ok()
+                .or_else(|| offset::derive(ir, cand.entry, cand.reference))
+                .or_else(|| {
+                    super::search(ir, cand.entry, cand.reference, &mut next_deps, &sub_hints)
+                })
+            else {
+                continue;
+            };
+            let step_cost = 1 + proof.extra_inductions();
+            if total_extra + step_cost > 64 {
+                continue;
+            }
+            total_extra += step_cost;
+            deps = next_deps;
+            chosen_indices.push(idx);
+            steps.push(FoldStep {
+                entry: cand.entry,
+                reference: cand.reference,
+                left: cand.left.clone(),
+                right: cand.right.clone(),
+                proof,
+            });
+            added = true;
+            if open.is_none() {
+                *order = deps;
+                return Some(Derivation::FoldSteps {
+                    steps,
+                    outer: Box::new(trial_outer),
+                });
+            }
+            break;
+        }
+        if !added {
+            break;
+        }
+    }
+    None
+}
