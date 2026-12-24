@@ -4,6 +4,12 @@
 //! another. Some word lies in every arc of a list only if the start of
 //! one of them does. `LinkedBuffer.lean` proves this and decides the
 //! same conditions, so a routine accepted here also has its theorem.
+//!
+//! For that the words here are the terms that `ofExpr` makes in Lean, as
+//! they are written. Two terms are one word only where they are equal,
+//! and a term is taken apart only where `Term.peel` does it. To know more
+//! than Lean here, that `x & (1 + 2)` is `x & 3` for one, would certify a
+//! routine whose theorem then fails.
 use hale_model::proof::{BufferSource, BufferStep, Compare, Condition, Sequence, Term};
 use std::collections::BTreeMap;
 
@@ -51,98 +57,160 @@ fn vacant(arcs: &[Arc]) -> bool {
         })
 }
 
-/// A word that is not known, if there is one, and a literal added to it.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A term, by its place in `Words`. What a load gives is a term of its own.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Node {
+    Fresh(usize),
+    Lit(u64),
+    Of(String, Vec<usize>),
+}
+
+/// A term that is not a sum with a literal, if one is left, and the
+/// literal added to it.
+#[derive(Clone, Copy)]
 struct Value(Option<usize>, u64);
 
 #[derive(Clone, Default)]
 struct Path {
-    env: Vec<Value>,
+    env: Vec<usize>,
     facts: Vec<(usize, Arc)>,
 }
 
 #[derive(Default)]
 struct Words {
-    next: usize,
-    /// The same operation on the same words is the same word.
-    named: BTreeMap<(String, Vec<Value>), usize>,
-    masks: BTreeMap<usize, Arc>,
-    negated: BTreeMap<usize, usize>,
+    nodes: Vec<Node>,
+    places: BTreeMap<Node, usize>,
 }
 
 impl Words {
-    fn fresh(&mut self) -> Value {
-        self.next += 1;
-        Value(Some(self.next - 1), 0)
-    }
-
-    fn named(&mut self, op: String, of: Vec<Value>) -> Value {
-        if let Some(x) = self.named.get(&(op.clone(), of.clone())) {
-            return Value(Some(*x), 0);
+    fn node(&mut self, n: Node) -> usize {
+        if let Some(at) = self.places.get(&n) {
+            return *at;
         }
-        let Value(x, c) = self.fresh();
-        self.named.insert((op, of), x.expect("a fresh word"));
-        Value(x, c)
+        self.nodes.push(n.clone());
+        self.places.insert(n, self.nodes.len() - 1);
+        self.nodes.len() - 1
     }
 
-    fn minus(&mut self, a: Value, b: Value) -> Value {
-        match (a, b) {
-            (Value(x, a), Value(None, b)) => Value(x, a.wrapping_sub(b)),
-            (Value(None, a), Value(Some(y), b)) => {
-                let v = self.named("neg".into(), vec![Value(Some(y), 0)]);
-                self.negated.insert(v.0.expect("a named word"), y);
-                Value(v.0, a.wrapping_sub(b))
-            }
-            (a, b) => self.named("sub".into(), vec![a, b]),
-        }
+    fn fresh(&mut self) -> usize {
+        self.node(Node::Fresh(self.nodes.len()))
     }
 
-    fn eval(&mut self, t: &Term, env: &[Value]) -> Value {
-        match t {
-            Term::Arg(i) => env[*i],
-            Term::Lit(k) => Value(None, *k as u64),
+    fn lit(&mut self, k: u64) -> usize {
+        self.node(Node::Lit(k))
+    }
+
+    fn of(&mut self, op: impl Into<String>, parts: Vec<usize>) -> usize {
+        self.node(Node::Of(op.into(), parts))
+    }
+
+    /// The term that `ofExpr` makes.
+    fn term(&mut self, t: &Term, env: &[usize]) -> usize {
+        let (op, x, y) = match t {
+            Term::Arg(i) => return env[*i],
+            Term::Lit(k) => return self.lit(*k as u64),
             Term::Neg(x) => {
-                let x = self.eval(x, env);
-                self.minus(Value(None, 0), x)
+                let parts = vec![self.lit(0), self.term(x, env)];
+                return self.of("sub", parts);
             }
-            Term::Add(x, y) => match (self.eval(x, env), self.eval(y, env)) {
+            Term::BitNot(x) => {
+                let parts = vec![self.term(x, env), self.lit(u64::MAX)];
+                return self.of("xor", parts);
+            }
+            Term::Shl(x, k) => {
+                let parts = vec![self.term(x, env)];
+                return self.of(format!("shl {k}"), parts);
+            }
+            Term::Shr(x, k) => {
+                let parts = vec![self.term(x, env)];
+                return self.of(format!("shr {k}"), parts);
+            }
+            // No two of these are taken for one word.
+            Term::If(..) | Term::Repeat(..) => return self.fresh(),
+            Term::Add(x, y) => ("add", x, y),
+            Term::Sub(x, y) => ("sub", x, y),
+            Term::Mul(x, y) => ("mul", x, y),
+            Term::BitAnd(x, y) => ("and", x, y),
+            Term::BitOr(x, y) => ("or", x, y),
+            Term::BitXor(x, y) => ("xor", x, y),
+        };
+        let parts = vec![self.term(x, env), self.term(y, env)];
+        self.of(op, parts)
+    }
+
+    /// The literal that sums and products of literals come to.
+    fn literal(&self, at: usize) -> Option<u64> {
+        match &self.nodes[at] {
+            Node::Fresh(_) => None,
+            Node::Lit(k) => Some(*k),
+            Node::Of(op, parts) => {
+                let x = self.literal(parts[0])?;
+                if let Some(k) = op.strip_prefix("shl ") {
+                    return Some(x << k.parse::<u32>().ok()?);
+                }
+                match op.as_str() {
+                    "add" => Some(x.wrapping_add(self.literal(parts[1])?)),
+                    "sub" => Some(x.wrapping_sub(self.literal(parts[1])?)),
+                    "mul" => Some(x.wrapping_mul(self.literal(parts[1])?)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// `Term.peel`.
+    fn peel(&mut self, at: usize) -> Value {
+        let whole = Value(Some(at), 0);
+        let (op, parts) = match &self.nodes[at] {
+            Node::Fresh(_) => return whole,
+            Node::Lit(k) => return Value(None, *k),
+            Node::Of(op, parts) => (op.clone(), parts.clone()),
+        };
+        match op.as_str() {
+            "add" => match (self.peel(parts[0]), self.peel(parts[1])) {
                 (Value(x, a), Value(None, b)) | (Value(None, a), Value(x, b)) => {
                     Value(x, a.wrapping_add(b))
                 }
-                (a, b) => self.named("add".into(), vec![a, b]),
+                _ => whole,
             },
-            Term::Sub(x, y) => {
-                let (x, y) = (self.eval(x, env), self.eval(y, env));
-                self.minus(x, y)
-            }
-            Term::Mul(x, y) => match (self.eval(x, env), self.eval(y, env)) {
-                (Value(None, a), Value(None, b)) => Value(None, a.wrapping_mul(b)),
-                (a, b) => self.named("mul".into(), vec![a, b]),
-            },
-            Term::Shl(x, k) => match self.eval(x, env) {
-                Value(None, a) => Value(None, a << k),
-                a => self.named(format!("shl {k}"), vec![a]),
-            },
-            Term::BitAnd(x, y) => {
-                let (a, b) = (self.eval(x, env), self.eval(y, env));
-                let v = self.named("and".into(), vec![a, b]);
-                if let (Value(Some(x), _), Term::Lit(m)) = (v, y.as_ref()) {
-                    let size = u128::from(*m as u64) + 1;
-                    self.masks.insert(x, Arc { shift: 0, size });
+            "sub" => match (self.peel(parts[0]), self.peel(parts[1])) {
+                (Value(x, a), Value(None, b)) => Value(x, a.wrapping_sub(b)),
+                (Value(None, a), Value(Some(y), b)) => {
+                    let zero = self.lit(0);
+                    Value(Some(self.of("sub", vec![zero, y])), a.wrapping_sub(b))
                 }
-                v
-            }
-            _ => self.fresh(),
+                _ => whole,
+            },
+            _ => self.literal(at).map_or(whole, |k| Value(None, k)),
         }
     }
 
-    fn arcs(&self, x: usize, path: &Path) -> Vec<Arc> {
-        let tested = |x: usize| {
-            let facts = path.facts.iter().filter(move |(y, _)| *y == x).map(|(_, a)| *a);
-            self.masks.get(&x).copied().into_iter().chain(facts)
+    /// What a mask says of its word, and the tests of the path of it.
+    fn tested(&self, x: usize, path: &Path) -> Vec<Arc> {
+        let mask = match &self.nodes[x] {
+            Node::Of(op, parts) if op == "and" => match self.nodes[parts[1]] {
+                Node::Lit(m) => Some(Arc { shift: 0, size: u128::from(m) + 1 }),
+                _ => None,
+            },
+            _ => None,
         };
-        let mirrored = self.negated.get(&x).into_iter().flat_map(|y| tested(*y).map(Arc::mirror));
-        mirrored.chain(tested(x)).collect()
+        let facts = path.facts.iter().filter(|(y, _)| *y == x).map(|(_, a)| *a);
+        mask.into_iter().chain(facts).collect()
+    }
+
+    fn arcs(&self, x: usize, path: &Path) -> Vec<Arc> {
+        let mut arcs = self.tested(x, path);
+        if let Node::Of(op, parts) = &self.nodes[x] {
+            if op == "sub" && self.nodes[parts[0]] == Node::Lit(0) {
+                arcs.extend(self.tested(parts[1], path).into_iter().map(Arc::mirror));
+            }
+        }
+        arcs
+    }
+
+    fn eval(&mut self, t: &Term, env: &[usize]) -> Value {
+        let at = self.term(t, env);
+        self.peel(at)
     }
 
     /// The path with the outcome of a test, unless no word passes.
@@ -194,7 +262,7 @@ impl Words {
         }
     }
 
-    fn walk(&mut self, code: &BufferSource, widths: &[Option<usize>], mut path: Path) -> Option<Value> {
+    fn walk(&mut self, code: &BufferSource, widths: &[Option<usize>], mut path: Path) -> Option<usize> {
         let mut left = Vec::new().into_iter();
         let mut single = true;
         for step in &code.steps {
@@ -202,10 +270,13 @@ impl Words {
                 BufferStep::Range(lo, hi, inclusive) => {
                     left = (*lo..hi.checked_add(i64::from(*inclusive))?).collect::<Vec<_>>().into_iter();
                 }
-                BufferStep::Iteration => path.env.push(Value(None, left.next()? as u64)),
+                BufferStep::Iteration => {
+                    let i = self.lit(left.next()? as u64);
+                    path.env.push(i);
+                }
                 BufferStep::Done => {}
                 BufferStep::Save(x) => {
-                    let v = self.eval(x, &path.env);
+                    let v = self.term(x, &path.env);
                     path.env.push(v);
                 }
                 BufferStep::Load(p, i) | BufferStep::Store(p, i, _) => {
@@ -219,7 +290,7 @@ impl Words {
                     }
                 }
                 BufferStep::Call(_, args, body) => {
-                    let env = args.iter().map(|a| self.eval(a, &path.env)).collect();
+                    let env = args.iter().map(|a| self.term(a, &path.env)).collect();
                     let v = self.walk(body, widths, Path { env, facts: path.facts.clone() })?;
                     path.env.push(v);
                 }
@@ -236,7 +307,7 @@ impl Words {
             }
         }
         // With several exits the caller learns nothing about the word.
-        Some(if single { self.eval(&code.result, &path.env) } else { self.fresh() })
+        Some(if single { self.term(&code.result, &path.env) } else { self.fresh() })
     }
 }
 
@@ -349,6 +420,36 @@ mod tests {
             hold(&Sequence { widths: vec![Some(4), None], source })
         };
         assert!(at(0) && at(3) && !at(4) && !at(-1));
+    }
+
+    /// What the comparison or the mask of one term says holds for that
+    /// term as it is written, as in Lean.
+    #[test]
+    fn a_term_written_in_another_way_is_another_word() {
+        let bin = |f: fn(Box<Term>, Box<Term>) -> Term, x: Term, y: Term| f(Box::new(x), Box::new(y));
+        let and = |m| bin(Term::BitAnd, i(), m);
+        let sum = || bin(Term::Add, lit(1), lit(2));
+        let after = |saved: Term, at: Term| {
+            let steps = vec![BufferStep::Save(saved), BufferStep::Store(0, at, lit(1))];
+            let source = BufferSource { params: vec![0], steps, result: lit(0) };
+            hold(&Sequence { widths: vec![Some(4), None], source })
+        };
+        assert!(after(lit(0), and(lit(3))) && after(and(sum()), and(lit(3))));
+        assert!(!after(lit(0), and(sum())) && !after(and(lit(3)), and(sum())));
+
+        let twice = |x: Term| bin(Term::Mul, x, lit(2));
+        let under = |tested: Term, at: Term| {
+            let end = || BufferSource { params: vec![0], steps: vec![], result: lit(0) };
+            let exit = |op, k| {
+                BufferStep::Exit(Condition::Compare(op, tested.clone(), lit(k)), Box::new(end()))
+            };
+            let steps = vec![exit(Compare::Lt, 0), exit(Compare::Ge, 4), BufferStep::Store(0, at, lit(1))];
+            let source = BufferSource { params: vec![0], steps, result: lit(0) };
+            hold(&Sequence { widths: vec![Some(4), None], source })
+        };
+        let (left, right) = (|| bin(Term::Add, i(), lit(1)), || bin(Term::Add, lit(1), i()));
+        assert!(under(left(), right()));
+        assert!(under(twice(left()), twice(left())) && !under(twice(left()), twice(right())));
     }
 
     #[test]
