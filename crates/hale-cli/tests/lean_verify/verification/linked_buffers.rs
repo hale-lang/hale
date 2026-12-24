@@ -290,6 +290,22 @@ fn overlapping_and_guarded_entries_keep_their_order_and_their_refusals() {
                 &[0x9f, 0x16, 0x00, 0xf1]
             },
         ),
+        // A length one longer than the window has room for.
+        (
+            "back_reference.hl",
+            "expands",
+            &["expand"],
+            if x86 {
+                &[0x48, 0x83, 0xfb, 0x04]
+            } else {
+                &[0x7f, 0x12, 0x00, 0xf1]
+            },
+            if x86 {
+                &[0x48, 0x83, 0xfb, 0x05]
+            } else {
+                &[0x7f, 0x16, 0x00, 0xf1]
+            },
+        ),
     ] {
         let dir = linked(which, claim);
         let (code, text) = verify(&dir, "app", true);
@@ -359,7 +375,34 @@ fn an_array_routine_with_an_access_out_of_bounds_has_no_certificate() {
             "berths[4] = outer",
             Some("trade"),
         ),
+        (
+            "back_reference.hl",
+            " || length > 4 {",
+            " || length > 5 {",
+            Some("expand"),
+        ),
+        (
+            "back_reference.hl",
+            " || length > 4 {",
+            " {",
+            Some("expand"),
+        ),
+        (
+            "back_reference.hl",
+            "back > 4 {",
+            "back > 5 {",
+            Some("expand"),
+        ),
+        ("shelves.hl", "count > 6 {", "count > 7 {", Some("empty")),
+        (
+            "shelves.hl",
+            "in 0..6 { if",
+            "in 0..=6 { if",
+            Some("first_free"),
+        ),
         // Another refusal, and every access still in bounds.
+        ("back_reference.hl", "length < 0 || ", "", None),
+        ("shelves.hl", "count > 6 {", "count > 5 {", None),
         ("pattern_fill.hl", "back < 1 ||", "back < 0 ||", None),
         ("berths.hl", "at >= 4 {", "at >= 3 {", None),
     ] {
@@ -383,11 +426,10 @@ fn an_array_routine_with_an_access_out_of_bounds_has_no_certificate() {
     }
 }
 
-/// A branch in a loop has a next iteration to go to, which a fork of the
-/// steps does not record. Inside an arm there is a continuation it could
-/// be mistaken for, and here the last iterations are out of bounds.
+/// A branch in a loop goes on to the next round, and not to what follows
+/// the arm around the loop. Here the last rounds are out of bounds.
 #[test]
-fn a_branch_in_a_loop_has_no_array_routine() {
+fn a_branch_in_a_loop_goes_on_to_the_next_round() {
     let dir = scratch("array-loop-branch");
     let text = "fn clear(cells: [Int; 4], x: Int) -> Int {
     if x > 0 {
@@ -409,6 +451,32 @@ fn main() {
         format!("{out} {err}").contains("uncertified"),
         "{out} {err}"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Searches and edits that branch in every round, next to a loop that
+/// the compiler turns into a call.
+#[test]
+fn a_loop_that_became_a_library_call_is_open_beside_the_followed_ones() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = linked("shelves.hl", "linked-shelves");
+    let (code, text) = verify(&dir, "app", true);
+    assert_eq!(code, 0, "{text}");
+    let m = manifest(&dir);
+    for symbol in ["first_free", "lower"] {
+        assert_eq!(row(&m, symbol)["status"], "linked", "{m}");
+    }
+    let empty = row(&m, "empty");
+    assert_eq!(empty["status"], "open", "{empty}");
+    assert!(empty["reason"].as_str().unwrap().contains("no role"));
+    let routines = m["array_routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 3);
+    assert!(routines.iter().all(|r| r["status"] == "proved"));
+    let (code, text) = audit(&dir, "app", "graph");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(" 0 flagged"), "{text}");
     fs::remove_dir_all(dir).unwrap();
 }
 

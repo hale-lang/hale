@@ -174,6 +174,39 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
     }
 }
 
+/// Whether the code may call a function that is not one of the runtime
+/// routines above, or leave for one: `memset`, which a compiler makes of
+/// a loop, among them. Other bytes on x86-64 can look like such a call,
+/// so one counts there where it leads to code, and an entry may still be
+/// left open without need.
+fn calls_out(
+    target: TargetSpec,
+    address: u64,
+    code: &[u8],
+    runtime: &BTreeMap<String, u64>,
+    text: &[std::ops::Range<u64>],
+) -> bool {
+    let own = address..address + code.len() as u64;
+    let out = |to: u64| !own.contains(&to) && !runtime.values().any(|r| *r == to);
+    match target.arch {
+        TargetArch::Aarch64 => code.chunks_exact(4).enumerate().any(|(i, w)| {
+            let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            // BLR, and B or BL.
+            let near = i64::from((w << 6) as i32 >> 6) * 4;
+            let at = address + 4 * i as u64;
+            w & 0xffff_fc1f == 0xd63f_0000
+                || (w & 0x7c00_0000 == 0x1400_0000 && out(at.wrapping_add_signed(near)))
+        }),
+        TargetArch::X86_64 => code.windows(5).enumerate().any(|(i, w)| {
+            let near = i32::from_le_bytes([w[1], w[2], w[3], w[4]]);
+            let next = address + i as u64 + 5;
+            let to = next.wrapping_add_signed(near.into());
+            matches!(w[0], 0xe8 | 0xe9) && out(to) && text.iter().any(|r| r.contains(&to))
+        }),
+        TargetArch::Wasm32 => false,
+    }
+}
+
 pub(super) fn emit(
     functions: &[usize],
     model: &ApplicationModel,
@@ -191,6 +224,7 @@ pub(super) fn emit(
             runtime.insert(name.to_owned(), window(target, bytes, name, true)?.address);
         }
     }
+    let text_ranges = native_window::code(target, bytes)?;
     let quiet = lean_list(&runtime.values().collect::<Vec<_>>());
     let mut rows = Vec::new();
     for &id in functions {
@@ -221,7 +255,16 @@ pub(super) fn emit(
             ));
             continue;
         }
-        if vectors(target, &uncalled(target, w.address, w.bytes, &runtime)) {
+        if calls_out(target, w.address, w.bytes, &runtime, &text_ranges) {
+            rows.push(buffer_reports::unlinked(
+                id,
+                name,
+                "the entry may call a function that has no role here",
+            ));
+            continue;
+        }
+        let plain = uncalled(target, w.address, w.bytes, &runtime);
+        if vectors(target, &plain) {
             rows.push(buffer_reports::unlinked(
                 id,
                 name,
@@ -269,6 +312,34 @@ theorem carries_{id} :
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call or a jump to anything but a runtime routine leaves. The
+    /// entry stands at 0x1000 and the routine at 0x2000.
+    #[test]
+    fn a_call_of_a_function_without_a_role_is_told_from_one_of_a_runtime_routine() {
+        let runtime = BTreeMap::from([("lotus_arena_destroy".to_owned(), 0x2000)]);
+        let out = |triple: &str, code: &[u8]| {
+            let target = TargetSpec::parse(triple).unwrap();
+            calls_out(target, 0x1000, code, &runtime, &[0x1000..0x4000])
+        };
+        let x86 = |code: &[u8]| out("x86_64-unknown-linux-gnu", code);
+        // call 0x2000; call 0x3000; jmp 0x3000; jmp to the entry itself;
+        // and mov rax,rbp before bytes that lead to no code.
+        assert!(!x86(&[0xe8, 0xfb, 0x0f, 0, 0, 0xc3]));
+        assert!(x86(&[0xe8, 0xfb, 0x1f, 0, 0, 0xc3]));
+        assert!(x86(&[0xe9, 0xfb, 0x1f, 0, 0, 0xc3]));
+        assert!(!x86(&[0xe9, 0xfb, 0xff, 0xff, 0xff, 0xc3]));
+        assert!(!x86(&[0x48, 0x89, 0xe8, 0x48, 0x83, 0xc4, 0x08, 0xc3]));
+        let arm = |w: u32| out("aarch64-apple-darwin", &w.to_le_bytes());
+        // bl 0x2000; bl 0x9000, a stub outside the code; b 0x3000;
+        // b to the entry itself; blr x8; ret.
+        assert!(!arm(0x9400_0400));
+        assert!(arm(0x9400_2000));
+        assert!(arm(0x1400_0800));
+        assert!(!arm(0x1400_0000));
+        assert!(arm(0xd63f_0100));
+        assert!(!arm(0xd65f_03c0));
+    }
 
     #[test]
     fn vector_instructions_are_told_from_the_scalar_ones_beside_them() {

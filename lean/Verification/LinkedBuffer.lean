@@ -1468,18 +1468,191 @@ theorem arcs_has {x : Term} {a : Arc} {ts : List (Test × Bool)} (took : Taken r
     · exact tested_has took h
   · exact tested_has took h
 
-/-- No word passes the tests. Each word tested is tried. -/
+/-! Two words that are compared with each other are in one of three
+orders, and each test of the two leaves some of them. -/
+
+def order (x y : W) : Ordering := if x.slt y then .lt else if x = y then .eq else .gt
+
+def Rel.on : Rel → Ordering → Bool
+  | .eq, o => o == .eq
+  | .lt, o => o == .lt
+  | .le, o => o != .gt
+
+theorem Rel.on_order (r : Rel) (x y : W) : r.on (order x y) = r.test 8 x y := by
+  have le : x.sle y = (x.slt y || decide (x = y)) := by
+    rw [BitVec.sle_eq_decide, BitVec.slt_eq_decide, ← Bool.decide_or]
+    apply decide_eq_decide.mpr
+    rw [← BitVec.toInt_inj]; omega
+  have irr : ∀ x : W, x.slt x = false := fun x => by simp [BitVec.slt_eq_decide]
+  unfold order
+  cases r <;> simp only [Rel.on, Rel.test, mask_eight, le]
+  all_goals
+    by_cases h : x = y
+    · subst h; simp [irr]
+    · cases x.slt y <;> simp [h]
+
+theorem order_swap (x y : W) : (order x y).swap = order y x := by
+  unfold order
+  rw [BitVec.slt_eq_decide, BitVec.slt_eq_decide]
+  by_cases h : x = y
+  · subst h; simp
+  · have : x.toInt ≠ y.toInt := fun e => h (BitVec.toInt_inj.mp e)
+    have h' : ¬ y = x := fun e => h e.symm
+    by_cases l : x.toInt < y.toInt
+    · have : ¬ y.toInt < x.toInt := by omega
+      simp [l, this, h']
+    · have : y.toInt < x.toInt := by omega
+      simp [l, this, h]
+
+/-- Whether a test and its outcome leave the two words in the order `o`. -/
+def Test.leaves (x y : Term) (o : Ordering) (p : Test × Bool) : Bool :=
+  if p.1.bytes != 8 then true
+  else if alike p.1.a x && alike p.1.b y then p.1.rel.on o == p.2
+  else if alike p.1.a y && alike p.1.b x then p.1.rel.on o.swap == p.2
+  else true
+
+/-- The orders of two words that all the tests leave. -/
+def orders (x y : Term) (ts : List (Test × Bool)) : List Ordering :=
+  [.lt, .eq, .gt].filter fun o => ts.all (Test.leaves x y o)
+
+theorem orders_has {x y : Term} : ∀ {ts : List (Test × Bool)}, Taken reg c ts →
+    order (x.word reg c) (y.word reg c) ∈ orders x y ts := by
+  intro ts took
+  refine List.mem_filter.mpr ⟨by cases order (x.word reg c) (y.word reg c) <;> simp, ?_⟩
+  induction ts with
+  | nil => rfl
+  | cons p ts ih =>
+    refine Bool.and_eq_true_iff.mpr ⟨?_, ih took.2⟩
+    have here := took.1
+    unfold Test.word at here
+    unfold Test.leaves
+    split
+    · rfl
+    rename_i wide
+    have wide : p.1.bytes = 8 := by simpa using wide
+    rw [wide] at here
+    split
+    · rename_i h
+      rw [Bool.and_eq_true] at h
+      rw [← alike_word h.1, ← alike_word h.2, Rel.on_order, here]; exact beq_self_eq_true _
+    split
+    · rename_i h
+      rw [Bool.and_eq_true] at h
+      rw [order_swap, ← alike_word h.1, ← alike_word h.2, Rel.on_order, here]; exact beq_self_eq_true _
+    · rfl
+
+/-- No word passes the tests. Each word tested is tried, and so are the
+    two that each test compares. -/
 def refuted (ts : List (Test × Bool)) : Bool :=
   ts.any fun p => match p.1.arc p.2 with
     | some (x, _) => vacant (arcs x ts)
-    | none => false
+    | none => (orders p.1.a p.1.b ts).isEmpty
 
 theorem refuted_none {ts : List (Test × Bool)} (h : refuted ts = true) : ¬ Taken reg c ts := by
   intro took
   obtain ⟨p, _, hp⟩ := List.any_eq_true.mp h
   split at hp
   · exact vacant_none hp _ fun a ha => arcs_has took ha
-  · cases hp
+  · have := orders_has (x := p.1.a) (y := p.1.b) took
+    rw [List.isEmpty_iff.mp hp] at this
+    cases this
+
+/-- The tests leave one value of a word, or one order of two words, and
+    that makes the two the same. -/
+def forced (ts : List (Test × Bool)) (a b : Term) : Bool :=
+  (match a.peel, b.peel with
+    | (some x, o), (none, k) | (none, k), (some x, o) => vacant ((Arc.mk (o - k) 1).other :: arcs x ts)
+    | _, _ => false) || (orders a b ts).all (· == .eq)
+
+theorem forced_word {ts : List (Test × Bool)} {a b : Term} (h : forced ts a b = true)
+    (took : Taken reg c ts) : a.word reg c = b.word reg c := by
+  have one : ∀ {x : Term} {o k : W}, vacant ((Arc.mk (o - k) 1).other :: arcs x ts) = true →
+      x.word reg c + o = k := by
+    intro x o k h
+    refine Decidable.byContradiction fun out => vacant_none h (x.word reg c) fun a ha => ?_
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact Arc.other_has (by simp) fun g => out ((equal_arc _ _ _).mpr g)
+    · exact arcs_has took ha
+  have pa := Term.peel_word (reg := reg) (c := c) a
+  have pb := Term.peel_word (reg := reg) (c := c) b
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · split at h <;> try cases h
+    all_goals
+      rename_i ha hb
+      simp only [ha, hb, base, BitVec.zero_add] at pa pb
+      have := one h
+      grind
+  · have := beq_iff_eq.mp (List.all_eq_true.mp h _ (orders_has (x := a) (y := b) took))
+    unfold order at this
+    split at this
+    · cases this
+    split at this
+    · assumption
+    · cases this
+
+/-- What the tests of a path say of one more test, where they decide it. -/
+def decided (ts : List (Test × Bool)) (t : Test) : Option Bool :=
+  if refuted ((t, false) :: ts) then some true
+  else if refuted ((t, true) :: ts) then some false
+  else none
+
+theorem decided_word {ts : List (Test × Bool)} {t : Test} {v : Bool} (h : decided ts t = some v)
+    (took : Taken reg c ts) : t.word reg c = v := by
+  unfold decided at h
+  split at h
+  · rename_i no
+    cases h
+    cases hv : t.word reg c with
+    | true => rfl
+    | false => exact (refuted_none no ⟨hv, took⟩).elim
+  split at h
+  · rename_i no
+    cases h
+    cases hv : t.word reg c with
+    | false => rfl
+    | true => exact (refuted_none no ⟨hv, took⟩).elim
+  · cases h
+
+/-- A term with each conditional move replaced by what it moves on the
+    path, where the tests decide that. -/
+def Term.chosen (ts : List (Test × Bool)) : Term → Term
+  | .pick n r a b t f =>
+    match decided ts ⟨n, a, b, r⟩ with
+    | some true => t.chosen ts
+    | some false => f.chosen ts
+    | none => .pick n r a b (t.chosen ts) (f.chosen ts)
+  | .plus a d => .plus (a.chosen ts) d
+  | .add a b => .add (a.chosen ts) (b.chosen ts)
+  | .sub a b => .sub (a.chosen ts) (b.chosen ts)
+  | .mul a b => .mul (a.chosen ts) (b.chosen ts)
+  | .band a b => .band (a.chosen ts) (b.chosen ts)
+  | .bor a b => .bor (a.chosen ts) (b.chosen ts)
+  | .bxor a b => .bxor (a.chosen ts) (b.chosen ts)
+  | .shl a n => .shl (a.chosen ts) n
+  | .shr a n => .shr (a.chosen ts) n
+  | t => t
+
+theorem Term.chosen_word {ts : List (Test × Bool)} (took : Taken reg c ts) (t : Term) :
+    (t.chosen ts).word reg c = t.word reg c := by
+  induction t with
+  | pick n r a b t f _ _ iht ihf =>
+    have key : (Term.pick n r a b t f).word reg c =
+        if r.test n (a.word reg c) (b.word reg c) then t.word reg c else f.word reg c := rfl
+    rw [key]
+    unfold Term.chosen
+    split
+    · rename_i h
+      have := decided_word h took
+      simp only [Test.word] at this
+      rw [this, iht]; rfl
+    · rename_i h
+      have := decided_word h took
+      simp only [Test.word] at this
+      rw [this, ihf]; rfl
+    · show (if r.test n (a.word reg c) (b.word reg c) then (t.chosen ts).word reg c
+        else (f.chosen ts).word reg c) = _
+      rw [iht, ihf]
+  | _ => simp_all [Term.chosen, Term.word, Term.eval]
 
 /-- What is left to show under tests that may rule each other out. -/
 def possible (ts : List (Test × Bool)) (x : Option (List Condition)) : Option (List Condition) :=
@@ -2072,12 +2245,26 @@ theorem settled_word {a b : Term} (h : settled a b = true) : a.word reg c = b.wo
   · rw [← Term.tidy_word a, ← Term.tidy_word b]
     exact alike_word h
 
+/-- Two words are the same on a path: as terms, or by its tests. -/
+def agreed (ts : List (Test × Bool)) (a b : Term) : Bool :=
+  settled a b || forced ts a b ||
+    (settled (a.chosen ts) (b.chosen ts) || forced ts (a.chosen ts) (b.chosen ts))
+
+theorem agreed_word {ts : List (Test × Bool)} {a b : Term} (h : agreed ts a b = true)
+    (took : Taken reg c ts) : a.word reg c = b.word reg c := by
+  simp only [agreed, Bool.or_eq_true] at h
+  rcases h with (h | h) | (h | h)
+  · exact settled_word h
+  · exact forced_word h took
+  · rw [← Term.chosen_word took a, ← Term.chosen_word took b]; exact settled_word h
+  · rw [← Term.chosen_word took a, ← Term.chosen_word took b]; exact forced_word h took
+
 /-- The conditions for two pairs of a word and stores to be the same. -/
 def compare (tests : List (Test × Bool)) (y : Term) (left : List Cell) (x : Term) (right : List Cell) :
     Option (List Condition) := do
   let gs ← settle left right
   return ((y, x) :: gs).filterMap fun g =>
-    if settled g.1 g.2 then none else some ⟨tests, .equal g.1 g.2⟩
+    if agreed tests g.1 g.2 then none else some ⟨tests, .equal g.1 g.2⟩
 
 theorem compare_word {tests : List (Test × Bool)} {y x : Term} {left right : List Cell}
     {cs : List Condition} (h : compare tests y left x right = some cs) (ok : Holds cs)
@@ -2090,7 +2277,7 @@ theorem compare_word {tests : List (Test × Bool)} {y x : Term} {left right : Li
       Option.some.injEq] at h
     subst h
     suffices ∀ gs : List (Term × Term), Holds (gs.filterMap fun g =>
-        if settled g.1 g.2 then none else some ⟨tests, .equal g.1 g.2⟩) →
+        if agreed tests g.1 g.2 then none else some ⟨tests, .equal g.1 g.2⟩) →
         ∀ g ∈ gs, g.1.word reg c = g.2.word reg c by
       have all := this _ ok
       exact ⟨all (y, x) (by simp), settle_word m hs fun g hg => all g (by simp [hg])⟩
@@ -2099,11 +2286,11 @@ theorem compare_word {tests : List (Test × Bool)} {y x : Term} {left right : Li
     | nil => intro _ g hg; cases hg
     | cons q gs ih =>
       intro ok g hg
-      cases hq : settled q.1 q.2 with
+      cases hq : agreed tests q.1 q.2 with
       | true =>
         simp only [List.filterMap_cons, hq, ite_true] at ok
         rcases List.mem_cons.mp hg with rfl | hg
-        · exact settled_word hq
+        · exact agreed_word hq took
         · exact ih ok g hg
       | false =>
         simp only [List.filterMap_cons, hq, Bool.false_eq_true, ite_false] at ok
