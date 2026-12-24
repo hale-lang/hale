@@ -886,7 +886,8 @@ The claims cover these fields after alignment. They leave stream
 parsing, capacity checks and the surrounding zlib format open.
 
 The same four claims are checked on the linked code. Build the program
-and add `--lean-artifact`:
+and add `--lean-artifact`. For Wasm32, pass `--target wasm32` to both
+commands and use `lengths.wasm` as the output and artifact path.
 
 ```sh
 hale build tests/lean/verification/lengths.hl -o lengths.bin
@@ -904,9 +905,14 @@ for the source body, and compares the two circuits as functions.
 `HaleWord.bits_agree` then says the linked entry returns, on every
 input, what the model's evaluator gives for the body. Change one bit
 of a constant in the linked function and the comparison fails, and
-with it the artifact proof. This works on Linux x86-64 and macOS ARM64
-today, for functions made of masks, constant shifts, or, exclusive or
-and complement.
+with it the artifact proof. This works on Linux x86-64, macOS ARM64
+and Wasm32 for functions made of masks, constant shifts, or, exclusive
+or and complement.
+
+On Wasm32 the compiler can duplicate the low sixteen bits by multiplying
+them by 65,537. The reader checks that the two copies occupy disjoint
+bits before treating the product as a bitwise or. With a wider mask
+the copies could overlap and the addition could carry.
 
 ## Checking precision loss
 
@@ -2377,6 +2383,32 @@ the old level. The handler must put that value in `result.previous`,
 install key 7 and store the requested level clamped below at zero.
 The receipt can be wrong even when both attempts leave identical
 storage. Changing the reply leaves the state and effect laws available.
+
+For a linked Wasm record handler, look up `dispatch_scope.entry` on
+its artifact entry. That computation follows the exported command
+through startup to the first decoded pair of calls. In `settings.hl`
+the request at this boundary is 18. If a branch skips the pair, the
+computation yields `none` and the individual method proofs remain
+available. The prefix assumes a quiescent queue, successful allocations
+and the stated runtime contracts. It does not prove that a reply was
+lost or that the whole command completed.
+
+When the source proof also supplies a pair of call sites, inspect
+`caller_segments`. Each segment names a `registered` computation.
+It checks which child the startup frame points to, the request read
+from that call and the initial journal word, if present. In the
+later pair in `settings.hl` the request is 27. Changing that journal
+increment can invalidate this match while leaving the earlier pair
+intact.
+
+The `outcome` computation replays both calls on the same memory.
+Check the result before using `verified`. An absent outcome leaves the
+execution open. On the later pair the two calls return 18 and 27,
+the stored level stays at 27 after the retry, and the journal moves
+from 0 to 1. Follow `store.routed` to compare those receipts and
+updates with provider attempts. The comparison requires `Implements`
+and `ReportsWith` for the resolved store operation and `Routes` for
+the queue. A loss can occur before admission or after the write.
 
 In `tests/lean/verification/station.hl` the method on a child increments
 a tag on every call. It has no retry marker. The same checks apply

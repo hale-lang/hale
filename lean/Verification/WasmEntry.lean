@@ -141,20 +141,56 @@ private def localOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation 
 -- Keep large negative coefficients small in the word identities
 -- supplied to the arithmetic prover. This changes neither the single
 -- i64.mul instruction in the trace nor the wrapping product.
-private def product (x y : Expr) : Expr :=
+private def signedProduct (x y : Expr) : Expr :=
   match y with
   | .lit k => if k.msb then .sub (.lit 0) (.mul x (.lit (-k))) else .mul x y
   | _ => .mul x y
 
-private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
-    (product x y).eval args = (Expr.mul x y).eval args := by
-  unfold product
+private theorem signedProduct_eval (args : List HaleWord.W) (x y : Expr) :
+    (signedProduct x y).eval args = (Expr.mul x y).eval args := by
+  unfold signedProduct
   split
   · split
     · simp only [Expr.eval]
       cases x.eval args <;> simp [BitVec.mul_neg]
     · rfl
   · rfl
+
+-- Multiplication by 1 + 2^s copies a masked word into two fields if
+-- the fields do not overlap. Check disjointness on the actual mask.
+private def product (x y : Expr) : Expr :=
+  match x, y with
+  | .band _ (.lit mask), .lit k =>
+    let s := k.toNat.log2
+    if k = 1#64 + BitVec.twoPow 64 s ∧ mask &&& (mask <<< s) = 0 then
+      .bor x (.shl x s)
+    else signedProduct x y
+  | _, _ => signedProduct x y
+
+private theorem product_eval (args : List HaleWord.W) (x y : Expr) :
+    (product x y).eval args = (Expr.mul x y).eval args := by
+  unfold product
+  split
+  · rename_i a mask k
+    dsimp only
+    split
+    · rename_i h
+      let s := k.toNat.log2
+      simp only [Expr.eval]
+      cases a.eval args with
+      | none => rfl
+      | some w =>
+        change (some ((w &&& mask) ||| ((w &&& mask) <<< s))) =
+          some ((w &&& mask) * k)
+        have disjoint : (w &&& mask) &&& ((w &&& mask) <<< s) = 0 := by
+          rw [BitVec.shiftLeft_and_distrib, BitVec.and_assoc, ← BitVec.and_assoc mask,
+              BitVec.and_comm mask, BitVec.and_assoc _ mask, h.2]
+          simp
+        rw [← BitVec.add_eq_or_of_and_eq_zero _ _ disjoint,
+            BitVec.shiftLeft_eq_mul_twoPow]
+        rw [h.1, BitVec.mul_add, BitVec.mul_one]
+    · apply signedProduct_eval
+  · apply signedProduct_eval
 
 private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation := do
   if [0x20,0x21,0x22].contains op then return ← localOp b op s
@@ -179,12 +215,12 @@ private def wordOp (b : Bytes) (op : Nat) (s : Activation) : Option Activation :
     | 0x7d => some (Expr.sub x y)
     | 0x7e => some (product x y)
     | 0x83 => some (Expr.band x y)
-    | 0x88 => do
+    | 0x84 => some (Expr.bor x y)
+    | 0x85 => some (Expr.bxor x y)
+    | 0x86 | 0x88 => do
       let .lit shift := y | none
-      pure (Expr.shr x (shift.toNat % 64))
-    | 0x86 => do
-      let .lit shift := y | none
-      pure (Expr.mul x (.lit (BitVec.ofNat 64 (2 ^ (shift.toNat % 64)))))
+      let k := shift.toNat % 64
+      pure (if op == 0x86 then Expr.shl x k else Expr.shr x k)
     | _ => none
   return {s with pc := p, stack := .word z :: xs}
 
@@ -378,4 +414,85 @@ private def literalData (b : Bytes) (addr : Nat) (name : List Nat) : Option Unit
       found := true
   guard (cursor == d.hi && found)
 
+end HaleWasm
+namespace HaleWasm
+-- The loader supplies (0,0), but the forwarding proof keeps the
+-- parameters distinct. A literal zero cannot stand for either one.
+private inductive Forward where
+  | argc | argv | zero | result
+  deriving BEq
+
+private structure WrapperFrame where
+  locals : List Forward
+  stack : List Forward := []
+  boot : Option InitTrace := none
+  command : Option Span := none
+
+-- Both command frames have two i32 parameters. Each group of
+-- additional integer locals is initialized to zero on entry.
+private def commandLocals (b : Bytes) (body : Span) (wrapper : Bool) :
+    Option (Nat × Nat) := do
+  let (groups,q) ← read b body.lo
+  guard (groups ≤ 64)
+  let mut p := q
+  let mut n := 0
+  for _ in [0:groups] do
+    let (count,r) ← read b p
+    let ty := byte b r
+    guard (ty == 127 || (!wrapper && ty == 126))
+    n := n+count
+    guard (n ≤ 64)
+    p := r+1
+  guard (p < body.hi)
+  return (n,p)
+
+-- Enter the constructor tree and the command once each. Only moves
+-- and drops can intervene, so the wrapper cannot alter memory, perform
+-- another service or substitute a different status for the return.
+private def forward (m : Module) (size p stop : Nat) (s : WrapperFrame) :
+    Nat → Option (InitTrace × Span)
+  | 0 => none
+  | fuel+1 => do
+    guard (p < stop)
+    let op := byte m.bytes p
+    if op == 0x0b then
+      guard (p+1 == stop && s.stack == [.result])
+      return (← s.boot, ← s.command)
+    if op == 0x01 then return ← forward m size (p+1) stop s fuel
+    if op == 0x1a then
+      let _ :: xs := s.stack | none
+      return ← forward m size (p+1) stop {s with stack := xs} fuel
+    let (i,q) ← read m.bytes (p+1)
+    if op == 0x10 then
+      if s.boot.isNone then
+        let init ← initEntry m i
+        let boot ← initCode m size init.lo init.hi [] 256
+        return ← forward m size q stop {s with boot := some boot} fuel
+      guard s.command.isNone
+      let .argv :: .argc :: rest := s.stack | none
+      let body ← entryBody m i [96,2,127,127,1,127]
+      forward m size q stop {s with command := some body, stack := .result :: rest} fuel
+    else
+      let v ← s.locals[i]?
+      if op == 0x20 then
+        return ← forward m size q stop {s with stack := v :: s.stack} fuel
+      guard (op == 0x21 || op == 0x22)
+      let x :: rest := s.stack | none
+      let stack := if op == 0x21 then rest else s.stack
+      forward m size q stop {s with locals := s.locals.set i x, stack} fuel
+
+private def forwarded (m : Module) : Option (InitTrace × Span) := do
+  let b := m.bytes
+  let sig := [96,2,127,127,1,127]
+  let e ← findSection b 7 8 64
+  let (count,start) ← read b e.lo
+  -- The host invokes main on a fresh instance. An exported _hale_start
+  -- is inert until called, unlike a start section.
+  guard (findSection b 8 8 64).isNone
+  let entry ← findExport b [109,97,105,110] start count
+  let wrapper ← entryBody m entry sig
+  let size ← memorySize b
+  let (count,p) ← commandLocals b wrapper true
+  let args := Forward.argc :: Forward.argv :: List.replicate count Forward.zero
+  forward m size p wrapper.hi {locals := args} 256
 end HaleWasm
