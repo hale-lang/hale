@@ -18,6 +18,9 @@ mod device;
 mod inferred;
 mod lifecycle;
 mod methods;
+#[path = "../check/lean/native_window.rs"]
+#[allow(dead_code)]
+mod native_window;
 mod origin;
 mod structural;
 mod wasm;
@@ -1883,16 +1886,29 @@ fn native_buffer_input(artifact: &Value, bytes: &[u8]) -> Result<Option<String>,
     let Some(buffers) = artifact["buffers"].as_array() else {
         return Ok(None);
     };
-    let slice_at = |offset: u64, len: u64| -> Result<&[u8], String> {
-        let start = usize::try_from(offset).map_err(|_| "invalid native buffer offset")?;
-        let size = usize::try_from(len).map_err(|_| "invalid native buffer window")?;
-        let end = start
-            .checked_add(size)
-            .ok_or("native buffer window overflow")?;
-        bytes
-            .get(start..end)
-            .ok_or_else(|| "native buffer window outside artifact file".into())
-    };
+    let linked_rows: Vec<&Value> = buffers
+        .iter()
+        .filter(|row| row["status"] == "linked")
+        .collect();
+    if linked_rows.is_empty() {
+        return Ok(None);
+    }
+    let target_spec = hale_types::target::TargetSpec::parse(target)
+        .map_err(|_| "invalid native buffer artifact target".to_string())?;
+    const LIMIT: u64 = 1024;
+    const RUNTIME_WINDOW: u64 = 128;
+    const RUNTIME: [&str; 3] = [
+        "lotus_arena_create_subregion",
+        "lotus_arena_destroy",
+        "lotus_set_caller_arena",
+    ];
+    let mut resolved_runtime = BTreeMap::new();
+    for name in RUNTIME {
+        if native_window::defined(target_spec, bytes, name, true)? {
+            let w = native_window::window_size(target_spec, bytes, name, true, RUNTIME_WINDOW)?;
+            resolved_runtime.insert(name.to_owned(), w.address);
+        }
+    }
     let fmt_bytes = |bs: &[u8]| {
         bs.iter()
             .map(u8::to_string)
@@ -1900,35 +1916,54 @@ fn native_buffer_input(artifact: &Value, bytes: &[u8]) -> Result<Option<String>,
             .join(", ")
     };
     let mut check = String::new();
-    for row in buffers {
-        if row["status"] != "linked" {
-            continue;
-        }
+    for row in linked_rows {
         let id = row["function"].as_u64().ok_or("invalid linked buffer function")?;
+        let symbol = row["symbol"].as_str().ok_or("invalid linked buffer symbol")?;
+        let addr = row["address"].as_u64().ok_or("invalid linked buffer address")?;
         let off = row["offset"].as_u64().ok_or("invalid linked buffer offset")?;
         let win = row["window"].as_u64().ok_or("invalid linked buffer window")?;
-        let window_bytes = slice_at(off, win)?;
+        let reported_runtime: BTreeMap<String, u64> =
+            serde_json::from_value(row["runtime"]["targets"].clone())
+                .map_err(|_| "invalid linked buffer runtime targets")?;
+        if reported_runtime != resolved_runtime {
+            return Err("linked file runtime targets do not match manifest".into());
+        }
+        let resolved = native_window::window_size(target_spec, bytes, symbol, false, LIMIT)?;
+        if (resolved.bytes.len() as u64) >= LIMIT {
+            return Err("linked buffer entry exceeds reader window limit".into());
+        }
+        if resolved.address != addr
+            || resolved.offset != off
+            || (resolved.bytes.len() as u64) != win
+        {
+            return Err("linked buffer entry mapping does not match manifest".into());
+        }
         writeln!(
             check,
             "example : array_window_{id} = [{}] := rfl",
-            fmt_bytes(window_bytes)
+            fmt_bytes(resolved.bytes)
         )
         .unwrap();
-        if let Some(rodata) = row.get("rodata") {
+        if row.get("rodata").is_some() {
             let mut ro_items = Vec::new();
             for r in rows(row, "rodata")? {
-                let addr = r["address"].as_u64().ok_or("invalid rodata address")?;
+                let raddr = r["address"].as_u64().ok_or("invalid rodata address")?;
                 let roff = r["offset"].as_u64().ok_or("invalid rodata offset")?;
-                let rbytes = slice_at(roff, 8)?;
-                let expected: Vec<u8> = serde_json::from_value(r["bytes"].clone())
+                let expected: [u8; 8] = serde_json::from_value(r["bytes"].clone())
                     .map_err(|_| "invalid rodata bytes")?;
-                if rbytes != expected.as_slice() {
-                    return Err("linked file rodata bytes do not match manifest".into());
+                let Some((resolved_off, resolved_word)) =
+                    native_window::readonly_word(target_spec, bytes, raddr)?
+                else {
+                    return Err(
+                        "linked file has no verified read-only word at reported address".into(),
+                    );
+                };
+                if resolved_off != roff || resolved_word != expected {
+                    return Err("linked file rodata mapping does not match manifest".into());
                 }
-                let word = u64::from_le_bytes(rbytes.try_into().unwrap());
-                ro_items.push(format!("({addr}, {word})"));
+                let word = u64::from_le_bytes(resolved_word);
+                ro_items.push(format!("({raddr}, {word})"));
             }
-            let _ = rodata;
             writeln!(
                 check,
                 "example : array_rodata_{id} = [{}] := rfl",
@@ -1939,11 +1974,22 @@ fn native_buffer_input(artifact: &Value, bytes: &[u8]) -> Result<Option<String>,
         if row.get("helpers").is_some() {
             let mut h_items = Vec::new();
             for h in rows(row, "helpers")? {
-                let addr = h["address"].as_u64().ok_or("invalid helper address")?;
+                let hsym = h["symbol"].as_str().ok_or("invalid helper symbol")?;
+                let haddr = h["address"].as_u64().ok_or("invalid helper address")?;
                 let hoff = h["offset"].as_u64().ok_or("invalid helper offset")?;
                 let hwin = h["window"].as_u64().ok_or("invalid helper window")?;
-                let hbytes = slice_at(hoff, hwin)?;
-                h_items.push(format!("({addr}, [{}])", fmt_bytes(hbytes)));
+                let resolved_h =
+                    native_window::window_size(target_spec, bytes, hsym, false, LIMIT)?;
+                if (resolved_h.bytes.len() as u64) >= LIMIT {
+                    return Err("linked helper window exceeds reader limit".into());
+                }
+                if resolved_h.address != haddr
+                    || resolved_h.offset != hoff
+                    || (resolved_h.bytes.len() as u64) != hwin
+                {
+                    return Err("linked helper mapping does not match manifest".into());
+                }
+                h_items.push(format!("({haddr}, [{}])", fmt_bytes(resolved_h.bytes)));
             }
             writeln!(
                 check,

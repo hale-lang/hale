@@ -109,6 +109,80 @@ example :
       [0xa9bf7bfd, 0x940003ff, 0x91000c00, 0xa8c17bfd]
       10 20 = some 93 := by decide +kernel
 
+-- Two sibling helper calls on x86-64:
+-- 1) Negative control: a helper that reads caller-preserved RBX without saving
+--    it (`mov rax, rbx; ret`) cannot leak a preservation marker across two
+--    calls with EBX=1 and EBX=2 or collapse their difference `2 - 1` to zero.
+example :
+    sysExt [] [(0x2000, [0x48, 0x89, 0xd8, 0xc3])]
+      [0x55, 0x41, 0x54, 0x53,
+       0xbb, 0x01, 0x00, 0x00, 0x00,
+       0xe8, 0xf2, 0x0f, 0x00, 0x00,
+       0x49, 0x89, 0xc4,
+       0xbb, 0x02, 0x00, 0x00, 0x00,
+       0xe8, 0xe5, 0x0f, 0x00, 0x00,
+       0x4c, 0x29, 0xe0,
+       0x5b, 0x41, 0x5c, 0x5d]
+      0 0 = none := by decide +kernel
+
+-- 2) Positive two-call sibling regression on x86-64 with different incoming
+--    argument values and RBX mutated between calls:
+--    Helper 0x2000 (`push rbx; lea rbx, [rsi + 2*rdi]; mov rax, rbx; pop rbx; ret`)
+--    computes `2 * rdi + rsi` while saving/restoring RBX.
+--    Call 1 passes `(x, 3)` with `RBX = y`; Call 2 mutates `RBX` to `y + 10`
+--    and passes `(y + 10, 7)`. Result `(call2 - call1) + RBX = 3*y - 2*x + 34`.
+private def sysTwoCallCode : List Nat :=
+  [0x55, 0x41, 0x54, 0x53,
+   0x48, 0x89, 0xf3,
+   0xbe, 0x03, 0x00, 0x00, 0x00,
+   0xe8, 0xef, 0x0f, 0x00, 0x00,
+   0x49, 0x89, 0xc4,
+   0x48, 0x83, 0xc3, 0x0a,
+   0x48, 0x89, 0xdf,
+   0xbe, 0x07, 0x00, 0x00, 0x00,
+   0xe8, 0xdb, 0x0f, 0x00, 0x00,
+   0x4c, 0x29, 0xe0,
+   0x48, 0x01, 0xd8,
+   0x5b, 0x41, 0x5c, 0x5d]
+
+example :
+    [sysExt [] [(0x2000, [0x53, 0x48, 0x8d, 0x1c, 0x7e, 0x48, 0x89, 0xd8, 0x5b, 0xc3])]
+      sysTwoCallCode 5 4,
+     sysExt [] [(0x2000, [0x53, 0x48, 0x8d, 0x1c, 0x7e, 0x48, 0x89, 0xd8, 0x5b, 0xc3])]
+      sysTwoCallCode 20 2] = [some 36, some 0] := by decide +kernel
+
+-- Two sibling helper calls on ARM64:
+-- 1) Negative control: helper reading X19 without saving (`mov x0, x19; ret`)
+--    is refused rather than collapsing `X19 = 1` and `X19 = 2` to zero.
+example :
+    armExt [] [(0x2000, armWords [0xaa1303e0, 0xd65f03c0])]
+      [0xa9be7bfd, 0xa90153f3,
+       0xd2800033, 0x940003fd,
+       0xaa0003f4,
+       0xd2800053, 0x940003fa,
+       0xcb140000,
+       0xa94153f3, 0xa8c27bfd]
+      0 0 = none := by decide +kernel
+
+-- 2) Positive two-call sibling regression on ARM64 with different incoming
+--    arguments `(x, 3)` then `(y + 10, 7)` and X19 updated between calls.
+private def armTwoCallHelper : List Nat :=
+  armWords [0xa9be7bfd, 0xa90153f3, 0x8b010453, 0xaa1303e0,
+            0xa94153f3, 0xa8c27bfd, 0xd65f03c0]
+
+private def armTwoCallCode : List Nat :=
+  [0xa9be7bfd, 0xa90153f3,
+   0xaa0203f3, 0xd2800062, 0x940003fc,
+   0xaa0003f4,
+   0x91002a73, 0xaa1303e1, 0xd28000e2, 0x940003f7,
+   0xcb140000, 0x8b130000,
+   0xa94153f3, 0xa8c27bfd]
+
+example :
+    [armExt [] [(0x2000, armTwoCallHelper)] armTwoCallCode 5 4,
+     armExt [] [(0x2000, armTwoCallHelper)] armTwoCallCode 20 2] =
+    [some 36, some 0] := by decide +kernel
+
 -- Write-confinement check (`storesOnly`): accepts stores to `outPort = 1`
 -- and rejects a tree that writes back to input port `0` even when restoring
 -- the loaded value.

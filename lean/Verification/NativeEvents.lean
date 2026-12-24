@@ -9,6 +9,36 @@
    them to a processor. -/
 namespace HaleTrace
 
+/-- Whether a term mentions a callee-saved preservation marker (`.arg n` with `500000 ≤ n`). -/
+def Term.hasMarker : Term → Bool
+  | .arg r => decide (500000 ≤ r)
+  | .plus b _ => b.hasMarker
+  | .add a b => a.hasMarker || b.hasMarker
+  | .sub a b => a.hasMarker || b.hasMarker
+  | .mul a b => a.hasMarker || b.hasMarker
+  | .band a b => a.hasMarker || b.hasMarker
+  | .bor a b => a.hasMarker || b.hasMarker
+  | .bxor a b => a.hasMarker || b.hasMarker
+  | .shl a _ => a.hasMarker
+  | .shr a _ => a.hasMarker
+  | .pick _ _ a b t f => a.hasMarker || b.hasMarker || t.hasMarker || f.hasMarker
+  | _ => false
+
+def Event.hasMarker : Event → Bool
+  | .load addr _ => addr.hasMarker
+  | .store addr _ val => addr.hasMarker || val.hasMarker
+  | .call _ args passed =>
+    args.any Term.hasMarker || passed.any (fun (_, _, t) => t.hasMarker)
+
+def Test.hasMarker (c : Test) : Bool :=
+  c.a.hasMarker || c.b.hasMarker
+
+def Tree.hasMarker : Tree → Bool
+  | .step e rest => e.hasMarker || rest.hasMarker
+  | .branch c yes no => c.hasMarker || yes.hasMarker || no.hasMarker
+  | .ret v => v.hasMarker
+  | .halt | .stuck _ => false
+
 structure CallFrame where
   base : Nat
   code : List Nat
@@ -17,6 +47,7 @@ structure CallFrame where
   saved : List (Int × Term)
   frame : List (Int × Nat × Term)
   exposed : Bool
+  tag : Nat
   keptRegs : List (Nat × Term)
 
 structure State where
@@ -74,6 +105,8 @@ structure State where
   helpers : List (Int × List Nat) := []
   -- Active intra-image helper call stack (bounded depth).
   callStack : List CallFrame := []
+  -- Monotonic helper-invocation counter (distinct from `site`, which counts emitted `Event`s).
+  callSeq : Nat := 0
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -921,21 +954,20 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if let some (8, .image a) := s.frame.lookup s.sp then
       if s.sp < 0 then
         return .go (← inside code (a - (base : Int))) (s.raise (s.sp + 8))
-    let depth := s.callStack.length
     match s.callStack with
     | [] =>
       return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
         else .stuck pc)
     | cf :: rest =>
-      let tag := 10000 + (depth - 1) * 64
-      guard (s.sp == 0 && preserved.all (fun r => s.get r == .arg (tag + r)))
       let retVal := s.get 0
+      guard (s.sp == 0 && !retVal.hasMarker &&
+        preserved.all (fun r => s.get r == .arg (cf.tag + r)))
       let regs := (0, retVal) ::
         cf.keptRegs ++
-        ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (64 * s.site + r)))
+        ([1,2,6,7,8,9,10,11].map fun r => (r, Term.fresh (100000 + 64 * s.callSeq + r)))
       return .jump cf.base cf.code cf.retPc
         {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
-                flags := none, carry := none, lanes := [], tops := [],
+                flags := none, carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
                 callStack := rest}
   if b0 == 0x90 then return .go (pc+1) s
   if b0 == 0xe8 then
@@ -955,20 +987,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       | _ => Term.fresh (64 * s.site + 40)
     let args := [7,6,2,1,8,9].map s.get ++ [seventh]
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      guard (!s.exposed && !args.any Term.hasFrame && !args.any Term.hasMarker &&
+        s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
-      let depth := s.callStack.length
-      let tag := 10000 + depth * 64
+      let tag := 500000 + s.callSeq * 64
       let cf : CallFrame := {
         base := base, code := code, retPc := pc + 5, sp := sRaised.sp,
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
-        keptRegs := preserved.map fun r => (r, s.get r)
+        tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
       let calleeRegs := ([7,6,2,1,8,9,0,10,11].map fun r => (r, s.get r)) ++
         (preserved.map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
-                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
+                carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
+                callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let live := s.frame
@@ -993,7 +1026,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if 0 ≤ near && near < code.length then return .go near.toNat s
     -- A jump out of the function is a tail call: the callee returns
     -- to this function's caller, so the frame has to be gone already.
-    guard (s.sp == 0 && preserved.all fun r => s.get r == .arg r)
+    guard (s.callStack.isEmpty && s.sp == 0 && preserved.all fun r => s.get r == .arg r)
     let args := [7,6,2,1,8,9].map s.get ++ [Term.fresh (64 * s.site + 40)]
     return .done (.step (.call target args [])
       (if noreturn.contains target then .halt else .ret (.result s.site)))
@@ -1700,22 +1733,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- or unwind `callStack` for separate helper windows.
     if let .image a := s.get 30 then
       return .go (← inside code (a - (base : Int))) s
-    let depth := s.callStack.length
     match s.callStack with
     | [] =>
       return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
         then .ret (s.get 0) else .stuck pc)
     | cf :: rest =>
-      let tag := 10000 + (depth - 1) * 64
-      guard (s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg (tag + r)))
       let retVal := s.get 0
+      guard (s.sp == 0 && !retVal.hasMarker &&
+        (30 :: preserved).all (fun r => s.get r == .arg (cf.tag + r)))
       let regs := (0, retVal) ::
         cf.keptRegs ++
-        ((List.range 18).map fun i => (i+1, Term.fresh (64 * s.site + i + 1))) ++
-        [(30, Term.fresh (64 * s.site + 30))]
+        ((List.range 18).map fun i => (i+1, Term.fresh (100000 + 64 * s.callSeq + i + 1))) ++
+        [(30, Term.fresh (100000 + 64 * s.callSeq + 30))]
       return .jump cf.base cf.code cf.retPc
         {s with regs, sp := cf.sp, saved := cf.saved, frame := cf.frame, exposed := cf.exposed,
-                flags := none, carry := none, lanes := [], tops := [],
+                flags := none, carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
                 callStack := rest}
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
@@ -1729,20 +1761,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
     if let some calleeCode := s.helpers.lookup target then
-      guard (!s.exposed && !args.any Term.hasFrame && s.callStack.length < 4 && target ≥ 0)
+      guard (!s.exposed && !args.any Term.hasFrame && !args.any Term.hasMarker &&
+        s.callStack.length < 4 && target ≥ 0)
       let sRaised := s.raise s.sp
-      let depth := s.callStack.length
-      let tag := 10000 + depth * 64
+      let tag := 500000 + s.callSeq * 64
       let cf : CallFrame := {
         base := base, code := code, retPc := pc + 4, sp := sRaised.sp,
         saved := sRaised.saved, frame := sRaised.frame, exposed := sRaised.exposed,
-        keptRegs := preserved.map fun r => (r, s.get r)
+        tag := tag, keptRegs := preserved.map fun r => (r, s.get r)
       }
-      let calleeRegs := ((List.range 19).map fun r => (r, s.get r)) ++
+      let calleeRegs := ((List.range 18).map fun r => (r, s.get r)) ++
         ((30 :: preserved).map fun r => (r, .arg (tag + r)))
       return .jump target.toNat calleeCode 0
         {s with regs := calleeRegs, sp := 0, saved := [], frame := [], flags := none,
-                carry := none, lanes := [], tops := [], callStack := cf :: s.callStack}
+                carry := none, lanes := [], tops := [], callSeq := s.callSeq + 1,
+                callStack := cf :: s.callStack}
     let escapes := args.any fun | .frame _ => true | _ => false
     let s := s.raise s.sp
     let e := Event.call target args (if escapes then s.frame else [])
@@ -1762,7 +1795,7 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     if 0 ≤ near && near < code.length then return .go near.toNat s
     -- A branch out of the function is a tail call: the callee returns
     -- to this function's caller, so the frame has to be gone already.
-    guard (s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
+    guard (s.callStack.isEmpty && s.sp == 0 && (30 :: preserved).all fun r => s.get r == .arg r)
     let target : Int := ((base : Nat) : Int) + near
     let args := [0,1,2,3,4,5,6].map s.get
     return .done (.step (.call target args [])
@@ -2183,14 +2216,22 @@ def explore (stepFn : Nat → List Nat → Nat → State → Option Next) :
     | none => .stuck pc
     | some (.go pc' s') => explore stepFn curBase curCode fuel pc' s'
     | some (.jump base' code' pc' s') => explore stepFn base' code' fuel pc' s'
-    | some (.emit e pc' s') => .step e (explore stepFn curBase curCode fuel pc' s')
-    | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore stepFn curBase curCode fuel pc' s'))
-    | some (.emits es pc' s') => es.foldr .step (explore stepFn curBase curCode fuel pc' s')
+    | some (.emit e pc' s') =>
+      if e.hasMarker then .stuck pc
+      else .step e (explore stepFn curBase curCode fuel pc' s')
+    | some (.emit2 e1 e2 pc' s') =>
+      if e1.hasMarker || e2.hasMarker then .stuck pc
+      else .step e1 (.step e2 (explore stepFn curBase curCode fuel pc' s'))
+    | some (.emits es pc' s') =>
+      if es.any Event.hasMarker then .stuck pc
+      else es.foldr .step (explore stepFn curBase curCode fuel pc' s')
     | some (.fork c yes no s') =>
-      -- Each side goes on knowing how the test came out.
-      .branch c (explore stepFn curBase curCode fuel yes {s' with facts := (c, true) :: s'.facts})
-        (explore stepFn curBase curCode fuel no {s' with facts := (c, false) :: s'.facts})
-    | some (.done t) => t
+      if c.hasMarker then .stuck pc
+      else
+        -- Each side goes on knowing how the test came out.
+        .branch c (explore stepFn curBase curCode fuel yes {s' with facts := (c, true) :: s'.facts})
+          (explore stepFn curBase curCode fuel no {s' with facts := (c, false) :: s'.facts})
+    | some (.done t) => if t.hasMarker then .stuck pc else t
 
 /-- The tree of the code at `base` on System V x86-64. A call to one of
     `noreturn` ends its path. -/
