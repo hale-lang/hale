@@ -2,8 +2,14 @@
 //! names are generated from indices. Discovery supplies a lemma statement,
 //! never an axiom, evaluator result or application-specific proof script.
 use hale_model::proof::structural::{Equations, Op, Sort, Value};
-use hale_types::proof::structural::{BitLaw, Derivation, Lemma, Prefix, Proof};
-use std::{collections::BTreeSet, fmt::Write};
+use hale_types::proof::structural::{
+    BitLaw, Comparison, Derivation, Guarded, Lemma, Prefix, Proof, Recovery,
+};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fmt::Write,
+};
 
 mod execution;
 pub(in crate::verbs::check::lean) use execution::calls;
@@ -171,12 +177,16 @@ fn route_rules(out: &mut String, i: &str, laws: &[BitLaw], finish: &str) -> Vec<
                     ),
                 ),
             };
-        writeln!(out,"theorem {name}{bind} : {lhs} {relation} {rhs} := by
+        writeln!(
+            out,
+            "theorem {name}{bind} : {lhs} {relation} {rhs} := by
   have h : ∀ ρ : HaleIR.Inputs {width}, (@HaleIR.eval {width} ρ .word {a}) {relation} (@HaleIR.eval {width} ρ .word {b}) := by
     have checked := {proof}
     exact checked
   have result := h (fun i => ([{env}] : List (BitVec 64)).get i)
-  {finish}").unwrap();
+  {finish}"
+        )
+        .unwrap();
         // Substitute toward the smaller word expression. An expanding
         // rule can match its own result at the same position, for
         // example after inserting a redundant input mask.
@@ -360,18 +370,338 @@ fn induction(
     args
 }
 
+// A nonrecursive match unfolds to a bare match even on a variable.
+// Preserve its head until a constructor or a checked distribution
+// rule can fire. This also lets helper equations match inside an IH.
+fn value_calls(v: &Value, id: usize) -> bool {
+    let sub = |x: &Value| value_calls(x, id);
+    match v {
+        Value::Apply(i, xs) => *i == id || xs.iter().any(sub),
+        Value::Construct(_, _, xs) => xs.iter().any(sub),
+        Value::Binary(_, a, b) => sub(a) || sub(b),
+        Value::Branch(_, test, a, b) => test.iter().any(sub) || sub(a) || sub(b),
+        _ => false,
+    }
+}
+
+fn def_rule(program: &hale_model::proof::structural::Program, i: usize) -> String {
+    let f = &program.functions[i];
+    if let Ok(Equations::Cases(rows)) = &f.equations {
+        if matches!(f.result, Sort::Data(_)) && !rows.iter().any(|r| value_calls(r, i)) {
+            return (1..=rows.len())
+                .map(|j| format!("f{i}.eq_{j}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+    }
+    format!("f{i}")
+}
+
+fn collect_value_fns(v: &Value, out: &mut BTreeSet<usize>) {
+    match v {
+        Value::Apply(i, xs) => {
+            out.insert(*i);
+            for x in xs {
+                collect_value_fns(x, out);
+            }
+        }
+        Value::Construct(_, _, xs) => {
+            for x in xs {
+                collect_value_fns(x, out);
+            }
+        }
+        Value::Binary(_, a, b) => {
+            collect_value_fns(a, out);
+            collect_value_fns(b, out);
+        }
+        Value::Branch(_, test, a, b) => {
+            for x in test.iter() {
+                collect_value_fns(x, out);
+            }
+            collect_value_fns(a, out);
+            collect_value_fns(b, out);
+        }
+        Value::Slot(_) | Value::Lit(_) => {}
+    }
+}
+
+fn collect_comparison_fns(c: &Comparison, out: &mut BTreeSet<usize>) {
+    match c {
+        Comparison::Aligned(law, a, b) => {
+            collect_value_fns(&law.left, out);
+            collect_value_fns(&law.right, out);
+            collect_comparison_fns(a, out);
+            collect_comparison_fns(b, out);
+        }
+        Comparison::Balanced(_, a, b)
+        | Comparison::Left(a, b)
+        | Comparison::Right(a, b)
+        | Comparison::Shared(a, b)
+        | Comparison::Apply(a, b) => {
+            collect_comparison_fns(a, out);
+            collect_comparison_fns(b, out);
+        }
+        Comparison::Same | Comparison::Impossible | Comparison::Words | Comparison::Routed(..) => {}
+    }
+}
+
+fn collect_guarded_fns(g: &Guarded, out: &mut BTreeSet<usize>) {
+    collect_value_fns(&g.left, out);
+    collect_value_fns(&g.right, out);
+    collect_comparison_fns(&g.structure, out);
+    if let Some(Recovery::Mask(a, b, _) | Recovery::Fields(a, b, _)) = &g.recovery {
+        collect_value_fns(a, out);
+        collect_value_fns(b, out);
+    }
+}
+
+fn collect_lemma_fns(l: &Lemma, out: &mut BTreeSet<usize>) {
+    collect_value_fns(&l.left, out);
+    collect_value_fns(&l.right, out);
+    for (_, v) in &l.params {
+        collect_value_fns(v, out);
+    }
+    for g in &l.guarded {
+        collect_guarded_fns(g, out);
+    }
+}
+
+fn collect_prefix_fns(p: &Prefix, out: &mut BTreeSet<usize>) {
+    collect_value_fns(&p.input, out);
+    if let Some(g) = &p.guard {
+        collect_guarded_fns(g, out);
+    }
+}
+
+fn collect_derivation_seeds(derivation: &Derivation, seeds: &mut BTreeSet<usize>) {
+    match derivation {
+        Derivation::Modular(m) => {
+            seeds.extend([m.fold, m.formula]);
+            seeds.extend(m.summaries.iter().copied());
+            if let Some(obs) = m.observe {
+                seeds.insert(obs);
+            }
+        }
+        Derivation::Supply(plan) => {
+            seeds.extend([plan.fold, plan.extension]);
+            seeds.extend(plan.summaries.iter().map(|(k, _)| *k));
+            collect_value_fns(&plan.advance, seeds);
+            collect_value_fns(&plan.exposed, seeds);
+            collect_value_fns(&plan.original, seeds);
+            collect_value_fns(&plan.extra, seeds);
+        }
+        Derivation::Transport(plan) => {
+            seeds.extend([plan.producer, plan.consumer]);
+            for &(id, _) in &plan.helpers {
+                seeds.insert(id);
+            }
+            collect_lemma_fns(&plan.lemma, seeds);
+        }
+        Derivation::Guard(law) => collect_guarded_fns(law, seeds),
+        Derivation::Measure(m) => {
+            seeds.insert(m.observer);
+            for s in &m.steps {
+                seeds.insert(s.function);
+                for p in &s.parameters {
+                    collect_value_fns(p, seeds);
+                }
+                collect_value_fns(&s.delta, seeds);
+            }
+            if let Some(cd) = &m.countdown {
+                if let Some(rep) = &cd.repetition {
+                    for cell in &rep.cells {
+                        collect_value_fns(cell, seeds);
+                    }
+                    collect_value_fns(&rep.result, seeds);
+                }
+                if let Some((a, b)) = &cd.factored {
+                    collect_value_fns(a, seeds);
+                    collect_value_fns(b, seeds);
+                }
+            }
+        }
+        Derivation::Rewrite { steps, .. } | Derivation::Closure { steps, .. } => {
+            for step in steps {
+                seeds.extend([step.entry, step.reference]);
+                collect_value_fns(&step.context, seeds);
+                for arg in &step.args {
+                    collect_value_fns(arg, seeds);
+                }
+            }
+        }
+        Derivation::FoldPrefixes { helper, cases, .. } => {
+            collect_lemma_fns(helper, seeds);
+            for case in cases {
+                collect_prefix_fns(case, seeds);
+            }
+        }
+        Derivation::Prefixes(cases) => {
+            for case in cases {
+                collect_prefix_fns(case, seeds);
+            }
+        }
+        Derivation::Fold { helper, outer, .. } => {
+            collect_lemma_fns(helper, seeds);
+            collect_lemma_fns(outer, seeds);
+        }
+        Derivation::FoldSteps { steps, outer } => {
+            collect_lemma_fns(outer, seeds);
+            for step in steps {
+                seeds.extend([step.entry, step.reference]);
+                collect_value_fns(&step.left, seeds);
+                collect_value_fns(&step.right, seeds);
+            }
+        }
+        Derivation::Staged(plan) => {
+            collect_value_fns(&plan.left, seeds);
+            collect_value_fns(&plan.right, seeds);
+            for lemma in &plan.lemmas {
+                collect_lemma_fns(lemma, seeds);
+            }
+            for arm in &plan.arms {
+                if let Some((_, reader)) = &arm.continuation {
+                    collect_value_fns(reader, seeds);
+                }
+                for step in &arm.steps {
+                    if let Some([a, b]) = &step.actual {
+                        collect_value_fns(a, seeds);
+                        collect_value_fns(b, seeds);
+                    }
+                }
+            }
+        }
+        Derivation::Split { lemma, .. } | Derivation::Direct(lemma) => {
+            collect_lemma_fns(lemma, seeds);
+        }
+        Derivation::Precompose { producer, outer } => {
+            seeds.insert(*producer);
+            collect_lemma_fns(outer, seeds);
+        }
+        Derivation::Compose(c) => {
+            seeds.extend([
+                c.producer,
+                c.consumer,
+                c.intermediate,
+                c.reference_producer,
+                c.reference_consumer,
+            ]);
+            collect_lemma_fns(&c.outer, seeds);
+            collect_lemma_fns(&c.inner, seeds);
+        }
+    }
+}
+
 struct Replay<'a> {
     program: &'a hale_model::proof::structural::Program,
+    order: &'a [usize],
+    top_wrappers: &'a [usize],
     stage: &'a str,
     defs: &'a str,
     guards: &'a str,
-    distribution: Option<&'a str>,
+    proved: RefCell<BTreeMap<(usize, usize), String>>,
 }
 
 impl Replay<'_> {
-    fn evidence(
+    fn scoped_rules(
+        &self,
+        i: usize,
+        reference: usize,
+        derivation: &Derivation,
+    ) -> (String, String, Option<String>) {
+        let mut seeds = BTreeSet::from([i, reference]);
+        collect_derivation_seeds(derivation, &mut seeds);
+        let mut scope = seeds.clone();
+        let mut queue: VecDeque<usize> = seeds.into_iter().collect();
+        while let Some(fn_id) = queue.pop_front() {
+            if let Some(f) = self.program.functions.get(fn_id) {
+                let mut callees = BTreeSet::new();
+                match &f.equations {
+                    Ok(Equations::Return(v)) => collect_value_fns(v, &mut callees),
+                    Ok(Equations::Cases(rows)) => {
+                        for row in rows {
+                            collect_value_fns(row, &mut callees);
+                        }
+                    }
+                    Err(_) => {}
+                }
+                for callee in callees {
+                    if scope.insert(callee) {
+                        queue.push_back(callee);
+                    }
+                }
+            }
+        }
+        let mut def_items = Vec::new();
+        let mut cases = Vec::new();
+        let mut distribution = Vec::new();
+        let mut branches = String::new();
+        for &fn_id in self.order {
+            if !scope.contains(&fn_id) {
+                continue;
+            }
+            def_items.push(def_rule(self.program, fn_id));
+            let f = &self.program.functions[fn_id];
+            let Ok(Equations::Cases(rows)) = &f.equations else {
+                if matches!(f.result, Sort::Data(_)) {
+                    distribution.push(format!("f{fn_id}"));
+                }
+                continue;
+            };
+            if matches!(f.result, Sort::Data(_)) {
+                cases.push(def_rule(self.program, fn_id));
+                distribution.extend((1..=rows.len()).map(|j| format!("f{fn_id}.eq_{j}")));
+            }
+            write!(branches, ", branch_{fn_id}").unwrap();
+        }
+        for &fn_id in self.top_wrappers {
+            if scope.contains(&fn_id) {
+                cases.push(format!("f{fn_id}"));
+            }
+        }
+        let local_stage = if !branches.is_empty() && !cases.is_empty() {
+            format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
+        } else {
+            String::new()
+        };
+        let local_distribution = (!branches.is_empty() && !distribution.is_empty())
+            .then(|| format!("{}{branches}", distribution.join(", ")));
+        let local_defs = if def_items.is_empty() {
+            format!("{ARITHMETIC}, {}{branches}", self.guards)
+        } else {
+            format!(
+                "{}, {ARITHMETIC}, {}{branches}",
+                def_items.join(", "),
+                self.guards
+            )
+        };
+        (local_defs, local_stage, local_distribution)
+    }
+
+    fn cached_equality(&self, a: usize, b: usize, args: &str) -> Option<String> {
+        let proved = self.proved.borrow();
+        if let Some(thm) = proved.get(&(a, b)) {
+            return Some(format!("exact {thm}{args}"));
+        }
+        if let Some(thm) = proved.get(&(b, a)) {
+            return Some(format!("exact ({thm}{args}).symm"));
+        }
+        None
+    }
+
+    fn record_equality(&self, a: usize, b: usize, theorem: String) {
+        if a == b {
+            return;
+        }
+        let mut proved = self.proved.borrow_mut();
+        if !proved.contains_key(&(a, b)) && !proved.contains_key(&(b, a)) {
+            proved.insert((a, b), theorem);
+        }
+    }
+
+    fn evidence_in(
         &self,
         out: &mut String,
+        ns_path: &str,
         i: usize,
         reference: usize,
         derivation: &Derivation,
@@ -383,10 +713,12 @@ impl Replay<'_> {
             unreachable!()
         };
         let arity = f.inputs.len();
-        let stage = if arity > 1 { self.stage } else { "" };
-        let (defs, guards) = (self.defs, self.guards);
+        let (local_defs, local_stage, local_distribution) =
+            self.scoped_rules(i, reference, derivation);
+        let stage = if arity > 1 { local_stage.as_str() } else { "" };
+        let (defs, guards) = (local_defs.as_str(), self.guards);
         let prove = |out: &mut String, name: &str, data: usize, l: &Lemma| {
-            induction(out, name, data, l, &stage, &defs, guards)
+            induction(out, name, data, l, stage, defs, guards)
         };
         match derivation {
             Derivation::Modular(m) => modular::emit(out, family, i, m),
@@ -414,9 +746,9 @@ impl Replay<'_> {
                     // and step number as its parent. Distinguish them
                     // so Lean resolves the child equality unambiguously.
                     let ns = format!("Cut_{i}_{j}_{depth}");
+                    let child_ns = format!("{ns_path}.{ns}");
                     writeln!(out, "namespace {ns}").unwrap();
                     let (a, b) = (step.entry, step.reference);
-                    let evidence = self.evidence(out, a, b, &step.proof, "", depth + 1);
                     let entry = &self.program.functions[a];
                     let binders = entry
                         .inputs
@@ -427,6 +759,9 @@ impl Replay<'_> {
                     let args = (0..entry.inputs.len())
                         .map(|n| format!(" x{n}"))
                         .collect::<String>();
+                    let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
+                        self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
+                    });
                     writeln!(
                         out,
                         "theorem equality{binders} : f{a}{args} = f{b}{args} := by
@@ -434,6 +769,7 @@ impl Replay<'_> {
 end {ns}"
                     )
                     .unwrap();
+                    self.record_equality(a, b, format!("{child_ns}.equality"));
                     let actual = step
                         .args
                         .iter()
@@ -476,7 +812,7 @@ end {ns}"
                 format!("exact induction_{i} x0")
             }
             Derivation::Prefixes(cases) => {
-                prefixes(out, i, reference, family, cases, &defs, guards);
+                prefixes(out, i, reference, family, cases, defs, guards);
                 format!("exact induction_{i} x0")
             }
             Derivation::Fold { family: sub, helper, outer } => {
@@ -486,7 +822,63 @@ end {ns}"
                 let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
                 format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
             }
-            Derivation::Staged(plan) => staged::emit(out, self, i, family, plan),
+            Derivation::FoldSteps { steps, outer } => {
+                let lift_name = format!("ite_lift_{i}_{depth}");
+                writeln!(
+                    out,
+                    "private theorem {lift_name} {{A : Type}} (p : Prop) [Decidable p] (a b c : BitVec 64) (x y : A) :
+    (if (if p then a else b) = c then x else y) = (if p then (if a = c then x else y) else (if b = c then x else y)) := by
+  split <;> rfl"
+                )
+                .unwrap();
+                let mut rules = format!("{defs}, ↓{lift_name}");
+                for (j, step) in steps.iter().enumerate() {
+                    let ns = format!("Cut_fold_{i}_{j}_{depth}");
+                    let child_ns = format!("{ns_path}.{ns}");
+                    writeln!(out, "namespace {ns}").unwrap();
+                    let (a, b) = (step.entry, step.reference);
+                    let entry = &self.program.functions[a];
+                    let binders = entry
+                        .inputs
+                        .iter()
+                        .enumerate()
+                        .map(|(n, t)| format!(" (x{n} : {})", sort(*t)))
+                        .collect::<String>();
+                    let args = (0..entry.inputs.len())
+                        .map(|n| format!(" x{n}"))
+                        .collect::<String>();
+                    let evidence = self.cached_equality(a, b, &args).unwrap_or_else(|| {
+                        self.evidence_in(out, &child_ns, a, b, &step.proof, "", depth + 1)
+                    });
+                    let lhs = term(&step.left);
+                    let rhs = term(&step.right);
+                    writeln!(
+                        out,
+                        "theorem equality{binders} : f{a}{args} = f{b}{args} := by
+  {evidence}
+theorem step_rule{binders} : {lhs} = {rhs} := by
+  first | exact equality{args} | simpa (config := {{ decide := true, failIfUnchanged := false }}) only [{defs}] using equality{args}
+end {ns}"
+                    )
+                    .unwrap();
+                    self.record_equality(a, b, format!("{child_ns}.equality"));
+                    write!(rules, ", {ns}.step_rule").unwrap();
+                }
+                let args = induction(out, &i.to_string(), family, outer, stage, &rules, guards);
+                format!("simpa only [{defs}{extra}] using induction_{i} x0{args}")
+            }
+            Derivation::Staged(plan) => {
+                let scoped = Replay {
+                    program: self.program,
+                    order: self.order,
+                    top_wrappers: self.top_wrappers,
+                    stage: &local_stage,
+                    defs,
+                    guards,
+                    proved: RefCell::new(BTreeMap::new()),
+                };
+                staged::emit(out, &scoped, i, family, plan)
+            }
             Derivation::Split { lemma, slot, value } => {
                 let test = split_test(*slot, *value);
                 let args = induction(out, &i.to_string(), family, lemma, &test, defs, guards);
@@ -499,7 +891,7 @@ end {ns}"
                 // hidden behind a constructor helper. Unfolding a lookup
                 // in its guard first can prevent branch_i from matching.
                 // In that case distribute while word helpers are opaque.
-                match self.distribution {
+                match local_distribution.as_deref() {
                     Some(data) => {
                         format!("first | {check} | (simp only [{data}{extra}] <;> {check})")
                     }
@@ -545,7 +937,11 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     let ns = format!("HaleIR.Equations{n}");
     // Keep this local to the emitted equations. A single constructor
     // can expose several layers of recursive conditionals.
-    writeln!(out, "\nnamespace {ns}\nset_option maxRecDepth 2048").unwrap();
+    writeln!(
+        out,
+        "\nnamespace {ns}\nset_option maxRecDepth 2048\nset_option linter.unusedSimpArgs false\nset_option linter.unusedVariables false"
+    )
+    .unwrap();
     for k in hale_types::proof::structural::families(p.program, &p.order) {
         writeln!(out, "inductive D{k} where").unwrap();
         for (j, (_, fields)) in p.program.families[k].variants.iter().enumerate() {
@@ -595,46 +991,12 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
             }
         }
     }
-    // A nonrecursive match unfolds to a bare match even on a variable.
-    // Preserve its head until a constructor or a checked distribution
-    // rule can fire. This also lets helper equations match inside an IH.
-    fn calls(v: &Value, id: usize) -> bool {
-        let sub = |x: &Value| calls(x, id);
-        match v {
-            Value::Apply(i, xs) => *i == id || xs.iter().any(sub),
-            Value::Construct(_, _, xs) => xs.iter().any(sub),
-            Value::Binary(_, a, b) => sub(a) || sub(b),
-            Value::Branch(_, test, a, b) => test.iter().any(sub) || sub(a) || sub(b),
-            _ => false,
-        }
-    }
-    let rules = |i: usize| {
-        let f = &p.program.functions[i];
-        if let Ok(Equations::Cases(rows)) = &f.equations {
-            if matches!(f.result, Sort::Data(_)) && !rows.iter().any(|r| calls(r, i)) {
-                return (1..=rows.len()).map(|j| format!("f{i}.eq_{j}")).collect::<Vec<_>>().join(", ");
-            }
-        }
-        format!("f{i}")
-    };
-    let defs = p
-        .order
-        .iter()
-        .map(|&i| rules(i))
-        .collect::<Vec<_>>()
-        .join(", ");
     // The recursive argument of a consumer can be conditional. Keep
     // the rewrite at that argument only. Splitting arbitrary parameters
     // would duplicate unrelated state on both branches.
-    let mut cases = Vec::new();
-    let mut distribution = Vec::new();
-    let mut branches = String::new();
     for &i in &p.order {
         let f = &p.program.functions[i];
-        let Ok(Equations::Cases(rows)) = &f.equations else {
-            if matches!(f.result, Sort::Data(_)) {
-                distribution.push(format!("f{i}"));
-            }
+        let Ok(Equations::Cases(_)) = &f.equations else {
             continue;
         };
         let ty = sort(f.inputs[0]);
@@ -655,16 +1017,6 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
   split <;> rfl"
         )
         .unwrap();
-        // Keep word-valued lookups opaque until the surrounding
-        // producer and consumer have distributed over each guard.
-        if matches!(f.result, Sort::Data(_)) {
-            cases.push(rules(i));
-            // A nonrecursive match unfolds even on a conditional
-            // scrutinee. Use its equations so the head stays visible
-            // to branch_i until a constructor is available.
-            distribution.extend((1..=rows.len()).map(|j| format!("f{i}.eq_{j}")));
-        }
-        write!(branches, ", branch_{i}").unwrap();
     }
     let family = p.family;
     let (spec_id, reference) = p.spec;
@@ -713,18 +1065,12 @@ pub(super) fn statement(out: &mut String, n: u32, p: &Proof<'_>) -> (String, Str
     // instance visible to the rewrite matcher.
     // The public definition can wrap the consumer. Expose that
     // application before simplifying predicates buried in its input.
+    let mut top_wrappers = Vec::new();
     for i in std::iter::once(reference).chain(p.entries.iter().map(|(_, i, _)| *i)) {
         if matches!(p.program.functions[i].equations, Ok(Equations::Return(_))) {
-            cases.push(format!("f{i}"));
+            top_wrappers.push(i);
         }
     }
-    let stage = if !branches.is_empty() && !cases.is_empty() {
-        format!(" <;> (try simp only [{}{branches}])", cases.join(", "))
-    } else {
-        String::new()
-    };
-    let distribution = (!branches.is_empty() && !distribution.is_empty())
-        .then(|| format!("{}{branches}", distribution.join(", ")));
     let spec_run = run(reference);
     let (relation, result) = match p.program.functions[reference].result {
         Sort::Word => ("SameWord", "(BitVec 64)".to_owned()),
@@ -740,7 +1086,32 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
     )
     .unwrap();
     let guards = "↓ite_eq_left, ↓ite_eq_right, eq_self, ite_self, notDifferent, Int.lt_irrefl, Int.le_refl, notGreater, atLeastSelf, BitVec.reduceEq, ite_true, ite_false, maskAgain, BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceHShiftLeft, BitVec.reduceHShiftRight, BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceSRem";
-    let defs = format!("{defs}, {ARITHMETIC}, {guards}{branches}");
+    let root_ns = format!("_root_.{ns}");
+    let replay = Replay {
+        program: p.program,
+        order: &p.order,
+        top_wrappers: &top_wrappers,
+        stage: "",
+        defs: "",
+        guards,
+        proved: RefCell::new(BTreeMap::new()),
+    };
+    let inputs = &p.program.functions[reference].inputs;
+    let entry_binders = inputs
+        .iter()
+        .enumerate()
+        .map(|(k, t)| format!(" (x{k} : {})", sort(*t)))
+        .collect::<String>();
+    let entry_args = (0..arity).map(|k| format!(" x{k}")).collect::<String>();
+    let entry_witness = if arity == 1 {
+        "x0".to_string()
+    } else {
+        let tuple = (0..arity)
+            .map(|k| format!("x{k}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("({tuple})")
+    };
     for (_, i, derivation) in &p.entries {
         let target = run(*i);
         let extra = if arity > 1 {
@@ -748,14 +1119,7 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
         } else {
             String::new()
         };
-        let replay = Replay {
-            program: p.program,
-            stage: &stage,
-            defs: &defs,
-            guards,
-            distribution: distribution.as_deref(),
-        };
-        let evidence = replay.evidence(out, *i, reference, derivation, &extra, 0);
+        let evidence = replay.evidence_in(out, &root_ns, *i, reference, derivation, &extra, 0);
         writeln!(
             out,
             "theorem returns_{i} : HaleIR.{relation} {target} {spec_run} := by
@@ -763,6 +1127,14 @@ private theorem atLeastSelf (x : Int) : x ≥ x := Int.le_refl x"
   {evidence}"
         )
         .unwrap();
+        if *i != reference {
+            writeln!(
+                out,
+                "private theorem entry_eq_{i}{entry_binders} : f{i}{entry_args} = f{reference}{entry_args} := returns_{i} {entry_witness} trivial"
+            )
+            .unwrap();
+            replay.record_equality(*i, reference, format!("{root_ns}.entry_eq_{i}"));
+        }
     }
     writeln!(out, "end {ns}\n").unwrap();
     capacity(out, n, p, &ns);

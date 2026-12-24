@@ -194,6 +194,7 @@ pub(in crate::proof::structural) fn seed(
         .or_else(|| guarded::entry(ir, target, spec))
         .or_else(|| transport::derive(ir, target, spec))
         .or_else(|| supply::derive(ir, target, spec))
+        .or_else(|| fold::multi(ir, target, spec, order, hints))
 }
 
 pub(in crate::proof::structural) fn conditional(
@@ -212,6 +213,7 @@ pub(in crate::proof::structural) fn conditional(
         .or_else(|| guarded::entry(ir, target, spec))
         .or_else(|| transport::derive(ir, target, spec))
         .or_else(|| supply::derive(ir, target, spec))
+        .or_else(|| fold::multi(ir, target, spec, order, hints))
 }
 
 fn attempt(
@@ -310,7 +312,13 @@ fn attempt(
                 continue;
             }
             let proof = if allow_fold {
-                fold::search(ir, rule.entry, rule.spec, &mut next, hints)
+                let sub_hints: Vec<(usize, usize)> = hints
+                    .iter()
+                    .copied()
+                    .filter(|&(a, b)| (a, b) != (target, spec) && (b, a) != (target, spec))
+                    .collect();
+                fold::search(ir, rule.entry, rule.spec, &mut next, &sub_hints)
+                    .or_else(|| fold::multi(ir, rule.entry, rule.spec, &mut next, &sub_hints))
             } else {
                 discover(ir, rule.entry, rule.spec, &mut next).ok()
             };
