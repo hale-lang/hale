@@ -391,3 +391,52 @@ fn wasm_array_routines_preserve_guarded_stores_and_load_order() {
         .any(|r| r["symbol"] == "enter" && r["status"] == "open" && r.get("theorem").is_none()));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wasm_overlap_reloads_the_word_just_written_and_checks_errors_in_order() {
+    if !ready() {
+        return;
+    }
+    let dir = fixture("back_reference.hl", "wasm-overlap");
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let (code, out, err) = check(&dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let package = manifest(&dir);
+    let a = &package["artifact"];
+    assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([0]));
+    let routine = &a["buffers"][0];
+    assert_eq!(routine["symbol"], "expand");
+    assert_eq!(routine["status"], "linked");
+    assert_eq!(routine["registers"], serde_json::json!([1, 2, 3]));
+
+    // For distance one, the second load must see the first store.
+    // At a malformed distance the length error must not win, even if
+    // the length is also malformed. Both changes are valid Wasm.
+    let path = dir.join("app.wasm");
+    let original = fs::read(&path).unwrap();
+    for (pattern, replacement) in [
+        (&[0x41, 5, 0x20, 5, 0x6b, 0x41, 3, 0x74][..], 4),
+        (&[0x42, 0x7f, 0x21, 4, 0x20, 0][..], 0x7e),
+    ] {
+        let mut matches = original
+            .windows(pattern.len())
+            .enumerate()
+            .filter(|(_, w)| *w == pattern);
+        let (at, _) = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        let mut bytes = original.clone();
+        bytes[at + 1] = replacement;
+        fs::write(&path, bytes).unwrap();
+        let (code, out, err) = check(&dir);
+        assert_ne!(code, 0, "{out} {err}");
+        assert!(
+            format!("{out}{err}").contains("ordered routine"),
+            "{out} {err}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
