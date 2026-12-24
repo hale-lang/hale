@@ -30,6 +30,19 @@ structure State where
   -- not a subtraction's has `.lit 0` as its second operand, and a
   -- subtraction of `.lit 0` is never recorded here.
   carry : Option Test := none
+  -- Functions of the same image that a direct call is followed into,
+  -- by their addresses. The call then makes no event: reading goes on
+  -- in the callee and comes back through its return. Empty unless a
+  -- reader is started with some, so a call is an event by default.
+  near : List Int := []
+  -- Read-only data of the image that the code forms addresses of: the
+  -- address, the length in bytes, and the bytes as one little-endian
+  -- number. They are part of the code under proof, as the instruction
+  -- bytes are, so a load the reader resolves in them makes no event.
+  -- Empty unless a reader is started with some.
+  tables : List (Int × Nat × Nat) := []
+  -- The tests taken on the way here, each with how it came out.
+  facts : List (Test × Bool) := []
   site : Nat := 0
   -- How many bytes each load read, by its event number.
   widths : List (Nat × Nat) := []
@@ -143,14 +156,94 @@ inductive Next where
 /-- RBX, RBP and R12 to R15 survive a call and must survive this one. -/
 def preserved : List Nat := [3,5,12,13,14,15]
 
-/-- A load. The frame answers from what this function stored there. -/
+/-- The low six bits of a word as a masked word, where the term shows
+    the mask: a word masked with a literal, or that with bits above the
+    sixth joined to it. -/
+def Term.six : Term → Option (Term × Nat)
+  | .band a (.lit m) => some (a, m % 64)
+  | .bor (.band _ (.lit high)) t => if high % 64 == 0 then t.six else none
+  | _ => none
+
+/-- A word shifted by `a` masked with `m`, a mask below 64, so that the
+    amount is one of the mask's submasks: the choice among the shifts
+    by each of them. The last of the choice is the shift by the whole
+    mask, which is the one left when the amount is none of the others. -/
+def Term.shiftBy (x a : Term) (m : Nat) (right : Bool) : Term :=
+  let shift := fun k : Nat => if k == 0 then x else if right then Term.shr x k else .shl x k
+  ((List.range m).filter fun k => k &&& m == k).foldr
+    (fun k rest => .pick 8 .eq (.band a (.lit m)) (.lit k) (shift k) rest) (shift m)
+
+/-- The word a term is eight times: the operand of a shift left by
+    three bits, or the word doubled three times, which is how an index
+    scaled by a word's size is written. -/
+def Term.eighth : Term → Option Term
+  | .shl i 3 => some i
+  | .add (.add (.add i j) k) l =>
+    if Term.add (.add (.add i j) k) l == i.doubled 3 then some i else none
+  | _ => none
+
+/-- The 8-byte word of the read-only data at an address, where the
+    data the reader was given covers it. -/
+def State.word (s : State) (a : Int) : Option Nat :=
+  s.tables.findSome? fun (base, size, n) =>
+    if base ≤ a && a + 8 ≤ base + size then some ((n >>> (8 * (a - base).toNat)) % 2^64) else none
+
+/-- A bound the path gives a word, or the word with a constant added: a
+    test taken on the way here that came out as that sum being below a
+    literal, or not above one, as unsigned words. It gives the sum, the
+    constant and the bound. -/
+def State.below (s : State) (c : Term) : Option (Term × Int × Nat) :=
+  s.facts.findSome? fun (t, held) =>
+    match t.a, t.b with
+    | .bxor u (.lit f), .lit b =>
+      if held && t.bytes == 8 && f == 2^63 && b ≥ 2^63 then
+        let bound := if t.rel == .lt then some (b - 2^63) else
+          if t.rel == .le then some (b - 2^63 + 1) else none
+        match bound with
+        | none => none
+        | some m =>
+          if u == c then some (u, 0, m)
+          else match u with
+            | .plus v e => if v == c then some (u, e, m) else none
+            | _ => none
+      else none
+    | _, _ => none
+
+/-- A load of a word from a table in the read-only data, at an index
+    the path keeps inside the table: the word at that index, as a
+    choice among the table's words. The address is a place in the image
+    and eight times a word, with a displacement or none, and the path
+    bounds that word or its sum with a constant, which is then the
+    index and moves the table's start by eight times the constant.
+    Every execution that reaches the load has passed the test that
+    bounds the index, so the last word of the choice, which stands for
+    an index past the bound, is never the one taken. -/
+def State.entry (s : State) (a : Term) (bytes : Nat) : Option Term := do
+  guard (bytes == 8)
+  let (a, d) := match a with
+    | .plus a d => (a, d)
+    | a => (a, (0 : Int))
+  let .add (.image base) scaled := a | none
+  let c ← scaled.eighth
+  let (i, e, m) ← s.below c
+  guard (0 < m && m ≤ 64)
+  let first := base + d - 8 * e
+  let rows ← (List.range m).mapM fun k : Nat => s.word (first + 8 * (k : Int))
+  return ((List.range m).zip rows).foldr
+    (fun (k, w) rest => .pick 8 .eq i (.lit k) (.lit w) rest) (.lit 0)
+
+/-- A load. The frame answers from what this function stored there, and
+    a table in the read-only data from its words. -/
 def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :=
   match a with
   | .frame o => do
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (s.put r v)
-  | a => some (.emit (.load a bytes) pc
+  | a =>
+    match s.entry a bytes with
+    | some v => some (.go pc (s.put r v))
+    | none => some (.emit (.load a bytes) pc
       ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
 
 /-- An instruction that reads `bytes` bytes of memory and goes on with
@@ -576,11 +669,23 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   if b0 == 0x66 then return ← sse base code (pc+1) 1 s
   if b0 == 0xf3 then return ← sse base code (pc+1) 0xf3 s
   if b0 == 0xc3 then
+    -- RET pops the word at RSP and goes there. Where that word is the
+    -- address after a followed call, reading goes on at it.
+    if let some (8, .image a) := s.frame.lookup s.sp then
+      if s.sp < 0 then
+        return .go (← inside code (a - (base : Int))) (s.raise (s.sp + 8))
     return .done (if s.sp == 0 && preserved.all (fun r => s.get r == .arg r) then .ret (s.get 0)
       else .stuck pc)
   if b0 == 0x90 then return .go (pc+1) s
   if b0 == 0xe8 then
     let target : Int := ((base + pc + 5 : Nat) : Int) + signed (← le32 code (pc+1)) 32
+    if s.near.contains target then
+      -- A call that is followed: the address after it is pushed, and
+      -- reading goes on in the callee. It makes no event.
+      let there ← inside code (target - (base : Int))
+      let sp := s.sp - 8
+      return .go there
+        {s with sp, frame := (sp, 8, .image ((base + pc + 5 : Nat) : Int)) :: s.frame}
     -- RSP is 16-byte aligned at a call. The entry RSP is 8 past that.
     guard ((s.sp - 8) % 16 == 0)
     -- Six arguments in registers and the seventh in the word at RSP.
@@ -631,8 +736,34 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let t ← s.unsigned (if b0 < 0x74 then .lt else .le)
     let target ← inside code ((pc + 2 : Nat) + signed (← code[pc+1]?) 8)
     return if b0 % 2 == 0 then .fork t target (pc+2) s else .fork t (pc+2) target s
+  if b0 == 0x0f && (code[pc+1]?).any fun b => 0x80 ≤ b && b < 0x90 then
+    -- The same jumps with a 32-bit displacement.
+    let cc := (← code[pc+1]?) % 16
+    let target ← inside code ((pc + 6 : Nat) + signed (← le32 code (pc+2)) 32)
+    if cc == 2 || cc == 3 || cc == 6 || cc == 7 then
+      let t ← s.unsigned (if cc < 4 then .lt else .le)
+      return if cc % 2 == 0 then .fork t target (pc+6) s else .fork t (pc+6) target s
+    let c ← s.flags
+    let rel ← if cc == 4 || cc == 5 then some Rel.eq else
+      if c.bytes == 8 && 12 ≤ cc then some (if cc < 14 then Rel.lt else Rel.le) else none
+    let c := {c with rel}
+    return if cc % 2 == 0 then .fork c target (pc+6) s else .fork c (pc+6) target s
   if b0 == 0xc5 || (b0 == 0xc4 && ((← code[pc+1]?) % 32 != 2 || code[pc+3]? == some 0x59)) then
     return ← vex base code pc s
+  if b0 == 0xc4 && code[pc+3]? == some 0xf7 then
+    -- SHLX r64,r64,r64, the VEX form: the second operand shifted left
+    -- by the low six bits of the third, read where the third shows a
+    -- mask on those bits. The flags stay as they are.
+    let b1 ← code[pc+1]?
+    let b2 ← code[pc+2]?
+    let m ← code[pc+4]?
+    guard (b1 % 32 == 2 && b2 / 128 == 1 && b2 % 8 == 1 && m / 64 == 3)
+    let dst := m / 8 % 8 + (if b1 / 128 == 0 then 8 else 0)
+    let src := m % 8 + (if b1 / 32 % 2 == 0 then 8 else 0)
+    let count := 15 - b2 / 8 % 16
+    guard (dst != 4 && src != 4 && count != 4)
+    let (a, mask) ← (s.get count).six
+    return .go (pc+5) (s.put dst ((s.get src).shiftBy a mask false))
   if b0 == 0xc4 then
     -- ANDN r64,r64,r64, the VEX form: the third operand with the bits
     -- of the second cleared. It is followed where the second is the
@@ -653,16 +784,34 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   let p := if rex == 0 then pc else pc+1
   let op ← code[p]?
   let wide := rex ≥ 0x48
-  if op == 0xc1 then
-    -- SAR r64,63: all ones where the register is negative, zero
-    -- where it is not.
+  if op == 0xc1 || op == 0xd1 then
+    -- A shift of a register by a literal, or by one in the short form.
     let m ← code[p+1]?
-    guard (wide && m / 64 == 3 && m / 8 % 8 == 7 && code[p+2]? == some 63)
+    guard (m / 64 == 3)
     let r := m % 8 + 8 * (rex % 2)
     guard (r != 4)
     let x := s.get r
-    return .go (p+3)
-      {s.put r (.pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0)) with flags := none}
+    let (k, next) ← if op == 0xc1 then (code[p+2]?).map fun k => (k, p+3) else some (1, p+2)
+    match m / 8 % 8 with
+    | 7 =>
+      -- SAR r64,63: all ones where the register is negative, zero
+      -- where it is not.
+      guard (wide && k == 63)
+      return .go next
+        {s.put r (.pick 8 .lt x (.lit 0) (.lit (2^64-1)) (.lit 0)) with flags := none}
+    | 4 =>
+      -- SHL by less than the operand size. A 32-bit result has
+      -- nothing above its low half. What a shift leaves in the flags
+      -- is not recorded.
+      guard (0 < k && k < (if wide then 64 else 32))
+      let v := Term.shl x k
+      return .go next {s.put r (if wide then v else v.low32) with flags := none}
+    | 5 =>
+      -- SHR by less than the operand size, of the whole register or
+      -- of its low half.
+      guard (0 < k && k < (if wide then 64 else 32))
+      return .go next {s.put r (.shr (if wide then x else x.low32) k) with flags := none}
+    | _ => none
   if 0x50 ≤ op && op < 0x58 then
     let r := op-0x50 + 8*(rex%2)
     guard (r != 4)
@@ -699,6 +848,32 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let .reg r := operand | none
     guard (r == reg)
     return .go next {s with flags := some ⟨if wide then 8 else 4, s.get r, .lit 0, .eq⟩}
+  if op == 0x24 then
+    -- AND AL,imm8, the short form of the first of the rules below.
+    let v := Term.band (s.get 0) (.lit (2^64 - 256 + (← code[p+1]?)))
+    return .go (p+2) {s.put 0 v with flags := some ⟨1, v, .lit 0, .eq⟩}
+  if (op == 0x80 || op == 0xd0 || op == 0xfe) && (code[p+1]?).any (· / 64 == 3) then
+    -- On the low byte of a register, the rest of which stays: AND
+    -- with a literal, SHR by one, INC and DEC. Without REX the
+    -- registers 4 to 7 name a second byte and are not read. AND
+    -- leaves the flags of its byte against zero, and what the others
+    -- leave is not recorded.
+    let m ← code[p+1]?
+    let r := m % 8 + 8 * (rex % 2)
+    guard (r != 4 && (rex != 0 || r < 4))
+    let x := s.get r
+    let rest := Term.band x (.lit (2^64 - 256))
+    match op, m / 8 % 8 with
+    | 0x80, 4 =>
+      let v := Term.band x (.lit (2^64 - 256 + (← code[p+2]?)))
+      return .go (p+3) {s.put r v with flags := some ⟨1, v, .lit 0, .eq⟩}
+    | 0xd0, 5 =>
+      return .go (p+2) {s.put r (.bor rest (.shr (.band x (.lit 255)) 1)) with flags := none}
+    | 0xfe, 0 =>
+      return .go (p+2) {s.put r (.bor rest (.band (x.offset 1) (.lit 255))) with flags := none}
+    | 0xfe, 1 =>
+      return .go (p+2) {s.put r (.bor rest (.band (x.offset (-1)) (.lit 255))) with flags := none}
+    | _, _ => none
   if op == 0x80 || op == 0xc6 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let .mem a := operand | none
@@ -719,6 +894,31 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (r != 4 && (!wide || imm < 2^31))
     let v := Term.band (s.get r) (.lit imm)
     return .go (at_+4) {s.put r v with flags := some ⟨if wide then 8 else 4, v, .lit 0, .eq⟩}
+  if op == 0x3d || op == 0x05 ||
+      (op == 0x81 && (code[p+1]?).any fun m => m / 64 == 3 && [0, 1, 5, 7].contains (m / 8 % 8)) then
+    -- ADD, OR, SUB and CMP of a register with imm32, in the short
+    -- forms for RAX (ADD and CMP) and the general one. A 64-bit
+    -- operand size sign-extends the literal. CMP is read on both
+    -- sizes and leaves the comparison of the register with the
+    -- literal, as SUB does. The others are read on whole registers,
+    -- OR with a non-negative literal.
+    let (r, kind, at_) ← if op == 0x81 then
+        (code[p+1]?).map fun m => (m % 8 + 8 * (rex % 2), m / 8 % 8, p+2)
+      else some (0, if op == 0x3d then 7 else 0, p+1)
+    let imm ← le32 code at_
+    guard (r != 4)
+    let x := s.get r
+    let whole := if wide && imm ≥ 2^31 then 2^64 - 2^32 + imm else imm
+    if kind == 7 then
+      return .go (at_+4) (s.subtracted ⟨if wide then 8 else 4, x, .lit whole, .eq⟩)
+    guard wide
+    if kind == 1 then
+      guard (imm < 2^31)
+      let v := Term.bor x (.lit imm)
+      return .go (at_+4) {s.put r v with flags := some ⟨8, v, .lit 0, .eq⟩}
+    let d : Int := if imm < 2^31 then imm else (imm : Int) - 2^32
+    if kind == 0 then return .go (at_+4) {s.put r (x.offset d) with flags := none}
+    return .go (at_+4) ((s.put r (x.offset (-d))).subtracted ⟨8, x, .lit whole, .eq⟩)
   if op == 0x83 then
     let (reg,operand,next) ← modrm base code (p+1) rex 1 s
     let imm ← code[next]?
@@ -760,9 +960,11 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
       guard (wide && imm < 128 && imm % 8 == 0 && s.sp + imm ≤ 0)
       return .go (next+1) {s.raise (s.sp + imm) with flags := none}
     | .reg r, 0 =>
-      -- ADD and SUB of a non-negative imm8 to a whole register or word.
-      guard (wide && imm < 128)
-      return .go (next+1) {s.put r ((s.get r).offset imm) with flags := none}
+      -- ADD of an imm8, sign-extended, to a whole register. SUB and
+      -- the forms on a word in memory take a non-negative one.
+      guard (wide && r != 4)
+      let d : Int := if imm < 128 then imm else (imm : Int) - 256
+      return .go (next+1) {s.put r ((s.get r).offset d) with flags := none}
     | .reg r, 5 =>
       -- SUB leaves the flags of comparing what the register held with
       -- the literal.
@@ -1094,13 +1296,21 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
   let rd := w % 32
   let rn := (w >>> 5) % 32
   if w == 0xd65f03c0 then
-    -- RET through X30.
+    -- RET through X30. Where X30 holds the address after a followed
+    -- call, reading goes on at it.
+    if let .image a := s.get 30 then
+      return .go (← inside code (a - (base : Int))) s
     return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r)
       then .ret (s.get 0) else .stuck pc)
   if w == 0xd503201f then return .go (pc+4) s
   if w >>> 26 == 0x25 then
     -- BL. X0 to X6 carry the arguments. SP is 16-byte aligned.
     let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
+    if s.near.contains target then
+      -- A call that is followed: X30 takes the address after it, and
+      -- reading goes on in the callee. It makes no event.
+      let there ← inside code (target - (base : Int))
+      return .go there (s.put 30 (.image ((base + pc + 4 : Nat) : Int)))
     guard (s.sp % 16 == 0)
     let args := [0,1,2,3,4,5,6].map s.get
     let escapes := args.any fun | .frame _ => true | _ => false
@@ -1150,12 +1360,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     | 13 => return .fork {c with rel := .le} target (pc+4) s
     | _ => none
   if w &&& 0xffe00000 == 0x8b000000 || w &&& 0xffe00000 == 0xcb000000 then
-    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left by up to
-    -- three bits. A shift by one is Xm added to itself.
+    -- ADD and SUB Xd,Xn,Xm, with Xm as it is or shifted left. A shift
+    -- by up to three bits is Xm added to itself that often, and a
+    -- longer one is the shift.
     let rm := (w >>> 16) % 32
     let amount := (w >>> 10) % 64
-    guard (rd != 31 && rn != 31 && rm != 31 && amount ≤ 3)
-    let m := (s.get rm).doubled amount
+    guard (rd != 31 && rn != 31 && rm != 31)
+    let m := if amount ≤ 3 then (s.get rm).doubled amount else .shl (s.get rm) amount
     let v := if w >>> 30 == 2 then Term.add (s.get rn) m else .sub (s.get rn) m
     return .go (pc+4) (s.put rd v)
   if w &&& 0xffe0fc00 == 0x8aa0fc00 then
@@ -1180,6 +1391,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     -- LSR Xd,Xn,#n, which is UBFM with immr = n and imms = 63.
     guard (rd != 31 && rn != 31)
     return .go (pc+4) (s.put rd (.shr (s.get rn) ((w >>> 16) % 64)))
+  if w &&& 0xffc00000 == 0xd3400000 && (w >>> 16) % 64 ≤ (w >>> 10) % 64 then
+    -- UBFX Xd,Xn,#lsb,#width, which is UBFM with immr = lsb and
+    -- imms = lsb + width - 1: the field moved to the low end.
+    let lsb := (w >>> 16) % 64
+    let width := (w >>> 10) % 64 + 1 - lsb
+    guard (rd != 31 && rn != 31)
+    return .go (pc+4) (s.put rd (.band (.shr (s.get rn) lsb) (.lit (2^width - 1))))
   if w &&& 0xffc00000 == 0xd3400000 then
     -- LSL Xd,Xn,#n for n from one to three, which is UBFM with
     -- immr = 64 - n and imms = 63 - n.
@@ -1249,6 +1467,20 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
     let target ← inside code ((pc : Int) + 4 * field w 5 19)
     return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0xbfc00000 == 0x11000000 then
+    -- ADD and SUB Wd,Wn,#imm12: the low half of the sum or difference,
+    -- with the upper half cleared.
+    guard (rd != 31 && rn != 31)
+    let imm := Term.lit ((w >>> 10) % 4096)
+    let v := if (w >>> 30) % 2 == 1 then Term.sub (s.get rn) imm else .add (s.get rn) imm
+    return .go (pc+4) (s.put rd v.low32)
+  if w &&& 0xffe0f800 == 0x9ac02000 then
+    -- LSLV and LSRV Xd,Xn,Xm: Xn shifted by the low six bits of Xm.
+    -- Read where Xm shows a mask on those bits.
+    let rm := (w >>> 16) % 32
+    guard (rd != 31 && rn != 31 && rm != 31)
+    let (a, m) ← (s.get rm).six
+    return .go (pc+4) (s.put rd ((s.get rn).shiftBy a m ((w >>> 10) % 2 == 1)))
   if w &&& 0x7fc00000 == 0x71000000 && rd != 31 then
     -- SUBS Rd,Rn,#imm12: the difference, and the flags of comparing
     -- what Rn held with the literal, at the instruction's own width.
@@ -1330,6 +1562,43 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     guard (rd != 31)
     let top := if w >>> 31 == 1 then 2^64 else 2^32
     return .go (pc+4) (s.put rd (.lit (top - 1 - (w >>> 5) % 65536)))
+  if w &&& 0x7f800000 == 0x72800000 then
+    -- MOVK: sixteen bits of the register replaced, the others kept. To
+    -- W the upper half is cleared as well.
+    let whole := w >>> 31 == 1
+    let shift := 16 * ((w >>> 21) % 4)
+    guard (rd != 31 && (whole || shift < 32))
+    let imm := ((w >>> 5) % 65536) <<< shift
+    let keep := (if whole then 2^64 else 2^32) - 1 - (65535 <<< shift)
+    let v := match s.get rd with
+      | .lit n => Term.lit (n % 2^64 &&& keep ||| imm)
+      | x => .bor (.band x (.lit keep)) (.lit imm)
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0x9f200000 == 0x8a000000 && (w >>> 29) % 4 != 3 && (w >>> 22) % 4 < 2 then
+    -- AND, ORR and EOR Xd,Xn,Xm with Xm shifted left or right by a
+    -- constant. Register 31 is the zero register.
+    let rm := (w >>> 16) % 32
+    let amount := (w >>> 10) % 64
+    guard (rd != 31)
+    let x := if rn == 31 then Term.lit 0 else s.get rn
+    let y := if rm == 31 then Term.lit 0 else s.get rm
+    let y := if amount == 0 then y else if (w >>> 22) % 4 == 1 then .shr y amount else .shl y amount
+    let opc := (w >>> 29) % 4
+    return .go (pc+4) (s.put rd (if opc == 1 then .bor x y else if opc == 2 then .bxor x y else .band x y))
+  if w &&& 0xffc00000 == 0xb3400000 then
+    -- BFM: a field of Xn replaces a field of Xd, and the other bits of
+    -- Xd stay. BFXIL takes bits of Xn down to bit 0, and BFI takes its
+    -- low bits up. Register 31 is the zero register.
+    let immr := (w >>> 16) % 64
+    let imms := (w >>> 10) % 64
+    guard (rd != 31)
+    let x := if rn == 31 then Term.lit 0 else s.get rn
+    let down := imms ≥ immr
+    let ones := 2^(if down then imms-immr+1 else imms+1) - 1
+    let to := if down then 0 else 64-immr
+    let field := Term.band (if down && immr != 0 then .shr x immr else x) (.lit ones)
+    let kept := Term.band (s.get rd) (.lit (2^64-1 - ones <<< to))
+    return .go (pc+4) (s.put rd (.bor kept (if to == 0 then field else .shl field to)))
   if w &&& 0x7fe00000 == 0x52800000 then
     -- MOVZ with no shift, to W or X. Either clears the rest.
     guard (rd != 31)
@@ -1428,7 +1697,10 @@ def explore (step : Nat → State → Option Next) : Nat → Nat → State → T
     | some (.emit e pc' s') => .step e (explore step fuel pc' s')
     | some (.emit2 e1 e2 pc' s') => .step e1 (.step e2 (explore step fuel pc' s'))
     | some (.emits es pc' s') => es.foldr .step (explore step fuel pc' s')
-    | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
+    | some (.fork c yes no s') =>
+      -- Each side goes on knowing how the test came out.
+      .branch c (explore step fuel yes {s' with facts := (c, true) :: s'.facts})
+        (explore step fuel no {s' with facts := (c, false) :: s'.facts})
     | some (.done t) => t
 
 /-- The tree of the code at `base` on System V x86-64. A call to one of
@@ -1439,6 +1711,21 @@ def readSysV (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
 /-- The same on AArch64. -/
 def readARM (base : Nat) (noreturn : List Int) (code : List Nat) : Tree :=
   explore (Arm.step base noreturn [] code) 256 0 {}
+
+/-- The tree of the function at `start` within the code at `base` on
+    System V x86-64, where a direct call to one of `near`, functions of
+    the same code, is followed into the callee and back, and a load
+    from one of `tables`, read-only data of the image, at an index the
+    path bounds is the word there. Neither makes an event, so the tree
+    is of the functions together with the data they read. -/
+def readSysVNear (base : Nat) (near : List Int) (tables : List (Int × Nat × Nat))
+    (code : List Nat) (start : Nat) : Tree :=
+  explore (step base [] [] code) 512 start {near, tables}
+
+/-- The same on AArch64. -/
+def readARMNear (base : Nat) (near : List Int) (tables : List (Int × Nat × Nat))
+    (code : List Nat) (start : Nat) : Tree :=
+  explore (Arm.step base [] [] code) 512 start {near, tables}
 
 /-- The tree of the code at `base` on System V x86-64, where the
     routines in `quiet` are known to take their arguments in

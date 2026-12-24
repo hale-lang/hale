@@ -59,6 +59,25 @@ def eval {n : Nat} (ρ : Inputs n) : {t : Ty} → Expr n t → t.denote
   | _, .both p q => (eval ρ p : Bool) && eval ρ q
   | _, .either p q => (eval ρ p : Bool) || eval ρ q
 
+/-- A choice on a comparison, written with the comparison as its
+    condition. A source function's `if` is written so, and unfolding a
+    model with these first makes the two the same text however deep
+    the choices nest. -/
+theorem eval_choose_lt {n : Nat} (ρ : Inputs n) (a b x y : Expr n .word) :
+    eval ρ (.choose (.lt a b) x y) =
+      if (eval ρ a : BitVec 64).toInt < (eval ρ b : BitVec 64).toInt then eval ρ x else eval ρ y := by
+  simp [eval]
+
+theorem eval_choose_le {n : Nat} (ρ : Inputs n) (a b x y : Expr n .word) :
+    eval ρ (.choose (.le a b) x y) =
+      if (eval ρ a : BitVec 64).toInt ≤ (eval ρ b : BitVec 64).toInt then eval ρ x else eval ρ y := by
+  simp [eval]
+
+theorem eval_choose_eq {n : Nat} (ρ : Inputs n) (a b x y : Expr n .word) :
+    eval ρ (.choose (.eq a b) x y) =
+      if (eval ρ a : BitVec 64) = eval ρ b then eval ρ x else eval ρ y := by
+  simp [eval]
+
 structure Body (n : Nat) where
   fn : Fn
   code : Expr n .word

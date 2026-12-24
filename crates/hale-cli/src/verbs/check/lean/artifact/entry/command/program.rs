@@ -249,7 +249,7 @@ fn tables(
 }
 
 /// The same data as Lean literals: address, size and bytes.
-fn constants(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<String, String> {
+pub(in super::super) fn constants(file: &object::File<'_>, w: &Window<'_>, arm: bool) -> Result<String, String> {
     let rows = tables(file, w, arm)?
         .iter()
         .map(|(a, d)| format!("({a},{},{})", d.len(), number(d)))

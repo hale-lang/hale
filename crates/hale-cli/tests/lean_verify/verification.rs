@@ -38,6 +38,8 @@ mod scratch_entries;
 mod wasm_record;
 #[path = "verification/finite_entries.rs"]
 mod finite_entries;
+#[path = "verification/table_entries.rs"]
+mod table_entries;
 #[path = "verification/word_bits.rs"]
 mod word_bits;
 #[path = "verification/session.rs"]
