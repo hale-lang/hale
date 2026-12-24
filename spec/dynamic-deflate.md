@@ -156,9 +156,10 @@ each linked call must be a call the source makes, with the same data in
 memory. The tests cover:
 
 - a copy of length four at distance two, which reads back its own output;
-- frames that end with each status of the format except a bad code or a
-  bad length: valid, truncated, header, dictionary, reserved distance,
-  distance beyond the output, no room, checksum and trailing bytes;
+- frames that end with each status: valid, truncated, header,
+  dictionary, reserved distance, distance beyond the output, no room,
+  checksum, trailing bytes, and a stored length that disagrees with its
+  complement;
 - a frame whose match has length three at distance one;
 - one literal through the encoder, the wrapper and the decoder.
 

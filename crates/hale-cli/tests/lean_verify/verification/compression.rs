@@ -180,6 +180,8 @@ fn a_linked_decoder_is_followed_through_whole_frames() {
         (&[120, 1, 7, 0, 0, 0, 1], 4, "2"),
         (&[120, 1, 3, 2, 0, 0, 0, 0, 1], 4, "4"),
         (&[120, 1, 3, 62, 0, 0, 0, 0, 1], 4, "3"),
+        // A stored block whose length is not the complement beside it.
+        (&[120, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1], 1, "9"),
     ] {
         accepts(&dir, &frame(&library, bytes, room), status);
     }
