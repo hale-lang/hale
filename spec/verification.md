@@ -7306,6 +7306,14 @@ the argument registers, and refuses a word that a load or a call
 returned, an address, a register the function lost across a call, and
 a choice made on less than a whole word.
 
+The tree may branch between the creation and the release. A branch
+makes no event, so every path through it has to end in the release of
+what the creation returned and a return, and the word returned is the
+choice on the branch's test, each path's word under it. A test of less
+than a whole word, and a path that returns without the release or
+releases another word, are refused. The x86-64 compiler builds a chain
+of early returns this way, where the ARM64 one selects.
+
 `Scratch.balanced` connects a run to the subregion contract
 `HaleWord.Regions`. `HaleTrace.regions` replays a run's region calls
 on the contract: a creation has to be of a fresh child of the parent,
@@ -7334,8 +7342,8 @@ arguments arrive, the calling convention of the two routines, and the
 subregion contract, which covers neither the allocator's internals nor
 a failed creation. Not followed, and so left to the model theorem: an
 entry that allocates in its subregion or makes any other call, a
-branch between the two calls, more arguments than arrive in registers,
-and the other native targets. Such a claim was left to its model
+second subregion inside the first, more arguments than arrive in
+registers, and the other native targets. Such a claim was left to its model
 theorem before as well. What is new is that an entry of this kind
 whose instructions the readers do not know is refused with the rest of
 the artifact proof, as any other linked entry is. A runtime that

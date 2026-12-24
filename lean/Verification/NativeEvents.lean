@@ -145,14 +145,19 @@ def State.fetch (s : State) (a : Term) (bytes : Nat) (f : State → Term → Sta
   | a => some (.emit (.load a bytes) pc
       (f {s with site := s.site+1, widths := (s.site,bytes) :: s.widths} (.read s.site)))
 
-/-- A comparison with a literal. A value zero-extended from a narrower
-    load is compared at that load's width. -/
+/-- A comparison with a literal. A value zero-extended from a load of
+    one or two bytes is compared at that load's width, and such a record
+    is read for equality alone. A load of four bytes under a whole-word
+    comparison keeps the instruction's width: a record of four bytes is
+    read as a 32-bit comparison, its signed orders included, and the
+    whole-word comparison of a zero-extended half is not one. -/
 def State.compare (s : State) (bytes : Nat) (a : Term) (imm : Nat) : Test :=
   match a with
   | .read site =>
     match s.widths.lookup site with
     | some n =>
-      if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm, .eq⟩ else ⟨bytes, a, .lit imm, .eq⟩
+      if n < bytes && n < 4 && imm < 2^(8*n) then ⟨n, a, .lit imm, .eq⟩
+      else ⟨bytes, a, .lit imm, .eq⟩
     | none => ⟨bytes, a, .lit imm, .eq⟩
   | a => ⟨bytes, a, .lit imm, .eq⟩
 
@@ -700,6 +705,10 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let extend := if !half then id else if (w >>> 23) % 2 == 1 then Term.low32 else Term.wide
     let v := Term.mul (extend (s.get rn)) (extend (s.get rm))
     return .go (pc+4) (s.put rd (if ra == 31 then v else .add (s.get ra) v))
+  if w &&& 0xffc0fc00 == 0xd340fc00 then
+    -- LSR Xd,Xn,#n, which is UBFM with immr = n and imms = 63.
+    guard (rd != 31 && rn != 31)
+    return .go (pc+4) (s.put rd (.shr (s.get rn) ((w >>> 16) % 64)))
   if w &&& 0xffc00000 == 0xd3400000 then
     -- LSL Xd,Xn,#n for n from one to three, which is UBFM with
     -- immr = 64 - n and imms = 63 - n.
@@ -758,6 +767,16 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
     let target ← inside code ((pc : Int) + 4 * field w 5 19)
     return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0x7fc00000 == 0x71000000 && rd != 31 then
+    -- SUBS Rd,Rn,#imm12: the difference, and the flags of comparing
+    -- what Rn held with the literal, at the instruction's own width.
+    guard (rn != 31)
+    let whole := w >>> 31 == 1
+    let imm := (w >>> 10) % 4096
+    let x := s.get rn
+    let c : Test := ⟨if whole then 8 else 4, x, .lit imm, .eq⟩
+    let v := if whole then x.offset (-(imm : Int)) else (Term.sub x (.lit imm)).low32
+    return .go (pc+4) ((s.put rd v).subtracted c)
   if w &&& 0x7fc0001f == 0x7100001f then
     -- CMP Rn,#imm12.
     guard (rn != 31)
@@ -807,6 +826,12 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let rm := (w >>> 16) % 32
     guard (rm != 31 && rd != 31)
     return .go (pc+4) (s.put rd (s.get rm))
+  if w &&& 0x7fe00000 == 0x12800000 then
+    -- MOVN with no shift: the complement of the literal, in a whole
+    -- word to X and in the low half to W.
+    guard (rd != 31)
+    let top := if w >>> 31 == 1 then 2^64 else 2^32
+    return .go (pc+4) (s.put rd (.lit (top - 1 - (w >>> 5) % 65536)))
   if w &&& 0x7fe00000 == 0x52800000 then
     -- MOVZ with no shift, to W or X. Either clears the rest.
     guard (rd != 31)
