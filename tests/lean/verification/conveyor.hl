@@ -33,6 +33,9 @@ fn main() {
     let source = [1, 2, 3, 4];
     let mut target = [0, 0, 0, 0];
     std::test::assert(mirror(source, target) == 4, "the last tray");
-    std::test::assert(target[0] == 1 && target[1] == 2 && target[2] == 3 && target[3] == 4, "all four");
+    std::test::assert(
+        target[0] == 1 && target[1] == 2 && target[2] == 3 && target[3] == 4,
+        "all four",
+    );
     std::test::assert(mirror(target, target) == 4 && target[0] == 1, "one belt twice");
 }
