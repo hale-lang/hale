@@ -1,5 +1,5 @@
 import Artifact
-open HaleTrace
+open HaleTrace HaleTrace.Arrays
 
 /-! Conditions kept as numbers, choices of a word made from another one,
     and an address with an index and no base. `x` and `y` arrive in the

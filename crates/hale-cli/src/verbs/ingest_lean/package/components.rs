@@ -132,7 +132,7 @@ fn routine(row: &Value, lean: &mut String) -> Result<(), String> {
     writeln!(
         lean,
         "
-example : HaleTrace.Returns source_{id} := returns_{id}
+example : HaleTrace.Arrays.Returns source_{id} := returns_{id}
 example : shape_{id}.widths = [{widths}] := rfl"
     )
     .unwrap();
@@ -168,7 +168,7 @@ fn entry(row: &Value, target: &str, lean: &mut String) -> Result<(), String> {
         lean,
         "
 example : array_window_{id}.length = {window} := by decide +kernel
-example : HaleTrace.Carries {quiet:?} {stack} {registers:?} source_{id}
+example : HaleTrace.Arrays.Carries {quiet:?} {stack} {registers:?} source_{id}
     (HaleTrace.{reader} {address} [] {quiet:?} array_window_{id}) := carries_{id}"
     )
     .unwrap();
