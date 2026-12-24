@@ -1077,6 +1077,46 @@ In `tests/lean/verification/dither.hl`, the bias comes from another
 input and the two cleared bits are separated. The same rules prove a
 signed error in [−3, 10].
 
+## Checking array code after the linker
+
+The bounds and the order of stores above are facts about the source.
+On Linux x86-64 and macOS ARM64 the same package can hold the linked
+instructions to them:
+
+```sh
+hale build tests/lean/verification/settlement.hl -o settlement
+hale verify tests/lean/verification/settlement.hl --lean pkg --lean-derive \
+    --lean-artifact settlement --check-lean pkg
+hale ingest-lean --fold-imports --package pkg --artifact settlement -o graph
+```
+
+`settle` posts two charges to a page the caller chooses. That page can
+be the one the amounts are read from, so a compiler that moved a store
+above a load would post a different amount. Start with the row for
+`settle` under `artifact.buffers` in `pkg/MANIFEST.json`. It names a
+theorem, `carries_2`, which says that every run of the entry returns
+the source's word, leaves the source's bytes in the three arrays and
+touches no byte outside them. It holds for every placement of the
+arrays, one page passed three times included.
+
+The row's `requires` list is what the theorem leaves to you and to the
+runtime: the arrays are live for the call, they do not overlap the
+function's own stack frame, and the arena calls return without writing
+to them.
+
+Change one store in the binary and the proof is refused, although the
+source has not changed. A row with status `open` says why an entry was
+not followed. One that may use vector registers is such a case, and the
+claims about the source stand without it. For x86-64, add
+`--target-cpu portable` to the build so that the code does not depend
+on the machine that built it.
+
+Hale does not check a fixed array's subscript when the program runs. A
+subscript past the end reads or writes whatever lies there. `bounds_F`
+rules that out for the source, and `carries_F` for the entry. A
+function without `bounds_F` has no such guarantee, and one without
+`carries_F` has it for the source alone.
+
 ## Auditing an application with a linked record and an array result
 
 The following example combines the declarations and two claims in

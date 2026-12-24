@@ -7344,6 +7344,61 @@ register shifted left by up to three bits, `LSL` by one to three, and
 analysis of the next section still refuses a product stored to a state
 word.
 
+### Array entries in caller memory
+
+A free function that writes a caller's fixed array has an ordered
+source routine, `source_F`, when `buffers[].execution` is proved. With
+`--lean-artifact` on Linux x86-64 and macOS ARM64, `carries_F` holds
+the linked entry to that routine. It says, for every memory, every
+register at entry and every address of each array:
+
+- the source has a result, so every subscript is inside its array;
+- every run of the entry returns, and returns the source's word;
+- every byte the entry loads or stores is in a declared array;
+- the entry leaves the source's bytes in every declared array.
+
+The arrays can overlap in any way, partly or as one array passed
+twice. The check keeps the order of a load and a store, or of two
+stores, unless their addresses are a constant distance of a word or
+more apart in one array. Different array parameters are never assumed
+apart. A load narrower than a word, a 32-bit operation and a product of
+sign- or zero-extended halves are compared with the source's word by
+the bits the source keeps.
+
+The entry's calls are to `lotus_arena_create_subregion`,
+`lotus_arena_destroy` and `lotus_set_caller_arena`. Such a call can
+return any word and can change any byte outside the declared arrays.
+Any other call is refused. `artifact.buffers[]` gives each function's
+`status`. A `linked` row names the theorem, the entry's address and
+window, the argument registers, the runtime addresses and the premises
+the theorem leaves to the caller and the runtime:
+
+| premise | meaning |
+|---|---|
+| `live_layout` | each array's words are mapped for the whole call |
+| `arrays_outside_entry_frame` | no array overlaps the entry's own stack frame |
+| `runtime_calls_return` | the three runtime calls return |
+| `runtime_calls_preserve_declared_arrays` | they change no byte of a declared array |
+
+An `open` row gives the reason: an argument on the stack, a function
+with no entry of its own in the file, an entry of 1024 bytes or more,
+or an entry that may use vector registers. Any other instruction the
+reader does not follow makes Lean refuse the package. A package whose
+only linked evidence is of this kind has the profile `hale-buffer-v1`.
+If every such row is open, and there is nothing else to link, there is
+no package and the first reason is reported.
+
+`carries_F` is evidence about the function. It is not a linked binding
+of a claim about its result, and such a claim stays in
+`model_only_ordinals`. `hale ingest-lean` requires `execution_F` beside
+it, checks its statement against the row and counts it under
+`instruction_semantics`. A function whose ordered routine is open has no
+row. That includes one that reads its output before the first store,
+stores after a readback or uses an input-dependent subscript. Hale
+does not check a fixed array's subscript at run time. For such a
+function `bounds_F`, where the package has it, speaks of the source
+alone, and nothing is shown of the entry.
+
 ### Record state behind the receiver's pointers
 
 A locus with a signed slot in a value record keeps each record behind
