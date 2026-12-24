@@ -143,3 +143,18 @@ pub(in crate::verbs) fn linked(index: usize, row: &Value) -> Value {
         "open":["generator_distribution","host_implementation","runtime_implementation"]
     })
 }
+
+/// Build this term from compiler-owned names and numeric indices only.
+/// A package cannot choose a different input, service table or schedule.
+pub(in crate::verbs) fn reader(ordinal: u64, slot: u64) -> String {
+    let sweep = format!("sweep_{ordinal}_{slot}");
+    let names = super::runtime_symbols()
+        .into_iter()
+        .map(|(s, role)| format!("({:?},.{role})", s.as_bytes()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "HaleWasm.Raster.readCommand artifactBytes [{names}] {:?}\n    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws",
+        b"lotus_rand_next_int"
+    )
+}

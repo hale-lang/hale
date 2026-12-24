@@ -145,6 +145,58 @@ example : valid c_0_sampling_0_output artifactBytes = true := by decide +kernel
     );
 }
 
+// Supply P3 everywhere except the reader's data. The current size
+// still occurs in its argument, so all original dependency edges and
+// the independent equality of artifactBytes to the file are intact.
+fn stale_image(dir: &Path) {
+    let digest = |bytes: &[u8]| -> String {
+        openssl::sha::sha256(bytes)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    let numeral = |bytes: &[u8]| -> String {
+        let mut n = String::from("0x01");
+        for b in bytes.iter().rev() {
+            write!(n, "{b:02x}").unwrap();
+        }
+        n
+    };
+    let file = dir.join("app.wasm");
+    let mut bytes = fs::read(&file).unwrap();
+    let old = numeral(&bytes);
+    let i = bytes.windows(3).position(|w| w == b"P2\0").unwrap();
+    bytes[i + 1] = b'3';
+    fs::write(&file, &bytes).unwrap();
+
+    let proof = dir.join("pkg/Artifact.lean");
+    let content = fs::read_to_string(&proof).unwrap();
+    let call = "HaleWasm.Raster.readCommand artifactBytes";
+    assert_eq!(content.matches(&old).count(), 1);
+    assert_eq!(content.matches(call).count(), 1);
+    let edited = content.replace(&old, &numeral(&bytes)).replace(
+        call,
+        &format!("HaleWasm.Raster.readCommand ⟨artifactBytes.size, {old}⟩"),
+    );
+    fs::write(proof, &edited).unwrap();
+    let mut m = manifest(dir);
+    m["files"]["Artifact.lean"] = digest(edited.as_bytes()).into();
+    m["artifact"]["sha256"] = digest(&bytes).into();
+    m["build"]["sha256"] = digest(&bytes).into();
+    fs::write(
+        dir.join("pkg/MANIFEST.json"),
+        serde_json::to_vec(&m).unwrap(),
+    )
+    .unwrap();
+    let (code, out, err) = audit(dir, "stale");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("could not confirm sampling inventory"),
+        "{out} {err}"
+    );
+    assert!(!dir.join("stale/coverage.json").exists());
+}
+
 #[test]
 fn wasm_render_checks_linked_draws_stores_and_status() {
     if !available() {
@@ -153,6 +205,7 @@ fn wasm_render_checks_linked_draws_stores_and_status() {
     let dir = fixture("rays.hl", "wasm-render");
     check(&dir);
     controls(&dir);
+    stale_image(&dir);
 }
 
 #[test]

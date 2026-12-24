@@ -50,23 +50,20 @@ pub(in crate::verbs::check::lean::artifact::entry) fn emit(
     text.push_str(include_str!(
         "../../../../../../../../../lean/Verification/WasmRenderProof.lean"
     ));
-    let names = runtime_symbols()
-        .into_iter()
-        .map(|(s, r)| format!("({},.{r})", lean_list(s.as_bytes())))
-        .collect::<Vec<_>>();
+    let reader = crate::verbs::lean_evidence::sampling::reader(
+        row["ordinal"].as_u64().ok_or("missing sampling ordinal")?,
+        row["slot"].as_u64().ok_or("missing sampling slot")?,
+    );
     writeln!(
         text,
         "
 def renderedMachine : Option HaleWasm.Raster.Execution :=
-  HaleWasm.Raster.readCommand artifactBytes {} {}
-    {sweep}.prefixLines {sweep}.axes {sweep}.domain {sweep}.draws
+  {reader}
 
 theorem command_rendered :
     HaleWasm.Raster.Corresponds {sweep}_source {sweep} {proof}_output renderedMachine :=
   HaleWasm.Raster.certified {proof}_command {proof}_output {proof}_trace renderedMachine
-    (by decide +kernel)",
-        lean_list(&names),
-        lean_list(b"lotus_rand_next_int")
+    (by decide +kernel)"
     )
     .unwrap();
     checked.insert(index, "command_rendered".into());

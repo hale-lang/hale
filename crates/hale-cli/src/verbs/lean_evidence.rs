@@ -3,6 +3,30 @@
 //! while the correspondence of its label to its meaning is up to Hale.
 pub(super) mod sampling;
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Canonical command services shared by the producer and import checks.
+pub(super) fn runtime_symbols() -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for (s, role) in [
+        ("lotus_env_init", "env"),
+        ("lotus_arena_create_labeled", "create"),
+        ("lotus_arena_create_subregion", "subregion"),
+        ("lotus_arena_destroy", "destroy"),
+        ("lotus_bus_queue_create", "makeQueue"),
+        ("lotus_bus_set_queue", "setQueue"),
+        ("lotus_bus_queue_destroy", "closeQueue"),
+        ("lotus_set_caller_arena", "setter"),
+        ("lotus_bus_wait_abort_all", "quiet"),
+        ("lotus_bus_router_destroy", "quiet"),
+        ("lotus_bus_quarantine_self", "quarantine"),
+        ("lotus_test_failed", "test"),
+        ("memset", "zero"),
+    ] {
+        map.insert(s.to_owned(), role.to_owned());
+    }
+    map
+}
 
 pub(super) fn sha(data: &[u8]) -> String {
     openssl::sha::sha256(data)
