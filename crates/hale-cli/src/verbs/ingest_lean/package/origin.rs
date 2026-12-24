@@ -49,7 +49,7 @@ mod tests {
             "artifact":{
                 "bindings":[{"ordinal":4,"theorem":"arbitrary","cost_theorem":"latency"}],
                 "entries":[{"invocation":"enter","runtime":{"execution":"execute","abort":"stop"},
-                    "regions":{"theorem":"limits"}}],
+                    "regions":{"theorem":"limits","execution":"scratch"}}],
                 "command":{"theorem":"print","prints":"renders","input_frame":"readback",
                     "reference_outcome":"c_4_outcome"},
                 "allocator":{"theorem":"allocate","growth":{"theorem":"grow"}},
@@ -78,6 +78,7 @@ mod tests {
             ("execute", "Derivation"),
             ("stop", "Proofs"),
             ("limits", "Main"),
+            ("scratch", "Proofs"),
             ("print", "Proofs"),
             ("renders", "Proofs"),
             ("readback", "Derivation"),
