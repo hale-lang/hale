@@ -63,16 +63,93 @@ fn wide(op: u8) -> bool {
     matches!(op, 0x10..=0x17 | 0x28..=0x2f | 0x50..=0x7f | 0xc2..=0xc6 | 0xd0..=0xff)
 }
 
-/// Whether the code may use a vector register. A byte of a displacement
-/// can look like such an instruction on x86-64, and then the entry is
-/// left open without need.
+/// Whether the reader follows this SSE instruction, given from its
+/// prefix. The addresses it needs and the registers it finds unwritten
+/// are for Lean to refuse.
+fn followed(code: &[u8], at: usize) -> bool {
+    // The byte before 0F, past a REX prefix, says which form it is.
+    let rex = at > 0 && code[at - 1] & 0xf0 == 0x40;
+    let start = at - usize::from(rex);
+    let before = if start > 0 { code[start - 1] } else { 0 };
+    let op = code.get(at + 1).copied().unwrap_or(0);
+    let mode = code.get(at + 2).copied().unwrap_or(0);
+    let registers = mode >> 6 == 3;
+    // A constant beside the code is not read.
+    let constant = mode & 0xc7 == 5;
+    match before {
+        0xf2 => false,
+        0xf3 => matches!(op, 0x6f | 0x7e | 0x7f) && !constant,
+        0x66 => match op {
+            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6e | 0x6f | 0x7e | 0x7f | 0xd6 => !constant,
+            0x54 | 0x56 | 0x57 | 0x6c | 0x6d | 0xc6 | 0xd4 | 0xdb | 0xeb | 0xef | 0xfb => registers,
+            0x70 => {
+                registers
+                    && code
+                        .get(at + 3)
+                        .is_some_and(|i| matches!(i, 0x44 | 0x4e | 0xe4 | 0xee))
+            }
+            _ => false,
+        },
+        _ => match op {
+            0x10 | 0x11 | 0x16 | 0x17 | 0x28 | 0x29 => !constant,
+            0x54 | 0x56 | 0x57 => registers,
+            _ => false,
+        },
+    }
+}
+
+/// The same for an instruction of ARM64 that works on a vector register.
+fn followed_word(w: u32) -> bool {
+    let form = |mask: u32, forms: &[u32]| forms.contains(&(w & mask));
+    form(0xff80_0000, &[0x3d80_0000, 0xfd00_0000, 0xad00_0000])
+        || form(0xffa0_0c00, &[0x3c80_0000, 0xfc00_0000])
+        || form(
+            0xffff_fc00,
+            &[
+                0x4d40_cc00,
+                0x4e08_3c00,
+                0x4e18_3c00,
+                0x9e66_0000,
+                0x9e67_0000,
+                0x4e08_0c00,
+                0x4e08_1c00,
+                0x4e18_1c00,
+                0x4e08_0400,
+                0x4e18_0400,
+                0x5ef1_b800,
+                0x6e08_0400,
+                0x6e08_4400,
+                0x6e18_0400,
+                0x6e18_4400,
+            ],
+        )
+        || form(0xffff_ffe0, &[0x6f00_e400])
+        || form(
+            0xffe0_fc00,
+            &[
+                0x4e20_1c00,
+                0x4ea0_1c00,
+                0x6e20_1c00,
+                0x4ee0_8400,
+                0x6ee0_8400,
+                0x4ec0_3800,
+                0x4ec0_7800,
+                0x6e00_4000,
+            ],
+        )
+}
+
+/// Whether the code may use a vector register in a way the reader does
+/// not follow. A byte of a displacement can look like such an
+/// instruction on x86-64, and then the entry is left open without need.
 fn vectors(target: TargetSpec, code: &[u8]) -> bool {
     match target.arch {
         // Data processing on vectors, loads and stores with V set, and
         // the scalable vector extension.
         TargetArch::Aarch64 => code.chunks_exact(4).any(|w| {
             let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-            w >> 25 & 7 == 7 || (w >> 25 & 5 == 4 && w >> 26 & 1 == 1) || w >> 25 & 15 == 2
+            let vector = w >> 25 & 7 == 7 || (w >> 25 & 5 == 4 && w >> 26 & 1 == 1);
+            (vector && !followed_word(w)) || w >> 25 & 15 == 2
         }),
         // The two-byte opcodes between the moves of a vector register
         // and the last of its integer operations, less the branches,
@@ -82,7 +159,8 @@ fn vectors(target: TargetSpec, code: &[u8]) -> bool {
         // ANDN among them, are not vector operations. An EVEX prefix,
         // 62, is a vector operation's in every map.
         TargetArch::X86_64 => (0..code.len()).any(|i| match code[i..] {
-            [0x0f, op, ..] | [0xc5, _, op, ..] if wide(op) => true,
+            [0x0f, op, ..] if wide(op) => !followed(code, i),
+            [0xc5, _, op, ..] if wide(op) => true,
             [0xc4, map, _, op, ..] => match map & 31 {
                 1 => wide(op),
                 2 => !matches!(op, 0xf2 | 0xf3 | 0xf5..=0xf7),
@@ -147,7 +225,7 @@ pub(super) fn emit(
             rows.push(buffer_reports::unlinked(
                 id,
                 name,
-                "the entry may use vector registers, which the reader does not follow",
+                "the entry may use vector registers in a way the reader does not follow",
             ));
             continue;
         }
@@ -196,10 +274,13 @@ mod tests {
     fn vector_instructions_are_told_from_the_scalar_ones_beside_them() {
         let x86 =
             |code: &[u8]| vectors(TargetSpec::parse("x86_64-unknown-linux-gnu").unwrap(), code);
-        // movdqu; vmovdqu ymm with vzeroupper; vpbroadcastq ymm, map 2;
+        // pmuludq; movdqa of a constant; pshufd by halves of a word;
+        // vmovdqu ymm with vzeroupper; vpbroadcastq ymm, map 2;
         // vextracti128, map 3; vmovdqu64 zmm.
         for code in [
-            &[0xf3, 0x0f, 0x6f, 0x06, 0xc3][..],
+            &[0x66, 0x0f, 0xf4, 0xcd, 0xc3][..],
+            &[0x66, 0x0f, 0x6f, 0x0d, 0xdf, 0x9a, 0xeb, 0xff, 0xc3],
+            &[0x66, 0x0f, 0x70, 0xc1, 0xf5, 0xc3],
             &[
                 0xc5, 0xfe, 0x6f, 0x06, 0xc5, 0xfe, 0x7f, 0x02, 0xc5, 0xf8, 0x77, 0xc3,
             ],
@@ -209,10 +290,15 @@ mod tests {
         ] {
             assert!(x86(code), "{code:x?}");
         }
-        // andn; shlx; rorx; add rsp,16 with pop rbx; mov r13,rax with a
+        // movdqu; movups to [r15]; movq r14,xmm0; pshufd by words; andn;
+        // shlx; rorx; add rsp,16 with pop rbx; mov r13,rax with a
         // load; imul; cmovl.
         for code in [
-            &[0xc4, 0xe2, 0xf8, 0xf2, 0xc6, 0xc3][..],
+            &[0xf3, 0x0f, 0x6f, 0x06, 0xc3][..],
+            &[0x41, 0x0f, 0x11, 0x07, 0xc3],
+            &[0x66, 0x49, 0x0f, 0x7e, 0xc6, 0xc3],
+            &[0x66, 0x0f, 0x70, 0xc1, 0xee, 0xc3],
+            &[0xc4, 0xe2, 0xf8, 0xf2, 0xc6, 0xc3],
             &[0xc4, 0xe2, 0xf9, 0xf7, 0xc6, 0xc3],
             &[0xc4, 0xe3, 0xfb, 0xf0, 0xc6, 0x07, 0xc3],
             &[0x48, 0x83, 0xc4, 0x10, 0x5b, 0xc3],
@@ -234,9 +320,17 @@ mod tests {
                 &w.to_le_bytes(),
             )
         };
-        // ldr q0,[x1]; add v0.2d,v0.2d,v1.2d; add z0.d,z0.d,z1.d.
-        assert!([0x3dc0_0020, 0x4ee1_8400, 0x04e1_0000].into_iter().all(arm));
-        // ldr x0,[x1]; add x0,x0,x1; ret.
-        assert!(![0xf940_0020, 0x8b01_0000, 0xd65f_03c0].into_iter().any(arm));
+        // ldr s0,[x1]; add v0.4s,v0.4s,v1.4s; add z0.d,z0.d,z1.d.
+        assert!([0xbd40_0020, 0x4ea1_8400, 0x04e1_0000].into_iter().all(arm));
+        // ldr q0,[x1]; add v0.2d,v0.2d,v1.2d; ldr x0,[x1];
+        // add x0,x0,x1; ret.
+        let read = [
+            0x3dc0_0020,
+            0x4ee1_8400,
+            0xf940_0020,
+            0x8b01_0000,
+            0xd65f_03c0,
+        ];
+        assert!(!read.into_iter().any(arm));
     }
 }

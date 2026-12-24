@@ -1,0 +1,38 @@
+// Trays on a conveyor. `advance` moves them two places along within one
+// belt, and reads a place it has just filled. `mirror` copies a belt to
+// another, which may be the same one. Compilers move two trays at once.
+fn advance(belt: [Int; 5]) -> Int {
+    belt[2] = belt[0];
+    belt[3] = belt[1];
+    belt[4] = belt[2];
+    return belt[4];
+}
+
+fn mirror(from: [Int; 4], to: [Int; 4]) -> Int {
+    let a = from[0];
+    let b = from[1];
+    let c = from[2];
+    let d = from[3];
+    to[0] = a;
+    to[1] = b;
+    to[2] = c;
+    to[3] = d;
+    return to[3];
+}
+
+group moves = { advance, mirror };
+claims {
+    arrives: require terminates(all moves);
+}
+
+fn main() {
+    let mut belt = [7, 8, 1, 2, 3];
+    std::test::assert(advance(belt) == 7, "the first tray came through");
+    std::test::assert(belt[0] == 7 && belt[1] == 8 && belt[2] == 7, "the places behind it");
+    std::test::assert(belt[3] == 8 && belt[4] == 7, "and the last two");
+    let source = [1, 2, 3, 4];
+    let mut target = [0, 0, 0, 0];
+    std::test::assert(mirror(source, target) == 4, "the last tray");
+    std::test::assert(target[0] == 1 && target[1] == 2 && target[2] == 3 && target[3] == 4, "all four");
+    std::test::assert(mirror(target, target) == 4 && target[0] == 1, "one belt twice");
+}
