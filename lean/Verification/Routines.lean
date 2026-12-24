@@ -499,8 +499,12 @@ def more (c : Code) (code : List Nat) (pc : Nat) (s : State) : Option Move := do
         return .next (.go next (s.put reg (.band v (.lit (2^(8*n)-1)))))
       | .mem a => return .next (← s.load a n reg next)
       | .reg r =>
-        guard (r != 4 && (n == 2 || rex != 0 || r < 4))
-        let (e,t,s) := work s (.low n) (if n == 1 then lowByte (s.get r) else s.get r) (.lit 0)
+        -- Without REX the byte registers from 4 on are the second bytes
+        -- of the first four.
+        let second := n == 1 && rex == 0 && r ≥ 4
+        guard (second || r != 4)
+        let x := if second then .shr (s.get (r-4)) 8 else if n == 1 then lowByte (s.get r) else s.get r
+        let (e,t,s) := work s (.low n) x (.lit 0)
         return .all [e] next (s.put reg t)
   if op == 0x99 && wide then
     -- CQO is read with the IDIV it prepares.
@@ -1236,9 +1240,8 @@ structure Program where
   roles : List (Nat × Role)
   -- A call of a routine, by its address, its arguments and the heap: each
   -- way to take it for a source call, with the words the routine may read
-  -- then and what it has to return. The first allows the most words, and
-  -- each later one a part of them. The routine runs with no other word, so
-  -- it cannot use one that this comparison did not account for.
+  -- then and what it has to return. The routine runs with no other word,
+  -- so it cannot use one that this comparison did not account for.
   call : Nat → List (Option Nat) → HaleCommand.Heap → List (List (Option Nat) × Returns)
 
 abbrev Out := Option (Option Nat × HaleCommand.Heap)
@@ -1306,36 +1309,51 @@ def onJump (go : Go) (f : Routine) (target : Nat) (args : List Term)
     go f (f.read (target - f.code.base) s) (words ++ regs.filter fun e => Nat.ble e.1 199) [] 0 h
   | none => none
 
-/-- A run gave this result, and it is not one the source has for the words
-    the routine had. A later way may have it. The routine then has to give
-    it with the words of that way alone. -/
-def again (run : List (Option Nat) → Out) (v : Option Nat) (next : HaleCommand.Heap) :
+/-- Every word of the first list is a word of the second. -/
+def within : List (Option Nat) → List (Option Nat) → Bool
+  | [], _ => true
+  | none :: xs, ys => within xs ys.tail
+  | some x :: xs, some y :: ys => x == y && within xs ys
+  | _, _ => false
+
+/-- What the earlier runs say about a way. A run with fewer words gives the
+    same result or none. So a way needs no run of its own after one that
+    had all its words and gave nothing, or a result that this way does not
+    allow. `some none` drops the way, and `none` asks for a run. -/
+def ranBefore (words : List (Option Nat)) (returns : Returns) :
+    List (List (Option Nat) × Out) → Option Out
+  | [] => none
+  | (had,out) :: done => match within words had with
+    | false => ranBefore words returns done
+    | true => match out with
+      | none => some none
+      | some (v,next) => match returns v next with
+        | false => some none
+        | true => match within had words with
+          | true => some (some (v,next))
+          | false => ranBefore words returns done
+
+/-- Run a routine as one of these calls, until it returns what the call has
+    to return with only the words of that call. `done` has the runs that
+    did not end it. -/
+def tried (run : List (Option Nat) → Out) (done : List (List (Option Nat) × Out)) :
     List (List (Option Nat) × Returns) → Out
   | [] => none
-  | (words,returns) :: ways => match returns v next with
-    | false => again run v next ways
-    | true => match run words with
-      | some (v',next') => match returns v' next' with
-        | true => some (v',next')
-        | false => again run v next ways
-      | none => again run v next ways
-
-/-- Run a routine as one of these calls. Fewer known words give the same
-    result or none, so a run with none ends it. -/
-def tried (run : List (Option Nat) → Out) : List (List (Option Nat) × Returns) → Out
-  | [] => none
-  | (words,returns) :: ways => match run words with
-    | some (v,next) => match returns v next with
-      | true => some (v,next)
-      | false => again run v next ways
-    | none => none
+  | (words,returns) :: ways => match ranBefore words returns done with
+    | some (some r) => some r
+    | some none => tried run done ways
+    | none => match run words with
+      | none => tried run ((words,none) :: done) ways
+      | some (v,next) => match returns v next with
+        | true => some (v,next)
+        | false => tried run ((words,some (v,next)) :: done) ways
 
 def onRoutine (p : Program) (go : Go) (f : Routine) (target : Nat) (args : List Term)
     (rest : Tree) (regs got : Known) (site : Nat) (h : HaleCommand.Heap) : Out :=
   match p.routines.lookup target with
   | some g => given regs got p.order args fun regs' =>
     match tried (fun words => reaching regs' words fun regs' => go g (g.read 0 g.start) regs' [] 0 h)
-        (p.call target (regs'.map (·.2)) h) with
+        [] (p.call target (regs'.map (·.2)) h) with
     | some (v,next) => optional v fun v => go f rest regs ((site,v) :: got) (Nat.succ site) next
     | none => none
   | none => none
@@ -1381,7 +1399,7 @@ def Program.enter (p : Program) (target : Nat) (args : List (Option Nat)) (h : H
   | none => do
     let g ← p.routines.lookup target
     tried (fun words => p.run 8192 g (g.read 0 g.start) (p.order.zip words) [] 0 h)
-      (p.call target args h)
+      [] (p.call target args h)
 
 /-! ### Constructor values in the arenas
 
@@ -1398,36 +1416,29 @@ def field (h : HaleCommand.Heap) (q i : Nat) : Option Nat := h.load (q+4+8*i) 8
 
 def isWord (v : Option Nat) (x : BitVec 64) : Bool := v == some x.toNat
 
-/-- The words a call passed are these arguments in order, except that
-    `omitted` of them have no word. The Boolean beside an argument says
-    that every source call has the same word there. The compiler can build
-    such a word into the function. The next argument then takes its place,
-    or its register is not set. -/
-def passed : Nat → List (Bool × (Option Nat → Bool)) → List (Option Nat) → Bool
-  | 0, [], _ => true
-  | _+1, [], _ => false
+/-- The ways to read the words of a call as these arguments in order, with
+    `omitted` of the arguments left out. Each way gives the words the
+    routine may then read. The Boolean beside an argument says that every
+    source call has the same word there. The compiler can build such a word
+    into the function. The next argument then takes its place, or its
+    register keeps an old word, which the routine may not read. -/
+def passed : Nat → List (Bool × (Option Nat → Bool)) → List (Option Nat) → List (List (Option Nat))
+  | 0, [], args => [args.map fun _ => none]
+  | _+1, [], _ => []
   | omitted, (fixed,is) :: rest, args =>
-    ((is args.head?.join || (fixed && args.head?.join.isNone)) && passed omitted rest args.tail) ||
-      match fixed, omitted with
+    (match is args.head?.join, fixed with
+      | true, _ => (passed omitted rest args.tail).map (args.head?.join :: ·)
+      | false, true => (passed omitted rest args.tail).map (none :: ·)
+      | false, false => []) ++
+    match fixed, omitted with
       | true, omitted+1 => passed omitted rest args
-      | _, _ => false
+      | _, _ => []
 
-/-- The first `n` words. The others are unknown. -/
-def first : Nat → List (Option Nat) → List (Option Nat)
-  | n+1, w :: words => w :: first n words
-  | 0, _ :: words => none :: first 0 words
-  | _, [] => []
-
-/-- The ways to take a call for one of the source's, by how many words are
-    omitted. `asks` gives what each source call returns that these words
-    match. The words that were matched are the arena and the first ones, so
-    all calls of one way allow the same words. -/
-def ways (asks : Nat → List Returns) (args : List (Option Nat)) (arity : Nat) :
+/-- The ways to take a call for one of the source's. Those that leave out
+    fewer arguments come first. -/
+def ways (asks : Nat → List (List (Option Nat) × Returns)) :
     Nat → Nat → List (List (Option Nat) × Returns)
   | 0, _ => []
-  | n+1, omitted => match asks omitted with
-    | [] => ways asks args arity n (omitted+1)
-    | r :: rs => (first (arity-omitted+1) args,fun v h => (r :: rs).any fun r => r v h) ::
-        ways asks args arity n (omitted+1)
+  | n+1, omitted => asks omitted ++ ways asks n (omitted+1)
 
 end HaleProgram

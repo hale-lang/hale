@@ -7030,12 +7030,12 @@ model leaves the command out.
   calls occur in the same order or number, since the optimizer may
   inline or merge them. When every source call of a function passes
   the same word in one place, the optimizer may build that word into
-  the function. A linked call may then leave it out. The other
-  arguments must match in order, and the result must be the source
-  function's at that word. The function is then run without the words
-  that matched no argument, so one that still reads such a word is
-  refused. When a linked call can stand for several source calls, one
-  that leaves out fewer words is preferred.
+  the function. A linked call may then leave it out, or keep an old word
+  in its place. The other arguments must match in order, and the result
+  must be the source function's at that word. The function is then run
+  without the words that matched no argument, so one that still reads
+  such a word is refused. A linked call that can stand for several
+  source calls is accepted if it is one of them under these rules.
 * `reference_outcome` names the source theorem for the claim's
   reference. `command_reference` equates the printed word with it, and
   `command_prints` states `HaleIR.PrintsWord` for the reference word.

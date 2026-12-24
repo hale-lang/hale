@@ -203,6 +203,9 @@ structure CPU where
   world : World := {}
   heap : Heap := {}
   regs : List (Nat × Nat)
+  -- Registers with no known word and a known low byte. A register with a
+  -- word in `regs` does not use its entry here.
+  low : List (Nat × Nat) := []
   order : Option Ordering := none
   vector : Option (Nat × Nat) := none
   zeros : List (Nat × Nat) := []
@@ -252,7 +255,8 @@ def CPU.store (s : CPU) (im : Image) (sp p n v : Nat) : Option CPU := do
 
 def CPU.clobber (s : CPU) (keep : List Nat) (value : Option Nat) : CPU :=
   let regs := keep.filterMap fun r => (s.get r).map (r,·)
-  let s := {s with regs, order := none, vector := none, zeros := []}
+  let low := s.low.filter fun (r,_) => keep.contains r && (s.get r).isNone
+  let s := {s with regs, low, order := none, vector := none, zeros := []}
   match value with
   | some v => s.put 0 v
   | none => s
