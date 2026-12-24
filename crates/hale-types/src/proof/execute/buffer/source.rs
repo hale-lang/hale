@@ -33,8 +33,6 @@ impl Frame {
 pub(super) struct Recording {
     frame: Frame,
     calls: Vec<(NodeId, NodeId)>,
-    wrote: bool,
-    read_back: bool,
     remaining: usize,
 }
 
@@ -56,16 +54,11 @@ impl Recording {
     }
 
     pub(super) fn store(&mut self, p: usize, i: Term, value: Term) -> Result<()> {
-        if self.read_back {
-            return Err("a write after a readback needs an intermediate memory relation");
-        }
-        self.wrote = true;
         self.push(BufferStep::Store(p, i, value))?;
         Ok(())
     }
 
     pub(super) fn load(&mut self, p: usize, i: Term) -> Result<Term> {
-        self.read_back |= self.wrote;
         self.push(BufferStep::Load(p, i))
     }
 
@@ -141,8 +134,6 @@ impl Evaluator<'_> {
         a.record = Some(Recording {
             frame: Frame::new(params),
             calls: Vec::new(),
-            wrote: false,
-            read_back: false,
             remaining: 128,
         });
         self.remaining = WORK;

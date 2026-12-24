@@ -13,8 +13,8 @@ fn combine(a: [Int; 2], b: [Int; 2], out: [Int; 2]) -> Int {
     return finish(out[1]);
 }
 
-// A store after an intermediate read needs a stronger memory relation.
-// Independent result, store and bounds evidence should still replay.
+// Read the first word before the second store. The returned value
+// must come from that earlier memory, even through the final call.
 fn split(a: [Int; 2], b: [Int; 2], out: [Int; 2]) -> Int {
     let x = project(b);
     let y = other(a);

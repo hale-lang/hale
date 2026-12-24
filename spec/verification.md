@@ -3963,11 +3963,21 @@ whole return and post-state pair for every view, round-trip codec and
 input memory, including the possibility of a failed access. It also
 specializes to the same `HaleMemory` observation as `bytes_F`.
 
+An intermediate load may read a word already assigned in the same
+output before later stores to distinct words. The compiler uses
+`Scatter.written` for both the prefix ending at the load and the
+whole list of stores. The two observations agree because the stores
+are pairwise disjoint. Calls share the prefix count. Lean checks both
+ends of this substitution against the ordered execution and the
+projected result with its final memory. This rule requires all store
+values to depend only on inputs. It does not allow reading a future
+destination, overwriting a word, or assuming another array is disjoint.
+
 The `buffers[].execution` row records a separate proof or an open
-projection. An unavailable callee, an input-dependent range, a store
-after a readback, or more than 128 ordered operations leaves this
-extra projection open. Independent arithmetic and footprint proofs
-remain available. Selecting the checked declarations, resolving
+projection. An unavailable callee, an input-dependent range, or more
+than 128 ordered operations leaves this extra projection open.
+Independent arithmetic and footprint proofs remain available.
+Selecting the checked declarations, resolving
 parameter ports and copying the loop body into the source routine
 remain trusted. The proof checks evaluation of those steps and calls,
 including argument substitution, against the actual projected values

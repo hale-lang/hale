@@ -1095,6 +1095,13 @@ ordered calls in `execution_0` and the signed bounds, memory and
 external contracts in `transfer_buffer_0`. Its proof feeds the
 updated memory of every call to the next invocation.
 
+You can also save `output[1]` immediately after writing it, before
+writing `output[3]`, and use the saved word in the return expression.
+Lean checks that the second store cannot change the first word.
+The two error bounds and the repeated-call guarantee still hold
+under the same assumptions. A later store to the same position
+would need a different proof.
+
 With `--lean-derive`, inspect `buffer_calls_0` beside that trajectory.
 It includes the same `execution_0` proof and checks every selected
 caller and callee against the typed sites and model edges. The list

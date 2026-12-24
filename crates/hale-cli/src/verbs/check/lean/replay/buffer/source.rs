@@ -98,6 +98,20 @@ fn steps(m: &ApplicationModel, source: &BufferSource) -> Option<(bool, String)> 
     Some((pure, tail))
 }
 
+// The ordinary projection reduces by definition unless a load sees a
+// proper, nonempty prefix of the stores. Calls share the same memory.
+fn intermediate(source: &BufferSource, written: &mut usize, total: usize) -> bool {
+    source.steps.iter().any(|step| match step {
+        BufferStep::Store(..) => {
+            *written += 1;
+            false
+        }
+        BufferStep::Load(..) => 0 < *written && *written < total,
+        BufferStep::Call(_, _, body) => intermediate(body, written, total),
+        _ => false,
+    })
+}
+
 pub(super) fn emit(
     out: &mut String,
     m: &ApplicationModel,
@@ -120,6 +134,22 @@ pub(super) fn emit(
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(", ");
+    let total = b
+        .assignment
+        .as_ref()
+        .expect("ordered write projection")
+        .stores
+        .len();
+    let projection = if total > 1 && intermediate(source, &mut 0, total) {
+        const READBACK: &str =
+            include_str!("../../../../../../../../lean/Verification/Readback.lean");
+        if !out.contains(READBACK) {
+            out.push_str(READBACK);
+        }
+        format!("(HaleIR.Buffer.Scatter.readbacks source_{id} assign_{id} (by decide +kernel) (fun _ _ _ => rfl) (fun _ _ _ => rfl))")
+    } else {
+        "(fun _ _ _ _ => rfl)".to_owned()
+    };
     let (update, bytes) = if super::multiple(b) {
         (format!("assign_{id}.update"), format!("bytes_{id}.result"))
     } else {
@@ -136,7 +166,7 @@ def source_{id} : HaleIR.Buffer.Source.Routine shape_{id} :=
 set_option maxHeartbeats 4000000 in
 theorem execution_{id} : HaleIR.Buffer.Source.Checked source_{id}
     (fun _ codec m => assign_{id}.run codec m) expanded_{id} {update} :=
-  HaleIR.Buffer.Source.checked (fun _ _ _ _ => rfl) {bytes}"
+  HaleIR.Buffer.Source.checked {projection} {bytes}"
     )
     .unwrap();
     let mut execution = reports::execution(id);
