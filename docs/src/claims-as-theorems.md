@@ -1357,6 +1357,43 @@ compares with from 23 to 22 and the proof is refused. This works on
 Linux x86-64 and macOS ARM64 for a function that reads at most twelve
 input bits in all.
 
+### A table the compiler keeps
+
+`tests/lean/verification/rate_card.hl` has a card of sixteen bands.
+Each band has a base charge and a mask for the bits of a meter reading
+that are added to it, packed in one word. `cardBase` and `cardMask`
+take the fields apart, two claims say each refines the card as it is
+listed, and `charge` uses both.
+
+```sh
+hale build tests/lean/verification/rate_card.hl -o card.bin
+hale verify tests/lean/verification/rate_card.hl --lean card --lean-derive \
+    --lean-artifact card.bin --check-lean card
+```
+
+The compiler does not keep sixteen comparisons. It bounds the band and
+loads the word from a table it puts in the program's read-only data.
+The proof reads that load: the table's bytes are in `Artifact.lean`
+beside the instruction bytes, the test that bounds the index is on the
+path to the load, and the loaded word is a choice among the table's
+words. `pure_F` says the linked function makes no call, load or store
+that anything else could see, and `refine_F` that it returns what the
+source body gives on every input. Change one word of the table in
+`card.bin`, or the bound the code compares the index with, and the
+proof is refused.
+
+`charge` reads six bits of the band and up to eight of the reading,
+too many to try every value. Given the band, the linked code and the
+source body are the same small expression, so they are compared band
+by band (`HaleWord.staged_agree`). Where the compiler keeps a call to
+another function of the program, the reader follows the call into
+that function's code.
+
+This rests on the reading of each instruction and on the program's
+read-only data being, when it runs, the bytes the file has. It works
+on Linux x86-64 and macOS ARM64, for tables of up to 64 words of
+eight bytes.
+
 ## Checking coded streams
 
 `tests/lean/verification/fixed_stream.hl` compares readers on arbitrary

@@ -309,11 +309,13 @@ private def bare : Runtime := ⟨0, 0, [], []⟩
 example : stores (decodeARM 0 bare (words [0x8b020429, 0xf9000009, 0xd65f03c0])) =
     [(.arg 0, .add (.arg 1) (.add (.arg 2) (.arg 2)))] := by decide +kernel
 -- A shift by two is that register added four times. A shift by four
--- is not read.
+-- is the shift. An arithmetic shift of the operand is not read.
 example : stores (decodeARM 0 bare (words [0x8b020829, 0xf9000009, 0xd65f03c0])) =
     [(.arg 0, .add (.arg 1) (.add (.add (.arg 2) (.arg 2)) (.add (.arg 2) (.arg 2))))] := by
   decide +kernel
-example : ends (decodeARM 0 bare (words [0x8b021029, 0xf9000009, 0xd65f03c0])) = (0, 1) := by
+example : stores (decodeARM 0 bare (words [0x8b021029, 0xf9000009, 0xd65f03c0])) =
+    [(.arg 0, .add (.arg 1) (.shl (.arg 2) 4))] := by decide +kernel
+example : ends (decodeARM 0 bare (words [0x8b821029, 0xf9000009, 0xd65f03c0])) = (0, 1) := by
   decide +kernel
 -- CMP X1,X2 then CSEL X9,X1,X2,GT: the larger of the two.
 example : stores (decodeARM 0 bare (words [0xeb02003f, 0x9a82c029, 0xf9000009, 0xd65f03c0])) =
