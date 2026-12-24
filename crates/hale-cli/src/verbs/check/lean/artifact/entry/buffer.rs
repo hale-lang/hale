@@ -1,11 +1,13 @@
 //! Hold the linked entry of a function that reads and writes its
 //! caller's arrays to the ordered routine of its source. The source side
 //! is the package's `source_F`, which is emitted from the model alone.
-//! Lean follows the entry's instructions on both native targets and
+//! Lean follows the entry's instructions on native and Wasm targets and
 //! checks each access, its order and its value against that routine.
 //!
 //! What the readers are known not to follow is listed as open with the
 //! reason. Anything else they do not follow is refused by Lean.
+mod wasm;
+
 use super::*;
 use crate::verbs::buffer_reports;
 
@@ -25,7 +27,7 @@ const RUNTIME: [&str; 3] = [
 /// The functions a claim's group names whose arrays have an ordered
 /// routine in the package.
 pub(super) fn select(model: &ApplicationModel, target: TargetSpec) -> Vec<usize> {
-    if scratch_reader(target).is_none() {
+    if target.arch != TargetArch::Wasm32 && scratch_reader(target).is_none() {
         return Vec::new();
     }
     replay::buffer::ordered(model)
@@ -276,6 +278,9 @@ pub(super) fn emit(
     bytes: &[u8],
     text: &mut String,
 ) -> Result<Vec<serde_json::Value>, String> {
+    if target.arch == TargetArch::Wasm32 {
+        return Ok(wasm::emit(functions, model, bytes, text));
+    }
     let Some((read, _, stack, registers)) = scratch_reader(target) else {
         return Ok(Vec::new());
     };
