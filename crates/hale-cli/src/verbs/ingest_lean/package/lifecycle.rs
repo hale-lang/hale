@@ -231,6 +231,26 @@ mod tests {
     }
 
     #[test]
+    fn wasm_segments_keep_the_source_occurrence_and_add_no_claim_credit() {
+        let mut m = manifest();
+        m["files"]["Artifact.lean"] = json!("sha");
+        let segment = json!({"source":"lifecycle_15_1_9","theorem":"wasm_lifecycle_15_1_9",
+            "hook":15,"position":1,"ordinal":13,"sites":[5,9]});
+        m["artifact"] = json!({"bindings":[],"entries":[{"function":9,"dispatch":"service_9_dispatch",
+            "caller_segments":[segment]}]});
+        let (roots, report) = inventory(&m).unwrap();
+        assert!(roots.contains("wasm_lifecycle_15_1_9"));
+        assert_eq!(report["linked_claims"], 0);
+        for key in ["source", "theorem", "hook", "position", "ordinal", "sites"] {
+            let mut bad = m.clone();
+            bad["artifact"]["entries"][0]["caller_segments"][0][key] = json!(0);
+            assert!(inventory(&bad).is_err(), "{key}");
+        }
+        m["artifact"]["entries"][0]["caller_segments"] = json!([segment, segment]);
+        assert!(inventory(&m).is_err());
+    }
+
+    #[test]
     fn reject_missing_or_reassigned_evidence() {
         for (pointer, invalid) in [
             ("/lifecycle_pairs", json!([])),

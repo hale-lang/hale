@@ -24,6 +24,7 @@ mod record;
 mod session;
 mod text;
 mod wasm_scratch;
+mod wasm_service;
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
 const COUNTDOWN: &str = include_str!("../../../../../../../lean/Verification/Countdown.lean");
@@ -521,6 +522,9 @@ pub(super) fn emit<'a>(
     p: &Projection,
     theorems: &[Theorem],
     model_of: &BTreeMap<u32, String>,
+    stable: &std::collections::BTreeSet<hale_model::FunctionId>,
+    lifecycle: &[serde_json::Value],
+    inferred_states: &[serde_json::Value],
 ) -> Result<Option<(String, String)>, String> {
     let wasm = target.arch == TargetArch::Wasm32;
     let selected = select(model, table, p, theorems, target)?;
@@ -529,6 +533,11 @@ pub(super) fn emit<'a>(
     let keyed = if wasm { wasm_keyed::select(model, table, theorems) } else { Vec::new() };
     let strings = text::select(model, p, theorems)?;
     let counts = if wasm { wasm_count::select(model, table, theorems) } else { Vec::new() };
+    let services = if wasm {
+        wasm_service::select(model, table, stable)
+    } else {
+        Vec::new()
+    };
     let handlers = handler::select(model, target);
     let program = command::program::select(checks, table, theorems, target);
     if selected.is_empty()
@@ -538,8 +547,9 @@ pub(super) fn emit<'a>(
         && reads.is_empty()
         && sessions.is_empty()
         && keyed.is_empty()
+        && services.is_empty()
         && strings.is_empty()
-        && handlers.is_empty()
+        && (wasm || handlers.is_empty())
     {
         return Ok(None);
     }
@@ -1203,6 +1213,8 @@ theorem {label}_bytes : noHost linked_{f} ∧
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
     wasm_count::emit(&counts, target, model, &mut text, &mut entries, &mut bindings)?;
+    wasm_service::emit(&services, model, lifecycle, inferred_states, &mut text, &mut entries);
+    wasm_service::claims(&services, model, table, theorems, &mut text, &mut bindings);
     let methods = handler::emit(&handlers, model, target, &bytes, &mut text, &mut entries)?;
     wasm_keyed::emit(&keyed, &mut text, &mut entries, &mut bindings);
     // Methods that are all open leave nothing to check on the linked
@@ -1213,7 +1225,7 @@ theorem {label}_bytes : noHost linked_{f} ∧
     if unbound && program.is_none() {
         return Ok(None);
     }
-    let only_text = bindings.is_empty();
+    let only_text = bindings.is_empty() && services.is_empty() && methods.is_empty();
     if !strings.is_empty() {
         command::machine(&mut text, target);
         text::emit(
@@ -1234,6 +1246,8 @@ theorem {label}_bytes : noHost linked_{f} ∧
         } else {
             "hale-mixed-v1"
         }
+    } else if !services.is_empty() {
+        "hale-receiver-v1"
     } else if !sessions.is_empty() || !keyed.is_empty() {
         "hale-session-v1"
     } else if states.is_empty() && reads.is_empty() {

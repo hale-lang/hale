@@ -8,7 +8,7 @@ use hale_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-pub(super) struct Discovery {
+pub(in crate::verbs::check::lean) struct Discovery {
     pub leaves: BTreeMap<FunctionId, Result<Method, &'static str>>,
     pub calls: Vec<(FunctionId, Result<Adapter, &'static str>)>,
     pub ids: BTreeSet<usize>,
