@@ -186,3 +186,9 @@ example : unread (arm [0xf27d043f, 0x9a823420]) = true := by decide +kernel
 example : unread (arm [0xeb02003f, 0x9a824420]) = true := by decide +kernel
 -- cmp w1,#7; csinc x0,x1,x2,lt: the signed order of halves.
 example : unread (arm [0x71001c3f, 0x9a82b420]) = true := by decide +kernel
+
+/-! `mov qword [rsi+8], -4` stores the sign-extended word. The bytes are
+    those that LLVM's assembler gives for it. -/
+example : (match followSysV 0 [] [64] [0x48,0xc7,0x46,0x08,0xfc,0xff,0xff,0xff,0xc3] with
+  | .step (.store a 8 (.lit v)) (.ret _) => a == .plus (.arg 6) 8 && v == 2^64 - 4
+  | _ => false) = true := by decide +kernel

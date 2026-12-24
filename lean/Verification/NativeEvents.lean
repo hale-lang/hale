@@ -865,14 +865,13 @@ def step (base : Nat) (noreturn quiet : List Int) (code : List Nat) (pc : Nat) (
     let (reg,operand,next) ← modrm base code (p+1) rex 4 s
     guard (reg % 8 == 0)
     let imm ← le32 code next
+    -- The literal is sign-extended.
+    let v := Term.lit (if imm < 2^31 then imm else 2^64 - 2^32 + imm)
     match operand with
-    | .mem a =>
-      guard (imm < 2^31)
-      return ← s.store a 8 (.lit imm) (next+4)
+    | .mem a => return ← s.store a 8 v (next+4)
     | .reg r =>
-      -- The literal is sign-extended.
       guard (r != 4)
-      return .go (next+4) (s.put r (.lit (if imm < 2^31 then imm else 2^64 - 2^32 + imm)))
+      return .go (next+4) (s.put r v)
   let m ← code[p+1]?
   let sib := (code[p+2]?).getD 0
   let index := sib / 8 % 8 + 8 * (rex / 2 % 2)

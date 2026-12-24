@@ -7463,6 +7463,14 @@ followed, since nothing is known of an address modulo 32. Operations on
 narrower lanes, vector multiplication and shifts, constants loaded from
 beside the code, and EVEX instructions are not followed.
 
+A store that a later one overwrites, and a store of the word that is
+there already, make no difference to the comparison, so the compiler may
+leave them out. Words are compared as terms under the tests of the path.
+Where the compiler simplified a word from the range those tests leave it,
+as `x + 4` to `x | 4` for an `x` below 4, or used that a subscript can
+only be one literal, the terms differ and Lean refuses the entry, and
+with it the package.
+
 A choice between two values may also be computed. On x86-64 the
 readers follow SETcc into a register that was cleared before the
 comparison, SBB of a register with itself after a subtraction, which is
